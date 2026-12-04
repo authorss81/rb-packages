@@ -1,0 +1,7 @@
+[package]
+name = "crypto_crc32"
+version = "0.1.0"
+description = "IEEE CRC-32, Adler-32, and FNV-1a 64-bit checksum and hash primitives in pure Redblue."
+license = "MIT"
+concept_id = 'crypto.primitives.fnv_crc32'
+authors = ["authorss81"]

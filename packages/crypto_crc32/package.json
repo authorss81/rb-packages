@@ -1,0 +1,8 @@
+{
+  "name": "crypto_crc32",
+  "version": "0.1.0",
+  "description": "IEEE CRC-32, Adler-32, and FNV-1a 64-bit checksum and hash primitives in pure Redblue.",
+  "author": "authorss81",
+  "license": "MIT",
+  "main": "src/crypto_crc32.rb"
+}
