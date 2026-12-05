@@ -524,3 +524,78 @@ test "media_color_convert: contrast_ratio rejects invalid colors in either argum
         expect rejected to be yes
     end
 end
+
+test "media_color_convert: extended real-world color forms and grayscale sweep"
+    import media_color_convert to C
+    expect C.rgb_to_hex({red: 18, green: 52, blue: 86}) to be "#123456"
+    expect C.rgb_to_hex("0XABCDEF") to be "#abcdef"
+    expect C.hex_to_rgb(" 0xAbCdEf ").g to be 205
+
+    set wrapped to C.rgb_to_hsl({hue: 750, saturation: 100, lightness: 50})
+    set direct to C.rgb_to_hsl(C.hsl_to_rgb({h: 30, s: 100, l: 50}))
+    expect math.abs(wrapped.h - direct.h) is less than 0.000001 to be yes
+    expect math.abs(wrapped.s - direct.s) is less than 0.000001 to be yes
+    expect math.abs(wrapped.l - direct.l) is less than 0.000001 to be yes
+
+    set grays to [0, 1, 2, 15, 16, 17, 50, 127, 128, 129, 200, 254, 255]
+    for each value in grays
+        set gray_hsl to C.rgb_to_hsl({r: value, g: value, b: value})
+        expect gray_hsl.h to be 0
+        expect gray_hsl.s to be 0
+        set gray_rgb to C.hsl_to_rgb(gray_hsl)
+        expect gray_rgb.r to be value
+        expect gray_rgb.g to be value
+        expect gray_rgb.b to be value
+    end
+end
+
+test "media_color_convert: extended malformed hex and component rejection"
+    import media_color_convert to C
+    set rejected to no
+    try
+        C.hex_to_rgb("0xabcde")
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+
+    set rejected to no
+    try
+        C.hex_to_rgb("0xz")
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+
+    set rejected to no
+    try
+        C.hsl_to_rgb({h: "0", s: 50, l: 50})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+
+    set rejected to no
+    try
+        C.hsl_to_rgb([0, 50, 50, 10])
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+
+    set rejected to no
+    try
+        C.rgb_to_hsl([255, 255, 255, 0])
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+
+    set rejected to no
+    try
+        C.contrast_ratio({h: 0, s: 50, l: 50}, {r: 1, g: 2})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+end

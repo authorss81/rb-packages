@@ -238,10 +238,6 @@ module media_color_convert
         }
     end
 
-    to rgb_to_hsl(red, green, blue)
-        give back _mcc_rgb_record_to_hsl(_mcc_rgb_input(red, green, blue))
-    end
-
     to hsl_to_rgb(hue, saturation, lightness)
         set mcc_color to _mcc_hsl_input(hue, saturation, lightness)
         set mcc_hue to mcc_color.h
@@ -280,6 +276,10 @@ module media_color_convert
         set mcc_green_out to math.round((mcc_green + mcc_match) * 255)
         set mcc_blue_out to math.round((mcc_blue + mcc_match) * 255)
         give back _mcc_make_rgb(mcc_red_out, mcc_green_out, mcc_blue_out)
+    end
+
+    to rgb_to_hsl(red, green, blue)
+        give back _mcc_rgb_record_to_hsl(_mcc_rgb_input(red, green, blue))
     end
 
     to rgb_to_hex(red, green, blue)
