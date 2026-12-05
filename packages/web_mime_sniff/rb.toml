@@ -1,0 +1,11 @@
+[package]
+name = "web_mime_sniff"
+version = "0.1.0"
+description = "Pure Redblue MIME type detection from file extensions and paths."
+license = "MIT"
+concept_id = 'web_web_mime_sniff'
+authors = ["authorss81"]
+entry = "src/web_mime_sniff.rb"
+main = "src/web_mime_sniff.rb"
+language = "0.4"
+attribution = "Registry data derived from jshttp/mime-db (MIT) and jshttp/mime-types (MIT); behaviour modelled on Python mimetypes (PSF-2.0) and Go net/http/mime (BSD-3-Clause). Implementation is original pure Redblue."
