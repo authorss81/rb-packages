@@ -1,0 +1,15 @@
+[package]
+name = "sys_byte_size"
+version = "0.1.0"
+description = "Human-readable byte size parsing and formatting with SI, IEC, and bit units."
+license = "MIT"
+concept_id = 'sys_sys_byte_size'
+authors = ["authorss81"]
+entry = "src/sys_byte_size.rb"
+
+[package.metadata]
+domain = "sys"
+category = "units"
+upstream = "JS bytes (MIT), Python humanfriendly (MIT), and Rust humansize (MIT) parsing/formatting conventions"
+upstream_license = "MIT"
+port_notes = "Unit semantics and formatting rules reimplemented from scratch in pure Redblue; no upstream source code or FFI is used."
