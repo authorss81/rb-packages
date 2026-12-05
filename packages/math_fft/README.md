@@ -1,0 +1,91 @@
+# math_fft
+
+Pure Redblue Fast Fourier Transform. The package provides forward and inverse
+transforms, zero-frequency spectrum shifting, and magnitude spectra without
+any FFI, C shim, or host dependency.
+
+Concept id: `math_math_fft`
+
+## Install and import
+
+The package exposes the module `math_fft` from `src/math_fft.rb`.
+
+```redblue
+import math_fft to F
+```
+
+## Representation
+
+A complex value may be written as a number, a two-element list
+`[real, imag]`, or a record `{real, imag}`. Transform results are always
+lists of `{real, imag}` records. Transforming an empty list returns an empty
+list.
+
+Power-of-two lengths use an iterative Cooley-Tukey radix-2 transform. Other
+lengths use a direct DFT, so every list length is supported and the output
+length always equals the input length.
+
+## API
+
+### `fft(signal)`
+
+Returns the forward discrete Fourier transform using the
+`exp(-2*pi*i*k*n/N)` convention.
+
+```redblue
+set result to F.fft([1, 2, 3, 4])
+expect math.abs(result[0].real - 10) < 0.000000001 to be yes
+expect math.abs(result[1].real + 2) < 0.000000001 to be yes
+expect math.abs(result[1].imag - 2) < 0.000000001 to be yes
+```
+
+### `ifft(spectrum)`
+
+Returns the inverse transform, normalized by `1/N`, so
+`ifft(fft(values))` recovers the original values.
+
+```redblue
+set restored to F.ifft(F.fft([3, -1, 4, 1]))
+expect math.abs(restored[0].real - 3) < 0.000000001 to be yes
+```
+
+### `fft_shift(spectrum)`
+
+Rolls a spectrum by `floor(length / 2)`, moving the zero-frequency bin to the
+center. This matches `numpy.fft.fftshift`.
+
+```redblue
+set shifted to F.fft_shift([0, 1, 2, 3])
+expect shifted to be [2, 3, 0, 1]
+```
+
+### `magnitude_spectrum(signal)`
+
+Transforms the signal and returns the magnitude `sqrt(real*real + imag*imag)`
+of every bin.
+
+```redblue
+set magnitudes to F.magnitude_spectrum([1, 0, 0, 0])
+expect math.abs(magnitudes[0] - 1) < 0.000000001 to be yes
+```
+
+## Error behavior
+
+Non-list signals, samples that are not numbers or valid complex values,
+records missing a numeric `real` or `imag` field, and three-element complex
+lists raise a Redblue runtime error. Tests exercise these cases with `try` /
+`catch`.
+
+## Attribution
+
+The API semantics follow `numpy.fft` (BSD-3-Clause),
+https://github.com/numpy/numpy, and the public-domain Cooley-Tukey radix-2
+algorithm. This package is an original pure Redblue implementation.
+
+## Tests
+
+Run the package tests from this directory:
+
+```bash
+rb test tests/math_fft_test.rb
+```
