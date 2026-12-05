@@ -1,0 +1,136 @@
+# media_color_convert
+
+Pure Redblue conversion helpers for RGB, HSL, and hexadecimal colors, plus
+WCAG relative luminance and contrast-ratio calculations. The package has no
+host FFI shims, no external dependencies, and no placeholders.
+
+Concept id: `media_media_color_convert`
+
+The conversion formulas follow the widely used MIT-licensed
+[`color-convert`](https://github.com/Qix-/color-convert) package. Relative
+luminance follows the W3C WCAG 2.x definition.
+
+## Installation and imports
+
+```redblue
+import media_color_convert
+
+set accent to media_color_convert.hex_to_rgb("#be1e2d")
+say media_color_convert.rgb_to_hex(accent)
+```
+
+## Color records
+
+RGB colors are records with integer channels from `0` to `255`:
+
+```redblue
+{r: 190, g: 30, b: 45}
+```
+
+HSL colors are records with a wrapped hue in degrees and saturation/lightness
+percentages:
+
+```redblue
+{h: 354.375, s: 72.72727272727272, l: 43.13725490196079}
+```
+
+Every function also accepts the convenient list, long-field record, and
+hex-text forms where a conversion makes sense.
+
+## API
+
+### `hex_to_rgb(value)`
+
+Parses `#rgb`, `#rrggbb`, the same forms without `#`, or a `0x` prefix. Hex
+digits are case-insensitive and surrounding whitespace is ignored.
+
+```redblue
+expect media_color_convert.hex_to_rgb("#abc").r to be 170
+expect media_color_convert.hex_to_rgb("#A1B2C3").b to be 195
+expect media_color_convert.hex_to_rgb("0x0f0").g to be 255
+```
+
+Three-digit forms expand each digit by duplication, so `#abc` becomes
+`#aabbcc`. Other lengths, empty input, non-hexadecimal digits, and non-text
+values raise an error. Four- and eight-digit CSS alpha forms such as `#abcd`
+and `#11223344` are not supported and raise an error.
+
+### `rgb_to_hsl(red, green, blue)`
+
+Converts an RGB list, RGB record, hex text, or three channel arguments to an
+HSL record. Hue is in degrees; saturation and lightness are percentages.
+
+```redblue
+expect media_color_convert.rgb_to_hsl("#ff0000").h to be 0
+expect media_color_convert.rgb_to_hsl([0, 255, 0]).h to be 120
+expect media_color_convert.rgb_to_hsl(0, 0, 255).h to be 240
+```
+
+RGB channels must be whole numbers from `0` to `255`. Neutral colors report
+hue and saturation as `0`.
+
+### `hsl_to_rgb(hue, saturation, lightness)`
+
+Converts an HSL record or list, or three component arguments, to an RGB
+record. Channels are rounded to the nearest whole number.
+
+```redblue
+set red to media_color_convert.hsl_to_rgb({h: 0, s: 100, l: 50})
+expect red.r to be 255
+expect red.g to be 0
+expect red.b to be 0
+```
+
+Hue is wrapped into the range `0` to less than `360`, so negative and
+multi-turn hues are accepted. Saturation and lightness must be numbers from
+`0` to `100`.
+
+### `rgb_to_hex(red, green, blue)`
+
+Formats any supported RGB color as a lowercase `#rrggbb` string. It accepts
+the same input forms as `rgb_to_hsl`, plus HSL records.
+
+```redblue
+expect media_color_convert.rgb_to_hex({r: 10, g: 11, b: 12}) to be "#0a0b0c"
+expect media_color_convert.rgb_to_hex("#ABC") to be "#aabbcc"
+expect media_color_convert.rgb_to_hex({h: 0, s: 100, l: 50}) to be "#ff0000"
+```
+
+### `relative_luminance(red, green, blue)`
+
+Returns the WCAG relative luminance of any supported color as a number from
+`0` to `1`. Channels are linearized with the sRGB transfer function and
+weighted by `0.2126`, `0.7152`, and `0.0722`.
+
+```redblue
+expect media_color_convert.relative_luminance("#000000") to be 0
+expect media_color_convert.relative_luminance("#ffffff") to be 1
+```
+
+### `contrast_ratio(first, second)`
+
+Returns the WCAG contrast ratio between two supported colors. The result is at
+least `1`; black against white is `21`. The arguments are symmetric.
+
+```redblue
+expect media_color_convert.contrast_ratio("#000000", "#ffffff") to be 21
+expect media_color_convert.contrast_ratio("#777777", "#ffffff") to be greater than 4
+```
+
+## Error behavior
+
+Invalid types, non-whole or out-of-range RGB channels, out-of-range HSL
+percentages, malformed hex text, and unrecognized color records raise a
+Redblue runtime error. The tests exercise these cases with `try` / `catch`.
+
+## Tests
+
+Run the package tests from this directory:
+
+```bash
+rb test tests/media_color_convert_test.rb
+```
+
+The suite covers nominal conversions, shorthand and prefixed hex parsing,
+hue wrapping, HSL round trips, WCAG luminance values, known contrast pairs,
+symmetry, and failure paths for every public function.

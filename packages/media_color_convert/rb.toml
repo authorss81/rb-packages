@@ -1,0 +1,20 @@
+[package]
+name = "media_color_convert"
+version = "0.1.0"
+description = "Pure Redblue conversion between RGB, HSL, and hexadecimal color spaces with WCAG relative luminance and contrast ratios."
+license = "MIT"
+concept_id = 'media_media_color_convert'
+authors = ["authorss81"]
+entry = "src/media_color_convert.rb"
+
+[package.metadata]
+domain = "media"
+category = "color"
+entrypoint = "src/media_color_convert.rb"
+
+[package.metadata.upstream]
+source = "https://github.com/Qix-/color-convert"
+original_project = "color-convert"
+original_license = "MIT"
+original_authors = ["Heather Arthur", "color-convert contributors"]
+port_notes = "RGB/HSL/hex conversion semantics ported as an original pure Redblue implementation; WCAG relative luminance follows the W3C WCAG 2.x definition."
