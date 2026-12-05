@@ -425,3 +425,98 @@ test "toml_stringify rejects non-record values"
     end
     expect rejected to be yes
 end
+
+test "parse_toml enforces comment character rules"
+    import data_toml_parse as T
+    set valid to T.parse_toml("a = 1 # tab\there and café 😀\n")
+    expect T.toml_get(valid, "a") to be 1
+    set invalid_sources to []
+    for each code in [0, 7, 8, 11, 12, 27, 31, 127]
+        set invalid_sources to push(invalid_sources, "a = 1 #" + bytes.text([code]) + "x\n")
+    end
+    set all_rejected to yes
+    for each source in invalid_sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "parse_toml handles multiline line continuations and CRLF normalization"
+    import data_toml_parse as T
+    set bs to "\\"
+    set lf_source to "a = \"\"\"x" + bs + "\n   y" + bs + "\n\n\t z\"\"\"\n"
+    set doc to T.parse_toml(lf_source)
+    expect T.toml_get(doc, "a") to be "xyz"
+    set crlf_source to "a = \"\"\"x" + bs + "\r\n\t y\"\"\"\r\n"
+    set crlf_doc to T.parse_toml(crlf_source)
+    expect T.toml_get(crlf_doc, "a") to be "xy"
+    set normalized to T.parse_toml("a = \"\"\"line1\r\nline2\"\"\"\r\n")
+    expect T.toml_get(normalized, "a") to be "line1\nline2"
+    set invalid_sources to ["a = \"\"\"x" + bs + "\n\ry\"\"\"\n", "a = \"\"\"x" + bs + "\r\n\ry\"\"\"\n"]
+    set all_rejected to yes
+    for each source in invalid_sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "parse_toml handles multiline quote runs and literal content"
+    import data_toml_parse as T
+    set tq to "\"\"\""
+    set sq to "'''"
+    set source to text.join(["a = " + tq + "one \"\" two" + tq, "b = " + tq + "quote\"\"\"\"", "c = " + sq + "it's '' fine" + sq, "d = " + sq + "apostrophe''''", "e = " + tq, "  first", "second" + tq], "\n")
+    set doc to T.parse_toml(source)
+    expect T.toml_get(doc, "a") to be "one \"\" two"
+    expect T.toml_get(doc, "b") to be "quote\""
+    expect T.toml_get(doc, "c") to be "it's '' fine"
+    expect T.toml_get(doc, "d") to be "apostrophe'"
+    expect T.toml_get(doc, "e") to be "  first\nsecond"
+end
+
+test "parse_toml supports empty quoted keys in values, tables and arrays"
+    import data_toml_parse as T
+    set doc to T.parse_toml("\"\" = 1\n")
+    expect T.toml_table_keys(doc) to be [""]
+    expect T.toml_get(doc, [""]) to be 1
+    set table_doc to T.parse_toml("[\"\"]\nx = 2\n")
+    expect T.toml_get(table_doc, ["", "x"]) to be 2
+    expect T.toml_table_keys(table_doc, [""]) to be ["x"]
+    set array_doc to T.parse_toml("[[\"\"]]\ny = 3\n[[\"\"]]\ny = 4\n")
+    expect length(T.toml_get(array_doc, [""])) to be 2
+    expect T.toml_get(array_doc, ["", 1, "y"]) to be 4
+end
+
+test "toml_stringify preserves quoted keys, escapes and nested tables"
+    import data_toml_parse as T
+    set source to text.join(["\"quoted key\" = \"line\\nbreak\\t\\\"quote\\\"\"", "unicode = \"café 😀\"", "empty = \"\"", "empty_array = []", "mixed = [1, \"two\", true, 4.5]", "digits_123-key = 9", "[server]", "host = \"localhost\"", "port = 8080", "[server.tls]", "enabled = true", "[[items]]", "name = \"first\"", "[[items]]", "name = \"second\""], "\n")
+    set doc to T.parse_toml(source)
+    set rendered to T.toml_stringify(doc)
+    set again to T.parse_toml(rendered)
+    expect T.toml_get(again, ["quoted key"]) to be "line\nbreak\t\"quote\""
+    expect T.toml_get(again, "unicode") to be "café 😀"
+    expect T.toml_get(again, "empty") to be ""
+    expect T.toml_get(again, "empty_array") to be []
+    expect T.toml_get(again, "mixed") to be [1, "two", yes, 4.5]
+    expect T.toml_get(again, "digits_123-key") to be 9
+    expect T.toml_get(again, "server.host") to be "localhost"
+    expect T.toml_get(again, "server.port") to be 8080
+    expect T.toml_get(again, "server.tls.enabled") to be yes
+    expect T.toml_get(again, "items.1.name") to be "second"
+    expect T.toml_table_keys(again, "server") to be ["host", "port", "tls"]
+end

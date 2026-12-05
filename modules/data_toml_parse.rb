@@ -1,6 +1,7 @@
 module data_toml_parse
     constant DTP_BARE_KEY_CHARS to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
     constant DTP_HEX_CHARS to "0123456789abcdef"
+    constant DTP_WRAPPER_TAG to "data_toml_parse.value.v1"
 
     set _dtp_source to ""
     set _dtp_pos to 0
@@ -8,8 +9,8 @@ module data_toml_parse
     set _dtp_out_lines to []
 
     to _dtp_fail(reason)
-        set dtp_fail_ignored to to_number("data_toml_parse: " + reason)
-        give back dtp_fail_ignored
+        assert(no, "data_toml_parse: " + reason)
+        give back nothing
     end
 
     to _dtp_empty_record()
@@ -66,6 +67,86 @@ module data_toml_parse
 
     to _dtp_has(record, key)
         give back contains(keys(record), key)
+    end
+
+    to _dtp_wrap(kind, value, raw)
+        give back collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [DTP_WRAPPER_TAG, kind, value, raw])
+    end
+
+    to _dtp_is_wrapper(value)
+        if not is_record(value) then
+            give back no
+        end
+        if not _dtp_has(value, "__dtp_wrapper__") then
+            give back no
+        end
+        if collections.field(value, "__dtp_wrapper__") is not DTP_WRAPPER_TAG then
+            give back no
+        end
+        give back yes
+    end
+
+    to _dtp_untag(value)
+        set ut_stack to [{kind: "visit", value: value}]
+        set ut_results to []
+        while length(ut_stack) is greater than 0
+            set ut_task to ut_stack[length(ut_stack) - 1]
+            set ut_stack to _dtp_drop_last(ut_stack)
+            if ut_task.kind is "visit" then
+                set ut_value to ut_task.value
+                if _dtp_is_wrapper(ut_value) then
+                    set ut_results to push(ut_results, collections.field(ut_value, "value"))
+                else if is_record(ut_value) then
+                    set ut_names to keys(ut_value)
+                    set ut_stack to push(ut_stack, {kind: "record", names: ut_names, count: length(ut_names)})
+                    set ut_index to length(ut_names) - 1
+                    while ut_index is greater than or equal to 0
+                        set ut_stack to push(ut_stack, {kind: "visit", value: collections.field(ut_value, ut_names[ut_index])})
+                        set ut_index to ut_index - 1
+                    end
+                else if is_list(ut_value) then
+                    set ut_stack to push(ut_stack, {kind: "list", count: length(ut_value)})
+                    set ut_index to length(ut_value) - 1
+                    while ut_index is greater than or equal to 0
+                        set ut_stack to push(ut_stack, {kind: "visit", value: ut_value[ut_index]})
+                        set ut_index to ut_index - 1
+                    end
+                else
+                    set ut_results to push(ut_results, ut_value)
+                end
+            else if ut_task.kind is "record" then
+                set ut_collected to []
+                set ut_index to 0
+                while ut_index is less than ut_task.count
+                    set ut_collected to push(ut_collected, ut_results[length(ut_results) - 1])
+                    set ut_results to _dtp_drop_last(ut_results)
+                    set ut_index to ut_index + 1
+                end
+                set ut_values to []
+                set ut_index to ut_task.count - 1
+                while ut_index is greater than or equal to 0
+                    set ut_values to push(ut_values, ut_collected[ut_index])
+                    set ut_index to ut_index - 1
+                end
+                set ut_results to push(ut_results, collections.namedtuple(ut_task.names, ut_values))
+            else if ut_task.kind is "list" then
+                set ut_collected to []
+                set ut_index to 0
+                while ut_index is less than ut_task.count
+                    set ut_collected to push(ut_collected, ut_results[length(ut_results) - 1])
+                    set ut_results to _dtp_drop_last(ut_results)
+                    set ut_index to ut_index + 1
+                end
+                set ut_items to []
+                set ut_index to ut_task.count - 1
+                while ut_index is greater than or equal to 0
+                    set ut_items to push(ut_items, ut_collected[ut_index])
+                    set ut_index to ut_index - 1
+                end
+                set ut_results to push(ut_results, ut_items)
+            end
+        end
+        give back ut_results[0]
     end
 
     to _dtp_record_set(record, key, value)
@@ -230,7 +311,7 @@ module data_toml_parse
             end
             give back pc_result
         end
-        if not is_record(container) then
+        if not is_record(container) or _dtp_is_wrapper(container) then
             _dtp_fail("cannot write a key into " + type_of(container))
         end
         give back _dtp_record_set(container, key, value)
@@ -274,6 +355,8 @@ module data_toml_parse
             set et_existing to _dtp_get_path(et_root, et_prefix)
             if et_existing is nothing then
                 set et_root to _dtp_set_path(et_root, et_prefix, _dtp_empty_record())
+            else if _dtp_is_wrapper(et_existing) then
+                _dtp_fail("table header reuses an existing value key")
             else if not is_record(et_existing) and not is_list(et_existing) then
                 _dtp_fail("table header reuses an existing value key")
             else if et_depth is length(path) - 1 and not is_record(et_existing) then
@@ -427,6 +510,8 @@ module data_toml_parse
                 set sc_character to _dtp_peek()
                 if sc_character is "" or sc_character is "\n" or sc_character is "\r" then
                     set sc_running to no
+                else if _dtp_is_forbidden_control(sc_character) then
+                    _dtp_fail("a comment cannot contain a raw control character")
                 else
                     _dtp_advance(1)
                 end
@@ -627,8 +712,13 @@ module data_toml_parse
         set lc_running to yes
         while lc_running is yes
             set lc_character to _dtp_peek()
-            if lc_character is " " or lc_character is "\t" or lc_character is "\n" or lc_character is "\r" then
+            if lc_character is " " or lc_character is "\t" or lc_character is "\n" then
                 _dtp_advance(1)
+            else if lc_character is "\r" then
+                if _dtp_peek_at(1) is not "\n" then
+                    _dtp_fail("a carriage return must be followed by a line feed")
+                end
+                _dtp_advance(2)
             else
                 set lc_running to no
             end
@@ -654,6 +744,9 @@ module data_toml_parse
                 set mb_count to 0
                 while _dtp_peek_at(mb_count) is "\""
                     set mb_count to mb_count + 1
+                end
+                if mb_count is greater than 5 then
+                    _dtp_fail("a multiline basic string cannot contain more than two quotes before its closing delimiter")
                 end
                 if mb_count is greater than or equal to 3 then
                     set mb_extra to mb_count - 3
@@ -714,6 +807,9 @@ module data_toml_parse
                 set ml_count to 0
                 while _dtp_peek_at(ml_count) is "'"
                     set ml_count to ml_count + 1
+                end
+                if ml_count is greater than 5 then
+                    _dtp_fail("a multiline literal string cannot contain more than two quotes before its closing delimiter")
                 end
                 if ml_count is greater than or equal to 3 then
                     set ml_extra to ml_count - 3
@@ -1157,19 +1253,23 @@ module data_toml_parse
             end
         end
         if starts_with(pn_text, "0x") then
-            give back _dtp_parse_based_integer(text.slice(pn_text, 2, length(pn_text) - 2), 16)
+            give back _dtp_wrap("integer", _dtp_parse_based_integer(text.slice(pn_text, 2, length(pn_text) - 2), 16), pn_text)
         end
         if starts_with(pn_text, "0o") then
-            give back _dtp_parse_based_integer(text.slice(pn_text, 2, length(pn_text) - 2), 8)
+            give back _dtp_wrap("integer", _dtp_parse_based_integer(text.slice(pn_text, 2, length(pn_text) - 2), 8), pn_text)
         end
         if starts_with(pn_text, "0b") then
-            give back _dtp_parse_based_integer(text.slice(pn_text, 2, length(pn_text) - 2), 2)
+            give back _dtp_wrap("integer", _dtp_parse_based_integer(text.slice(pn_text, 2, length(pn_text) - 2), 2), pn_text)
         end
         if _dtp_all_digits(pn_text) then
             if length(pn_text) is greater than 1 and starts_with(pn_text, "0") then
                 _dtp_fail("decimal integers cannot have leading zeros")
             end
-            give back pn_sign * to_number(pn_text)
+            set pn_raw to pn_text
+            if pn_sign is -1 then
+                set pn_raw to "-" + pn_text
+            end
+            give back _dtp_wrap("integer", pn_sign * to_number(pn_text), pn_raw)
         end
         if _dtp_valid_float(pn_text) then
             if starts_with(pn_text, "0") and length(pn_text) is greater than 1 then
@@ -1177,7 +1277,11 @@ module data_toml_parse
                     _dtp_fail("floats cannot have leading zeros")
                 end
             end
-            give back pn_sign * to_number(pn_text)
+            set pn_raw to pn_text
+            if pn_sign is -1 then
+                set pn_raw to "-" + pn_text
+            end
+            give back _dtp_wrap("float", pn_sign * to_number(pn_text), pn_raw)
         end
         _dtp_fail("invalid TOML number or date '" + token + "'")
         give back nothing
@@ -1191,16 +1295,16 @@ module data_toml_parse
             give back no
         end
         if token is "inf" or token is "+inf" then
-            give back "inf"
+            give back _dtp_wrap("special_float", "inf", "inf")
         end
         if token is "-inf" then
-            give back "-inf"
+            give back _dtp_wrap("special_float", "-inf", "-inf")
         end
         if token is "nan" or token is "+nan" or token is "-nan" then
-            give back "nan"
+            give back _dtp_wrap("special_float", "nan", "nan")
         end
         if _dtp_valid_datetime(token) then
-            give back token
+            give back _dtp_wrap("datetime", token, token)
         end
         give back _dtp_parse_number(token)
     end
@@ -1402,7 +1506,7 @@ module data_toml_parse
                             _dtp_fail("duplicate key in an inline table")
                         end
                         set vp_top.table to _dtp_set_path(vp_top.table, vp_top.path, vp_value)
-                        if is_record(vp_value) then
+                        if is_record(vp_value) and not _dtp_is_wrapper(vp_value) then
                             set vp_value_key to _dtp_table_instance_key(vp_top.table, vp_top.path)
                             set vp_top.immutable to _dtp_add_unique(vp_top.immutable, vp_value_key)
                         end
@@ -1570,7 +1674,7 @@ module data_toml_parse
                         set pt_prefix_depth to pt_prefix_depth + 1
                     end
                 end
-                if is_record(pt_value) then
+                if is_record(pt_value) and not _dtp_is_wrapper(pt_value) then
                     set pt_value_key to _dtp_table_instance_key(pt_root, pt_full_path)
                     set pt_inline_tables to _dtp_add_unique(pt_inline_tables, pt_value_key)
                 end
@@ -1589,7 +1693,7 @@ module data_toml_parse
             if tg_path is "" then
                 set tg_path to []
             else if _dtp_has(table, tg_path) then
-                give back collections.field(table, tg_path)
+                give back _dtp_untag(collections.field(table, tg_path))
             else
                 set tg_path to text.split(tg_path, ".")
             end
@@ -1601,7 +1705,7 @@ module data_toml_parse
         if tg_value is nothing then
             give back fallback
         end
-        give back tg_value
+        give back _dtp_untag(tg_value)
     end
 
     to toml_table_keys(table, path)
@@ -1629,11 +1733,117 @@ module data_toml_parse
             give back no
         end
         for each ta_item in value
-            if not is_record(ta_item) then
+            if not is_record(ta_item) or _dtp_is_wrapper(ta_item) then
                 give back no
             end
         end
         give back yes
+    end
+
+    to _dtp_hex4(code)
+        set h4_result to ""
+        set h4_remaining to code
+        set h4_index to 0
+        while h4_index is less than 4
+            set h4_digit to h4_remaining % 16
+            set h4_result to text.slice(DTP_HEX_CHARS, h4_digit, 1) + h4_result
+            set h4_remaining to floor(h4_remaining / 16)
+            set h4_index to h4_index + 1
+        end
+        give back h4_result
+    end
+
+    to _dtp_quote_string(value)
+        set qs_result to "\""
+        set qs_index to 0
+        while qs_index is less than length(value)
+            set qs_character to text.slice(value, qs_index, 1)
+            set qs_bytes to bytes.from_text(qs_character)
+            if length(qs_bytes) is 1 then
+                set qs_code to qs_bytes[0]
+                if qs_code is 8 then
+                    set qs_result to qs_result + "\\b"
+                else if qs_code is 9 then
+                    set qs_result to qs_result + "\\t"
+                else if qs_code is 10 then
+                    set qs_result to qs_result + "\\n"
+                else if qs_code is 12 then
+                    set qs_result to qs_result + "\\f"
+                else if qs_code is 13 then
+                    set qs_result to qs_result + "\\r"
+                else if qs_code is 34 then
+                    set qs_result to qs_result + "\\\""
+                else if qs_code is 92 then
+                    set qs_result to qs_result + "\\\\"
+                else if qs_code is less than 32 or qs_code is 127 then
+                    set qs_result to qs_result + "\\u" + _dtp_hex4(qs_code)
+                else
+                    set qs_result to qs_result + qs_character
+                end
+            else
+                set qs_result to qs_result + qs_character
+            end
+            set qs_index to qs_index + 1
+        end
+        give back qs_result + "\""
+    end
+
+    to _dtp_integer_canonical(raw)
+        set ic_text to text.replace(raw, "_", "")
+        if starts_with(ic_text, "+") then
+            set ic_text to text.slice(ic_text, 1, length(ic_text) - 1)
+        end
+        set ic_body to ic_text
+        if starts_with(ic_body, "-") then
+            set ic_body to text.slice(ic_body, 1, length(ic_body) - 1)
+        end
+        if not _dtp_all_digits(ic_body) then
+            give back nothing
+        end
+        give back ic_text
+    end
+
+    to _dtp_format_integer(value, raw)
+        set fi_value_text to to_text(value)
+        set fi_raw_text to _dtp_integer_canonical(raw)
+        if fi_raw_text is not nothing then
+            if fi_raw_text is not fi_value_text then
+                give back fi_raw_text
+            end
+        else if value is greater than 9007199254740991 or value is less than -9007199254740991 then
+            give back raw
+        end
+        give back fi_value_text
+    end
+
+    to _dtp_format_float(value, raw)
+        set ff_text to raw
+        if ff_text is "" then
+            set ff_text to to_text(value)
+        end
+        if text.index_of(ff_text, ".") is nothing and text.index_of(lowercase(ff_text), "e") is nothing then
+            set ff_text to ff_text + ".0"
+        end
+        give back ff_text
+    end
+
+    to _dtp_format_wrapper(wrapper)
+        set fw_kind to collections.field(wrapper, "kind")
+        set fw_value to collections.field(wrapper, "value")
+        set fw_raw to collections.field(wrapper, "raw")
+        if fw_kind is "integer" then
+            give back _dtp_format_integer(fw_value, fw_raw)
+        end
+        if fw_kind is "float" then
+            give back _dtp_format_float(fw_value, fw_raw)
+        end
+        if fw_kind is "datetime" then
+            give back fw_raw
+        end
+        if fw_kind is "special_float" then
+            give back fw_raw
+        end
+        give back to_text(fw_value)
     end
 
     to _dtp_format_key(key)
@@ -1654,7 +1864,7 @@ module data_toml_parse
         if fk_valid then
             give back key
         end
-        give back json.stringify(key)
+        give back _dtp_quote_string(key)
     end
 
     to _dtp_format_path(path)
@@ -1680,7 +1890,9 @@ module data_toml_parse
             else
                 set fv_value to fv_task.value
                 if fv_value is nothing then
-                    set fv_out to fv_out + "\"\""
+                    _dtp_fail("TOML has no null value")
+                else if _dtp_is_wrapper(fv_value) then
+                    set fv_out to fv_out + _dtp_format_wrapper(fv_value)
                 else if type_of(fv_value) is "yes/no" then
                     if fv_value is yes then
                         set fv_out to fv_out + "true"
@@ -1688,11 +1900,7 @@ module data_toml_parse
                         set fv_out to fv_out + "false"
                     end
                 else if is_text(fv_value) then
-                    if fv_value is "inf" or fv_value is "-inf" or fv_value is "nan" then
-                        set fv_out to fv_out + fv_value
-                    else
-                        set fv_out to fv_out + json.stringify(fv_value)
-                    end
+                    set fv_out to fv_out + _dtp_quote_string(fv_value)
                 else if is_number(fv_value) then
                     set fv_out to fv_out + _dtp_format_number(fv_value)
                 else if is_record(fv_value) then
@@ -1730,7 +1938,7 @@ module data_toml_parse
                         end
                     end
                 else
-                    set fv_out to fv_out + json.stringify(to_text(fv_value))
+                    set fv_out to fv_out + _dtp_quote_string(to_text(fv_value))
                 end
             end
         end
@@ -1748,7 +1956,7 @@ module data_toml_parse
                 set em_tables to []
                 for each em_key in em_keys
                     set em_value to collections.field(em_task.record, em_key)
-                    if is_record(em_value) then
+                    if is_record(em_value) and not _dtp_is_wrapper(em_value) then
                         set em_tables to push(em_tables, em_key)
                     else if _dtp_is_table_array(em_value) then
                         set em_tables to push(em_tables, em_key)
@@ -1768,7 +1976,7 @@ module data_toml_parse
                     set em_index to em_index - 1
                 end
             else if em_task.kind is "entry" then
-                if is_record(em_task.value) then
+                if is_record(em_task.value) and not _dtp_is_wrapper(em_task.value) then
                     if length(_dtp_out_lines) is greater than 0 then
                         set _dtp_out_lines to push(_dtp_out_lines, "")
                     end
