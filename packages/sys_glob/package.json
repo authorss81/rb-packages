@@ -1,0 +1,8 @@
+{
+  "name": "sys_glob",
+  "version": "0.1.0",
+  "description": "POSIX-style glob pattern matcher with wildcard, character class, globstar, and brace support",
+  "author": "authorss81",
+  "license": "MIT",
+  "main": "src/sys_glob.rb"
+}
