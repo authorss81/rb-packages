@@ -1,0 +1,104 @@
+# media_audio_resample
+
+Pure Redblue audio resampling with linear interpolation, windowed-sinc
+interpolation, channel conversion, and duration calculation. The package runs
+entirely on the Redblue VM with no FFI, C shim, or host dependency.
+
+Concept id: `media_media_audio_resample`
+
+## Install and import
+
+The package exposes the module `media_audio_resample` from
+`src/media_audio_resample.rb`.
+
+```redblue
+import media_audio_resample to A
+```
+
+## Sample representation
+
+Resampling functions accept a flat list of numeric samples, which is treated as
+mono audio, or a list of per-frame lists such as `[[1, 2], [3, 4]]` for
+multi-channel audio. Multi-channel frame lists are resampled per channel and
+keep their frame shape. Channel conversion and duration helpers also accept a
+flat interleaved list or a list of per-frame lists.
+
+Output length for resampling is `round(length(samples) * target_rate /
+source_rate)`, with at least one output sample for every non-empty input. When
+the rates are equal the input is returned as an unchanged copy.
+
+## API
+
+### `resample_linear(samples, source_rate, target_rate)`
+
+Resamples with linear interpolation. Each output sample maps back to a
+fractional source position; positions before the first sample or after the
+last sample are clamped to the edge.
+
+```redblue
+set result to A.resample_linear([0, 1], 1, 2)
+expect result to be [0, 0.5, 1, 1]
+```
+
+### `resample_sinc(samples, source_rate, target_rate, zero_crossings)`
+
+Resamples with a Hann-windowed sinc kernel. `zero_crossings` is optional and
+defaults to `8`. Downsampling applies a cutoff of `target_rate / source_rate`
+so the interpolation acts as an anti-aliasing low-pass filter. Weights are
+normalized per output sample, so constant signals remain constant.
+
+```redblue
+set result to A.resample_sinc([1, 1, 1, 1], 2, 4)
+expect math.abs(result[0] - 1) < 0.000000001 to be yes
+```
+
+### `convert_channels(samples, from_channels, to_channels)`
+
+Converts between channel layouts.
+
+- Mono to multi-channel repeats the mono sample into every target channel.
+- Multi-channel to mono averages all source channels.
+- Downmixing to more than one channel groups adjacent source channels.
+- Upmixing to more than one channel repeats source channels cyclically.
+- Equal channel counts return an unchanged copy.
+
+Flat interleaved input produces flat interleaved output. Frame list input
+produces frame list output.
+
+```redblue
+expect A.convert_channels([1, 2, 3], 1, 2) to be [1, 1, 2, 2, 3, 3]
+expect A.convert_channels([1, 3, 2, 4], 2, 1) to be [2, 3]
+```
+
+### `audio_duration(samples, sample_rate, channels)`
+
+Returns the duration in seconds. `channels` is optional and defaults to `1`
+for flat input; for frame list input it is inferred from the frame width.
+
+```redblue
+expect A.audio_duration([1, 2, 3, 4], 2, 1) to be 2
+expect A.audio_duration([[1, 2], [3, 4], [5, 6]], 3) to be 1
+```
+
+## Error behavior
+
+Non-list samples, non-numeric sample values, non-positive or invalid sample
+rates, non-positive channel counts, malformed frame lists, interleaved data
+whose length is not a multiple of the channel count, and non-positive sinc
+kernel sizes raise a Redblue runtime error. Tests exercise these paths with
+`try` / `catch`.
+
+## Attribution
+
+The resampling semantics follow the widely used approaches in librosa
+(ISC-licensed, https://github.com/librosa/librosa) and SciPy signal processing
+(BSD-3-Clause, https://github.com/scipy/scipy). This package is an original
+pure Redblue implementation and contains no copied upstream source code.
+
+## Tests
+
+Run the package tests from this directory:
+
+```bash
+rb test tests/media_audio_resample_test.rb
+```
