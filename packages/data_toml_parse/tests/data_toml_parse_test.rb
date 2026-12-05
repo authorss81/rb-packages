@@ -520,3 +520,64 @@ test "toml_stringify preserves quoted keys, escapes and nested tables"
     expect T.toml_get(again, "items.1.name") to be "second"
     expect T.toml_table_keys(again, "server") to be ["host", "port", "tls"]
 end
+
+test "parse_toml rejects static array extension and array-descending dotted keys"
+    import data_toml_parse as T
+    set lb to "{"
+    set rb to "}"
+    set inline_array to "a = [" + lb + " b = 1 " + rb + "]\n"
+    set invalid_sources to [
+        inline_array + "[a.c]\nfoo = 1\n",
+        inline_array + "[[a.c]]\nfoo = 1\n",
+        "a = [1]\na.b = 2\n",
+        "tab = " + lb + " inner.table = [" + lb + rb + "], inner.table.val = \"bad\" " + rb + "\n",
+        "[[tab.arr]]\n[tab]\narr.val1 = 1\n",
+        "[[a.b]]\n[a]\nb.y = 2\n"
+    ]
+    set all_rejected to yes
+    for each source in invalid_sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "parse_toml extends array tables by header and keeps numeric table keys"
+    import data_toml_parse as T
+    set source to text.join(["[[a]]", "x = 1", "[a.foo]", "v = 1", "[a.bar]", "v = 2", "[[a]]", "x = 2", "[a.foo]", "v = 3", "[a.0]", "y = 4", ""], "\n")
+    set doc to T.parse_toml(source)
+    expect T.toml_get(doc, "a.0.x") to be 1
+    expect T.toml_get(doc, "a.0.foo.v") to be 1
+    expect T.toml_get(doc, "a.0.bar.v") to be 2
+    expect T.toml_get(doc, "a.1.x") to be 2
+    expect T.toml_get(doc, "a.1.foo.v") to be 3
+    expect T.toml_get(doc, ["a", 1, "0", "y"]) to be 4
+end
+
+test "parse_toml rejects raw control characters in bare value tokens"
+    import data_toml_parse as T
+    set vt to bytes.text([11])
+    set invalid_sources to ["a = 1" + vt + "\n", "a = 1.5" + vt + "\n", "a = 0xff" + vt + "\n", "a = +inf" + vt + "\n", "a = true" + vt + "\n", "a = " + vt + "1\n"]
+    set all_rejected to yes
+    for each source in invalid_sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+    set valid to T.parse_toml("a = 1\t\n")
+    expect T.toml_get(valid, "a") to be 1
+end

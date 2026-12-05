@@ -196,18 +196,22 @@ module data_toml_parse
         if is_number(value) then
             give back yes
         end
+        give back no
+    end
+
+    to _dtp_is_digit_text(value)
         if not is_text(value) then
             give back no
         end
         if value is "" then
             give back no
         end
-        set ii_position to 0
-        while ii_position is less than length(value)
-            if not _dtp_is_digit(text.slice(value, ii_position, 1)) then
+        set idt_position to 0
+        while idt_position is less than length(value)
+            if not _dtp_is_digit(text.slice(value, idt_position, 1)) then
                 give back no
             end
-            set ii_position to ii_position + 1
+            set idt_position to idt_position + 1
         end
         give back yes
     end
@@ -228,13 +232,13 @@ module data_toml_parse
         give back _dtp_empty_record()
     end
 
-    to _dtp_get_path(container, path)
+    to _dtp_get_path_mode(container, path, text_index)
         set gp_current to container
         set gp_index to 0
         while gp_index is less than length(path)
             set gp_part to path[gp_index]
             if is_list(gp_current) then
-                if _dtp_is_index(gp_part) then
+                if is_number(gp_part) or (text_index is yes and _dtp_is_digit_text(gp_part)) then
                     set gp_position to _dtp_to_index(gp_part)
                     if gp_position is less than 0 then
                         give back nothing
@@ -263,6 +267,14 @@ module data_toml_parse
         give back gp_current
     end
 
+    to _dtp_get_path(container, path)
+        give back _dtp_get_path_mode(container, path, no)
+    end
+
+    to _dtp_get_path_any(container, path)
+        give back _dtp_get_path_mode(container, path, yes)
+    end
+
     to _dtp_prefix(path, count)
         set prefix_result to []
         set prefix_index to 0
@@ -271,6 +283,33 @@ module data_toml_parse
             set prefix_index to prefix_index + 1
         end
         give back prefix_result
+    end
+
+    to _dtp_path_hits_array_text(container, path)
+        set ha_current to container
+        set ha_index to 0
+        while ha_index is less than length(path)
+            set ha_part to path[ha_index]
+            if is_list(ha_current) then
+                if not is_number(ha_part) then
+                    give back yes
+                end
+                set ha_position to floor(ha_part)
+                if ha_position is less than 0 or ha_position is greater than or equal to length(ha_current) then
+                    give back yes
+                end
+                set ha_current to ha_current[ha_position]
+            else if is_record(ha_current) then
+                if not _dtp_has(ha_current, ha_part) then
+                    give back no
+                end
+                set ha_current to collections.field(ha_current, ha_part)
+            else
+                give back no
+            end
+            set ha_index to ha_index + 1
+        end
+        give back no
     end
 
     to _dtp_put_child(container, key, value)
@@ -341,7 +380,7 @@ module data_toml_parse
         give back sp_built
     end
 
-    to _dtp_ensure_table(container, path, allow_array)
+    to _dtp_ensure_table(container, path, allow_array, array_tables)
         if length(path) is 0 then
             if not is_record(container) then
                 _dtp_fail("a table header must name a table")
@@ -357,15 +396,16 @@ module data_toml_parse
                 set et_root to _dtp_set_path(et_root, et_prefix, _dtp_empty_record())
             else if _dtp_is_wrapper(et_existing) then
                 _dtp_fail("table header reuses an existing value key")
-            else if not is_record(et_existing) and not is_list(et_existing) then
+            else if is_list(et_existing) then
+                set et_list_key to _dtp_table_instance_key(container, et_prefix)
+                if not contains(array_tables, et_list_key) then
+                    _dtp_fail("a table header cannot extend a static array")
+                end
+                if et_depth is length(path) - 1 and allow_array is not yes then
+                    _dtp_fail("a table header must name a table")
+                end
+            else if not is_record(et_existing) then
                 _dtp_fail("table header reuses an existing value key")
-            else if et_depth is length(path) - 1 and not is_record(et_existing) then
-                if allow_array is not yes then
-                    _dtp_fail("a table header must name a table")
-                end
-                if not is_list(et_existing) then
-                    _dtp_fail("a table header must name a table")
-                end
             end
             set et_depth to et_depth + 1
         end
@@ -1333,7 +1373,7 @@ module data_toml_parse
         set sb_running to yes
         while sb_running is yes
             set sb_character to _dtp_peek()
-            if sb_character is "" or sb_character is "," or sb_character is "]" or sb_character is "}" or sb_character is "#" or sb_character is "\n" or sb_character is "\r" then
+            if sb_character is "" or sb_character is "," or sb_character is "]" or sb_character is "}" or sb_character is "#" or sb_character is "\n" or sb_character is "\r" or _dtp_is_forbidden_control(sb_character) then
                 set sb_running to no
             else
                 _dtp_advance(1)
@@ -1505,6 +1545,9 @@ module data_toml_parse
                         if _dtp_get_path(vp_top.table, vp_top.path) is not nothing then
                             _dtp_fail("duplicate key in an inline table")
                         end
+                        if _dtp_path_hits_array_text(vp_top.table, vp_top.path) then
+                            _dtp_fail("dotted keys cannot extend an inline array")
+                        end
                         set vp_top.table to _dtp_set_path(vp_top.table, vp_top.path, vp_value)
                         if is_record(vp_value) and not _dtp_is_wrapper(vp_value) then
                             set vp_value_key to _dtp_table_instance_key(vp_top.table, vp_top.path)
@@ -1584,7 +1627,7 @@ module data_toml_parse
                         set pt_parent_path to push(pt_parent_path, pt_path[pt_path_index])
                         set pt_path_index to pt_path_index + 1
                     end
-                    set pt_root to _dtp_ensure_table(pt_root, pt_parent_path, yes)
+                    set pt_root to _dtp_ensure_table(pt_root, pt_parent_path, yes, pt_array_tables)
                     set pt_parent to _dtp_get_path(pt_root, pt_parent_path)
                     if is_list(pt_parent) then
                         if length(pt_parent) is 0 then
@@ -1629,7 +1672,7 @@ module data_toml_parse
                         _dtp_fail("table is defined more than once")
                     end
                     set pt_defined_tables to _dtp_add_unique(pt_defined_tables, pt_table_key)
-                    set pt_root to _dtp_ensure_table(pt_root, pt_path)
+                    set pt_root to _dtp_ensure_table(pt_root, pt_path, no, pt_array_tables)
                     set pt_current_path to pt_path
                 end
             else
@@ -1661,6 +1704,10 @@ module data_toml_parse
                 end
                 if _dtp_get_path(pt_root, pt_full_path) is not nothing then
                     _dtp_fail("duplicate TOML key")
+                end
+                set pt_current_table to _dtp_get_path(pt_root, pt_current_path)
+                if _dtp_path_hits_array_text(pt_current_table, pt_key_path) then
+                    _dtp_fail("dotted keys cannot extend an array")
                 end
                 set pt_root to _dtp_set_path(pt_root, pt_full_path, pt_value)
                 if length(pt_key_path) is greater than 1 then
@@ -1701,7 +1748,7 @@ module data_toml_parse
         if not is_list(tg_path) then
             give back fallback
         end
-        set tg_value to _dtp_get_path(table, tg_path)
+        set tg_value to _dtp_get_path_any(table, tg_path)
         if tg_value is nothing then
             give back fallback
         end
