@@ -1,0 +1,161 @@
+# net_mac_addr
+
+Pure-Redblue IEEE 802 MAC-48 and EUI-64 address utilities. The package parses
+the common textual forms, formats addresses in colon, hyphen, Cisco dotted, and
+compact notation, extracts the 24-bit OUI, classifies multicast/unicast and
+locally/universally administered addresses, and converts between MAC-48 and
+EUI-64.
+
+A parsed address is a list of six octets for MAC-48 or eight octets for EUI-64,
+with every octet in the range `0` to `255`.
+
+## API
+
+### `parse_mac(value)`
+
+Parses text into a MAC-48 or EUI-64 octet list. Surrounding whitespace and
+letter case are ignored. The accepted forms are:
+
+- Colon-separated octets: `00:1a:2b:3c:4d:5e`
+- Hyphen-separated octets: `00-1A-2B-3C-4D-5E`
+- Cisco dotted groups: `001a.2b3c.4d5e` or `001a.2bff.fe3c.4d5e`
+- Compact hexadecimal: `001a2b3c4d5e` or `001a2bfffe3c4d5e`
+- Eight-octet EUI-64 in colon or hyphen form
+
+Exactly six or eight octets are accepted. Group widths, separators, and hex
+digits are validated strictly; mixed separators, embedded whitespace, CIDR
+suffixes, zone identifiers, and non-text values return `nothing`.
+
+```redblue
+say net_mac_addr.parse_mac("00:1A:2B:3C:4D:5E")
+// [0, 26, 43, 60, 77, 94]
+
+say net_mac_addr.parse_mac("001a.2bff.fe3c.4d5e")
+// [0, 26, 43, 255, 254, 60, 77, 94]
+
+say net_mac_addr.parse_mac("00:11:22:33:44")
+// nothing
+```
+
+### `format_colon(value)` and `format_dash(value)`
+
+Formats text or an octet list as lowercase colon- or hyphen-separated text.
+Invalid input returns `nothing`.
+
+```redblue
+say net_mac_addr.format_colon([0, 26, 43, 60, 77, 94])
+// 00:1a:2b:3c:4d:5e
+
+say net_mac_addr.format_dash("001A2B3C4D5E")
+// 00-1a-2b-3c-4d-5e
+```
+
+### `format_cisco(value)` and `format_compact(value)`
+
+Formats text or an octet list as Cisco dotted groups of four hex digits or as
+compact hexadecimal. Invalid input returns `nothing`.
+
+```redblue
+say net_mac_addr.format_cisco("00:1a:2b:3c:4d:5e")
+// 001a.2b3c.4d5e
+
+say net_mac_addr.format_compact("00:1a:2b:3c:4d:5e")
+// 001a2b3c4d5e
+```
+
+### `is_multicast(value)` and `is_unicast(value)`
+
+Return `yes` or `no` based on the IEEE 802 I/G bit, the least significant bit
+of the first octet. Invalid input returns `no`.
+
+```redblue
+say net_mac_addr.is_multicast("01:00:5e:00:00:01") // yes
+say net_mac_addr.is_unicast("00:11:22:33:44:55")   // yes
+```
+
+### `is_broadcast(value)`
+
+Returns `yes` only when every octet is `255` (for example
+`ff:ff:ff:ff:ff:ff`). Invalid input returns `no`.
+
+### `is_locally_administered(value)` and `is_universally_administered(value)`
+
+Return `yes` or `no` based on the IEEE 802 U/L bit, bit 1 of the first octet.
+A set bit means locally administered; a clear bit means universally
+administered. Invalid input returns `no`.
+
+```redblue
+say net_mac_addr.is_locally_administered("02:00:00:00:00:01")     // yes
+say net_mac_addr.is_universally_administered("00:11:22:33:44:55") // yes
+```
+
+### `oui_prefix(value)` and `oui_octets(value)`
+
+Expose the first 24 bits (the organizationally unique identifier).
+`oui_prefix` returns lowercase colon-separated text and `oui_octets` returns a
+list of three integers. Invalid input returns `nothing`.
+
+```redblue
+say net_mac_addr.oui_prefix("00:1A:2B:3C:4D:5E")
+// 00:1a:2b
+
+say net_mac_addr.oui_octets("00:1A:2B:3C:4D:5E")
+// [0, 26, 43]
+```
+
+### `eui64_from_mac(value)` and `mac_from_eui64(value)`
+
+Convert a six-octet MAC-48 to an eight-octet IEEE EUI-64 by inserting
+`ff:fe` after the OUI, and convert back. `mac_from_eui64` requires the
+`ff:fe` marker at octet positions 3 and 4. Invalid input returns `nothing`.
+
+```redblue
+say net_mac_addr.eui64_from_mac("00:1a:2b:3c:4d:5e")
+// [0, 26, 43, 255, 254, 60, 77, 94]
+
+say net_mac_addr.mac_from_eui64("00:1a:2b:ff:fe:3c:4d:5e")
+// [0, 26, 43, 60, 77, 94]
+```
+
+### `eui64_from_mac_modified(value)` and `mac_from_eui64_modified(value)`
+
+Convert to and from the RFC 4291 modified EUI-64 used in IPv6 interface
+identifiers. These functions insert or remove `ff:fe` and invert the U/L bit of
+the first octet.
+
+```redblue
+say net_mac_addr.eui64_from_mac_modified("00:1a:2b:3c:4d:5e")
+// [2, 26, 43, 255, 254, 60, 77, 94]
+```
+
+## Behavior notes
+
+- Parsing is strict: a colon form must use two hex digits per group, a dotted
+  form must use four hex digits per group, and a compact form must contain
+  exactly 12 or 16 hex digits.
+- Leading zeros inside octets are required in separated forms and preserved in
+  output. Compact and dotted input is accepted in either case.
+- No filesystem, network, host-language, or FFI access is required.
+
+## Tests
+
+Run from the package directory:
+
+```bash
+rb test tests/net_mac_addr_test.rb
+```
+
+The suite covers nominal parsing and formatting, EUI-64 conversion, all
+presentation styles, malformed input, boundary octets, bit classification, and
+stress round-trips over every first-octet value.
+
+## Attribution
+
+The implementation follows IEEE 802 and RFC 7042 textual conventions and
+RFC 4291 modified EUI-64 semantics. It is informed by Python `netaddr`
+(BSD-3-Clause), the Rust `macaddr` crate (MIT/Apache-2.0), and Go's
+`net.ParseMAC` (BSD-3-Clause). The implementation is original pure Redblue.
+
+## License
+
+MIT
