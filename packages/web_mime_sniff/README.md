@@ -85,6 +85,21 @@ is_text_mime("image/png")                  // no
 is_text_mime("garbage")                    // no
 ```
 
+## Edge-case handling
+
+- Repeated dots resolve from the final component (`file..txt` is `text/plain`).
+- Hidden files keep their leading-dot semantics: `mime_from_path(".gitignore")`
+  and `mime_from_path(".env")` return `nothing`, while an explicit extension such
+  as `.hidden.txt` still resolves.
+- Windows separators, mixed case, trailing slashes, and extensionless URL paths
+  are normalised consistently across both path helpers.
+- Matrix/path parameters are ignored only after the filename portion, so
+  `file.txt;v=1` resolves while `file;v=1.txt` does not.
+- Structured media types such as `application/ld+json`,
+  `application/manifest+json`, `application/geo+json`, and
+  `application/vnd.google-earth.kml+xml` resolve to their registered extensions
+  before falling back to generic `+json`/`+xml` suffixes.
+
 ## Registry coverage
 
 The built-in table covers common IANA media types for text, source code,

@@ -280,10 +280,12 @@ module web_mime_sniff
             give back value
         end
         set wms_dot to text.last_index_of(value, ".")
-        if wms_dot is not nothing and wms_semi < wms_dot then
-            set wms_tail to text.slice(value, wms_semi, length(value) - wms_semi)
-            if text.index_of(wms_tail, "=") is nothing then
-                give back value
+        if wms_dot is not nothing then
+            if wms_semi < wms_dot then
+                set wms_tail to text.slice(value, wms_semi, length(value) - wms_semi)
+                if text.index_of(wms_tail, "=") is nothing then
+                    give back value
+                end
             end
         end
         give back text.slice(value, 0, wms_semi)

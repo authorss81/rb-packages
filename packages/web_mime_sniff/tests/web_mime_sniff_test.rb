@@ -246,3 +246,81 @@ test "quoted semicolons in parameters are preserved"
     expect web_mime_sniff.is_text_mime("image/png; note=\"a;b\"") to be no
     expect web_mime_sniff.extension_from_mime("text/html; note=\"a;b\"; charset=utf-8") to be "html"
 end
+
+test "mime_from_extension handles hidden names, repeated dots, and mixed case"
+    import web_mime_sniff
+    expect web_mime_sniff.mime_from_extension("file..txt") to be "text/plain"
+    expect web_mime_sniff.mime_from_extension(".hidden.txt") to be "text/plain"
+    expect web_mime_sniff.mime_from_extension("UPPER.HTML") to be "text/html"
+    expect web_mime_sniff.mime_from_extension("file.tar.bz2") to be "application/x-bzip2"
+    expect web_mime_sniff.mime_from_extension("file.tar.xz") to be "application/x-xz"
+    expect web_mime_sniff.mime_from_extension("file.7z") to be "application/x-7z-compressed"
+    expect web_mime_sniff.mime_from_extension("file.webmanifest") to be "application/manifest+json"
+    expect web_mime_sniff.mime_from_extension("file.txt/") to be nothing
+    expect web_mime_sniff.mime_from_extension("file.txt/extra") to be nothing
+end
+
+test "mime_from_path handles Windows separators, hidden files, and parameter placement"
+    import web_mime_sniff
+    expect web_mime_sniff.mime_from_path("C:\\Users\\me\\file.TXT") to be "text/plain"
+    expect web_mime_sniff.mime_from_path("C:\\Users\\me\\file") to be nothing
+    expect web_mime_sniff.mime_from_path("C:\\Users\\me\\.bashrc") to be nothing
+    expect web_mime_sniff.mime_from_path("/tmp/.env") to be nothing
+    expect web_mime_sniff.mime_from_path("file..txt") to be "text/plain"
+    expect web_mime_sniff.mime_from_path("file.txt?x=1") to be "text/plain"
+    expect web_mime_sniff.mime_from_path("file.txt#frag") to be "text/plain"
+    expect web_mime_sniff.mime_from_path("file.txt;v=1") to be "text/plain"
+    expect web_mime_sniff.mime_from_path("file;v=1.txt") to be nothing
+end
+
+test "extension_from_mime covers structured types and canonical office formats"
+    import web_mime_sniff
+    expect web_mime_sniff.extension_from_mime("application/vnd.openxmlformats-officedocument.wordprocessingml.document") to be "docx"
+    expect web_mime_sniff.extension_from_mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") to be "xlsx"
+    expect web_mime_sniff.extension_from_mime("application/ld+json") to be "jsonld"
+    expect web_mime_sniff.extension_from_mime("application/manifest+json") to be "webmanifest"
+    expect web_mime_sniff.extension_from_mime("application/vnd.api+json") to be "json"
+    expect web_mime_sniff.extension_from_mime("application/geo+json") to be "geojson"
+    expect web_mime_sniff.extension_from_mime("application/x-ipynb+json") to be "ipynb"
+    expect web_mime_sniff.extension_from_mime("application/vnd.google-earth.kml+xml") to be "kml"
+    expect web_mime_sniff.extension_from_mime("application/epub+zip") to be "epub"
+    expect web_mime_sniff.extension_from_mime("application/octet-stream") to be "bin"
+    expect web_mime_sniff.extension_from_mime("TEXT/PLAIN; CHARSET=UTF-8") to be "txt"
+    expect web_mime_sniff.extension_from_mime("text/html;charset=utf-8") to be "html"
+    expect web_mime_sniff.extension_from_mime("text/html ;charset=utf-8") to be "html"
+    expect web_mime_sniff.extension_from_mime(" application/json ") to be "json"
+end
+
+test "is_text_mime covers source, feed, and structured suffix families"
+    import web_mime_sniff
+    expect web_mime_sniff.is_text_mime("application/javascript") to be yes
+    expect web_mime_sniff.is_text_mime("application/x-yaml") to be yes
+    expect web_mime_sniff.is_text_mime("application/toml") to be yes
+    expect web_mime_sniff.is_text_mime("application/rtf") to be yes
+    expect web_mime_sniff.is_text_mime("text/rtf") to be yes
+    expect web_mime_sniff.is_text_mime("application/x-sh") to be yes
+    expect web_mime_sniff.is_text_mime("application/x-tex") to be yes
+    expect web_mime_sniff.is_text_mime("application/atom+xml") to be yes
+    expect web_mime_sniff.is_text_mime("application/manifest+json") to be yes
+    expect web_mime_sniff.is_text_mime("application/x-ipynb+json") to be yes
+    expect web_mime_sniff.is_text_mime("application/x-www-form-urlencoded; charset=utf-8") to be yes
+    expect web_mime_sniff.is_text_mime("multipart/form-data; boundary=abc") to be no
+    expect web_mime_sniff.is_text_mime("application/octet-stream; charset=utf-8") to be no
+end
+
+test "path parameters on extensionless names do not crash"
+    import web_mime_sniff
+    expect web_mime_sniff.mime_from_extension("file;v=1") to be nothing
+    expect web_mime_sniff.mime_from_path("/download;jsessionid=ABC") to be nothing
+    expect web_mime_sniff.mime_from_extension("https://example.com/download;jsessionid=ABC") to be nothing
+    expect web_mime_sniff.mime_from_path("https://example.com/download;jsessionid=ABC?x=1") to be nothing
+    expect web_mime_sniff.mime_from_extension("data:text/plain;base64,SGVsbG8=") to be nothing
+    expect web_mime_sniff.mime_from_extension(";") to be nothing
+    expect web_mime_sniff.mime_from_path(";") to be nothing
+    expect web_mime_sniff.mime_from_path("file;v=1") to be nothing
+    expect web_mime_sniff.mime_from_extension("file;") to be nothing
+    expect web_mime_sniff.mime_from_path("//example.com/download;jsessionid=ABC") to be nothing
+    expect web_mime_sniff.mime_from_extension("file.txt;v=1") to be "text/plain"
+    expect web_mime_sniff.mime_from_extension("semi;colon.txt") to be "text/plain"
+    expect web_mime_sniff.mime_from_extension("file;v=1.txt") to be nothing
+end
