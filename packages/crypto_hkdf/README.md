@@ -1,0 +1,86 @@
+# crypto_hkdf
+
+HKDF-SHA256 key derivation written in pure Redblue.
+
+The implementation follows RFC 5869 and uses HMAC-SHA256 as its underlying
+pseudorandom function. SHA-256 follows FIPS PUB 180-4 and RFC 6234. Everything
+is implemented with Redblue integer, text, list, and record primitives: no
+native extensions, FFI bindings, or external processes are involved.
+
+## Install and import
+
+The package publishes its module from `src/crypto_hkdf.rb`; `modules/crypto_hkdf.rb`
+is the import path used by `rb test` and `rb run` from the package directory.
+
+```redblue
+import crypto_hkdf to H
+```
+
+Every function that accepts key material, salt, info, or a pseudorandom key
+takes either text, which is processed as its UTF-8 bytes, or a list of
+whole-number byte values from `0` to `255`. Outputs are always lists of byte
+values.
+
+## API
+
+### `hkdf_extract(salt, ikm)`
+
+Returns the 32-byte pseudorandom key (`PRK`) for the input keying material
+(`ikm`) and optional `salt`. Pass `nothing` or an empty value for `salt` to use
+the RFC 5869 default of `HashLen` zero bytes.
+
+```redblue
+set ikm to hex.decode("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
+set salt to hex.decode("000102030405060708090a0b0c")
+set prk to H.hkdf_extract(salt, ikm)
+expect hex.encode(prk) to be "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+```
+
+### `hkdf_expand(prk, info, length)`
+
+Expands a pseudorandom key into `length` output bytes. `info` is optional
+context-specific data; pass `[]`, `""`, or `nothing` when there is none.
+
+```redblue
+set info to hex.decode("f0f1f2f3f4f5f6f7f8f9")
+set okm to H.hkdf_expand(prk, info, 42)
+expect hex.encode(okm) to be "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+```
+
+### `hkdf_derive(ikm, salt, info, length)`
+
+Convenience wrapper that performs `hkdf_expand(hkdf_extract(salt, ikm), info, length)`.
+The argument order is input keying material first, then salt, info, and output
+length, matching common high-level HKDF APIs.
+
+```redblue
+expect hex.encode(H.hkdf_derive("password", "salt", "info", 40)) to be "38cfafc6eba0b5e2ae3b8e179ec92af63213abc9729f1c26c76ac5e8fb8637586c416f57b3fe81c0"
+```
+
+### `hkdf_sha256(ikm, salt, info, length)`
+
+Alias for `hkdf_derive` that makes the SHA-256 PRF explicit. It returns exactly
+the same bytes as `hkdf_derive`.
+
+```redblue
+expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("password", "salt", "info", 40)
+```
+
+## Behaviour and edge cases
+
+- RFC 5869 test cases 1, 2, and 3 are covered, including empty salt and info.
+- A `nothing` salt is treated as 32 zero bytes, and a `nothing` info value as
+  empty info.
+- An output length of `0` returns an empty byte list.
+- The maximum output length is `255 * HashLen`, or `8160` bytes for SHA-256.
+  Larger lengths are refused with a runtime error.
+- Negative, fractional, text, and `nothing` lengths are refused with a runtime
+  error.
+- An empty pseudorandom key is refused with a runtime error.
+- Byte lists must contain whole numbers in `0` to `255`; invalid text/list
+  inputs are refused with a runtime error.
+- Salts longer than the 64-byte HMAC block size are hashed first, as required by
+  HMAC.
+- All arithmetic is pure Redblue. Since Redblue has no bitwise operators, XOR
+  is implemented with exact integer arithmetic and SHA-256 rotations use
+  division and multiplication by powers of two.
