@@ -1,0 +1,9 @@
+[package]
+name = "web_cookie"
+version = "0.1.0"
+description = "Pure Redblue HTTP Cookie header parser and Set-Cookie formatter."
+license = "MIT"
+concept_id = "web_web_cookie"
+language = "0.4"
+main = "src/web_cookie.rb"
+entry = "src/web_cookie.rb"

@@ -1,0 +1,9 @@
+{
+  "name": "web_cookie",
+  "version": "0.1.0",
+  "description": "Pure Redblue HTTP Cookie header parser and Set-Cookie formatter.",
+  "author": "authorss81",
+  "license": "MIT",
+  "main": "src/web_cookie.rb",
+  "concept_id": "web_web_cookie"
+}
