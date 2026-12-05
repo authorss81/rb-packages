@@ -1,0 +1,17 @@
+{
+  "name": "web_query_string",
+  "version": "0.1.0",
+  "description": "Pure Redblue URL query string parsing, encoding, and parameter merging.",
+  "author": "authorss81",
+  "license": "MIT",
+  "main": "src/web_query_string.rb",
+  "concept_id": "web_web_query_string",
+  "keywords": [
+    "redblue",
+    "web",
+    "url",
+    "query-string",
+    "percent-encoding",
+    "form-encoding"
+  ]
+}

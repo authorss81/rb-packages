@@ -1,0 +1,11 @@
+[package]
+name = "web_query_string"
+version = "0.1.0"
+description = "Pure Redblue URL query string parsing, encoding, and parameter merging."
+license = "MIT"
+concept_id = 'web_web_query_string'
+authors = ["authorss81"]
+language = "0.4"
+entry = "src/web_query_string.rb"
+main = "src/web_query_string.rb"
+attribution = "RFC 3986 URI generic syntax; application/x-www-form-urlencoded semantics modeled on Python urllib.parse (PSF-2.0), Go net/url (BSD-3-Clause), and the WHATWG URL Standard. Implementation is original pure Redblue."
