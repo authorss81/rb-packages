@@ -1,0 +1,13 @@
+[package]
+name = "crypto_crc32_checksum"
+version = "0.1.0"
+description = "IEEE CRC-32 checksum, incremental update, hexadecimal, and verification helpers in pure Redblue."
+license = "MIT"
+concept_id = 'crypto_crypto_crc32_checksum'
+authors = ["authorss81"]
+entry = "src/crypto_crc32_checksum.rb"
+# CRC-32 parameters (polynomial 0xEDB88320, init/final 0xFFFFFFFF) follow the
+# IEEE 802.3 / zlib CRC-32 definition by Jean-loup Gailly and Mark Adler. The
+# incremental crc32_update(previous, data) API is modeled on zlib crc32() and
+# Python's zlib.crc32(data, value) (zlib license, BSD-style).
+attribution = "IEEE 802.3 / zlib CRC-32; incremental API modeled on zlib (zlib license) and Python zlib.crc32 (PSF-2.0)."

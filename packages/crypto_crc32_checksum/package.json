@@ -1,0 +1,9 @@
+{
+  "name": "crypto_crc32_checksum",
+  "version": "0.1.0",
+  "description": "IEEE CRC-32 checksum, incremental update, hexadecimal, and verification helpers in pure Redblue.",
+  "author": "authorss81",
+  "license": "MIT",
+  "main": "src/crypto_crc32_checksum.rb",
+  "concept_id": "crypto_crypto_crc32_checksum"
+}
