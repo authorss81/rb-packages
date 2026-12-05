@@ -1,0 +1,15 @@
+[package]
+name = "math_prime"
+version = "0.1.0"
+description = "Pure Redblue prime number utilities: primality testing, next-prime search, integer factorization, and prime sieving."
+license = "MIT"
+concept_id = 'math_math_prime'
+authors = ["authorss81"]
+entry = "src/math_prime.rb"
+
+[package.metadata]
+domain = "math"
+category = "number_theory"
+upstream = "SymPy sympy.ntheory (BSD-3-Clause) and the trial-division / sieve-of-Eratosthenes algorithms described in CPython's mathematical reference implementations"
+upstream_license = "BSD-3-Clause"
+port_notes = "Algorithms reimplemented from scratch in pure Redblue; no upstream source code or FFI is used."
