@@ -1,0 +1,8 @@
+{
+  "name": "web_mime_type",
+  "version": "0.1.0",
+  "description": "MIME type lookup, extension resolution, charset defaults, and text detection.",
+  "author": "authorss81",
+  "license": "MIT",
+  "main": "src/web_mime_type.rb"
+}
