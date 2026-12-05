@@ -1,0 +1,121 @@
+# net_hostname_validate
+
+Pure-Redblue hostname validation and normalization. The package implements the
+RFC 1034 / RFC 1123 hostname label rules and RFC 3492 Punycode directly in
+Redblue, with no C, Rust, or other FFI shims.
+
+- Labels are 1 to 63 octets from the LDH set (`A-Z`, `a-z`, `0-9`, `-`).
+- A label cannot begin or end with a hyphen.
+- The whole name is limited to 253 octets, excluding an optional trailing dot.
+- Names may be relative or absolute. A single trailing dot is accepted; interior
+  empty labels and double trailing dots are rejected.
+- Unicode labels are UTS46-mapped and encoded as `xn--` A-labels: text is
+  lowercased except for Cherokee, which uses its canonical uppercase form, and
+  Thai/Lao SARA AM (U+0E33/U+0EB3) is compatibility-decomposed. Already encoded A-labels are
+  decoded, mapped, checked for canonical A-label round-tripping, and revalidated
+  as U-labels, so malformed or non-canonical `xn--` labels are rejected.
+- A non-A-label may not use `--` in positions 3 and 4; those positions are
+  reserved for the `xn--` prefix.
+- Unicode handling is a documented IDNA2008-style subset: precomposed letters,
+  decimal digits, and decomposable Thai/Lao SARA AM forms are accepted.
+  Combining marks other than the Thai/Lao marks produced by SARA AM
+  decomposition, non-NFC sequences, controls, format and private-use characters,
+  unassigned code points, symbols, separators, punctuation, joiners, other
+  compatibility/fullwidth forms, and labels that mix right-to-left and
+  left-to-right letters are rejected.
+- Leading digits are allowed, as required by RFC 1123 for host names such as
+  `3com.com`.
+
+## Import
+
+```redblue
+import net_hostname_validate
+```
+
+## API
+
+### `hostname_to_ascii(name)`
+
+Converts a hostname to lowercase ASCII / IDNA A-label form. Unicode labels are
+Punycode-encoded and ASCII labels are normalized. A trailing dot is preserved.
+Invalid names return `nothing`.
+
+```redblue
+net_hostname_validate.hostname_to_ascii("Example.COM.")   // "example.com."
+net_hostname_validate.hostname_to_ascii("münchen.de")     // "xn--mnchen-3ya.de"
+net_hostname_validate.hostname_to_ascii("例え.テスト")     // "xn--r8jz45g.xn--zckzah"
+net_hostname_validate.hostname_to_ascii("bad..example")   // nothing
+```
+
+### `hostname_normalize(name)`
+
+Returns a canonical lowercase ASCII hostname for comparisons and cache keys:
+surrounding whitespace is trimmed, the name is converted with
+`hostname_to_ascii`, and one trailing dot is removed. The root name normalizes
+to `"."`. Invalid names return `nothing`.
+
+```redblue
+net_hostname_validate.hostname_normalize("  Example.COM.  ") // "example.com"
+net_hostname_validate.hostname_normalize("MÜNCHEN.DE")       // "xn--mnchen-3ya.de"
+net_hostname_validate.hostname_normalize("localhost")        // "localhost"
+net_hostname_validate.hostname_normalize(".")                // "."
+net_hostname_validate.hostname_normalize("bad..example")     // nothing
+```
+
+### `hostname_split_labels(name)`
+
+Validates a hostname and returns its labels as lowercase ASCII strings. Unicode
+labels are converted to A-labels first and a trailing dot is omitted. The root
+name returns an empty list. Invalid names return `nothing`.
+
+```redblue
+net_hostname_validate.hostname_split_labels("WWW.Example.COM.") // ["www", "example", "com"]
+net_hostname_validate.hostname_split_labels("münchen.de")       // ["xn--mnchen-3ya", "de"]
+net_hostname_validate.hostname_split_labels(".")                // []
+net_hostname_validate.hostname_split_labels("-bad.example")     // nothing
+```
+
+### `hostname_is_valid(name)`
+
+Returns `yes` when `name` is a valid relative or absolute hostname and `no`
+otherwise. It is a strict predicate: leading or trailing whitespace is invalid.
+
+```redblue
+net_hostname_validate.hostname_is_valid("example.com")       // yes
+net_hostname_validate.hostname_is_valid("example.com.")      // yes
+net_hostname_validate.hostname_is_valid("3com.com")          // yes
+net_hostname_validate.hostname_is_valid("münchen.de")        // yes
+net_hostname_validate.hostname_is_valid("xn--mnchen-3ya.de") // yes
+net_hostname_validate.hostname_is_valid("bad..example")      // no
+net_hostname_validate.hostname_is_valid("_sip._tcp.example") // no
+net_hostname_validate.hostname_is_valid(" bad.example")      // no
+```
+
+## Behavior notes
+
+- Underscore labels such as SRV service prefixes are DNS record names, not host
+  names, and are rejected.
+- A single trailing dot marks an absolute name and is preserved by
+  `hostname_to_ascii`; `hostname_normalize` removes it.
+- Unicode case mapping, Cherokee canonicalization, Thai/Lao SARA AM
+  decomposition, and Punycode are implemented in Redblue.
+- Punycode follows RFC 3492. IDNA label handling is modeled on Python `idna`
+  (BSD-3-Clause), the Rust `idna` crate (Apache-2.0/MIT), and Go `net`
+  (BSD-3-Clause). The implementation is original pure Redblue.
+- This package intentionally supports a hostname-focused subset rather than the
+  full IDNA2008 repertoire. Canonically equivalent input must already be NFC;
+  decomposed sequences are rejected instead of being normalized.
+- `hostname_split_labels` applies the same per-label and 253-octet total-name
+  limits as `hostname_to_ascii`, including after Unicode labels are encoded.
+
+## Tests
+
+Run from the package directory:
+
+```bash
+rb test tests/net_hostname_validate_test.rb
+```
+
+## License
+
+MIT
