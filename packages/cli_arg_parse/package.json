@@ -1,0 +1,16 @@
+{
+  "name": "cli_arg_parse",
+  "version": "0.1.0",
+  "description": "Pure Redblue command-line argument parsing helpers for flags, options and positionals",
+  "author": "Redblue Ecosystem Contributors",
+  "license": "MIT",
+  "main": "src/cli_arg_parse.rb",
+  "keywords": [
+    "redblue",
+    "cli",
+    "argv",
+    "flags",
+    "options",
+    "positionals"
+  ]
+}

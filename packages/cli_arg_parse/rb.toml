@@ -1,0 +1,8 @@
+[package]
+name = "cli_arg_parse"
+version = "0.1.0"
+description = "Pure Redblue command-line argument parsing helpers for flags, options and positionals"
+license = "MIT"
+authors = ["Redblue Ecosystem Contributors"]
+concept_id = 'cli_cli_arg_parse'
+attribution = "API design informed by Python argparse (PSF-2.0), Go flag (BSD-3-Clause) and Rust clap (MIT/Apache-2.0). Implementation is original pure Redblue."
