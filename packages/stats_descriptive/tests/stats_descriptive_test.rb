@@ -551,3 +551,284 @@ test "quantiles with an empty probability list is a no-op"
     expect S.quantiles([], []) to be []
     expect S.quantiles([1, 2, 3], []) to be []
 end
+test "every measure leaves the caller's sample untouched"
+    import stats_descriptive to S
+    set data to [9, 1, 5, 3, 7]
+    set snapshot to [9, 1, 5, 3, 7]
+    set total to S.sum_values(data)
+    set average to S.mean(data)
+    set spread to S.variance(data)
+    set sample_spread to S.sample_stddev(data)
+    set middle to S.median(data)
+    set bounds to S.min_max(data)
+    set width to S.value_range(data)
+    set quartile to S.quantile(data, 0.37)
+    set scored to S.percentile(data, 62.5)
+    set many to S.quantiles(data, [0.1, 0.9])
+    set report to S.summary(data)
+    expect total to be 25
+    expect average to be 5
+    expect spread to be 8
+    expect sample_spread to be math.sqrt(10)
+    expect middle to be 5
+    expect bounds.min to be 1
+    expect bounds.max to be 9
+    expect width to be 8
+    expect math.abs(quartile - 3.96) < 0.000000001 to be yes
+    expect scored to be 6
+    expect math.abs(many[0] - 1.8) < 0.000000001 to be yes
+    expect math.abs(many[1] - 8.2) < 0.000000001 to be yes
+    expect report.count to be 5
+    expect report.sum to be 25
+    expect report.mean to be 5
+    expect report.variance to be 8
+    expect report.stddev to be math.sqrt(8)
+    expect report.median to be 5
+    expect report.min to be 1
+    expect report.max to be 9
+    expect report.range to be 8
+    expect data to be snapshot
+end
+test "median averages middle values across zero and negative signs"
+    import stats_descriptive to S
+    expect S.median([-4, -1, 1, 4]) to be 0
+    expect S.median([-3, -2]) to be -2.5
+    expect S.median([-2, 2]) to be 0
+    expect S.median([-5, -1, -3]) to be -3
+end
+test "median and quantile handle duplicate runs at exact indexes"
+    import stats_descriptive to S
+    set data to [10, 20, 20, 40, 50]
+    expect S.median(data) to be 20
+    expect S.quantile(data, 0.25) to be 20
+    expect S.quantile(data, 0.5) to be 20
+    expect S.quantile(data, 0.75) to be 40
+    expect S.quantile([1, 1, 1, 1], 0.5) to be 1
+    expect S.median([1, 2, 2, 3]) to be 2
+end
+test "percentile accepts fractional percentages"
+    import stats_descriptive to S
+    set data to [0, 4, 8, 12]
+    expect S.percentile(data, 12.5) to be 1.5
+    expect S.percentile(data, 37.5) to be 4.5
+    expect S.percentile(data, 87.5) to be 10.5
+    expect S.percentile(data, 0) to be 0
+    expect S.percentile(data, 100) to be 12
+end
+test "quantiles preserves probability order and duplicates"
+    import stats_descriptive to S
+    set result to S.quantiles([9, 1, 5, 3, 7], [0.75, 0.25, 0.75, 0])
+    expect result[0] to be 7
+    expect result[1] to be 3
+    expect result[2] to be 7
+    expect result[3] to be 1
+end
+test "variance median and bounds are invariant under reordering"
+    import stats_descriptive to S
+    set first to [2, 4, 4, 4, 5, 5, 7, 9]
+    set second to [9, 2, 7, 4, 5, 4, 5, 4]
+    set third to [4, 5, 2, 9, 4, 7, 4, 5]
+    expect S.variance(first) to be S.variance(second)
+    expect S.variance(second) to be S.variance(third)
+    expect S.sample_variance(first) to be S.sample_variance(third)
+    expect S.stddev(first) to be S.stddev(third)
+    expect S.median(first) to be S.median(second)
+    expect S.quantile(first, 0.25) to be S.quantile(third, 0.25)
+    expect S.min_max(first).min to be S.min_max(second).min
+    expect S.min_max(first).max to be S.min_max(third).max
+    expect S.value_range(first) to be S.value_range(second)
+end
+test "summary handles mixed integers and fractions"
+    import stats_descriptive to S
+    set stats to S.summary([0.5, 1.5, 2.5, 3.5])
+    expect stats.count to be 4
+    expect stats.sum to be 8
+    expect stats.mean to be 2
+    expect stats.variance to be 1.25
+    expect stats.stddev to be math.sqrt(1.25)
+    expect stats.median to be 2
+    expect stats.min to be 0.5
+    expect stats.max to be 3.5
+    expect stats.range to be 3
+end
+test "variance stays exact for a small spread at the 2^53 boundary"
+    import stats_descriptive to S
+    set base to 9007199254740992
+    set data to [base, base + 2]
+    expect S.variance(data) to be 1
+    expect S.sample_variance(data) to be 2
+    expect S.stddev(data) to be 1
+    expect math.abs(S.sample_stddev(data) - math.sqrt(2)) < 0.000000001 to be yes
+    expect S.summary(data).variance to be 1
+end
+test "variance stays exact for a small spread at a 1e16 offset"
+    import stats_descriptive to S
+    set offset to math.pow(10, 16)
+    set pair to [offset, offset + 2]
+    expect S.variance(pair) to be 1
+    expect S.sample_variance(pair) to be 2
+    expect S.stddev(pair) to be 1
+    expect S.summary(pair).variance to be 1
+    set quad to [offset, offset, offset + 2, offset + 2]
+    expect S.variance(quad) to be 1
+    expect math.abs(S.sample_variance(quad) - 4 / 3) < 0.000000001 to be yes
+    expect S.stddev(quad) to be 1
+    expect S.summary(quad).variance to be 1
+end
+test "variance stays exact for a representable spread at a 1e20 offset"
+    import stats_descriptive to S
+    set offset to math.pow(10, 20)
+    set step to 32768
+    set pair to [offset, offset + step]
+    expect S.variance(pair) to be 268435456
+    expect S.sample_variance(pair) to be 536870912
+    expect S.stddev(pair) to be 16384
+    expect S.summary(pair).variance to be 268435456
+    set quad to [offset, offset, offset + step, offset + step]
+    expect S.variance(quad) to be 268435456
+    expect S.stddev(quad) to be 16384
+    expect S.summary(quad).variance to be 268435456
+end
+test "unrepresentable sums ranges and summaries raise"
+    import stats_descriptive to S
+    set huge to 1.7 * math.pow(10, 308)
+    set sum_caught to no
+    try
+        S.sum_values([huge, huge])
+    catch problem
+        set sum_caught to yes
+    end
+    set range_caught to no
+    try
+        S.value_range([0 - huge, huge])
+    catch problem
+        set range_caught to yes
+    end
+    set summary_caught to no
+    try
+        S.summary([huge, huge])
+    catch problem
+        set summary_caught to yes
+    end
+    expect sum_caught to be yes
+    expect range_caught to be yes
+    expect summary_caught to be yes
+end
+test "every alias rejects an empty sample"
+    import stats_descriptive to S
+    set minimum_caught to no
+    try
+        S.minimum([])
+    catch problem
+        set minimum_caught to yes
+    end
+    set maximum_caught to no
+    try
+        S.maximum([])
+    catch problem
+        set maximum_caught to yes
+    end
+    set range_caught to no
+    try
+        S.value_range([])
+    catch problem
+        set range_caught to yes
+    end
+    set population_variance_caught to no
+    try
+        S.population_variance([])
+    catch problem
+        set population_variance_caught to yes
+    end
+    set population_stddev_caught to no
+    try
+        S.population_stddev([])
+    catch problem
+        set population_stddev_caught to yes
+    end
+    set sample_stddev_caught to no
+    try
+        S.sample_stddev([])
+    catch problem
+        set sample_stddev_caught to yes
+    end
+    set percentile_caught to no
+    try
+        S.percentile([], 50)
+    catch problem
+        set percentile_caught to yes
+    end
+    set quantiles_caught to no
+    try
+        S.quantiles([], [0.5])
+    catch problem
+        set quantiles_caught to yes
+    end
+    expect minimum_caught to be yes
+    expect maximum_caught to be yes
+    expect range_caught to be yes
+    expect population_variance_caught to be yes
+    expect population_stddev_caught to be yes
+    expect sample_stddev_caught to be yes
+    expect percentile_caught to be yes
+    expect quantiles_caught to be yes
+end
+test "every alias rejects malformed samples and arguments"
+    import stats_descriptive to S
+    set minimum_caught to no
+    try
+        S.minimum([1, nothing])
+    catch problem
+        set minimum_caught to yes
+    end
+    set maximum_caught to no
+    try
+        S.maximum("1,2,3")
+    catch problem
+        set maximum_caught to yes
+    end
+    set range_caught to no
+    try
+        S.value_range({values: [1, 2]})
+    catch problem
+        set range_caught to yes
+    end
+    set population_variance_caught to no
+    try
+        S.population_variance([1, "2"])
+    catch problem
+        set population_variance_caught to yes
+    end
+    set population_stddev_caught to no
+    try
+        S.population_stddev(5)
+    catch problem
+        set population_stddev_caught to yes
+    end
+    set sample_stddev_caught to no
+    try
+        S.sample_stddev([1, yes])
+    catch problem
+        set sample_stddev_caught to yes
+    end
+    set percentile_caught to no
+    try
+        S.percentile([1, "2"], 50)
+    catch problem
+        set percentile_caught to yes
+    end
+    set quantiles_caught to no
+    try
+        S.quantiles([1, "2"], [0.5])
+    catch problem
+        set quantiles_caught to yes
+    end
+    expect minimum_caught to be yes
+    expect maximum_caught to be yes
+    expect range_caught to be yes
+    expect population_variance_caught to be yes
+    expect population_stddev_caught to be yes
+    expect sample_stddev_caught to be yes
+    expect percentile_caught to be yes
+    expect quantiles_caught to be yes
+end

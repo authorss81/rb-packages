@@ -158,16 +158,14 @@ module stats_descriptive
         end
         give back {scale: sd_max_dev, total: sd_state.sum + sd_state.comp}
     end
-    to _sd_squared_deviation_sum(values, center)
-        set sd_parts to _sd_squared_deviations(values, center)
-        if sd_parts.scale is 0 then
-            give back 0
-        end
-        give back sd_parts.total * sd_parts.scale * sd_parts.scale
-    end
     to _sd_variance_of(values, denominator)
-        set sd_center to _sd_mean_of(values)
-        set sd_parts to _sd_squared_deviations(values, sd_center)
+        set sd_origin to values[0]
+        set sd_shifted to []
+        for each sd_item in values
+            set sd_shifted to push(sd_shifted, sd_item - sd_origin)
+        end
+        set sd_center to _sd_mean_of(sd_shifted)
+        set sd_parts to _sd_squared_deviations(sd_shifted, sd_center)
         if sd_parts.scale is 0 then
             give back 0
         end
