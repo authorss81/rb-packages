@@ -15,13 +15,18 @@
 // by Bitcoin Core (MIT), the Python base58 package (MIT), the Rust bs58 crate
 // (MIT/Apache-2.0), and the Go btcutil/base58 package (ISC). Base58Check adds
 // the first four bytes of SHA-256(SHA-256(payload)) as a checksum. The
-// implementation is original pure Redblue and uses only byte-array arithmetic.
+// implementation is original pure Redblue and uses only bounded integer and
+// byte-array arithmetic.
 module crypto_base58
     set _b58_alphabet to "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     set _b58_max_text to 4160
     set _b58_max_bytes to 3000
-    set _b58_chunk_size to 7
-    set _b58_chunk_divisor to 2207984167552
+    set _b58_limb_bits to 23
+    set _b58_limb_base to 8388608
+    set _b58_digit_chunk_size to 5
+    set _b58_digit_chunk_divisor to 656356768
+    set _b58_pow2_table to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824]
+    set _b58_pow58_table to [1, 58, 3364, 195112, 11316496, 656356768]
     to _b58_fail(reason)
         assert(no, "crypto_base58: " + reason)
         give back nothing
@@ -37,6 +42,34 @@ module crypto_base58
             give back no
         end
         give back yes
+    end
+    to _b58_trim_leading_zeros(limbs)
+        set b58_tl_index to 0
+        while b58_tl_index < length(limbs)
+            if limbs[b58_tl_index] is not 0 then
+                break
+            end
+            set b58_tl_index to b58_tl_index + 1
+        end
+        if b58_tl_index is 0 then
+            give back limbs
+        end
+        set b58_tl_rest to skip(limbs, b58_tl_index)
+        give back b58_tl_rest
+    end
+    to _b58_scan_digits(value, label)
+        set b58_sd_digits to []
+        set b58_sd_index to 0
+        while b58_sd_index < length(value)
+            set b58_sd_character to text.slice(value, b58_sd_index, 1)
+            set b58_sd_digit to text.index_of(_b58_alphabet, b58_sd_character)
+            if b58_sd_digit is nothing then
+                _b58_fail(label + " has an invalid character at position " + to_text(b58_sd_index))
+            end
+            append("b58_sd_digits", b58_sd_digit)
+            set b58_sd_index to b58_sd_index + 1
+        end
+        give back b58_sd_digits
     end
     to _b58_bytes(data, label)
         if is_text(data) then
@@ -116,40 +149,48 @@ module crypto_base58
             end
             set b58_e_zeros to b58_e_zeros + 1
         end
-        set b58_e_body to []
-        set b58_e_start to b58_e_zeros
-        while b58_e_start < length(data)
-            append("b58_e_body", data[b58_e_start])
-            set b58_e_start to b58_e_start + 1
+        set b58_e_body to skip(data, b58_e_zeros)
+        set b58_e_limbs to []
+        set b58_e_buffer to 0
+        set b58_e_bits to 0
+        set b58_e_index to length(b58_e_body) - 1
+        while b58_e_index >= 0
+            set b58_e_buffer to b58_e_buffer + b58_e_body[b58_e_index] * _b58_pow2_table[b58_e_bits]
+            set b58_e_bits to b58_e_bits + 8
+            while b58_e_bits >= _b58_limb_bits
+                append("b58_e_limbs", b58_e_buffer % _b58_limb_base)
+                set b58_e_buffer to math.floor(b58_e_buffer / _b58_limb_base)
+                set b58_e_bits to b58_e_bits - _b58_limb_bits
+            end
+            set b58_e_index to b58_e_index - 1
         end
+        if b58_e_buffer > 0 then
+            append("b58_e_limbs", b58_e_buffer)
+        end
+        set b58_e_limbs to reverse(b58_e_limbs)
         set b58_e_digits to []
-        while length(b58_e_body) > 0
+        while length(b58_e_limbs) > 0
             set b58_e_quotient to []
-            set b58_e_remainder to 0
+            set b58_e_carry to 0
             set b58_e_index to 0
-            while b58_e_index < length(b58_e_body)
-                set b58_e_accumulator to b58_e_remainder * 256 + b58_e_body[b58_e_index]
-                set b58_e_quotient_digit to math.floor(b58_e_accumulator / _b58_chunk_divisor)
-                set b58_e_remainder to b58_e_accumulator % _b58_chunk_divisor
-                if length(b58_e_quotient) > 0 or b58_e_quotient_digit is not 0 then
-                    append("b58_e_quotient", b58_e_quotient_digit)
-                end
+            while b58_e_index < length(b58_e_limbs)
+                set b58_e_accumulator to b58_e_carry * _b58_limb_base + b58_e_limbs[b58_e_index]
+                set b58_e_quotient_digit to math.floor(b58_e_accumulator / _b58_digit_chunk_divisor)
+                append("b58_e_quotient", b58_e_quotient_digit)
+                set b58_e_carry to b58_e_accumulator - b58_e_quotient_digit * _b58_digit_chunk_divisor
                 set b58_e_index to b58_e_index + 1
             end
-            if length(b58_e_quotient) is 0 then
-                while b58_e_remainder > 0
-                    append("b58_e_digits", b58_e_remainder % 58)
-                    set b58_e_remainder to math.floor(b58_e_remainder / 58)
-                end
-            else
-                set b58_e_digit_count to 0
-                while b58_e_digit_count < _b58_chunk_size
-                    append("b58_e_digits", b58_e_remainder % 58)
-                    set b58_e_remainder to math.floor(b58_e_remainder / 58)
-                    set b58_e_digit_count to b58_e_digit_count + 1
-                end
+            set b58_e_limbs to _b58_trim_leading_zeros(b58_e_quotient)
+            set b58_e_needed to 0
+            if length(b58_e_limbs) > 0 then
+                set b58_e_needed to _b58_digit_chunk_size
             end
-            set b58_e_body to b58_e_quotient
+            set b58_e_digit_count to 0
+            while b58_e_carry > 0 or b58_e_digit_count < b58_e_needed
+                append("b58_e_digits", b58_e_carry % 58)
+                set b58_e_carry to math.floor(b58_e_carry / 58)
+                set b58_e_digit_count to b58_e_digit_count + 1
+            end
         end
         set b58_e_parts to []
         set b58_e_chunk to ""
@@ -177,58 +218,72 @@ module crypto_base58
         end
         give back text.join(b58_e_parts, "")
     end
-    to _b58_decode_bytes(value, label)
+    to _b58_decode_bytes(value, label, limit)
         set b58_d_text to _b58_text(value, label)
         set b58_d_length to length(b58_d_text)
         if b58_d_length > _b58_max_text then
             _b58_fail(label + " must be at most " + to_text(_b58_max_text) + " characters")
         end
+        set b58_d_digits to _b58_scan_digits(b58_d_text, label)
         set b58_d_zeros to 0
         while b58_d_zeros < b58_d_length
-            if text.slice(b58_d_text, b58_d_zeros, 1) is not "1" then
+            if b58_d_digits[b58_d_zeros] is not 0 then
                 break
             end
             set b58_d_zeros to b58_d_zeros + 1
         end
-        set b58_d_little to []
+        set b58_d_limbs to []
         set b58_d_index to b58_d_zeros
         while b58_d_index < b58_d_length
-            set b58_d_chunk_length to _b58_chunk_size
+            set b58_d_chunk_length to _b58_digit_chunk_size
             if b58_d_length - b58_d_index < b58_d_chunk_length then
                 set b58_d_chunk_length to b58_d_length - b58_d_index
             end
             set b58_d_chunk_value to 0
             set b58_d_chunk_index to 0
             while b58_d_chunk_index < b58_d_chunk_length
-                set b58_d_character to text.slice(b58_d_text, b58_d_index + b58_d_chunk_index, 1)
-                set b58_d_digit to text.index_of(_b58_alphabet, b58_d_character)
-                if b58_d_digit is nothing then
-                    _b58_fail(label + " has an invalid character at position " + to_text(b58_d_index + b58_d_chunk_index))
-                end
-                set b58_d_chunk_value to b58_d_chunk_value * 58 + b58_d_digit
+                set b58_d_chunk_value to b58_d_chunk_value * 58 + b58_d_digits[b58_d_index + b58_d_chunk_index]
                 set b58_d_chunk_index to b58_d_chunk_index + 1
             end
-            set b58_d_multiplier to 1
-            set b58_d_multiplier_index to 0
-            while b58_d_multiplier_index < b58_d_chunk_length
-                set b58_d_multiplier to b58_d_multiplier * 58
-                set b58_d_multiplier_index to b58_d_multiplier_index + 1
-            end
+            set b58_d_multiplier to _b58_pow58_table[b58_d_chunk_length]
             set b58_d_carry to b58_d_chunk_value
             set b58_d_updated to []
             set b58_d_inner to 0
-            while b58_d_inner < length(b58_d_little)
-                set b58_d_accumulator to b58_d_little[b58_d_inner] * b58_d_multiplier + b58_d_carry
-                append("b58_d_updated", b58_d_accumulator % 256)
-                set b58_d_carry to math.floor(b58_d_accumulator / 256)
+            while b58_d_inner < length(b58_d_limbs)
+                set b58_d_accumulator to b58_d_limbs[b58_d_inner] * b58_d_multiplier + b58_d_carry
+                append("b58_d_updated", b58_d_accumulator % _b58_limb_base)
+                set b58_d_carry to math.floor(b58_d_accumulator / _b58_limb_base)
                 set b58_d_inner to b58_d_inner + 1
             end
             while b58_d_carry > 0
-                append("b58_d_updated", b58_d_carry % 256)
-                set b58_d_carry to math.floor(b58_d_carry / 256)
+                append("b58_d_updated", b58_d_carry % _b58_limb_base)
+                set b58_d_carry to math.floor(b58_d_carry / _b58_limb_base)
             end
-            set b58_d_little to b58_d_updated
+            set b58_d_limbs to b58_d_updated
             set b58_d_index to b58_d_index + b58_d_chunk_length
+        end
+        set b58_d_little to []
+        set b58_d_buffer to 0
+        set b58_d_bits to 0
+        set b58_d_limb_index to 0
+        while b58_d_limb_index < length(b58_d_limbs)
+            set b58_d_buffer to b58_d_buffer + b58_d_limbs[b58_d_limb_index] * _b58_pow2_table[b58_d_bits]
+            set b58_d_bits to b58_d_bits + _b58_limb_bits
+            while b58_d_bits >= 8
+                append("b58_d_little", b58_d_buffer % 256)
+                set b58_d_buffer to math.floor(b58_d_buffer / 256)
+                set b58_d_bits to b58_d_bits - 8
+            end
+            set b58_d_limb_index to b58_d_limb_index + 1
+        end
+        if b58_d_buffer > 0 then
+            append("b58_d_little", b58_d_buffer)
+        end
+        while length(b58_d_little) > 0
+            if b58_d_little[length(b58_d_little) - 1] is not 0 then
+                break
+            end
+            set b58_d_little to take(b58_d_little, length(b58_d_little) - 1)
         end
         set b58_d_result to []
         set b58_d_prefix to 0
@@ -240,6 +295,9 @@ module crypto_base58
         while b58_d_byte_index >= 0
             append("b58_d_result", b58_d_little[b58_d_byte_index])
             set b58_d_byte_index to b58_d_byte_index - 1
+        end
+        if length(b58_d_result) > limit then
+            _b58_fail(label + " decodes to more than " + to_text(limit) + " bytes")
         end
         give back b58_d_result
     end
@@ -274,10 +332,10 @@ module crypto_base58
         give back _b58_encode_bytes(_b58_bytes(data, "data"))
     end
     to base58_decode(value, mode)
-        give back _b58_output(_b58_decode_bytes(value, "base58 text"), mode)
+        give back _b58_output(_b58_decode_bytes(value, "base58 text", _b58_max_bytes), mode)
     end
     to base58_decode_bytes(value)
-        give back _b58_decode_bytes(value, "base58 text")
+        give back _b58_decode_bytes(value, "base58 text", _b58_max_bytes)
     end
     to base58check_encode(data)
         set b58_ce_payload to _b58_bytes(data, "data")
@@ -286,7 +344,7 @@ module crypto_base58
         give back _b58_encode_bytes(b58_ce_full)
     end
     to base58check_decode(value, mode)
-        set b58_cd_raw to _b58_decode_bytes(value, "Base58Check text")
+        set b58_cd_raw to _b58_decode_bytes(value, "Base58Check text", _b58_max_bytes + 4)
         if length(b58_cd_raw) < 4 then
             _b58_fail("Base58Check value must contain a payload and a 4-byte checksum")
         end

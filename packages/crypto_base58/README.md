@@ -47,7 +47,9 @@ expect B.base58_decode("1112", "bytes") to be [0, 0, 0, 1]
 expect B.base58_decode("LUu", "bytes") to be [255, 254]
 ```
 
-`base58_decode_bytes(value)` always returns a byte list.
+`base58_decode_bytes(value)` always returns a byte list. Decoded output is
+capped at **3,000 bytes**, so a long alphabet-valid string that would expand to
+more bytes is rejected rather than silently returning an oversized payload.
 
 ### `base58check_encode(data)`
 
@@ -76,7 +78,10 @@ set address to "16UwLL9Risc3QfPqBUvKofHmBQ7wMtjvM"
 expect B.base58check_decode(address, "bytes") to be hex.decode("00010966776006953D5567439E5E39F86A0D273BEE")
 ```
 
-`base58check_decode_bytes(value)` always returns a byte list.
+`base58check_decode_bytes(value)` always returns a byte list. The decoded raw
+value, including the four checksum bytes, is capped at **3,004 bytes**, which
+keeps the returned payload within the same 3,000-byte data limit as the
+encoder.
 
 ## Validators
 
@@ -87,9 +92,21 @@ embedded checksum.
 `is_valid_base58` checks alphabet membership only; it does not decode the value
 and therefore stays linear in the input length. An empty string is a valid
 Base58 string. `is_valid_base58check` requires a decodable value of at least
-four bytes whose checksum matches. A checksum-only value with an empty payload
-(such as `3QJmnh`) is accepted at the codec layer; an application that requires
-a non-empty payload, address, or key should reject it at the call site.
+four bytes whose checksum matches and whose payload is within the decoded-size
+limit.
+
+A checksum-only value with an empty payload (such as `3QJmnh`) is accepted at
+the codec layer. That keeps the codec honest for raw round trips, but it is a
+footgun for address and key validation. Applications that require a non-empty
+payload, a particular address version, or a key length must reject it at the
+call site:
+
+```redblue
+set payload to B.base58check_decode(value, "bytes")
+if length(payload) is 0 then
+    // reject: a checksum-only value is not an address or key
+end
+```
 
 ```redblue
 expect B.is_valid_base58("2NEpo7TZRRrLZSi2U") to be yes
@@ -103,14 +120,25 @@ expect B.is_valid_base58check("32UWxgjUJDXeRwy6c6Fx1") to be no
 To keep attacker-controlled values from exhausting CPU, the codec enforces
 documented size limits:
 
-- Encoders accept at most **3,000 bytes** of input. A Base58Check checksum may
-  add four internal bytes before encoding.
+- Encoders accept at most **3,000 bytes** of input. Text is measured in UTF-8
+  bytes after the character check, so a short multi-byte string cannot smuggle
+  in an oversized payload. A Base58Check checksum may add four internal bytes
+  before encoding.
 - Decoders and validators accept at most **4,160 characters** of Base58 text.
+  Plain decoding is additionally capped at **3,000 decoded bytes**, and
+  Base58Check decoding is capped at **3,004 decoded bytes** including the
+  checksum.
+- An input that passes the character limit but would decode to more than the
+  byte cap is rejected after conversion; it is never returned to the caller.
 
-Oversized encoder input, decoder input, and validator input are rejected before
-any large list or big-integer work begins. Decoding and encoding use bounded
-chunked base conversion rather than per-byte list rebuilding, so valid input at
-the limit completes quickly instead of consuming the VM step budget.
+Oversized encoder input and oversized text are rejected before any large list
+or base-conversion work begins. Every decoder performs a linear alphabet scan
+immediately after the length check, reusing those digits for conversion, so an
+invalid character is rejected without paying for base conversion first.
+Encoding and decoding use bounded 23-bit limbs and chunked base conversion
+rather than per-byte list rebuilding. The tests include non-degenerate
+inputs at the byte and character limits so the worst case is exercised inside
+the VM step budget rather than only all-zero and all-`1` shortcuts.
 
 
 ## Behaviour and edge cases

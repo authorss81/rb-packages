@@ -311,30 +311,37 @@ test "base58check payloads with leading zero bytes keep their width"
     expect C.base58check_decode(C.base58check_encode([0]), "bytes") to be [0]
     expect C.base58check_decode(C.base58check_encode([0, 0]), "bytes") to be [0, 0]
 end
-test "base58 round trips multi-kilobyte payloads within the documented limit"
+test "base58 round trips a non-degenerate payload at the byte limit"
     import crypto_base58 to C
     set data to []
     set state to 424242
     set index to 0
-    while index < 2048
+    while index < 3000
         set state to (state * 1103515245 + 12345) % 2147483648
         append("data", state % 256)
         set index to index + 1
     end
+    expect length(data) to be 3000
+    expect data[0] is not 0 to be yes
     set encoded to C.base58_encode(data)
-    expect length(encoded) > 2048 to be yes
+    expect length(encoded) > 3000 to be yes
     expect C.base58_decode_bytes(encoded) to be data
 end
-test "base58check round trips a large payload"
+test "base58check round trips a non-degenerate payload at the byte limit"
     import crypto_base58 to C
     set data to []
+    set state to 8675309
     set index to 0
-    while index < 1500
-        append("data", index % 256)
+    while index < 3000
+        set state to (state * 1103515245 + 12345) % 2147483648
+        append("data", state % 256)
         set index to index + 1
     end
+    expect data[0] is not 0 to be yes
     set encoded to C.base58check_encode(data)
+    expect length(encoded) <= 4160 to be yes
     expect C.base58check_decode_bytes(encoded) to be data
+    expect C.is_valid_base58check(encoded) to be yes
 end
 test "base58 decodes long leading-one runs without exhausting the step budget"
     import crypto_base58 to C
@@ -348,6 +355,97 @@ test "base58 decodes long leading-one runs without exhausting the step budget"
     expect length(decoded) to be 400
     expect decoded[0] to be 0
     expect decoded[399] to be 0
+end
+test "base58 decoders cap decoded bytes independently of input characters"
+    import crypto_base58 to C
+    set at_limit to ""
+    set index to 0
+    while index < 3000
+        set at_limit to at_limit + "1"
+        set index to index + 1
+    end
+    expect length(C.base58_decode_bytes(at_limit)) to be 3000
+    set oversized to at_limit + "1"
+    expect length(oversized) to be 3001
+    set caught to no
+    try
+        C.base58_decode_bytes(oversized)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set zvalue to ""
+    set index to 0
+    while index < 4160
+        set zvalue to zvalue + "z"
+        set index to index + 1
+    end
+    expect C.is_valid_base58(zvalue) to be yes
+    set caught to no
+    try
+        C.base58_decode_bytes(zvalue)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        C.base58check_decode(zvalue)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set fitting to text.slice(zvalue, 0, 4096)
+    set decoded to C.base58_decode_bytes(fitting)
+    expect length(decoded) <= 3000 to be yes
+    expect length(decoded) > 2900 to be yes
+end
+test "base58check rejects a validly checksummed payload above the decoded limit"
+    import crypto_base58 to C
+    set payload to []
+    set index to 0
+    while index < 3001
+        append("payload", index % 256)
+        set index to index + 1
+    end
+    set raw to chain(payload, C._b58_checksum(payload))
+    expect length(raw) to be 3005
+    set encoded to C._b58_encode_bytes(raw)
+    expect length(encoded) <= 4160 to be yes
+    expect C.is_valid_base58check(encoded) to be no
+    set caught to no
+    try
+        C.base58check_decode_bytes(encoded)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        C.base58check_encode(payload)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "base58 rejects a late invalid character in long input before conversion"
+    import crypto_base58 to C
+    set value to ""
+    set index to 0
+    while index < 4159
+        set value to value + "z"
+        set index to index + 1
+    end
+    set value to value + "0"
+    expect length(value) to be 4160
+    expect C.is_valid_base58(value) to be no
+    set caught to no
+    try
+        C.base58_decode_bytes(value)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
 end
 test "validators handle long valid input without decoding"
     import crypto_base58 to C
@@ -367,12 +465,10 @@ test "base58 rejects values beyond the documented limits"
     set value to ""
     set index to 0
     while index < 4161
-        set value to value + "1"
+        set value to value + "z"
         set index to index + 1
     end
-    set at_limit to text.slice(value, 0, 4160)
-    expect C.is_valid_base58(at_limit) to be yes
-    expect length(C.base58_decode_bytes(at_limit)) to be 4160
+    expect length(value) to be 4161
     expect C.is_valid_base58(value) to be no
     expect C.is_valid_base58check(value) to be no
     set caught to no
@@ -392,13 +488,9 @@ test "base58 rejects values beyond the documented limits"
     set data to []
     set index to 0
     while index < 3001
-        append("data", 0)
+        append("data", index % 256)
         set index to index + 1
     end
-    set at_limit to take(data, 3000)
-    set encoded to C.base58_encode(at_limit)
-    expect length(encoded) to be 3000
-    expect C.base58_decode_bytes(encoded) to be at_limit
     set caught to no
     try
         C.base58_encode(data)
@@ -413,4 +505,35 @@ test "base58 rejects values beyond the documented limits"
         set caught to yes
     end
     expect caught to be yes
+end
+test "text input is checked by byte length after UTF-8 encoding"
+    import crypto_base58 to C
+    set text to ""
+    set index to 0
+    while index < 1501
+        set text to text + "é"
+        set index to index + 1
+    end
+    expect length(text) to be 1501
+    expect length(bytes.from_text(text)) to be 3002
+    set caught to no
+    try
+        C.base58_encode(text)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        C.base58check_encode(text)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "binary decoder auto mode returns bytes when UTF-8 decoding fails"
+    import crypto_base58 to C
+    expect C.base58_decode("LUu") to be [255, 254]
+    expect C.base58_decode(C.base58_encode([255, 254])) to be [255, 254]
+    expect C.base58check_decode("3CUinMKoK") to be [255, 254]
 end
