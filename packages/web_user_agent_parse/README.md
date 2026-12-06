@@ -1,0 +1,157 @@
+# web_user_agent_parse
+
+A pure Redblue HTTP `User-Agent` parser. It identifies the browser, browser
+version, rendering engine, operating system, device class, and common device
+brand/model from a raw user-agent string.
+
+No capabilities, filesystem access, network access, regular-expression engine,
+or host-language calls are required. The package ships both
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`, so
+`import web_user_agent_parse` resolves when tests or programs run from the
+package root.
+
+## Import
+
+```redblue
+import web_user_agent_parse
+```
+
+## API
+
+### `parse_user_agent(ua)`
+
+Parses a user-agent string into a record. The same function also accepts a
+record previously returned by `parse_user_agent`, which makes it easy to pass
+parsed results through application code.
+
+Flat fields include:
+
+| Field | Meaning |
+| --- | --- |
+| `user_agent`, `ua`, `raw`, `string` | Original input text |
+| `browser`, `browser_name`, `browser_family` | Browser or client name |
+| `browser_version`, `browser_version_string` | Full version text |
+| `browser_major`, `browser_minor`, `browser_patch` | Version components |
+| `engine`, `engine_name`, `engine_version` | Rendering engine |
+| `os`, `os_name`, `os_family` | Operating-system name |
+| `os_version`, `os_version_string` | Full OS version text |
+| `os_major`, `os_minor`, `os_patch` | OS version components |
+| `device`, `device_type` | `desktop`, `mobile`, `tablet`, `tv`, `console`, `wearable`, `bot`, or `unknown` |
+| `device_brand`, `device_vendor` | Device vendor when known |
+| `device_model`, `device_family` | Device model when known |
+| `cpu`, `cpu_architecture` | `amd64`, `arm64`, `arm`, `x86`, `ia64`, or `ppc` when known |
+| `is_mobile`, `is_tablet`, `is_desktop`, `is_pc` | Device-class flags |
+| `is_bot`, `is_tv`, `is_smarttv`, `is_console`, `is_wearable` | Client-class flags |
+| `is_touch_capable`, `is_email_client` | Capability flags |
+| `bot`, `mobile`, `tablet`, `desktop` | Short aliases for the common flags |
+
+Nested `browser_info`, `os_info`, and `device_info` records mirror the flat
+fields for callers that prefer grouped data. `browser_info` contains `name`,
+`family`, `version`, `version_string`, `major`, `minor`, and `patch`;
+`os_info` has the same shape; `device_info` contains `type`, `brand`, `vendor`,
+`model`, and `family`.
+
+Unknown browsers and operating systems are reported as `"Unknown"`. An empty,
+missing, or non-text input produces a valid record with `"Unknown"` names and
+`device_type` set to `"unknown"`; the parser does not raise for bad input.
+
+```redblue
+set parsed to web_user_agent_parse.parse_user_agent(
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+parsed.browser          // "Chrome"
+parsed.browser_version  // "120.0.0.0"
+parsed.os_name          // "Windows"
+parsed.os_version       // "10.0"
+parsed.device_type      // "desktop"
+parsed.engine           // "Blink"
+```
+
+### `browser_name(ua)`
+
+Returns just the browser or client name. The argument may be a raw string or a
+record returned by `parse_user_agent`.
+
+```redblue
+web_user_agent_parse.browser_name("Mozilla/5.0 ... Chrome/120.0.0.0 ...")
+// "Chrome"
+```
+
+### `os_name(ua)`
+
+Returns just the operating-system name.
+
+```redblue
+web_user_agent_parse.os_name("Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 ...)")
+// "iOS"
+```
+
+### `device_type(ua)`
+
+Returns the device class: `desktop`, `mobile`, `tablet`, `tv`, `console`,
+`wearable`, `bot`, or `unknown`.
+
+```redblue
+web_user_agent_parse.device_type("Mozilla/5.0 (Linux; Android 13; Pixel 7) ...")
+// "mobile"
+```
+
+### Additional helpers
+
+`browser_version`, `os_version`, `engine_name`, `engine_version`,
+`device_brand`, `device_model`, `is_mobile`, `is_tablet`, `is_desktop`,
+`is_bot`, `is_tv`, `is_console`, and `is_wearable` expose the matching parsed
+field directly. `parse` is an alias for `parse_user_agent`.
+
+## Recognised clients
+
+The browser table covers Chrome, Chromium, Firefox, Safari, Edge (Chromium,
+EdgeHTML, Android, and iOS), Opera, Opera Mini, Opera Mobile, Samsung Internet,
+UC Browser, Brave, Vivaldi, Yandex Browser, QQ Browser, Maxthon, Coc Coc,
+Whale, Puffin, Baidu Browser, WeChat, Google Search App, Electron, PhantomJS,
+Konqueror, Lynx, w3m, Links, and console browsers. It also recognises common
+social and AI crawlers, including Googlebot, Bingbot, YandexBot, DuckDuckBot,
+Applebot, AhrefsBot, SemrushBot, GPTBot, ClaudeBot, CCBot, Bytespider,
+Facebook, Twitterbot, LinkedInBot, Slackbot, Discordbot, TelegramBot, and
+WhatsApp, plus command-line clients such as curl, Wget, Python Requests,
+aiohttp, HTTPX, Go HTTP Client, OkHttp, Postman Runtime, and Axios.
+
+Operating systems include Windows, Windows Phone, Windows Mobile, iOS, macOS,
+Android, Chrome OS, Ubuntu, Debian, Fedora, Linux, FreeBSD, OpenBSD, NetBSD,
+DragonFly BSD, Solaris, AIX, HP-UX, KaiOS, Tizen, webOS, BlackBerry, and
+Symbian. iOS is checked before its embedded `Mac OS X` token, Android before
+Linux, and Chrome OS before Linux.
+
+Device models are extracted for iPhone, iPad, iPod, Apple Watch, Mac,
+PlayStation, Xbox, Nintendo, Kindle, Chromebook, and common Android phones and
+tablets. Android brands include Google, Samsung, Huawei, Honor, Xiaomi,
+OnePlus, OPPO, vivo, Motorola, LG, Sony, HTC, Nokia, Lenovo, Asus, Realme,
+Nothing, Amazon, and NVIDIA.
+
+## Tests
+
+Run from the package directory:
+
+```sh
+rb test tests/web_user_agent_parse_test.rb
+```
+
+The suite covers nominal desktop, mobile, tablet, TV, console, wearable, bot,
+and command-line clients, plus empty, non-text, whitespace-only, malformed, and
+unusual version inputs. It also checks token-boundary false positives, record
+input containing only `ua`, CPU architecture branches, version components, and
+each exported helper directly.
+
+## Attribution
+
+The token vocabulary and matching order are informed by
+[ua-parser/uap-core](https://github.com/ua-parser/uap-core) (Apache-2.0),
+[ua-parser-js](https://github.com/faisalman/ua-parser-js) (MIT), and Python
+[user-agents](https://github.com/selwin/python-user-agents) (MIT). This package
+is an original pure Redblue implementation using ordered substring matching
+instead of regular expressions.
+
+## License
+
+MIT

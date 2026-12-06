@@ -1,0 +1,1042 @@
+// web_user_agent_parse - pure Redblue user-agent parsing.
+//
+// The parser is deliberately dependency free. It recognises the browser,
+// rendering engine, operating system, device class, and common device models
+// from the tokens that real clients put in the User-Agent header. The design
+// follows the token-matching approach used by ua-parser/uap-core
+// (Apache-2.0), ua-parser-js (MIT), and Python user-agents (MIT), but the
+// implementation is original pure Redblue and uses ordered substring matches
+// instead of regular expressions.
+//
+// Redblue assignment searches the live scopes for an existing binding before
+// it writes one, so every non-parameter local carries the `wua_` prefix.
+
+module web_user_agent_parse
+    constant WUA_UNKNOWN to "Unknown"
+    constant WUA_DIGITS to "0123456789"
+
+    // Two-letter language codes used to recognise locale fields such as
+    // "en-US" that appear inside Android user agents but are never models.
+    constant WUA_LANGUAGES to [
+        "af", "am", "ar", "az", "be", "bg", "bn", "bs", "ca", "cs", "cy",
+        "da", "de", "el", "en", "eo", "es", "et", "eu", "fa", "fi", "fr",
+        "ga", "gl", "gu", "he", "hi", "hr", "hu", "hy", "id", "is", "it",
+        "ja", "ka", "kk", "km", "kn", "ko", "lo", "lt", "lv", "mk", "ml",
+        "mn", "mr", "ms", "nb", "ne", "nl", "no", "pa", "pl", "pt", "ro",
+        "ru", "si", "sk", "sl", "sq", "sr", "sv", "sw", "ta", "te", "th",
+        "tl", "tr", "uk", "ur", "uz", "vi", "zh"
+    ]
+
+    // Automated agents are matched before browsers because bot UAs often embed
+    // a normal Chrome or Safari token later in the string.
+    constant WUA_BOTS to [
+        {token: "google-inspectiontool", name: "Google Inspection Tool"},
+        {token: "adsbot-google", name: "Google AdsBot"},
+        {token: "mediapartners-google", name: "Google AdSense"},
+        {token: "googlebot", name: "Googlebot"},
+        {token: "bingpreview", name: "BingPreview"},
+        {token: "bingbot", name: "Bingbot"},
+        {token: "yandexbot", name: "YandexBot"},
+        {token: "yandex.com/bots", name: "YandexBot"},
+        {token: "baiduspider", name: "Baiduspider"},
+        {token: "duckduckbot", name: "DuckDuckBot"},
+        {token: "applebot", name: "Applebot"},
+        {token: "ahrefsbot", name: "AhrefsBot"},
+        {token: "semrushbot", name: "SemrushBot"},
+        {token: "mj12bot", name: "MJ12bot"},
+        {token: "dotbot", name: "DotBot"},
+        {token: "petalbot", name: "PetalBot"},
+        {token: "bytespider", name: "Bytespider"},
+        {token: "gptbot", name: "GPTBot"},
+        {token: "claudebot", name: "ClaudeBot"},
+        {token: "ccbot", name: "CCBot"},
+        {token: "facebookexternalhit", name: "Facebook"},
+        {token: "facebookcatalog", name: "Facebook"},
+        {token: "twitterbot", name: "Twitterbot"},
+        {token: "linkedinbot", name: "LinkedInBot"},
+        {token: "slackbot", name: "Slackbot"},
+        {token: "discordbot", name: "Discordbot"},
+        {token: "telegrambot", name: "TelegramBot"},
+        {token: "whatsapp/", name: "WhatsApp"},
+        {token: "pinterestbot", name: "Pinterestbot"},
+        {token: "redditbot", name: "RedditBot"},
+        {token: "embedly", name: "Embedly"},
+        {token: "quora link preview", name: "Quora Link Preview"},
+        {token: "outbrain", name: "Outbrain"},
+        {token: "w3c_validator", name: "W3C Validator"},
+        {token: "phpcrawl", name: "PHPcrawl"},
+        {token: "screaming frog", name: "Screaming Frog"},
+        {token: "sitebulb", name: "Sitebulb"},
+        {token: "seokicks", name: "SEOkicks"},
+        {token: "ia_archiver", name: "Alexa"},
+        {token: "archive.org_bot", name: "Archive.org"},
+        {token: "nutch", name: "Nutch"}
+    ]
+
+    // Command-line and library HTTP clients are not browsers. They are still
+    // reported by name so callers can tell curl from Wget from an SDK.
+    constant WUA_CLIENTS to [
+        {token: "python-requests/", name: "Python Requests"},
+        {token: "python-urllib/", name: "Python urllib"},
+        {token: "aiohttp/", name: "aiohttp"},
+        {token: "httpx/", name: "HTTPX"},
+        {token: "urllib3/", name: "urllib3"},
+        {token: "go-http-client/", name: "Go HTTP Client"},
+        {token: "okhttp/", name: "OkHttp"},
+        {token: "postmanruntime/", name: "Postman Runtime"},
+        {token: "insomnia/", name: "Insomnia"},
+        {token: "apache-httpclient/", name: "Apache HttpClient"},
+        {token: "libwww-perl/", name: "libwww-perl"},
+        {token: "node-fetch/", name: "node-fetch"},
+        {token: "axios/", name: "Axios"},
+        {token: "got/", name: "Got"},
+        {token: "dart/", name: "Dart"},
+        {token: "http.rb/", name: "http.rb"},
+        {token: "guzzlehttp/", name: "GuzzleHttp"},
+        {token: "restsharp/", name: "RestSharp"},
+        {token: "powershell/", name: "PowerShell"},
+        {token: "httpie/", name: "HTTPie"},
+        {token: "reqwest/", name: "reqwest"},
+        {token: "undici/", name: "undici"},
+        {token: "curl/", name: "curl"},
+        {token: "wget/", name: "Wget"}
+    ]
+
+    // Ordered most-specific first. A browser row is only used when no earlier
+    // row has already named the client, so Chrome-derived browsers must come
+    // before Chrome and Safari must come after every WebKit-based browser.
+    constant WUA_BROWSERS to [
+        {token: "edgios/", name: "Edge", version_token: "edgios/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "edga/", name: "Edge", version_token: "edga/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "edg/", name: "Edge", version_token: "edg/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "edge/", name: "Edge", version_token: "edge/", engine: "EdgeHTML", engine_token: "edge/", fallback: ""},
+        {token: "opr/", name: "Opera", version_token: "opr/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "opera mini", name: "Opera Mini", version_token: "opera mini/", engine: "Presto", engine_token: "presto/", fallback: "version/"},
+        {token: "opera mobi", name: "Opera Mobile", version_token: "opera mobi/", engine: "Presto", engine_token: "presto/", fallback: "version/"},
+        {token: "opera/", name: "Opera", version_token: "opera/", engine: "Presto", engine_token: "presto/", fallback: "version/"},
+        {token: "opera ", name: "Opera", version_token: "opera ", engine: "Presto", engine_token: "presto/", fallback: "version/"},
+        {token: "opios/", name: "Opera", version_token: "opios/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "samsungbrowser/", name: "Samsung Internet", version_token: "samsungbrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "ucbrowser/", name: "UC Browser", version_token: "ucbrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "uc browser", name: "UC Browser", version_token: "uc browser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "vivaldi/", name: "Vivaldi", version_token: "vivaldi/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "brave/", name: "Brave", version_token: "brave/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "yabrowser/", name: "Yandex Browser", version_token: "yabrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "qqbrowser/", name: "QQ Browser", version_token: "qqbrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "maxthon/", name: "Maxthon", version_token: "maxthon/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "coc_coc_browser/", name: "Coc Coc", version_token: "coc_coc_browser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "whale/", name: "Whale", version_token: "whale/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "puffin/", name: "Puffin", version_token: "puffin/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "baidubrowser/", name: "Baidu Browser", version_token: "baidubrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "micromessenger/", name: "WeChat", version_token: "micromessenger/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "gsa/", name: "Google Search App", version_token: "gsa/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "instagram", name: "Instagram", version_token: "instagram/", engine: "WebKit", engine_token: "applewebkit/", fallback: "instagram "},
+        {token: "fban/", name: "Facebook", version_token: "fbav/", engine: "WebKit", engine_token: "applewebkit/", fallback: "fban/"},
+        {token: "fbav/", name: "Facebook", version_token: "fbav/", engine: "WebKit", engine_token: "applewebkit/", fallback: "fban/"},
+        {token: "musical_ly", name: "TikTok", version_token: "musical_ly/", engine: "WebKit", engine_token: "applewebkit/", fallback: "musical_ly "},
+        {token: "tiktok", name: "TikTok", version_token: "tiktok/", engine: "WebKit", engine_token: "applewebkit/", fallback: "tiktok "},
+        {token: "line/", name: "LINE", version_token: "line/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "snapchat", name: "Snapchat", version_token: "snapchat/", engine: "WebKit", engine_token: "applewebkit/", fallback: "snapchat "},
+        {token: "duckduckgo/", name: "DuckDuckGo", version_token: "duckduckgo/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "firefox focus", name: "Firefox Focus", version_token: "focus/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "focus/", name: "Firefox Focus", version_token: "focus/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "headlesschrome/", name: "Chrome", version_token: "headlesschrome/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "electron/", name: "Electron", version_token: "electron/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "cefsharp/", name: "CefSharp", version_token: "cefsharp/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "phantomjs/", name: "PhantomJS", version_token: "phantomjs/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "huaweibrowser/", name: "Huawei Browser", version_token: "huaweibrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "hbpc/", name: "Huawei Browser", version_token: "hbpc/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "miuibrowser/", name: "MIUI Browser", version_token: "miuibrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "heytapbrowser/", name: "HeyTap Browser", version_token: "heytapbrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "vivobrowser/", name: "vivo Browser", version_token: "vivobrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "oppobrowser/", name: "OPPO Browser", version_token: "oppobrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "quark/", name: "Quark", version_token: "quark/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "sogoumobilebrowser/", name: "Sogou Mobile Browser", version_token: "sogoumobilebrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "mqqbrowser/", name: "QQ Browser", version_token: "mqqbrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "alohabrowser/", name: "Aloha Browser", version_token: "alohabrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "dolphin/", name: "Dolphin", version_token: "dolphin/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "mercury/", name: "Mercury", version_token: "mercury/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "sleipnir/", name: "Sleipnir", version_token: "sleipnir/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "epiphany/", name: "Epiphany", version_token: "epiphany/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "falkon/", name: "Falkon", version_token: "falkon/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "qutebrowser/", name: "qutebrowser", version_token: "qutebrowser/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "oculusbrowser/", name: "Oculus Browser", version_token: "oculusbrowser/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "vewd/", name: "Vewd Browser", version_token: "vewd/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "espial/", name: "Espial TV Browser", version_token: "espial/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "kylo/", name: "Kylo", version_token: "kylo/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "pinterest/", name: "Pinterest", version_token: "pinterest/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "crios/", name: "Chrome", version_token: "crios/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "chromium/", name: "Chromium", version_token: "chromium/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "silk/", name: "Amazon Silk", version_token: "silk/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "chrome/", name: "Chrome", version_token: "chrome/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
+        {token: "fxios/", name: "Firefox", version_token: "fxios/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "firefox/", name: "Firefox", version_token: "firefox/", engine: "Gecko", engine_token: "gecko/", fallback: ""},
+        {token: "seamonkey/", name: "SeaMonkey", version_token: "seamonkey/", engine: "Gecko", engine_token: "gecko/", fallback: ""},
+        {token: "palemoon/", name: "Pale Moon", version_token: "palemoon/", engine: "Gecko", engine_token: "gecko/", fallback: ""},
+        {token: "pale moon/", name: "Pale Moon", version_token: "pale moon/", engine: "Gecko", engine_token: "gecko/", fallback: ""},
+        {token: "waterfox/", name: "Waterfox", version_token: "waterfox/", engine: "Gecko", engine_token: "gecko/", fallback: ""},
+        {token: "iceweasel/", name: "Iceweasel", version_token: "iceweasel/", engine: "Gecko", engine_token: "gecko/", fallback: ""},
+        {token: "icecat/", name: "IceCat", version_token: "icecat/", engine: "Gecko", engine_token: "gecko/", fallback: ""},
+        {token: "thunderbird/", name: "Thunderbird", version_token: "thunderbird/", engine: "Gecko", engine_token: "gecko/", fallback: ""},
+        {token: "msie ", name: "IE", version_token: "msie ", engine: "Trident", engine_token: "trident/", fallback: ""},
+        {token: "trident/", name: "IE", version_token: "rv:", engine: "Trident", engine_token: "trident/", fallback: ""},
+        {token: "konqueror/", name: "Konqueror", version_token: "konqueror/", engine: "KHTML", engine_token: "konqueror/", fallback: ""},
+        {token: "safari/", name: "Safari", version_token: "version/", engine: "WebKit", engine_token: "applewebkit/", fallback: "safari/"},
+        {token: "lynx/", name: "Lynx", version_token: "lynx/", engine: "Unknown", engine_token: "", fallback: ""},
+        {token: "w3m/", name: "w3m", version_token: "w3m/", engine: "Unknown", engine_token: "", fallback: ""},
+        {token: "links (", name: "Links", version_token: "links (", engine: "Unknown", engine_token: "", fallback: ""},
+        {token: "playstation", name: "PlayStation Browser", version_token: "playstation ", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "xbox", name: "Xbox Browser", version_token: "xbox ", engine: "EdgeHTML", engine_token: "", fallback: ""},
+        {token: "nintendo", name: "Nintendo Browser", version_token: "nintendo ", engine: "WebKit", engine_token: "applewebkit/", fallback: ""}
+    ]
+
+    // Ordered operating-system tokens. iOS and Android are checked before
+    // their underlying Darwin/Linux strings, and Chrome OS before Linux.
+    constant WUA_OSES to [
+        {token: "windows phone", name: "Windows Phone", version_token: "windows phone os ", fallback: "windows phone "},
+        {token: "windows mobile", name: "Windows Mobile", version_token: "windows mobile ", fallback: ""},
+        {token: "iemobile", name: "Windows Phone", version_token: "iemobile/", fallback: ""},
+        {token: "ipad", name: "iOS", version_token: "cpu os ", fallback: "os "},
+        {token: "iphone", name: "iOS", version_token: "cpu iphone os ", fallback: "os "},
+        {token: "ipod", name: "iOS", version_token: "cpu iphone os ", fallback: "os "},
+        {token: "cpu iphone os ", name: "iOS", version_token: "cpu iphone os ", fallback: ""},
+        {token: "cpu os ", name: "iOS", version_token: "cpu os ", fallback: ""},
+        {token: "android", name: "Android", version_token: "android ", fallback: ""},
+        {token: "cros ", name: "Chrome OS", version_token: "cros ", fallback: ""},
+        {token: "macintosh", name: "macOS", version_token: "mac os x ", fallback: ""},
+        {token: "mac os x", name: "macOS", version_token: "mac os x ", fallback: ""},
+        {token: "ubuntu", name: "Ubuntu", version_token: "ubuntu/", fallback: "ubuntu "},
+        {token: "debian", name: "Debian", version_token: "debian/", fallback: "debian "},
+        {token: "fedora", name: "Fedora", version_token: "fedora/", fallback: "fedora "},
+        {token: "freebsd", name: "FreeBSD", version_token: "freebsd ", fallback: ""},
+        {token: "openbsd", name: "OpenBSD", version_token: "openbsd ", fallback: ""},
+        {token: "netbsd", name: "NetBSD", version_token: "netbsd ", fallback: ""},
+        {token: "dragonfly", name: "DragonFly BSD", version_token: "dragonfly ", fallback: ""},
+        {token: "sunos", name: "Solaris", version_token: "sunos ", fallback: ""},
+        {token: "solaris", name: "Solaris", version_token: "solaris ", fallback: ""},
+        {token: "aix ", name: "AIX", version_token: "aix ", fallback: ""},
+        {token: "hp-ux", name: "HP-UX", version_token: "hp-ux ", fallback: ""},
+        {token: "kaios", name: "KaiOS", version_token: "kaios/", fallback: "kaios "},
+        {token: "tizen", name: "Tizen", version_token: "tizen/", fallback: "tizen "},
+        {token: "webos", name: "webOS", version_token: "webos/", fallback: "webos "},
+        {token: "hpwos", name: "webOS", version_token: "hpwos/", fallback: ""},
+        {token: "blackberry", name: "BlackBerry", version_token: "version/", fallback: "blackberry "},
+        {token: "bb10", name: "BlackBerry", version_token: "version/", fallback: ""},
+        {token: "symbian", name: "Symbian", version_token: "symbian/", fallback: "symbian "},
+        {token: "series60", name: "Symbian", version_token: "series60/", fallback: ""},
+        {token: "windows nt ", name: "Windows", version_token: "windows nt ", fallback: ""},
+        {token: "windows ", name: "Windows", version_token: "windows ", fallback: ""},
+        {token: "linux", name: "Linux", version_token: "", fallback: ""},
+        {token: "x11", name: "Linux", version_token: "", fallback: ""}
+    ]
+
+    to _wua_field(record, key, fallback)
+        if is_record(record) then
+            if key is in keys(record) then
+                give back collections.field(record, key)
+            end
+        end
+        give back fallback
+    end
+
+    // Accept either a raw header value or a record returned by parse_user_agent.
+    to _wua_input(value)
+        if is_text(value) then
+            give back value
+        end
+        if is_record(value) then
+            for each wua_input_key in ["user_agent", "ua", "raw", "string"]
+                if wua_input_key is in keys(value) then
+                    set wua_input_value to collections.field(value, wua_input_key)
+                    if is_text(wua_input_value) then
+                        give back wua_input_value
+                    end
+                end
+            end
+        end
+        give back ""
+    end
+
+    to _wua_lower(value)
+        give back lowercase(_wua_input(value))
+    end
+
+    to _wua_is_digit(character)
+        if character is "" then
+            give back no
+        end
+        give back text.index_of(WUA_DIGITS, character) is not nothing
+    end
+
+    // Read the first version-looking token after a marker. Whitespace and the
+    // common separators '/', ':', '=', '-', '_', '(' and ';' are skipped. If a
+    // non-numeric word such as the CPU name in a CrOS UA appears first, that
+    // word is skipped and the next token is tried.
+    to _wua_version_after(lower, token)
+        if token is "" then
+            give back ""
+        end
+        set wua_ver_pos to text.index_of(lower, token)
+        if wua_ver_pos is nothing then
+            give back ""
+        end
+        set wua_ver_index to wua_ver_pos + length(token)
+        set wua_ver_guard to 0
+        while wua_ver_index < length(lower) and wua_ver_guard < 12
+            set wua_ver_char to text.slice(lower, wua_ver_index, 1)
+            if _wua_is_digit(wua_ver_char) then
+                set wua_ver_output to ""
+                while wua_ver_index < length(lower)
+                    set wua_ver_char to text.slice(lower, wua_ver_index, 1)
+                    if _wua_is_digit(wua_ver_char) or wua_ver_char is "." or wua_ver_char is "_" or wua_ver_char is "-" or wua_ver_char is "+" or text.contains("abcdefghijklmnopqrstuvwxyz", wua_ver_char) then
+                        set wua_ver_output to wua_ver_output + wua_ver_char
+                        set wua_ver_index to wua_ver_index + 1
+                    else
+                        break
+                    end
+                end
+                while ends_with(wua_ver_output, ".") or ends_with(wua_ver_output, "_")
+                    set wua_ver_output to text.slice(wua_ver_output, 0, length(wua_ver_output) - 1)
+                end
+                if wua_ver_output is not "" then
+                    give back text.replace(wua_ver_output, "_", ".")
+                end
+            end
+            if wua_ver_char is " " or wua_ver_char is "/" or wua_ver_char is ":" or wua_ver_char is "=" or wua_ver_char is "-" or wua_ver_char is "_" or wua_ver_char is "(" or wua_ver_char is ";" or wua_ver_char is ")" or wua_ver_char is "," then
+                set wua_ver_index to wua_ver_index + 1
+            else
+                while wua_ver_index < length(lower)
+                    set wua_ver_char to text.slice(lower, wua_ver_index, 1)
+                    if wua_ver_char is " " or wua_ver_char is ")" or wua_ver_char is ";" or wua_ver_char is "(" or wua_ver_char is "," then
+                        break
+                    end
+                    set wua_ver_index to wua_ver_index + 1
+                end
+            end
+            set wua_ver_guard to wua_ver_guard + 1
+        end
+        give back ""
+    end
+
+    to _wua_version_token(lower, primary, fallback)
+        set wua_vt_value to _wua_version_after(lower, primary)
+        if wua_vt_value is "" and fallback is not "" then
+            set wua_vt_value to _wua_version_after(lower, fallback)
+        end
+        give back wua_vt_value
+    end
+
+    to _wua_version_part(version, index)
+        if not is_text(version) then
+            give back ""
+        end
+        if version is "" then
+            give back ""
+        end
+        set wua_vp_parts to text.split(version, ".")
+        if index < length(wua_vp_parts) then
+            give back wua_vp_parts[index]
+        end
+        give back ""
+    end
+
+    to _wua_has_any(lower, tokens)
+        for each wua_any_token in tokens
+            if text.contains(lower, wua_any_token) then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _wua_is_token_edge(character)
+        if character is "" then
+            give back yes
+        end
+        if text.contains("abcdefghijklmnopqrstuvwxyz0123456789", character) then
+            give back no
+        end
+        give back yes
+    end
+
+    to _wua_token_at(lower, token, index)
+        set wua_ta_end to index + length(token)
+        if index > 0 then
+            set wua_ta_before to text.slice(lower, index - 1, 1)
+            if wua_ta_before is not " " and wua_ta_before is not "(" and wua_ta_before is not ";" and wua_ta_before is not "," and wua_ta_before is not "[" and wua_ta_before is not "/" then
+                give back no
+            end
+        end
+        set wua_ta_last to text.slice(token, length(token) - 1, 1)
+        if _wua_is_token_edge(wua_ta_last) then
+            give back yes
+        end
+        if wua_ta_end >= length(lower) then
+            give back yes
+        end
+        set wua_ta_after to text.slice(lower, wua_ta_end, 1)
+        if wua_ta_after is "/" or wua_ta_after is " " or wua_ta_after is ";" or wua_ta_after is ")" or wua_ta_after is "," or wua_ta_after is "]" or wua_ta_after is "-" then
+            give back yes
+        end
+        give back no
+    end
+
+    to _wua_find_token(lower, token)
+        if token is "" then
+            give back nothing
+        end
+        set wua_ft_offset to 0
+        while wua_ft_offset < length(lower)
+            set wua_ft_rest to text.slice(lower, wua_ft_offset, length(lower) - wua_ft_offset)
+            set wua_ft_found to text.index_of(wua_ft_rest, token)
+            if wua_ft_found is nothing then
+                give back nothing
+            end
+            set wua_ft_index to wua_ft_offset + wua_ft_found
+            if _wua_token_at(lower, token, wua_ft_index) then
+                give back wua_ft_index
+            end
+            set wua_ft_offset to wua_ft_index + 1
+        end
+        give back nothing
+    end
+
+    to _wua_has_token(lower, token)
+        if _wua_find_token(lower, token) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to _wua_bot_info(lower)
+        set wua_bi_match to nothing
+        set wua_bi_index to nothing
+        for each wua_bot in WUA_BOTS
+            set wua_bi_pos to _wua_find_token(lower, wua_bot.token)
+            if wua_bi_pos is not nothing then
+                set wua_bi_take to no
+                if wua_bi_index is nothing then
+                    set wua_bi_take to yes
+                else if wua_bi_pos < wua_bi_index then
+                    set wua_bi_take to yes
+                end
+                if wua_bi_take then
+                    set wua_bi_index to wua_bi_pos
+                    set wua_bi_match to wua_bot
+                end
+            end
+        end
+        if wua_bi_match is nothing then
+            give back nothing
+        end
+        set wua_bot_marker to wua_bi_match.token
+        if not ends_with(wua_bot_marker, "/") then
+            set wua_bot_marker to wua_bot_marker + "/"
+        end
+        set wua_bot_version to _wua_version_after(lower, wua_bot_marker)
+        if wua_bot_version is "" then
+            set wua_bot_version to _wua_version_after(lower, wua_bi_match.token + " ")
+        end
+        give back {name: wua_bi_match.name, version: wua_bot_version, engine: "Unknown", engine_version: ""}
+    end
+
+    to _wua_client_info(lower)
+        for each wua_client in WUA_CLIENTS
+            if _wua_has_token(lower, wua_client.token) then
+                give back {name: wua_client.name, version: _wua_version_after(lower, wua_client.token), engine: "Unknown", engine_version: ""}
+            end
+        end
+        give back nothing
+    end
+
+    to _wua_browser_info(lower)
+        set wua_br_bot to _wua_bot_info(lower)
+        if wua_br_bot is not nothing then
+            give back wua_br_bot
+        end
+
+        set wua_br_name to WUA_UNKNOWN
+        set wua_br_version to ""
+        set wua_br_engine to WUA_UNKNOWN
+        set wua_br_engine_version to ""
+
+        for each wua_browser in WUA_BROWSERS
+            if wua_br_name is WUA_UNKNOWN and _wua_has_token(lower, wua_browser.token) then
+                set wua_br_name to wua_browser.name
+                set wua_br_version to _wua_version_token(lower, wua_browser.version_token, wua_browser.fallback)
+                set wua_br_engine to wua_browser.engine
+                if wua_browser.engine_token is not "" then
+                    set wua_br_engine_version to _wua_version_after(lower, wua_browser.engine_token)
+                end
+            end
+        end
+
+        if wua_br_name is WUA_UNKNOWN then
+            set wua_br_client to _wua_client_info(lower)
+            if wua_br_client is not nothing then
+                set wua_br_name to wua_br_client.name
+                set wua_br_version to wua_br_client.version
+            end
+        end
+
+        if wua_br_name is "IE" and wua_br_version is "" then
+            set wua_br_version to _wua_version_after(lower, "rv:")
+        end
+
+        if wua_br_name is "Opera" and wua_br_version is "9.80" then
+            set wua_br_version to _wua_version_after(lower, "version/")
+        end
+
+        if wua_br_engine is WUA_UNKNOWN then
+            if text.contains(lower, "applewebkit/") then
+                set wua_br_engine to "WebKit"
+                set wua_br_engine_version to _wua_version_after(lower, "applewebkit/")
+            else if text.contains(lower, "gecko/") then
+                set wua_br_engine to "Gecko"
+                set wua_br_engine_version to _wua_version_after(lower, "gecko/")
+            else if text.contains(lower, "trident/") then
+                set wua_br_engine to "Trident"
+                set wua_br_engine_version to _wua_version_after(lower, "trident/")
+            else if text.contains(lower, "presto/") then
+                set wua_br_engine to "Presto"
+                set wua_br_engine_version to _wua_version_after(lower, "presto/")
+            end
+        end
+
+        give back {
+            name: wua_br_name,
+            version: wua_br_version,
+            engine: wua_br_engine,
+            engine_version: wua_br_engine_version
+        }
+    end
+
+    to _wua_os_info(lower)
+        set wua_os_name to WUA_UNKNOWN
+        set wua_os_version to ""
+
+        // Desktop-mode iPadOS advertises Macintosh plus Mobile. Treat that as
+        // iOS so a tablet is not mistaken for a Mac.
+        if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
+            set wua_os_name to "iOS"
+            set wua_os_version to _wua_version_token(lower, "version/", "mac os x ")
+        else
+            for each wua_os in WUA_OSES
+                if wua_os_name is WUA_UNKNOWN and _wua_has_token(lower, wua_os.token) then
+                    set wua_os_name to wua_os.name
+                    set wua_os_version to _wua_version_token(lower, wua_os.version_token, wua_os.fallback)
+                end
+            end
+        end
+
+        give back {
+            name: wua_os_name,
+            version: wua_os_version,
+            major: _wua_version_part(wua_os_version, 0),
+            minor: _wua_version_part(wua_os_version, 1),
+            patch: _wua_version_part(wua_os_version, 2)
+        }
+    end
+
+    to _wua_is_bot(lower)
+        if _wua_bot_info(lower) is not nothing then
+            give back yes
+        end
+        if _wua_client_info(lower) is not nothing then
+            give back yes
+        end
+        give back no
+    end
+
+    to _wua_device_type_from(lower, os, browser)
+        if lower is "" then
+            give back "unknown"
+        end
+        if _wua_is_bot(lower) then
+            give back "bot"
+        end
+        if _wua_has_any(lower, ["smarttv", "smart-tv", "smart tv", "hbbtv", "netcast", "roku", "appletv", "apple tv", "googletv", "google tv", "crkey", "aftb", "aftm", "afts", "aftt", "fire tv", "bravia", "viera", "android tv", "opera tv", "tizen tv", "webos tv", "philips tv", "samsung tv", "lg tv"]) then
+            give back "tv"
+        end
+        if _wua_has_any(lower, ["playstation", "xbox", "nintendo", "switch"]) then
+            give back "console"
+        end
+        if _wua_has_any(lower, ["wear os", "wearos", "apple watch", "watch os", "watchos", "gear s", "sm-r", "watch/"]) then
+            give back "wearable"
+        end
+        if _wua_has_any(lower, ["ipad", "tablet", "playbook", "kindle", "silk/", "nexus 7", "nexus 9", "nexus 10", "sm-t", "gt-p", "lenovo tab", "tab2", "tab3", "tab4", "mediapad", "matepad"]) then
+            give back "tablet"
+        end
+        // Desktop-mode iPadOS advertises Macintosh plus Mobile, so it must be
+        // classified as a tablet before the generic mobile token check below.
+        if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
+            give back "tablet"
+        end
+        if text.contains(lower, "android") then
+            if text.contains(lower, "mobile") or text.contains(lower, "dalvik/") or browser is WUA_UNKNOWN or _wua_has_any(lower, ["opera mini", "opera mobi", "windows phone", "windows mobile", "iemobile"]) then
+                give back "mobile"
+            end
+            give back "tablet"
+        end
+        if _wua_has_any(lower, ["iphone", "ipod", "windows phone", "windows mobile", "iemobile", "blackberry", "bb10", "opera mini", "opera mobi", "mobile", "phone", "mobi"]) then
+            give back "mobile"
+        end
+        if os is "Windows" or os is "macOS" or os is "Linux" or os is "Ubuntu" or os is "Debian" or os is "Fedora" or os is "Chrome OS" or os is "FreeBSD" or os is "OpenBSD" or os is "NetBSD" or os is "Solaris" or os is "AIX" or os is "HP-UX" then
+            give back "desktop"
+        end
+        if browser is not WUA_UNKNOWN then
+            give back "desktop"
+        end
+        give back "unknown"
+    end
+
+    to _wua_is_locale_token(value)
+        set wua_lt_value to lowercase(value)
+        if wua_lt_value is in WUA_LANGUAGES then
+            give back yes
+        end
+        if length(wua_lt_value) is 5 then
+            set wua_lt_sep to text.slice(wua_lt_value, 2, 1)
+            if wua_lt_sep is "-" or wua_lt_sep is "_" then
+                if text.slice(wua_lt_value, 0, 2) is in WUA_LANGUAGES then
+                    give back yes
+                end
+            end
+        end
+        give back no
+    end
+
+    // Android UAs mix the model with locale, platform, and client tokens. Only
+    // a field that is none of those should be reported as the device model.
+    to _wua_android_model_noise(part)
+        set wua_amn_value to lowercase(trim(part))
+        if wua_amn_value is "" then
+            give back yes
+        end
+        if length(wua_amn_value) <= 1 then
+            give back yes
+        end
+        if _wua_is_locale_token(wua_amn_value) then
+            give back yes
+        end
+        if text.contains(wua_amn_value, "/") then
+            give back yes
+        end
+        if text.contains(wua_amn_value, ":") then
+            give back yes
+        end
+        for each wua_amn_token in ["android", "linux", "mobile", "tablet", "wv", "u", "k", "opera mini", "opera mobi", "opera", "version", "safari", "chrome", "chromium", "crios", "firefox", "presto", "gecko", "applewebkit", "trident", "rv", "build", "windows", "macintosh", "x11", "ubuntu", "debian", "fedora"]
+            if wua_amn_value is wua_amn_token or starts_with(wua_amn_value, wua_amn_token + " ") or starts_with(wua_amn_value, wua_amn_token + "/") then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _wua_android_model(lower, raw)
+        set wua_am_pos to text.index_of(lower, "android")
+        if wua_am_pos is nothing then
+            give back ""
+        end
+        set wua_am_rest to text.slice(raw, wua_am_pos, length(raw) - wua_am_pos)
+        set wua_am_close to text.index_of(wua_am_rest, ")")
+        if wua_am_close is not nothing then
+            set wua_am_rest to text.slice(wua_am_rest, 0, wua_am_close)
+        end
+        set wua_am_parts to text.split(wua_am_rest, ";")
+        set wua_am_index to 1
+        while wua_am_index < length(wua_am_parts)
+            set wua_am_part to trim(wua_am_parts[wua_am_index])
+            set wua_am_build to text.index_of(lowercase(wua_am_part), " build/")
+            if wua_am_build is not nothing then
+                set wua_am_part to trim(text.slice(wua_am_part, 0, wua_am_build))
+            end
+            set wua_am_build to text.index_of(lowercase(wua_am_part), " build")
+            if wua_am_build is not nothing then
+                set wua_am_part to trim(text.slice(wua_am_part, 0, wua_am_build))
+            end
+            if not _wua_android_model_noise(wua_am_part) then
+                give back wua_am_part
+            end
+            set wua_am_index to wua_am_index + 1
+        end
+        give back ""
+    end
+
+    to _wua_windows_phone_model(lower, raw)
+        set wwa_pos to text.index_of(lower, "windows phone")
+        if wwa_pos is nothing then
+            set wwa_pos to text.index_of(lower, "windows mobile")
+        end
+        if wwa_pos is nothing then
+            set wwa_pos to text.index_of(lower, "iemobile")
+        end
+        if wwa_pos is nothing then
+            give back ""
+        end
+        set wwa_rest to text.slice(raw, wwa_pos, length(raw) - wwa_pos)
+        set wwa_close to text.index_of(wwa_rest, ")")
+        if wwa_close is not nothing then
+            set wwa_rest to text.slice(wwa_rest, 0, wwa_close)
+        end
+        set wwa_parts to text.split(wwa_rest, ";")
+        set wwa_index to length(wwa_parts) - 1
+        while wwa_index >= 0
+            set wwa_part to trim(wwa_parts[wwa_index])
+            set wwa_lower_part to lowercase(wwa_part)
+            if wwa_part is not "" and wwa_lower_part is not "mobile" and wwa_lower_part is not "touch" and wwa_lower_part is not "nokia" and wwa_lower_part is not "microsoft" and not starts_with(wwa_lower_part, "windows phone") and not starts_with(wwa_lower_part, "windows mobile") and not starts_with(wwa_lower_part, "iemobile") and not starts_with(wwa_lower_part, "android") and not starts_with(wwa_lower_part, "trident/") and not starts_with(wwa_lower_part, "rv:") and not starts_with(wwa_lower_part, "arm") and length(wwa_part) > 1 then
+                give back wwa_part
+            end
+            set wwa_index to wwa_index - 1
+        end
+        give back ""
+    end
+
+    to _wua_brand_for_model(model)
+        set wua_bm_model to lowercase(model)
+        if starts_with(wua_bm_model, "sm-") or text.contains(wua_bm_model, "samsung") then
+            give back "Samsung"
+        end
+        if starts_with(wua_bm_model, "pixel") or text.contains(wua_bm_model, "google") then
+            give back "Google"
+        end
+        if text.contains(wua_bm_model, "huawei") or starts_with(wua_bm_model, "hwa") then
+            give back "Huawei"
+        end
+        if text.contains(wua_bm_model, "honor") then
+            give back "Honor"
+        end
+        if text.contains(wua_bm_model, "xiaomi") or starts_with(wua_bm_model, "mi ") or text.contains(wua_bm_model, "redmi") or text.contains(wua_bm_model, "poco") then
+            give back "Xiaomi"
+        end
+        if text.contains(wua_bm_model, "oneplus") or starts_with(wua_bm_model, "le2") or starts_with(wua_bm_model, "ne2") then
+            give back "OnePlus"
+        end
+        if text.contains(wua_bm_model, "oppo") or starts_with(wua_bm_model, "cph") then
+            give back "OPPO"
+        end
+        if text.contains(wua_bm_model, "vivo") or starts_with(wua_bm_model, "v2") then
+            give back "vivo"
+        end
+        if text.contains(wua_bm_model, "motorola") or starts_with(wua_bm_model, "moto") or starts_with(wua_bm_model, "xt") then
+            give back "Motorola"
+        end
+        if starts_with(wua_bm_model, "lg-") or starts_with(wua_bm_model, "lg") then
+            give back "LG"
+        end
+        if text.contains(wua_bm_model, "sony") or starts_with(wua_bm_model, "xperia") then
+            give back "Sony"
+        end
+        if text.contains(wua_bm_model, "htc") then
+            give back "HTC"
+        end
+        if text.contains(wua_bm_model, "nokia") then
+            give back "Nokia"
+        end
+        if starts_with(wua_bm_model, "lumia") then
+            give back "Nokia"
+        end
+        if text.contains(wua_bm_model, "lenovo") or starts_with(wua_bm_model, "tb") then
+            give back "Lenovo"
+        end
+        if text.contains(wua_bm_model, "asus") then
+            give back "Asus"
+        end
+        if text.contains(wua_bm_model, "realme") then
+            give back "Realme"
+        end
+        if text.contains(wua_bm_model, "nothing") then
+            give back "Nothing"
+        end
+        if text.contains(wua_bm_model, "amazon") or text.contains(wua_bm_model, "kindle") then
+            give back "Amazon"
+        end
+        if text.contains(wua_bm_model, "nvidia") or text.contains(wua_bm_model, "shield") then
+            give back "NVIDIA"
+        end
+        if text.contains(wua_bm_model, "blackberry") then
+            give back "BlackBerry"
+        end
+        give back ""
+    end
+
+    to _wua_device_info(lower, raw, device_type_value, os_name)
+        set wua_dev_brand to ""
+        set wua_dev_model to ""
+
+        if _wua_has_any(lower, ["windows phone", "windows mobile", "iemobile"]) then
+            set wua_dev_model to _wua_windows_phone_model(lower, raw)
+            set wua_dev_brand to _wua_brand_for_model(wua_dev_model)
+            if wua_dev_brand is "" and text.contains(lower, "nokia") then
+                set wua_dev_brand to "Nokia"
+            end
+            if wua_dev_brand is "" and text.contains(lower, "microsoft") then
+                set wua_dev_brand to "Microsoft"
+            end
+        else if os_name is "iOS" and text.contains(lower, "ipod") then
+            set wua_dev_brand to "Apple"
+            set wua_dev_model to "iPod"
+        else if os_name is "iOS" and text.contains(lower, "iphone") then
+            set wua_dev_brand to "Apple"
+            set wua_dev_model to "iPhone"
+        else if os_name is "iOS" and text.contains(lower, "ipad") then
+            set wua_dev_brand to "Apple"
+            set wua_dev_model to "iPad"
+        else if text.contains(lower, "apple watch") then
+            set wua_dev_brand to "Apple"
+            set wua_dev_model to "Apple Watch"
+        else if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
+            set wua_dev_brand to "Apple"
+            set wua_dev_model to "iPad"
+        else if text.contains(lower, "macintosh") then
+            set wua_dev_brand to "Apple"
+            set wua_dev_model to "Mac"
+        else if text.contains(lower, "playstation 5") or text.contains(lower, "playstation5") then
+            set wua_dev_brand to "Sony"
+            set wua_dev_model to "PlayStation 5"
+        else if text.contains(lower, "playstation 4") or text.contains(lower, "playstation4") then
+            set wua_dev_brand to "Sony"
+            set wua_dev_model to "PlayStation 4"
+        else if text.contains(lower, "playstation vita") then
+            set wua_dev_brand to "Sony"
+            set wua_dev_model to "PlayStation Vita"
+        else if text.contains(lower, "playstation 3") or text.contains(lower, "playstation3") then
+            set wua_dev_brand to "Sony"
+            set wua_dev_model to "PlayStation 3"
+        else if text.contains(lower, "playstation") then
+            set wua_dev_brand to "Sony"
+            set wua_dev_model to "PlayStation"
+        else if text.contains(lower, "xbox series x") then
+            set wua_dev_brand to "Microsoft"
+            set wua_dev_model to "Xbox Series X"
+        else if text.contains(lower, "xbox series s") then
+            set wua_dev_brand to "Microsoft"
+            set wua_dev_model to "Xbox Series S"
+        else if text.contains(lower, "xbox one") then
+            set wua_dev_brand to "Microsoft"
+            set wua_dev_model to "Xbox One"
+        else if text.contains(lower, "xbox") then
+            set wua_dev_brand to "Microsoft"
+            set wua_dev_model to "Xbox"
+        else if text.contains(lower, "nintendo switch") then
+            set wua_dev_brand to "Nintendo"
+            set wua_dev_model to "Switch"
+        else if text.contains(lower, "nintendo") then
+            set wua_dev_brand to "Nintendo"
+            set wua_dev_model to "Nintendo"
+        else if text.contains(lower, "kindle") or text.contains(lower, "silk/") then
+            set wua_dev_brand to "Amazon"
+            set wua_dev_model to "Kindle"
+        else if text.contains(lower, "android") then
+            set wua_dev_model to _wua_android_model(lower, raw)
+            set wua_dev_brand to _wua_brand_for_model(wua_dev_model)
+        else if text.contains(lower, "cros ") then
+            set wua_dev_brand to "Google"
+            set wua_dev_model to "Chromebook"
+        end
+
+        give back {
+            type: device_type_value,
+            brand: wua_dev_brand,
+            vendor: wua_dev_brand,
+            model: wua_dev_model,
+            family: wua_dev_model
+        }
+    end
+
+    to parse_user_agent(value)
+        set wua_parse_raw to _wua_input(value)
+        set wua_parse_lower to lowercase(wua_parse_raw)
+        set wua_parse_browser to _wua_browser_info(wua_parse_lower)
+        set wua_parse_os to _wua_os_info(wua_parse_lower)
+        set wua_parse_browser_name to _wua_field(wua_parse_browser, "name", WUA_UNKNOWN)
+        set wua_parse_os_name to _wua_field(wua_parse_os, "name", WUA_UNKNOWN)
+        set wua_parse_device_type to _wua_device_type_from(wua_parse_lower, wua_parse_os_name, wua_parse_browser_name)
+        set wua_parse_device to _wua_device_info(wua_parse_lower, wua_parse_raw, wua_parse_device_type, wua_parse_os_name)
+        set wua_parse_bot to _wua_is_bot(wua_parse_lower)
+        set wua_parse_browser_version to _wua_field(wua_parse_browser, "version", "")
+        set wua_parse_engine to _wua_field(wua_parse_browser, "engine", WUA_UNKNOWN)
+        set wua_parse_engine_version to _wua_field(wua_parse_browser, "engine_version", "")
+        set wua_parse_os_version to _wua_field(wua_parse_os, "version", "")
+        set wua_parse_browser_major to _wua_version_part(wua_parse_browser_version, 0)
+        set wua_parse_browser_minor to _wua_version_part(wua_parse_browser_version, 1)
+        set wua_parse_browser_patch to _wua_version_part(wua_parse_browser_version, 2)
+        set wua_parse_os_major to _wua_field(wua_parse_os, "major", "")
+        set wua_parse_os_minor to _wua_field(wua_parse_os, "minor", "")
+        set wua_parse_os_patch to _wua_field(wua_parse_os, "patch", "")
+        set wua_parse_cpu to ""
+
+        if _wua_has_any(wua_parse_lower, ["arm64", "aarch64", "armv8"]) then
+            set wua_parse_cpu to "arm64"
+        else if _wua_has_any(wua_parse_lower, ["arm", "aarch32"]) then
+            set wua_parse_cpu to "arm"
+        else if _wua_has_any(wua_parse_lower, ["x86_64", "x64", "win64", "amd64", "wow64"]) then
+            set wua_parse_cpu to "amd64"
+        else if _wua_has_any(wua_parse_lower, ["i386", "i486", "i586", "i686", "x86"]) then
+            set wua_parse_cpu to "x86"
+        else if text.contains(wua_parse_lower, "ia64") then
+            set wua_parse_cpu to "ia64"
+        else if text.contains(wua_parse_lower, "ppc") then
+            set wua_parse_cpu to "ppc"
+        end
+
+        set wua_parse_is_mobile to wua_parse_device_type is "mobile"
+        set wua_parse_is_tablet to wua_parse_device_type is "tablet"
+        set wua_parse_is_desktop to wua_parse_device_type is "desktop"
+        set wua_parse_is_bot to wua_parse_bot
+        set wua_parse_is_tv to wua_parse_device_type is "tv"
+        set wua_parse_is_console to wua_parse_device_type is "console"
+        set wua_parse_is_wearable to wua_parse_device_type is "wearable"
+        set wua_parse_is_touch to wua_parse_is_mobile or wua_parse_is_tablet or text.contains(wua_parse_lower, "touch")
+        set wua_parse_is_email to text.contains(wua_parse_lower, "thunderbird") or text.contains(wua_parse_lower, "outlook") or text.contains(wua_parse_lower, "apple mail") or text.contains(wua_parse_lower, "yahoo mail") or text.contains(wua_parse_lower, "aol mail") or text.contains(wua_parse_lower, "lotus notes")
+
+        give back {
+            user_agent: wua_parse_raw,
+            ua: wua_parse_raw,
+            raw: wua_parse_raw,
+            string: wua_parse_raw,
+            browser: wua_parse_browser_name,
+            browser_name: wua_parse_browser_name,
+            browser_family: wua_parse_browser_name,
+            browser_version: wua_parse_browser_version,
+            browser_version_string: wua_parse_browser_version,
+            browser_major: wua_parse_browser_major,
+            browser_minor: wua_parse_browser_minor,
+            browser_patch: wua_parse_browser_patch,
+            browser_info: {
+                name: wua_parse_browser_name,
+                family: wua_parse_browser_name,
+                version: wua_parse_browser_version,
+                version_string: wua_parse_browser_version,
+                major: wua_parse_browser_major,
+                minor: wua_parse_browser_minor,
+                patch: wua_parse_browser_patch
+            },
+            engine: wua_parse_engine,
+            engine_name: wua_parse_engine,
+            engine_version: wua_parse_engine_version,
+            os: wua_parse_os_name,
+            os_name: wua_parse_os_name,
+            os_family: wua_parse_os_name,
+            os_version: wua_parse_os_version,
+            os_version_string: wua_parse_os_version,
+            os_major: wua_parse_os_major,
+            os_minor: wua_parse_os_minor,
+            os_patch: wua_parse_os_patch,
+            os_info: {
+                name: wua_parse_os_name,
+                family: wua_parse_os_name,
+                version: wua_parse_os_version,
+                version_string: wua_parse_os_version,
+                major: wua_parse_os_major,
+                minor: wua_parse_os_minor,
+                patch: wua_parse_os_patch
+            },
+            device: wua_parse_device_type,
+            device_type: wua_parse_device_type,
+            device_brand: _wua_field(wua_parse_device, "brand", ""),
+            device_vendor: _wua_field(wua_parse_device, "vendor", ""),
+            device_model: _wua_field(wua_parse_device, "model", ""),
+            device_family: _wua_field(wua_parse_device, "family", ""),
+            device_info: wua_parse_device,
+            cpu: wua_parse_cpu,
+            cpu_architecture: wua_parse_cpu,
+            is_mobile: wua_parse_is_mobile,
+            is_tablet: wua_parse_is_tablet,
+            is_desktop: wua_parse_is_desktop,
+            is_pc: wua_parse_is_desktop,
+            is_bot: wua_parse_is_bot,
+            is_tv: wua_parse_is_tv,
+            is_smarttv: wua_parse_is_tv,
+            is_console: wua_parse_is_console,
+            is_wearable: wua_parse_is_wearable,
+            is_touch_capable: wua_parse_is_touch,
+            is_email_client: wua_parse_is_email,
+            bot: wua_parse_is_bot,
+            mobile: wua_parse_is_mobile,
+            tablet: wua_parse_is_tablet,
+            desktop: wua_parse_is_desktop
+        }
+    end
+
+    to parse(value)
+        give back parse_user_agent(value)
+    end
+
+    to browser_name(value)
+        give back _wua_field(_wua_browser_info(_wua_lower(value)), "name", WUA_UNKNOWN)
+    end
+
+    to browser_version(value)
+        give back _wua_field(_wua_browser_info(_wua_lower(value)), "version", "")
+    end
+
+    to os_name(value)
+        give back _wua_field(_wua_os_info(_wua_lower(value)), "name", WUA_UNKNOWN)
+    end
+
+    to os_version(value)
+        give back _wua_field(_wua_os_info(_wua_lower(value)), "version", "")
+    end
+
+    to device_type(value)
+        set wua_dt_lower to _wua_lower(value)
+        set wua_dt_os to _wua_field(_wua_os_info(wua_dt_lower), "name", WUA_UNKNOWN)
+        set wua_dt_browser to _wua_field(_wua_browser_info(wua_dt_lower), "name", WUA_UNKNOWN)
+        give back _wua_device_type_from(wua_dt_lower, wua_dt_os, wua_dt_browser)
+    end
+
+    to device_brand(value)
+        set wua_db_raw to _wua_input(value)
+        set wua_db_lower to lowercase(wua_db_raw)
+        set wua_db_type to device_type(wua_db_raw)
+        set wua_db_os to os_name(wua_db_raw)
+        give back _wua_field(_wua_device_info(wua_db_lower, wua_db_raw, wua_db_type, wua_db_os), "brand", "")
+    end
+
+    to device_model(value)
+        set wua_dm_raw to _wua_input(value)
+        set wua_dm_lower to lowercase(wua_dm_raw)
+        set wua_dm_type to device_type(wua_dm_raw)
+        set wua_dm_os to os_name(wua_dm_raw)
+        give back _wua_field(_wua_device_info(wua_dm_lower, wua_dm_raw, wua_dm_type, wua_dm_os), "model", "")
+    end
+
+    to engine_name(value)
+        give back _wua_field(_wua_browser_info(_wua_lower(value)), "engine", WUA_UNKNOWN)
+    end
+
+    to engine_version(value)
+        give back _wua_field(_wua_browser_info(_wua_lower(value)), "engine_version", "")
+    end
+
+    to is_mobile(value)
+        give back device_type(value) is "mobile"
+    end
+
+    to is_tablet(value)
+        give back device_type(value) is "tablet"
+    end
+
+    to is_desktop(value)
+        give back device_type(value) is "desktop"
+    end
+
+    to is_bot(value)
+        give back _wua_is_bot(_wua_lower(value))
+    end
+
+    to is_tv(value)
+        give back device_type(value) is "tv"
+    end
+
+    to is_console(value)
+        give back device_type(value) is "console"
+    end
+
+    to is_wearable(value)
+        give back device_type(value) is "wearable"
+    end
+
+    export parse_user_agent, parse, browser_name, browser_version, os_name, os_version, device_type, device_brand, device_model, engine_name, engine_version, is_mobile, is_tablet, is_desktop, is_bot, is_tv, is_console, is_wearable
+end
