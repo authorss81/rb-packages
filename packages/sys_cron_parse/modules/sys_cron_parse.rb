@@ -29,7 +29,7 @@ module sys_cron_parse
     constant SCP_MIN_EPOCH to -9000000000000000
     constant SCP_MAX_EPOCH to 9000000000000000
     constant SCP_MONTH_NAMES to {jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12}
-    constant SCP_DAY_NAMES to {sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6}
+    constant SCP_DAY_NAMES to {sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, weds: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6}
     to _scp_fail(reason)
         assert(no, "sys_cron_parse: " + reason)
         give back nothing
@@ -318,6 +318,12 @@ module sys_cron_parse
         if scp_me_name is "@secondly" then
             give back {text: "* * * * * *", has_seconds: yes}
         end
+        if scp_me_name is "@weekdays" then
+            give back {text: "0 0 * * 1-5", has_seconds: no}
+        end
+        if scp_me_name is "@weekends" then
+            give back {text: "0 0 * * 0,6", has_seconds: no}
+        end
         _scp_fail("unknown cron macro '" + _scp_sanitize_fragment(text.trim(value)) + "'")
         give back nothing
     end
@@ -473,9 +479,15 @@ module sys_cron_parse
             if value.dom_star is not yes and value.dom_star is not no then
                 give back no
             end
+            if value.dom_star is no and value.dom_restricted is no then
+                give back no
+            end
         end
         if "dow_star" is in keys(value) then
             if value.dow_star is not yes and value.dow_star is not no then
+                give back no
+            end
+            if value.dow_star is no and value.dow_restricted is no then
                 give back no
             end
         end
@@ -712,6 +724,9 @@ module sys_cron_parse
             set scp_pid_work to text.slice(scp_pid_work, 0, length(scp_pid_work) - 1)
         end
         set scp_pid_separator to text.index_of(scp_pid_work, "T")
+        if scp_pid_separator is nothing then
+            set scp_pid_separator to text.index_of(scp_pid_work, "t")
+        end
         if scp_pid_separator is nothing then
             set scp_pid_separator to text.index_of(scp_pid_work, " ")
         end

@@ -36,8 +36,8 @@ second minute hour day-of-month month day-of-week
 Each field supports `*`, `?`, lists (`1,15`), ranges (`9-17`), steps
 (`*/15`, `5/10`, `8-10/2`), and month/day names (`JAN`, `MON`, `SEPTEMBER`).
 Day-of-week accepts both `0` and `7` for Sunday. Macros `@yearly`, `@annually`,
-`@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`, `@minutely`, and
-`@secondly` are expanded.
+`@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`, `@minutely`,
+`@secondly`, `@weekdays`, and `@weekends` are expanded.
 
 ## Semantics
 

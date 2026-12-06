@@ -234,3 +234,54 @@ test "error fragments escape Unicode format and separator code points"
     expect slash_caught to be yes
     expect contains(slash_message, "\\\\") to be yes
 end
+test "weekday and weekend macros expand to Vixie schedules"
+    import sys_cron_parse to C
+    set weekdays to C.parse_cron("@weekdays")
+    expect weekdays.macro to be "@weekdays"
+    expect weekdays.expression to be "0 0 * * 1-5"
+    expect weekdays.day_of_week to be [1, 2, 3, 4, 5]
+    set weekends to C.parse_cron("@WEEKENDS")
+    expect weekends.macro to be "@weekends"
+    expect weekends.expression to be "0 0 * * 0,6"
+    expect weekends.day_of_week to be [0, 6]
+    expect C.validate_cron("@weekdays") to be yes
+    expect C.validate_cron("@weekends") to be yes
+end
+test "four-letter weekday abbreviations and lowercase ISO separators"
+    import sys_cron_parse to C
+    expect C.parse_cron("0 0 * * WEDS").day_of_week to be [3]
+    expect C.parse_cron("0 0 * * THURS").day_of_week to be [4]
+    expect C.matches_time("0 0 * * *", "1970-01-01t00:00:00Z") to be yes
+    expect C.matches_time("0 0 * * *", "1970-01-01t00:00:00z") to be yes
+    expect C.next_after("0 0 * * *", "1970-01-01t12:00:00Z") to be 86400
+end
+test "forged star flags must agree with day restriction flags"
+    import sys_cron_parse to C
+    set base to C.parse_cron("0 0 * * *")
+    expect base.dom_star to be yes
+    expect base.dow_star to be yes
+    set bad_dom to C.parse_cron("0 0 * * *")
+    set bad_dom.dom_star to no
+    expect C.validate_cron(bad_dom) to be no
+    set dom_caught to no
+    try
+        C.parse_cron(bad_dom)
+    catch problem
+        set dom_caught to yes
+    end
+    expect dom_caught to be yes
+    set bad_dow to C.parse_cron("0 0 * * *")
+    set bad_dow.dow_star to no
+    expect C.validate_cron(bad_dow) to be no
+    set dow_caught to no
+    try
+        C.parse_cron(bad_dow)
+    catch problem
+        set dow_caught to yes
+    end
+    expect dow_caught to be yes
+    set restricted_dom to C.parse_cron("0 0 1-31 * *")
+    expect restricted_dom.dom_star to be no
+    expect restricted_dom.dom_restricted to be yes
+    expect C.validate_cron(restricted_dom) to be yes
+end
