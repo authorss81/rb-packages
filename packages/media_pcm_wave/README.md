@@ -1,0 +1,122 @@
+# media_pcm_wave
+
+Pure Redblue PCM waveform generation and analysis: sine, square, and triangle
+wave generators, sample clamping, multi-track mixing, and RMS level
+calculation. The package runs entirely on the Redblue VM with no FFI, C shim,
+or host dependency.
+
+Concept id: `media.graphics.pcm_wave`
+
+## Install and import
+
+The package exposes the module `media_pcm_wave` from
+`src/media_pcm_wave.rb`.
+
+```redblue
+import media_pcm_wave to W
+```
+
+## Sample representation
+
+Every generator returns a flat list of numeric samples in the normalized audio
+range supported by the generator amplitude. By default amplitude is `1`, so a
+generated signal stays within `[-1, 1]`. A sample rate is expressed in samples
+per second and duration is expressed in seconds. The number of generated
+samples is `round(sample_rate * duration)`, and a zero duration returns an
+empty list.
+
+Phase arguments are expressed in radians for every waveform.
+
+## API
+
+### `sine_wave(frequency, sample_rate, duration, amplitude, phase)`
+
+Generates `amplitude * sin(2 * pi * frequency * time + phase)` at each sample
+position. `amplitude` defaults to `1` and `phase` defaults to `0`. A frequency
+of zero produces a DC signal.
+
+```redblue
+set tone to W.sine_wave(440, 44100, 1)
+set quiet to W.sine_wave(440, 44100, 1, 0.5)
+set shifted to W.sine_wave(440, 44100, 1, 1, 3.141592653589793 / 2)
+```
+
+### `square_wave(frequency, sample_rate, duration, amplitude, duty_cycle, phase)`
+
+Generates a square wave that starts high at phase zero. `amplitude` defaults to
+`1`, `duty_cycle` defaults to `0.5`, and `phase` defaults to `0`. A duty cycle
+of `0.25` stays high for the first quarter of each cycle and low for the
+remainder. Duty cycles of `0` and `1` produce constant low and high signals.
+
+```redblue
+set pulse to W.square_wave(220, 8000, 0.5, 0.8, 0.25)
+```
+
+### `triangle_wave(frequency, sample_rate, duration, amplitude, phase)`
+
+Generates a piecewise linear triangle wave that starts at zero, rises to the
+peak at one quarter cycle, crosses zero at half a cycle, and reaches the trough
+at three quarters of a cycle. `amplitude` defaults to `1` and `phase` defaults
+to `0`.
+
+```redblue
+set ramp to W.triangle_wave(110, 8000, 1, 0.5)
+```
+
+### `clamp_sample(value, minimum, maximum)`
+
+Clamps one sample. `minimum` defaults to `-1` and `maximum` defaults to `1`.
+The returned value is always within the inclusive bounds.
+
+```redblue
+expect W.clamp_sample(5) to be 1
+expect W.clamp_sample(-5) to be -1
+expect W.clamp_sample(50, 0, 10) to be 10
+```
+
+### `mix_tracks(tracks, limit)`
+
+Mixes a list of sample tracks into one track. Tracks are summed sample by
+sample, shorter tracks are padded with silence, and the result is clipped to
+`[-limit, limit]`. `limit` defaults to `1`.
+
+```redblue
+set mixed to W.mix_tracks([[0.5, -0.5], [0.25, 0.25]])
+expect mixed to be [0.75, -0.25]
+expect W.mix_tracks([[0.8, -0.8], [0.8, -0.8]]) to be [1, -1]
+```
+
+### `rms_level(samples)`
+
+Returns the root mean square level, `sqrt(mean(sample * sample))`. Empty input
+returns `0`, which represents silence.
+
+```redblue
+expect W.rms_level([-1, 1]) to be 1
+expect math.abs(W.rms_level([3, 4]) - 3.5355339059327378) < 0.000000001 to be yes
+```
+
+## Error behavior
+
+Negative frequencies, non-positive sample rates, negative durations, negative
+amplitudes, non-numeric parameters, duty cycles outside `[0, 1]`, inverted
+clamp bounds, malformed track lists, non-positive mix limits, and non-numeric
+sample values raise a Redblue runtime error. Tests exercise these paths with
+`try` / `catch`.
+
+## Attribution
+
+The waveform, RMS, clamping, and mixing semantics follow the widely used
+conventions in NumPy (BSD-3-Clause, https://numpy.org), SciPy signal processing
+(BSD-3-Clause, https://scipy.org), Python `audioop` (PSF-2.0,
+https://docs.python.org/3/library/audioop.html), and pydub (MIT,
+https://github.com/jiaaro/pydub). This package is an original pure Redblue
+implementation and contains no copied upstream source code.
+
+## Tests
+
+Run the package tests from this directory:
+
+```bash
+rb test tests/media_pcm_wave_test.rb
+```

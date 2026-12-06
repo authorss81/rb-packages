@@ -1,0 +1,21 @@
+[package]
+name = "media_pcm_wave"
+version = "0.1.0"
+description = "Pure Redblue PCM waveform generation with sine, square, and triangle waves, sample clamping, track mixing, and RMS level analysis."
+license = "MIT"
+concept_id = 'media.graphics.pcm_wave'
+authors = ["authorss81"]
+entry = "src/media_pcm_wave.rb"
+attribution = "Waveform, RMS, clamping, and track-mixing semantics follow the well-tested conventions of NumPy (BSD-3-Clause, https://numpy.org), SciPy signal processing (BSD-3-Clause, https://scipy.org), Python audioop (PSF-2.0, https://docs.python.org/3/library/audioop.html), and pydub (MIT, https://github.com/jiaaro/pydub); original pure Redblue implementation with no upstream source code or FFI."
+
+[package.metadata]
+domain = "media"
+category = "audio"
+entrypoint = "src/media_pcm_wave.rb"
+
+[package.metadata.upstream]
+source = "https://github.com/numpy/numpy"
+original_project = "NumPy waveform and RMS conventions, SciPy signal processing, Python audioop, and pydub mixing"
+original_license = "BSD-3-Clause"
+original_authors = ["The NumPy Developers", "The SciPy Developers", "The Python Developers", "James Robert"]
+port_notes = "sine_wave evaluates amplitude * sin(2*pi*frequency*time + phase) at each sample interval. square_wave uses a wrapped cycle position with a configurable duty cycle. triangle_wave uses a piecewise linear cycle that starts at zero and rises to the peak at one quarter cycle. Phase is expressed in radians for all generators. clamp_sample defaults to the normalized audio range [-1, 1]. mix_tracks sums tracks sample by sample, pads shorter tracks with silence, and clips to a configurable limit. rms_level returns sqrt(mean(sample^2)) and treats empty input as silence. Reimplemented from scratch in pure Redblue."
