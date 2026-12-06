@@ -1,0 +1,215 @@
+# crypto_otp_frame
+
+Pure Redblue HOTP (RFC 4226) and TOTP (RFC 6238) helpers for time-step
+calculation, code formatting, counter-window verification, and `otpauth://`
+URI construction and parsing.
+
+The package includes original pure Redblue implementations of SHA-1,
+HMAC-SHA1, HMAC-SHA256, HMAC-SHA512, and RFC 4648 base32. It has no FFI shims
+and uses only Redblue standard-library hash functions for SHA-256 and SHA-512.
+
+## Install and import
+
+```redblue
+import crypto_otp_frame to OTP
+```
+
+## API
+
+### `counter_steps(timestamp, period, t0)`
+
+Return the integral TOTP counter for a Unix timestamp:
+
+```redblue
+expect OTP.counter_steps(0, 30, 0) to be 0
+expect OTP.counter_steps(59, 30, 0) to be 1
+expect OTP.counter_steps(60, 30, 0) to be 2
+expect OTP.counter_steps(90, 30, 10) to be 2
+```
+
+`period` defaults to `30` and `t0` defaults to `0` when omitted. The first
+argument may also be a record containing `timestamp` (or `time`/`unix`) plus
+optional `period`, `t0`, or `start`:
+
+```redblue
+expect OTP.counter_steps({timestamp: 119, period: 30}) to be 3
+```
+
+The period must be a whole number from 1 to 604800. Fractional timestamps are
+floored, matching the RFC 6238 time-step definition.
+
+### `format_code(code, digits)`
+
+Format a numeric OTP value as a zero-padded decimal string. `digits` defaults
+to 6 and must be between 1 and 10.
+
+```redblue
+expect OTP.format_code(5, 6) to be "000005"
+expect OTP.format_code(287082, 6) to be "287082"
+expect OTP.format_code("42", 6) to be "000042"
+expect OTP.format_code("123 456", 6) to be "123456"
+```
+
+A list of bytes is treated as a raw HMAC digest and passed through RFC 4226
+dynamic truncation before formatting:
+
+```redblue
+set digest to OTP.hmac_sha1("secret", "counter")
+expect OTP.format_code(digest, 6) to be OTP.format_code(OTP.dynamic_truncate(digest, 6), 6)
+```
+
+Non-numeric text, fractional or negative numbers, empty codes, and unsupported
+digit counts are rejected with a catchable runtime failure. Values longer than
+`digits` are preserved without truncation; verification requires an exact-length
+code instead of formatting supplied input.
+
+### `hotp(secret, counter, digits, algorithm)`
+
+Generate an HOTP value directly. `digits` defaults to `6` and `algorithm`
+defaults to `"SHA1"`; `"SHA256"` and `"SHA512"` are also supported.
+
+```redblue
+set secret to bytes.from_text("12345678901234567890")
+expect OTP.hotp(secret, 0) to be "755224"
+expect OTP.hotp(secret, 1) to be "287082"
+```
+
+A text secret is decoded as base32, which is the format used by otpauth URIs.
+Text that is not valid base32 is treated as raw UTF-8 bytes, and a `hex:`
+prefix decodes a hexadecimal secret. Text made only of base32 alphabet
+characters and separators is always decoded as base32, so malformed lengths or
+padding are rejected instead of silently falling back to raw bytes.
+
+### `totp(secret, timestamp, period, digits, t0, algorithm)`
+
+Convert a timestamp to a counter and generate a TOTP value. `period` defaults
+to `30`, `digits` to `6`, `t0` to `0`, and the algorithm to `"SHA1"`.
+
+```redblue
+set secret to bytes.from_text("12345678901234567890")
+expect OTP.totp(secret, 59, 30, 8) to be "94287082"
+expect OTP.totp(secret, 1111111109, 30, 8) to be "07081804"
+```
+
+The third argument may be an options record:
+
+```redblue
+expect OTP.totp(secret, {timestamp: 59, period: 30, digits: 8}) to be "94287082"
+```
+
+### `verify_window(secret, code, counter, window, digits, algorithm)`
+
+Verify a code against the HOTP counters from `counter - window` through
+`counter + window`, inclusive. Comparison is constant-time with respect to the
+code contents. `window` defaults to `1`, must be between `0` and `100`, `digits`
+defaults to `6`, and the algorithm to `"SHA1"`. Supplied codes must contain
+exactly `digits` decimal digits; shorter values such as a missing leading zero
+and longer values are rejected rather than zero-padded, while spaces and hyphens
+are ignored.
+
+```redblue
+set secret to bytes.from_text("12345678901234567890")
+expect OTP.verify_window(secret, "287082", 1) to be yes
+expect OTP.verify_window(secret, "287082", 0, 0) to be no
+expect OTP.verify_window(secret, "287082", 2, 1) to be yes
+expect OTP.verify_window(secret, "000000", 1, 1) to be no
+```
+
+The fourth argument may be an options record `{window, digits, algorithm,
+period, t0}`. If `counter` is a record with `timestamp`/`time`, the TOTP counter
+is computed automatically using the options' `period` and `t0`:
+
+```redblue
+expect OTP.verify_window(secret, "287082", {timestamp: 30}, {window: 0, period: 30}) to be yes
+```
+
+`verify_window_detail` returns `{valid, offset, counter}` instead of a boolean.
+It accepts the same numeric counters, text counters, timestamp/time/unix records,
+and `counter`/`step` records as `verify_window`:
+
+```redblue
+expect O.verify_window_detail(secret, "287082", 2, 1).offset to be -1
+expect O.verify_window_detail(secret, "287082", {timestamp: 30}, {window: 0, period: 30}).counter to be 1
+```
+
+For pure counter arithmetic, either use
+`counter_within_window(provided, expected, window)` or pass three numbers to
+`verify_window`; both return `yes` or `no`.
+
+### `otpauth_uri(secret, account, issuer, options)`
+
+Build a canonical `otpauth://` provisioning URI. The default type is `totp`;
+pass an options record with `type: "hotp"` for a counter-based URI.
+
+```redblue
+expect OTP.otpauth_uri("JBSWY3DPEHPK3PXP", "alice@example.com", "ACME") to be "otpauth://totp/ACME:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SHA1&digits=6&period=30"
+```
+
+Supported options are `type` (`"totp"` or `"hotp"`), `algorithm`, `digits`,
+`period`, and `counter`. The first argument may instead be a record:
+
+```redblue
+set uri to OTP.otpauth_uri({secret: "JBSWY3DPEHPK3PXP", issuer: "ACME", account: "alice@example.com", digits: 8, period: 60, algorithm: "SHA256"})
+expect uri to be "otpauth://totp/ACME:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SHA256&digits=8&period=60"
+```
+
+If the account already begins with `issuer:`, that prefix is not duplicated.
+If only two text arguments are supplied, the second is treated as the account.
+When the account and issuer arguments are reversed but one looks like an email
+address, the email is detected as the account. Labels and query values are
+percent-encoded per RFC 3986.
+
+### `parse_period(uri, default_period)`
+
+Read the `period` parameter from an otpauth URI. The default is `30` when the
+parameter is absent. A bare number or digit string is accepted directly, as is
+a record with `period`, `uri`, `otpauth_uri`, or `query` fields.
+
+```redblue
+expect OTP.parse_period("otpauth://totp/ACME:alice?secret=JBSWY3DPEHPK3PXP") to be 30
+expect OTP.parse_period("otpauth://totp/ACME:alice?secret=JBSWY3DPEHPK3PXP&period=60") to be 60
+expect OTP.parse_period("period=45") to be 45
+expect OTP.parse_period(60) to be 60
+expect OTP.parse_period({query: "secret=A"}, 30) to be 30
+```
+
+Invalid periods, non-digit values, truncated percent escapes, and unsupported
+input types are rejected with a catchable runtime failure.
+
+### Additional helpers
+
+- `hotp_code` / `totp_code`: aliases for `hotp` and `totp`.
+- `totp_counter(timestamp, period, t0)`: alias for `counter_steps`.
+- `counter_within_window(provided, expected, window)`: numeric window check.
+- `base32_encode(bytes)` / `base32_decode(text)`: RFC 4648 base32, with invalid
+  length remainders and non-trailing or incorrect padding rejected.
+- `sha1(data)`, `hmac_sha1(key, message)`, `hmac_sha256`, `hmac_sha512`.
+- `dynamic_truncate(digest, digits)`: RFC 4226 dynamic truncation.
+- `generate_otpauth_uri`: alias for `otpauth_uri`.
+
+## Error handling
+
+Invalid input is refused with a catchable Redblue runtime failure. Tests catch
+those failures with `try`/`catch` and assert that the error path was reached.
+
+## Tests
+
+```sh
+rb test tests/crypto_otp_frame_test.rb
+```
+
+The suite covers the RFC 4226 HOTP vectors, RFC 6238 SHA-1/SHA-256/SHA-512 TOTP
+vectors, RFC 4231 HMAC known answers, the RFC 3174 multi-block SHA-1 vector,
+base32 decoding and padding validation, time-step boundaries, exact-length and
+window-boundary verification, URI construction, percent encoding, period
+parsing, and failure cases.
+
+## Attribution and license
+
+RFC 4226 (HOTP) and RFC 6238 (TOTP); SHA-1 follows RFC 3174, HMAC follows RFC
+2104, and base32 follows RFC 4648. URI and verification semantics are modeled on
+pyotp (MIT), Google Authenticator otpauth URI conventions, and the Rust totp-rs
+crate (MIT). This is an original pure Redblue implementation with no upstream
+source code or FFI.
+
+MIT
