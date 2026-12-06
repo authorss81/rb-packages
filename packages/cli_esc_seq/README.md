@@ -92,9 +92,13 @@ Run the package tests from this directory:
 rb test tests/cli_esc_seq_test.rb
 ```
 
-The suite covers SGR and truecolor stripping, cursor/erase CSI, SS3 (ESC O and
-C1 `U+008F`), OSC hyperlinks and titles terminated by ST or BEL, BEL inside
-DCS/SOS/PM/APC remaining payload data, every residual C1 control, character-set
-designations, malformed and trailing escapes (including C0/Unicode preservation
-after ESC), split token invariants, round-tripping, large-input performance,
-Unicode code-point lengths, and failure paths with message assertions.
+The suite covers SGR and truecolor stripping (including colon subparameters),
+cursor/erase CSI, private-mode and intermediate CSI such as `?1049h`, `1 q` and
+`1;2$p`, SS3 (ESC O and C1 `U+008F`), OSC hyperlinks and titles terminated by ST
+or BEL (including OSC 8 parameters and C1 forms), BEL inside DCS/SOS/PM/APC
+remaining payload data, every residual C1 control, the boundary between
+`U+0080`-`U+009F` C1 controls and Latin-1 text, character-set designations,
+two-character escapes, malformed and trailing escapes (including C0/Unicode
+preservation after ESC), split token invariants with adjacent escapes and mixed
+Unicode, round-tripping, large-input performance, Unicode code-point lengths,
+and failure paths with message assertions.

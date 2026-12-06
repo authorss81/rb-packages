@@ -122,6 +122,56 @@ test "strip_ansi removes every residual C1 control and has_ansi detects it"
     expect E.strip_ansi("a" + c1_st + "b") to be "ab"
     expect E.has_ansi("a" + c1_st + "b") to be yes
 end
+test "strip_ansi removes private-mode, intermediate and colon-parameter CSI"
+    import cli_esc_seq to E
+    set esc to bytes_text([27])
+    expect E.strip_ansi(esc + "[?1049h" + "alt" + esc + "[?1049l") to be "alt"
+    expect E.strip_ansi(esc + "[>0c" + "da") to be "da"
+    expect E.strip_ansi(esc + "[1 q" + "cursor") to be "cursor"
+    expect E.strip_ansi(esc + "[1;2$p" + "mode") to be "mode"
+    expect E.strip_ansi(esc + "[2@" + "insert" + esc + "[1~") to be "insert"
+    expect E.strip_ansi(esc + "[38:2::255:0:0mtrue" + esc + "[0m") to be "true"
+    expect E.strip_ansi(esc + "[38:5:196mred" + esc + "[0m") to be "red"
+    expect E.ansi_length(esc + "[?25l" + "spun" + esc + "[?25h") to be 4
+end
+test "strip_ansi removes character-set and two-character escapes"
+    import cli_esc_seq to E
+    set esc to bytes_text([27])
+    set sample to esc + "%G" + esc + "#8" + esc + "*0" + esc + "+A"
+    set sample to sample + esc + "7" + "a" + esc + "8" + "b" + esc + "=" + "c" + esc + ">" + "d"
+    set sample to sample + esc + "D" + "e" + esc + "E" + "f" + esc + "M" + "g" + esc + "c" + "h" + esc + "\\" + "i"
+    expect E.strip_ansi(sample) to be "abcdefghi"
+    expect E.has_ansi(sample) to be yes
+    expect E.ansi_length(sample) to be 9
+end
+test "strip_ansi distinguishes C1 controls from Latin-1 text"
+    import cli_esc_seq to E
+    set c1_nel to bytes_text([194, 133])
+    expect E.strip_ansi("a" + c1_nel + "b") to be "ab"
+    expect E.strip_ansi("a\u00a0b\u00bfc") to be "a\u00a0b\u00bfc"
+    expect E.has_ansi("a" + c1_nel + "b") to be yes
+    expect E.has_ansi("a\u00a0b\u00bfc") to be no
+    expect E.ansi_length("\u00a0\u00bf\u00e9") to be 3
+end
+test "split_ansi groups adjacent escapes and preserves surrounding Unicode"
+    import cli_esc_seq to E
+    set esc to bytes_text([27])
+    set sample to "é" + esc + "[1m" + esc + "[31m" + "世" + esc + "[0m" + "界"
+    expect E.split_ansi(sample) to be ["é", esc + "[1m" + esc + "[31m", "世", esc + "[0m", "界"]
+    expect E.split_ansi(esc + "[1m" + esc + "[0m") to be ["", esc + "[1m" + esc + "[0m", ""]
+    expect text.join(E.split_ansi(sample), "") to be sample
+end
+test "OSC hyperlinks with parameters are removed in both ST and C1 forms"
+    import cli_esc_seq to E
+    set esc to bytes_text([27])
+    set bel to bytes_text([7])
+    set c1_osc to bytes_text([194, 157])
+    set c1_st to bytes_text([194, 156])
+    expect E.strip_ansi(esc + "]8;id=abc;https://example.com" + esc + "\\link" + esc + "]8;;" + esc + "\\") to be "link"
+    expect E.strip_ansi(esc + "]8;id=abc;https://example.com" + bel + "link" + esc + "]8;;" + bel) to be "link"
+    expect E.strip_ansi(c1_osc + "8;id=abc;https://example.com" + c1_st + "link" + c1_osc + "8;;" + c1_st) to be "link"
+    expect E.has_ansi(esc + "]8;;https://example.com" + bel + "x") to be yes
+end
 test "strip_ansi tolerates malformed and trailing escapes"
     import cli_esc_seq to E
     set esc to bytes_text([27])
