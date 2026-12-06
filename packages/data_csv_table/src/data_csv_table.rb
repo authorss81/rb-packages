@@ -171,8 +171,15 @@ module data_csv_table
             if dct_settings_comment is dct_settings_delimiter then
                 _dct_fail("comment and delimiter must differ")
             end
+            set dct_settings_comment_first to text.slice(dct_settings_comment, 0, 1)
+            if dct_settings_comment_first is dct_settings_delimiter then
+                _dct_fail("comment must not begin with the delimiter")
+            end
             if dct_settings_quote is not nothing and dct_settings_comment is dct_settings_quote then
                 _dct_fail("comment and quote must differ")
+            end
+            if dct_settings_quote is not nothing and dct_settings_comment_first is dct_settings_quote then
+                _dct_fail("comment must not begin with the quote")
             end
             if dct_settings_escape is not nothing and dct_settings_comment is dct_settings_escape then
                 _dct_fail("comment and escape must differ")
@@ -475,36 +482,36 @@ module data_csv_table
         end
         give back dct_replace_out
     end
-    to _dct_unique_names(header)
-        set dct_unique_out to []
-        for each dct_unique_name in header
-            if _dct_index_of(dct_unique_out, dct_unique_name) is nothing then
-                set dct_unique_out to push(dct_unique_out, dct_unique_name)
+    to _dct_header_info(header)
+        set dct_info_indices to collections.defaultdict(-1)
+        set dct_info_names to []
+        set dct_info_values to []
+        set dct_info_pos to 0
+        while dct_info_pos < length(header)
+            set dct_info_name to header[dct_info_pos]
+            set dct_info_found to collections.get(dct_info_indices, dct_info_name)
+            if dct_info_found.value is -1 then
+                set dct_info_names to push(dct_info_names, dct_info_name)
+                set dct_info_values to push(dct_info_values, dct_info_pos)
             end
+            set dct_info_indices to collections.put(dct_info_indices, dct_info_name, dct_info_pos)
+            set dct_info_pos to dct_info_pos + 1
         end
-        give back dct_unique_out
+        set dct_info_duplicates to no
+        if length(dct_info_names) < length(header) then
+            set dct_info_duplicates to yes
+        end
+        give back collections.namedtuple(["names", "values", "has_duplicates"], [dct_info_names, dct_info_values, dct_info_duplicates])
+    end
+    to _dct_unique_names(header)
+        give back _dct_header_info(header).names
     end
     to _dct_has_duplicate_header(header)
-        set dct_dup_pos to 0
-        while dct_dup_pos < length(header)
-            set dct_dup_next to dct_dup_pos + 1
-            while dct_dup_next < length(header)
-                if header[dct_dup_pos] is header[dct_dup_next] then
-                    give back yes
-                end
-                set dct_dup_next to dct_dup_next + 1
-            end
-            set dct_dup_pos to dct_dup_pos + 1
-        end
-        give back no
+        give back _dct_header_info(header).has_duplicates
     end
     to _dct_make_index(header)
-        set dct_make_names to _dct_unique_names(header)
-        set dct_make_values to []
-        for each dct_make_name in dct_make_names
-            set dct_make_values to push(dct_make_values, _dct_index_of(header, dct_make_name))
-        end
-        give back collections.namedtuple(dct_make_names, dct_make_values)
+        set dct_make_info to _dct_header_info(header)
+        give back collections.namedtuple(dct_make_info.names, dct_make_info.values)
     end
     to _dct_make_table(header, rows, settings)
         give back {kind: DCT_KIND, version: DCT_VERSION, header: header, headers: header, columns: header, names: header, rows: rows, data: rows, index: _dct_make_index(header), options: settings}
@@ -667,6 +674,12 @@ module data_csv_table
             give back column
         end
         if is_text(column) then
+            if _dct_is_table(table) then
+                if column is in keys(table.index) then
+                    give back collections.field(table.index, column)
+                end
+                _dct_fail("unknown column '" + column + "'")
+            end
             set dct_col_pos to _dct_index_of(dct_col_header, column)
             if dct_col_pos is nothing then
                 _dct_fail("unknown column '" + column + "'")
@@ -823,13 +836,14 @@ module data_csv_table
         if not is_list(names) then
             _dct_fail("select_columns expects a list of column names")
         end
+        set dct_selcol_source_header to _dct_header_of(table)
         set dct_selcol_indexes to []
         for each dct_selcol_name in names
             set dct_selcol_indexes to push(dct_selcol_indexes, _dct_column_index(table, dct_selcol_name))
         end
         set dct_selcol_header to []
-        for each dct_selcol_header_item in names
-            set dct_selcol_header to push(dct_selcol_header, _dct_cell_text(dct_selcol_header_item))
+        for each dct_selcol_index_item in dct_selcol_indexes
+            set dct_selcol_header to push(dct_selcol_header, _dct_cell_text(dct_selcol_source_header[dct_selcol_index_item]))
         end
         set dct_selcol_rows to []
         for each dct_selcol_row in _dct_rows_of(table)
@@ -883,25 +897,29 @@ module data_csv_table
     end
     to group_count(table, column)
         set dct_group_index to _dct_column_index(table, column)
-        set dct_group_names to []
-        set dct_group_values to []
+        set dct_group_counts to collections.defaultdict(0)
         for each dct_group_row in _dct_rows_of(table)
             set dct_group_key to _dct_row_cell(dct_group_row, dct_group_index)
-            set dct_group_pos to _dct_index_of(dct_group_names, dct_group_key)
-            if dct_group_pos is nothing then
-                set dct_group_names to push(dct_group_names, dct_group_key)
-                set dct_group_values to push(dct_group_values, 1)
-            else
-                set dct_group_values to _dct_list_replace(dct_group_values, dct_group_pos, dct_group_values[dct_group_pos] + 1)
-            end
+            set dct_group_found to collections.get(dct_group_counts, dct_group_key)
+            set dct_group_counts to collections.put(dct_group_counts, dct_group_key, dct_group_found.value + 1)
+        end
+        set dct_group_names to []
+        set dct_group_values to []
+        for each dct_group_entry in dct_group_counts.entries
+            set dct_group_names to push(dct_group_names, dct_group_entry[0])
+            set dct_group_values to push(dct_group_values, dct_group_entry[1])
         end
         give back collections.namedtuple(dct_group_names, dct_group_values)
     end
     to group_counts(table, column)
         set dct_gcs_counts to group_count(table, column)
+        set dct_gcs_names to keys(dct_gcs_counts)
+        set dct_gcs_values to values(dct_gcs_counts)
         set dct_gcs_out to []
-        for each dct_gcs_name in keys(dct_gcs_counts)
-            set dct_gcs_out to push(dct_gcs_out, {value: dct_gcs_name, count: collections.field(dct_gcs_counts, dct_gcs_name)})
+        set dct_gcs_pos to 0
+        while dct_gcs_pos < length(dct_gcs_names)
+            set dct_gcs_out to push(dct_gcs_out, {value: dct_gcs_names[dct_gcs_pos], count: dct_gcs_values[dct_gcs_pos]})
+            set dct_gcs_pos to dct_gcs_pos + 1
         end
         give back dct_gcs_out
     end
@@ -1039,9 +1057,10 @@ module data_csv_table
         set dct_rec_out to []
         for each dct_rec_row in _dct_rows_of(table)
             set dct_rec_values to []
-            for each dct_rec_name in dct_rec_header
-                set dct_rec_index to _dct_index_of(dct_rec_header, dct_rec_name)
-                set dct_rec_values to push(dct_rec_values, _dct_row_cell(dct_rec_row, dct_rec_index))
+            set dct_rec_pos to 0
+            while dct_rec_pos < length(dct_rec_header)
+                set dct_rec_values to push(dct_rec_values, _dct_row_cell(dct_rec_row, dct_rec_pos))
+                set dct_rec_pos to dct_rec_pos + 1
             end
             set dct_rec_out to push(dct_rec_out, collections.namedtuple(dct_rec_header, dct_rec_values))
         end
@@ -1056,13 +1075,16 @@ module data_csv_table
             set dct_frec_header to _dct_text_row(dct_frec_settings.header)
         else
             set dct_frec_header to []
+            set dct_frec_seen to collections.defaultdict(no)
             for each dct_frec_candidate in records
                 if not is_record(dct_frec_candidate) then
                     _dct_fail("from_records expects records")
                 end
                 for each dct_frec_candidate_name in keys(dct_frec_candidate)
-                    if _dct_index_of(dct_frec_header, dct_frec_candidate_name) is nothing then
+                    set dct_frec_found to collections.get(dct_frec_seen, dct_frec_candidate_name)
+                    if dct_frec_found.value is no then
                         set dct_frec_header to push(dct_frec_header, dct_frec_candidate_name)
+                        set dct_frec_seen to collections.put(dct_frec_seen, dct_frec_candidate_name, yes)
                     end
                 end
             end
@@ -1075,13 +1097,13 @@ module data_csv_table
             if not is_record(dct_frec_record) then
                 _dct_fail("from_records expects records")
             end
+            set dct_frec_lookup to collections.defaultdict("")
+            for each dct_frec_key in keys(dct_frec_record)
+                set dct_frec_lookup to collections.put(dct_frec_lookup, dct_frec_key, _dct_cell_text(collections.field(dct_frec_record, dct_frec_key)))
+            end
             set dct_frec_cells to []
             for each dct_frec_name in dct_frec_header
-                if dct_frec_name is in keys(dct_frec_record) then
-                    set dct_frec_cells to push(dct_frec_cells, _dct_cell_text(collections.field(dct_frec_record, dct_frec_name)))
-                else
-                    set dct_frec_cells to push(dct_frec_cells, "")
-                end
+                set dct_frec_cells to push(dct_frec_cells, collections.get(dct_frec_lookup, dct_frec_name).value)
             end
             set dct_frec_rows to push(dct_frec_rows, dct_frec_cells)
         end
@@ -1140,7 +1162,15 @@ module data_csv_table
         for each dct_encode_cell in row
             set dct_encode_cells to push(dct_encode_cells, _dct_encode_field(dct_encode_cell, settings))
         end
-        give back text.join(dct_encode_cells, settings.delimiter)
+        set dct_encode_line to text.join(dct_encode_cells, settings.delimiter)
+        if settings.comment is not nothing and length(dct_encode_cells) > 0 then
+            if starts_with(dct_encode_line, settings.comment) then
+                set dct_encode_forced to _dct_merge_records(settings, {quote_all: yes})
+                set dct_encode_cells to _dct_list_replace(dct_encode_cells, 0, _dct_encode_field(row[0], dct_encode_forced))
+                set dct_encode_line to text.join(dct_encode_cells, settings.delimiter)
+            end
+        end
+        give back dct_encode_line
     end
     to to_csv(table, options)
         set dct_csv_settings to _dct_settings(_dct_options_of(table, options))

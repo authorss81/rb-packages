@@ -173,7 +173,7 @@ test "parse_csv rejects malformed input and invalid options"
         set non_text_rejected to yes
     end
     expect non_text_rejected to be yes
-    set bad_options to [{delimiter: ""}, {delimiter: "ab"}, {delimiter: "\n"}, {quote: "ab"}, {escape: "ab"}, {line_ending: "sideways"}, {header: "not a list"}, {comment: "#", delimiter: "#"}, {comment: "#", quote: "#"}, {comment: "#", escape: "#"}, {comment: "\n"}, {comment: "x\ny"}]
+    set bad_options to [{delimiter: ""}, {delimiter: "ab"}, {delimiter: "\n"}, {quote: "ab"}, {escape: "ab"}, {line_ending: "sideways"}, {header: "not a list"}, {comment: "#", delimiter: "#"}, {comment: "#", quote: "#"}, {comment: "#", escape: "#"}, {comment: "\n"}, {comment: "x\ny"}, {comment: ",#"}, {comment: "\"#"}]
     set all_options_rejected to yes
     for each bad_option in bad_options
         set rejected to no
@@ -541,6 +541,61 @@ test "comment-like and BOM-like fields are quoted and round-trip"
     expect bom_again.rows to be [[bom + "keep", "x"]]
     expect C.to_csv(bom_again, {line_ending: "lf"}) to be bom_rendered
 end
+test "comment markers beginning with the quote or delimiter are rejected"
+    import data_csv_table to C
+    set bad_options to [{comment: ",#"}, {comment: "\"#"}, {comment_prefix: ",#"}, {comment_prefix: "\"#"}]
+    set all_rejected to yes
+    for each bad_option in bad_options
+        set parse_rejected to no
+        try
+            C.parse_csv("\"#x,y\",z\n", bad_option)
+        catch problem
+            set parse_rejected to yes
+        end
+        if parse_rejected is no then
+            set all_rejected to no
+        end
+        set write_rejected to no
+        try
+            C.to_csv(C.from_rows([["#x,y", "z"]]), bad_option)
+        catch problem
+            set write_rejected to yes
+        end
+        if write_rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+    set valid to C.from_rows([["a", "b"], ["c", "d"]])
+    set slash_comma to {comment: "/,", line_ending: "lf"}
+    expect C.parse_csv(C.to_csv(valid, slash_comma), slash_comma).rows to be valid.rows
+    set slash_quote to {comment: "/\"", line_ending: "lf"}
+    expect C.parse_csv(C.to_csv(valid, slash_quote), slash_quote).rows to be valid.rows
+end
+test "comment markers cannot be formed across field boundaries on output"
+    import data_csv_table to C
+    set boundary_opts to {comment: "/,", line_ending: "lf"}
+    set boundary_table to C.from_rows([["/", "name"], ["/", "x"]])
+    set boundary_rendered to C.to_csv(boundary_table, boundary_opts)
+    expect boundary_rendered to be "\"/\",name\n\"/\",x\n"
+    set boundary_again to C.parse_csv(boundary_rendered, boundary_opts)
+    expect boundary_again.header to be ["/", "name"]
+    expect boundary_again.rows to be [["/", "x"]]
+    set cross_opts to {comment: "a,bc", line_ending: "lf"}
+    set cross_table to C.from_rows([["h1", "h2", "h3"], ["a", "bc", "d"]])
+    set cross_rendered to C.to_csv(cross_table, cross_opts)
+    expect cross_rendered to be "h1,h2,h3\n\"a\",bc,d\n"
+    set cross_again to C.parse_csv(cross_rendered, cross_opts)
+    expect cross_again.header to be ["h1", "h2", "h3"]
+    expect cross_again.rows to be [["a", "bc", "d"]]
+    set no_quote_rejected to no
+    try
+        C.to_csv(boundary_table, {comment: "/,", quote: nothing})
+    catch problem
+        set no_quote_rejected to yes
+    end
+    expect no_quote_rejected to be yes
+end
 test "parse_csv supports lenient recovery and optional space after a closing quote"
     import data_csv_table to C
     set lenient to C.parse_csv("a,b\"c\n", {strict: no})
@@ -674,7 +729,7 @@ end
 test "to_csv rejects invalid alias option overrides"
     import data_csv_table to C
     set table to C.from_rows([["a", "b"], ["1", "2"]])
-    set bad_options to [{separator: ""}, {separator: "ab"}, {quote_char: "ab"}, {escape_char: "ab"}, {comment_prefix: "\n"}, {newline: "sideways"}]
+    set bad_options to [{separator: ""}, {separator: "ab"}, {quote_char: "ab"}, {escape_char: "ab"}, {comment_prefix: "\n"}, {newline: "sideways"}, {comment_prefix: ",#"}, {comment_prefix: "\"#"}]
     set all_rejected to yes
     for each bad_option in bad_options
         set rejected to no
@@ -728,4 +783,502 @@ test "to_csv and its aliases reject non-record options"
         set format_rejected to yes
     end
     expect format_rejected to be yes
+end
+test "parse_csv honors generated and explicit headers with strict widths"
+    import data_csv_table to C
+    set generated to C.parse_csv("1,2\n3,4\n", {has_header: no})
+    expect generated.header to be ["column_1", "column_2"]
+    expect generated.rows to be [["1", "2"], ["3", "4"]]
+    expect C.to_csv(generated, {line_ending: "lf"}) to be "1,2\n3,4\n"
+    set explicit to C.parse_csv("1,2\n3,4\n", {header: ["x", "y"]})
+    expect explicit.header to be ["x", "y"]
+    expect explicit.rows to be [["1", "2"], ["3", "4"]]
+    set explicit_no_header to C.parse_csv("1,2\n3,4\n", {has_header: no, header: ["x", "y"]})
+    expect explicit_no_header.header to be ["x", "y"]
+    expect explicit_no_header.rows to be [["1", "2"], ["3", "4"]]
+    expect C.to_csv(explicit_no_header, {line_ending: "lf"}) to be "1,2\n3,4\n"
+    set strict_ok to C.parse_csv("a,b\n1,2\n3,4\n", {strict_width: yes})
+    expect strict_ok.rows to be [["1", "2"], ["3", "4"]]
+    set strict_bad to no
+    try
+        C.parse_csv("a,b\n1\n2,3,4\n", {strict_width: yes})
+    catch problem
+        set strict_bad to yes
+    end
+    expect strict_bad to be yes
+end
+test "parse_rows trims fields and skips blank records in order"
+    import data_csv_table to C
+    expect C.parse_rows("a, b\n 1 , 2 \n", {trim_fields: yes}) to be [["a", "b"], ["1", "2"]]
+    expect C.parse_rows("a,b\n   \n1,2\n", {skip_empty_lines: yes}) to be [["a", "b"], ["   "], ["1", "2"]]
+    expect C.parse_rows("a,b\n   \n1,2\n", {skip_empty_lines: yes, trim_fields: yes}) to be [["a", "b"], ["1", "2"]]
+    expect C.parse_rows(",\n", {skip_empty_lines: yes}) to be [["", ""]]
+    expect C.parse_rows("\n\n", {skip_empty_lines: yes}) to be []
+    expect C.parse_rows("\"\"\n", {skip_empty_lines: yes}) to be []
+    expect C.parse_rows("a,b\r\n\r\n1,2\r\n", {skip_empty_lines: yes}) to be [["a", "b"], ["1", "2"]]
+end
+test "comment handling supports multi-character markers, CRLF, EOF, and mid-line text"
+    import data_csv_table to C
+    expect C.parse_rows("// one\n// \"two\",x\na,b\n1,2\n", {comment: "//"}) to be [["a", "b"], ["1", "2"]]
+    expect C.parse_rows("a,b\nx,#y\n", {comment: "#"}) to be [["a", "b"], ["x", "#y"]]
+    expect C.parse_rows("# only", {comment: "#"}) to be []
+    expect C.parse_rows("a,b\r#c\r1,2", {comment: "#"}) to be [["a", "b"], ["1", "2"]]
+    expect C.parse_rows("﻿#c\r\na,b\r\n", {comment: "#"}) to be [["a", "b"]]
+    expect C.parse_rows("// one\r\na,b\r\n", {comment: "//", skip_empty_lines: yes}) to be [["a", "b"]]
+end
+test "BOM is stripped only at the start and preserved as quoted data elsewhere"
+    import data_csv_table to C
+    set bom to "﻿"
+    expect C.parse_rows(bom) to be []
+    set table to C.parse_csv(bom + "id,note\n1,x\n")
+    expect table.header to be ["id", "note"]
+    set header_bom to C.from_rows([[bom + "id", "note"], ["1", "x"]])
+    set rendered to C.to_csv(header_bom, {line_ending: "lf"})
+    expect starts_with(rendered, "\"") to be yes
+    set again to C.parse_csv(rendered)
+    expect again.header to be [bom + "id", "note"]
+    expect again.rows to be [["1", "x"]]
+    set middle to C.from_rows([["id", "note"], ["a" + bom + "b", "x"]])
+    set middle_rendered to C.to_csv(middle, {line_ending: "lf"})
+    expect C.parse_csv(middle_rendered).rows to be [["a" + bom + "b", "x"]]
+end
+test "parser handles empty fields, delimiter-only rows, and zero-column tables"
+    import data_csv_table to C
+    expect C.parse_rows(",") to be [["", ""]]
+    expect C.parse_rows(",,") to be [["", "", ""]]
+    expect C.parse_rows("a,b,") to be [["a", "b", ""]]
+    expect C.parse_rows(",\n") to be [["", ""]]
+    set blank_columns to C.from_rows([[], []])
+    expect blank_columns.header to be []
+    expect blank_columns.rows to be [[]]
+    expect C.to_csv(blank_columns, {line_ending: "lf"}) to be "\n"
+    set empty_name to C.from_rows([[""], [""]])
+    expect empty_name.header to be [""]
+    expect C.to_csv(empty_name, {line_ending: "lf"}) to be "\n\n"
+end
+test "custom delimiters include whitespace and multibyte characters"
+    import data_csv_table to C
+    set spaced to C.parse_csv("a b\n1 2\n", {delimiter: " "})
+    expect spaced.header to be ["a", "b"]
+    expect spaced.rows to be [["1", "2"]]
+    set quoted_space to C.from_rows([["a", "b"], ["x y", "z"]])
+    set rendered to C.to_csv(quoted_space, {delimiter: " ", line_ending: "lf"})
+    expect rendered to be "a b\n\"x y\" z\n"
+    expect C.parse_csv(rendered, {delimiter: " "}).rows to be quoted_space.rows
+    set section to C.parse_csv("a§b\n1§2\n", {delimiter: "§"})
+    expect section.rows to be [["1", "2"]]
+    set tabbed to C.from_rows([["a", "b"], ["x\ty", "z"]])
+    set tab_rendered to C.to_csv(tabbed, {delimiter: "\t", line_ending: "lf"})
+    expect C.parse_csv(tab_rendered, {delimiter: "\t"}).rows to be tabbed.rows
+end
+test "writer honors line ending aliases case-insensitively"
+    import data_csv_table to C
+    set table to C.from_rows([["a"], ["1"]])
+    expect C.to_csv(table, {line_ending: "CRLF"}) to be "a\r\n1\r\n"
+    expect C.to_csv(table, {line_ending: "Lf"}) to be "a\n1\n"
+    expect C.to_csv(table, {line_ending: "UNIX"}) to be "a\n1\n"
+    expect C.to_csv(table, {line_ending: "OldMac"}) to be "a\r1\r"
+    expect C.to_csv(table, {newline: "windows"}) to be "a\r\n1\r\n"
+end
+test "writer escape handling round-trips quotes, escapes, and combined values"
+    import data_csv_table to C
+    set backslash to C.from_rows([["a", "b"], ["x\\y", "z"]])
+    set backslash_rendered to C.to_csv(backslash, {escape: "\\", line_ending: "lf"})
+    expect C.parse_csv(backslash_rendered, {escape: "\\"}).rows to be backslash.rows
+    set combined to C.from_rows([["a", "b"], ["x\"y\\z,q", "w"]])
+    set combined_rendered to C.to_csv(combined, {escape: "\\", line_ending: "lf"})
+    expect C.parse_csv(combined_rendered, {escape: "\\"}).rows to be combined.rows
+    set quoted to C.to_csv(C.from_rows([["a", "b"], ["x\"y", "z"]]), {escape: "\\", quote_all: yes, line_ending: "lf"})
+    expect C.parse_csv(quoted, {escape: "\\"}).rows to be [["x\"y", "z"]]
+end
+test "writer rejects unsafe fields when quoting is disabled"
+    import data_csv_table to C
+    set safe to C.from_rows([["a", "b"], ["x", "y z"]])
+    expect C.to_csv(safe, {quote: nothing, line_ending: "lf"}) to be "a,b\nx,y z\n"
+    set bad_tables to [C.from_rows([["a"], [" x"]]), C.from_rows([["a"], ["x\ny"]]), C.from_rows([["a"], ["x,y"]]), C.from_rows([["a"], ["﻿x"]])]
+    set all_rejected to yes
+    for each bad_table in bad_tables
+        set rejected to no
+        try
+            C.to_csv(bad_table, {quote: nothing})
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+    set comment_rejected to no
+    try
+        C.to_csv(C.from_rows([["a"], ["#x"]]), {quote: "", comment: "#"})
+    catch problem
+        set comment_rejected to yes
+    end
+    expect comment_rejected to be yes
+    set quote_all_rejected to no
+    try
+        C.to_csv(safe, {quote: nothing, quote_all: yes})
+    catch problem
+        set quote_all_rejected to yes
+    end
+    expect quote_all_rejected to be yes
+end
+test "malformed quoted input is rejected with strict mode"
+    import data_csv_table to C
+    set bad_sources to ["a,\"unterminated", "a,b\"c", "a,\"x\"y", "a,\"x\\", "\"", "a,\"b\"\"x", "a,\"b\" ,c"]
+    set all_rejected to yes
+    for each bad_source in bad_sources
+        set rejected to no
+        try
+            if bad_source is "a,\"x\\" then
+                C.parse_csv(bad_source, {escape: "\\"})
+            else
+                C.parse_csv(bad_source)
+            end
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+    expect C.parse_rows("\"a\"\"b\"") to be [["a\"b"]]
+    expect C.parse_rows("\"\"\"\"") to be [["\""]]
+end
+test "lenient parsing keeps literal quotes and trailing text"
+    import data_csv_table to C
+    set lenient to C.parse_csv("a,b\"c\n", {strict: no})
+    expect lenient.header to be ["a", "b\"c"]
+    set after_quote to C.parse_csv("a,b\n\"x\"y,z\n", {strict: no})
+    expect after_quote.rows to be [["xy", "z"]]
+    set spaced to C.parse_csv("a,b\n\"x\" \t,y\n", {allow_space_after_quote: yes})
+    expect spaced.rows to be [["x", "y"]]
+    set strict_rejected to no
+    try
+        C.parse_csv("a,b\n\"x\" ,y\n")
+    catch problem
+        set strict_rejected to yes
+    end
+    expect strict_rejected to be yes
+    set vertical_rejected to no
+    try
+        C.parse_csv("a,b\n\"x\",y\n", {allow_space_after_quote: yes})
+    catch problem
+        set vertical_rejected to yes
+    end
+    expect vertical_rejected to be yes
+end
+test "column selection accepts names and indexes consistently"
+    import data_csv_table to C
+    set table to C.from_rows([["name", "age", "city"], ["Ada", "36", "London"], ["Bob", "40", "Paris"]])
+    set subset to C.select_columns(table, [2, 0])
+    expect subset.header to be ["city", "name"]
+    expect subset.rows to be [["London", "Ada"], ["Paris", "Bob"]]
+    set duplicated to C.select_columns(table, [0, 0])
+    expect duplicated.header to be ["name", "name"]
+    expect duplicated.rows to be [["Ada", "Ada"], ["Bob", "Bob"]]
+    set empty_subset to C.select_columns(table, [])
+    expect empty_subset.header to be []
+    expect empty_subset.rows to be [[], []]
+    expect C.select_col(table, 1) to be ["36", "40"]
+    expect C.column_values(table, "city") to be ["London", "Paris"]
+    set missing_rejected to no
+    try
+        C.select_columns(table, [0, "missing"])
+    catch problem
+        set missing_rejected to yes
+    end
+    expect missing_rejected to be yes
+end
+test "filtering handles ragged rows, canonical scalars, and case folding"
+    import data_csv_table to C
+    set table to C.from_rows([["name", "age", "active"], ["Ada", "36", yes], ["Bob"], ["Cy", "", no]])
+    expect C.filter_eq(table, "age", "").rows to be [["Bob"], ["Cy", "", "false"]]
+    expect C.filter_eq(table, "active", yes).rows to be [["Ada", "36", "true"]]
+    expect C.filter_eq(table, "age", 36).rows to be [["Ada", "36", "true"]]
+    expect C.filter_eq(table, "name", "ada", {case_sensitive: no}).rows to be [["Ada", "36", "true"]]
+    expect C.filter_contains(table, "name", "A", {case_sensitive: no}).rows to be [["Ada", "36", "true"]]
+    expect C.filter_contains(table, "age", "3").rows to be [["Ada", "36", "true"]]
+    expect C.filter_eq(table, "name", "Zoe").rows to be []
+end
+test "grouping supports numeric indexes, empty and unusual keys"
+    import data_csv_table to C
+    set table to C.from_rows([["name", "city"], ["Ada", "London"], ["Bob", "Paris"], ["Ada", "Paris"], ["Eve", ""], ["Cy", ""]])
+    set by_index to C.group_count(table, 1)
+    expect keys(by_index) to be ["London", "Paris", ""]
+    expect collections.field(by_index, "Paris") to be 2
+    expect collections.field(by_index, "") to be 2
+    expect C.group_count(table, "name") to be {Ada: 2, Bob: 1, Eve: 1, Cy: 1}
+    set unusual to C.from_rows([["key"], ["a b"], ["c,d"], ["a b"]])
+    expect C.group_counts(unusual, "key") to be [{value: "a b", count: 2}, {value: "c,d", count: 1}]
+    expect C.group_count(C.from_rows([["a"]]), "a") to be {}
+end
+test "mutations reject invalid indexes, names, widths, and payloads"
+    import data_csv_table to C
+    set table to C.from_rows([["a", "b"], ["1", "2"]], {strict_width: yes})
+    set bad_indexes to [["text", "a"], [0.5, "a"], [-1, "a"], [9, "a"]]
+    set all_indexes_rejected to yes
+    for each bad_index in bad_indexes
+        set rejected to no
+        try
+            C.get_cell(table, bad_index[0], bad_index[1])
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_indexes_rejected to no
+        end
+    end
+    expect all_indexes_rejected to be yes
+    set column_rejected to no
+    try
+        C.set_cell(table, 0, "missing", "x")
+    catch problem
+        set column_rejected to yes
+    end
+    expect column_rejected to be yes
+    set non_table_rejected to no
+    try
+        C.set_cell([["a"], ["1"]], 0, "a", "x")
+    catch problem
+        set non_table_rejected to yes
+    end
+    expect non_table_rejected to be yes
+    set row_payload_rejected to no
+    try
+        C.add_row(table, "not a row")
+    catch problem
+        set row_payload_rejected to yes
+    end
+    expect row_payload_rejected to be yes
+    set width_rejected to no
+    try
+        C.add_row(table, ["3"])
+    catch problem
+        set width_rejected to yes
+    end
+    expect width_rejected to be yes
+    set name_rejected to no
+    try
+        C.add_column(table, 5, ["x"], "")
+    catch problem
+        set name_rejected to yes
+    end
+    expect name_rejected to be yes
+    set values_rejected to no
+    try
+        C.add_column(table, "c", "x", "")
+    catch problem
+        set values_rejected to yes
+    end
+    expect values_rejected to be yes
+    set extra_values_rejected to no
+    try
+        C.add_column(table, "c", [1, 2, 3], "")
+    catch problem
+        set extra_values_rejected to yes
+    end
+    expect extra_values_rejected to be yes
+    set duplicate_rejected to no
+    try
+        C.add_column(table, "a", ["9"], "")
+    catch problem
+        set duplicate_rejected to yes
+    end
+    expect duplicate_rejected to be yes
+end
+test "mutations preserve options and allow documented duplicate columns"
+    import data_csv_table to C
+    set table to C.from_rows([["a"], ["1"]], {allow_duplicate_headers: yes, source: "unit", custom_flag: "keep"})
+    set added to C.add_column(table, "a", ["2"], "")
+    expect added.header to be ["a", "a"]
+    expect added.rows to be [["1", "2"]]
+    expect added.index.a to be 0
+    expect added.options.source to be "unit"
+    expect added.options.custom_flag to be "keep"
+    set updated to C.set_cell(added, 0, 1, "9")
+    expect updated.rows to be [["1", "9"]]
+    expect updated.options.custom_flag to be "keep"
+    set appended to C.add_row(updated, ["3", "4"])
+    expect appended.rows to be [["1", "9"], ["3", "4"]]
+    expect appended.options.custom_flag to be "keep"
+end
+test "record conversion handles sparse, scalar, wide, and invalid records"
+    import data_csv_table to C
+    set table to C.from_records([{a: yes, b: no, c: nothing, d: 1.5}, {a: "x"}])
+    expect table.header to be ["a", "b", "c", "d"]
+    expect table.rows to be [["true", "false", "", "1.5"], ["x", "", "", ""]]
+    expect C.to_csv(table, {line_ending: "lf"}) to be "a,b,c,d\ntrue,false,,1.5\nx,,,\n"
+    set weird to C.from_rows([["first name", "b-c", ""], ["Ada", "2", "3"]])
+    set records to C.to_records(weird)
+    expect collections.field(records[0], "first name") to be "Ada"
+    expect collections.field(records[0], "b-c") to be "2"
+    expect collections.field(records[0], "") to be "3"
+    set invalid_rejected to no
+    try
+        C.from_records([{a: "1"}, "bad"])
+    catch problem
+        set invalid_rejected to yes
+    end
+    expect invalid_rejected to be yes
+    set empty_headered to C.from_records([], {header: ["a", "b"]})
+    expect empty_headered.header to be ["a", "b"]
+    expect empty_headered.rows to be []
+end
+test "parse, parse_table, and from_csv are direct parse_csv aliases"
+    import data_csv_table to C
+    set source to "a,b\n1,2\n"
+    set parsed to C.parse(source)
+    set parsed_table to C.parse_table(source)
+    set from_csv_table to C.from_csv(source)
+    expect parsed.header to be ["a", "b"]
+    expect parsed.rows to be [["1", "2"]]
+    expect parsed_table.header to be parsed.header
+    expect parsed_table.rows to be parsed.rows
+    expect from_csv_table.header to be parsed.header
+    expect from_csv_table.rows to be parsed.rows
+    expect C.to_csv(C.parse(source, {line_ending: "lf"}), {line_ending: "lf"}) to be source
+end
+test "wide tables with thousands of unique columns stay linear"
+    import data_csv_table to C
+    set width to 3000
+    set header to []
+    set row to []
+    set index to 0
+    while index < width
+        set header to push(header, "c" + to_text(index))
+        set row to push(row, to_text(index))
+        set index to index + 1
+    end
+    set table to C.from_rows([header, row])
+    expect C.column_count(table) to be width
+    expect C.select_col(table, "c0") to be ["0"]
+    expect C.select_col(table, "c1500") to be ["1500"]
+    expect C.select_col(table, "c2999") to be ["2999"]
+    set rendered to C.to_csv(table, {line_ending: "lf"})
+    set parsed to C.parse_csv(rendered)
+    expect C.column_count(parsed) to be width
+    expect C.row_count(parsed) to be 1
+    expect C.select_col(parsed, "c1500") to be ["1500"]
+    expect parsed.rows to be table.rows
+    expect C.to_csv(parsed, {line_ending: "lf"}) to be rendered
+    set records to C.to_records(table)
+    expect length(records) to be 1
+    expect collections.field(records[0], "c0") to be "0"
+    expect collections.field(records[0], "c2999") to be "2999"
+    set restored to C.from_records(records)
+    expect C.column_count(restored) to be width
+    expect restored.rows to be table.rows
+end
+test "group_count handles ten thousand distinct keys in first-seen order"
+    import data_csv_table to C
+    set rows to [["id", "group"]]
+    set expected_names to []
+    set expected_values to []
+    set index to 0
+    while index < 10000
+        set key to "k" + to_text(index)
+        set rows to push(rows, [to_text(index), key])
+        set expected_names to push(expected_names, key)
+        set expected_values to push(expected_values, 1)
+        set index to index + 1
+    end
+    set table to C.from_rows(rows)
+    set counts to C.group_count(table, "group")
+    set names to keys(counts)
+    expect names to be expected_names
+    expect values(counts) to be expected_values
+    expect names[0] to be "k0"
+    expect names[5000] to be "k5000"
+    expect names[9999] to be "k9999"
+end
+test "parse_csv keeps unknown options across derived tables"
+    import data_csv_table to C
+    set table to C.parse_csv("a,b\n1,2\n", {source: "unit", custom_flag: "keep"})
+    expect table.options.source to be "unit"
+    expect table.options.custom_flag to be "keep"
+    set derived to C.set_cell(table, 0, "a", "9")
+    expect derived.options.source to be "unit"
+    expect derived.options.custom_flag to be "keep"
+    set added to C.add_column(table, "c", ["x"], "f")
+    expect added.options.custom_flag to be "keep"
+    set filtered to C.filter_eq(table, "a", "1")
+    expect filtered.options.custom_flag to be "keep"
+    set selected to C.select_columns(table, ["b"])
+    expect selected.options.custom_flag to be "keep"
+end
+test "writer combine include_header, trailing_newline, and raw row lists"
+    import data_csv_table to C
+    set header_only to C.from_rows([["a", "b"]])
+    expect C.to_csv(header_only, {line_ending: "lf", trailing_newline: no}) to be "a,b"
+    expect C.to_csv(header_only, {include_header: no, trailing_newline: yes}) to be ""
+    set raw to [["x", "y"], ["1", "2"]]
+    expect C.to_csv(raw, {include_header: no, line_ending: "lf"}) to be "x,y\n1,2\n"
+    expect C.to_csv(raw, {include_header: yes, line_ending: "lf"}) to be "x,y\n1,2\n"
+    expect C.to_csv([], {line_ending: "lf"}) to be ""
+end
+test "option validation rejects incompatible characters and non-record options"
+    import data_csv_table to C
+    set bad_options to [{delimiter: ".", quote: "."}, {delimiter: ".", escape: "."}, {quote: ".", escape: "."}, {separator: ".", quote_char: "."}, {separator: ".", escape_char: "."}, {quote_char: ".", escape_char: "."}, {line_ending: "diagonal"}, {header: "nope"}, {comment: "\r\n"}, {comment: ",#"}, {comment: "\"#"}]
+    set all_rejected to yes
+    for each bad_option in bad_options
+        set rejected to no
+        try
+            C.parse_rows("a.b\n", bad_option)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+    set rows_non_record_rejected to no
+    try
+        C.parse_rows("a,b\n", "not options")
+    catch problem
+        set rows_non_record_rejected to yes
+    end
+    expect rows_non_record_rejected to be yes
+end
+test "parser and writer stress with large fields and repeated round-trips"
+    import data_csv_table to C
+    set big to "x"
+    while length(big) < 50000
+        set big to big + big
+    end
+    set big to text.slice(big, 0, 50000)
+    set field_table to C.parse_csv("id,payload\n1,\"" + big + "\"\n")
+    expect length(field_table.rows[0][1]) to be 50000
+    expect field_table.rows[0][1] to be big
+    expect C.to_csv(field_table, {line_ending: "lf"}) to be "id,payload\n1," + big + "\n"
+    set source to "id,group,value\n"
+    set index to 0
+    while index < 1200
+        set source to source + to_text(index) + ",g" + to_text(index % 12) + "," + to_text(index * 3) + "\n"
+        set index to index + 1
+    end
+    set table to C.parse_csv(source)
+    expect C.row_count(table) to be 1200
+    expect C.column_count(table) to be 3
+    set counts to C.group_count(table, "group")
+    expect length(keys(counts)) to be 12
+    expect collections.field(counts, "g0") to be 100
+    expect collections.field(counts, "g11") to be 100
+    set cycling to table
+    set round to 0
+    while round < 3
+        set cycling to C.parse_csv(C.to_csv(cycling))
+        set round to round + 1
+    end
+    expect cycling.rows to be table.rows
+end
+test "add_column pads mixed ragged rows with empty values"
+    import data_csv_table to C
+    set mixed to C.add_column(C.from_rows([["a", "b"], ["1"], ["2", "3", "extra"]]), "c", [], nothing)
+    expect mixed.header to be ["a", "b", "c"]
+    expect mixed.rows to be [["1", "", ""], ["2", "3", "", "extra"]]
+    expect C.select_col(mixed, "c") to be ["", ""]
 end

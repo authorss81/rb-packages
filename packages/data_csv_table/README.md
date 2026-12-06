@@ -26,7 +26,8 @@ Additional helpers:
 - `headers` / `columns` / `column_names`, `rows`, `row_count`,
   `column_count`, and `has_column` describe a table.
 - `column_values` is an alias for `select_col`; `select_columns` projects a
-  subset of columns.
+  subset of columns. Entries may be header names or zero-based indexes, and the
+  projected header always uses the source column names.
 - `filter_contains(table, column, needle, options)` keeps rows whose cell
   contains a substring.
 - `group_counts` / `value_counts` return grouped results as a list of
@@ -157,7 +158,12 @@ rb test tests/data_csv_table_test.rb
 The suite covers nominal parsing and serialization, BOM and mixed line endings,
 quoted delimiters and embedded newlines, custom delimiters and escapes,
 malformed input, duplicate headers, ragged rows, empty tables, Unicode,
-immutable mutations, record conversion, and large stress tables.
+immutable mutations, record conversion, and large stress tables. Hardening
+cases additionally cover explicit and generated headers, strict width checks,
+multi-character comment markers, BOM placement, whitespace and multibyte
+delimiters, quote-disabled failures, lenient recovery, unusual record keys,
+unknown option preservation, 50k-character field and 1200-row round-trip
+stress, multi-thousand-column tables, and 10k-key group counts.
 
 ## Attribution
 
