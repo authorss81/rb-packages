@@ -20,8 +20,8 @@ module net_idna_label
         [2611, 2611], [2614, 2614], [2649, 2651], [2654, 2654], [2908, 2909], [3635, 3635], [3763, 3763], [3804, 3805],
         [3852, 3852], [3907, 3907], [3917, 3917], [3922, 3922], [3927, 3927], [3932, 3932], [3945, 3945], [3955, 3955],
         [3957, 3961], [3969, 3969], [3987, 3987], [3997, 3997], [4002, 4002], [4007, 4007], [4012, 4012], [4025, 4025],
-        [4348, 4348], [7468, 7470], [7472, 7482], [7484, 7501], [7503, 7530], [7544, 7544], [7579, 7615], [7834, 7835],
-        [8049, 8049], [8051, 8051], [8053, 8053], [8055, 8055], [8057, 8057], [8059, 8059], [8061, 8061], [8123, 8123],
+        [4348, 4348], [7296, 7304], [7468, 7470], [7472, 7482], [7484, 7501], [7503, 7530], [7544, 7544], [7579, 7615], [7834, 7835],
+        [8049, 8049], [8051, 8051], [8053, 8053], [8055, 8055], [8057, 8057], [8059, 8059], [8061, 8061], [8064, 8111], [8123, 8123],
         [8125, 8129], [8137, 8137], [8139, 8139], [8141, 8143], [8147, 8147], [8155, 8155], [8157, 8159], [8163, 8163],
         [8171, 8171], [8173, 8175], [8185, 8185], [8187, 8187], [8189, 8190], [8192, 8202], [8209, 8209], [8215, 8215],
         [8228, 8230], [8239, 8239], [8243, 8244], [8246, 8247], [8252, 8252], [8254, 8254], [8263, 8265], [8279, 8279],
@@ -291,8 +291,132 @@ module net_idna_label
         give back no
     end
 
+    to idn_cyrillic_extended_c_casefold(ce_code)
+        if ce_code is 7296 then
+            give back 1074
+        end
+        if ce_code is 7297 then
+            give back 1076
+        end
+        if ce_code is 7298 then
+            give back 1086
+        end
+        if ce_code is 7299 then
+            give back 1089
+        end
+        if ce_code is 7300 then
+            give back 1090
+        end
+        if ce_code is 7301 then
+            give back 1090
+        end
+        if ce_code is 7302 then
+            give back 1098
+        end
+        if ce_code is 7303 then
+            give back 1123
+        end
+        if ce_code is 7304 then
+            give back 42571
+        end
+        give back ce_code
+    end
+
+    to idn_is_greek_ypogegrammeni_code(gc_code)
+        if gc_code >= 8064 and gc_code <= 8111 then
+            give back yes
+        end
+        if gc_code is 8114 or gc_code is 8115 or gc_code is 8116 then
+            give back yes
+        end
+        if gc_code is 8119 or gc_code is 8124 then
+            give back yes
+        end
+        if gc_code is 8130 or gc_code is 8131 or gc_code is 8132 then
+            give back yes
+        end
+        if gc_code is 8135 or gc_code is 8140 then
+            give back yes
+        end
+        if gc_code is 8178 or gc_code is 8179 or gc_code is 8180 then
+            give back yes
+        end
+        if gc_code is 8183 or gc_code is 8188 then
+            give back yes
+        end
+        give back no
+    end
+
+    to idn_greek_ypogegrammeni_base(gy_code)
+        if gy_code >= 8064 and gy_code <= 8071 then
+            give back gy_code - 128
+        end
+        if gy_code >= 8072 and gy_code <= 8079 then
+            give back gy_code - 136
+        end
+        if gy_code >= 8080 and gy_code <= 8087 then
+            give back gy_code - 112
+        end
+        if gy_code >= 8088 and gy_code <= 8095 then
+            give back gy_code - 120
+        end
+        if gy_code >= 8096 and gy_code <= 8103 then
+            give back gy_code - 64
+        end
+        if gy_code >= 8104 and gy_code <= 8111 then
+            give back gy_code - 72
+        end
+        if gy_code is 8114 then
+            give back 8048
+        end
+        if gy_code is 8115 then
+            give back 945
+        end
+        if gy_code is 8116 then
+            give back 940
+        end
+        if gy_code is 8119 then
+            give back 8118
+        end
+        if gy_code is 8124 then
+            give back 945
+        end
+        if gy_code is 8130 then
+            give back 8052
+        end
+        if gy_code is 8131 then
+            give back 951
+        end
+        if gy_code is 8132 then
+            give back 942
+        end
+        if gy_code is 8135 then
+            give back 8134
+        end
+        if gy_code is 8140 then
+            give back 951
+        end
+        if gy_code is 8178 then
+            give back 8060
+        end
+        if gy_code is 8179 then
+            give back 969
+        end
+        if gy_code is 8180 then
+            give back 974
+        end
+        if gy_code is 8183 then
+            give back 8182
+        end
+        if gy_code is 8188 then
+            give back 969
+        end
+        give back gy_code
+    end
+
     to idn_uts46_map_text(umt_text)
-        set umt_lowered to text.lowercase(umt_text)
+        set umt_prepared to text.replace(umt_text, "\u03A3", "\u03C3")
+        set umt_lowered to text.lowercase(umt_prepared)
         set umt_codes to idn_codepoints(umt_lowered)
         set umt_output to []
         for each umt_code in umt_codes
@@ -310,7 +434,16 @@ module net_idna_label
                         if umt_code >= 5112 and umt_code <= 5117 then
                             set umt_output to push(umt_output, umt_code - 8)
                         else
-                            set umt_output to push(umt_output, umt_code)
+                            if umt_code >= 7296 and umt_code <= 7304 then
+                                set umt_output to push(umt_output, idn_cyrillic_extended_c_casefold(umt_code))
+                            else
+                                if idn_is_greek_ypogegrammeni_code(umt_code) then
+                                    set umt_output to push(umt_output, idn_greek_ypogegrammeni_base(umt_code))
+                                    set umt_output to push(umt_output, 953)
+                                else
+                                    set umt_output to push(umt_output, umt_code)
+                                end
+                            end
                         end
                     end
                 end
@@ -790,11 +923,34 @@ module net_idna_label
         give back yes
     end
 
+    to idn_label_input_size_ok(sz_label)
+        if length(sz_label) > 252 then
+            give back no
+        end
+        if length(idn_codepoints(sz_label)) > 63 then
+            give back no
+        end
+        give back yes
+    end
+
+    to idn_hostname_input_size_ok(sz_name)
+        if length(sz_name) > 1016 then
+            give back no
+        end
+        if length(idn_codepoints(sz_name)) > 254 then
+            give back no
+        end
+        give back yes
+    end
+
     to idn_label_to_ascii(lta_label)
         if not is_text(lta_label) then
             give back nothing
         end
         if length(lta_label) < 1 then
+            give back nothing
+        end
+        if not idn_label_input_size_ok(lta_label) then
             give back nothing
         end
         if idn_is_ascii_text(lta_label) then
@@ -929,6 +1085,9 @@ module net_idna_label
         if not is_text(label) then
             give back no
         end
+        if not idn_label_input_size_ok(label) then
+            give back no
+        end
         set vl_mapped to idn_map_dot_equivalents(label)
         if contains(vl_mapped, ".") then
             give back no
@@ -944,6 +1103,9 @@ module net_idna_label
             give back nothing
         end
         if length(ul_label) < 1 then
+            give back nothing
+        end
+        if not idn_label_input_size_ok(ul_label) then
             give back nothing
         end
         if contains(ul_label, ".") then
@@ -996,8 +1158,22 @@ module net_idna_label
             end
             give back ul_lower
         end
+        set ul_original_codes to idn_codepoints(ul_label)
+        for each ul_original_code in ul_original_codes
+            if ul_original_code >= 128 then
+                if idn_is_forbidden_code(ul_original_code) then
+                    give back nothing
+                end
+                if idn_is_disallowed_code(ul_original_code) then
+                    give back nothing
+                end
+            end
+        end
         set ul_mapped to idn_uts46_map_text(ul_label)
         set ul_mapped_codes to idn_codepoints(ul_mapped)
+        if idn_all_ascii_codepoints(ul_mapped_codes) then
+            give back nothing
+        end
         for each ul_mapped_code in ul_mapped_codes
             if ul_mapped_code >= 128 then
                 if idn_is_forbidden_code(ul_mapped_code) then
@@ -1034,6 +1210,9 @@ module net_idna_label
         if length(name) < 1 then
             give back nothing
         end
+        if not idn_hostname_input_size_ok(name) then
+            give back nothing
+        end
         set ta_name to idn_map_dot_equivalents(name)
         if not contains(ta_name, ".") then
             give back idn_label_to_ascii(ta_name)
@@ -1068,6 +1247,9 @@ module net_idna_label
             give back nothing
         end
         if length(name) < 1 then
+            give back nothing
+        end
+        if not idn_hostname_input_size_ok(name) then
             give back nothing
         end
         set tu_name to idn_map_dot_equivalents(name)
@@ -1111,6 +1293,9 @@ module net_idna_label
         end
         set nl_trimmed to text.trim(label)
         if length(nl_trimmed) < 1 then
+            give back nothing
+        end
+        if not idn_label_input_size_ok(nl_trimmed) then
             give back nothing
         end
         set nl_mapped to idn_map_dot_equivalents(nl_trimmed)

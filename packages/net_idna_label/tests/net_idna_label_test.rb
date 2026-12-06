@@ -369,3 +369,144 @@ test "scripts requiring combining marks are documented as out of subset"
     expect net_idna_label.validate_label("उदाहरण") to be no
     expect net_idna_label.to_unicode("उदाहरण.भारत") to be nothing
 end
+
+test "control characters and path separators are rejected in labels"
+    import net_idna_label
+    set bad_inputs to ["bad\u0000label", "bad\tlabel", "bad\nlabel", "bad label", "bad/example", "bad\\example", "bad_label", "bad:label"]
+    for each bad_input in bad_inputs
+        expect net_idna_label.to_ascii(bad_input) to be nothing
+        expect net_idna_label.to_unicode(bad_input) to be nothing
+        expect net_idna_label.validate_label(bad_input) to be no
+        expect net_idna_label.normalize_label(bad_input) to be nothing
+    end
+end
+
+test "A-labels must not decode to an ASCII-only payload"
+    import net_idna_label
+    expect net_idna_label.to_ascii("xn--example-") to be nothing
+    expect net_idna_label.to_unicode("xn--example-") to be nothing
+    expect net_idna_label.validate_label("xn--example-") to be no
+    expect net_idna_label.normalize_label("xn--example-") to be nothing
+    expect net_idna_label.to_ascii("XN--EXAMPLE-") to be nothing
+    expect net_idna_label.to_unicode("XN--EXAMPLE-") to be nothing
+end
+
+test "hyphen-only and edge-hyphen labels are rejected"
+    import net_idna_label
+    set bad_hyphens to ["-", "--", "---", "-a", "a-", "-a-"]
+    for each bad_hyphen in bad_hyphens
+        expect net_idna_label.to_ascii(bad_hyphen) to be nothing
+        expect net_idna_label.to_unicode(bad_hyphen) to be nothing
+        expect net_idna_label.validate_label(bad_hyphen) to be no
+        expect net_idna_label.normalize_label(bad_hyphen) to be nothing
+    end
+end
+
+test "mixed-case Unicode and A-label hostnames normalize consistently"
+    import net_idna_label
+    expect net_idna_label.to_ascii("BÜCHER.Example.") to be "xn--bcher-kva.example."
+    expect net_idna_label.to_unicode("XN--BCHER-KVA.EXAMPLE.") to be "bücher.example."
+    expect net_idna_label.to_unicode("XN--R8JZ45G.XN--ZCKZAH") to be "例え.テスト"
+    expect net_idna_label.normalize_label("  BÜCHER  ") to be "xn--bcher-kva"
+end
+
+test "UTS46 case folding canonicalizes Cyrillic Extended-C and Greek iota-subscript forms"
+    import net_idna_label
+    expect net_idna_label.to_ascii("\u1C80") to be "xn--b1a"
+    expect net_idna_label.to_unicode("xn--b1a") to be "\u0432"
+    expect net_idna_label.to_ascii("\u1C81") to be "xn--d1a"
+    expect net_idna_label.to_ascii("\u1C88") to be "xn--xw8a"
+    expect net_idna_label.to_ascii("a\u1F91") to be "xn--a-gmb161s"
+    expect net_idna_label.to_unicode("xn--a-gmb161s") to be "a\u1F21\u03B9"
+    expect net_idna_label.validate_label("\u1C80") to be yes
+    expect net_idna_label.validate_label("a\u1F91") to be yes
+    expect net_idna_label.validate_label("xn--b1a") to be yes
+    expect net_idna_label.validate_label("xn--a-gmb161s") to be yes
+end
+
+test "non-canonical case-folding A-labels are rejected"
+    import net_idna_label
+    expect net_idna_label.to_ascii("xn--23f") to be nothing
+    expect net_idna_label.to_unicode("xn--23f") to be nothing
+    expect net_idna_label.validate_label("xn--23f") to be no
+    expect net_idna_label.normalize_label("xn--23f") to be nothing
+    expect net_idna_label.to_ascii("xn--a-r8m") to be nothing
+    expect net_idna_label.to_unicode("xn--a-r8m") to be nothing
+    expect net_idna_label.validate_label("xn--a-r8m") to be no
+    expect net_idna_label.normalize_label("xn--a-r8m") to be nothing
+end
+
+test "Greek sigma mapping does not conflate capital and final sigma"
+    import net_idna_label
+    expect net_idna_label.to_ascii("a\u03A3") to be "xn--a-0mb"
+    expect net_idna_label.to_ascii("a\u03C2") to be "xn--a-ymb"
+    expect net_idna_label.to_unicode("xn--a-0mb") to be "a\u03C3"
+    expect net_idna_label.to_unicode("xn--a-ymb") to be "a\u03C2"
+    expect net_idna_label.validate_label("xn--a-0mb") to be yes
+    expect net_idna_label.validate_label("xn--a-ymb") to be yes
+    expect net_idna_label.to_ascii("\u03A3") to be "xn--4xa"
+    expect net_idna_label.to_unicode("xn--4xa") to be "\u03C3"
+    expect net_idna_label.to_ascii("\u039F\u03A3") to be "xn--0xai"
+end
+
+test "all Greek ypogegrammeni forms are canonicalized"
+    import net_idna_label
+    set g_inputs to ["\u1FB2", "\u1FB3", "\u1FB4", "\u1FB7", "\u1FBC", "\u1FC2", "\u1FC3", "\u1FC4", "\u1FC7", "\u1FCC", "\u1FF2", "\u1FF3", "\u1FF4", "\u1FF7", "\u1FFC"]
+    set g_asciis to ["xn--uxa303l", "xn--mxaq", "xn--hxa0a", "xn--uxa344l", "xn--mxaq", "xn--uxa113l", "xn--sxae", "xn--jxaw", "xn--uxa574l", "xn--sxae", "xn--uxa723l", "xn--uxa5a", "xn--uxa5b", "xn--uxa175l", "xn--uxa5a"]
+    set g_unicodes to ["\u1F70\u03B9", "\u03B1\u03B9", "\u03AC\u03B9", "\u1FB6\u03B9", "\u03B1\u03B9", "\u1F74\u03B9", "\u03B7\u03B9", "\u03AE\u03B9", "\u1FC6\u03B9", "\u03B7\u03B9", "\u1F7C\u03B9", "\u03C9\u03B9", "\u03CE\u03B9", "\u1FF6\u03B9", "\u03C9\u03B9"]
+    set g_index to 0
+    while g_index < 15
+        expect net_idna_label.to_ascii(g_inputs[g_index]) to be g_asciis[g_index]
+        expect net_idna_label.to_unicode(g_asciis[g_index]) to be g_unicodes[g_index]
+        expect net_idna_label.to_unicode(g_inputs[g_index]) to be g_unicodes[g_index]
+        expect net_idna_label.validate_label(g_inputs[g_index]) to be yes
+        expect net_idna_label.normalize_label(g_inputs[g_index]) to be g_asciis[g_index]
+        set g_index to g_index + 1
+    end
+end
+
+test "to_unicode rejects non-NFC compatibility symbols instead of transliterating them"
+    import net_idna_label
+    expect net_idna_label.to_unicode("\u2126") to be nothing
+    expect net_idna_label.to_unicode("\u212A") to be nothing
+    expect net_idna_label.to_unicode("\u212B") to be nothing
+    expect net_idna_label.to_unicode("\u2126.example") to be nothing
+    expect net_idna_label.to_unicode("\u212A.example") to be nothing
+    expect net_idna_label.to_unicode("\u212B.example") to be nothing
+end
+
+test "oversized Unicode labels are rejected before mapping work"
+    import net_idna_label
+    set big64 to ""
+    set big_index to 0
+    while big_index < 64
+        set big64 to big64 + "ü"
+        set big_index to big_index + 1
+    end
+    expect net_idna_label.to_ascii(big64) to be nothing
+    expect net_idna_label.to_unicode(big64) to be nothing
+    expect net_idna_label.validate_label(big64) to be no
+    expect net_idna_label.normalize_label(big64) to be nothing
+    set huge to ""
+    set huge_index to 0
+    while huge_index < 512
+        set huge to huge + "ü"
+        set huge_index to huge_index + 1
+    end
+    expect net_idna_label.to_ascii(huge) to be nothing
+    expect net_idna_label.to_unicode(huge) to be nothing
+    expect net_idna_label.validate_label(huge) to be no
+    expect net_idna_label.normalize_label(huge) to be nothing
+end
+
+test "oversized hostname input is rejected before per-label conversion"
+    import net_idna_label
+    set host to ""
+    set host_index to 0
+    while host_index < 512
+        set host to host + "ü."
+        set host_index to host_index + 1
+    end
+    expect net_idna_label.to_ascii(host) to be nothing
+    expect net_idna_label.to_unicode(host) to be nothing
+end
