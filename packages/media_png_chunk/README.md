@@ -1,0 +1,143 @@
+# media_png_chunk
+
+Pure Redblue reader for Portable Network Graphics (PNG) chunks. It validates the
+8-byte PNG signature, parses the IHDR header, walks every chunk envelope, names
+chunk types, and verifies the CRC-32 of each chunk. There are no host FFI shims
+and no external dependencies.
+
+Concept id: `media_media_png_chunk`
+
+The behaviour follows the W3C PNG specification and the chunk validation used by
+`golang.org/x/image/png` (BSD-3-Clause) and CPython's zlib-backed PNG readers.
+
+## Installation and imports
+
+```redblue
+import media_png_chunk to P
+
+set png to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 58, 126, 155, 85]
+set header to P.parse_png_header(png)
+expect header.width to be 1
+expect header.height to be 1
+expect header.color_type_name to be "grayscale"
+```
+
+Every function accepts either a text value (encoded as UTF-8 bytes) or a list of
+byte values from `0` to `255`.
+
+## API
+
+### `is_png_signature(data)`
+
+Returns `yes` when the first eight bytes are the PNG signature
+`89 50 4E 47 0D 0A 1A 0A`, otherwise `no`. Short values, wrong types, and
+non-byte list entries anywhere in the value return `no` instead of failing.
+
+### `chunk_type(value, offset)`
+
+Returns the four-letter chunk type. It accepts:
+
+- a chunk record with a `type` or `chunk_type` field, as text or a byte list;
+- a four-byte type list such as `[73, 72, 68, 82]` or the text `"IHDR"`;
+- a complete chunk, whose length field precedes the type;
+- a complete PNG file, which skips the signature automatically when no offset
+  is supplied.
+
+An explicit `offset` points at the start of a chunk (its length field) and is
+validated even when a record supplies the type. A raw four-byte type is only
+recognized when the input has exactly four bytes. Record and raw types are
+validated as four ASCII letters with an uppercase reserved bit.
+
+### `decode_png_chunk(data, offset, verify_crc)`
+
+Decodes one chunk envelope and returns a record with:
+
+- `offset`, `start`, `length` (also `data_length` and `size`)
+- `type` (also `chunk_type`) and `type_bytes`
+- `data` (also `payload`), `data_offset`, `payload_offset`
+- `crc` (also `stored_crc` and `crc_stored`)
+- `computed_crc` (also `crc_computed`), `crc_ok`, and `crc_verified`
+- `crc_offset`, `next`, `end_offset`, and `total_size`
+- `critical`, `ancillary`, `private`, `reserved`, and `safe_to_copy` flags
+
+`offset` defaults to `0`. When no offset is supplied and the input begins with
+the PNG signature, decoding starts at the first chunk after the signature. A
+CRC mismatch is reported through `crc_ok` rather than raising, so callers can
+inspect malformed chunks; structural errors (truncation, an oversized length,
+a non-letter type, or a lowercase reserved bit) raise a Redblue runtime error.
+
+`verify_crc` defaults to `yes`. Pass `no` as the third argument to skip CRC
+computation. In that mode `computed_crc` is `nothing`, `crc_ok` is `no`, and
+`crc_verified` is `no`; the stored CRC is still returned.
+
+### `parse_png_header(data, verify_crc)`
+
+Validates the signature and the first IHDR chunk, then returns a record with:
+
+- `signature`, `magic`, `signature_bytes`
+- `width`, `height`
+- `bit_depth`, `color_type`, `color_type_name`
+- `channels`, `bits_per_pixel`
+- `compression`, `compression_name`
+- `filter`, `filter_name`
+- `interlace`, `interlace_name`
+- `chunk_length`, `chunk_type`, `crc`, `crc_ok`
+- `data_offset`, `header_size`, `offset`, `next`
+- `chunk` (the decoded IHDR envelope)
+
+The valid color types are `grayscale` (0), `truecolor` (2), `indexed` (3),
+`grayscale_alpha` (4), and `truecolor_alpha` (6). Bit depth and color type pairs
+are validated against the specification, as are the compression method (`0`),
+filter method (`0`), interlace method (`0` or `1`), and positive dimensions.
+
+`verify_crc` defaults to `yes`. Pass `no` to read the header even when the IHDR
+CRC does not match. Passing `no` skips CRC computation: `crc_ok` is `no`,
+`computed_crc` is `nothing`, and the header's `chunk.crc_verified` is `no`.
+
+Only the signature, length field, and 33-byte IHDR envelope are read before
+the header fields are validated, so an oversized declared IHDR length is
+rejected without copying its payload or computing its CRC.
+
+### `read_png_chunks(data, verify_crc)`
+
+Validates the signature and returns every chunk record in file order, stopping
+after IEND. The first chunk must be IHDR with a 13-byte payload and valid IHDR
+fields (the same checks used by `parse_png_header`), duplicate IHDR chunks are
+rejected, and IEND must be empty. A missing IEND, a truncated chunk, or a CRC
+mismatch raises a Redblue runtime error. Pass `no` as the second argument to
+collect chunks without failing on CRC mismatches; this also skips CRC
+computation for every chunk, setting `computed_crc` to `nothing`, `crc_ok` to
+`no`, and `crc_verified` to `no`. Chunk decoding is linear in the input size
+plus the number of chunks.
+
+### `png_crc32(data)`
+
+Returns the PNG/zlib CRC-32 (ISO 3309, polynomial `0xEDB88320`) of the supplied
+bytes as an integer in the range `0` to `4294967295`. This is the same checksum
+stored in every chunk trailer.
+
+## Error behavior
+
+Malformed input raises a Redblue runtime error. This includes non-byte list
+entries, data shorter than a signature or chunk envelope, a declared chunk
+length that runs past the input, a length above the PNG limit of `2^31 - 1`,
+non-letter chunk type bytes, a lowercase reserved type bit, invalid IHDR field
+combinations, a missing IEND, and CRC mismatches in strict mode. Tests exercise
+these paths with `try` / `catch` and check the Runtime failure kind and message.
+
+## Tests
+
+Run the package tests from this directory:
+
+```bash
+rb test tests/media_png_chunk_test.rb
+```
+
+The suite covers signature checks including non-byte trailing entries, raw and
+embedded chunk types with validated record fields and offsets, IHDR parsing,
+grayscale, truecolor-alpha, truecolor and grayscale-alpha 16-bit images,
+indexed images, the `2^31 - 1` dimension limit, ancillary chunks, Adam7
+interlacing, CRC-32 reference vectors, deferred and skipped CRC validation,
+oversized IHDR rejection, malformed headers, truncated envelopes, duplicate
+IHDR and IEND chunks, missing IEND, large inputs, many small chunks, and nil
+inputs to every export.
