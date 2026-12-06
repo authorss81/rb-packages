@@ -1,8 +1,0 @@
-{
-  "name": "math_prime",
-  "version": "0.1.0",
-  "description": "Pure Redblue prime number utilities: primality testing, next-prime search, integer factorization, and prime sieving.",
-  "author": "authorss81",
-  "license": "MIT",
-  "main": "src/math_prime.rb"
-}

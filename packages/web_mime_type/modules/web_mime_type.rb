@@ -1,1 +1,0 @@
-../src/web_mime_type.rb

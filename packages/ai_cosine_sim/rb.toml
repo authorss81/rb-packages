@@ -1,9 +1,0 @@
-[package]
-name = "ai_cosine_sim"
-version = "0.1.0"
-description = "Pure Redblue cosine similarity scorer: dot product, vector norm, cosine similarity, and score ranking."
-license = "MIT"
-concept_id = 'ai_ai_cosine_sim'
-authors = ["authorss81"]
-entry = "src/ai_cosine_sim.rb"
-attribution = "Port of the cosine similarity and L2 norm conventions from NumPy (BSD-3-Clause, https://numpy.org) and scikit-learn cosine_similarity (BSD-3-Clause, https://scikit-learn.org)."
