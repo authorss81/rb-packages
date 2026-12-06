@@ -5,9 +5,21 @@ description = "Pure Redblue QR code encoder (byte mode, versions 1-10, ECC L/M/Q
 license = "MIT"
 concept_id = 'media_media_qr_encode'
 authors = ["authorss81"]
+entry = "src/media_qr_encode.rb"
 # Reference: ISO/IEC 18004:2015 QR Code Model 2 (public standard).
 # Implementation is an original pure-Redblue port based on public spec tables
 # and well-known permissively licensed encoders:
 #   - Project Nayuki, qrcodegen (MIT) https://www.nayuki.io/page/qr-code-generator-library
 #   - kazuhiko arase, qrcode-generator (MIT)
 # No C/Rust FFI shims.
+
+[package.metadata]
+specification = "ISO/IEC 18004:2015 QR Code Model 2"
+upstream = "Project Nayuki qrcodegen"
+upstream_license = "MIT"
+upstream_url = "https://www.nayuki.io/page/qr-code-generator-library"
+additional_upstream = "kazuhiko arase qrcode-generator"
+additional_upstream_license = "MIT"
+additional_upstream_url = "https://github.com/kazuhikoarase/qrcode-generator"
+golden_vector_source = "python-qrcode (BSD-2-Clause)"
+golden_vector_url = "https://github.com/lincolnloop/python-qrcode"

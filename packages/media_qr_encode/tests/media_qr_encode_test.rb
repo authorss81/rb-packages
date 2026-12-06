@@ -123,7 +123,7 @@ test "qr_version grows for longer data"
     import media_qr_encode to Q
     set short_v to Q.qr_version("hello", "H")
     set long_v to Q.qr_version("This is a longer message that should need a bigger QR version.", "H")
-    expect short_v to be 2
+    expect short_v to be 1
     set grew to no
     if long_v > short_v then
         set grew to yes
@@ -223,6 +223,110 @@ test "qr_encode rejects negative quiet zone"
     set caught to no
     try
         Q.qr_encode("ok", {quiet: -1})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "qr_version matches byte capacities at version 1 boundaries"
+    import media_qr_encode to Q
+    expect Q.qr_version("ABCDEFGHIJKLMNOPQ", "L") to be 1
+    expect Q.qr_version("ABCDEFGHIJKLMNOPQR", "L") to be 2
+    expect Q.qr_version("ABCDEFGHIJKLMN", "M") to be 1
+    expect Q.qr_version("ABCDEFGHIJKLMNO", "M") to be 2
+    expect Q.qr_version("ABCDEFGHIJK", "Q") to be 1
+    expect Q.qr_version("ABCDEFGHIJKL", "Q") to be 2
+    expect Q.qr_version("ABCDEFG", "H") to be 1
+    expect Q.qr_version("ABCDEFGH", "H") to be 2
+end
+
+test "qr_version still allows an explicitly forced version with spare room"
+    import media_qr_encode to Q
+    expect Q.qr_version("ABC", {ecc: "H", version: 5}) to be 5
+    expect Q.qr_version("ABC", {ecc: "L", version: 10}) to be 10
+end
+
+test "qr_encode handles an empty payload"
+    import media_qr_encode to Q
+    set res to Q.qr_encode("", {ecc: "M", mask: 0, quiet: 0})
+    expect res.version to be 1
+    expect res.size to be 21
+    expect length(res.matrix) to be 21
+    set lines to text.split(res.text, "\n")
+    expect length(lines) to be 21
+    expect length(lines[0]) to be 42
+end
+
+test "qr_encode honours a zero quiet zone"
+    import media_qr_encode to Q
+    set res to Q.qr_encode([0, 255], {ecc: "L", mask: 1, quiet: 0})
+    set lines to text.split(res.text, "\n")
+    expect length(lines) to be 21
+    expect length(lines[20]) to be 42
+    expect contains(res.svg, "viewBox=\"0 0 21 21\"") to be yes
+end
+
+test "qr_encode supports every ECC level"
+    import media_qr_encode to Q
+    for each level in ["L", "M", "Q", "H"]
+        set res to Q.qr_encode("edge", {ecc: level, mask: 0})
+        expect res.ecc to be level
+        expect res.version to be 1
+        expect length(res.matrix) to be 21
+    end
+end
+
+test "qr_mask returns an explicitly forced mask"
+    import media_qr_encode to Q
+    expect Q.qr_mask("Hello", {ecc: "M", mask: 6}) to be 6
+    expect Q.qr_mask("Hello", {ecc: "H", mask: 0}) to be 0
+end
+
+test "qr_encode rejects unknown options"
+    import media_qr_encode to Q
+    set caught to no
+    try
+        Q.qr_encode("ok", {ecc: "M", speed: 9})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "qr_encode rejects an options value that is neither text nor record"
+    import media_qr_encode to Q
+    set caught to no
+    try
+        Q.qr_encode("ok", 42)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "qr_encode rejects data larger than the version 10 capacity"
+    import media_qr_encode to Q
+    set data to []
+    set i to 0
+    while i < 300
+        set data to push(data, 65)
+        set i to i + 1
+    end
+    set caught to no
+    try
+        Q.qr_encode(data, {ecc: "L"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "qr_encode rejects byte lists with negative values"
+    import media_qr_encode to Q
+    set caught to no
+    try
+        Q.qr_encode([65, -1], {ecc: "M"})
     catch problem
         set caught to yes
     end
