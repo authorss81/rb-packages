@@ -214,7 +214,7 @@ module sys_cron_parse
         if value is not value then
             give back no
         end
-        if value > 1.0e308 or value < -1.0e308 then
+        if value - value is not 0 then
             give back no
         end
         give back yes
@@ -530,6 +530,11 @@ module sys_cron_parse
                 give back no
             end
         end
+        if "utc_offset" is in keys(value) and "offset_minutes" is in keys(value) then
+            if value.utc_offset is not value.offset_minutes then
+                give back no
+            end
+        end
         give back yes
     end
     to _scp_parse_text(expression)
@@ -842,16 +847,35 @@ module sys_cron_parse
         end
         if is_record(value) then
             set scp_ti_offset to default_offset
+            set scp_ti_record_offset to nothing
             if "utc_offset" is in keys(value) then
-                set scp_ti_offset to _scp_require_offset(value.utc_offset, "utc_offset")
-            else if "offset_minutes" is in keys(value) then
-                set scp_ti_offset to _scp_require_offset(value.offset_minutes, "offset_minutes")
+                set scp_ti_record_offset to _scp_require_offset(value.utc_offset, "utc_offset")
             end
+            if "offset_minutes" is in keys(value) then
+                set scp_ti_alias_offset to _scp_require_offset(value.offset_minutes, "offset_minutes")
+                if scp_ti_record_offset is not nothing and scp_ti_alias_offset is not scp_ti_record_offset then
+                    _scp_fail("time record has conflicting utc_offset and offset_minutes")
+                end
+                set scp_ti_record_offset to scp_ti_alias_offset
+            end
+            if scp_ti_record_offset is not nothing then
+                set scp_ti_offset to scp_ti_record_offset
+            end
+            set scp_ti_epoch_value to nothing
             if "epoch" is in keys(value) then
-                give back _scp_components_from_epoch(_scp_require_epoch(value.epoch, "epoch"), scp_ti_offset)
+                set scp_ti_epoch_value to _scp_require_epoch(value.epoch, "epoch")
             end
             if "timestamp" is in keys(value) then
-                give back _scp_components_from_epoch(_scp_require_epoch(value.timestamp, "timestamp"), scp_ti_offset)
+                set scp_ti_stamp_value to _scp_require_epoch(value.timestamp, "timestamp")
+                if scp_ti_epoch_value is not nothing and scp_ti_stamp_value is not scp_ti_epoch_value then
+                    _scp_fail("time record has conflicting epoch and timestamp")
+                end
+                if scp_ti_epoch_value is nothing then
+                    set scp_ti_epoch_value to scp_ti_stamp_value
+                end
+            end
+            if scp_ti_epoch_value is not nothing then
+                give back _scp_components_from_epoch(scp_ti_epoch_value, scp_ti_offset)
             end
             if "year" is in keys(value) and "month" is in keys(value) and "day" is in keys(value) then
                 set scp_ti_year to _scp_require_integer_in_range(value.year, "year", SCP_MIN_YEAR, SCP_MAX_YEAR)
@@ -885,13 +909,18 @@ module sys_cron_parse
         give back nothing
     end
     to _scp_parsed_offset(parsed, fallback)
+        set scp_po_offset to fallback
         if "utc_offset" is in keys(parsed) then
-            give back _scp_require_offset(parsed.utc_offset, "parsed utc_offset")
+            set scp_po_offset to _scp_require_offset(parsed.utc_offset, "parsed utc_offset")
         end
         if "offset_minutes" is in keys(parsed) then
-            give back _scp_require_offset(parsed.offset_minutes, "parsed offset_minutes")
+            set scp_po_alias to _scp_require_offset(parsed.offset_minutes, "parsed offset_minutes")
+            if "utc_offset" is in keys(parsed) and scp_po_alias is not scp_po_offset then
+                _scp_fail("parsed cron has conflicting utc_offset and offset_minutes")
+            end
+            set scp_po_offset to scp_po_alias
         end
-        give back fallback
+        give back scp_po_offset
     end
     to _scp_dom_star(parsed)
         if "dom_star" is in keys(parsed) then

@@ -17,7 +17,10 @@ used.
 
 `time` may be epoch seconds, an ISO 8601 date or date-time, or a record with
 `epoch` / `timestamp` or `year`/`month`/`day` (plus optional `hour`, `minute`,
-`second`, and `utc_offset` in minutes east of UTC).
+`second`, and `utc_offset` in minutes east of UTC, with `offset_minutes` as an
+alias). Records that supply both offset aliases or both epoch aliases must
+agree. RFC 3339 lowercase `t` and `z` designators are accepted alongside the
+uppercase forms.
 
 ## Expression syntax
 
