@@ -1,0 +1,16 @@
+[package]
+name = "sys_semver_parse"
+version = "0.1.0"
+description = "Pure Redblue Semantic Versioning 2.0.0 parser, comparator, range satisfier, and bumper."
+license = "MIT"
+concept_id = 'sys_sys_semver_parse'
+authors = ["authorss81"]
+entry = "src/sys_semver_parse.rb"
+
+[package.metadata]
+domain = "sys"
+category = "versioning"
+specification = "Semantic Versioning 2.0.0 (https://semver.org/spec/v2.0.0.html); npm range grammar"
+upstream = "node-semver (ISC), the Rust semver crate (MIT OR Apache-2.0), Go github.com/Masterminds/semver (MIT), and Python packaging (Apache-2.0 OR BSD-2-Clause)"
+upstream_license = "ISC AND MIT AND Apache-2.0 AND BSD-2-Clause"
+port_notes = "Parsing, precedence, range satisfaction, and bumping are reimplemented from scratch in pure Redblue with no FFI, native shims, or external processes. Build metadata is parsed and preserved but never participates in precedence."
