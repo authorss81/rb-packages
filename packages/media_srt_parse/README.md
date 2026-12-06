@@ -160,7 +160,9 @@ missing or non-numeric times, negative or out-of-range timestamps, blank lines
 in cue text, invalid offsets, negative merge gaps, malformed nested tracks, and
 invalid option types raise a Redblue runtime error. `format_srt` requires
 `options` to be a record when supplied and only accepts `"\n"` or `"\r\n"` for
-`line_ending`. Tests exercise these paths with `try` / `catch`.
+`line_ending`. Cue text must not contain blank lines, and cue settings must not
+contain line breaks, so neither can inject extra cues during serialization.
+Tests exercise these paths with `try` / `catch`.
 
 ## Attribution
 

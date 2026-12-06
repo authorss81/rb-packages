@@ -282,7 +282,14 @@ module media_srt_parse
         if not is_text(msp_cst_value) then
             _msp_fail(label + " settings must be text")
         end
-        give back text.trim(msp_cst_value)
+        set msp_cst_trimmed to text.trim(msp_cst_value)
+        if text.index_of(msp_cst_trimmed, "\n") is not nothing then
+            _msp_fail(label + " settings must not contain line breaks")
+        end
+        if text.index_of(msp_cst_trimmed, "\r") is not nothing then
+            _msp_fail(label + " settings must not contain line breaks")
+        end
+        give back msp_cst_trimmed
     end
     to _msp_cue_index(cue, fallback)
         set msp_ci_value to _msp_field(cue, "index", nothing)

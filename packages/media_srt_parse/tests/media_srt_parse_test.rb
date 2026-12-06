@@ -581,3 +581,44 @@ test "merge_cues rejects malformed input"
     end
     expect rejected to be yes
 end
+test "format_srt rejects line breaks in cue settings to prevent injection"
+    import media_srt_parse to S
+    set rejected to no
+    try
+        S.format_srt([{start_ms: 0, end_ms: 1000, text: "A", settings: "X1:1\n2\n00:00:05,000 --> 00:00:06,000\nPWN"}])
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        S.format_srt([{start_ms: 0, end_ms: 1000, text: "A", settings: "X1:1\r\nX2:2"}])
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect S.format_srt([{start_ms: 0, end_ms: 1000, text: "A", settings: "  "}]) to be "1\n00:00:00,000 --> 00:00:01,000\nA\n"
+end
+test "parse_srt handles CR-only line endings, tabs around the arrow, and blank padding"
+    import media_srt_parse to S
+    set source to "\n\n3\r00:00:01,000\t-->\t00:00:02,500\tX1:10\rCR segment\r\r"
+    set cues to S.parse_srt(source)
+    expect length(cues) to be 1
+    expect cues[0].index to be 3
+    expect cues[0].start_ms to be 1000
+    expect cues[0].end_ms to be 2500
+    expect cues[0].settings to be "X1:10"
+    expect cues[0].lines to be ["CR segment"]
+end
+test "shift_timing by zero and merge of touching cues are stable"
+    import media_srt_parse to S
+    set source to "1\n00:00:01,000 --> 00:00:02,000\nA\n\n2\n00:00:02,000 --> 00:00:03,000\nB\n"
+    set cues to S.parse_srt(source)
+    set same to S.shift_timing(cues, 0)
+    expect S.format_srt(same) to be source
+    set merged to S.merge_cues(cues)
+    expect length(merged) to be 1
+    expect merged[0].start_ms to be 1000
+    expect merged[0].end_ms to be 3000
+    expect merged[0].text to be "A\nB"
+end
