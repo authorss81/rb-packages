@@ -8,6 +8,8 @@ and canonical serialization.
 - `parse_ini(source, options)` parses text or a list of lines into a config.
 - `get_key(config, section, key, fallback)` reads a key with a fallback.
 - `set_key(config, section, key, value)` returns an updated config.
+- `set_root_key(config, key, value)` writes a root key without overload ambiguity.
+- `set_no_value(config, section, key)` writes a key without a value.
 - `sections(config, include_root)` lists section names in document order.
 - `stringify(config)` renders a config as canonical INI text.
 
@@ -56,7 +58,12 @@ across repeated round-trips. `get_key` never depends on record hash order.
 - Duplicate sections and keys are rejected by default.
 
 Indented continuation lines (configparser style) are not supported. A line
-without a delimiter is rejected unless `allow_no_value` is enabled.
+without a delimiter is rejected unless `allow_no_value` is enabled. When
+inline comment prefixes are configured, they are also stripped from
+no-value keys.
+
+Delimiters must be single characters and comment prefixes must be non-empty
+text; NUL bytes and line breaks are rejected in both.
 
 Errors are raised with Redblue's normal runtime failure and can be handled with
 `try` / `catch`.
@@ -86,8 +93,9 @@ expect I.get_key(folded, "", "NAME") to be "Demo"
 ## Lookup forms
 
 - Two arguments: `get_key(config, key)` looks in the root. A dotted expression
-  such as `get_key(config, "server.host")` falls back to the first section/key
-  split when the exact root key is absent.
+  such as `get_key(config, "server.host")` falls back to section/key splits when
+  the exact root key is absent. Splits are tried left to right, so a section
+  named `my.section` resolves through `get_key(config, "my.section.key")`.
 - Three arguments: `get_key(config, section, key)` reads a section key with a
   `nothing` fallback. `get_key(config, key, fallback)` reads a root key when the
   fallback is a non-text value.
@@ -102,15 +110,36 @@ missing key by `has_key`.
 
 `set_key(config, section, key, value)` creates the section when needed,
 overwrites an existing key in place, and returns a new config without mutating
-the original. Use `""` or `nothing` for the root section. The three-argument
-form `set_key(config, key, value)` sets a root key.
+the original. Use `""` or `nothing` for the root section.
+
+`set_root_key(config, key, value)` is the unambiguous root write and
+`set_no_value(config, section, key)` is the unambiguous no-value write, for
+either the root (`""` or `nothing`) or a named section. A four-argument
+`set_key` call with a non-`nothing` value writes the named section and key.
+
+The three-argument form `set_key(config, key, value)` sets a root key. Because
+an omitted value and an explicit `nothing` are the same value in Redblue, the
+three-argument form and a four-argument no-value write share a shape. A
+four-argument `set_key` call whose value is `nothing` is therefore resolved
+deterministically: a `""` or `nothing` section is a root no-value write;
+otherwise an existing section name or enabled `allow_no_value` selects the
+three-argument root form; otherwise the call is rejected rather than falling
+back to the root. Use `set_root_key` for a guaranteed root write with
+`allow_no_value` off, and `set_no_value` when a no-value write must target a
+new section.
 
 Values may be text, numbers, booleans, lists, or records. Text must not contain
 NUL, newline, or carriage-return characters. Surrounding whitespace is rejected
 unless `strip_quotes` is enabled, in which case the serializer quotes it so the
 canonical output can round-trip. Lists and records are emitted as JSON text. A
 no-value key can be written only when the config was created with
-`allow_no_value: yes`; otherwise `set_key` rejects it.
+`allow_no_value: yes`; otherwise `set_key`, `set_root_key`, and `set_no_value`
+all reject it.
+
+Plain records are treated like the equivalent canonical config everywhere:
+record-valued fields are sections and scalar fields are root keys. `get_key`,
+`has_key`, `sections`, `section_keys`, and `stringify` use that interpretation
+directly, and `set_key` converts a plain record before applying the mutation.
 
 ## Serialization rules
 
@@ -128,7 +157,14 @@ surrounding whitespace, tabs, matching outer quote pairs, or inline comment
 markers are quoted so that parse -> stringify -> parse restores the exact
 stored text. If a value cannot be encoded without loss, `stringify` raises
 instead of emitting a lossy line. Keys without values are only emitted when
-`allow_no_value` is enabled; otherwise `stringify` rejects them.
+`allow_no_value` is enabled; otherwise `stringify` rejects them. No-value keys
+that would be truncated by a configured inline comment prefix are rejected, so
+they cannot silently lose text on the next parse.
+
+Inline comment stripping only treats a quote as opening a quoted region when
+the quote starts the value or follows whitespace and has a matching close.
+Apostrophes inside ordinary words are therefore kept as literal text instead
+of swallowing the following inline comment.
 
 ## Tests
 

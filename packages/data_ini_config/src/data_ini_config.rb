@@ -1,6 +1,7 @@
 // data_ini_config - sectioned INI configuration parser and serializer.
 //
-// The public surface is parse_ini, get_key, set_key, sections, and stringify.
+// The public surface is parse_ini, get_key, set_key, set_root_key, set_no_value,
+// sections, and stringify.
 // A parsed configuration is a record with root entries plus ordered section
 // records, so lookups never depend on hash iteration order.
 //
@@ -100,27 +101,47 @@ module data_ini_config
             if length(item) is not 1 then
                 _ini_fail("each delimiter must be a single character")
             end
+            if item is bytes.text([0]) then
+                _ini_fail("delimiters must not contain NUL bytes")
+            end
+            if item is "\n" or item is "\r" then
+                _ini_fail("delimiters must not be line breaks")
+            end
             set out to push(out, item)
         end
         give back out
     end
+    to _ini_validate_prefix_text(item)
+        if item is "" then
+            _ini_fail("comment prefixes must not be empty")
+        end
+        if text.index_of(item, bytes.text([0])) is not nothing then
+            _ini_fail("comment prefixes must not contain NUL bytes")
+        end
+        if text.index_of(item, "\n") is not nothing then
+            _ini_fail("comment prefixes must not contain a newline")
+        end
+        if text.index_of(item, "\r") is not nothing then
+            _ini_fail("comment prefixes must not contain a carriage return")
+        end
+        give back item
+    end
     to _ini_prefix_list(value)
         if is_list(value) then
+            set out to []
             for each item in value
                 if not is_text(item) then
                     _ini_fail("each comment prefix must be text")
                 end
-                if item is "" then
-                    _ini_fail("comment prefixes must not be empty")
-                end
+                set out to push(out, _ini_validate_prefix_text(item))
             end
-            give back value
+            give back out
         end
         if is_text(value) then
             if value is "" then
                 give back []
             end
-            give back [value]
+            give back [_ini_validate_prefix_text(value)]
         end
         _ini_fail("comment prefixes must be text or a list")
         give back []
@@ -159,6 +180,30 @@ module data_ini_config
             give back no
         end
         give back collections.field(config, "kind") is INI_KIND
+    end
+    to _ini_from_plain_record(_ini_fpr_config)
+        set _ini_fpr_root to _ini_empty_record()
+        set _ini_fpr_order to []
+        set _ini_fpr_sections to _ini_empty_record()
+        for each _ini_fpr_name in keys(_ini_fpr_config)
+            set _ini_fpr_value to collections.field(_ini_fpr_config, _ini_fpr_name)
+            if is_record(_ini_fpr_value) then
+                set _ini_fpr_order to push(_ini_fpr_order, _ini_fpr_name)
+                set _ini_fpr_sections to _ini_record_set(_ini_fpr_sections, _ini_fpr_name, _ini_fpr_value)
+            else
+                set _ini_fpr_root to _ini_record_set(_ini_fpr_root, _ini_fpr_name, _ini_fpr_value)
+            end
+        end
+        give back {kind: INI_KIND, version: INI_VERSION, order: _ini_fpr_order, root: _ini_fpr_root, sections: _ini_fpr_sections, options: _ini_config_options(_ini_fpr_config)}
+    end
+    to _ini_as_config(config)
+        if _ini_is_config(config) then
+            give back config
+        end
+        if is_record(config) then
+            give back _ini_from_plain_record(config)
+        end
+        give back config
     end
     to _ini_root_record(config)
         if _ini_is_config(config) then
@@ -382,6 +427,32 @@ module data_ini_config
         end
         give back nothing
     end
+    to _ini_has_closing_quote(_ini_hcq_text, _ini_hcq_start, _ini_hcq_mark)
+        set _ini_hcq_index to _ini_hcq_start + 1
+        set _ini_hcq_escaped to no
+        while _ini_hcq_index < length(_ini_hcq_text)
+            set _ini_hcq_char to text.slice(_ini_hcq_text, _ini_hcq_index, 1)
+            if _ini_hcq_escaped then
+                set _ini_hcq_escaped to no
+            else if _ini_hcq_char is "\\" then
+                set _ini_hcq_escaped to yes
+            else if _ini_hcq_char is _ini_hcq_mark then
+                give back yes
+            end
+            set _ini_hcq_index to _ini_hcq_index + 1
+        end
+        give back no
+    end
+    to _ini_can_open_quote(_ini_coq_text, _ini_coq_index)
+        if _ini_coq_index is 0 then
+            give back yes
+        end
+        set _ini_coq_previous to text.slice(_ini_coq_text, _ini_coq_index - 1, 1)
+        if _ini_coq_previous is " " or _ini_coq_previous is "\t" then
+            give back yes
+        end
+        give back no
+    end
     to _ini_strip_inline_comment(value, prefixes)
         if length(prefixes) is 0 then
             give back value
@@ -401,7 +472,11 @@ module data_ini_config
                 end
             else
                 if character is "\"" or character is "'" then
-                    set quote to character
+                    if _ini_can_open_quote(value, index) then
+                        if _ini_has_closing_quote(value, index, character) then
+                            set quote to character
+                        end
+                    end
                 else if index is 0 then
                     if _ini_has_prefix(text.slice(value, index, length(value) - index), prefixes) then
                         give back text.slice(value, 0, index)
@@ -432,6 +507,11 @@ module data_ini_config
     end
     to parse_ini(source, options)
         if is_list(source) then
+            for each line in source
+                if not is_text(line) then
+                    _ini_fail("parse_ini expects a list of text lines")
+                end
+            end
             set source to text.join(source, "\n")
         end
         if not is_text(source) then
@@ -496,7 +576,7 @@ module data_ini_config
                 set value to nothing
                 if separator is nothing then
                     if allow_no_value then
-                        set key to text.trim(stripped)
+                        set key to text.trim(_ini_strip_inline_comment(stripped, inline_prefixes))
                     else
                         _ini_fail("expected a delimiter after key '" + text.trim(stripped) + "'")
                     end
@@ -601,6 +681,7 @@ module data_ini_config
         give back {found: no, value: nothing}
     end
     to get_key(config, section, key, fallback)
+        set config to _ini_as_config(config)
         set lookup_section to section
         set lookup_key to key
         set answer to fallback
@@ -609,18 +690,24 @@ module data_ini_config
             set lookup_section to ""
             if is_text(lookup_key) then
                 if _ini_is_config(config) then
-                    set direct to _ini_lookup_value(config, "", lookup_key)
+                    set dotted_source to lookup_key
+                    set direct to _ini_lookup_value(config, "", dotted_source)
                     if direct.found is yes then
                         give back direct.value
                     end
-                    if text.index_of(lookup_key, ".") is not nothing then
-                        set dot to text.index_of(lookup_key, ".")
-                        set part_section to text.slice(lookup_key, 0, dot)
-                        set part_key to text.slice(lookup_key, dot + 1, length(lookup_key) - dot - 1)
-                        set dotted to _ini_lookup_value(config, part_section, part_key)
+                    set dotted_cursor to 0
+                    set dotted_remaining to dotted_source
+                    while text.index_of(dotted_remaining, ".") is not nothing
+                        set dotted_offset to text.index_of(dotted_remaining, ".")
+                        set dotted_index to dotted_cursor + dotted_offset
+                        set dotted_section to text.slice(dotted_source, 0, dotted_index)
+                        set dotted_key to text.slice(dotted_source, dotted_index + 1, length(dotted_source) - dotted_index - 1)
+                        set dotted to _ini_lookup_value(config, dotted_section, dotted_key)
                         if dotted.found is yes then
                             give back dotted.value
                         end
+                        set dotted_cursor to dotted_index + 1
+                        set dotted_remaining to text.slice(dotted_source, dotted_cursor, length(dotted_source) - dotted_cursor)
                     end
                     give back answer
                 end
@@ -639,6 +726,7 @@ module data_ini_config
         give back answer
     end
     to has_key(config, section, key)
+        set config to _ini_as_config(config)
         set lookup_section to section
         set lookup_key to key
         if lookup_key is nothing then
@@ -648,6 +736,7 @@ module data_ini_config
         give back _ini_lookup_value(config, lookup_section, lookup_key).found
     end
     to section_keys(config, section)
+        set config to _ini_as_config(config)
         set lookup_section to section
         if lookup_section is nothing then
             set lookup_section to ""
@@ -672,6 +761,7 @@ module data_ini_config
         give back []
     end
     to sections(config, include_root)
+        set config to _ini_as_config(config)
         set names to _ini_order_of(config)
         if _ini_truthy(include_root) then
             set out to [""]
@@ -682,30 +772,14 @@ module data_ini_config
         end
         give back names
     end
-    to set_key(config, section, key, value)
+    to _ini_set_config_value(config, section, key, value)
         if not is_record(config) then
             _ini_fail("set_key expects an ini config")
         end
+        set config to _ini_as_config(config)
         set target_section to section
         set target_key to key
         set target_value to value
-        if target_value is nothing and target_key is not nothing then
-            set explicit to no
-            if target_section is nothing then
-                set explicit to yes
-            else if is_text(target_section) then
-                if target_section is "" then
-                    set explicit to yes
-                else if _ini_section_exists(config, target_section) then
-                    set explicit to yes
-                end
-            end
-            if explicit is no then
-                set target_value to target_key
-                set target_key to target_section
-                set target_section to ""
-            end
-        end
         if target_section is nothing then
             set target_section to ""
         end
@@ -753,6 +827,40 @@ module data_ini_config
             end
         end
         give back {kind: INI_KIND, version: INI_VERSION, order: order, root: root, sections: section_records, options: _ini_config_options(config)}
+    end
+    to set_root_key(config, key, value)
+        give back _ini_set_config_value(config, "", key, value)
+    end
+    to set_no_value(config, section, key)
+        give back _ini_set_config_value(config, section, key, nothing)
+    end
+    to set_key(config, section, key, value)
+        if not is_record(config) then
+            _ini_fail("set_key expects an ini config")
+        end
+        set config to _ini_as_config(config)
+        if value is nothing and key is not nothing then
+            if not is_text(key) then
+                give back _ini_set_config_value(config, "", section, key)
+            end
+            if section is nothing then
+                give back _ini_set_config_value(config, "", key, nothing)
+            end
+            if not is_text(section) then
+                give back _ini_set_config_value(config, section, key, value)
+            end
+            if section is "" then
+                give back _ini_set_config_value(config, "", key, nothing)
+            end
+            if _ini_section_exists(config, section) then
+                give back _ini_set_config_value(config, "", section, key)
+            end
+            if _ini_option(_ini_config_options(config), "allow_no_value", no) is yes then
+                give back _ini_set_config_value(config, "", section, key)
+            end
+            _ini_fail("set_key cannot write a key without a value unless allow_no_value is enabled")
+        end
+        give back _ini_set_config_value(config, section, key, value)
     end
     to _ini_decode_value(value, inline_prefixes, strip_quotes)
         set decoded to _ini_strip_inline_comment(value, inline_prefixes)
@@ -805,6 +913,10 @@ module data_ini_config
             if _ini_option(settings, "allow_no_value", no) is not yes then
                 _ini_fail("cannot serialize a key without a value unless allow_no_value is enabled")
             end
+            set inline_prefixes to _ini_option(settings, "inline_comment_prefixes", [])
+            if _ini_strip_inline_comment(key, inline_prefixes) is not key then
+                _ini_fail("no-value key cannot be safely encoded for the configured inline comment prefixes")
+            end
             give back key
         end
         give back key + " " + delimiter + " " + _ini_value_text(value, settings)
@@ -813,29 +925,15 @@ module data_ini_config
         if not is_record(config) then
             _ini_fail("stringify expects an ini config")
         end
+        set config to _ini_as_config(config)
         set settings to _ini_config_options(config)
         set delimiters to _ini_option(settings, "delimiters", ["="])
         set delimiter to delimiters[0]
         set comment_prefixes to _ini_option(settings, "comment_prefixes", INI_DEFAULT_COMMENTS)
         set lines to []
-        if _ini_is_config(config) then
-            set root to _ini_root_record(config)
-            set order to _ini_order_of(config)
-            set section_records to _ini_sections_record(config)
-        else
-            set root to _ini_empty_record()
-            set order to []
-            set section_records to _ini_empty_record()
-            for each name in keys(config)
-                set value to collections.field(config, name)
-                if is_record(value) then
-                    set order to push(order, name)
-                    set section_records to _ini_record_set(section_records, name, value)
-                else
-                    set root to _ini_record_set(root, name, value)
-                end
-            end
-        end
+        set root to _ini_root_record(config)
+        set order to _ini_order_of(config)
+        set section_records to _ini_sections_record(config)
         for each key in keys(root)
             set lines to push(lines, _ini_render_pair(key, collections.field(root, key), delimiter, delimiters, comment_prefixes, settings))
         end
@@ -861,5 +959,5 @@ module data_ini_config
         end
         give back text.join(lines, "\n") + "\n"
     end
-    export parse_ini, get_key, set_key, sections, stringify, has_key, section_keys
+    export parse_ini, get_key, set_key, set_root_key, set_no_value, sections, stringify, has_key, section_keys
 end
