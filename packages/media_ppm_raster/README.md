@@ -25,6 +25,10 @@ first pixel is `[pixels[0], pixels[1], pixels[2]]` and there are
 `width * height * 3` numbers in total. Each channel is a whole number from `0`
 to `255`.
 
+A canvas may contain at most 1,000,000 pixels, for example 1000 by 1000. This
+keeps allocations and whole-canvas operations within the VM's practical memory
+and step limits; larger sizes raise a Redblue runtime error.
+
 Buffers are live objects identified by `id`. Mutating functions update the
 canvas and return the same buffer, so both styles work:
 
@@ -55,7 +59,8 @@ malformed values raise a Redblue runtime error.
 ### `new_buffer(width, height, background)`
 
 Creates a `width` by `height` canvas. `width` and `height` must be positive
-whole numbers. `background` is optional and defaults to black (`[0, 0, 0]`).
+whole numbers and their product may not exceed 1,000,000 pixels. `background`
+is optional and defaults to black (`[0, 0, 0]`).
 
 ```redblue
 set canvas to M.new_buffer(2, 2)
@@ -74,6 +79,21 @@ clipping is desired.
 M.set_pixel(canvas, 0, 0, [255, 0, 0])
 ```
 
+### `set_pixels(buffer, entries)`
+
+Sets several pixels in one call. `entries` is a list whose items are either
+`[x, y, color]` lists or records with `x`, `y`, and `color` fields. Every
+coordinate and color is validated exactly as in `set_pixel`, including bounds
+and whole-number checks. An out-of-bounds coordinate raises an error before the
+canvas is changed.
+
+When the same pixel appears more than once, the last entry in the input wins.
+An empty list is a no-op.
+
+```redblue
+M.set_pixels(canvas, [[0, 0, [255, 0, 0]], {x: 1, y: 1, color: "#00ff00"}])
+```
+
 ### `fill_rect(buffer, x, y, width, height, color)`
 
 Fills a rectangle. `x` and `y` may be negative, and the rectangle is clipped to
@@ -89,9 +109,11 @@ M.fill_rect(canvas, -1, -1, 3, 3, [0, 255, 0])
 Draws an integer Bresenham line from `(x0, y0)` to `(x1, y1)`, inclusive.
 The segment is clipped to the canvas before rasterization, so endpoints and
 intermediate points outside the canvas are skipped without walking the full
-mathematical span. All four coordinates must be whole numbers. Reversed,
-steep, horizontal, vertical, single-point, and very long clipped lines are
-supported.
+mathematical span. Visible steps are found by intersecting independent,
+monotonic horizontal and vertical axis spans, so lines that start inside the
+canvas and leave it are clipped correctly in every direction. All four
+coordinates must be whole numbers. Reversed, steep, horizontal, vertical,
+single-point, corner-touching, and very long clipped lines are supported.
 
 ```redblue
 M.draw_line(canvas, 0, 0, 3, 3, [0, 0, 255])
@@ -100,8 +122,11 @@ M.draw_line(canvas, 0, 0, 3, 3, [0, 0, 255])
 ### `to_ppm(buffer)`
 
 Returns the canvas as Plain PPM text. The header is `P3`, then
-`<width> <height>`, then the maximum value `255`. Each scanline is one line of
-space-separated RGB triples. The result ends with a trailing newline.
+`<width> <height>`, then the maximum value `255`. Sample values are emitted as
+space-separated RGB triples in row-major order, wrapped so that no line is
+longer than 70 characters as recommended by Netpbm. Token order is preserved:
+a new line starts only between triples, and each scanline begins a new line.
+The result ends with a trailing newline.
 
 ```redblue
 set text to M.to_ppm(M.new_buffer(1, 1, [255, 0, 0]))
@@ -128,7 +153,10 @@ runtime error through `assert(no, ...)`. Tests exercise these cases with
 rb test tests/media_ppm_raster_test.rb
 ```
 
-The suite covers default and colored buffers, every color form, pixel writes,
-clipped rectangles, Bresenham lines in all directions, huge-coordinate line
-clipping, PPM output, realistic-size canvases, buffer isolation and release,
-and failure paths.
+The suite covers default and colored buffers, every color form, single and
+batch pixel writes, duplicate batch entries, overlapping and clipped
+rectangles, Bresenham lines in all directions, inside-to-outside and
+outside-to-inside clipping, corner touches, mirrored anti-diagonal crossings,
+huge-coordinate line clipping, wrapped PPM output, every channel boundary,
+1000 by 1000 canvases, the pixel-count limit, buffer isolation and release, and
+failure paths.

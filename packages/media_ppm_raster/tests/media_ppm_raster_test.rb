@@ -511,6 +511,11 @@ test "media_ppm_raster: realistic canvas renders a line and exports PPM"
     set ppm to M.to_ppm(canvas)
     set tokens to split(trim(text.replace(ppm, "\n", " ")), " ")
     expect length(tokens) to be 4 + 100 * 100 * 3
+    expect tokens[0] to be "P3"
+    expect tokens[4] to be "0"
+    for each line in split(ppm, "\n")
+        expect length(line) <= 70 to be yes
+    end
 end
 test "media_ppm_raster: delete_buffer and clear_buffers release canvases"
     import media_ppm_raster to M
@@ -542,4 +547,227 @@ test "media_ppm_raster: delete_buffer and clear_buffers release canvases"
     expect rejected to be yes
     set fresh to M.new_buffer(1, 1, [1, 2, 3])
     expect M.get_pixel(fresh, 0, 0).b to be 3
+end
+test "media_ppm_raster: single-pixel and full-canvas rectangles cover every pixel"
+    import media_ppm_raster to M
+    set tiny to M.new_buffer(1, 1, "#FFFFFF")
+    expect M.to_ppm(tiny) to be "P3\n1 1\n255\n255 255 255\n"
+    M.fill_rect(tiny, 0, 0, 1, 1, [0, 0, 0])
+    expect M.to_ppm(tiny) to be "P3\n1 1\n255\n0 0 0\n"
+    set full to M.new_buffer(2, 2)
+    M.fill_rect(full, 0, 0, 2, 2, "#112233")
+    expect M.to_ppm(full) to be "P3\n2 2\n255\n17 34 51 17 34 51\n17 34 51 17 34 51\n"
+end
+test "media_ppm_raster: overlapping rectangles apply in draw order"
+    import media_ppm_raster to M
+    set canvas to M.new_buffer(4, 1, [10, 20, 30])
+    M.fill_rect(canvas, 0, 0, 3, 1, [255, 0, 0])
+    M.fill_rect(canvas, 1, 0, 2, 1, [0, 0, 255])
+    expect M.to_ppm(canvas) to be "P3\n4 1\n255\n255 0 0 0 0 255 0 0 255 10 20 30\n"
+end
+test "media_ppm_raster: draw_line clips anti-diagonals and corner touches"
+    import media_ppm_raster to M
+    set across to M.new_buffer(5, 5)
+    M.draw_line(across, 10, -6, -6, 10, [0, 0, 255])
+    expect M.get_pixel(across, 4, 0).b to be 255
+    expect M.get_pixel(across, 3, 1).b to be 255
+    expect M.get_pixel(across, 2, 2).b to be 255
+    expect M.get_pixel(across, 1, 3).b to be 255
+    expect M.get_pixel(across, 0, 4).b to be 255
+    expect M.get_pixel(across, 0, 0).b to be 0
+    expect M.get_pixel(across, 4, 4).b to be 0
+    set corner to M.new_buffer(5, 5)
+    M.draw_line(corner, -2, -2, 0, 0, [255, 0, 0])
+    expect M.get_pixel(corner, 0, 0).r to be 255
+    expect M.get_pixel(corner, 1, 1).r to be 0
+    expect M.get_pixel(corner, 0, 1).r to be 0
+    set endpoint to M.new_buffer(5, 5)
+    M.draw_line(endpoint, 4, 4, 10, 10, [0, 255, 0])
+    expect M.get_pixel(endpoint, 4, 4).g to be 255
+    expect M.get_pixel(endpoint, 4, 3).g to be 0
+    expect M.get_pixel(endpoint, 3, 4).g to be 0
+end
+test "media_ppm_raster: draw_line handles one-visible-endpoint segments in both directions"
+    import media_ppm_raster to M
+    set canvas to M.new_buffer(6, 3)
+    M.draw_line(canvas, -5, 1, 2, 1, [255, 0, 0])
+    expect M.get_pixel(canvas, 0, 1).r to be 255
+    expect M.get_pixel(canvas, 1, 1).r to be 255
+    expect M.get_pixel(canvas, 2, 1).r to be 255
+    expect M.get_pixel(canvas, 3, 1).r to be 0
+    M.draw_line(canvas, 5, 2, 2, 2, [0, 255, 0])
+    expect M.get_pixel(canvas, 2, 2).g to be 255
+    expect M.get_pixel(canvas, 3, 2).g to be 255
+    expect M.get_pixel(canvas, 4, 2).g to be 255
+    expect M.get_pixel(canvas, 5, 2).g to be 255
+    expect M.get_pixel(canvas, 1, 2).g to be 0
+    M.draw_line(canvas, 5, 0, 9, 0, [0, 0, 255])
+    expect M.get_pixel(canvas, 5, 0).b to be 255
+    expect M.get_pixel(canvas, 4, 0).b to be 0
+    M.draw_line(canvas, 4, 0, 4, -9, [9, 8, 7])
+    expect M.get_pixel(canvas, 4, 0).r to be 9
+    expect M.get_pixel(canvas, 4, 1).r to be 0
+end
+test "media_ppm_raster: PPM exports every channel boundary value"
+    import media_ppm_raster to M
+    set canvas to M.new_buffer(2, 2)
+    M.set_pixel(canvas, 0, 0, [0, 255, 0])
+    M.set_pixel(canvas, 1, 0, [255, 0, 255])
+    M.set_pixel(canvas, 0, 1, [1, 2, 3])
+    M.set_pixel(canvas, 1, 1, [254, 253, 252])
+    expect M.to_ppm(canvas) to be "P3\n2 2\n255\n0 255 0 255 0 255\n1 2 3 254 253 252\n"
+end
+test "media_ppm_raster: released buffers do not disturb live buffers or ids"
+    import media_ppm_raster to M
+    set first to M.new_buffer(1, 1, [1, 1, 1])
+    set second to M.new_buffer(1, 1, [2, 2, 2])
+    expect first.id < second.id to be yes
+    M.delete_buffer(first)
+    expect M.get_pixel(second, 0, 0).r to be 2
+    set third to M.new_buffer(1, 1, [3, 3, 3])
+    expect second.id < third.id to be yes
+    expect M.get_pixel(third, 0, 0).r to be 3
+    M.delete_buffer(second)
+    M.delete_buffer(third)
+    set rejected to no
+    try
+        M.get_pixel(third, 0, 0)
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+test "media_ppm_raster: set_pixels writes batches, records, duplicates, and empty lists"
+    import media_ppm_raster to M
+    set canvas to M.new_buffer(3, 2)
+    set returned to M.set_pixels(canvas, [[0, 0, [1, 2, 3]], [2, 1, "#ff0000"]])
+    expect returned.id to be canvas.id
+    expect M.get_pixel(canvas, 0, 0).r to be 1
+    expect M.get_pixel(canvas, 0, 0).g to be 2
+    expect M.get_pixel(canvas, 0, 0).b to be 3
+    expect M.get_pixel(canvas, 2, 1).r to be 255
+    expect M.get_pixel(canvas, 1, 0).r to be 0
+    set records to M.new_buffer(2, 2)
+    M.set_pixels(records, [{x: 0, y: 0, color: 7}, {x: 1, y: 1, color: {r: 4, g: 5, b: 6}}])
+    expect M.get_pixel(records, 0, 0).r to be 7
+    expect M.get_pixel(records, 1, 1).g to be 5
+    expect M.get_pixel(records, 1, 1).b to be 6
+    set duplicate to M.new_buffer(3, 1)
+    M.set_pixels(duplicate, [[1, 0, [10, 10, 10]], [1, 0, [20, 20, 20]]])
+    expect M.get_pixel(duplicate, 1, 0).r to be 20
+    M.set_pixels(duplicate, [[2, 0, [30, 30, 30]], [1, 0, [40, 40, 40]]])
+    expect M.get_pixel(duplicate, 1, 0).r to be 40
+    expect M.get_pixel(duplicate, 2, 0).r to be 30
+    set empty to M.new_buffer(2, 1, [9, 8, 7])
+    set before to M.to_ppm(empty)
+    M.set_pixels(empty, [])
+    expect M.to_ppm(empty) to be before
+end
+test "media_ppm_raster: set_pixels rejects malformed batches and out-of-bounds entries"
+    import media_ppm_raster to M
+    set canvas to M.new_buffer(3, 2)
+    set before to M.to_ppm(canvas)
+    set bad_batches to ["nope", 5, [5], [[0, 0]], [[0.5, 0, [1, 2, 3]]], [[0, "0", [1, 2, 3]]], [[3, 0, [1, 2, 3]]], [[0, 2, [1, 2, 3]]], [[0, 0, [300, 0, 0]]], [{x: 0, y: 0}], [{x: 0, y: 0, color: "ggg"}]]
+    for each bad in bad_batches
+        set rejected to no
+        try
+            M.set_pixels(canvas, bad)
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+    expect M.to_ppm(canvas) to be before
+end
+test "media_ppm_raster: draw_line clips mirrored anti-diagonals in both directions"
+    import media_ppm_raster to M
+    set inside to M.new_buffer(4, 4)
+    M.draw_line(inside, 0, 3, 3, 0, [0, 255, 0])
+    expect M.get_pixel(inside, 0, 3).g to be 255
+    expect M.get_pixel(inside, 1, 2).g to be 255
+    expect M.get_pixel(inside, 2, 1).g to be 255
+    expect M.get_pixel(inside, 3, 0).g to be 255
+    expect M.get_pixel(inside, 0, 0).g to be 0
+    expect M.get_pixel(inside, 3, 3).g to be 0
+    set leaving to M.new_buffer(5, 5)
+    M.draw_line(leaving, 0, 4, 6, -2, [0, 0, 255])
+    expect M.get_pixel(leaving, 0, 4).b to be 255
+    expect M.get_pixel(leaving, 1, 3).b to be 255
+    expect M.get_pixel(leaving, 2, 2).b to be 255
+    expect M.get_pixel(leaving, 3, 1).b to be 255
+    expect M.get_pixel(leaving, 4, 0).b to be 255
+    expect M.get_pixel(leaving, 0, 0).b to be 0
+    expect M.get_pixel(leaving, 4, 4).b to be 0
+    set crossing to M.new_buffer(5, 5)
+    M.draw_line(crossing, -6, 10, 10, -6, [255, 0, 0])
+    expect M.get_pixel(crossing, 4, 0).r to be 255
+    expect M.get_pixel(crossing, 3, 1).r to be 255
+    expect M.get_pixel(crossing, 2, 2).r to be 255
+    expect M.get_pixel(crossing, 1, 3).r to be 255
+    expect M.get_pixel(crossing, 0, 4).r to be 255
+    expect M.get_pixel(crossing, 0, 0).r to be 0
+    expect M.get_pixel(crossing, 4, 4).r to be 0
+end
+test "media_ppm_raster: PPM sample lines wrap at 70 columns without losing tokens"
+    import media_ppm_raster to M
+    set canvas to M.new_buffer(30, 3, [255, 128, 0])
+    set ppm to M.to_ppm(canvas)
+    set lines to split(ppm, "\n")
+    expect lines[0] to be "P3"
+    expect lines[1] to be "30 3"
+    expect lines[2] to be "255"
+    for each line in lines
+        expect length(line) <= 70 to be yes
+    end
+    set tokens to split(trim(text.replace(ppm, "\n", " ")), " ")
+    expect length(tokens) to be 4 + 30 * 3 * 3
+    expect tokens[0] to be "P3"
+    expect tokens[1] to be "30"
+    expect tokens[2] to be "3"
+    expect tokens[3] to be "255"
+    expect tokens[4] to be "255"
+    expect tokens[5] to be "128"
+    expect tokens[6] to be "0"
+    expect tokens[length(tokens) - 1] to be "0"
+end
+test "media_ppm_raster: new_buffer enforces the maximum pixel count"
+    import media_ppm_raster to M
+    set rejected to no
+    try
+        M.new_buffer(1000, 1001)
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        M.new_buffer(1000001, 1)
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+test "media_ppm_raster: 1000x1000 canvas renders several rects and a line within limits"
+    import media_ppm_raster to M
+    set canvas to M.new_buffer(1000, 1000, [1, 2, 3])
+    M.fill_rect(canvas, 10, 10, 20, 20, [4, 5, 6])
+    M.fill_rect(canvas, 500, 500, 20, 20, [7, 8, 9])
+    M.draw_line(canvas, 0, 0, 999, 999, [10, 11, 12])
+    expect M.get_pixel(canvas, 10, 11).r to be 4
+    expect M.get_pixel(canvas, 10, 11).g to be 5
+    expect M.get_pixel(canvas, 10, 11).b to be 6
+    expect M.get_pixel(canvas, 28, 29).r to be 4
+    expect M.get_pixel(canvas, 500, 505).r to be 7
+    expect M.get_pixel(canvas, 519, 518).g to be 8
+    expect M.get_pixel(canvas, 0, 0).r to be 10
+    expect M.get_pixel(canvas, 999, 999).b to be 12
+    expect M.get_pixel(canvas, 500, 500).r to be 10
+    set ppm to M.to_ppm(canvas)
+    expect starts_with(ppm, "P3\n1000 1000\n255\n10 11 12 ") to be yes
+    expect ends_with(ppm, "10 11 12\n") to be yes
+    expect text.count(ppm, " ") + text.count(ppm, "\n") to be 4 + 1000 * 1000 * 3
+    set lines to split(ppm, "\n")
+    for each line in lines
+        expect length(line) <= 70 to be yes
+    end
 end
