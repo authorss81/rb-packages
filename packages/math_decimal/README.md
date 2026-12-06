@@ -1,0 +1,194 @@
+# math_decimal
+
+Pure Redblue fixed-point decimal arithmetic. The package parses decimal text,
+adds and multiplies values without binary floating-point drift, preserves a
+fixed scale, and formats results with exact rounding. It contains no FFI, C
+shim, native dependency, or host process.
+
+Concept id: `math_math_decimal`
+
+## Install and import
+
+The package exposes the module `math_decimal` from `src/math_decimal.rb`, with
+an importable copy under `modules/`.
+
+```redblue
+import math_decimal to D
+```
+
+## Representation
+
+A decimal value is an ordinary record with these fields:
+
+| Field | Kind | Meaning |
+| :--- | :--- | :--- |
+| `coefficient` | number or decimal | Signed scaled integer, for example `12345` for `123.45` |
+| `units` / `mantissa` | number or decimal | Aliases for `coefficient` |
+| `scale` | number | Number of fractional digits |
+| `value` | decimal | The exact numeric value |
+| `text` | text | Canonical text with trailing zeros removed |
+| `fixed` | text | Text with exactly `scale` fractional digits |
+| `sign` | number | `-1`, `0`, or `1` |
+
+`coefficient` is a Redblue number while it fits the safe integer range and a
+built-in decimal value when it is larger, so values beyond the safe integer
+range stay exact as long as they fit the host decimal: at most 18 fractional
+places and roughly 39 significant digits.
+
+## API
+
+### `parse_decimal(value)`
+
+Parses decimal text into a decimal record. Text may contain an optional sign,
+digits, and at most one decimal point. Leading zeros, trailing zeros, `.5`,
+`5.`, and surrounding whitespace are accepted. Exponents, separators, and other
+characters are rejected. Invalid input, more than 18 fractional digits, or a
+value that exceeds the host decimal range returns `nothing`.
+
+The function also accepts a Redblue number, a built-in decimal value, or an
+existing decimal record. Records may use `coefficient`/`scale`, `units`,
+`mantissa`, `value`, `text`, or `fixed` fields.
+
+```redblue
+set price to D.parse_decimal("00123.4500")
+expect price.coefficient to be 1234500
+expect price.scale to be 4
+expect price.text to be "123.45"
+expect price.fixed to be "123.4500"
+
+expect D.parse_decimal(".5").text to be "0.5"
+expect D.parse_decimal("-0.0050").fixed to be "-0.0050"
+expect D.parse_decimal("1.2.3") to be nothing
+expect D.parse_decimal("1e3") to be nothing
+```
+
+### `add_decimal(first, second)`
+
+Adds two decimal values exactly. The result uses the larger operand scale, so
+`1.20 + 2.3` keeps two fractional digits. Operand and result scales are limited
+to 18 fractional places.
+
+```redblue
+set sum to D.add_decimal("1.20", "2.3")
+expect sum.text to be "3.5"
+expect sum.fixed to be "3.50"
+
+expect D.add_decimal("0.1", "0.2").text to be "0.3"
+expect D.add_decimal("99999999999999999999.99", "0.01").text to be "100000000000000000000"
+```
+
+### `sub_decimal(first, second)`
+
+Subtracts the second value from the first, using the larger operand scale.
+
+```redblue
+expect D.sub_decimal("5.50", "2.25").text to be "3.25"
+expect D.sub_decimal("0.1", "0.2").text to be "-0.1"
+```
+
+### `mul_decimal(first, second)`
+
+Multiplies two decimal values exactly. The result scale is the sum of the
+operand scales. A result that needs more than 18 fractional places raises a
+catchable error instead of losing digits.
+
+```redblue
+set product to D.mul_decimal("1.20", "2.30")
+expect product.text to be "2.76"
+expect product.fixed to be "2.7600"
+expect product.scale to be 4
+
+expect D.mul_decimal("999999999999.99", "999999999999.99").text to be "999999999999980000000000.0001"
+```
+
+### `div_decimal(first, second, places)`
+
+Divides two decimal values. When `places` is omitted the result uses exactly
+18 fractional digits; when it is supplied the result uses exactly that scale.
+`places` must be a whole number from 0 to 18. A larger requested precision
+raises a catchable error instead of zero-padding unsupported digits. Division
+by zero raises an error.
+
+```redblue
+expect D.format_decimal(D.div_decimal("1", "4"), 2) to be "0.25"
+expect D.format_decimal(D.div_decimal("1", "3"), 4) to be "0.3333"
+expect D.format_decimal(D.div_decimal("2", "3"), 4) to be "0.6667"
+expect D.div_decimal("1", "3").fixed to be "0.333333333333333333"
+```
+
+### `format_decimal(value, places)`
+
+With no `places` argument, returns canonical text with trailing zeros removed.
+With `places`, returns exactly that many fractional digits, padding with zeros
+or rounding half away from zero. Negative zero is normalised to zero.
+
+```redblue
+expect D.format_decimal(D.parse_decimal("123.4500")) to be "123.45"
+expect D.format_decimal(D.parse_decimal("123.45"), 4) to be "123.4500"
+expect D.format_decimal(D.parse_decimal("2.5"), 0) to be "3"
+expect D.format_decimal(D.parse_decimal("-2.5"), 0) to be "-3"
+expect D.format_decimal(D.parse_decimal("1.005"), 2) to be "1.01"
+expect D.format_decimal(D.parse_decimal("-0.004"), 2) to be "0.00"
+expect D.format_decimal(D.parse_decimal("999.995"), 2) to be "1000.00"
+```
+
+### Additional helpers
+
+| Function | Result |
+| :--- | :--- |
+| `negate_decimal(value)` | Value with the opposite sign, preserving scale |
+| `abs_decimal(value)` | Absolute value, preserving scale |
+| `rescale_decimal(value, places)` | Value rounded to the requested scale (0 to 18) |
+| `round_decimal(value, places)` | Alias for `rescale_decimal` |
+| `compare_decimal(first, second)` | `-1`, `0`, or `1` |
+| `is_zero_decimal(value)` | `yes` when the value is exactly zero |
+
+```redblue
+expect D.negate_decimal("1.20").fixed to be "-1.20"
+expect D.rescale_decimal("1.236", 2).text to be "1.24"
+expect D.compare_decimal("1.2", "1.20") to be 0
+expect D.is_zero_decimal("-0.00") to be yes
+```
+
+## Behaviour and edge cases
+
+- Addition aligns scales exactly; multiplication sums scales.
+- Arithmetic is exact for values far beyond the IEEE-754 safe integer range,
+  up to the host decimal's roughly 39 significant digits.
+- `0.1 + 0.2` is exactly `0.3`; no binary drift is introduced.
+- Rounding uses half away from zero, matching financial and fixed-point
+  conventions.
+- A malformed value passed to an arithmetic or formatting function raises a
+  catchable runtime error. `parse_decimal` returns `nothing` instead.
+- Scales are whole numbers from `0` to `18`. Text or records with more
+  fractional places are rejected, and operations whose result would exceed the
+  limit raise a catchable error rather than silently truncating.
+- Values with more than roughly 39 significant digits are outside the host
+  decimal range: parsing returns `nothing` and arithmetic raises.
+- Signed zero is accepted and always formats as zero.
+
+## Tests
+
+Run from the package directory:
+
+```bash
+rb test tests/math_decimal_test.rb
+```
+
+The suite covers nominal parsing and arithmetic, scale alignment, exact large
+values, 18/19-place and 39/40-digit boundaries, multiplication scale overflow,
+division rounding exactly at half, signs, signed zero, malformed text,
+unsupported records, invalid places, invalid operands, and division by zero.
+
+## Attribution
+
+Fixed-point parsing, scale-preserving arithmetic, and half-away-from-zero
+formatting semantics were informed by the Rust
+[`rust_decimal`](https://github.com/paupino/rust-decimal) crate (MIT) and Go's
+[`shopspring/decimal`](https://github.com/shopspring/decimal) package (MIT).
+This is an original pure Redblue implementation built on the standard Redblue
+decimal value; no upstream source code, C shims, or FFI are used.
+
+## License
+
+MIT
