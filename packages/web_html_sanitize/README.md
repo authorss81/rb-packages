@@ -1,0 +1,157 @@
+# web_html_sanitize
+
+A pure Redblue allowlist HTML sanitizer. It parses HTML-like input, keeps a
+conservative set of safe elements and attributes, removes dangerous elements
+together with their raw contents, filters URL schemes, and escapes all remaining
+text and attribute values. No host-language calls, filesystem access, network
+access, or capability requirements are used.
+
+Concept id: `web_web_html_sanitize`
+
+## Import
+
+```redblue
+import web_html_sanitize as S
+```
+
+The package ships `modules/web_html_sanitize.rb`, which resolves
+`import web_html_sanitize` when tests or programs run from the package root.
+
+## API
+
+### `sanitize_html(value, options)`
+
+Returns a sanitized HTML string. Safe tags are kept, unsafe tags are removed,
+and text is escaped in one pass after HTML character references are decoded.
+
+The default allowlist contains ordinary document and inline markup such as
+`a`, `abbr`, `b`, `blockquote`, `br`, `code`, `div`, `em`, `h1`-`h6`, `hr`,
+`i`, `img`, `li`, `ol`, `p`, `pre`, `span`, `strong`, `table`, `tbody`, `td`,
+`th`, `thead`, `tr`, and `ul`. Unknown tags are dropped but their text content
+is kept.
+
+The following containers are dropped together with their contents:
+`script`, `style`, `iframe`, `object`, `embed`, `applet`, `frame`, `frameset`,
+`noframes`, `noscript`, `template`, `xmp`, `plaintext`, `listing`, `svg`,
+`math`, `title`, and `textarea`. Void elements such as `base`, `link`, `meta`,
+and `embed` never consume the following content.
+
+Only allowlisted attributes survive. Global attributes include `id`, `class`,
+`title`, `lang`, `dir`, `role`, `tabindex`, `hidden`, and `translate`; any
+`data-*` or `aria-*` attribute is accepted. Tag-specific attributes cover links,
+images, tables, lists, and time values. Event handlers (`on*`), `style`, and
+`srcdoc` are always removed.
+
+URL attributes (`href`, `src`, `cite`, `action`, `poster`, and similar) are
+checked after entity decoding and control-character removal. Relative URLs,
+fragments, and `http`, `https`, `mailto`, `tel`, `ftp`, and a small set of other
+safe schemes are allowed. `javascript:`, `vbscript:`, `file:`, and unknown
+schemes are rejected. `data:` URLs are accepted only for `img src` when the
+media type is a non-SVG image such as `data:image/png`.
+
+```redblue
+S.sanitize_html("<p>Hello <b>world</b></p>")
+// "<p>Hello <b>world</b></p>"
+S.sanitize_html("<script>alert(1)</script>safe")
+// "safe"
+S.sanitize_html("<p onclick=\"bad()\">hi</p>")
+// "<p>hi</p>"
+S.sanitize_html("<a href=\"javascript:alert(1)\">x</a>")
+// "<a>x</a>"
+S.sanitize_html("Tom & Jerry")
+// "Tom &amp; Jerry"
+```
+
+`value` may be text, a number, a boolean, or `nothing` (which becomes an empty
+string). Other containers raise a catchable Redblue runtime error.
+
+#### Options
+
+`allow_tags` (also `allowed_tags`, `allowedTags`, `tags`, or `allow`) replaces
+the default tag allowlist with the supplied list. Dangerous tags such as
+`script` and `iframe` are never allowed, even if listed.
+
+`allow_attributes` (also `allowed_attributes`, `allowedAttributes`,
+`allow_attrs`, `allowed_attrs`, `attrs`, or `attributes`) adds allowed
+attributes. Pass a list for global attributes, a record mapping tag names to
+attribute lists, or a list of `[tag, attributes]` pairs. Existing safe defaults
+remain in force.
+
+```redblue
+S.sanitize_html("<p>x</p><b>y</b>", {allow_tags: ["b"]})
+// "x<b>y</b>"
+S.sanitize_html("<p custom=\"1\">x</p>", {allow_attributes: ["custom"]})
+// "<p custom=\"1\">x</p>"
+```
+
+### `allow_tag(name, options)`
+
+Reports `yes` when a tag is allowed by the active allowlist and `no` otherwise.
+It accepts the same tag options as `sanitize_html` and never allows dangerous
+tags.
+
+```redblue
+S.allow_tag("p")                                  // yes
+S.allow_tag("script")                             // no
+S.allow_tag("custom", {allow_tags: ["custom"]})   // yes
+```
+
+### `strip_tags(value, options)`
+
+Removes tags, comments, CDATA sections, declarations, and processing
+instructions, returning the remaining visible text. Quoted `>` bytes inside a
+tag do not end the tag. Raw contents of `script` and `style` are removed, while
+`textarea` and `title` keep their contents as literal text. A `<` that does not
+begin a plausible tag is kept as text. Character references are decoded by
+default; pass `{decode_entities: no}` to keep them encoded.
+
+`strip_tags` is a text-extraction helper, not a sanitizer. Its output is not
+safe to insert directly into HTML.
+
+```redblue
+S.strip_tags("<p>Hello <b>world</b></p>")
+// "Hello world"
+S.strip_tags("<script>alert(1)</script>safe")
+// "safe"
+S.strip_tags("<p>a &amp; b</p>")
+// "a & b"
+```
+
+### `escape_attr(value, options)`
+
+Escapes a value for use inside a quoted attribute. It encodes `&`, `<`, `>`,
+`"`, and `'`, writes NUL as `&#xFFFD;`, and encodes ASCII control bytes as
+numeric references. The result does not include surrounding quotes. The
+`options` parameter is accepted for API symmetry but ignored.
+
+```redblue
+S.escape_attr("a\"b'c&<>")
+// "a&quot;b&#x27;c&amp;&lt;&gt;"
+```
+
+## Errors
+
+Unsupported input containers raise a catchable Redblue runtime error. Malformed
+markup is handled conservatively: an unparseable `<` is escaped as `&lt;`, and
+an unclosed dangerous container is dropped through the end of the input.
+
+## Attribution
+
+The allowlist and URL-scheme model follows OWASP Java HTML Sanitizer
+(Apache-2.0), Go bluemonday (BSD-3-Clause), Python bleach (Apache-2.0), and npm
+sanitize-html (MIT). Entity and parsing behavior follows the WHATWG HTML
+Standard and is consistent with Python `html.unescape` (PSF-2.0) and Go `html`
+(BSD-3-Clause). The implementation is original pure Redblue.
+
+## Tests
+
+Run from the package directory so the module search path finds
+`modules/web_html_sanitize.rb`:
+
+```sh
+rb test tests/web_html_sanitize_test.rb
+```
+
+## License
+
+MIT
