@@ -1,0 +1,125 @@
+# math_num_integer
+
+Pure Redblue integer number theory. The package provides `gcd`, `lcm`,
+`extended_gcd`, and `mod_inverse` together with the small helpers `gcd_lcm`
+and `is_coprime`. It contains no FFI, C shim, or host dependency.
+
+Concept id: `math_math_num_integer`
+
+## Install and import
+
+The package exposes the module `math_num_integer` from
+`src/math_num_integer.rb` (with the importable copy under
+`modules/math_num_integer.rb`).
+
+```redblue
+import math_num_integer to N
+```
+
+## Supported numeric range
+
+Redblue numbers are IEEE-754 doubles, so exactly representable whole numbers
+range from `-9007199254740991` through `9007199254740991` (`2^53 - 1`). Every
+input to this package must be a whole number inside that range. Fractional
+numbers, text, `nothing`, and values outside the range raise a Redblue runtime
+error instead of being silently rounded.
+
+`extended_gcd` keeps its Bezout coefficient products in exact `decimal`
+arithmetic, so intermediate products may exceed the safe range while the final
+coefficients still fit. `lcm` raises a runtime error when the final multiple
+would exceed the safe range rather than returning a corrupted number.
+
+## API
+
+### `gcd(first, second)`
+
+Returns the non-negative greatest common divisor of two whole numbers. Signs
+are ignored, `gcd(0, 0)` is `0`, and coprime inputs return `1`.
+
+```redblue
+expect N.gcd(48, 18) to be 6
+expect N.gcd(-12, 18) to be 6
+expect N.gcd(0, 5) to be 5
+```
+
+### `lcm(first, second)`
+
+Returns the non-negative least common multiple of two whole numbers. Either
+zero input yields `0`, and signs are ignored. The result must fit in the safe
+integer range.
+
+```redblue
+expect N.lcm(4, 6) to be 12
+expect N.lcm(-4, 6) to be 12
+expect N.lcm(0, 5) to be 0
+```
+
+### `extended_gcd(first, second)`
+
+Returns a record with `gcd`, `x`, and `y` fields. The `gcd` field is
+non-negative and the Bezout identity holds:
+
+```redblue
+set result to N.extended_gcd(240, 46)
+expect result.gcd to be 2
+expect result.x to be -9
+expect result.y to be 47
+expect result.x * 240 + result.y * 46 to be result.gcd
+```
+
+Zero inputs are handled consistently: `extended_gcd(0, 5)` reports
+`{gcd: 5, x: 0, y: 1}` and `extended_gcd(5, 0)` reports
+`{gcd: 5, x: 1, y: 0}`.
+
+### `mod_inverse(value, modulus)`
+
+Returns the canonical modular inverse of `value` modulo `modulus`, in the range
+`0 <= inverse < modulus`. The modulus may be negative; its absolute value is
+used. A modulus of `1` yields `0`. A zero modulus, or a value that is not
+coprime with the modulus, raises a runtime error.
+
+```redblue
+expect N.mod_inverse(3, 11) to be 4
+expect N.mod_inverse(10, 17) to be 12
+expect N.mod_inverse(17, 3120) to be 2753
+expect N.mod_inverse(-3, 11) to be 7
+```
+
+## Additional helpers
+
+- `gcd_lcm(first, second)` returns a record with `gcd` and `lcm` fields.
+- `is_coprime(first, second)` returns `yes` when the greatest common divisor
+  is `1`, and `no` otherwise.
+
+## Error behavior
+
+Invalid numeric inputs raise through Redblue's normal `try` / `catch`
+mechanism. The same applies to a zero modulus, a non-invertible value, and an
+`lcm` result that cannot be represented exactly.
+
+```redblue
+set caught to no
+try
+    N.mod_inverse(6, 9)
+catch problem
+    set caught to yes
+end
+expect caught to be yes
+```
+
+## Attribution
+
+The `gcd`, `lcm`, and `extended_gcd` semantics follow the battle-proven
+`num-integer` crate (MIT OR Apache-2.0),
+https://github.com/rust-num/num-integer, including its `ExtendedGcd` record
+with `gcd`, `x`, and `y` fields. `mod_inverse` is the standard extended
+Euclidean modular inverse. This package is an original pure Redblue
+implementation and contains no upstream source code.
+
+## Tests
+
+Run the package tests from this directory:
+
+```bash
+rb test tests/math_num_integer_test.rb
+```
