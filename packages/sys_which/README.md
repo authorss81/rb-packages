@@ -1,0 +1,231 @@
+# sys_which
+
+Pure Redblue executable path resolver. The package implements the PATH search,
+empty-entry, direct-path, execute-bit and symbolic-link rules used by
+`which`-style tools without using FFI, external processes, or host file-system
+calls.
+
+Concept id: `sys_sys_which`
+
+## Installation and imports
+
+The package exposes the module `sys_which`.
+
+```redblue
+import sys_which
+
+set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+expect sys_which.which("tool", {PATH: "/bin"}, files) to be "/bin/tool"
+```
+
+Redblue resolves the module through `modules/sys_which.rb` (the package-local
+entry point points at `src/sys_which.rb`).
+
+## File system snapshots
+
+Redblue does not expose host environment variables or file metadata such as
+permission bits. The resolver therefore works on a caller-supplied snapshot of
+the file system. A snapshot is a list of entries, a record map from path to
+metadata, a single entry record, or a record with an `entries` list. The package
+never reads or writes the host file system.
+
+A list entry may be a text path (treated as an executable regular file) or a
+record with these fields:
+
+| Field | Meaning |
+| :--- | :--- |
+| `path` (or `name`, `filename`) | Required path text. |
+| `kind` (or `type`) | `file`, `directory`, `symlink`, `fifo`, `socket`, `device`, `block`, or `char`. Defaults to `file`. |
+| `mode` (or `permissions`) | Octal text such as `"755"`, `"0755"`, or `"0o755"`, or a numeric permission mask such as `493`. |
+| `executable` (or `is_executable`, `x`) | `yes`/`no` or a textual boolean. Overrides `mode` when present. |
+| `exists` | `yes`/`no`; entries with `no` are ignored. |
+| `target` (or `destination`, `points_to`) | Required for `symlink` entries; absolute or relative to the link's directory. |
+| `directory` (or `is_directory`, `dir`) | Boolean convenience for marking a directory. |
+
+A file entry with neither `executable` nor `mode` is treated as executable. Use
+`executable: no` or a mode without execute bits to represent a shadowed file
+that must be skipped.
+
+```redblue
+set files to [
+    {path: "/bin", kind: "directory", mode: "755"},
+    {path: "/bin/tool", kind: "file", mode: "755"},
+    {path: "/bin/old", kind: "file", mode: "644"},
+    {path: "/bin/tool-link", kind: "symlink", target: "tool"}
+]
+
+expect sys_which.is_executable("/bin/tool", files) to be yes
+expect sys_which.is_executable("/bin/old", files) to be no
+expect sys_which.is_executable("/bin/tool-link", files) to be yes
+```
+
+A record map uses paths as keys. Values may be metadata records, `yes`/`no`,
+text kinds, or octal/numeric modes. A record containing any of the field names
+`path`, `name`, or `filename` is always treated as a single entry record rather
+than a map; use a list snapshot when a map key would collide with those reserved
+field names. A record whose `entries` field is a list is treated as a wrapper.
+When `entries` is not a list it is an ordinary map key, so a file named
+`entries` can be written as `{entries: {kind: "file", mode: "755"}}`. Because
+Redblue record literals only accept identifier field names, paths containing `/`
+are built with `collections.namedtuple`:
+
+```redblue
+set snapshot to collections.namedtuple(["/bin/tool", "/bin/dir"], [
+    {kind: "file", mode: "755"},
+    {kind: "directory", mode: "755"}
+])
+
+expect sys_which.which("tool", {PATH: "/bin"}, snapshot) to be "/bin/tool"
+expect sys_which.is_executable("/bin/dir", snapshot) to be no
+```
+
+## API
+
+### `find_in_path(command, path_value, filesystem)`
+
+Searches `path_value` in order and returns the first executable regular file, or
+`nothing`. `path_value` may be a PATH text using `:` separators or a list of
+directory texts. An empty PATH entry means the current directory, as in POSIX.
+
+```redblue
+set files to [
+    {path: "/first/tool", kind: "file", mode: "644"},
+    {path: "/second/tool", kind: "file", mode: "755"},
+    {path: "local-tool", kind: "file", mode: "755"}
+]
+
+expect sys_which.find_in_path("tool", ["/first", "/second"], files) to be "/second/tool"
+expect sys_which.find_in_path("local-tool", "", files) to be "local-tool"
+expect sys_which.find_in_path("missing", ["/first"], files) to be nothing
+```
+
+A non-executable or directory candidate is skipped so a later PATH directory can
+provide the executable. When `command` contains `/`, it is treated as a direct
+path and PATH is not searched:
+
+```redblue
+expect sys_which.find_in_path("/bin/tool", [], files) to be "/bin/tool"
+expect sys_which.find_in_path("./local-tool", [], files) to be "local-tool"
+```
+
+PATH directories and paths without a trailing separator are normalized for
+display: duplicate separators and `.` segments are removed, and a candidate keeps
+its original spelling when that spelling still resolves to the same snapshot
+entry. `..` segments are resolved after following any symbolic links, so with
+`/bin -> /usr/bin`, `/bin/../tool` resolves through `/usr/bin/..` to `/usr/tool`
+rather than lexically collapsing to `/tool`; when the collapsed spelling points
+elsewhere, the resolved path is returned. A direct command whose path ends in `/`
+is rejected and returns `nothing`, matching `shutil.which` and Go
+`exec.LookPath`; a trailing separator is not silently stripped from a direct
+path. A path whose final non-empty component is `.` or `..` is likewise rejected
+before resolution, so `/bin/tool/.` does not resolve to `/bin/tool`. An empty
+command returns `nothing`. Symbolic links in intermediate path components are
+resolved before the final component is looked up, so `/bin/tool` resolves through
+a `/bin` symlink to `/usr/bin`, while the original candidate path is still
+returned.
+
+### `which(command, environment, filesystem)`
+
+Resolves a command through the PATH from `environment` and returns the first
+executable path, or `nothing`. `environment` may be:
+
+- a record containing `PATH`, `Path`, or `path` (a PATH text or a list),
+- a PATH text or a list of directory texts,
+- `nothing`, which uses the default search path
+  `/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin`.
+
+```redblue
+expect sys_which.which("tool", {PATH: "/first:/second"}, files) to be "/second/tool"
+expect sys_which.which("tool", "/second", files) to be "/second/tool"
+expect sys_which.which("tool", ["/second"], files) to be "/second/tool"
+expect sys_which.which("tool", {}, files) to be "/second/tool"
+```
+
+A record without a PATH field also uses the default search path. An empty PATH
+text (`{PATH: ""}`, `""`) resolves nothing instead of searching the current
+directory; an explicit empty entry inside a non-empty PATH (`":/bin"`, `[""]`)
+still means the current directory. A direct path in `command` ignores the
+environment, including an invalid environment value:
+
+```redblue
+expect sys_which.which("/bin/tool", {PATH: "/nope"}, files) to be "/bin/tool"
+expect sys_which.which("/bin/tool", 42, files) to be "/bin/tool"
+expect sys_which.which("tool", {PATH: ""}, files) to be nothing
+```
+
+### `is_executable(path, filesystem)`
+
+Answers `yes` when `path` names an executable regular file in the snapshot,
+otherwise `no`. Directories and special files are not executable. Symbolic links
+are followed in every path component, including relative targets, chains,
+dangling links, and loops; relative targets are resolved against the link's
+directory after any intermediate directory symlinks are resolved. A path with a
+trailing separator or a final `.`/`..` component is not executable:
+
+```redblue
+set links to [
+    {path: "/real/tool", kind: "file", mode: "755"},
+    {path: "/bin/tool", kind: "symlink", target: "/real/tool"},
+    {path: "/bin/chain", kind: "symlink", target: "tool"},
+    {path: "/bin/dangling", kind: "symlink", target: "missing"},
+    {path: "/bin/loop-a", kind: "symlink", target: "loop-b"},
+    {path: "/bin/loop-b", kind: "symlink", target: "loop-a"}
+]
+
+expect sys_which.is_executable("/bin/tool", links) to be yes
+expect sys_which.is_executable("/bin/chain", links) to be yes
+expect sys_which.is_executable("/bin/dangling", links) to be no
+expect sys_which.is_executable("/bin/loop-a", links) to be no
+```
+
+Symlink chains are limited to 40 hops. The same budget covers symlinks in
+intermediate directory components and in the final link chain, so 20 directory
+hops plus 20 final hops is accepted while 40 directory hops plus one final hop
+is rejected. A link to a directory, a non-executable file, a missing target, or
+a target ending in a trailing separator or a final `.`/`..` component is not
+executable. A path that traverses a component that exists in the snapshot as a
+non-directory, including through a symlink, is not executable, matching
+`ENOTDIR`; intermediate directories absent from a sparse snapshot remain
+allowed. An empty path returns `no`.
+
+## Execute-bit semantics
+
+For text modes, `"755"`, `"0755"`, and `"0o755"` are octal; for numeric modes,
+the value is the permission mask itself (`493` is `0755`). A file is executable
+when any of the user, group, or other execute bits is set. An explicit
+`executable` field overrides the mode:
+
+```redblue
+expect sys_which.is_executable("/bin/a", [{path: "/bin/a", mode: "010"}]) to be yes
+expect sys_which.is_executable("/bin/b", [{path: "/bin/b", mode: "644"}]) to be no
+expect sys_which.is_executable("/bin/c", [{path: "/bin/c", mode: "644", executable: yes}]) to be yes
+expect sys_which.is_executable("/bin/d", [{path: "/bin/d", mode: "755", executable: no}]) to be no
+```
+
+## Error behavior
+
+Malformed arguments and metadata raise catchable runtime errors rather than
+silently producing a wrong path. This includes non-text commands or paths, NUL
+characters (including snapshot map keys and symlink targets), non-list or
+non-record snapshots, a single-entry record whose `path`/`name`/`filename` is not
+text, invalid map values, non-text PATH entries, unknown kinds, invalid octal
+modes, and symlinks without a target. Metadata such as `kind`, `mode`,
+`executable`, and a symlink `target` is validated even when `exists` is `no`. A
+missing command or non-executable file is a normal `nothing`/`no` result, not an
+error.
+
+## Tests
+
+Run the package tests from this directory:
+
+```bash
+rb test tests/sys_which_test.rb
+```
+
+The suite covers mode and explicit-flag handling, shadowed PATH entries, empty
+PATH entries, direct paths, trailing-separator rejection, lexical normalization,
+environment records, record maps, text entries, metadata aliases, intermediate
+directory symlinks, relative targets under symlinked parents, `..` traversal
+after a symlinked parent, non-directory intermediate components, symlink chains
+and loops, malformed metadata and map keys, metadata validation with
+`exists: no`, argument validation, deep chains, and large PATH lists.
