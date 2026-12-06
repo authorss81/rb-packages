@@ -1,0 +1,13 @@
+[package]
+name = "net_email_validate"
+version = "0.1.0"
+description = "Pure Redblue email address validation, splitting, and normalization with RFC 5321/5322 local-part and DNS domain rules."
+license = "MIT"
+concept_id = 'net_net_email_validate'
+authors = ["authorss81"]
+entry = "src/net_email_validate.rb"
+main = "src/net_email_validate.rb"
+attribution = "RFC 5321 SMTP and RFC 5322 Internet Message Format addr-spec rules; local-part, domain, and length semantics modeled on Go net/mail (BSD-3-Clause), validator.js isEmail (MIT), and Apache Commons Validator EmailValidator (Apache-2.0). Implementation is original pure Redblue."
+
+[package.metadata]
+specification = "RFC 5321 Simple Mail Transfer Protocol and RFC 5322 Internet Message Format"
