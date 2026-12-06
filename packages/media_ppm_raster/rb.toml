@@ -1,0 +1,21 @@
+[package]
+name = "media_ppm_raster"
+version = "0.1.0"
+description = "Pure Redblue in-memory 2D RGB pixel framebuffer with set_pixel, fill_rect, draw_line, and Plain PPM P3 export."
+license = "MIT"
+concept_id = 'media.graphics.ppm_raster'
+authors = ["authorss81"]
+entry = "src/media_ppm_raster.rb"
+attribution = "Plain PPM P3 text format follows the Netpbm specification (https://netpbm.sourceforge.net/doc/ppm.html). Drawing and clipping semantics are modelled on the Python Pillow PPM plugin (MIT-CMU) and stb_image_write (MIT/public domain); the implementation is original pure Redblue with no upstream source code or FFI."
+
+[package.metadata]
+domain = "media"
+category = "graphics"
+entrypoint = "src/media_ppm_raster.rb"
+
+[package.metadata.upstream]
+source = "https://netpbm.sourceforge.net/doc/ppm.html"
+original_project = "Netpbm Plain PPM (P3)"
+original_license = "BSD-3-Clause-like Netpbm license"
+original_authors = ["Netpbm contributors"]
+port_notes = "Buffers store row-major RGB triples. set_pixel validates and writes one pixel, fill_rect clips rectangles against the canvas, and draw_line uses integer Bresenham traversal clipped to the canvas. to_ppm emits a canonical P3 header followed by one space-separated RGB row per scanline and a trailing newline. Reimplemented from scratch in pure Redblue."
