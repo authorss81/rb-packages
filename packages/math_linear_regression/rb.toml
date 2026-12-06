@@ -1,0 +1,21 @@
+[package]
+name = "math_linear_regression"
+version = "0.1.0"
+description = "Pure Redblue ordinary least squares linear regression with fitting, prediction, slope/intercept helpers, and the coefficient of determination."
+license = "MIT"
+concept_id = 'math_math_linear_regression'
+authors = ["authorss81"]
+entry = "src/math_linear_regression.rb"
+attribution = "Ordinary least squares, linear prediction, and rSquared semantics follow simple-statistics (ISC) and numpy.polyfit (BSD-3-Clause); original pure Redblue implementation with no upstream source code or FFI."
+
+[package.metadata]
+domain = "math"
+category = "statistics"
+entrypoint = "src/math_linear_regression.rb"
+
+[package.metadata.upstream]
+source = "https://github.com/simple-statistics/simple-statistics"
+original_project = "simple-statistics"
+original_license = "ISC"
+original_authors = ["Tom MacWright", "simple-statistics contributors"]
+port_notes = "Fits y = slope * x + intercept by ordinary least squares using centered sums, matching the linearRegression and rSquared results of simple-statistics and the least-squares semantics of numpy.polyfit. Accepts separate x and y lists, point lists, point records, or a record of x/y lists. Reimplemented from scratch in pure Redblue with no FFI or C shim."
