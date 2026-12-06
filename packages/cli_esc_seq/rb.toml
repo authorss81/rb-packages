@@ -1,0 +1,8 @@
+[package]
+name = "cli_esc_seq"
+version = "0.1.0"
+description = "ANSI Escape Sequence Tools"
+license = "MIT"
+concept_id = 'cli_cli_esc_seq'
+authors = ["authorss81"]
+attribution = "Behaviour ported from ansi-split (MIT, https://github.com/mafintosh/ansi-split), strip-ansi (MIT, https://github.com/chalk/strip-ansi), ansi-regex (MIT, https://github.com/chalk/ansi-regex), slice-ansi (MIT, https://github.com/chalk/slice-ansi), splitans (MIT, https://github.com/badele/splitans) and the ECMA-48 / xterm control-sequence reference. Implementation is original pure Redblue with no upstream source code or FFI."
