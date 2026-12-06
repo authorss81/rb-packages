@@ -1,0 +1,167 @@
+# crypto_base_codec
+
+RFC 4648 base codecs written in pure Redblue. The package encodes and decodes
+URL-safe Base64url, standard Base64, Base32, Base32hex, and hexadecimal without
+native extensions, FFI bindings, or external processes.
+
+## Install and import
+
+The package publishes its module from `src/crypto_base_codec.rb`;
+`modules/crypto_base_codec.rb` is the import path used by `rb test` and
+`rb run` from the package directory.
+
+```redblue
+import crypto_base_codec to C
+```
+
+Every encoder accepts either text, which is encoded as its UTF-8 bytes, or a
+list of whole-number byte values from `0` to `255`. Every decoder takes text.
+
+## Required API
+
+### `encode_b64url(data, pad)`
+
+Returns the URL-safe Base64url encoding of `data`. The alphabet is
+`A-Z a-z 0-9 - _`, and padding is omitted by default, matching the JWT and
+`base64url` conventions. Pass `yes`, `"pad"`, or `"padded"` as the optional
+second argument to keep `=` padding.
+
+```redblue
+expect C.encode_b64url("f") to be "Zg"
+expect C.encode_b64url("fo") to be "Zm8"
+expect C.encode_b64url("foobar") to be "Zm9vYmFy"
+expect C.encode_b64url("f", yes) to be "Zg=="
+expect C.encode_b64url([251, 255]) to be "-_8"
+```
+
+`encode_b64url_padded(data)` always includes canonical padding.
+
+### `decode_b64url(value, mode)`
+
+Decodes padded or unpadded Base64url text. The result is text when the decoded
+bytes are valid UTF-8, otherwise a list of byte values. Pass `"text"` or
+`"bytes"` as the optional second argument to require one exact output kind.
+
+```redblue
+expect C.decode_b64url("Zg") to be "f"
+expect C.decode_b64url("Zg==") to be "f"
+expect C.decode_b64url("Zm9vYmFy") to be "foobar"
+expect C.decode_b64url("__4") to be [255, 254]
+expect C.decode_b64url("aGVsbG8", "bytes") to be [104, 101, 108, 108, 111]
+```
+
+`decode_b64url_bytes(value)` always returns a byte list.
+
+### `encode_hex(data, style)`
+
+Returns lowercase hexadecimal text. Pass `yes`, `"upper"`, or `"uppercase"` as
+the optional second argument for uppercase output.
+
+```redblue
+expect C.encode_hex("abc") to be "616263"
+expect C.encode_hex([0, 15, 255]) to be "000fff"
+expect C.encode_hex([0, 15, 255], "upper") to be "000FFF"
+expect C.encode_hex("café") to be "636166c3a9"
+```
+
+### `decode_hex(value, mode)`
+
+Decodes an even number of hexadecimal digits, accepting either letter case.
+The result is text for valid UTF-8 bytes, otherwise a byte list. Pass `"text"`
+or `"bytes"` to require one exact output kind.
+
+```redblue
+expect C.decode_hex("616263") to be "abc"
+expect C.decode_hex("DEADBEEF") to be [222, 173, 190, 239]
+expect C.decode_hex("616263", "bytes") to be [97, 98, 99]
+```
+
+### `is_valid_hex(value)`
+
+Answers `yes` when `value` is text made of an even number of hexadecimal
+digits, otherwise `no`. The empty string is valid and decodes to no bytes.
+Prefixes, spaces, odd lengths, and non-text values are invalid.
+
+```redblue
+expect C.is_valid_hex("DEADbeef") to be yes
+expect C.is_valid_hex("") to be yes
+expect C.is_valid_hex("abc") to be no
+expect C.is_valid_hex("0x12") to be no
+expect C.is_valid_hex(42) to be no
+```
+
+## Additional RFC 4648 codecs
+
+### `encode_b64(data, pad)` / `decode_b64(value, mode)`
+
+Standard Base64 with the `+` and `/` alphabet. Padding is included by default;
+pass `no` or `"unpadded"` to omit it. `decode_b64` accepts padded or unpadded
+input, and `decode_b64_bytes(value)` always returns bytes.
+
+```redblue
+expect C.encode_b64([251, 255]) to be "+/8="
+expect C.decode_b64("+/8=") to be [251, 255]
+```
+
+### `encode_b32(data, pad)` / `decode_b32(value, mode)`
+
+RFC 4648 Base32 with the `A-Z 2-7` alphabet. Padding is included by default;
+pass `no` or `"unpadded"` to omit it. Decoding is case-insensitive and accepts
+padded or unpadded input. `decode_b32_bytes(value)` always returns bytes.
+
+```redblue
+expect C.encode_b32("foobar") to be "MZXW6YTBOI======"
+expect C.decode_b32("mzxw6ytboi") to be "foobar"
+```
+
+### `encode_b32hex(data, pad)` / `decode_b32hex(value, mode)`
+
+RFC 4648 Base32hex with the `0-9 A-V` alphabet. Padding defaults to on, and
+decoding is case-insensitive. `decode_b32hex_bytes(value)` always returns bytes.
+
+```redblue
+expect C.encode_b32hex("foobar") to be "CPNMUOJ1E8======"
+expect C.decode_b32hex("cpnmuoj1e8") to be "foobar"
+```
+
+### Validators
+
+`is_valid_b64url`, `is_valid_b64`, `is_valid_b32`, and `is_valid_b32hex`
+answer `yes` or `no` without raising for bad input.
+
+## Aliases
+
+`encode_base64url`, `decode_base64url`, `encode_base64`, `decode_base64`,
+`encode_base32`, `decode_base32`, `encode_base32hex`, and `decode_base32hex`
+are aliases for the matching short names.
+
+## Behaviour and edge cases
+
+- URL-safe encoding emits `-` and `_`; standard Base64 emits `+` and `/`.
+- Base64url and Base64 decoders reject the other codec's alphabet characters.
+- Base32 and Base32hex decoding is case-insensitive.
+- Padded and unpadded input is accepted, but padding must sit at the end and
+  must be exactly the amount the final group needs.
+- Canonical trailing bits are enforced: a non-zero pad bit, such as `"Zh"` in
+  Base64url, is refused instead of silently discarded.
+- Invalid lengths, invalid characters, malformed padding, unknown output modes,
+  and non-text decoder input raise a catchable Redblue runtime error.
+- Encoders reject byte lists containing negative, fractional, out-of-range, or
+  non-number values.
+- Binary output is preserved: decoders return a byte list when the bytes are
+  not valid UTF-8, and the `bytes` mode always does.
+- All arithmetic and bit packing are pure Redblue. No bitwise operators are
+  required; division, modulo, and powers of two are used instead.
+
+## Attribution
+
+Alphabets, padding rules, and test vectors follow RFC 4648. API shape is
+modeled on Go `encoding/base64` and `encoding/base32` (BSD-3-Clause), Python
+`base64` (PSF-2.0), and the Rust `base64` crate (MIT/Apache-2.0). The
+implementation is original pure Redblue.
+
+## Tests
+
+```sh
+rb test packages/crypto_base_codec/tests/crypto_base_codec_test.rb
+```
