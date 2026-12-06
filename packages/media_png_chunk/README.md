@@ -103,8 +103,16 @@ rejected without copying its payload or computing its CRC.
 Validates the signature and returns every chunk record in file order, stopping
 after IEND. The first chunk must be IHDR with a 13-byte payload and valid IHDR
 fields (the same checks used by `parse_png_header`), duplicate IHDR chunks are
-rejected, and IEND must be empty. A missing IEND, a truncated chunk, or a CRC
-mismatch raises a Redblue runtime error. Pass `no` as the second argument to
+rejected, and IEND must be empty. Palette rules from the specification are
+enforced: PLTE must appear at most once, before the first IDAT, with a byte
+length that is a multiple of three between 3 and 768, it must not contain more
+entries than `2^bit_depth` for indexed images, and it is forbidden for
+grayscale images (color types 0 and 4) while required for indexed images (color
+type 3). IDAT chunks must be consecutive once they begin, and the file must
+contain at least one non-empty IDAT before IEND. A missing IEND or IDAT, a
+truncated chunk, a palette/IDAT ordering violation, or a CRC mismatch raises a
+Redblue runtime error. Bytes after the first IEND are ignored. Pass `no` as the
+second argument to
 collect chunks without failing on CRC mismatches; this also skips CRC
 computation for every chunk, setting `computed_crc` to `nothing`, `crc_ok` to
 `no`, and `crc_verified` to `no`. Chunk decoding is linear in the input size
@@ -122,8 +130,9 @@ Malformed input raises a Redblue runtime error. This includes non-byte list
 entries, data shorter than a signature or chunk envelope, a declared chunk
 length that runs past the input, a length above the PNG limit of `2^31 - 1`,
 non-letter chunk type bytes, a lowercase reserved type bit, invalid IHDR field
-combinations, a missing IEND, and CRC mismatches in strict mode. Tests exercise
-these paths with `try` / `catch` and check the Runtime failure kind and message.
+combinations, a missing IEND, missing or empty IDAT data, and CRC mismatches in
+strict mode. Tests exercise these paths with `try` / `catch` and check the
+Runtime failure kind and message.
 
 ## Tests
 
@@ -139,5 +148,7 @@ grayscale, truecolor-alpha, truecolor and grayscale-alpha 16-bit images,
 indexed images, the `2^31 - 1` dimension limit, ancillary chunks, Adam7
 interlacing, CRC-32 reference vectors, deferred and skipped CRC validation,
 oversized IHDR rejection, malformed headers, truncated envelopes, duplicate
-IHDR and IEND chunks, missing IEND, large inputs, many small chunks, and nil
-inputs to every export.
+IHDR and IEND chunks, missing IEND, missing or empty IDAT data, palette/IDAT
+ordering rules, the indexed palette entry cap, empty ancillary chunks, large
+inputs, many small chunks with an elapsed-time scaling gate, and nil inputs to
+every export.

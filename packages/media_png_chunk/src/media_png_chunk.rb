@@ -47,36 +47,43 @@ module media_png_chunk
             if not _mpc_is_byte(mpc_b_item) then
                 _mpc_fail("byte at index " + to_text(mpc_b_index) + " must be a whole number from 0 to 255")
             end
-            set mpc_b_out to push(mpc_b_out, mpc_b_item)
+            append("mpc_b_out", mpc_b_item)
             set mpc_b_index to mpc_b_index + 1
         end
         give back mpc_b_out
     end
     to _mpc_prefix(value, count, label)
+        set mpc_p_out to []
         if is_text(value) then
+            set mpc_p_data to bytes.from_text(value)
             if count <= 0 then
-                give back []
+                give back mpc_p_out
             end
-            if length(value) <= count then
-                give back bytes.from_text(value)
+            set mpc_p_limit to length(mpc_p_data)
+            if count < mpc_p_limit then
+                set mpc_p_limit to count
             end
-            give back bytes.from_text(text.slice(value, 0, count))
+            set mpc_p_index to 0
+            while mpc_p_index < mpc_p_limit
+                append("mpc_p_out", mpc_p_data[mpc_p_index])
+                set mpc_p_index to mpc_p_index + 1
+            end
+            give back mpc_p_out
         end
         if not is_list(value) then
             _mpc_fail(label + " must be text or a list of byte values")
         end
-        set mpc_p_out to []
-        set mpc_p_index to 0
         set mpc_p_limit to length(value)
         if count < mpc_p_limit then
             set mpc_p_limit to count
         end
+        set mpc_p_index to 0
         while mpc_p_index < mpc_p_limit
             set mpc_p_item to value[mpc_p_index]
             if not _mpc_is_byte(mpc_p_item) then
                 _mpc_fail("byte at index " + to_text(mpc_p_index) + " must be a whole number from 0 to 255")
             end
-            set mpc_p_out to push(mpc_p_out, mpc_p_item)
+            append("mpc_p_out", mpc_p_item)
             set mpc_p_index to mpc_p_index + 1
         end
         give back mpc_p_out
@@ -180,7 +187,7 @@ module media_png_chunk
                     end
                     set mpc_ct_bit to mpc_ct_bit + 1
                 end
-                set mpc_ct_table to push(mpc_ct_table, mpc_ct_value)
+                append("mpc_ct_table", mpc_ct_value)
                 set mpc_ct_entry to mpc_ct_entry + 1
             end
             set _mpc_crc_table_cache to mpc_ct_table
@@ -281,7 +288,7 @@ module media_png_chunk
         set mpc_ct_type_bytes to []
         set mpc_ct_index to mpc_ct_start + 4
         while mpc_ct_index < mpc_ct_start + 8
-            set mpc_ct_type_bytes to push(mpc_ct_type_bytes, mpc_ct_data[mpc_ct_index])
+            append("mpc_ct_type_bytes", mpc_ct_data[mpc_ct_index])
             set mpc_ct_index to mpc_ct_index + 1
         end
         give back _mpc_type_text(mpc_ct_type_bytes, "chunk type")
@@ -297,7 +304,7 @@ module media_png_chunk
         set mpc_d_type_bytes to []
         set mpc_d_type_index to start + 4
         while mpc_d_type_index < start + 8
-            set mpc_d_type_bytes to push(mpc_d_type_bytes, data[mpc_d_type_index])
+            append("mpc_d_type_bytes", data[mpc_d_type_index])
             set mpc_d_type_index to mpc_d_type_index + 1
         end
         set mpc_d_type to _mpc_type_text(mpc_d_type_bytes, "chunk type")
@@ -310,7 +317,7 @@ module media_png_chunk
         set mpc_d_payload to []
         set mpc_d_payload_index to mpc_d_data_start
         while mpc_d_payload_index < mpc_d_crc_offset
-            set mpc_d_payload to push(mpc_d_payload, data[mpc_d_payload_index])
+            append("mpc_d_payload", data[mpc_d_payload_index])
             set mpc_d_payload_index to mpc_d_payload_index + 1
         end
         set mpc_d_stored_crc to _mpc_u32be(data, mpc_d_crc_offset, "chunk CRC")
@@ -512,6 +519,12 @@ module media_png_chunk
         set mpc_r_offset to PNG_SIGNATURE_SIZE
         set mpc_r_saw_ihdr to no
         set mpc_r_saw_iend to no
+        set mpc_r_saw_plte to no
+        set mpc_r_saw_idat to no
+        set mpc_r_saw_idat_data to no
+        set mpc_r_idat_closed to no
+        set mpc_r_color_type to -1
+        set mpc_r_bit_depth to -1
         while mpc_r_offset < length(mpc_r_data)
             set mpc_r_chunk to _mpc_decode_normalized(mpc_r_data, mpc_r_offset, mpc_r_verify)
             if mpc_r_verify is yes and mpc_r_chunk.crc_ok is no then
@@ -521,20 +534,68 @@ module media_png_chunk
                 if mpc_r_chunk.type is not "IHDR" then
                     _mpc_fail("first PNG chunk must be IHDR, found '" + mpc_r_chunk.type + "'")
                 end
-                _mpc_ihdr_fields(mpc_r_chunk)
+                set mpc_r_fields to _mpc_ihdr_fields(mpc_r_chunk)
+                set mpc_r_color_type to mpc_r_fields.color_type
+                set mpc_r_bit_depth to mpc_r_fields.bit_depth
                 set mpc_r_saw_ihdr to yes
             else if mpc_r_chunk.type is "IHDR" then
                 _mpc_fail("PNG contains more than one IHDR chunk")
+            end
+            if mpc_r_chunk.type is "PLTE" then
+                if mpc_r_saw_plte is yes then
+                    _mpc_fail("PNG contains more than one PLTE chunk")
+                end
+                if mpc_r_saw_idat is yes then
+                    _mpc_fail("PLTE chunk must appear before IDAT")
+                end
+                if mpc_r_chunk.length % 3 is not 0 then
+                    _mpc_fail("PLTE chunk length must be a multiple of 3")
+                end
+                if mpc_r_chunk.length < 3 or mpc_r_chunk.length > 768 then
+                    _mpc_fail("PLTE chunk must contain between 1 and 256 palette entries")
+                end
+                if mpc_r_color_type is 0 or mpc_r_color_type is 4 then
+                    _mpc_fail("PLTE chunk is not allowed for grayscale PNG images")
+                end
+                if mpc_r_color_type is 3 then
+                    set mpc_r_plte_limit to 1
+                    set mpc_r_plte_step to 0
+                    while mpc_r_plte_step < mpc_r_bit_depth
+                        set mpc_r_plte_limit to mpc_r_plte_limit * 2
+                        set mpc_r_plte_step to mpc_r_plte_step + 1
+                    end
+                    if math.floor(mpc_r_chunk.length / 3) > mpc_r_plte_limit then
+                        _mpc_fail("PLTE chunk has more entries than the indexed bit depth allows")
+                    end
+                end
+                set mpc_r_saw_plte to yes
+            end
+            if mpc_r_chunk.type is "IDAT" then
+                if mpc_r_color_type is 3 and mpc_r_saw_plte is no then
+                    _mpc_fail("indexed PNG requires a PLTE chunk before IDAT")
+                end
+                if mpc_r_idat_closed is yes then
+                    _mpc_fail("IDAT chunks must be consecutive")
+                end
+                if mpc_r_chunk.length > 0 then
+                    set mpc_r_saw_idat_data to yes
+                end
+                set mpc_r_saw_idat to yes
+            else if mpc_r_saw_idat is yes and mpc_r_chunk.type is not "IEND" then
+                set mpc_r_idat_closed to yes
             end
             if mpc_r_chunk.type is "IEND" then
                 if mpc_r_chunk.length is not 0 then
                     _mpc_fail("IEND chunk must be empty")
                 end
+                if mpc_r_color_type is 3 and mpc_r_saw_plte is no then
+                    _mpc_fail("indexed PNG requires a PLTE chunk")
+                end
                 set mpc_r_saw_iend to yes
-                set mpc_r_chunks to push(mpc_r_chunks, mpc_r_chunk)
+                append("mpc_r_chunks", mpc_r_chunk)
                 break
             end
-            set mpc_r_chunks to push(mpc_r_chunks, mpc_r_chunk)
+            append("mpc_r_chunks", mpc_r_chunk)
             set mpc_r_offset to mpc_r_chunk.next
         end
         if mpc_r_saw_ihdr is no then
@@ -542,6 +603,12 @@ module media_png_chunk
         end
         if mpc_r_saw_iend is no then
             _mpc_fail("PNG is missing the IEND chunk")
+        end
+        if mpc_r_saw_idat is no then
+            _mpc_fail("PNG has no IDAT chunk")
+        end
+        if mpc_r_saw_idat_data is no then
+            _mpc_fail("PNG IDAT chunks contain no image data")
         end
         give back mpc_r_chunks
     end

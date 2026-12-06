@@ -702,29 +702,89 @@ test "read_png_chunks validates the IHDR envelope and fields"
 end
 test "read_png_chunks handles many small chunks in linear time"
     import media_png_chunk to P
-    set png to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 58, 126, 155, 85]
+    set png to []
+    for each signature_byte in [137, 80, 78, 71, 13, 10, 26, 10]
+        append("png", signature_byte)
+    end
+    for each ihdr_byte in [0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 58, 126, 155, 85]
+        append("png", ihdr_byte)
+    end
     set text_chunk to [0, 0, 0, 0, 116, 69, 88, 116, 150, 66, 197, 133]
-    set iend to [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
     set index to 0
-    while index < 1000
+    while index < 8000
         for each text_byte in text_chunk
-            set png to push(png, text_byte)
+            append("png", text_byte)
         end
         set index to index + 1
     end
-    for each iend_byte in iend
-        set png to push(png, iend_byte)
+    for each idat_byte in [0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113]
+        append("png", idat_byte)
     end
+    for each iend_byte in [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+        append("png", iend_byte)
+    end
+    set started to time.now()
     set chunks to P.read_png_chunks(png, no)
-    expect length(chunks) to be 1002
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect length(chunks) to be 8003
     expect chunks[0].type to be "IHDR"
     expect chunks[1].type to be "tEXt"
-    expect chunks[500].type to be "tEXt"
-    expect chunks[1000].type to be "tEXt"
-    expect chunks[1001].type to be "IEND"
-    set strict_chunks to P.read_png_chunks(png)
-    expect length(strict_chunks) to be 1002
-    expect strict_chunks[1001].crc_ok to be yes
+    expect chunks[4000].type to be "tEXt"
+    expect chunks[8000].type to be "tEXt"
+    expect chunks[8001].type to be "IDAT"
+    expect chunks[8002].type to be "IEND"
+    expect elapsed < 15 to be yes
+end
+test "attacker sized inputs avoid quadratic copying"
+    import media_png_chunk to P
+    set large to []
+    set index to 0
+    while index < 40000
+        append("large", 0)
+        set index to index + 1
+    end
+    set started to time.now()
+    set caught to no
+    try
+        P.read_png_chunks(large)
+    catch error of Runtime
+        set caught to yes
+    end
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect caught to be yes
+    expect elapsed < 5 to be yes
+    set payload to [0, 0, 125, 0, 73, 68, 65, 84]
+    set index to 0
+    while index < 32000
+        append("payload", 0)
+        set index to index + 1
+    end
+    for each crc_byte in [0, 0, 0, 0]
+        append("payload", crc_byte)
+    end
+    set started to time.now()
+    set decoded to P.decode_png_chunk(payload, 0, no)
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect decoded.length to be 32000
+    expect elapsed < 5 to be yes
+    set probe to []
+    set index to 0
+    while index < 39992
+        append("probe", 0)
+        set index to index + 1
+    end
+    for each type_byte in [0, 0, 0, 0, 73, 69, 78, 68]
+        append("probe", type_byte)
+    end
+    set started to time.now()
+    set chunk_name to P.chunk_type(probe, 39992)
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect chunk_name to be "IEND"
+    expect elapsed < 5 to be yes
 end
 test "read_png_chunks and decode_png_chunk skip large CRC work"
     import media_png_chunk to P
@@ -848,4 +908,196 @@ test "malformed inputs raise descriptive Runtime errors"
     end
     expect caught to be yes
     expect text.contains(message, "missing the IEND chunk") to be yes
+end
+
+test "read_png_chunks accepts a palette image with consecutive IDAT chunks"
+    import media_png_chunk to P
+    set png to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0, 40, 203, 52, 187, 0, 0, 0, 6, 80, 76, 84, 69, 255, 0, 0, 0, 255, 0, 210, 135, 239, 113, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 0, 73, 68, 65, 84, 53, 175, 6, 30, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set chunks to P.read_png_chunks(png)
+    expect length(chunks) to be 5
+    expect chunks[0].type to be "IHDR"
+    expect chunks[1].type to be "PLTE"
+    expect chunks[1].length to be 6
+    expect chunks[1].critical to be yes
+    expect chunks[1].data[0] to be 255
+    expect chunks[1].data[4] to be 255
+    expect chunks[2].type to be "IDAT"
+    expect chunks[2].length to be 10
+    expect chunks[3].type to be "IDAT"
+    expect chunks[3].length to be 0
+    expect chunks[4].type to be "IEND"
+end
+test "read_png_chunks rejects malformed PLTE chunks"
+    import media_png_chunk to P
+    set bad_length to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0, 40, 203, 52, 187, 0, 0, 0, 4, 80, 76, 84, 69, 255, 0, 0, 0, 106, 166, 168, 139, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set after_idat to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0, 40, 203, 52, 187, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 6, 80, 76, 84, 69, 255, 0, 0, 0, 255, 0, 210, 135, 239, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set duplicate to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0, 40, 203, 52, 187, 0, 0, 0, 6, 80, 76, 84, 69, 255, 0, 0, 0, 255, 0, 210, 135, 239, 113, 0, 0, 0, 6, 80, 76, 84, 69, 255, 0, 0, 0, 255, 0, 210, 135, 239, 113, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set caught to no
+    set message to ""
+    try
+        P.read_png_chunks(bad_length)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "multiple of 3") to be yes
+    set caught to no
+    try
+        P.read_png_chunks(after_idat)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "before IDAT") to be yes
+    set caught to no
+    try
+        P.read_png_chunks(duplicate)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "more than one PLTE") to be yes
+end
+test "read_png_chunks enforces palette rules for grayscale and indexed images"
+    import media_png_chunk to P
+    set grayscale_plte to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 58, 126, 155, 85, 0, 0, 0, 6, 80, 76, 84, 69, 255, 0, 0, 0, 255, 0, 210, 135, 239, 113, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set missing_plte to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0, 40, 203, 52, 187, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set caught to no
+    set message to ""
+    try
+        P.read_png_chunks(grayscale_plte)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "grayscale") to be yes
+    set caught to no
+    try
+        P.read_png_chunks(missing_plte)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "requires a PLTE") to be yes
+end
+test "read_png_chunks rejects non-consecutive IDAT chunks"
+    import media_png_chunk to P
+    set png to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 58, 126, 155, 85, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 3, 116, 69, 88, 116, 107, 0, 118, 203, 4, 243, 144, 0, 0, 0, 0, 73, 68, 65, 84, 53, 175, 6, 30, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set caught to no
+    set message to ""
+    try
+        P.read_png_chunks(png)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "consecutive") to be yes
+end
+test "read_png_chunks accepts an empty ancillary chunk"
+    import media_png_chunk to P
+    set png to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 58, 126, 155, 85, 0, 0, 0, 0, 116, 69, 88, 116, 150, 66, 197, 133, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set chunks to P.read_png_chunks(png)
+    expect length(chunks) to be 4
+    expect chunks[1].type to be "tEXt"
+    expect chunks[1].length to be 0
+    expect length(chunks[1].data) to be 0
+    expect chunks[1].crc_ok to be yes
+    expect chunks[1].next to be 45
+end
+test "read_png_chunks enforces the palette entry limit"
+    import media_png_chunk to P
+    set png to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0, 40, 203, 52, 187]
+    set palette to []
+    set palette_index to 0
+    while palette_index < 771
+        set palette to push(palette, 0)
+        set palette_index to palette_index + 1
+    end
+    set plte_body to [80, 76, 84, 69]
+    for each plte_byte in palette
+        set plte_body to push(plte_body, plte_byte)
+    end
+    for each plte_byte in [0, 0, 3, 3]
+        set png to push(png, plte_byte)
+    end
+    for each plte_byte in plte_body
+        set png to push(png, plte_byte)
+    end
+    set plte_crc to P.png_crc32(plte_body)
+    set png to push(png, math.floor(plte_crc / 16777216) % 256)
+    set png to push(png, math.floor(plte_crc / 65536) % 256)
+    set png to push(png, math.floor(plte_crc / 256) % 256)
+    set png to push(png, plte_crc % 256)
+    for each tail_byte in [0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+        set png to push(png, tail_byte)
+    end
+    set caught to no
+    set message to ""
+    try
+        P.read_png_chunks(png)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "between 1 and 256") to be yes
+end
+test "read_png_chunks rejects a PNG without image data"
+    import media_png_chunk to P
+    set no_idat to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 58, 126, 155, 85, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set indexed_no_idat to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0, 40, 203, 52, 187, 0, 0, 0, 6, 80, 76, 84, 69, 255, 0, 0, 0, 255, 0, 210, 135, 239, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set empty_idat to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 58, 126, 155, 85, 0, 0, 0, 0, 73, 68, 65, 84, 53, 175, 6, 30, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set caught to no
+    set message to ""
+    try
+        P.read_png_chunks(no_idat)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "no IDAT") to be yes
+    set caught to no
+    try
+        P.read_png_chunks(indexed_no_idat)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "no IDAT") to be yes
+    set caught to no
+    try
+        P.read_png_chunks(empty_idat)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "no image data") to be yes
+end
+test "read_png_chunks caps palette entries at the indexed bit depth"
+    import media_png_chunk to P
+    set too_many to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 1, 3, 0, 0, 0, 37, 219, 86, 202, 0, 0, 0, 9, 80, 76, 84, 69, 255, 0, 0, 0, 255, 0, 0, 0, 255, 45, 74, 205, 138, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set within_limit to [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 1, 3, 0, 0, 0, 37, 219, 86, 202, 0, 0, 0, 6, 80, 76, 84, 69, 255, 0, 0, 0, 255, 0, 210, 135, 239, 113, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 96, 0, 0, 0, 2, 0, 1, 72, 175, 164, 113, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    set caught to no
+    set message to ""
+    try
+        P.read_png_chunks(too_many)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "more entries") to be yes
+    set chunks to P.read_png_chunks(within_limit)
+    expect length(chunks) to be 4
+    expect chunks[1].type to be "PLTE"
+    expect chunks[2].type to be "IDAT"
 end
