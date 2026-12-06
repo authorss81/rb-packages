@@ -794,6 +794,55 @@ module web_html_sanitize
         give back no
     end
 
+    // srcset carries a comma-separated list of URL plus optional descriptor
+    // candidates, so every candidate URL must pass the scheme check rather than
+    // only the first token of the whole attribute value.
+    to _whs_safe_srcset(value, tag)
+        set whs_ss_text to trim(value)
+        if whs_ss_text is "" then
+            give back yes
+        end
+        set whs_ss_total to length(whs_ss_text)
+        set whs_ss_index to 0
+        set whs_ss_seen to no
+        while whs_ss_index < whs_ss_total
+            while whs_ss_index < whs_ss_total
+                set whs_ss_char to text.slice(whs_ss_text, whs_ss_index, 1)
+                if _whs_is_space(whs_ss_char) or whs_ss_char is "," then
+                    set whs_ss_index to whs_ss_index + 1
+                else
+                    break
+                end
+            end
+            if whs_ss_index >= whs_ss_total then
+                break
+            end
+            set whs_ss_start to whs_ss_index
+            while whs_ss_index < whs_ss_total
+                set whs_ss_char to text.slice(whs_ss_text, whs_ss_index, 1)
+                if _whs_is_space(whs_ss_char) or whs_ss_char is "," then
+                    break
+                end
+                set whs_ss_index to whs_ss_index + 1
+            end
+            set whs_ss_candidate to text.slice(whs_ss_text, whs_ss_start, whs_ss_index - whs_ss_start)
+            if whs_ss_candidate is not "" then
+                set whs_ss_seen to yes
+                if _whs_safe_url(whs_ss_candidate, tag, "src") is no then
+                    give back no
+                end
+            end
+            while whs_ss_index < whs_ss_total
+                set whs_ss_char to text.slice(whs_ss_text, whs_ss_index, 1)
+                set whs_ss_index to whs_ss_index + 1
+                if whs_ss_char is "," then
+                    break
+                end
+            end
+        end
+        give back whs_ss_seen
+    end
+
     // --------------------------------------------------------------- parsing
 
     to _whs_valid_tag_name(name)
@@ -980,7 +1029,13 @@ module web_html_sanitize
                     else
                         set whs_ro_decoded to _whs_unescape(whs_ro_entry.value)
                         if _whs_is_url_attr(whs_ro_attr) then
-                            if _whs_safe_url(whs_ro_decoded, name, whs_ro_attr) then
+                            set whs_ro_url_ok to no
+                            if whs_ro_attr is "srcset" then
+                                set whs_ro_url_ok to _whs_safe_srcset(whs_ro_decoded, name)
+                            else if _whs_safe_url(whs_ro_decoded, name, whs_ro_attr) then
+                                set whs_ro_url_ok to yes
+                            end
+                            if whs_ro_url_ok then
                                 set whs_ro_output to whs_ro_output + " " + whs_ro_attr + "=\"" + _whs_escape_attr_text(whs_ro_decoded) + "\""
                             end
                         else if _whs_is_boolean_attr(whs_ro_attr) then

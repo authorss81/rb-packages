@@ -227,3 +227,20 @@ test "web_html_sanitize: accepts a bare list of allowed tags"
     expect S.allow_tag("b", ["b"]) to be yes
     expect S.allow_tag("p", ["b"]) to be no
 end
+
+test "web_html_sanitize: validates every srcset candidate URL"
+    import web_html_sanitize as S
+    expect S.sanitize_html("<img srcset=\"/a.png 1x, /b.png 2x\" alt=\"x\">") to be "<img srcset=\"/a.png 1x, /b.png 2x\" alt=\"x\">"
+    expect S.sanitize_html("<img srcset=\"javascript:alert(1) 1x\" alt=\"x\">") to be "<img alt=\"x\">"
+    expect S.sanitize_html("<img srcset=\"/a.png 1x, javascript:alert(1) 2x\" alt=\"x\">") to be "<img alt=\"x\">"
+    expect S.sanitize_html("<img srcset=\"data:image/png;base64,AAAA 1x\" alt=\"x\">") to be "<img srcset=\"data:image/png;base64,AAAA 1x\" alt=\"x\">"
+    expect S.sanitize_html("<img srcset=\"data:image/svg+xml,<svg/> 1x\" alt=\"x\">") to be "<img alt=\"x\">"
+end
+
+test "web_html_sanitize: entity encoded URL schemes stay blocked"
+    import web_html_sanitize as S
+    expect S.sanitize_html("<a href=\"&#106;avascript:alert(1)\">x</a>") to be "<a>x</a>"
+    expect S.sanitize_html("<a href=\"javascript&#58;alert(1)\">x</a>") to be "<a>x</a>"
+    expect S.sanitize_html("<a href=\"javascript&colon;alert(1)\">x</a>") to be "<a>x</a>"
+    expect S.sanitize_html("<a href=\" &#x0A;javascript:alert(1)\">x</a>") to be "<a>x</a>"
+end
