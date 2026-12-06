@@ -1,0 +1,148 @@
+# web_qs_parse
+
+A pure Redblue query string parser. It decodes `application/x-www-form-urlencoded`
+query strings, preserves repeated keys, understands bracket-style nested
+parameters, stringifies records and pair lists back into canonical query text,
+and merges parameter collections. The package performs no host-language calls,
+filesystem access, or network access.
+
+## Import
+
+```redblue
+import web_qs_parse
+```
+
+## API
+
+### `parse_qs(query, options)`
+
+Decodes a query string into a record. Every value is a list, matching Python
+`urllib.parse.parse_qs`; repeated names append to the same list in encounter
+order. A leading `?` is optional, an unescaped `#` starts a fragment and is
+ignored, `+` becomes a space, empty `&` segments are skipped, and a bare name
+becomes an empty value.
+
+Options is an optional record:
+
+- `keep_blank_values` keeps keys whose value is empty. Defaults to `yes`.
+- `separator` changes the pair separator. Defaults to `"&"`.
+
+```redblue
+set query to web_qs_parse.parse_qs("?q=hello+world&tag=red&tag=blue")
+// query.q   -> ["hello world"]
+// query.tag -> ["red", "blue"]
+
+set non_empty to web_qs_parse.parse_qs("a=&b=1", {keep_blank_values: no})
+// keys(non_empty) -> ["b"]
+```
+
+Empty or `nothing` input returns an empty record.
+
+### `stringify_qs(input, options)`
+
+Builds query text from a record, a list of `[key, value]` pairs, a list of
+`{key: ..., value: ...}` records, an existing query string, or `nothing`.
+Unreserved bytes are kept, a space becomes `+`, every other byte is
+percent-encoded as uppercase hexadecimal, and a `nothing` value becomes an
+empty value.
+
+List values expand into repeated keys. Records nested inside records or lists
+use bracket notation, and an array of records uses numeric bracket indices.
+
+Options is an optional record:
+
+- `sort` sorts the final encoded pairs. Defaults to `no`.
+- `indices` renders scalar lists with numeric bracket indices. Defaults to `no`.
+- `separator` selects the separator used when the input is an existing query
+  string. Defaults to `"&"`.
+
+```redblue
+web_qs_parse.stringify_qs({q: "hello world", tag: ["red", "blue"]})
+// "q=hello+world&tag=red&tag=blue"
+
+web_qs_parse.stringify_qs({user: {name: "Ada Lovelace", city: "Paris"}})
+// "user%5Bname%5D=Ada+Lovelace&user%5Bcity%5D=Paris"
+
+web_qs_parse.stringify_qs({items: [{id: "a"}, {id: "b"}]})
+// "items%5B0%5D%5Bid%5D=a&items%5B1%5D%5Bid%5D=b"
+```
+
+### `parse_nested(query, options)`
+
+Like `parse_qs`, but understands bracket notation and returns ordinary nested
+Redblue values: records for named keys and lists for numeric or empty brackets.
+It accepts the same `keep_blank_values` and `separator` options, plus:
+
+- `max_array_index` caps the largest numeric bracket index that may be
+  allocated. Defaults to `10000`; larger indices raise a catchable error before
+  any padding occurs.
+
+Supported forms include `name`, `name=value`, `name[]`, `name[index]`,
+`name[key]`, and mixed chains such as `user[address][city]`. Repeated scalar
+leaves become lists. Encoded bracket names are decoded before they are split.
+If a named key is written into an existing list, the list is promoted to a
+record whose existing entries use their numeric positions as string keys.
+Bracket text without a closing `]` is treated as part of a literal key name.
+
+```redblue
+set query to web_qs_parse.parse_nested(
+    "user[name]=Ada&user[address][city]=Paris&tag[]=red&tag[]=blue")
+// query.user.name             -> "Ada"
+// query.user.address.city     -> "Paris"
+// query.tag                   -> ["red", "blue"]
+
+set rows to web_qs_parse.parse_nested("rows[][id]=a&rows[][id]=b")
+// rows.rows[0].id -> "a"
+// rows.rows[1].id -> "b"
+```
+
+### `merge_params(base, overlay, options)`
+
+Merges two parameter collections and returns a record. Each argument may be a
+record, an ordered pair list, a query string, a list of records/query strings,
+or `nothing`. A list of collections is folded from left to right, so later
+collections win.
+
+Records are merged deeply. Values in `overlay` replace values with the same name
+in `base`; keys from `base` keep their order and new keys are appended in
+`overlay` order. List values are replaced rather than concatenated. Query
+strings and pair lists use the same bracket notation as `parse_nested`, and
+repeated keys inside a single collection become lists (for example,
+`merge_params("a=1&a=2", {})` gives `a` as `["1", "2"]`). The
+`max_array_index` option is accepted here as well.
+
+```redblue
+set merged to web_qs_parse.merge_params(
+    {user: {name: "Ada", role: "admin"}},
+    "?user[role]=user&user[city]=London")
+// merged.user.name -> "Ada"
+// merged.user.role -> "user"
+// merged.user.city -> "London"
+
+set combined to web_qs_parse.merge_params([{a: "1", b: "2"}, "?b=20&c=3"])
+// combined.a -> "1"
+// combined.b -> "20"
+// combined.c -> "3"
+```
+
+## Errors
+
+Invalid input raises a catchable Redblue runtime error. This includes non-text
+query strings, invalid percent escapes, invalid UTF-8 produced by valid percent
+escapes such as `%FF`, array indices larger than `max_array_index`, malformed
+parameter lists, pair items without both a key and a value, and non-text
+parameter collections. Use `try`/`catch` when the input is untrusted.
+
+## Attribution
+
+`application/x-www-form-urlencoded` and `parse_qs` semantics are modeled on
+Python `urllib.parse` (PSF-2.0). Bracket nesting is modeled on Node.js `qs`
+(BSD-3-Clause) and PHP `parse_str` (PHP-3.01). Query construction is modeled on
+Go `net/url` (BSD-3-Clause) and the WHATWG URL Standard. The implementation is
+original pure Redblue.
+
+## Tests
+
+```sh
+rb test packages/web_qs_parse/tests/web_qs_parse_test.rb
+```

@@ -1,0 +1,18 @@
+{
+  "name": "web_qs_parse",
+  "version": "0.1.0",
+  "description": "Pure Redblue query string parsing with multi-value, nested bracket, and parameter merging support.",
+  "author": "authorss81",
+  "license": "MIT",
+  "main": "src/web_qs_parse.rb",
+  "concept_id": "web_web_qs_parse",
+  "keywords": [
+    "redblue",
+    "web",
+    "url",
+    "query-string",
+    "qs",
+    "nested",
+    "form-urlencoded"
+  ]
+}
