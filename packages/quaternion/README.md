@@ -1,0 +1,186 @@
+# quaternion
+
+Pure Redblue Hamiltonian quaternion arithmetic and normalized 3D rotation
+helpers. The package implements construction, conjugation, the Hamilton
+product, norm, normalization, inversion, axis-angle conversion, and vector
+rotation with no FFI, C shim, or host dependency.
+
+Concept id: `math.linear_algebra.quaternion`
+
+## Install and import
+
+The package exposes the module `quaternion` from `src/quaternion.rb`.
+
+```redblue
+import quaternion to Q
+
+set q to Q.new(1, 2, 3, 4)
+```
+
+## Representation
+
+A quaternion is a record with numeric `w`, `x`, `y`, and `z` fields using the
+Hamilton convention `w + xi + yj + zk`. Every public function also accepts a
+four-element list `[w, x, y, z]`. Functions that return a quaternion (`new`,
+`identity`, `conjugate`, `add`, `subtract`, `multiply`, `scale`, `normalize`,
+`inverse`, and `from_axis_angle`) always return a record. Rotation helpers
+accept a vector as a record with `x`, `y`, and `z` fields or as a
+three-element list `[x, y, z]`.
+
+## API
+
+### `new(w, x, y, z)`
+
+Creates a quaternion record from four numbers.
+
+```redblue
+set q to Q.new(1, 2, 3, 4)
+expect q.w to be 1
+expect q.x to be 2
+expect q.y to be 3
+expect q.z to be 4
+```
+
+A non-number part raises a runtime error.
+
+### `identity()`
+
+Returns the multiplicative identity `1 + 0i + 0j + 0k`.
+
+### `conjugate(value)`
+
+Returns `w - xi - yj - zk`.
+
+```redblue
+set c to Q.conjugate(Q.new(1, 2, 3, 4))
+expect c.w to be 1
+expect c.x to be -2
+expect c.y to be -3
+expect c.z to be -4
+```
+
+### `add(first, second)` and `subtract(first, second)`
+
+Add or subtract matching `w`, `x`, `y`, and `z` parts.
+
+### `multiply(first, second)`
+
+Returns the Hamilton product:
+
+```text
+w = aw*bw - ax*bx - ay*by - az*bz
+x = aw*bx + ax*bw + ay*bz - az*by
+y = aw*by - ax*bz + ay*bw + az*bx
+z = aw*bz + ax*by - ay*bx + az*bw
+```
+
+```redblue
+set product to Q.multiply(Q.new(1, 2, 3, 4), Q.new(5, 6, 7, 8))
+expect product.w to be -60
+expect product.x to be 12
+expect product.y to be 30
+expect product.z to be 24
+```
+
+The imaginary units follow `i*i = j*j = k*k = -1`, `i*j = k`, and
+`j*i = -k`.
+
+### `scale(value, factor)`
+
+Multiplies every part by a real numeric factor.
+
+### `dot(first, second)`
+
+Returns the four-dimensional dot product
+`aw*bw + ax*bx + ay*by + az*bz`.
+
+### `norm_squared(value)`
+
+Returns `w*w + x*x + y*y + z*z` without a square root.
+
+### `norm(value)`
+
+Returns the Euclidean norm `sqrt(w*w + x*x + y*y + z*z)`.
+
+```redblue
+expect Q.norm(Q.new(0, 3, 4, 0)) to be 5
+expect Q.norm(Q.new(1, 2, 2, 4)) to be 5
+expect Q.norm(Q.new(0, 0, 0, 0)) to be 0
+```
+
+### `normalize(value)`
+
+Returns the quaternion divided by its norm, giving unit length.
+
+```redblue
+set n to Q.normalize(Q.new(1, 2, 2, 4))
+expect math.abs(Q.norm(n) - 1) < 0.000000001 to be yes
+```
+
+Normalizing the zero quaternion raises a runtime error.
+
+### `inverse(value)`
+
+Returns the conjugate divided by the squared norm. For a unit quaternion this
+is simply the conjugate. Inverting the zero quaternion raises a runtime error.
+
+### `from_axis_angle(axis, angle)`
+
+Builds a unit quaternion for a rotation of `angle` radians around `axis`.
+
+```redblue
+set q to Q.from_axis_angle([0, 0, 1], 1.5707963267948966)
+expect math.abs(Q.norm(q) - 1) < 0.000000001 to be yes
+```
+
+The axis is normalized internally. A zero axis or a non-number angle raises a
+runtime error.
+
+### `rotate(vector, rotation)`
+
+Rotates a 3D vector by a quaternion using the standard sandwich formula with
+the normalized rotation quaternion.
+
+```redblue
+set q to Q.from_axis_angle([0, 0, 1], 1.5707963267948966)
+set result to Q.rotate([1, 0, 0], q)
+expect math.abs(result.x) < 0.000000001 to be yes
+expect math.abs(result.y - 1) < 0.000000001 to be yes
+```
+
+A zero rotation or a malformed vector raises a runtime error.
+
+### `same(left, right)` and `close(left, right, tolerance)`
+
+`same` compares all four parts exactly. `close` compares them within an
+absolute tolerance and rejects a negative tolerance.
+
+## Error behavior
+
+Non-quaternion arguments, records missing a numeric `w`, `x`, `y`, or `z`
+field, lists whose length is not four, lists containing non-number elements,
+non-number scalar factors, zero-norm normalization or inversion, zero axis
+vectors, malformed vectors, and negative tolerances all raise a Redblue
+runtime error. Tests exercise these cases with `try` / `catch`.
+
+## Attribution
+
+The API semantics and Hamilton-convention rotation formulas follow the
+battle-proven `three.js` quaternion implementation (MIT),
+https://github.com/mrdoob/three.js/blob/dev/src/math/Quaternion.js. This
+package is an original pure Redblue implementation using the standard
+Hamilton product.
+
+## Tests
+
+Run the package tests from this directory:
+
+```bash
+rb test tests/quaternion_test.rb
+```
+
+Or from the repository root:
+
+```bash
+rb test packages/quaternion/tests/quaternion_test.rb
+```
