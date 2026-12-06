@@ -537,3 +537,34 @@ test "binary decoder auto mode returns bytes when UTF-8 decoding fails"
     expect C.base58_decode(C.base58_encode([255, 254])) to be [255, 254]
     expect C.base58check_decode("3CUinMKoK") to be [255, 254]
 end
+test "base58 matches additional reference vectors"
+    import crypto_base58 to C
+    expect C.base58_encode("hello world") to be "StV1DL6CwTryKyV"
+    expect C.base58_encode("abc") to be "ZiCa"
+    expect C.base58_decode("StV1DL6CwTryKyV") to be "hello world"
+    expect C.base58_decode("ZiCa") to be "abc"
+    expect C.base58_decode("ZiCa", "bytes") to be bytes.from_text("abc")
+end
+test "base58check matches P2SH address and WIF reference vectors"
+    import crypto_base58 to C
+    set p2sh to "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy"
+    set p2sh_payload to hex.decode("05b472a266d0bd89c13706a4132ccfb16f7c3b9fcb")
+    expect C.base58check_decode(p2sh, "bytes") to be p2sh_payload
+    expect C.base58check_encode(p2sh_payload) to be p2sh
+    expect C.is_valid_base58check(p2sh) to be yes
+    set uncompressed_wif to "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ"
+    set wif_payload to hex.decode("800C28FCA386C7A227600B2FE50B7CAE11EC86D3BF1FBE471BE89827E19D72AA1D")
+    expect C.base58check_decode(uncompressed_wif, "bytes") to be wif_payload
+    expect C.base58check_encode(wif_payload) to be uncompressed_wif
+    expect C.base58check_encode([5]) to be "dDc8z6"
+    expect C.base58check_decode("dDc8z6", "bytes") to be [5]
+    expect C.base58check_encode(hex.decode("000102030405060708090A0B0C0D0E0F101112131415161718")) to be "1bsYnoe1B4zrjVH2FWhFC78tHKr5VCgVC2PqVH"
+end
+test "base58 leading zeros and large magnitudes survive round trips together"
+    import crypto_base58 to C
+    set samples to [[0, 0, 0, 255], [0, 0, 1, 0, 0], [0, 1, 2, 3, 4, 5], [0, 0, 0, 0, 0, 0, 0, 0, 42]]
+    for each sample in samples
+        expect C.base58_decode(C.base58_encode(sample), "bytes") to be sample
+        expect C.base58check_decode(C.base58check_encode(sample), "bytes") to be sample
+    end
+end
