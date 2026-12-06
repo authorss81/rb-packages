@@ -177,6 +177,17 @@ test "matches_time evaluates record offsets as local wall time"
     expect C.matches_time("0 9 * * *", {epoch: 1704079800, utc_offset: 330}) to be yes
     expect C.matches_time("0 9 * * *", 1704079800) to be no
 end
+test "parsed offsets apply to zone-less ISO text like numeric epochs"
+    import sys_cron_parse to C
+    set record to C.parse_cron("0 9 * * *")
+    set record.utc_offset to 330
+    expect C.matches_time(record, 1704079800) to be yes
+    expect C.matches_time(record, "2024-01-01T09:00:00") to be yes
+    expect C.matches_time(record, "2024-01-01T09:00:00Z") to be yes
+    expect C.matches_time(record, "2024-01-01T09:00:00+05:30") to be no
+    expect C.next_after(record, 1704079800) to be 1704166200
+    expect C.next_after(record, "2024-01-01T09:00:00") to be 1704166200
+end
 test "next_after is strictly after the supplied instant"
     import sys_cron_parse to C
     expect C.next_after("* * * * *", 0) to be 60
@@ -229,6 +240,45 @@ test "next_after_components returns the matching calendar record"
     expect next.minute to be 0
     expect next.second to be 0
     expect next.epoch to be 86400
+end
+test "next_after refuses results beyond the supported epoch range"
+    import sys_cron_parse to C
+    set message to ""
+    set caught to no
+    try
+        C.next_after("* * * * *", 9000000000000000)
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "sys_cron_parse: next occurrence is outside the supported epoch range") to be yes
+    set leap_caught to no
+    try
+        C.next_after("0 0 29 2 *", 9000000000000000)
+    catch problem
+        set leap_caught to yes
+    end
+    expect leap_caught to be yes
+    set components_caught to no
+    try
+        C.next_after_components("* * * * *", 9000000000000000)
+    catch problem
+        set components_caught to yes
+    end
+    expect components_caught to be yes
+end
+test "next_after accepts the largest supported epoch boundary"
+    import sys_cron_parse to C
+    expect C.next_after("* * * * *", 8999999999999940) to be 9000000000000000
+    expect C.matches_time("* * * * *", 9000000000000000) to be yes
+    set calendar_caught to no
+    try
+        C.next_after_components("* * * * *", 8999999999999940)
+    catch problem
+        set calendar_caught to yes
+    end
+    expect calendar_caught to be yes
 end
 test "next_after rejects impossible schedules and invalid inputs"
     import sys_cron_parse to C
@@ -312,7 +362,7 @@ test "validate_cron rejects forged parsed cron records"
         set matches_caught to yes
     end
     expect matches_caught to be yes
-    set base to {kind: "cron", has_seconds: no, second: [0], minute: [0], hour: [0], day_of_month: [1], month: [1], day_of_week: [0], dom_restricted: no, dow_restricted: no}
+    set base to {kind: "cron", has_seconds: no, second: [0], minute: [0], hour: [0], day_of_month: [1], month: [1], day_of_week: [0], dom_restricted: yes, dow_restricted: yes}
     expect C.validate_cron(base) to be yes
     set forged to [
         {kind: "cron", has_seconds: no, second: [0], minute: [60], hour: [0], day_of_month: [1], month: [1], day_of_week: [0], dom_restricted: no, dow_restricted: no},
@@ -442,4 +492,109 @@ test "parse_cron and validate_cron reject oversized inputs"
         set list_caught to yes
     end
     expect list_caught to be yes
+end
+test "matches_time rejects oversized raw time text before trimming"
+    import sys_cron_parse to C
+    set padded to ""
+    set index to 0
+    while index < 300
+        set padded to padded + " "
+        set index to index + 1
+    end
+    set padded to padded + "1970-01-01T00:00:00Z"
+    set message to ""
+    set caught to no
+    try
+        C.matches_time("* * * * *", padded)
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "sys_cron_parse: time text is too long") to be yes
+    set next_caught to no
+    try
+        C.next_after("* * * * *", padded)
+    catch problem
+        set next_caught to yes
+    end
+    expect next_caught to be yes
+    set short_padded to ""
+    set index to 0
+    while index < 100
+        set short_padded to short_padded + " "
+        set index to index + 1
+    end
+    set short_padded to short_padded + "1970-01-01T00:00:00Z"
+    expect C.matches_time("0 0 * * *", short_padded) to be yes
+end
+test "parse_cron rejects numeric field and step overflow as validation errors"
+    import sys_cron_parse to C
+    set huge_digits to ""
+    set index to 0
+    while index < 400
+        set huge_digits to huge_digits + "9"
+        set index to index + 1
+    end
+    set field_message to ""
+    set field_caught to no
+    try
+        C.parse_cron(huge_digits + " 0 * * *")
+    catch error of Runtime failure
+        set field_caught to yes
+        set field_message to failure.message
+    end
+    expect field_caught to be yes
+    expect contains(field_message, "sys_cron_parse: minute value is too large") to be yes
+    expect C.validate_cron(huge_digits + " 0 * * *") to be no
+    set step_message to ""
+    set step_caught to no
+    try
+        C.parse_cron("0/" + huge_digits + " * * * *")
+    catch error of Runtime failure
+        set step_caught to yes
+        set step_message to failure.message
+    end
+    expect step_caught to be yes
+    expect contains(step_message, "sys_cron_parse: minute step is too large") to be yes
+    expect C.validate_cron("0/" + huge_digits + " * * * *") to be no
+    expect C.parse_cron("0000000000000000000000000000000000000005 * * * *").minute to be [5]
+end
+test "parse errors escape control characters in raw fragments"
+    import sys_cron_parse to C
+    set message to ""
+    set caught to no
+    try
+        C.parse_cron("0 0 * * no\u001b[31m")
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "sys_cron_parse: day_of_week value 'no") to be yes
+    expect contains(message, "\\x1b") to be yes
+    expect contains(message, "\u001b") to be no
+    set macro_message to ""
+    set macro_caught to no
+    try
+        C.parse_cron("@bad\u001b[31m")
+    catch error of Runtime failure
+        set macro_caught to yes
+        set macro_message to failure.message
+    end
+    expect macro_caught to be yes
+    expect contains(macro_message, "sys_cron_parse: unknown cron macro") to be yes
+    expect contains(macro_message, "\\x1b") to be yes
+    expect contains(macro_message, "\u001b") to be no
+    set c1_message to ""
+    set c1_caught to no
+    try
+        C.parse_cron("0 0 * * no\u009b31m")
+    catch error of Runtime failure
+        set c1_caught to yes
+        set c1_message to failure.message
+    end
+    expect c1_caught to be yes
+    expect contains(c1_message, "\\u009b") to be yes
+    expect contains(c1_message, "\u009b") to be no
 end

@@ -45,9 +45,11 @@ Day-of-week accepts both `0` and `7` for Sunday. Macros `@yearly`, `@annually`,
 - Evaluation uses UTC unless a time record supplies `utc_offset` or
   `offset_minutes`, in which case the cron fields are read as local wall time.
   ISO text with an explicit offset is normalised to UTC.
-- When both day-of-month and day-of-week are restricted (anything other than a
-  bare `*` or `?`), a date matches if either field matches, following Vixie
-  cron. If only one is restricted, that field must match.
+- Following Vixie cron, a day field that starts with `*` (or the `?` wildcard)
+  is a starred field. If either day field is starred, both day-of-month and
+  day-of-week must match; only when neither is starred does a date match either
+  field. Consequently `0 0 */2 * MON` runs on odd-numbered Mondays, not every
+  Monday.
 - `next_after` is strictly greater than the supplied instant and searches the
   full Gregorian leap cycle, so sparse schedules such as 29 February work.
 

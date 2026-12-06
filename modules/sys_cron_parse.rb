@@ -9,10 +9,11 @@
 // record carries a utc_offset (minutes east of UTC). Epoch seconds are plain
 // Redblue numbers, so no native clock, timezone database, or FFI is needed.
 //
-// The grammar and Vixie day-of-month / day-of-week union rule are modelled on
-// the isochron crate (MIT OR Apache-2.0), cron-parser (MIT OR Apache-2.0),
-// tpt-cron-parse (MIT OR Apache-2.0), and the crontab(5) manual. This is an
-// original pure Redblue implementation with no upstream source code copied.
+// The grammar and Vixie star-prefixed day-of-month / day-of-week intersection
+// and unstarred union rule are modelled on the isochron crate (MIT OR
+// Apache-2.0), cron-parser (MIT OR Apache-2.0), tpt-cron-parse (MIT OR
+// Apache-2.0), and the crontab(5) manual. This is an original pure Redblue
+// implementation with no upstream source code copied.
 module sys_cron_parse
     constant SCP_SECONDS_PER_DAY to 86400
     constant SCP_SEARCH_DAYS to 146400
@@ -21,6 +22,7 @@ module sys_cron_parse
     constant SCP_MAX_FIELD_LENGTH to 1024
     constant SCP_MAX_LIST_ITEMS to 256
     constant SCP_MAX_TIME_TEXT_LENGTH to 256
+    constant SCP_MAX_NUMBER_DIGITS to 308
     constant SCP_MAX_OFFSET_MINUTES to 1439
     constant SCP_MIN_YEAR to -999999
     constant SCP_MAX_YEAR to 999999
@@ -56,6 +58,154 @@ module sys_cron_parse
             set scp_iad_index to scp_iad_index + 1
         end
         give back yes
+    end
+    to _scp_char_code(character)
+        set scp_cc_bytes to bytes.from_text(character)
+        if length(scp_cc_bytes) is 1 then
+            give back scp_cc_bytes[0]
+        end
+        if length(scp_cc_bytes) is 2 then
+            give back (scp_cc_bytes[0] - 192) * 64 + (scp_cc_bytes[1] - 128)
+        end
+        if length(scp_cc_bytes) is 3 then
+            give back (scp_cc_bytes[0] - 224) * 4096 + (scp_cc_bytes[1] - 128) * 64 + (scp_cc_bytes[2] - 128)
+        end
+        if length(scp_cc_bytes) is 4 then
+            give back (scp_cc_bytes[0] - 240) * 262144 + (scp_cc_bytes[1] - 128) * 4096 + (scp_cc_bytes[2] - 128) * 64 + (scp_cc_bytes[3] - 128)
+        end
+        give back -1
+    end
+    to _scp_hex_code(value, width)
+        set scp_hc_hex to "0123456789abcdef"
+        set scp_hc_result to ""
+        set scp_hc_remaining to value
+        set scp_hc_index to 0
+        while scp_hc_index < width
+            set scp_hc_digit to scp_hc_remaining % 16
+            set scp_hc_result to text.slice(scp_hc_hex, scp_hc_digit, 1) + scp_hc_result
+            set scp_hc_remaining to math.floor(scp_hc_remaining / 16)
+            set scp_hc_index to scp_hc_index + 1
+        end
+        give back scp_hc_result
+    end
+    to _scp_is_unsafe_fragment_code(code)
+        if code < 0 then
+            give back yes
+        end
+        if code < 32 then
+            give back yes
+        end
+        if code >= 127 and code <= 159 then
+            give back yes
+        end
+        if code is 173 then
+            give back yes
+        end
+        if code >= 1536 and code <= 1541 then
+            give back yes
+        end
+        if code is 1564 then
+            give back yes
+        end
+        if code is 1757 then
+            give back yes
+        end
+        if code is 1807 then
+            give back yes
+        end
+        if code >= 2192 and code <= 2193 then
+            give back yes
+        end
+        if code is 2274 then
+            give back yes
+        end
+        if code is 6158 then
+            give back yes
+        end
+        if code >= 8203 and code <= 8207 then
+            give back yes
+        end
+        if code is 8232 or code is 8233 then
+            give back yes
+        end
+        if code >= 8234 and code <= 8238 then
+            give back yes
+        end
+        if code >= 8288 and code <= 8292 then
+            give back yes
+        end
+        if code >= 8294 and code <= 8303 then
+            give back yes
+        end
+        if code is 65279 then
+            give back yes
+        end
+        if code >= 65529 and code <= 65531 then
+            give back yes
+        end
+        if code >= 78896 and code <= 78911 then
+            give back yes
+        end
+        if code is 69821 or code is 69837 then
+            give back yes
+        end
+        if code >= 113824 and code <= 113827 then
+            give back yes
+        end
+        if code >= 119155 and code <= 119162 then
+            give back yes
+        end
+        if code is 917505 then
+            give back yes
+        end
+        if code >= 917536 and code <= 917631 then
+            give back yes
+        end
+        give back no
+    end
+    to _scp_sanitize_fragment(value)
+        if not is_text(value) then
+            give back ""
+        end
+        set scp_sf_result to ""
+        set scp_sf_index to 0
+        while scp_sf_index < length(value)
+            set scp_sf_character to text.slice(value, scp_sf_index, 1)
+            set scp_sf_code to _scp_char_code(scp_sf_character)
+            if scp_sf_code < 0 then
+                set scp_sf_result to scp_sf_result + "\\ufffd"
+            else if scp_sf_code is 92 then
+                set scp_sf_result to scp_sf_result + "\\\\"
+            else if scp_sf_code is 34 then
+                set scp_sf_result to scp_sf_result + "\\\""
+            else if scp_sf_code is 39 then
+                set scp_sf_result to scp_sf_result + "\\'"
+            else if _scp_is_unsafe_fragment_code(scp_sf_code) then
+                if scp_sf_code < 32 or scp_sf_code is 127 then
+                    set scp_sf_result to scp_sf_result + "\\x" + _scp_hex_code(scp_sf_code, 2)
+                else if scp_sf_code >= 128 and scp_sf_code <= 159 then
+                    set scp_sf_result to scp_sf_result + "\\u00" + _scp_hex_code(scp_sf_code, 2)
+                else if scp_sf_code <= 65535 then
+                    set scp_sf_result to scp_sf_result + "\\u" + _scp_hex_code(scp_sf_code, 4)
+                else
+                    set scp_sf_result to scp_sf_result + "\\U" + _scp_hex_code(scp_sf_code, 8)
+                end
+            else
+                set scp_sf_result to scp_sf_result + scp_sf_character
+            end
+            set scp_sf_index to scp_sf_index + 1
+        end
+        give back scp_sf_result
+    end
+    to _scp_digits_to_number(text_value, label)
+        set scp_dtn_digits to text_value
+        while length(scp_dtn_digits) > 1 and text.slice(scp_dtn_digits, 0, 1) is "0"
+            set scp_dtn_digits to text.slice(scp_dtn_digits, 1, length(scp_dtn_digits) - 1)
+        end
+        if length(scp_dtn_digits) > SCP_MAX_NUMBER_DIGITS then
+            _scp_fail(label + " is too large")
+        end
+        give back to_number(scp_dtn_digits)
     end
     to _scp_is_finite_number(value)
         if not is_number(value) then
@@ -168,7 +318,7 @@ module sys_cron_parse
         if scp_me_name is "@secondly" then
             give back {text: "* * * * * *", has_seconds: yes}
         end
-        _scp_fail("unknown cron macro '" + text.trim(value) + "'")
+        _scp_fail("unknown cron macro '" + _scp_sanitize_fragment(text.trim(value)) + "'")
         give back nothing
     end
     to _scp_field_value(token, label, min_value, max_value, names)
@@ -178,13 +328,13 @@ module sys_cron_parse
         end
         set scp_fv_value to nothing
         if _scp_is_all_digits(scp_fv_text) then
-            set scp_fv_value to to_number(scp_fv_text)
+            set scp_fv_value to _scp_digits_to_number(scp_fv_text, label + " value")
         else
             if names is nothing then
-                _scp_fail(label + " value '" + token + "' is not numeric")
+                _scp_fail(label + " value '" + _scp_sanitize_fragment(token) + "' is not numeric")
             end
             if not (scp_fv_text is in keys(names)) then
-                _scp_fail(label + " value '" + token + "' is not recognised")
+                _scp_fail(label + " value '" + _scp_sanitize_fragment(token) + "' is not recognised")
             end
             set scp_fv_value to collections.field(names, scp_fv_text)
         end
@@ -220,6 +370,10 @@ module sys_cron_parse
         if scp_pf_text is "*" or scp_pf_text is "?" then
             set scp_pf_wildcard to yes
         end
+        set scp_pf_star to no
+        if starts_with(scp_pf_text, "*") or starts_with(scp_pf_text, "?") then
+            set scp_pf_star to yes
+        end
         set scp_pf_values to []
         set scp_pf_parts to text.split(scp_pf_text, ",")
         if length(scp_pf_parts) > SCP_MAX_LIST_ITEMS then
@@ -239,7 +393,7 @@ module sys_cron_parse
                 if not _scp_is_all_digits(scp_pf_step_text) then
                     _scp_fail(label + " step must be a positive whole number")
                 end
-                set scp_pf_step to to_number(scp_pf_step_text)
+                set scp_pf_step to _scp_digits_to_number(scp_pf_step_text, label + " step")
                 if scp_pf_step < 1 then
                     _scp_fail(label + " step must be at least 1")
                 end
@@ -291,7 +445,7 @@ module sys_cron_parse
             _scp_fail(label + " field has no values")
         end
         set scp_pf_values to sort(scp_pf_values)
-        give back {name: label, field_type: label, raw: raw, text: scp_pf_text, values: scp_pf_values, min: min_value, max: max_value, wildcard: scp_pf_wildcard}
+        give back {name: label, field_type: label, raw: raw, text: scp_pf_text, values: scp_pf_values, min: min_value, max: max_value, wildcard: scp_pf_wildcard, star: scp_pf_star}
     end
     to _scp_is_parsed(value)
         if not is_record(value) then
@@ -315,6 +469,16 @@ module sys_cron_parse
         if value.dow_restricted is not yes and value.dow_restricted is not no then
             give back no
         end
+        if "dom_star" is in keys(value) then
+            if value.dom_star is not yes and value.dom_star is not no then
+                give back no
+            end
+        end
+        if "dow_star" is in keys(value) then
+            if value.dow_star is not yes and value.dow_star is not no then
+                give back no
+            end
+        end
         if not _scp_valid_values_array(value.second, 0, 59) then
             give back no
         end
@@ -337,6 +501,12 @@ module sys_cron_parse
             if length(value.second) is not 1 or value.second[0] is not 0 then
                 give back no
             end
+        end
+        if value.dom_restricted is no and length(value.day_of_month) is not 31 then
+            give back no
+        end
+        if value.dow_restricted is no and length(value.day_of_week) is not 7 then
+            give back no
         end
         if "utc_offset" is in keys(value) then
             if not _scp_integer_in_range(value.utc_offset, 0 - SCP_MAX_OFFSET_MINUTES, SCP_MAX_OFFSET_MINUTES) then
@@ -387,6 +557,8 @@ module sys_cron_parse
         set scp_pt_dow to _scp_parse_field(scp_pt_parts[scp_pt_offset + 4], "day_of_week", 0, 7, SCP_DAY_NAMES, yes)
         set scp_pt_dom_restricted to not scp_pt_dom.wildcard
         set scp_pt_dow_restricted to not scp_pt_dow.wildcard
+        set scp_pt_dom_star to scp_pt_dom.star
+        set scp_pt_dow_star to scp_pt_dow.star
         set scp_pt_fields to []
         if scp_pt_has_seconds then
             set scp_pt_fields to push(scp_pt_fields, scp_pt_second)
@@ -396,7 +568,7 @@ module sys_cron_parse
         set scp_pt_fields to push(scp_pt_fields, scp_pt_dom)
         set scp_pt_fields to push(scp_pt_fields, scp_pt_month)
         set scp_pt_fields to push(scp_pt_fields, scp_pt_dow)
-        give back {kind: "cron", source: text.trim(expression), raw: text.trim(expression), text: scp_pt_source, expression: scp_pt_expression, macro: scp_pt_macro, fields: scp_pt_fields, has_seconds: scp_pt_has_seconds, second: scp_pt_second.values, seconds: scp_pt_second.values, minute: scp_pt_minute.values, minutes: scp_pt_minute.values, hour: scp_pt_hour.values, hours: scp_pt_hour.values, day_of_month: scp_pt_dom.values, days_of_month: scp_pt_dom.values, dom: scp_pt_dom.values, month: scp_pt_month.values, months: scp_pt_month.values, day_of_week: scp_pt_dow.values, days_of_week: scp_pt_dow.values, dow: scp_pt_dow.values, second_field: scp_pt_second, minute_field: scp_pt_minute, hour_field: scp_pt_hour, day_of_month_field: scp_pt_dom, month_field: scp_pt_month, day_of_week_field: scp_pt_dow, dom_restricted: scp_pt_dom_restricted, dow_restricted: scp_pt_dow_restricted, day_of_month_restricted: scp_pt_dom_restricted, day_of_week_restricted: scp_pt_dow_restricted}
+        give back {kind: "cron", source: text.trim(expression), raw: text.trim(expression), text: scp_pt_source, expression: scp_pt_expression, macro: scp_pt_macro, fields: scp_pt_fields, has_seconds: scp_pt_has_seconds, second: scp_pt_second.values, seconds: scp_pt_second.values, minute: scp_pt_minute.values, minutes: scp_pt_minute.values, hour: scp_pt_hour.values, hours: scp_pt_hour.values, day_of_month: scp_pt_dom.values, days_of_month: scp_pt_dom.values, dom: scp_pt_dom.values, month: scp_pt_month.values, months: scp_pt_month.values, day_of_week: scp_pt_dow.values, days_of_week: scp_pt_dow.values, dow: scp_pt_dow.values, second_field: scp_pt_second, minute_field: scp_pt_minute, hour_field: scp_pt_hour, day_of_month_field: scp_pt_dom, month_field: scp_pt_month, day_of_week_field: scp_pt_dow, dom_restricted: scp_pt_dom_restricted, dow_restricted: scp_pt_dow_restricted, day_of_month_restricted: scp_pt_dom_restricted, day_of_week_restricted: scp_pt_dow_restricted, dom_star: scp_pt_dom_star, dow_star: scp_pt_dow_star, day_of_month_star: scp_pt_dom_star, day_of_week_star: scp_pt_dow_star}
     end
     to parse_cron(expression)
         if _scp_is_parsed(expression) then
@@ -496,19 +668,22 @@ module sys_cron_parse
             if not _scp_is_all_digits(scp_po_hour_text) or not _scp_is_all_digits(scp_po_minute_text) then
                 _scp_fail("UTC offset must contain digits")
             end
-            set scp_po_hours to to_number(scp_po_hour_text)
-            set scp_po_minutes to to_number(scp_po_minute_text)
+            if length(scp_po_hour_text) is not 2 or length(scp_po_minute_text) is not 2 then
+                _scp_fail("UTC offset must be HH, HHMM, or HH:MM")
+            end
+            set scp_po_hours to _scp_digits_to_number(scp_po_hour_text, "UTC offset hours")
+            set scp_po_minutes to _scp_digits_to_number(scp_po_minute_text, "UTC offset minutes")
         else if length(scp_po_body) is 4 then
             if not _scp_is_all_digits(scp_po_body) then
                 _scp_fail("UTC offset must contain digits")
             end
-            set scp_po_hours to to_number(text.slice(scp_po_body, 0, 2))
-            set scp_po_minutes to to_number(text.slice(scp_po_body, 2, 2))
+            set scp_po_hours to _scp_digits_to_number(text.slice(scp_po_body, 0, 2), "UTC offset hours")
+            set scp_po_minutes to _scp_digits_to_number(text.slice(scp_po_body, 2, 2), "UTC offset minutes")
         else if length(scp_po_body) is 2 then
             if not _scp_is_all_digits(scp_po_body) then
                 _scp_fail("UTC offset must contain digits")
             end
-            set scp_po_hours to to_number(scp_po_body)
+            set scp_po_hours to _scp_digits_to_number(scp_po_body, "UTC offset hours")
         else
             _scp_fail("UTC offset must be HH, HHMM, or HH:MM")
         end
@@ -518,6 +693,9 @@ module sys_cron_parse
         give back scp_po_sign * (scp_po_hours * 60 + scp_po_minutes)
     end
     to _scp_parse_iso_datetime(value, default_offset)
+        if length(value) > SCP_MAX_TIME_TEXT_LENGTH then
+            _scp_fail("time text is too long")
+        end
         set scp_pid_text to text.trim(value)
         if length(scp_pid_text) > SCP_MAX_TIME_TEXT_LENGTH then
             _scp_fail("time text is too long")
@@ -526,6 +704,7 @@ module sys_cron_parse
             _scp_fail("time text must be an ISO 8601 date or date-time")
         end
         set scp_pid_offset to default_offset
+        set scp_pid_explicit_zone to no
         set scp_pid_work to scp_pid_text
         set scp_pid_had_z to no
         if ends_with(scp_pid_work, "z") or ends_with(scp_pid_work, "Z") then
@@ -565,8 +744,10 @@ module sys_cron_parse
             end
             set scp_pid_offset to _scp_parse_offset(text.slice(scp_pid_time, scp_pid_zone_at, length(scp_pid_time) - scp_pid_zone_at))
             set scp_pid_time to text.slice(scp_pid_time, 0, scp_pid_zone_at)
+            set scp_pid_explicit_zone to yes
         else if scp_pid_had_z then
             set scp_pid_offset to 0
+            set scp_pid_explicit_zone to yes
         end
         set scp_pid_date_parts to text.split(scp_pid_date, "-")
         if length(scp_pid_date_parts) is not 3 then
@@ -623,18 +804,23 @@ module sys_cron_parse
         if scp_pid_check.year is not scp_pid_year or scp_pid_check.month is not scp_pid_month or scp_pid_check.day is not scp_pid_day then
             _scp_fail("time text date does not exist")
         end
-        give back _scp_components_from_epoch(scp_pid_epoch, 0)
+        if scp_pid_explicit_zone then
+            give back _scp_components_from_epoch(scp_pid_epoch, 0)
+        end
+        give back _scp_components_from_epoch(scp_pid_epoch, scp_pid_offset)
     end
     to _scp_time_info(value, default_offset)
         if is_number(value) then
             if not _scp_is_finite_number(value) then
                 _scp_fail("time epoch must be a finite number")
             end
-            set scp_ti_epoch to math.floor(value)
-            if scp_ti_epoch < SCP_MIN_EPOCH or scp_ti_epoch > SCP_MAX_EPOCH then
+            if not _scp_is_integer(value) then
+                _scp_fail("time epoch must be a whole number")
+            end
+            if value < SCP_MIN_EPOCH or value > SCP_MAX_EPOCH then
                 _scp_fail("time epoch is outside the supported range")
             end
-            give back _scp_components_from_epoch(scp_ti_epoch, default_offset)
+            give back _scp_components_from_epoch(value, default_offset)
         end
         if is_text(value) then
             give back _scp_parse_iso_datetime(value, default_offset)
@@ -692,22 +878,28 @@ module sys_cron_parse
         end
         give back fallback
     end
+    to _scp_dom_star(parsed)
+        if "dom_star" is in keys(parsed) then
+            give back parsed.dom_star
+        end
+        give back not parsed.dom_restricted
+    end
+    to _scp_dow_star(parsed)
+        if "dow_star" is in keys(parsed) then
+            give back parsed.dow_star
+        end
+        give back not parsed.dow_restricted
+    end
     to _scp_date_matches(parsed, month, day, weekday)
         if not (month is in parsed.month) then
             give back no
         end
         set scp_dm_dom to day is in parsed.day_of_month
         set scp_dm_dow to weekday is in parsed.day_of_week
-        if parsed.dom_restricted and parsed.dow_restricted then
-            give back scp_dm_dom or scp_dm_dow
+        if _scp_dom_star(parsed) or _scp_dow_star(parsed) then
+            give back scp_dm_dom and scp_dm_dow
         end
-        if parsed.dom_restricted then
-            give back scp_dm_dom
-        end
-        if parsed.dow_restricted then
-            give back scp_dm_dow
-        end
-        give back yes
+        give back scp_dm_dom or scp_dm_dow
     end
     to _scp_max_days(month)
         if month is 2 then
@@ -719,7 +911,7 @@ module sys_cron_parse
         give back 31
     end
     to _scp_day_possible(parsed)
-        if not parsed.dom_restricted or parsed.dow_restricted then
+        if not _scp_dom_star(parsed) and not _scp_dow_star(parsed) then
             give back yes
         end
         for each scp_dp_month in parsed.month
@@ -767,6 +959,9 @@ module sys_cron_parse
                             set scp_na_candidate_local to scp_na_day * SCP_SECONDS_PER_DAY + scp_na_hour * 3600 + scp_na_minute * 60 + scp_na_second
                             set scp_na_candidate to scp_na_candidate_local - scp_na_offset * 60
                             if scp_na_candidate > scp_na_after then
+                                if scp_na_candidate > SCP_MAX_EPOCH then
+                                    _scp_fail("next occurrence is outside the supported epoch range")
+                                end
                                 give back scp_na_candidate
                             end
                         end
@@ -783,7 +978,11 @@ module sys_cron_parse
         set scp_nac_next to next_after(expression, time)
         set scp_nac_parsed to parse_cron(expression)
         set scp_nac_info to _scp_time_info(time, _scp_parsed_offset(scp_nac_parsed, 0))
-        give back _scp_components_from_epoch(scp_nac_next, scp_nac_info.utc_offset)
+        set scp_nac_components to _scp_components_from_epoch(scp_nac_next, scp_nac_info.utc_offset)
+        if scp_nac_components.year < SCP_MIN_YEAR or scp_nac_components.year > SCP_MAX_YEAR then
+            _scp_fail("next occurrence is outside the supported calendar range")
+        end
+        give back scp_nac_components
     end
     to matches_cron(expression, time)
         give back matches_time(expression, time)
