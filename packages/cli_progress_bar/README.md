@@ -1,0 +1,38 @@
+# cli_progress_bar
+
+Deterministic, pure-Redblue helpers for rendering terminal progress indicators.
+
+## Features
+
+- `clamp_ratio(value)` clamps a numeric ratio to `0.0..1.0`.
+- `render_bar(progress, options)` renders a fixed-width ASCII/Unicode bar.
+- `format_percent(value, options)` formats ratio or percentage values with fixed decimals.
+- `spinner_frame(index, options)` returns a deterministic spinner frame by index/style.
+- `eta_label(seconds, options)` formats remaining time (`short`, `long`, `compact`).
+- `format_progress(current, total, options)` composes bar + percent + counts.
+
+## Usage
+
+```rb
+import cli_progress_bar as P
+
+set bar to P.render_bar(0.42, {width: 20})
+set pct to P.format_percent(0.42, {ratio: yes, decimals: 1})
+set spin to P.spinner_frame(3, "dots")
+set eta to P.eta_label(3661, {compact: yes})
+set line to P.format_progress(42, 100, {width: 20, label: "Build"})
+```
+
+## Options
+
+- `render_bar`: `width`, `fill`, `empty`, `head`, `left`, `right`, `ratio` (default `yes`)
+- `format_percent`: `decimals`, `clamp`, `ratio` (default `no`)
+- `spinner_frame`: style name (`classic`, `dots`, `line`, `bounce`, `arrows`) or `{frames: [...]}` 
+- `eta_label`: `compact` (default `no`), `unit_style` (`short` or `long`)
+- `format_progress`: `width`, `decimals`, `label`, `show_percent`, `show_counts`, plus bar glyph options
+
+## Notes
+
+- Pure Redblue, no FFI/dependencies.
+- Deterministic: no clock reads; callers provide progress/time inputs.
+- Invalid inputs fail with `cli_progress_bar:` assertions.
