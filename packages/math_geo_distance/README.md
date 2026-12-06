@@ -1,0 +1,73 @@
+# math_geo_distance
+
+Pure Redblue geographic distance and bearing calculations on WGS-84. Provides
+the spherical haversine distance, the ellipsoidal Vincenty inverse distance,
+initial bearing, and destination-point projection. No FFI, C shim, or host
+dependency.
+
+Concept id: `math_math_geo_distance`
+
+## Install and import
+
+```redblue
+import math_geo_distance to Geo
+
+set km to Geo.haversine_distance(48.8566, 2.3522, 51.5074, -0.1278)
+```
+
+## Coordinates
+
+Coordinates are decimal degrees: latitude in `[-90, 90]`, longitude in
+`[-180, 180]`. Longitudes outside this range are not normalized; inputs are
+validated and invalid values raise a runtime error.
+
+## API
+
+### `haversine_distance(lat1, lon1, lat2, lon2)`
+
+Great-circle distance in meters using a spherical Earth radius of `6371008.8 m`
+(mean Earth radius, IUGG). Suitable for most distance needs; fast and stable.
+
+```redblue
+set d to Geo.haversine_distance(0, 0, 0, 1)
+```
+
+### `vincenty_distance(lat1, lon1, lat2, lon2)`
+
+Geodesic distance in meters on the WGS-84 ellipsoid using Vincenty's inverse
+formula. More accurate than haversine over long distances and near-polar
+routes. For nearly antipodal points where the iterative formula does not
+converge, it falls back to the haversine distance.
+
+```redblue
+set d to Geo.vincenty_distance(48.8566, 2.3522, 51.5074, -0.1278)
+```
+
+### `initial_bearing(lat1, lon1, lat2, lon2)`
+
+Initial forward azimuth in degrees clockwise from true north, normalized to
+`[0, 360)`. For identical points the bearing is `0`.
+
+```redblue
+set b to Geo.initial_bearing(0, 0, 0, 1)
+# 90.0 (due east)
+```
+
+### `destination_point(lat, lon, bearing_deg, distance_m)`
+
+Projects a point from a start position along an initial bearing (degrees) for a
+given distance (meters) on the spherical Earth. Returns a record
+`{latitude, longitude}` in decimal degrees with longitude normalized to
+`(-180, 180]`.
+
+```redblue
+set p to Geo.destination_point(0, 0, 90, 111195.08)
+# {latitude: 0.0, longitude: ~1.0}
+```
+
+## Notes
+
+- Distances are meters.
+- Haversine and destination use spherical radius `6371008.8 m`.
+- Vincenty uses WGS-84 (`a=6378137.0`, `f=1/298.257223563`, `b=6356752.314245`).
+- Inverse trig is implemented locally (no `atan2`/`asin`/`acos` in Redblue math).
