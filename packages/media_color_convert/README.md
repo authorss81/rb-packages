@@ -117,11 +117,38 @@ expect media_color_convert.contrast_ratio("#000000", "#ffffff") to be 21
 expect media_color_convert.contrast_ratio("#777777", "#ffffff") to be greater than 4
 ```
 
+### Validation predicates
+
+Three non-throwing predicates let callers check inputs without `try` / `catch`:
+
+- `is_hex_color(value)` is `yes` when `value` is text that `hex_to_rgb` accepts.
+- `is_color(red, green, blue)` is `yes` when the argument form can be converted
+  to RGB, including hex text, RGB records/lists, and HSL records/lists.
+- `is_hsl_color(hue, saturation, lightness)` is `yes` when the argument form can
+  be normalized as HSL components.
+
+```redblue
+expect media_color_convert.is_hex_color("#abc") to be yes
+expect media_color_convert.is_hex_color("#abcd") to be no
+expect media_color_convert.is_color({h: 0, s: 100, l: 50}) to be yes
+expect media_color_convert.is_hsl_color([0, 100, 50]) to be yes
+```
+
+The predicates return `no` for every malformed value and never raise, so they
+are safe for untrusted input validation.
+
 ## Error behavior
 
 Invalid types, non-whole or out-of-range RGB channels, out-of-range HSL
 percentages, malformed hex text, and unrecognized color records raise a
-Redblue runtime error. The tests exercise these cases with `try` / `catch`.
+Redblue runtime error. Non-finite numbers (NaN or infinities) are rejected as
+well. The tests exercise these cases with `try` / `catch`.
+
+The parsers are deliberately strict about hex text: only three- or six-digit
+hexadecimal colors are accepted. The four- and eight-digit CSS alpha forms,
+internal whitespace, repeated prefixes, sign characters, other radixes, and
+non-ASCII digits all raise an error. Surrounding tabs, spaces, and CR/LF
+whitespace are trimmed.
 
 ## Tests
 
@@ -133,4 +160,10 @@ rb test tests/media_color_convert_test.rb
 
 The suite covers nominal conversions, shorthand and prefixed hex parsing,
 hue wrapping, HSL round trips, WCAG luminance values, known contrast pairs,
-symmetry, and failure paths for every public function.
+symmetry, and failure paths for every public function. Hardening cases
+additionally cover every shorthand hex digit, whitespace and prefix variants,
+a broad malformed-hex and malformed-component corpus, sector-boundary hues
+within one channel step, sRGB linearization thresholds, zero-saturation and
+extreme-lightness sweeps, trillion-turn hue wrapping, validator behavior on
+arbitrary values, and stress sweeps over all 256 grayscale values, every
+integer hue, and a 4096-color RGB/HSL/hex round-trip grid.

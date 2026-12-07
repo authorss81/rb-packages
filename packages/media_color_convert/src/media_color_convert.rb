@@ -6,8 +6,21 @@ module media_color_convert
         give back nothing
     end
 
-    to _mcc_is_whole(value)
+    to _mcc_is_finite(value)
         if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _mcc_is_whole(value)
+        if not _mcc_is_finite(value) then
             give back no
         end
         give back value is math.floor(value)
@@ -30,6 +43,9 @@ module media_color_convert
         if not is_number(value) then
             _mcc_fail(label + " must be a number")
         end
+        if not _mcc_is_finite(value) then
+            _mcc_fail(label + " must be a finite number")
+        end
         if value < 0 or value > 100 then
             _mcc_fail(label + " must be between 0 and 100")
         end
@@ -40,9 +56,15 @@ module media_color_convert
         if not is_number(value) then
             _mcc_fail("hue must be a number")
         end
+        if not _mcc_is_finite(value) then
+            _mcc_fail("hue must be a finite number")
+        end
         set mcc_wrapped to value mod 360
         if mcc_wrapped < 0 then
             set mcc_wrapped to mcc_wrapped + 360
+        end
+        if mcc_wrapped >= 360 then
+            set mcc_wrapped to 0
         end
         give back mcc_wrapped
     end
@@ -319,5 +341,47 @@ module media_color_convert
         give back (mcc_first + 0.05) / (mcc_second + 0.05)
     end
 
+    to is_hex_color(value)
+        if not is_text(value) then
+            give back no
+        end
+        set mcc_ihc_ok to yes
+        try
+            hex_to_rgb(value)
+        catch mcc_ihc_problem
+            set mcc_ihc_ok to no
+        end
+        give back mcc_ihc_ok
+    end
+
+    to is_color(red, green, blue)
+        set mcc_ic_ok to yes
+        try
+            _mcc_rgb_input(red, green, blue)
+        catch mcc_ic_problem
+            set mcc_ic_ok to no
+        end
+        if mcc_ic_ok is no and green is nothing and blue is nothing and is_list(red) then
+            try
+                _mcc_hsl_input(red, green, blue)
+                set mcc_ic_ok to yes
+            catch mcc_ic_problem
+                set mcc_ic_ok to no
+            end
+        end
+        give back mcc_ic_ok
+    end
+
+    to is_hsl_color(hue, saturation, lightness)
+        set mcc_ihl_ok to yes
+        try
+            _mcc_hsl_input(hue, saturation, lightness)
+        catch mcc_ihl_problem
+            set mcc_ihl_ok to no
+        end
+        give back mcc_ihl_ok
+    end
+
     export hex_to_rgb, rgb_to_hsl, hsl_to_rgb, rgb_to_hex, relative_luminance, contrast_ratio
+    export is_hex_color, is_color, is_hsl_color
 end
