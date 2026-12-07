@@ -69,12 +69,31 @@ set magnitudes to F.magnitude_spectrum([1, 0, 0, 0])
 expect math.abs(magnitudes[0] - 1) < 0.000000001 to be yes
 ```
 
+## Edge cases and guarantees
+
+- Inputs are never modified. `fft`, `ifft`, `fft_shift`, and
+  `magnitude_spectrum` all return fresh lists.
+- Empty inputs return empty lists, and single-sample inputs are transformed
+  without special cases around the length.
+- Every length is supported: power-of-two lengths use the radix-2 path and all
+  other lengths use the direct DFT path. The output length always matches the
+  input length.
+- The zero-frequency bin equals the sum of the samples. For real signals the
+  spectrum is conjugate-symmetric and the Parseval energy identity holds.
+- `fft_shift` rolls the list by `floor(length / 2)`. Rolling twice restores an
+  even-length spectrum; for odd lengths it rolls by `length - 1`, matching
+  `numpy.fft.fftshift`. It also works on lists of arbitrary values because it
+  only reorders items.
+- The transform rejects non-finite numbers defensively, even though the
+  Redblue runtime normally raises before non-finite values can be constructed.
+
 ## Error behavior
 
-Non-list signals, samples that are not numbers or valid complex values,
-records missing a numeric `real` or `imag` field, and three-element complex
-lists raise a Redblue runtime error. Tests exercise these cases with `try` /
-`catch`.
+Non-list signals, samples that are not finite numbers or valid complex values,
+records missing a numeric `real` or `imag` field, and complex lists that do not
+contain exactly two numeric parts raise a Redblue runtime error. Messages name
+the offending sample position, for example `signal[2]`. Tests exercise these
+paths with `try` / `catch`.
 
 ## Attribution
 
@@ -88,4 +107,12 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/math_fft_test.rb
+rb test tests/math_fft_hardening_test.rb
 ```
+
+The original suite covers nominal transforms, hand-computed values, error
+paths, and spectrum helpers. The Slice 2 hardening suite adds round trips for
+every length from zero through seventeen, complex input, malformed samples,
+non-list inputs, immutability, DC/Nyquist bins, conjugate symmetry, Parseval
+energy, spectrum shifting edge cases, and deterministic stress round trips for
+1024 samples and a 97-sample prime length.

@@ -6,6 +6,27 @@ module math_fft
         assert(no, "math_fft: " + message)
         give back nothing
     end
+    to _fft_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+    to _fft_has(record, field)
+        if not is_record(record) then
+            give back no
+        end
+        if contains(keys(record), field) then
+            give back yes
+        end
+        give back no
+    end
     to _fft_is_number_list(value)
         if not is_list(value) then
             give back no
@@ -13,10 +34,10 @@ module math_fft
         if length(value) is not 2 then
             give back no
         end
-        if not is_number(value[0]) then
+        if not _fft_is_finite_number(value[0]) then
             give back no
         end
-        if not is_number(value[1]) then
+        if not _fft_is_finite_number(value[1]) then
             give back no
         end
         give back yes
@@ -25,16 +46,22 @@ module math_fft
         if not is_record(value) then
             give back no
         end
-        if not is_number(value.real) then
+        if not _fft_has(value, "real") then
             give back no
         end
-        if not is_number(value.imag) then
+        if not _fft_has(value, "imag") then
+            give back no
+        end
+        if not _fft_is_finite_number(value.real) then
+            give back no
+        end
+        if not _fft_is_finite_number(value.imag) then
             give back no
         end
         give back yes
     end
-    to _fft_complex(value)
-        if is_number(value) then
+    to _fft_complex_at(value, label)
+        if _fft_is_finite_number(value) then
             give back {real: value, imag: 0}
         end
         if _fft_is_complex_record(value) then
@@ -43,15 +70,20 @@ module math_fft
         if _fft_is_number_list(value) then
             give back {real: value[0], imag: value[1]}
         end
-        give back _fft_fail("each value must be a number, [real, imag], or {real, imag} record")
+        give back _fft_fail(label + " must be a finite number, [real, imag] pair, or {real, imag} record")
+    end
+    to _fft_complex(value)
+        give back _fft_complex_at(value, "value")
     end
     to _fft_complex_list(value)
         if not is_list(value) then
             give back _fft_fail("signal must be a list")
         end
         set fft_cl_out to []
+        set fft_cl_index to 0
         for each fft_cl_item in value
-            set fft_cl_out to push(fft_cl_out, _fft_complex(fft_cl_item))
+            set fft_cl_out to push(fft_cl_out, _fft_complex_at(fft_cl_item, "signal[" + to_text(fft_cl_index) + "]"))
+            set fft_cl_index to fft_cl_index + 1
         end
         give back fft_cl_out
     end
@@ -117,22 +149,25 @@ module math_fft
         while fft_r2_size <= fft_r2_n
             set fft_r2_half to math.floor(fft_r2_size / 2)
             set fft_r2_angle_step to (0 - 2) * _fft_pi() / fft_r2_size
+            set fft_r2_twiddles to []
+            set fft_r2_k to 0
+            while fft_r2_k < fft_r2_half
+                set fft_r2_angle to fft_r2_angle_step * fft_r2_k
+                set fft_r2_twiddles to push(fft_r2_twiddles, {real: math.cos(fft_r2_angle), imag: math.sin(fft_r2_angle)})
+                set fft_r2_k to fft_r2_k + 1
+            end
             set fft_r2_next to []
             set fft_r2_start to 0
             while fft_r2_start < fft_r2_n
                 set fft_r2_k to 0
                 while fft_r2_k < fft_r2_half
-                    set fft_r2_angle to fft_r2_angle_step * fft_r2_k
-                    set fft_r2_twiddle to {real: math.cos(fft_r2_angle), imag: math.sin(fft_r2_angle)}
-                    set fft_r2_t to _fft_mul(fft_r2_twiddle, fft_r2_work[fft_r2_start + fft_r2_k + fft_r2_half])
+                    set fft_r2_t to _fft_mul(fft_r2_twiddles[fft_r2_k], fft_r2_work[fft_r2_start + fft_r2_k + fft_r2_half])
                     set fft_r2_next to push(fft_r2_next, _fft_add(fft_r2_work[fft_r2_start + fft_r2_k], fft_r2_t))
                     set fft_r2_k to fft_r2_k + 1
                 end
                 set fft_r2_k to 0
                 while fft_r2_k < fft_r2_half
-                    set fft_r2_angle to fft_r2_angle_step * fft_r2_k
-                    set fft_r2_twiddle to {real: math.cos(fft_r2_angle), imag: math.sin(fft_r2_angle)}
-                    set fft_r2_t to _fft_mul(fft_r2_twiddle, fft_r2_work[fft_r2_start + fft_r2_k + fft_r2_half])
+                    set fft_r2_t to _fft_mul(fft_r2_twiddles[fft_r2_k], fft_r2_work[fft_r2_start + fft_r2_k + fft_r2_half])
                     set fft_r2_next to push(fft_r2_next, _fft_sub(fft_r2_work[fft_r2_start + fft_r2_k], fft_r2_t))
                     set fft_r2_k to fft_r2_k + 1
                 end
