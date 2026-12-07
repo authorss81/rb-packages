@@ -1,7 +1,6 @@
 module net_uri_parse
     to refuse(reason)
-        set nup_refuse_ignored to to_number("net_uri_parse: " + reason)
-        give back nup_refuse_ignored
+        assert(no, "net_uri_parse: " + reason)
     end
 
     to is_letter(character)
@@ -42,19 +41,58 @@ module net_uri_parse
         give back nup_hexv_at
     end
 
+    to is_hex_byte(byte)
+        if byte is greater than or equal to 48 and byte is less than or equal to 57 then
+            give back yes
+        end
+        if byte is greater than or equal to 65 and byte is less than or equal to 70 then
+            give back yes
+        end
+        if byte is greater than or equal to 97 and byte is less than or equal to 102 then
+            give back yes
+        end
+        give back no
+    end
+
+    to hex_byte_value(byte)
+        if byte is greater than or equal to 48 and byte is less than or equal to 57 then
+            give back byte - 48
+        end
+        if byte is greater than or equal to 65 and byte is less than or equal to 70 then
+            give back byte - 55
+        end
+        if byte is greater than or equal to 97 and byte is less than or equal to 102 then
+            give back byte - 87
+        end
+        give back nothing
+    end
+
+    to hex_digit_byte(value)
+        if value is less than 10 then
+            give back 48 + value
+        end
+        give back 55 + value
+    end
+
+    to lowercase_byte(byte)
+        if byte is greater than or equal to 65 and byte is less than or equal to 90 then
+            give back byte + 32
+        end
+        give back byte
+    end
+
     to is_all_digits(value)
         if not is_text(value) then
             give back no
         end
-        if value is "" then
+        set nup_digits_data to bytes.from_text(value)
+        if length(nup_digits_data) is 0 then
             give back no
         end
-        set nup_digits_index to 0
-        while nup_digits_index is less than length(value)
-            if not is_digit(text.slice(value, nup_digits_index, 1)) then
+        for each nup_digits_byte in nup_digits_data
+            if nup_digits_byte is less than 48 or nup_digits_byte is greater than 57 then
                 give back no
             end
-            set nup_digits_index to nup_digits_index + 1
         end
         give back yes
     end
@@ -63,16 +101,20 @@ module net_uri_parse
         if not is_text(value) then
             give back no
         end
-        if value is "" then
+        set nup_scheme_data to bytes.from_text(value)
+        set nup_scheme_total to length(nup_scheme_data)
+        if nup_scheme_total is 0 then
             give back no
         end
-        if not is_letter(text.slice(value, 0, 1)) then
+        set nup_scheme_first to nup_scheme_data[0]
+        if not ((nup_scheme_first is greater than or equal to 65 and nup_scheme_first is less than or equal to 90) or (nup_scheme_first is greater than or equal to 97 and nup_scheme_first is less than or equal to 122)) then
             give back no
         end
         set nup_scheme_index to 1
-        while nup_scheme_index is less than length(value)
-            set nup_scheme_character to text.slice(value, nup_scheme_index, 1)
-            if not (is_letter(nup_scheme_character) or is_digit(nup_scheme_character) or nup_scheme_character is "+" or nup_scheme_character is "-" or nup_scheme_character is ".") then
+        while nup_scheme_index is less than nup_scheme_total
+            set nup_scheme_byte to nup_scheme_data[nup_scheme_index]
+            set nup_scheme_ok to nup_scheme_byte is 43 or nup_scheme_byte is 45 or nup_scheme_byte is 46 or (nup_scheme_byte is greater than or equal to 48 and nup_scheme_byte is less than or equal to 57) or (nup_scheme_byte is greater than or equal to 65 and nup_scheme_byte is less than or equal to 90) or (nup_scheme_byte is greater than or equal to 97 and nup_scheme_byte is less than or equal to 122)
+            if nup_scheme_ok is no then
                 give back no
             end
             set nup_scheme_index to nup_scheme_index + 1
@@ -106,23 +148,132 @@ module net_uri_parse
         give back yes
     end
 
+    to is_forbidden_ascii_byte(byte, component)
+        if byte is less than 32 or byte is 32 or byte is 127 then
+            give back yes
+        end
+        if byte is 34 or byte is 60 or byte is 62 or byte is 92 or byte is 94 or byte is 96 or byte is 123 or byte is 124 or byte is 125 then
+            give back yes
+        end
+        if byte is 35 or byte is 91 or byte is 93 then
+            give back yes
+        end
+        if component is "userinfo" and byte is 64 then
+            give back yes
+        end
+        give back no
+    end
+
+    to is_forbidden_code_point(code_point)
+        if code_point is less than 32 or code_point is 32 or code_point is 127 then
+            give back yes
+        end
+        if code_point is greater than or equal to 128 and code_point is less than or equal to 159 then
+            give back yes
+        end
+        if code_point is 173 or code_point is 1564 or code_point is 1757 or code_point is 1807 or code_point is 2274 or code_point is 6158 then
+            give back yes
+        end
+        if code_point is greater than or equal to 8203 and code_point is less than or equal to 8207 then
+            give back yes
+        end
+        if code_point is greater than or equal to 8232 and code_point is less than or equal to 8238 then
+            give back yes
+        end
+        if code_point is greater than or equal to 8288 and code_point is less than or equal to 8303 then
+            give back yes
+        end
+        if code_point is 65279 then
+            give back yes
+        end
+        if code_point is greater than or equal to 65529 and code_point is less than or equal to 65531 then
+            give back yes
+        end
+        if code_point is 69821 or code_point is 69837 then
+            give back yes
+        end
+        if code_point is greater than or equal to 78896 and code_point is less than or equal to 78911 then
+            give back yes
+        end
+        if code_point is greater than or equal to 113824 and code_point is less than or equal to 113827 then
+            give back yes
+        end
+        if code_point is greater than or equal to 119155 and code_point is less than or equal to 119162 then
+            give back yes
+        end
+        if code_point is 917505 then
+            give back yes
+        end
+        if code_point is greater than or equal to 917536 and code_point is less than or equal to 917631 then
+            give back yes
+        end
+        give back no
+    end
+
+    to utf8_code_point_at(data, index)
+        set nup_utf8_b0 to data[index]
+        if nup_utf8_b0 is less than 128 then
+            give back [nup_utf8_b0, index + 1]
+        end
+        set nup_utf8_needed to 0
+        set nup_utf8_code_point to 0
+        if nup_utf8_b0 is greater than or equal to 194 and nup_utf8_b0 is less than or equal to 223 then
+            set nup_utf8_needed to 2
+            set nup_utf8_code_point to nup_utf8_b0 - 192
+        else if nup_utf8_b0 is greater than or equal to 224 and nup_utf8_b0 is less than or equal to 239 then
+            set nup_utf8_needed to 3
+            set nup_utf8_code_point to nup_utf8_b0 - 224
+        else if nup_utf8_b0 is greater than or equal to 240 and nup_utf8_b0 is less than or equal to 244 then
+            set nup_utf8_needed to 4
+            set nup_utf8_code_point to nup_utf8_b0 - 240
+        else
+            give back [65533, index + 1]
+        end
+        set nup_utf8_index to index + 1
+        set nup_utf8_seen to 1
+        while nup_utf8_seen is less than nup_utf8_needed
+            if nup_utf8_index is greater than or equal to length(data) then
+                give back [65533, length(data)]
+            end
+            set nup_utf8_byte to data[nup_utf8_index]
+            if nup_utf8_byte is less than 128 or nup_utf8_byte is greater than 191 then
+                give back [65533, index + 1]
+            end
+            set nup_utf8_code_point to nup_utf8_code_point * 64 + nup_utf8_byte - 128
+            set nup_utf8_index to nup_utf8_index + 1
+            set nup_utf8_seen to nup_utf8_seen + 1
+        end
+        give back [nup_utf8_code_point, nup_utf8_index]
+    end
+
     to validate_percent_encoding(value, component)
         if not is_text(value) then
             give back value
         end
+        set nup_vpe_data to bytes.from_text(value)
         set nup_vpe_index to 0
-        set nup_vpe_total to length(value)
+        set nup_vpe_total to length(nup_vpe_data)
         while nup_vpe_index is less than nup_vpe_total
-            if text.slice(value, nup_vpe_index, 1) is "%" then
+            set nup_vpe_byte to nup_vpe_data[nup_vpe_index]
+            if nup_vpe_byte is 37 then
                 if nup_vpe_index + 2 is greater than or equal to nup_vpe_total then
                     refuse("invalid percent-encoding in " + component)
                 end
-                if not (is_hex_digit(text.slice(value, nup_vpe_index + 1, 1)) and is_hex_digit(text.slice(value, nup_vpe_index + 2, 1))) then
+                if not (is_hex_byte(nup_vpe_data[nup_vpe_index + 1]) and is_hex_byte(nup_vpe_data[nup_vpe_index + 2])) then
                     refuse("invalid percent-encoding in " + component)
                 end
                 set nup_vpe_index to nup_vpe_index + 3
-            else
+            else if nup_vpe_byte is less than 128 then
+                if is_forbidden_ascii_byte(nup_vpe_byte, component) then
+                    refuse("invalid character in " + component)
+                end
                 set nup_vpe_index to nup_vpe_index + 1
+            else
+                set nup_vpe_decoded to utf8_code_point_at(nup_vpe_data, nup_vpe_index)
+                if is_forbidden_code_point(nup_vpe_decoded[0]) then
+                    refuse("invalid character in " + component)
+                end
+                set nup_vpe_index to nup_vpe_decoded[1]
             end
         end
         give back value
@@ -133,32 +284,35 @@ module net_uri_parse
             give back value
         end
         validate_percent_encoding(value, "component")
-        set nup_pn_output to ""
+        set nup_pn_data to bytes.from_text(value)
+        set nup_pn_output to []
         set nup_pn_index to 0
-        set nup_pn_total to length(value)
+        set nup_pn_total to length(nup_pn_data)
         while nup_pn_index is less than nup_pn_total
-            set nup_pn_character to text.slice(value, nup_pn_index, 1)
-            if nup_pn_character is "%" and nup_pn_index + 2 is less than nup_pn_total then
-                set nup_pn_high_text to text.slice(value, nup_pn_index + 1, 1)
-                set nup_pn_low_text to text.slice(value, nup_pn_index + 2, 1)
-                if is_hex_digit(nup_pn_high_text) and is_hex_digit(nup_pn_low_text) then
-                    set nup_pn_byte to hex_value(nup_pn_high_text) * 16 + hex_value(nup_pn_low_text)
-                    if is_unreserved_byte(nup_pn_byte) then
-                        set nup_pn_output to nup_pn_output + bytes.text([nup_pn_byte])
+            set nup_pn_byte to nup_pn_data[nup_pn_index]
+            if nup_pn_byte is 37 and nup_pn_index + 2 is less than nup_pn_total then
+                set nup_pn_high to hex_byte_value(nup_pn_data[nup_pn_index + 1])
+                set nup_pn_low to hex_byte_value(nup_pn_data[nup_pn_index + 2])
+                if nup_pn_high is not nothing and nup_pn_low is not nothing then
+                    set nup_pn_decoded to nup_pn_high * 16 + nup_pn_low
+                    if is_unreserved_byte(nup_pn_decoded) then
+                        append("nup_pn_output", nup_pn_decoded)
                     else
-                        set nup_pn_output to nup_pn_output + "%" + uppercase(hex.encode([nup_pn_byte]))
+                        append("nup_pn_output", 37)
+                        append("nup_pn_output", hex_digit_byte(nup_pn_high))
+                        append("nup_pn_output", hex_digit_byte(nup_pn_low))
                     end
                     set nup_pn_index to nup_pn_index + 3
                 else
-                    set nup_pn_output to nup_pn_output + nup_pn_character
+                    append("nup_pn_output", nup_pn_byte)
                     set nup_pn_index to nup_pn_index + 1
                 end
             else
-                set nup_pn_output to nup_pn_output + nup_pn_character
+                append("nup_pn_output", nup_pn_byte)
                 set nup_pn_index to nup_pn_index + 1
             end
         end
-        give back nup_pn_output
+        give back bytes.text(nup_pn_output)
     end
 
     to normalize_host(value)
@@ -168,32 +322,35 @@ module net_uri_parse
         if starts_with(value, "[") then
             give back lowercase(value)
         end
-        set nup_nh_output to ""
+        set nup_nh_data to bytes.from_text(value)
+        set nup_nh_output to []
         set nup_nh_index to 0
-        set nup_nh_total to length(value)
+        set nup_nh_total to length(nup_nh_data)
         while nup_nh_index is less than nup_nh_total
-            set nup_nh_character to text.slice(value, nup_nh_index, 1)
-            if nup_nh_character is "%" and nup_nh_index + 2 is less than nup_nh_total then
-                set nup_nh_high_text to text.slice(value, nup_nh_index + 1, 1)
-                set nup_nh_low_text to text.slice(value, nup_nh_index + 2, 1)
-                if is_hex_digit(nup_nh_high_text) and is_hex_digit(nup_nh_low_text) then
-                    set nup_nh_byte to hex_value(nup_nh_high_text) * 16 + hex_value(nup_nh_low_text)
-                    if is_unreserved_byte(nup_nh_byte) then
-                        set nup_nh_output to nup_nh_output + lowercase(bytes.text([nup_nh_byte]))
+            set nup_nh_byte to nup_nh_data[nup_nh_index]
+            if nup_nh_byte is 37 and nup_nh_index + 2 is less than nup_nh_total then
+                set nup_nh_high to hex_byte_value(nup_nh_data[nup_nh_index + 1])
+                set nup_nh_low to hex_byte_value(nup_nh_data[nup_nh_index + 2])
+                if nup_nh_high is not nothing and nup_nh_low is not nothing then
+                    set nup_nh_decoded to nup_nh_high * 16 + nup_nh_low
+                    if is_unreserved_byte(nup_nh_decoded) then
+                        append("nup_nh_output", lowercase_byte(nup_nh_decoded))
                     else
-                        set nup_nh_output to nup_nh_output + "%" + uppercase(hex.encode([nup_nh_byte]))
+                        append("nup_nh_output", 37)
+                        append("nup_nh_output", hex_digit_byte(nup_nh_high))
+                        append("nup_nh_output", hex_digit_byte(nup_nh_low))
                     end
                     set nup_nh_index to nup_nh_index + 3
                 else
-                    set nup_nh_output to nup_nh_output + lowercase(nup_nh_character)
+                    append("nup_nh_output", lowercase_byte(nup_nh_byte))
                     set nup_nh_index to nup_nh_index + 1
                 end
             else
-                set nup_nh_output to nup_nh_output + lowercase(nup_nh_character)
+                append("nup_nh_output", lowercase_byte(nup_nh_byte))
                 set nup_nh_index to nup_nh_index + 1
             end
         end
-        give back nup_nh_output
+        give back bytes.text(nup_nh_output)
     end
 
     to is_reg_name_character(character)
@@ -452,63 +609,74 @@ module net_uri_parse
                 refuse("invalid character in host")
             end
         end
-        give back lowercase(host)
+        give back normalize_host(host)
     end
 
-    to remove_last_segment(value)
-        set nup_rls_slash to text.last_index_of(value, "/")
-        if nup_rls_slash is nothing then
-            give back ""
+    to reconstruct_segments(segments, parents, top)
+        set nup_rs_chain to []
+        set nup_rs_cursor to top
+        while nup_rs_cursor is greater than or equal to 0
+            append("nup_rs_chain", segments[nup_rs_cursor])
+            set nup_rs_cursor to parents[nup_rs_cursor]
         end
-        give back text.slice(value, 0, nup_rls_slash)
+        set nup_rs_output to []
+        set nup_rs_index to length(nup_rs_chain) - 1
+        while nup_rs_index is greater than or equal to 0
+            append("nup_rs_output", nup_rs_chain[nup_rs_index])
+            set nup_rs_index to nup_rs_index - 1
+        end
+        give back nup_rs_output
     end
 
     to remove_dot_segments(path)
-        set nup_dots_input to path
-        set nup_dots_output to ""
-        while length(nup_dots_input) is greater than 0
-            if starts_with(nup_dots_input, "../") then
-                set nup_dots_input to text.slice(nup_dots_input, 3, length(nup_dots_input) - 3)
-            else if starts_with(nup_dots_input, "./") then
-                set nup_dots_input to text.slice(nup_dots_input, 2, length(nup_dots_input) - 2)
-            else if starts_with(nup_dots_input, "/./") then
-                set nup_dots_input to "/" + text.slice(nup_dots_input, 3, length(nup_dots_input) - 3)
-            else if nup_dots_input is "/." then
-                set nup_dots_input to "/"
-            else if starts_with(nup_dots_input, "/../") then
-                set nup_dots_input to "/" + text.slice(nup_dots_input, 4, length(nup_dots_input) - 4)
-                set nup_dots_output to remove_last_segment(nup_dots_output)
-            else if nup_dots_input is "/.." then
-                set nup_dots_input to "/"
-                set nup_dots_output to remove_last_segment(nup_dots_output)
-            else if nup_dots_input is "." or nup_dots_input is ".." then
-                set nup_dots_input to ""
-            else
-                set nup_dots_first to ""
-                if starts_with(nup_dots_input, "/") then
-                    set nup_dots_rest to text.slice(nup_dots_input, 1, length(nup_dots_input) - 1)
-                    set nup_dots_slash to text.index_of(nup_dots_rest, "/")
-                    if nup_dots_slash is nothing then
-                        set nup_dots_first to nup_dots_input
-                        set nup_dots_input to ""
-                    else
-                        set nup_dots_first to text.slice(nup_dots_input, 0, nup_dots_slash + 1)
-                        set nup_dots_input to text.slice(nup_dots_input, nup_dots_slash + 1, length(nup_dots_input) - nup_dots_slash - 1)
-                    end
-                else
-                    set nup_dots_slash to text.index_of(nup_dots_input, "/")
-                    if nup_dots_slash is nothing then
-                        set nup_dots_first to nup_dots_input
-                        set nup_dots_input to ""
-                    else
-                        set nup_dots_first to text.slice(nup_dots_input, 0, nup_dots_slash)
-                        set nup_dots_input to text.slice(nup_dots_input, nup_dots_slash, length(nup_dots_input) - nup_dots_slash)
+        if path is "" then
+            give back ""
+        end
+        set nup_dots_absolute to starts_with(path, "/")
+        set nup_dots_parts to text.split(path, "/")
+        set nup_dots_index to 0
+        if nup_dots_absolute then
+            set nup_dots_index to 1
+        end
+        set nup_dots_segments to []
+        set nup_dots_parents to []
+        set nup_dots_top to -1
+        set nup_dots_rooted to nup_dots_absolute
+        set nup_dots_total to length(nup_dots_parts)
+        while nup_dots_index is less than nup_dots_total
+            set nup_dots_segment to nup_dots_parts[nup_dots_index]
+            set nup_dots_is_last to nup_dots_index is nup_dots_total - 1
+            if nup_dots_segment is "." then
+                if nup_dots_is_last then
+                    append("nup_dots_segments", "")
+                    append("nup_dots_parents", nup_dots_top)
+                    set nup_dots_top to length(nup_dots_segments) - 1
+                end
+            else if nup_dots_segment is ".." then
+                if nup_dots_top is greater than or equal to 0 then
+                    set nup_dots_top to nup_dots_parents[nup_dots_top]
+                    if nup_dots_top is less than 0 then
+                        set nup_dots_rooted to yes
                     end
                 end
-                set nup_dots_output to nup_dots_output + nup_dots_first
+                if nup_dots_is_last then
+                    append("nup_dots_segments", "")
+                    append("nup_dots_parents", nup_dots_top)
+                    set nup_dots_top to length(nup_dots_segments) - 1
+                end
+            else
+                append("nup_dots_segments", nup_dots_segment)
+                append("nup_dots_parents", nup_dots_top)
+                set nup_dots_top to length(nup_dots_segments) - 1
             end
+            set nup_dots_index to nup_dots_index + 1
         end
-        give back nup_dots_output
+        set nup_dots_output to reconstruct_segments(nup_dots_segments, nup_dots_parents, nup_dots_top)
+        set nup_dots_joined to join(nup_dots_output, "/")
+        if nup_dots_rooted then
+            give back "/" + nup_dots_joined
+        end
+        give back nup_dots_joined
     end
 
     to drop_last_item(items)
@@ -516,7 +684,7 @@ module net_uri_parse
         set nup_dli_index to 0
         set nup_dli_limit to length(items) - 1
         while nup_dli_index is less than nup_dli_limit
-            set nup_dli_result to push(nup_dli_result, items[nup_dli_index])
+            append("nup_dli_result", items[nup_dli_index])
             set nup_dli_index to nup_dli_index + 1
         end
         give back nup_dli_result
@@ -527,7 +695,9 @@ module net_uri_parse
             give back ""
         end
         set nup_nrp_parts to text.split(path, "/")
-        set nup_nrp_output to []
+        set nup_nrp_segments to []
+        set nup_nrp_parents to []
+        set nup_nrp_top to -1
         set nup_nrp_index to 0
         set nup_nrp_total to length(nup_nrp_parts)
         while nup_nrp_index is less than nup_nrp_total
@@ -535,27 +705,34 @@ module net_uri_parse
             set nup_nrp_is_last to nup_nrp_index is nup_nrp_total - 1
             if nup_nrp_segment is "." then
                 if nup_nrp_is_last then
-                    set nup_nrp_output to push(nup_nrp_output, "")
+                    append("nup_nrp_segments", "")
+                    append("nup_nrp_parents", nup_nrp_top)
+                    set nup_nrp_top to length(nup_nrp_segments) - 1
                 end
             else if nup_nrp_segment is ".." then
                 set nup_nrp_can_cancel to no
-                if length(nup_nrp_output) is greater than 0 then
-                    if nup_nrp_output[length(nup_nrp_output) - 1] is not ".." then
+                if nup_nrp_top is greater than or equal to 0 then
+                    if nup_nrp_segments[nup_nrp_top] is not ".." then
                         set nup_nrp_can_cancel to yes
                     end
                 end
                 if nup_nrp_can_cancel is yes then
-                    if nup_nrp_is_last is no or nup_nrp_output[length(nup_nrp_output) - 1] is not "" then
-                        set nup_nrp_output to drop_last_item(nup_nrp_output)
+                    if nup_nrp_is_last is no or nup_nrp_segments[nup_nrp_top] is not "" then
+                        set nup_nrp_top to nup_nrp_parents[nup_nrp_top]
                     end
                 else
-                    set nup_nrp_output to push(nup_nrp_output, "..")
+                    append("nup_nrp_segments", "..")
+                    append("nup_nrp_parents", nup_nrp_top)
+                    set nup_nrp_top to length(nup_nrp_segments) - 1
                 end
             else
-                set nup_nrp_output to push(nup_nrp_output, nup_nrp_segment)
+                append("nup_nrp_segments", nup_nrp_segment)
+                append("nup_nrp_parents", nup_nrp_top)
+                set nup_nrp_top to length(nup_nrp_segments) - 1
             end
             set nup_nrp_index to nup_nrp_index + 1
         end
+        set nup_nrp_output to reconstruct_segments(nup_nrp_segments, nup_nrp_parents, nup_nrp_top)
         give back join(nup_nrp_output, "/")
     end
 
@@ -570,12 +747,33 @@ module net_uri_parse
         if value is "" then
             give back nothing
         end
-        if not is_all_digits(value) then
-            refuse("invalid port '" + value + "'")
+        set nup_port_data to bytes.from_text(value)
+        set nup_port_total to length(nup_port_data)
+        set nup_port_index to 0
+        while nup_port_index is less than nup_port_total
+            if nup_port_data[nup_port_index] is less than 48 or nup_port_data[nup_port_index] is greater than 57 then
+                refuse("invalid port '" + value + "'")
+            end
+            set nup_port_index to nup_port_index + 1
         end
-        set nup_port_number to to_number(value)
-        if nup_port_number is less than 0 or nup_port_number is greater than 65535 then
-            refuse("port " + value + " is outside 0 to 65535")
+        set nup_port_first to 0
+        while nup_port_first is less than nup_port_total
+            if nup_port_data[nup_port_first] is not 48 then
+                break
+            end
+            set nup_port_first to nup_port_first + 1
+        end
+        if nup_port_first is nup_port_total then
+            give back 0
+        end
+        set nup_port_significant to nup_port_total - nup_port_first
+        if nup_port_significant is greater than 5 then
+            refuse("port is outside 0 to 65535")
+        end
+        set nup_port_digits to text.slice(value, nup_port_first, nup_port_significant)
+        set nup_port_number to to_number(nup_port_digits)
+        if nup_port_number is greater than 65535 then
+            refuse("port is outside 0 to 65535")
         end
         give back nup_port_number
     end
@@ -667,20 +865,24 @@ module net_uri_parse
 
         if nup_fmt_authority is not nothing then
             set nup_fmt_output to nup_fmt_output + "//"
-            if nup_fmt_username is not nothing then
-                set nup_fmt_output to nup_fmt_output + to_text(nup_fmt_username)
-                if nup_fmt_password is not nothing then
-                    set nup_fmt_output to nup_fmt_output + ":" + to_text(nup_fmt_password)
+            if nup_fmt_username is nothing and nup_fmt_userinfo is nothing and nup_fmt_host is nothing and nup_fmt_port is nothing then
+                set nup_fmt_output to nup_fmt_output + to_text(nup_fmt_authority)
+            else
+                if nup_fmt_username is not nothing then
+                    set nup_fmt_output to nup_fmt_output + to_text(nup_fmt_username)
+                    if nup_fmt_password is not nothing then
+                        set nup_fmt_output to nup_fmt_output + ":" + to_text(nup_fmt_password)
+                    end
+                    set nup_fmt_output to nup_fmt_output + "@"
+                else if nup_fmt_userinfo is not nothing then
+                    set nup_fmt_output to nup_fmt_output + to_text(nup_fmt_userinfo) + "@"
                 end
-                set nup_fmt_output to nup_fmt_output + "@"
-            else if nup_fmt_userinfo is not nothing then
-                set nup_fmt_output to nup_fmt_output + to_text(nup_fmt_userinfo) + "@"
-            end
-            if nup_fmt_host is not nothing then
-                set nup_fmt_output to nup_fmt_output + to_text(nup_fmt_host)
-            end
-            if nup_fmt_port is not nothing then
-                set nup_fmt_output to nup_fmt_output + ":" + to_text(nup_fmt_port)
+                if nup_fmt_host is not nothing then
+                    set nup_fmt_output to nup_fmt_output + to_text(nup_fmt_host)
+                end
+                if nup_fmt_port is not nothing then
+                    set nup_fmt_output to nup_fmt_output + ":" + to_text(nup_fmt_port)
+                end
             end
         end
 
@@ -699,64 +901,141 @@ module net_uri_parse
         give back nup_fmt_output
     end
 
+    to bytes_text_lossy(data)
+        set nup_btl_fast to might fail bytes.text(data)
+        if nup_btl_fast is not nothing then
+            give back nup_btl_fast
+        end
+        set nup_btl_output to []
+        set nup_btl_index to 0
+        set nup_btl_total to length(data)
+        while nup_btl_index is less than nup_btl_total
+            set nup_btl_b0 to data[nup_btl_index]
+            if nup_btl_b0 is less than 128 then
+                append("nup_btl_output", nup_btl_b0)
+                set nup_btl_index to nup_btl_index + 1
+            else
+                set nup_btl_needed to 0
+                if nup_btl_b0 is greater than or equal to 194 and nup_btl_b0 is less than or equal to 223 then
+                    set nup_btl_needed to 2
+                else if nup_btl_b0 is greater than or equal to 224 and nup_btl_b0 is less than or equal to 239 then
+                    set nup_btl_needed to 3
+                else if nup_btl_b0 is greater than or equal to 240 and nup_btl_b0 is less than or equal to 244 then
+                    set nup_btl_needed to 4
+                end
+                if nup_btl_needed is 0 then
+                    append("nup_btl_output", 239)
+                    append("nup_btl_output", 191)
+                    append("nup_btl_output", 189)
+                    set nup_btl_index to nup_btl_index + 1
+                else
+                    set nup_btl_j to nup_btl_index + 1
+                    set nup_btl_seen to 1
+                    set nup_btl_ok to yes
+                    while nup_btl_seen is less than nup_btl_needed
+                        if nup_btl_j is greater than or equal to nup_btl_total then
+                            set nup_btl_ok to no
+                            break
+                        end
+                        set nup_btl_c to data[nup_btl_j]
+                        set nup_btl_allowed to yes
+                        if nup_btl_seen is 1 then
+                            if nup_btl_b0 is 224 then
+                                if nup_btl_c is less than 160 or nup_btl_c is greater than 191 then
+                                    set nup_btl_allowed to no
+                                end
+                            else if nup_btl_b0 is 237 then
+                                if nup_btl_c is less than 128 or nup_btl_c is greater than 159 then
+                                    set nup_btl_allowed to no
+                                end
+                            else if nup_btl_b0 is 240 then
+                                if nup_btl_c is less than 144 or nup_btl_c is greater than 191 then
+                                    set nup_btl_allowed to no
+                                end
+                            else if nup_btl_b0 is 244 then
+                                if nup_btl_c is less than 128 or nup_btl_c is greater than 143 then
+                                    set nup_btl_allowed to no
+                                end
+                            else
+                                if nup_btl_c is less than 128 or nup_btl_c is greater than 191 then
+                                    set nup_btl_allowed to no
+                                end
+                            end
+                        else
+                            if nup_btl_c is less than 128 or nup_btl_c is greater than 191 then
+                                set nup_btl_allowed to no
+                            end
+                        end
+                        if nup_btl_allowed is no then
+                            set nup_btl_ok to no
+                            break
+                        end
+                        set nup_btl_j to nup_btl_j + 1
+                        set nup_btl_seen to nup_btl_seen + 1
+                    end
+                    if nup_btl_ok is yes then
+                        set nup_btl_copy to nup_btl_index
+                        while nup_btl_copy is less than nup_btl_j
+                            append("nup_btl_output", data[nup_btl_copy])
+                            set nup_btl_copy to nup_btl_copy + 1
+                        end
+                        set nup_btl_index to nup_btl_j
+                    else
+                        append("nup_btl_output", 239)
+                        append("nup_btl_output", 191)
+                        append("nup_btl_output", 189)
+                        if nup_btl_j is greater than or equal to nup_btl_total then
+                            set nup_btl_index to nup_btl_total
+                        else
+                            set nup_btl_index to nup_btl_j
+                        end
+                    end
+                end
+            end
+        end
+        give back bytes.text(nup_btl_output)
+    end
+
     to percent_decode(value)
         if not is_text(value) then
             set nup_pd_text to to_text(value)
         else
             set nup_pd_text to value
         end
+        set nup_pd_data to bytes.from_text(nup_pd_text)
         set nup_pd_output to []
         set nup_pd_index to 0
-        set nup_pd_total to length(nup_pd_text)
+        set nup_pd_total to length(nup_pd_data)
         while nup_pd_index is less than nup_pd_total
-            set nup_pd_character to text.slice(nup_pd_text, nup_pd_index, 1)
-            if nup_pd_character is "+" then
-                set nup_pd_output to push(nup_pd_output, 32)
+            set nup_pd_byte to nup_pd_data[nup_pd_index]
+            if nup_pd_byte is 43 then
+                append("nup_pd_output", 32)
                 set nup_pd_index to nup_pd_index + 1
-            else if nup_pd_character is "%" then
+            else if nup_pd_byte is 37 then
                 if nup_pd_index + 2 is greater than or equal to nup_pd_total then
                     refuse("invalid percent-encoding at position " + to_text(nup_pd_index))
                 end
-                set nup_pd_high to hex_value(text.slice(nup_pd_text, nup_pd_index + 1, 1))
-                set nup_pd_low to hex_value(text.slice(nup_pd_text, nup_pd_index + 2, 1))
+                set nup_pd_high to hex_byte_value(nup_pd_data[nup_pd_index + 1])
+                set nup_pd_low to hex_byte_value(nup_pd_data[nup_pd_index + 2])
                 if nup_pd_high is nothing or nup_pd_low is nothing then
                     refuse("invalid percent-encoding at position " + to_text(nup_pd_index))
                 end
-                set nup_pd_output to push(nup_pd_output, nup_pd_high * 16 + nup_pd_low)
+                append("nup_pd_output", nup_pd_high * 16 + nup_pd_low)
                 set nup_pd_index to nup_pd_index + 3
             else
-                for each nup_pd_byte in bytes.from_text(nup_pd_character)
-                    set nup_pd_output to push(nup_pd_output, nup_pd_byte)
-                end
+                append("nup_pd_output", nup_pd_byte)
                 set nup_pd_index to nup_pd_index + 1
             end
         end
-        give back bytes.text(nup_pd_output)
-    end
-
-    to put_entry(entries, key, value)
-        set nup_put_result to []
-        set nup_put_found to no
-        for each nup_put_entry in entries
-            if nup_put_entry.key is key then
-                set nup_put_result to push(nup_put_result, {key: key, value: value})
-                set nup_put_found to yes
-            else
-                set nup_put_result to push(nup_put_result, nup_put_entry)
-            end
-        end
-        if nup_put_found is no then
-            set nup_put_result to push(nup_put_result, {key: key, value: value})
-        end
-        give back nup_put_result
+        give back bytes_text_lossy(nup_pd_output)
     end
 
     to entries_to_record(entries)
         set nup_record_names to []
         set nup_record_values to []
         for each nup_record_entry in entries
-            set nup_record_names to push(nup_record_names, nup_record_entry.key)
-            set nup_record_values to push(nup_record_values, nup_record_entry.value)
+            append("nup_record_names", nup_record_entry.key)
+            append("nup_record_values", nup_record_entry.value)
         end
         give back collections.namedtuple(nup_record_names, nup_record_values)
     end
@@ -788,18 +1067,63 @@ module net_uri_parse
                     set nup_qp_key to percent_decode(text.slice(nup_qp_part, 0, nup_qp_equals))
                     set nup_qp_value to percent_decode(text.slice(nup_qp_part, nup_qp_equals + 1, length(nup_qp_part) - nup_qp_equals - 1))
                 end
-                set nup_qp_result to push(nup_qp_result, [nup_qp_key, nup_qp_value])
+                append("nup_qp_result", [nup_qp_key, nup_qp_value])
             end
         end
         give back nup_qp_result
     end
 
-    to query_record(query)
-        set nup_qr_entries to []
-        for each nup_qr_pair in query_pairs(query)
-            set nup_qr_entries to put_entry(nup_qr_entries, nup_qr_pair[0], nup_qr_pair[1])
+    to query_record_from_pairs(pairs)
+        set nup_qr_total to length(pairs)
+        if nup_qr_total is 0 then
+            give back entries_to_record([])
         end
-        give back entries_to_record(nup_qr_entries)
+        set nup_qr_width to length(to_text(nup_qr_total))
+        set nup_qr_sortable to []
+        set nup_qr_index to 0
+        while nup_qr_index is less than nup_qr_total
+            set nup_qr_pair to pairs[nup_qr_index]
+            set nup_qr_position to to_text(nup_qr_index)
+            while length(nup_qr_position) is less than nup_qr_width
+                set nup_qr_position to "0" + nup_qr_position
+            end
+            append("nup_qr_sortable", {
+                key: nup_qr_pair[0],
+                value: nup_qr_pair[1],
+                index: nup_qr_index,
+                sort_key: hex.encode(bytes.from_text(nup_qr_pair[0])) + ":" + nup_qr_position
+            })
+            set nup_qr_index to nup_qr_index + 1
+        end
+        set nup_qr_sorted to sort(nup_qr_sortable, "sort_key")
+        set nup_qr_unique to []
+        set nup_qr_index to 0
+        set nup_qr_sorted_total to length(nup_qr_sorted)
+        while nup_qr_index is less than nup_qr_sorted_total
+            set nup_qr_first to nup_qr_sorted[nup_qr_index]
+            set nup_qr_last_index to nup_qr_index
+            while nup_qr_last_index + 1 is less than nup_qr_sorted_total
+                if nup_qr_sorted[nup_qr_last_index + 1].key is not nup_qr_first.key then
+                    break
+                end
+                set nup_qr_last_index to nup_qr_last_index + 1
+            end
+            set nup_qr_last to nup_qr_sorted[nup_qr_last_index]
+            append("nup_qr_unique", {key: nup_qr_first.key, value: nup_qr_last.value, first: nup_qr_first.index})
+            set nup_qr_index to nup_qr_last_index + 1
+        end
+        set nup_qr_ordered to sort(nup_qr_unique, "first")
+        set nup_qr_names to []
+        set nup_qr_values to []
+        for each nup_qr_entry in nup_qr_ordered
+            append("nup_qr_names", nup_qr_entry.key)
+            append("nup_qr_values", nup_qr_entry.value)
+        end
+        give back collections.namedtuple(nup_qr_names, nup_qr_values)
+    end
+
+    to query_record(query)
+        give back query_record_from_pairs(query_pairs(query))
     end
 
     to parse_uri(raw)
@@ -824,6 +1148,9 @@ module net_uri_parse
         if nup_parse_question_at is not nothing then
             set nup_parse_query to text.slice(nup_parse_text, nup_parse_question_at + 1, length(nup_parse_text) - nup_parse_question_at - 1)
             set nup_parse_text to text.slice(nup_parse_text, 0, nup_parse_question_at)
+        end
+        if nup_parse_query is not nothing then
+            validate_percent_encoding(nup_parse_query, "query")
         end
 
         set nup_parse_scheme to nothing
@@ -871,7 +1198,7 @@ module net_uri_parse
             set nup_parse_params to entries_to_record([])
         else
             set nup_parse_pairs to query_pairs(nup_parse_query)
-            set nup_parse_params to query_record(nup_parse_query)
+            set nup_parse_params to query_record_from_pairs(nup_parse_pairs)
         end
 
         set nup_parse_result to {
@@ -922,15 +1249,22 @@ module net_uri_parse
         set nup_norm_userinfo to nup_norm_parsed.userinfo
         if nup_norm_username is not nothing then
             set nup_norm_username to percent_normalize(nup_norm_username)
-        end
-        if nup_norm_password is not nothing then
-            set nup_norm_password to percent_normalize(nup_norm_password)
-        end
-        if nup_norm_userinfo is not nothing then
             if nup_norm_password is not nothing then
-                set nup_norm_userinfo to nup_norm_username + ":" + nup_norm_password
-            else
-                set nup_norm_userinfo to nup_norm_username
+                set nup_norm_password to percent_normalize(nup_norm_password)
+            end
+            if nup_norm_userinfo is not nothing then
+                if nup_norm_password is not nothing then
+                    set nup_norm_userinfo to nup_norm_username + ":" + nup_norm_password
+                else
+                    set nup_norm_userinfo to nup_norm_username
+                end
+            end
+        else
+            if nup_norm_password is not nothing then
+                set nup_norm_password to percent_normalize(nup_norm_password)
+            end
+            if nup_norm_userinfo is not nothing then
+                set nup_norm_userinfo to percent_normalize(nup_norm_userinfo)
             end
         end
 
@@ -983,7 +1317,7 @@ module net_uri_parse
         while nup_fem_index is less than nup_fem_total
             set nup_fem_item to items[nup_fem_index]
             if nup_fem_index is 0 or nup_fem_index is nup_fem_total - 1 or nup_fem_item is not "" then
-                set nup_fem_result to push(nup_fem_result, nup_fem_item)
+                append("nup_fem_result", nup_fem_item)
             end
             set nup_fem_index to nup_fem_index + 1
         end
@@ -993,9 +1327,10 @@ module net_uri_parse
     to resolve_relative_base_path(base_path, reference_path)
         set nup_rrp_base_parts to text.split(base_path, "/")
         set nup_rrp_base_total to length(nup_rrp_base_parts)
+        set nup_rrp_base_limit to nup_rrp_base_total
         if nup_rrp_base_total is greater than 0 then
             if nup_rrp_base_parts[nup_rrp_base_total - 1] is not "" then
-                set nup_rrp_base_parts to drop_last_item(nup_rrp_base_parts)
+                set nup_rrp_base_limit to nup_rrp_base_total - 1
             end
         end
 
@@ -1003,31 +1338,42 @@ module net_uri_parse
         if starts_with(reference_path, "/") then
             set nup_rrp_segments to text.split(reference_path, "/")
         else
-            for each nup_rrp_base_part in nup_rrp_base_parts
-                set nup_rrp_segments to push(nup_rrp_segments, nup_rrp_base_part)
+            set nup_rrp_base_index to 0
+            while nup_rrp_base_index is less than nup_rrp_base_limit
+                append("nup_rrp_segments", nup_rrp_base_parts[nup_rrp_base_index])
+                set nup_rrp_base_index to nup_rrp_base_index + 1
             end
-            for each nup_rrp_reference_part in text.split(reference_path, "/")
-                set nup_rrp_segments to push(nup_rrp_segments, nup_rrp_reference_part)
+            set nup_rrp_reference_parts to text.split(reference_path, "/")
+            set nup_rrp_reference_total to length(nup_rrp_reference_parts)
+            set nup_rrp_reference_index to 0
+            while nup_rrp_reference_index is less than nup_rrp_reference_total
+                append("nup_rrp_segments", nup_rrp_reference_parts[nup_rrp_reference_index])
+                set nup_rrp_reference_index to nup_rrp_reference_index + 1
             end
             set nup_rrp_segments to filter_empty_middle(nup_rrp_segments)
         end
 
-        set nup_rrp_output to []
+        set nup_rrp_segments_store to []
+        set nup_rrp_parents to []
+        set nup_rrp_top to -1
         for each nup_rrp_segment in nup_rrp_segments
             if nup_rrp_segment is ".." then
-                if length(nup_rrp_output) is greater than 0 then
-                    set nup_rrp_output to drop_last_item(nup_rrp_output)
+                if nup_rrp_top is greater than or equal to 0 then
+                    set nup_rrp_top to nup_rrp_parents[nup_rrp_top]
                 end
             else if nup_rrp_segment is not "." then
-                set nup_rrp_output to push(nup_rrp_output, nup_rrp_segment)
+                append("nup_rrp_segments_store", nup_rrp_segment)
+                append("nup_rrp_parents", nup_rrp_top)
+                set nup_rrp_top to length(nup_rrp_segments_store) - 1
             end
         end
 
+        set nup_rrp_output to reconstruct_segments(nup_rrp_segments_store, nup_rrp_parents, nup_rrp_top)
         set nup_rrp_segment_total to length(nup_rrp_segments)
         if nup_rrp_segment_total is greater than 0 then
             set nup_rrp_last to nup_rrp_segments[nup_rrp_segment_total - 1]
             if nup_rrp_last is "." or nup_rrp_last is ".." then
-                set nup_rrp_output to push(nup_rrp_output, "")
+                append("nup_rrp_output", "")
             end
         end
 
@@ -1055,9 +1401,6 @@ module net_uri_parse
         end
         if not is_text(reference_text) then
             refuse("join_uri expects a text reference URI")
-        end
-        if base_text is "" then
-            give back reference_text
         end
 
         set nup_join_base to parse_uri(base_text)

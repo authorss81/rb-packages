@@ -46,28 +46,30 @@ Parses a URI reference into a record with these fields:
 | `query_pairs` | Ordered list of decoded `[name, value]` pairs |
 | `href` | Re-serialized URI |
 
-Malformed ports, out-of-range ports, malformed IP literals (IPv6, embedded IPv4, zone identifiers, and IPvFuture), unclosed IPv6 brackets, and non-text input are rejected with a catchable runtime failure. IPv6 zone identifiers require the RFC 6874 `%25` separator followed by one or more unreserved characters or percent-encoded octets, and incomplete or non-hex percent escapes in user-info, path, query, or fragment are rejected.
+Malformed ports, out-of-range ports, malformed IP literals (IPv6, embedded IPv4, zone identifiers, and IPvFuture), unclosed IPv6 brackets, and non-text input are rejected with a catchable runtime failure. IPv6 zone identifiers require the RFC 6874 `%25` separator followed by one or more unreserved characters or percent-encoded octets, and incomplete or non-hex percent escapes in user-info, path, query, or fragment are rejected. Raw spaces, control characters (C0, C1, DEL, and Unicode format controls), backslashes, and unwise delimiters (`<`, `>`, `"`, `{`, `}`, `|`, `^`, and a backtick) in user-info, path, query, or fragment are rejected too. Raw `#`, `[`, and `]` are rejected outside their structural roles, and raw `@` is rejected in user-info; use `%40` instead. Reg-name hosts are percent-canonicalized with the same rules as `normalize_uri`, so a parsed host and a normalized host agree. Invalid UTF-8 percent escapes in decoded query names and values are replaced with U+FFFD instead of failing; malformed hex escapes are still rejected.
 
 ### `normalize_uri(uri_or_record)`
 
 Applies RFC 3986 syntax-based normalization to a text URI or to a record returned by `parse_uri`:
 
 - lowercases the scheme and host;
+- canonicalizes percent-encoded reg-name hosts the same way as `parse_uri`;
 - removes the default port for `http`, `https`, `ftp`, `ws`, and `wss`;
 - decodes percent-encoded unreserved characters and uppercases remaining escapes;
 - removes `.` and `..` path segments while preserving leading `../` and trailing separators in relative paths;
+- applies the same forbidden raw character checks as `parse_uri`;
 
 ### `join_uri(base, reference)`
 
-Resolves a URI reference against a base URI using RFC 3986 section 5.2, including authority replacement, query inheritance, fragment replacement, and dot-segment removal. When the base is itself relative (no scheme or authority), excess `..` segments are clamped at the root while the resolved path stays relative.
+Resolves a URI reference against a base URI using RFC 3986 section 5.2, including authority replacement, query inheritance, fragment replacement, and dot-segment removal. Both arguments are parsed and validated; an empty base is no longer passed through verbatim. When the base has no scheme or authority, excess `..` segments are clamped at the root. If no parent segment remains, the result uses `/` (for example, `join_uri("", "a/../b")` returns `/b`).
 
 ### `query_pairs(query)`
 
-Decodes an `application/x-www-form-urlencoded` query into an ordered list of `[name, value]` pairs. A leading `?` is accepted, `+` becomes a space, duplicate names are preserved, bare names become empty values, and invalid percent escapes are rejected.
+Decodes an `application/x-www-form-urlencoded` query into an ordered list of `[name, value]` pairs. A leading `?` is accepted, `+` becomes a space, duplicate names are preserved, bare names become empty values, and malformed percent escapes are rejected. Validly formatted escapes that do not form valid UTF-8 are decoded lossily with U+FFFD replacement characters.
 
 ### `format_uri(record)`
 
-Serializes a record with the component fields used by `parse_uri`.
+Serializes a record with the component fields used by `parse_uri`. This is a formatter, not a validator or sanitizer: callers are responsible for supplying well-formed fields, and malformed records may produce malformed URIs. When `username`, `userinfo`, `host`, and `port` are all `nothing`, the raw `authority` field is serialized as-is; otherwise the individual component fields take precedence. Records returned by `parse_uri` round-trip through `format_uri`.
 
 ## License
 

@@ -108,13 +108,22 @@ test "net_uri_parse: parse user information and empty port"
     expect uri.href to be "http://user:pw@example.com/x"
 end
 
-test "net_uri_parse: parse user information containing an at sign"
+test "net_uri_parse: parse rejects raw at signs in user information and accepts escaped ones"
     import net_uri_parse as U
-    set uri to U.parse_uri("http://a@b:pw@example.com/x")
-    expect uri.userinfo to be "a@b:pw"
-    expect uri.username to be "a@b"
+    set caught to no
+    try
+        set uri to U.parse_uri("http://a@b:pw@example.com/x")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set uri to U.parse_uri("http://a%40b:pw@example.com/x")
+    expect uri.userinfo to be "a%40b:pw"
+    expect uri.username to be "a%40b"
     expect uri.password to be "pw"
     expect uri.host to be "example.com"
+    expect uri.href to be "http://a%40b:pw@example.com/x"
 end
 
 test "net_uri_parse: parse decodes query parameters"
@@ -514,8 +523,23 @@ test "net_uri_parse: join resolves relative bases with absolute references"
     expect U.join_uri("a/b/", "../c") to be "a/c"
     expect U.join_uri("a//b/c", "../d") to be "a/d"
     expect U.join_uri("a/b/c", "../../g?x=1#f") to be "g?x=1#f"
-    expect U.join_uri("", "..") to be ".."
-    expect U.join_uri("", "a/../b") to be "a/../b"
+    expect U.join_uri("", "..") to be "/"
+    expect U.join_uri("", "a/../b") to be "/b"
+    set caught to no
+    try
+        U.join_uri("", "http://x/a b")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        U.join_uri("", "http://x/a" + bytes.text([0]) + "b")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    expect U.join_uri("", "http://EXAMPLE.COM:80/a/../b") to be "http://example.com:80/b"
 end
 
 test "net_uri_parse: parse accepts valid IP literals"
@@ -624,4 +648,514 @@ test "net_uri_parse: parse rejects IPv4-in-IPv6 octets above the boundary"
         end
         expect caught to be yes
     end
+end
+
+test "net_uri_parse: parse rejects raw whitespace control and unsafe characters"
+    import net_uri_parse as U
+    set backtick to bytes.text([96])
+    set open_brace to bytes.text([123])
+    set close_brace to bytes.text([125])
+    set backslash to bytes.text([92])
+    set quote to bytes.text([34])
+    set bads to [
+        "http://example.com/a b",
+        "http://example.com/a\tb",
+        "http://example.com/a\nb",
+        "http://example.com/?a b",
+        "http://example.com/?a\tb",
+        "http://example.com/?a\nb",
+        "http://example.com/#a b",
+        "http://example.com/#a\tb",
+        "http://us er@example.com/",
+        "http://us\ter@example.com/",
+        "http://example.com/<x>",
+        "http://example.com/>x<",
+        "http://example.com/a|b",
+        "http://example.com/a^b",
+        "http://example.com/a" + backtick + "b",
+        "http://example.com/a" + open_brace + "b" + close_brace,
+        "http://example.com/a" + backslash + "b",
+        "http://example.com/a" + quote + "b",
+        "http://example.com/?q=" + backslash,
+        "http://example.com/#" + open_brace,
+        "http://us" + backslash + "er@example.com/"
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            set uri to U.parse_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse: normalize rejects raw whitespace and unsafe characters"
+    import net_uri_parse as U
+    set bads to [
+        "http://example.com/a b",
+        "http://example.com/?a b",
+        "http://example.com/#a b",
+        "http://us er@example.com/",
+        "http://example.com/a" + bytes.text([92]) + "b",
+        "http://example.com/a" + bytes.text([124]) + "b"
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            U.normalize_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse: parse rejects invalid percent escapes across every component"
+    import net_uri_parse as U
+    set bads to [
+        "http://example.com/%G0",
+        "http://example.com/%0G",
+        "http://example.com/?a=%G0",
+        "http://example.com/?a=%0G",
+        "http://example.com/#%G0",
+        "http://example.com/#%0G",
+        "http://us%G0er@example.com/",
+        "http://us%0Ger@example.com/",
+        "http://ex%G0ample.com/",
+        "http://ex%0Gample.com/",
+        "http://[::1%25eth%G0]/x",
+        "http://[::1%25eth%0G]/x"
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            set uri to U.parse_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse: parse round trips edge-case references and components"
+    import net_uri_parse as U
+    set cases to [
+        "http://example.com",
+        "http://example.com/",
+        "http://example.com:0/",
+        "http://example.com:65535/x",
+        "file:///tmp/a%20b",
+        "//cdn.example.com/x",
+        "../a/./b",
+        "mailto:user@example.com?subject=hi#f",
+        "urn:example:a%2Fb?q=%7e#%2f",
+        "http://user:@example.com/",
+        "http://:pw@example.com/",
+        "http://a%40b:pw@example.com/",
+        "http://example.com/?#",
+        "http://[::1]:8080/x",
+        "http://[fe80::1%25eth0]/x",
+        "http://[v1.a]/x",
+        "http://example.com/a!$&'()*+,;=:@~",
+        "http://example.com/?a=1&b=two+words",
+        "http://example.com/#frag?x/y",
+        "http://example.com/café?q=é#é"
+    ]
+    for each c in cases
+        set parsed to U.parse_uri(c)
+        expect U.format_uri(parsed) to be parsed.href
+        set reparsed to U.parse_uri(parsed.href)
+        expect reparsed.href to be parsed.href
+    end
+end
+
+test "net_uri_parse: parse accepts valid IP literals with zones and IPvFuture"
+    import net_uri_parse as U
+    set goods to [
+        "http://[::ffff:192.168.1.1%25eth0]/x",
+        "http://[fe80::1%25en-0]/x",
+        "http://[fe80::1%25en%2D0]/x",
+        "http://[1:2:3:4:5:6:7::]/x",
+        "http://[::1:2:3:4:5:6:7]/x",
+        "http://[v1.!$&'()*+,;=:]/x"
+    ]
+    for each good in goods
+        set uri to U.parse_uri(good)
+        expect uri.host is nothing to be no
+    end
+    expect U.parse_uri("http://[FE80::1%25ETH0]/x").host to be "[fe80::1%25eth0]"
+    expect U.parse_uri("http://[vF.Foo:Bar]/x").host to be "[vf.foo:bar]"
+end
+
+test "net_uri_parse: parse rejects additional malformed IP literals and zones"
+    import net_uri_parse as U
+    set bads to [
+        "http://[1:2:3]/x",
+        "http://[:1:2:3:4:5:6:7]/x",
+        "http://[1:2:3:4:5:6:7:]/x",
+        "http://[::ffff:1.2.3]/x",
+        "http://[::ffff:1.2.3.4.5]/x",
+        "http://[::ffff:1.2.3.4x]/x",
+        "http://[1.2.3.4]/x",
+        "http://[vG.a]/x",
+        "http://[v1.a%20]/x",
+        "http://[v1.a/b]/x",
+        "http://[v1]/x",
+        "http://[fe80::1%25eth0!]/x",
+        "http://[fe80::1%25eth0%2]/x",
+        "http://[fe80::1%25eth0%zz]/x",
+        "http://[fe80::1%25]/x"
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            set uri to U.parse_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse: parse rejects additional malformed ports"
+    import net_uri_parse as U
+    set bads to [
+        "http://example.com:+80/x",
+        "http://example.com: 80/x",
+        "http://example.com:80 /x",
+        "http://example.com:8,0/x",
+        "http://example.com:8.0/x",
+        "http://example.com:0x50/x",
+        "http://example.com:8_0/x",
+        "http://example.com:80a/x",
+        "http://example.com:8[0]/x",
+        "http://[::1]:+80/x",
+        "http://[::1]:80a/x"
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            set uri to U.parse_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse: query_pairs handles plus equals and empty-name edges"
+    import net_uri_parse as U
+    expect U.query_pairs("+") to be [[" ", ""]]
+    expect U.query_pairs("+=+") to be [[" ", " "]]
+    expect U.query_pairs("a=%2B") to be [["a", "+"]]
+    expect U.query_pairs("a=+") to be [["a", " "]]
+    expect U.query_pairs("a=%20") to be [["a", " "]]
+    expect U.query_pairs("=") to be [["", ""]]
+    expect U.query_pairs("=&=") to be [["", ""], ["", ""]]
+    expect U.query_pairs("a==b") to be [["a", "=b"]]
+    expect U.query_pairs("a=b=c") to be [["a", "b=c"]]
+    expect U.query_pairs("a=1&a=2") to be [["a", "1"], ["a", "2"]]
+    expect U.query_pairs("café=é") to be [["café", "é"]]
+    expect U.query_pairs("a=%00") to be [["a", bytes.text([0])]]
+end
+
+test "net_uri_parse: parse records decoded query names that are not identifiers"
+    import net_uri_parse as U
+    set uri to U.parse_uri("https://example.com/?1=one&%20=space&a-b=dash&a.b=dot&caf%C3%A9=ok")
+    expect length(uri.query_pairs) to be 5
+    expect keys(uri.query_params) to be ["1", " ", "a-b", "a.b", "café"]
+    expect uri.query_pairs[0] to be ["1", "one"]
+    expect uri.query_pairs[4] to be ["café", "ok"]
+end
+
+test "net_uri_parse: normalize handles additional syntax boundaries"
+    import net_uri_parse as U
+    expect U.normalize_uri("http://example.com/a%20b") to be "http://example.com/a%20b"
+    expect U.normalize_uri("http://example.com/a%2Db") to be "http://example.com/a-b"
+    expect U.normalize_uri("http://example.com/%41%42%43") to be "http://example.com/ABC"
+    expect U.normalize_uri("http://example.com/%2E%2E/a") to be "http://example.com/a"
+    expect U.normalize_uri("http://example.com/a/%2E%2E/b") to be "http://example.com/b"
+    expect U.normalize_uri("http://example.com/?q=a+b") to be "http://example.com/?q=a+b"
+    expect U.normalize_uri("http://example.com/?q=%C3%A9") to be "http://example.com/?q=%C3%A9"
+    expect U.normalize_uri("http://example.com/café") to be "http://example.com/café"
+    expect U.normalize_uri("HTTP://EXAMPLE.COM.:80/") to be "http://example.com./"
+    expect U.normalize_uri("HTTP://Example.COM:00080/x") to be "http://example.com/x"
+    expect U.normalize_uri("git://Example.COM:9418/x") to be "git://example.com:9418/x"
+    expect U.normalize_uri("HTTP://[FE80::1%25ETH0]:80/x") to be "http://[fe80::1%25eth0]/x"
+    expect U.normalize_uri("HTTP://[vF.Foo:Bar]/x") to be "http://[vf.foo:bar]/x"
+    expect U.normalize_uri("http://example.com:0/x") to be "http://example.com:0/x"
+end
+
+test "net_uri_parse: normalize stays idempotent on extended corpus"
+    import net_uri_parse as U
+    set cases to [
+        "http://example.com/a%20b",
+        "http://example.com/%41%42%43",
+        "http://example.com/%2E%2E/a",
+        "http://example.com/?q=a+b",
+        "http://example.com/?q=%C3%A9",
+        "http://example.com/café",
+        "HTTP://EXAMPLE.COM.:80/",
+        "git://Example.COM:9418/x",
+        "HTTP://[FE80::1%25ETH0]:80/x",
+        "HTTP://[vF.Foo:Bar]/x",
+        "http://user:@example.com/",
+        "http://a%40b:pw@example.com/",
+        "urn:example:a%2Fb?q=%7e#%2f",
+        "file:///tmp/a%20b"
+    ]
+    for each c in cases
+        set once to U.normalize_uri(c)
+        expect U.normalize_uri(once) to be once
+    end
+end
+
+test "net_uri_parse: normalize collapses a long mixed dot-segment path"
+    import net_uri_parse as U
+    set parts to []
+    set expected_parts to []
+    set index to 0
+    while index < 400
+        set parts to push(parts, "seg" + to_text(index))
+        set parts to push(parts, ".")
+        set parts to push(parts, "..")
+        set parts to push(parts, "keep" + to_text(index))
+        set expected_parts to push(expected_parts, "keep" + to_text(index))
+        set index to index + 1
+    end
+    set path to "/" + text.join(parts, "/")
+    set expected to "/" + text.join(expected_parts, "/")
+    set normalized to U.normalize_uri("http://example.com" + path)
+    expect normalized to be "http://example.com" + expected
+    expect U.normalize_uri(normalized) to be normalized
+end
+
+test "net_uri_parse: join clamps hundreds of parent and current segments"
+    import net_uri_parse as U
+    set parents to []
+    set index to 0
+    while index < 500
+        set parents to push(parents, "../")
+        set index to index + 1
+    end
+    expect U.join_uri("http://a/b/c/d;p?q", text.join(parents, "") + "g") to be "http://a/g"
+
+    set currents to []
+    set index to 0
+    while index < 500
+        set currents to push(currents, "./")
+        set index to index + 1
+    end
+    expect U.join_uri("http://a/b/c/d;p?q", text.join(currents, "") + "g") to be "http://a/b/c/g"
+end
+
+test "net_uri_parse: query parsing handles hundreds of pairs and duplicates"
+    import net_uri_parse as U
+    set parts to []
+    set index to 0
+    while index < 500
+        set parts to push(parts, "k" + to_text(index) + "=v" + to_text(index))
+        set index to index + 1
+    end
+    set parts to push(parts, "dup=first")
+    set parts to push(parts, "dup=second")
+    set query to text.join(parts, "&")
+
+    set pairs to U.query_pairs("?" + query)
+    expect length(pairs) to be 502
+    expect pairs[0] to be ["k0", "v0"]
+    expect pairs[499] to be ["k499", "v499"]
+    expect pairs[501] to be ["dup", "second"]
+
+    set uri to U.parse_uri("https://example.com/p?" + query)
+    expect length(uri.query_pairs) to be 502
+    expect length(keys(uri.query_params)) to be 501
+    expect uri.query_params.dup to be "second"
+end
+
+test "net_uri_parse: normalize handles hundreds of percent escapes"
+    import net_uri_parse as U
+    set encoded_parts to []
+    set expected_parts to []
+    set index to 0
+    while index < 300
+        set encoded_parts to push(encoded_parts, "%7e")
+        set expected_parts to push(expected_parts, "~")
+        set index to index + 1
+    end
+    set path to "/" + text.join(encoded_parts, "/")
+    set expected to "/" + text.join(expected_parts, "/")
+    expect U.normalize_uri("http://example.com" + path) to be "http://example.com" + expected
+
+    set escape_parts to []
+    set slash_expected_parts to []
+    set index to 0
+    while index < 300
+        set escape_parts to push(escape_parts, "%2f")
+        set slash_expected_parts to push(slash_expected_parts, "%2F")
+        set index to index + 1
+    end
+    set escaped_path to "/" + text.join(escape_parts, "/")
+    set escaped_expected to "/" + text.join(slash_expected_parts, "/")
+    expect U.normalize_uri("http://example.com" + escaped_path) to be "http://example.com" + escaped_expected
+end
+
+test "net_uri_parse: parse and normalize agree on percent-encoded hosts"
+    import net_uri_parse as U
+    set cases to [
+        ["http://ex%41mple.com/x", "example.com"],
+        ["http://%6cocalhost/", "localhost"],
+        ["http://127%2e0%2e0%2e1/", "127.0.0.1"],
+        ["http://ex%2Fample.com/x", "ex%2Fample.com"]
+    ]
+    for each c in cases
+        set parsed to U.parse_uri(c[0])
+        expect parsed.host to be c[1]
+        set normalized to U.parse_uri(U.normalize_uri(c[0]))
+        expect normalized.host to be parsed.host
+    end
+    expect U.normalize_uri("http://ex%41mple.com/x") to be "http://example.com/x"
+end
+
+test "net_uri_parse: parse rejects C1 and Unicode format controls"
+    import net_uri_parse as U
+    set bads to [
+        "http://x/a" + bytes.text([0]) + "b",
+        "http://x/a" + bytes.text([194, 128]) + "b",
+        "http://x/a" + bytes.text([194, 133]) + "b",
+        "http://x/a" + bytes.text([194, 173]) + "b",
+        "http://x/a" + bytes.text([216, 156]) + "b",
+        "http://x/a" + bytes.text([226, 128, 139]) + "b",
+        "http://x/a" + bytes.text([226, 128, 143]) + "b",
+        "http://x/a" + bytes.text([226, 128, 168]) + "b",
+        "http://x/a" + bytes.text([226, 128, 169]) + "b",
+        "http://x/a" + bytes.text([226, 128, 174]) + "b",
+        "http://x/a" + bytes.text([239, 187, 191]) + "b",
+        "http://x/?a=" + bytes.text([194, 128]),
+        "http://x/#" + bytes.text([194, 128]),
+        "http://a" + bytes.text([194, 128]) + "@x/"
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            set uri to U.parse_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect U.parse_uri("http://x/café").path to be "/café"
+end
+
+test "net_uri_parse: parse rejects raw URI delimiters in wrong components"
+    import net_uri_parse as U
+    set bads to [
+        "http://x/#a#b",
+        "http://x/a[b]c",
+        "http://x/a]b",
+        "http://x/?a[b]",
+        "http://x/?a]b",
+        "http://x/#a[b]",
+        "http://u[b]@x/",
+        "http://a@b:pw@example.com/x"
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            set uri to U.parse_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect U.parse_uri("http://a%40b:pw@example.com/x").host to be "example.com"
+end
+
+test "net_uri_parse: query decoding is lossy for invalid UTF-8 instead of failing"
+    import net_uri_parse as U
+    set replacement to bytes.text([239, 191, 189])
+    expect U.query_pairs("a=%FF") to be [["a", replacement]]
+    expect U.query_pairs("a=%C3") to be [["a", replacement]]
+    expect U.query_pairs("a=%ED%A0%80") to be [["a", replacement + replacement + replacement]]
+    expect U.parse_uri("http://x/?a=%FF").query_params.a to be replacement
+end
+
+test "net_uri_parse: query parsing handles thousands of unique keys and last value wins"
+    import net_uri_parse as U
+    set parts to []
+    set index to 0
+    while index < 6000
+        append("parts", "k" + to_text(index) + "=v" + to_text(index))
+        set index to index + 1
+    end
+    append("parts", "k0=last")
+    set uri to U.parse_uri("https://example.com/p?" + join(parts, "&"))
+    expect length(uri.query_pairs) to be 6001
+    expect length(keys(uri.query_params)) to be 6000
+    expect keys(uri.query_params)[0] to be "k0"
+    expect keys(uri.query_params)[5999] to be "k5999"
+    expect uri.query_params.k0 to be "last"
+    expect uri.query_params.k5999 to be "v5999"
+end
+
+test "net_uri_parse: normalize handles large percent and dot-segment inputs"
+    import net_uri_parse as U
+    set dots to []
+    set index to 0
+    while index < 20000
+        append("dots", "./")
+        set index to index + 1
+    end
+    expect U.normalize_uri("http://example.com/" + join(dots, "") + "b") to be "http://example.com/b"
+
+    set parents to []
+    set index to 0
+    while index < 10000
+        append("parents", "a/../")
+        set index to index + 1
+    end
+    expect U.normalize_uri("http://example.com/" + join(parents, "") + "b") to be "http://example.com/b"
+
+    set escapes to []
+    set index to 0
+    while index < 50000
+        append("escapes", "%41")
+        set index to index + 1
+    end
+    set escaped to U.normalize_uri("http://example.com/" + join(escapes, ""))
+    expect length(escaped) to be length("http://example.com/") + 50000
+end
+
+test "net_uri_parse: parse rejects huge ports and trims long leading zeros"
+    import net_uri_parse as U
+    set nines to []
+    set index to 0
+    while index < 100000
+        append("nines", "9")
+        set index to index + 1
+    end
+    set caught to no
+    try
+        set bad to U.parse_uri("http://example.com:" + join(nines, "") + "/")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set zeros to []
+    set index to 0
+    while index < 20000
+        append("zeros", "0")
+        set index to index + 1
+    end
+    expect U.parse_uri("http://example.com:" + join(zeros, "") + "80/").port to be 80
+    expect U.parse_uri("http://example.com:" + join(zeros, "") + "/").port to be 0
+end
+
+test "net_uri_parse: format_uri honors raw authority when component fields are absent"
+    import net_uri_parse as U
+    set rec to {scheme: "http", authority: "user:pw@example.com:8080", userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "/x", query: nothing, fragment: nothing}
+    expect U.format_uri(rec) to be "http://user:pw@example.com:8080/x"
 end
