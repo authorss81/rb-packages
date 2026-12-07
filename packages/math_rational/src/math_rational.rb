@@ -162,6 +162,9 @@ module math_rational
     to _mr_udigits_sub(first, second)
         set mr_us_a to _mr_udigits_trim(first)
         set mr_us_b to _mr_udigits_trim(second)
+        if _mr_udigits_compare(mr_us_a, mr_us_b) < 0 then
+            give back _mr_fail("limb subtraction underflow")
+        end
         set mr_us_out to []
         set mr_us_borrow to 0
         set mr_us_index to 0
@@ -208,6 +211,28 @@ module math_rational
             give back {limbs: _mr_udigits_add(mr_sl_big, mr_sl_small), sign: mr_sl_big_sign}
         end
         give back {limbs: _mr_udigits_sub(mr_sl_big, mr_sl_small), sign: mr_sl_big_sign}
+    end
+    to _mr_udivmod_positive(first, second)
+        set mr_dp_first to _mr_require_whole(first, "first")
+        set mr_dp_second to _mr_require_whole(second, "second")
+        set mr_dp_a to _mr_abs(mr_dp_first)
+        set mr_dp_b to _mr_abs(mr_dp_second)
+        if mr_dp_b is 0 then
+            give back _mr_fail("division by zero")
+        end
+        set mr_dp_quotient to math.floor(mr_dp_a / mr_dp_b)
+        set mr_dp_a_digits to _mr_udigits(mr_dp_a)
+        set mr_dp_product to _mr_udigits_multiply(_mr_udigits(mr_dp_quotient), _mr_udigits(mr_dp_b))
+        while _mr_udigits_compare(mr_dp_product, mr_dp_a_digits) > 0
+            set mr_dp_quotient to mr_dp_quotient - 1
+            set mr_dp_product to _mr_udigits_multiply(_mr_udigits(mr_dp_quotient), _mr_udigits(mr_dp_b))
+        end
+        set mr_dp_remainder to mr_dp_a - mr_dp_quotient * mr_dp_b
+        while mr_dp_remainder >= mr_dp_b
+            set mr_dp_quotient to mr_dp_quotient + 1
+            set mr_dp_remainder to mr_dp_remainder - mr_dp_b
+        end
+        give back {quotient: mr_dp_quotient, remainder: mr_dp_remainder}
     end
     to _mr_limbs_to_number(limbs, label)
         set mr_ln_digits to _mr_udigits_trim(limbs)
@@ -262,26 +287,6 @@ module math_rational
         end
         give back {quotient: _mr_udigits_trim(mr_dn_quotient), remainder: mr_dn_remainder}
     end
-    to _mr_udivmod_positive(first, second)
-        set mr_dp_a to _mr_abs(first)
-        set mr_dp_b to _mr_abs(second)
-        if mr_dp_b is 0 then
-            give back _mr_fail("division by zero")
-        end
-        set mr_dp_quotient to math.floor(mr_dp_a / mr_dp_b)
-        set mr_dp_a_digits to _mr_udigits(mr_dp_a)
-        set mr_dp_product to _mr_udigits_multiply(_mr_udigits(mr_dp_quotient), _mr_udigits(mr_dp_b))
-        while _mr_udigits_compare(mr_dp_product, mr_dp_a_digits) > 0
-            set mr_dp_quotient to mr_dp_quotient - 1
-            set mr_dp_product to _mr_udigits_multiply(_mr_udigits(mr_dp_quotient), _mr_udigits(mr_dp_b))
-        end
-        set mr_dp_remainder to mr_dp_a - mr_dp_quotient * mr_dp_b
-        while mr_dp_remainder >= mr_dp_b
-            set mr_dp_quotient to mr_dp_quotient + 1
-            set mr_dp_remainder to mr_dp_remainder - mr_dp_b
-        end
-        give back {quotient: mr_dp_quotient, remainder: mr_dp_remainder}
-    end
     to _mr_exact_div(value, divisor)
         set mr_ed_parts to _mr_udivmod_positive(value, divisor)
         if value < 0 then
@@ -298,19 +303,6 @@ module math_rational
             give back _mr_fail(label + " exceeds the safe integer range")
         end
         give back first * second
-    end
-    to _mr_safe_add(first, second, label)
-        set mr_sa_a to _mr_abs(first)
-        set mr_sa_b to _mr_abs(second)
-        if first >= 0 and second >= 0 or first <= 0 and second <= 0 then
-            if mr_sa_a > MR_SAFE_MAX - mr_sa_b then
-                give back _mr_fail(label + " exceeds the safe integer range")
-            end
-        end
-        give back first + second
-    end
-    to _mr_safe_sub(first, second, label)
-        give back _mr_safe_add(first, 0 - second, label)
     end
     to _mr_mul_fits(first, second)
         set mr_mf_a to _mr_abs(first)
@@ -341,8 +333,10 @@ module math_rational
         give back 1
     end
     to _mr_gcd_positive(first, second)
-        set mr_gcd_a to _mr_abs(first)
-        set mr_gcd_b to _mr_abs(second)
+        set mr_gcd_first to _mr_require_whole(first, "first")
+        set mr_gcd_second to _mr_require_whole(second, "second")
+        set mr_gcd_a to _mr_abs(mr_gcd_first)
+        set mr_gcd_b to _mr_abs(mr_gcd_second)
         while mr_gcd_b is not 0
             set mr_gcd_parts to _mr_udivmod_positive(mr_gcd_a, mr_gcd_b)
             set mr_gcd_a to mr_gcd_b
@@ -553,5 +547,114 @@ module math_rational
         set mr_neg_parts to _mr_norm(value)
         give back {numerator: 0 - mr_neg_parts.numerator, denominator: mr_neg_parts.denominator}
     end
-    export all
+    to rational_abs(value)
+        set mr_abs_parts to _mr_norm(value)
+        if mr_abs_parts.numerator < 0 then
+            give back {numerator: 0 - mr_abs_parts.numerator, denominator: mr_abs_parts.denominator}
+        end
+        give back mr_abs_parts
+    end
+    to rational_is_zero(value)
+        if _mr_norm(value).numerator is 0 then
+            give back yes
+        end
+        give back no
+    end
+    to rational_reciprocal(value)
+        set mr_recip_parts to _mr_norm(value)
+        if mr_recip_parts.numerator is 0 then
+            give back _mr_fail("cannot take the reciprocal of zero")
+        end
+        give back _mr_reduce_parts(mr_recip_parts.denominator, mr_recip_parts.numerator)
+    end
+    to rational_pow(value, exponent)
+        set mr_pow_exponent to _mr_require_whole(exponent, "exponent")
+        set mr_pow_base to _mr_norm(value)
+        if mr_pow_exponent is 0 then
+            give back {numerator: 1, denominator: 1}
+        end
+        if mr_pow_base.numerator is 0 then
+            if mr_pow_exponent < 0 then
+                give back _mr_fail("cannot raise zero to a negative power")
+            end
+            give back {numerator: 0, denominator: 1}
+        end
+        if mr_pow_exponent < 0 then
+            set mr_pow_exponent to 0 - mr_pow_exponent
+            set mr_pow_base to _mr_reduce_parts(mr_pow_base.denominator, mr_pow_base.numerator)
+        end
+        set mr_pow_result to {numerator: 1, denominator: 1}
+        while mr_pow_exponent > 0
+            if mr_pow_exponent % 2 is 1 then
+                set mr_pow_result to rational_mul(mr_pow_result, mr_pow_base)
+            end
+            set mr_pow_exponent to math.floor(mr_pow_exponent / 2)
+            if mr_pow_exponent > 0 then
+                set mr_pow_base to rational_mul(mr_pow_base, mr_pow_base)
+            end
+        end
+        give back mr_pow_result
+    end
+    to rational_min(first, second)
+        set mr_min_first to _mr_norm(first)
+        set mr_min_second to _mr_norm(second)
+        if rational_compare(mr_min_first, mr_min_second) <= 0 then
+            give back mr_min_first
+        end
+        give back mr_min_second
+    end
+    to rational_max(first, second)
+        set mr_max_first to _mr_norm(first)
+        set mr_max_second to _mr_norm(second)
+        if rational_compare(mr_max_first, mr_max_second) >= 0 then
+            give back mr_max_first
+        end
+        give back mr_max_second
+    end
+    to rational_floor(value)
+        set mr_floor_parts to _mr_norm(value)
+        set mr_floor_divmod to _mr_udivmod_positive(mr_floor_parts.numerator, mr_floor_parts.denominator)
+        if mr_floor_parts.numerator < 0 then
+            set mr_floor_value to 0 - mr_floor_divmod.quotient
+            if mr_floor_divmod.remainder is not 0 then
+                set mr_floor_value to mr_floor_value - 1
+            end
+            give back mr_floor_value
+        end
+        give back mr_floor_divmod.quotient
+    end
+    to rational_ceil(value)
+        set mr_ceil_parts to _mr_norm(value)
+        set mr_ceil_divmod to _mr_udivmod_positive(mr_ceil_parts.numerator, mr_ceil_parts.denominator)
+        if mr_ceil_parts.numerator < 0 then
+            give back 0 - mr_ceil_divmod.quotient
+        end
+        set mr_ceil_value to mr_ceil_divmod.quotient
+        if mr_ceil_divmod.remainder is not 0 then
+            set mr_ceil_value to mr_ceil_value + 1
+        end
+        give back mr_ceil_value
+    end
+    to rational_trunc(value)
+        set mr_trunc_parts to _mr_norm(value)
+        set mr_trunc_divmod to _mr_udivmod_positive(mr_trunc_parts.numerator, mr_trunc_parts.denominator)
+        if mr_trunc_parts.numerator < 0 then
+            give back 0 - mr_trunc_divmod.quotient
+        end
+        give back mr_trunc_divmod.quotient
+    end
+    to rational_to_text(value)
+        set mr_text_parts to _mr_norm(value)
+        if mr_text_parts.denominator is 1 then
+            give back to_text(mr_text_parts.numerator)
+        end
+        give back to_text(mr_text_parts.numerator) + "/" + to_text(mr_text_parts.denominator)
+    end
+    export gcd, lcm, new, rational_reduce
+    export rational_add, rational_sub, rational_mul, rational_div
+    export rational_compare, rational_equal
+    export rational_numerator, rational_denominator, rational_to_number
+    export rational_is_integer, rational_negate, rational_abs, rational_is_zero
+    export rational_reciprocal, rational_pow, rational_min, rational_max
+    export rational_floor, rational_ceil, rational_trunc, rational_to_text
 end

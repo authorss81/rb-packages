@@ -135,15 +135,36 @@ expect R.rational_compare({numerator: 3, denominator: 4}, {numerator: 2, denomin
   canonical parts.
 - `rational_to_number(value)` converts a rational to a decimal number.
 - `rational_is_integer(value)` reports whether the denominator is `1`.
+- `rational_is_zero(value)` reports whether the value is `0 / 1`.
 - `rational_negate(value)` flips the sign of the numerator.
+- `rational_abs(value)` returns the non-negative magnitude.
+- `rational_reciprocal(value)` swaps numerator and denominator; zero raises.
+- `rational_pow(value, exponent)` raises a rational to a whole-number power.
+  Negative exponents take the reciprocal first, and `0 ** 0` is `1`.
+- `rational_min(first, second)` and `rational_max(first, second)` return the
+  smaller or larger canonical value.
+- `rational_floor(value)`, `rational_ceil(value)`, and `rational_trunc(value)`
+  return whole numbers, rounding toward negative infinity, positive infinity,
+  and zero respectively.
+- `rational_to_text(value)` returns the canonical spelling, such as `"3/4"`,
+  `"-3/4"`, or `"7"`.
+
+```redblue
+expect R.rational_abs([-3, 4]).numerator to be 3
+expect R.rational_reciprocal([3, 4]).numerator to be 4
+expect R.rational_pow([2, 3], 3).numerator to be 8
+expect R.rational_floor([-7, 3]) to be -3
+expect R.rational_to_text([6, -8]) to be "-3/4"
+```
 
 ## Error behavior
 
 A zero denominator, a fractional numerator or denominator, a number outside
 the safe integer range, a list whose length is not two, a record missing either
-field, text input, `nothing`, division by zero, or an arithmetic result that
-would exceed the safe integer range all raise a Redblue runtime error. Tests
-exercise these cases with `try` / `catch`.
+field, text input, `nothing`, division by zero, the reciprocal of zero, zero
+raised to a negative power, a fractional or unsafe exponent, or an arithmetic
+result that would exceed the safe integer range all raise a Redblue runtime
+error. Tests exercise these cases with `try` / `catch`.
 
 ## Attribution
 
@@ -159,4 +180,5 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/math_rational_test.rb
+rb test tests/math_rational_hardening_test.rb
 ```
