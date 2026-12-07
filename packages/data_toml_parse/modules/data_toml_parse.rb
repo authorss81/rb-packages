@@ -1,20 +1,78 @@
 module data_toml_parse
     constant DTP_BARE_KEY_CHARS to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
     constant DTP_HEX_CHARS to "0123456789abcdef"
-    constant DTP_WRAPPER_TAG to "data_toml_parse.value.v1"
+    constant DTP_WRAPPER_TAG to nothing
+    constant DTP_MAX_DEPTH to 1024
 
     set _dtp_source to ""
+    set _dtp_chars to []
     set _dtp_pos to 0
     set _dtp_total to 0
     set _dtp_out_lines to []
+    set _dtp_active to no
+
+    to _dtp_location()
+        if _dtp_active is no then
+            give back ""
+        end
+        set loc_pos to _dtp_pos
+        if loc_pos is less than 0 then
+            set loc_pos to 0
+        end
+        if loc_pos is greater than _dtp_total then
+            set loc_pos to _dtp_total
+        end
+        set loc_line to 1
+        set loc_column to 1
+        set loc_index to 0
+        while loc_index is less than loc_pos
+            if _dtp_char_at(loc_index) is "\n" then
+                set loc_line to loc_line + 1
+                set loc_column to 1
+            else
+                set loc_column to loc_column + 1
+            end
+            set loc_index to loc_index + 1
+        end
+        give back " at line " + to_text(loc_line) + ", column " + to_text(loc_column)
+    end
 
     to _dtp_fail(reason)
-        assert(no, "data_toml_parse: " + reason)
+        assert(no, "data_toml_parse: " + reason + _dtp_location())
         give back nothing
     end
 
     to _dtp_empty_record()
         give back collections.namedtuple([], [])
+    end
+
+    to _dtp_new_builder()
+        give back collections.namedtuple(["__dtp_builder__", "names", "values"], [nothing, [], []])
+    end
+
+    to _dtp_is_builder(value)
+        if not is_record(value) then
+            give back no
+        end
+        if not contains(keys(value), "__dtp_builder__") then
+            give back no
+        end
+        if collections.field(value, "__dtp_builder__") is not nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to _dtp_builder_names(value)
+        give back collections.field(value, "names")
+    end
+
+    to _dtp_builder_values(value)
+        give back collections.field(value, "values")
+    end
+
+    to _dtp_builder_with(value, names, values)
+        give back collections.namedtuple(["__dtp_builder__", "names", "values"], [nothing, names, values])
     end
 
     to _dtp_is_digit(character)
@@ -66,7 +124,26 @@ module data_toml_parse
     end
 
     to _dtp_has(record, key)
+        if _dtp_is_builder(record) then
+            give back contains(_dtp_builder_names(record), key)
+        end
         give back contains(keys(record), key)
+    end
+
+    to _dtp_field(record, key)
+        if _dtp_is_builder(record) then
+            set df_names to _dtp_builder_names(record)
+            set df_values to _dtp_builder_values(record)
+            set df_index to 0
+            while df_index is less than length(df_names)
+                if df_names[df_index] is key then
+                    give back df_values[df_index]
+                end
+                set df_index to df_index + 1
+            end
+            _dtp_fail("missing field '" + to_text(key) + "'")
+        end
+        give back collections.field(record, key)
     end
 
     to _dtp_wrap(kind, value, raw)
@@ -77,7 +154,7 @@ module data_toml_parse
         if not is_record(value) then
             give back no
         end
-        if not _dtp_has(value, "__dtp_wrapper__") then
+        if not contains(keys(value), "__dtp_wrapper__") then
             give back no
         end
         if collections.field(value, "__dtp_wrapper__") is not DTP_WRAPPER_TAG then
@@ -86,70 +163,107 @@ module data_toml_parse
         give back yes
     end
 
+    to _dtp_list_set(items, index, value)
+        set ls_result to []
+        set ls_index to 0
+        while ls_index is less than length(items)
+            if ls_index is index then
+                append("ls_result", value)
+            else
+                append("ls_result", items[ls_index])
+            end
+            set ls_index to ls_index + 1
+        end
+        give back ls_result
+    end
+
     to _dtp_untag(value)
-        set ut_stack to [{kind: "visit", value: value}]
-        set ut_results to []
+        set ut_stack to collections.deque([{kind: "visit", value: value}])
+        set ut_results to collections.deque()
         while length(ut_stack) is greater than 0
-            set ut_task to ut_stack[length(ut_stack) - 1]
-            set ut_stack to _dtp_drop_last(ut_stack)
+            set ut_popped to collections.pop_right(ut_stack)
+            set ut_task to ut_popped.value
+            set ut_stack to ut_popped.deque
             if ut_task.kind is "visit" then
                 set ut_value to ut_task.value
                 if _dtp_is_wrapper(ut_value) then
-                    set ut_results to push(ut_results, collections.field(ut_value, "value"))
+                    set ut_results to collections.push_right(ut_results, collections.field(ut_value, "value"))
                 else if is_record(ut_value) then
                     set ut_names to keys(ut_value)
-                    set ut_stack to push(ut_stack, {kind: "record", names: ut_names, count: length(ut_names)})
+                    set ut_stack to collections.push_right(ut_stack, {kind: "record", names: ut_names, count: length(ut_names)})
                     set ut_index to length(ut_names) - 1
                     while ut_index is greater than or equal to 0
-                        set ut_stack to push(ut_stack, {kind: "visit", value: collections.field(ut_value, ut_names[ut_index])})
+                        set ut_stack to collections.push_right(ut_stack, {kind: "visit", value: collections.field(ut_value, ut_names[ut_index])})
                         set ut_index to ut_index - 1
                     end
                 else if is_list(ut_value) then
-                    set ut_stack to push(ut_stack, {kind: "list", count: length(ut_value)})
+                    set ut_stack to collections.push_right(ut_stack, {kind: "list", count: length(ut_value)})
                     set ut_index to length(ut_value) - 1
                     while ut_index is greater than or equal to 0
-                        set ut_stack to push(ut_stack, {kind: "visit", value: ut_value[ut_index]})
+                        set ut_stack to collections.push_right(ut_stack, {kind: "visit", value: ut_value[ut_index]})
                         set ut_index to ut_index - 1
                     end
                 else
-                    set ut_results to push(ut_results, ut_value)
+                    set ut_results to collections.push_right(ut_results, ut_value)
                 end
             else if ut_task.kind is "record" then
                 set ut_collected to []
                 set ut_index to 0
                 while ut_index is less than ut_task.count
-                    set ut_collected to push(ut_collected, ut_results[length(ut_results) - 1])
-                    set ut_results to _dtp_drop_last(ut_results)
+                    set ut_result_popped to collections.pop_right(ut_results)
+                    append("ut_collected", ut_result_popped.value)
+                    set ut_results to ut_result_popped.deque
                     set ut_index to ut_index + 1
                 end
                 set ut_values to []
                 set ut_index to ut_task.count - 1
                 while ut_index is greater than or equal to 0
-                    set ut_values to push(ut_values, ut_collected[ut_index])
+                    append("ut_values", ut_collected[ut_index])
                     set ut_index to ut_index - 1
                 end
-                set ut_results to push(ut_results, collections.namedtuple(ut_task.names, ut_values))
+                set ut_results to collections.push_right(ut_results, collections.namedtuple(ut_task.names, ut_values))
             else if ut_task.kind is "list" then
                 set ut_collected to []
                 set ut_index to 0
                 while ut_index is less than ut_task.count
-                    set ut_collected to push(ut_collected, ut_results[length(ut_results) - 1])
-                    set ut_results to _dtp_drop_last(ut_results)
+                    set ut_result_popped to collections.pop_right(ut_results)
+                    append("ut_collected", ut_result_popped.value)
+                    set ut_results to ut_result_popped.deque
                     set ut_index to ut_index + 1
                 end
                 set ut_items to []
                 set ut_index to ut_task.count - 1
                 while ut_index is greater than or equal to 0
-                    set ut_items to push(ut_items, ut_collected[ut_index])
+                    append("ut_items", ut_collected[ut_index])
                     set ut_index to ut_index - 1
                 end
-                set ut_results to push(ut_results, ut_items)
+                set ut_results to collections.push_right(ut_results, ut_items)
             end
         end
-        give back ut_results[0]
+        set ut_final to collections.pop_right(ut_results)
+        give back ut_final.value
     end
 
     to _dtp_record_set(record, key, value)
+        if _dtp_is_builder(record) then
+            set rs_names to _dtp_builder_names(record)
+            set rs_values to _dtp_builder_values(record)
+            set rs_index to 0
+            set rs_found to no
+            while rs_index is less than length(rs_names)
+                if rs_names[rs_index] is key then
+                    set rs_values to _dtp_list_set(rs_values, rs_index, value)
+                    set rs_found to yes
+                    break
+                end
+                set rs_index to rs_index + 1
+            end
+            if rs_found is no then
+                append("rs_names", key)
+                append("rs_values", value)
+            end
+            give back _dtp_builder_with(record, rs_names, rs_values)
+        end
         if not is_record(record) then
             set record to _dtp_empty_record()
         end
@@ -158,15 +272,15 @@ module data_toml_parse
         set rs_found to no
         for each rs_name in rs_names
             if rs_name is key then
-                set rs_values to push(rs_values, value)
+                append("rs_values", value)
                 set rs_found to yes
             else
-                set rs_values to push(rs_values, collections.field(record, rs_name))
+                append("rs_values", collections.field(record, rs_name))
             end
         end
         if rs_found is no then
-            set rs_names to push(rs_names, key)
-            set rs_values to push(rs_values, value)
+            append("rs_names", key)
+            append("rs_values", value)
         end
         give back collections.namedtuple(rs_names, rs_values)
     end
@@ -175,7 +289,7 @@ module data_toml_parse
         set tail_result to []
         set tail_index to 1
         while tail_index is less than length(path)
-            set tail_result to push(tail_result, path[tail_index])
+            append("tail_result", path[tail_index])
             set tail_index to tail_index + 1
         end
         give back tail_result
@@ -184,10 +298,10 @@ module data_toml_parse
     to _dtp_join_paths(left, right)
         set jp_result to []
         for each jp_item in left
-            set jp_result to push(jp_result, jp_item)
+            append("jp_result", jp_item)
         end
         for each jp_item in right
-            set jp_result to push(jp_result, jp_item)
+            append("jp_result", jp_item)
         end
         give back jp_result
     end
@@ -229,7 +343,7 @@ module data_toml_parse
                 give back []
             end
         end
-        give back _dtp_empty_record()
+        give back _dtp_new_builder()
     end
 
     to _dtp_get_path_mode(container, path, text_index)
@@ -258,7 +372,7 @@ module data_toml_parse
                 if not _dtp_has(gp_current, gp_part) then
                     give back nothing
                 end
-                set gp_current to collections.field(gp_current, gp_part)
+                set gp_current to _dtp_field(gp_current, gp_part)
                 set gp_index to gp_index + 1
             else
                 give back nothing
@@ -279,7 +393,7 @@ module data_toml_parse
         set prefix_result to []
         set prefix_index to 0
         while prefix_index is less than count
-            set prefix_result to push(prefix_result, path[prefix_index])
+            append("prefix_result", path[prefix_index])
             set prefix_index to prefix_index + 1
         end
         give back prefix_result
@@ -303,7 +417,7 @@ module data_toml_parse
                 if not _dtp_has(ha_current, ha_part) then
                     give back no
                 end
-                set ha_current to collections.field(ha_current, ha_part)
+                set ha_current to _dtp_field(ha_current, ha_part)
             else
                 give back no
             end
@@ -323,14 +437,14 @@ module data_toml_parse
                 set pc_index to 0
                 while pc_index is less than length(container)
                     if pc_index is pc_position then
-                        set pc_result to push(pc_result, value)
+                        append("pc_result", value)
                     else
-                        set pc_result to push(pc_result, container[pc_index])
+                        append("pc_result", container[pc_index])
                     end
                     set pc_index to pc_index + 1
                 end
                 if pc_position is length(container) then
-                    set pc_result to push(pc_result, value)
+                    append("pc_result", value)
                 end
                 give back pc_result
             end
@@ -342,9 +456,9 @@ module data_toml_parse
             set pc_index to 0
             while pc_index is less than length(container)
                 if pc_index is pc_last then
-                    set pc_result to push(pc_result, _dtp_put_child(container[pc_index], key, value))
+                    append("pc_result", _dtp_put_child(container[pc_index], key, value))
                 else
-                    set pc_result to push(pc_result, container[pc_index])
+                    append("pc_result", container[pc_index])
                 end
                 set pc_index to pc_index + 1
             end
@@ -360,21 +474,52 @@ module data_toml_parse
         if length(path) is 0 then
             give back value
         end
+        set sp_parents to [container]
+        set sp_current to container
+        set sp_depth to 0
+        set sp_existing_depth to 0
+        while sp_depth is less than length(path) - 1
+            set sp_key to path[sp_depth]
+            set sp_next to nothing
+            set sp_descended_only to no
+            if is_list(sp_current) then
+                if _dtp_is_index(sp_key) then
+                    set sp_position to _dtp_to_index(sp_key)
+                    if sp_position is greater than or equal to 0 and sp_position is less than length(sp_current) then
+                        set sp_next to sp_current[sp_position]
+                    end
+                else if length(sp_current) is greater than 0 then
+                    set sp_current to sp_current[length(sp_current) - 1]
+                    set sp_descended_only to yes
+                end
+            else if is_record(sp_current) and not _dtp_is_wrapper(sp_current) then
+                if _dtp_has(sp_current, sp_key) then
+                    set sp_next to _dtp_field(sp_current, sp_key)
+                end
+            end
+            if sp_descended_only is yes then
+                set sp_existing_depth to sp_depth
+            else
+                if sp_next is nothing then
+                    set sp_existing_depth to sp_depth
+                    break
+                end
+                append("sp_parents", sp_next)
+                set sp_current to sp_next
+                set sp_depth to sp_depth + 1
+                set sp_existing_depth to sp_depth
+            end
+        end
         set sp_built to value
         set sp_depth to length(path) - 1
         while sp_depth is greater than or equal to 0
-            set sp_key to path[sp_depth]
             set sp_parent to nothing
-            if sp_depth is 0 then
-                set sp_parent to container
+            if sp_depth is less than or equal to sp_existing_depth then
+                set sp_parent to sp_parents[sp_depth]
             else
-                set sp_prefix to _dtp_prefix(path, sp_depth)
-                set sp_parent to _dtp_get_path(container, sp_prefix)
-                if sp_parent is nothing then
-                    set sp_parent to _dtp_empty_for([path[sp_depth]])
-                end
+                set sp_parent to _dtp_empty_for([path[sp_depth]])
             end
-            set sp_built to _dtp_put_child(sp_parent, sp_key, sp_built)
+            set sp_built to _dtp_put_child(sp_parent, path[sp_depth], sp_built)
             set sp_depth to sp_depth - 1
         end
         give back sp_built
@@ -393,7 +538,7 @@ module data_toml_parse
             set et_prefix to _dtp_prefix(path, et_depth + 1)
             set et_existing to _dtp_get_path(et_root, et_prefix)
             if et_existing is nothing then
-                set et_root to _dtp_set_path(et_root, et_prefix, _dtp_empty_record())
+                set et_root to _dtp_set_path(et_root, et_prefix, _dtp_new_builder())
             else if _dtp_is_wrapper(et_existing) then
                 _dtp_fail("table header reuses an existing value key")
             else if is_list(et_existing) then
@@ -412,96 +557,136 @@ module data_toml_parse
         give back et_root
     end
 
-    to _dtp_table_instance_key(root, path)
-        set tik_parts to []
-        set tik_current to root
-        set tik_index to 0
-        while tik_index is less than length(path)
-            set tik_key to path[tik_index]
-            set tik_handled to no
-            if is_list(tik_current) then
-                if _dtp_is_index(tik_key) then
-                    set tik_number to _dtp_to_index(tik_key)
-                    set tik_parts to push(tik_parts, "i" + to_text(tik_number))
-                    if tik_number is less than length(tik_current) then
-                        set tik_current to tik_current[tik_number]
+    to _dtp_append_instance_part(current, part)
+        if current is "" then
+            give back part
+        end
+        give back current + "|" + part
+    end
+
+    to _dtp_prefix_keys(root, path)
+        set pk_keys to []
+        set pk_current to root
+        set pk_text to ""
+        set pk_index to 0
+        while pk_index is less than length(path)
+            set pk_key to path[pk_index]
+            set pk_handled to no
+            if is_list(pk_current) then
+                if _dtp_is_index(pk_key) then
+                    set pk_number to _dtp_to_index(pk_key)
+                    set pk_text to _dtp_append_instance_part(pk_text, "i" + to_text(pk_number))
+                    if pk_number is less than length(pk_current) then
+                        set pk_current to pk_current[pk_number]
                     else
-                        set tik_current to nothing
+                        set pk_current to nothing
                     end
-                    set tik_handled to yes
+                    set pk_handled to yes
                 else
-                    set tik_last to length(tik_current) - 1
-                    if tik_last is greater than or equal to 0 then
-                        set tik_parts to push(tik_parts, "i" + to_text(tik_last))
-                        set tik_current to tik_current[tik_last]
+                    set pk_last to length(pk_current) - 1
+                    if pk_last is greater than or equal to 0 then
+                        set pk_text to _dtp_append_instance_part(pk_text, "i" + to_text(pk_last))
+                        set pk_current to pk_current[pk_last]
                     else
-                        set tik_parts to push(tik_parts, "i-1")
-                        set tik_current to nothing
+                        set pk_text to _dtp_append_instance_part(pk_text, "i-1")
+                        set pk_current to nothing
                     end
                 end
             end
-            if tik_handled is no then
-                set tik_parts to push(tik_parts, "k" + to_text(length(to_text(tik_key))) + ":" + to_text(tik_key))
-                if tik_current is nothing then
-                else if is_record(tik_current) then
-                    if _dtp_has(tik_current, tik_key) then
-                        set tik_current to collections.field(tik_current, tik_key)
+            if pk_handled is no then
+                set pk_text to _dtp_append_instance_part(pk_text, "k" + to_text(length(to_text(pk_key))) + ":" + to_text(pk_key))
+                if pk_current is nothing then
+                else if is_record(pk_current) then
+                    if _dtp_has(pk_current, pk_key) then
+                        set pk_current to _dtp_field(pk_current, pk_key)
                     else
-                        set tik_current to nothing
+                        set pk_current to nothing
                     end
-                else if is_list(tik_current) then
-                    if _dtp_is_index(tik_key) then
-                        set tik_number to _dtp_to_index(tik_key)
-                        if tik_number is less than length(tik_current) then
-                            set tik_current to tik_current[tik_number]
+                else if is_list(pk_current) then
+                    if _dtp_is_index(pk_key) then
+                        set pk_number to _dtp_to_index(pk_key)
+                        if pk_number is less than length(pk_current) then
+                            set pk_current to pk_current[pk_number]
                         else
-                            set tik_current to nothing
+                            set pk_current to nothing
                         end
                     else
-                        set tik_current to nothing
+                        set pk_current to nothing
                     end
                 else
-                    set tik_current to nothing
+                    set pk_current to nothing
                 end
             end
-            set tik_index to tik_index + 1
+            append("pk_keys", pk_text)
+            set pk_index to pk_index + 1
         end
-        give back text.join(tik_parts, "|")
+        give back pk_keys
+    end
+
+    to _dtp_table_instance_key(root, path)
+        if length(path) is 0 then
+            give back ""
+        end
+        set tik_keys to _dtp_prefix_keys(root, path)
+        give back tik_keys[length(tik_keys) - 1]
     end
 
     to _dtp_add_unique(items, value)
         if not contains(items, value) then
-            set items to push(items, value)
+            append("items", value)
         end
         give back items
     end
 
     to _dtp_path_in_namespaces(root, path, namespace_keys)
-        set pn_depth to 1
-        while pn_depth is less than or equal to length(path)
-            set pn_prefix to _dtp_prefix(path, pn_depth)
-            set pn_key to _dtp_table_instance_key(root, pn_prefix)
+        set pn_keys to _dtp_prefix_keys(root, path)
+        for each pn_key in pn_keys
             if contains(namespace_keys, pn_key) then
                 give back yes
             end
-            set pn_depth to pn_depth + 1
         end
         give back no
     end
 
-    to _dtp_peek()
-        if _dtp_pos is greater than or equal to _dtp_total then
+    to _dtp_chars_from_text(value)
+        set cf_bytes to bytes.from_text(value)
+        set cf_chars to []
+        set cf_index to 0
+        while cf_index is less than length(cf_bytes)
+            set cf_byte to cf_bytes[cf_index]
+            set cf_size to 1
+            if cf_byte is greater than or equal to 240 then
+                set cf_size to 4
+            else if cf_byte is greater than or equal to 224 then
+                set cf_size to 3
+            else if cf_byte is greater than or equal to 192 then
+                set cf_size to 2
+            end
+            set cf_part to []
+            set cf_offset to 0
+            while cf_offset is less than cf_size and cf_index + cf_offset is less than length(cf_bytes)
+                append("cf_part", cf_bytes[cf_index + cf_offset])
+                set cf_offset to cf_offset + 1
+            end
+            append("cf_chars", bytes.text(cf_part))
+            set cf_index to cf_index + cf_size
+        end
+        give back cf_chars
+    end
+
+    to _dtp_char_at(index)
+        if index is less than 0 or index is greater than or equal to _dtp_total then
             give back ""
         end
-        give back text.slice(_dtp_source, _dtp_pos, 1)
+        give back _dtp_chars[index]
+    end
+
+    to _dtp_peek()
+        give back _dtp_char_at(_dtp_pos)
     end
 
     to _dtp_peek_at(offset)
-        set pa_index to _dtp_pos + offset
-        if pa_index is less than 0 or pa_index is greater than or equal to _dtp_total then
-            give back ""
-        end
-        give back text.slice(_dtp_source, pa_index, 1)
+        give back _dtp_char_at(_dtp_pos + offset)
     end
 
     to _dtp_advance(count)
@@ -513,10 +698,18 @@ module data_toml_parse
     end
 
     to _dtp_starts_with_text(prefix)
-        if _dtp_pos + length(prefix) is greater than _dtp_total then
+        set sw_prefix_chars to _dtp_chars_from_text(prefix)
+        if _dtp_pos + length(sw_prefix_chars) is greater than _dtp_total then
             give back no
         end
-        give back text.slice(_dtp_source, _dtp_pos, length(prefix)) is prefix
+        set sw_index to 0
+        while sw_index is less than length(sw_prefix_chars)
+            if _dtp_chars[_dtp_pos + sw_index] is not sw_prefix_chars[sw_index] then
+                give back no
+            end
+            set sw_index to sw_index + 1
+        end
+        give back yes
     end
 
     to _dtp_consume_newline()
@@ -620,19 +813,19 @@ module data_toml_parse
         end
         set ut_bytes to []
         if codepoint is less than or equal to 127 then
-            set ut_bytes to push(ut_bytes, codepoint)
+            append("ut_bytes", codepoint)
         else if codepoint is less than or equal to 2047 then
-            set ut_bytes to push(ut_bytes, 192 + floor(codepoint / 64))
-            set ut_bytes to push(ut_bytes, 128 + (codepoint % 64))
+            append("ut_bytes", 192 + floor(codepoint / 64))
+            append("ut_bytes", 128 + (codepoint % 64))
         else if codepoint is less than or equal to 65535 then
-            set ut_bytes to push(ut_bytes, 224 + floor(codepoint / 4096))
-            set ut_bytes to push(ut_bytes, 128 + floor((codepoint % 4096) / 64))
-            set ut_bytes to push(ut_bytes, 128 + (codepoint % 64))
+            append("ut_bytes", 224 + floor(codepoint / 4096))
+            append("ut_bytes", 128 + floor((codepoint % 4096) / 64))
+            append("ut_bytes", 128 + (codepoint % 64))
         else
-            set ut_bytes to push(ut_bytes, 240 + floor(codepoint / 262144))
-            set ut_bytes to push(ut_bytes, 128 + floor((codepoint % 262144) / 4096))
-            set ut_bytes to push(ut_bytes, 128 + floor((codepoint % 4096) / 64))
-            set ut_bytes to push(ut_bytes, 128 + (codepoint % 64))
+            append("ut_bytes", 240 + floor(codepoint / 262144))
+            append("ut_bytes", 128 + floor((codepoint % 262144) / 4096))
+            append("ut_bytes", 128 + floor((codepoint % 4096) / 64))
+            append("ut_bytes", 128 + (codepoint % 64))
         end
         give back bytes.text(ut_bytes)
     end
@@ -733,7 +926,7 @@ module data_toml_parse
     to _dtp_try_line_continuation()
         set lc_look to _dtp_pos
         while lc_look is less than _dtp_total
-            set lc_character to text.slice(_dtp_source, lc_look, 1)
+            set lc_character to _dtp_char_at(lc_look)
             if lc_character is " " or lc_character is "\t" then
                 set lc_look to lc_look + 1
             else
@@ -743,7 +936,7 @@ module data_toml_parse
         if lc_look is greater than or equal to _dtp_total then
             give back no
         end
-        set lc_character to text.slice(_dtp_source, lc_look, 1)
+        set lc_character to _dtp_char_at(lc_look)
         if lc_character is not "\n" and lc_character is not "\r" then
             give back no
         end
@@ -924,12 +1117,15 @@ module data_toml_parse
         while kp_running is yes
             _dtp_skip_spaces()
             set kp_key to _dtp_parse_key()
-            set kp_path to push(kp_path, kp_key)
+            append("kp_path", kp_key)
             _dtp_skip_spaces()
             if _dtp_peek() is "." then
                 _dtp_advance(1)
             else
                 set kp_running to no
+            end
+            if length(kp_path) is greater than DTP_MAX_DEPTH then
+                _dtp_fail("maximum TOML nesting depth exceeded")
             end
         end
         give back kp_path
@@ -1369,24 +1565,25 @@ module data_toml_parse
     end
 
     to _dtp_scan_bare_token()
-        set sb_start to _dtp_pos
+        set sb_parts to []
         set sb_running to yes
         while sb_running is yes
             set sb_character to _dtp_peek()
             if sb_character is "" or sb_character is "," or sb_character is "]" or sb_character is "}" or sb_character is "#" or sb_character is "\n" or sb_character is "\r" or _dtp_is_forbidden_control(sb_character) then
                 set sb_running to no
             else
+                append("sb_parts", sb_character)
                 _dtp_advance(1)
             end
         end
-        give back trim(text.slice(_dtp_source, sb_start, _dtp_pos - sb_start))
+        give back trim(text.join(sb_parts, ""))
     end
 
     to _dtp_drop_last(items)
         set drop_result to []
         set drop_index to 0
         while drop_index is less than length(items) - 1
-            set drop_result to push(drop_result, items[drop_index])
+            append("drop_result", items[drop_index])
             set drop_index to drop_index + 1
         end
         give back drop_result
@@ -1397,18 +1594,28 @@ module data_toml_parse
         set sl_index to 0
         while sl_index is less than length(items)
             if sl_index is length(items) - 1 then
-                set sl_result to push(sl_result, value)
+                append("sl_result", value)
             else
-                set sl_result to push(sl_result, items[sl_index])
+                append("sl_result", items[sl_index])
             end
             set sl_index to sl_index + 1
         end
         give back sl_result
     end
 
+    to _dtp_stack_top(stack)
+        set st_popped to collections.pop_right(stack)
+        give back {value: st_popped.value, stack: collections.push_right(st_popped.deque, st_popped.value)}
+    end
+
+    to _dtp_stack_replace_top(stack, value)
+        set sr_popped to collections.pop_right(stack)
+        give back collections.push_right(sr_popped.deque, value)
+    end
+
     to _dtp_parse_value()
         _dtp_skip_spaces()
-        set vp_stack to []
+        set vp_stack to collections.deque()
         set vp_result to nothing
         set vp_done to no
         set vp_mode to "value"
@@ -1417,12 +1624,15 @@ module data_toml_parse
             set vp_value to nothing
             if vp_mode is "value" then
                 if length(vp_stack) is greater than 0 then
-                    set vp_top to vp_stack[length(vp_stack) - 1]
+                    set vp_top_result to _dtp_stack_top(vp_stack)
+                    set vp_top to vp_top_result.value
+                    set vp_stack to vp_top_result.stack
                     if vp_top.kind is "array" then
                         _dtp_skip_collection_space()
                         if _dtp_peek() is "]" then
                             _dtp_advance(1)
-                            set vp_stack to _dtp_drop_last(vp_stack)
+                            set vp_popped to collections.pop_right(vp_stack)
+                            set vp_stack to vp_popped.deque
                             set vp_has_value to yes
                             set vp_value to vp_top.items
                         end
@@ -1439,10 +1649,10 @@ module data_toml_parse
                     end
                     if vp_character is "[" then
                         _dtp_advance(1)
-                        set vp_stack to push(vp_stack, {kind: "array", items: [], table: _dtp_empty_record(), path: []})
+                        set vp_stack to collections.push_right(vp_stack, {kind: "array", items: [], table: _dtp_new_builder(), path: []})
                     else if vp_character is "{" then
                         _dtp_advance(1)
-                        set vp_stack to push(vp_stack, {kind: "inline", items: [], table: _dtp_empty_record(), path: [], immutable: []})
+                        set vp_stack to collections.push_right(vp_stack, {kind: "inline", items: [], table: _dtp_new_builder(), path: [], immutable: []})
                         set vp_mode to "inline_key"
                     else if vp_character is "\"" then
                         if _dtp_starts_with_text("\"\"\"") then
@@ -1472,13 +1682,16 @@ module data_toml_parse
                 if _dtp_at_end() then
                     _dtp_fail("unterminated inline table")
                 end
-                set vp_top to vp_stack[length(vp_stack) - 1]
+                set vp_top_result to _dtp_stack_top(vp_stack)
+                set vp_top to vp_top_result.value
+                set vp_stack to vp_top_result.stack
                 if _dtp_peek() is "}" then
                     if vp_mode is "inline_key_after_comma" then
                         _dtp_fail("an inline table cannot end with a comma")
                     end
                     _dtp_advance(1)
-                    set vp_stack to _dtp_drop_last(vp_stack)
+                    set vp_popped to collections.pop_right(vp_stack)
+                    set vp_stack to vp_popped.deque
                     set vp_has_value to yes
                     set vp_value to vp_top.table
                 else
@@ -1490,7 +1703,7 @@ module data_toml_parse
                     _dtp_advance(1)
                     _dtp_skip_spaces()
                     set vp_top.path to vp_key_path
-                    set vp_stack to _dtp_set_last(vp_stack, vp_top)
+                    set vp_stack to _dtp_stack_replace_top(vp_stack, vp_top)
                     set vp_mode to "value"
                 end
             else if vp_mode is "after_array_value" then
@@ -1503,8 +1716,9 @@ module data_toml_parse
                     set vp_mode to "value"
                 else if _dtp_peek() is "]" then
                     _dtp_advance(1)
-                    set vp_top to vp_stack[length(vp_stack) - 1]
-                    set vp_stack to _dtp_drop_last(vp_stack)
+                    set vp_popped to collections.pop_right(vp_stack)
+                    set vp_top to vp_popped.value
+                    set vp_stack to vp_popped.deque
                     set vp_has_value to yes
                     set vp_value to vp_top.items
                 else
@@ -1520,8 +1734,9 @@ module data_toml_parse
                     set vp_mode to "inline_key_after_comma"
                 else if _dtp_peek() is "}" then
                     _dtp_advance(1)
-                    set vp_top to vp_stack[length(vp_stack) - 1]
-                    set vp_stack to _dtp_drop_last(vp_stack)
+                    set vp_popped to collections.pop_right(vp_stack)
+                    set vp_top to vp_popped.value
+                    set vp_stack to vp_popped.deque
                     set vp_has_value to yes
                     set vp_value to vp_top.table
                 else
@@ -1533,10 +1748,14 @@ module data_toml_parse
                     set vp_result to vp_value
                     set vp_done to yes
                 else
-                    set vp_top to vp_stack[length(vp_stack) - 1]
+                    set vp_top_result to _dtp_stack_top(vp_stack)
+                    set vp_top to vp_top_result.value
+                    set vp_stack to vp_top_result.stack
                     if vp_top.kind is "array" then
-                        set vp_top.items to push(vp_top.items, vp_value)
-                        set vp_stack to _dtp_set_last(vp_stack, vp_top)
+                        set vp_items to vp_top.items
+                        append("vp_items", vp_value)
+                        set vp_top.items to vp_items
+                        set vp_stack to _dtp_stack_replace_top(vp_stack, vp_top)
                         set vp_mode to "after_array_value"
                     else
                         if _dtp_path_in_namespaces(vp_top.table, vp_top.path, vp_top.immutable) then
@@ -1553,7 +1772,7 @@ module data_toml_parse
                             set vp_value_key to _dtp_table_instance_key(vp_top.table, vp_top.path)
                             set vp_top.immutable to _dtp_add_unique(vp_top.immutable, vp_value_key)
                         end
-                        set vp_stack to _dtp_set_last(vp_stack, vp_top)
+                        set vp_stack to _dtp_stack_replace_top(vp_stack, vp_top)
                         set vp_mode to "after_inline_value"
                     end
                 end
@@ -1590,7 +1809,84 @@ module data_toml_parse
         give back th_path
     end
 
+    to _dtp_finalize(value)
+        set fz_stack to collections.deque([{kind: "visit", value: value}])
+        set fz_results to collections.deque()
+        while length(fz_stack) is greater than 0
+            set fz_popped to collections.pop_right(fz_stack)
+            set fz_task to fz_popped.value
+            set fz_stack to fz_popped.deque
+            if fz_task.kind is "visit" then
+                set fz_value to fz_task.value
+                if _dtp_is_wrapper(fz_value) then
+                    set fz_results to collections.push_right(fz_results, fz_value)
+                else if _dtp_is_builder(fz_value) then
+                    set fz_names to _dtp_builder_names(fz_value)
+                    set fz_values to _dtp_builder_values(fz_value)
+                    set fz_stack to collections.push_right(fz_stack, {kind: "record", names: fz_names, count: length(fz_names)})
+                    set fz_index to length(fz_names) - 1
+                    while fz_index is greater than or equal to 0
+                        set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: fz_values[fz_index]})
+                        set fz_index to fz_index - 1
+                    end
+                else if is_record(fz_value) then
+                    set fz_names to keys(fz_value)
+                    set fz_stack to collections.push_right(fz_stack, {kind: "record", names: fz_names, count: length(fz_names)})
+                    set fz_index to length(fz_names) - 1
+                    while fz_index is greater than or equal to 0
+                        set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: collections.field(fz_value, fz_names[fz_index])})
+                        set fz_index to fz_index - 1
+                    end
+                else if is_list(fz_value) then
+                    set fz_stack to collections.push_right(fz_stack, {kind: "list", count: length(fz_value)})
+                    set fz_index to length(fz_value) - 1
+                    while fz_index is greater than or equal to 0
+                        set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: fz_value[fz_index]})
+                        set fz_index to fz_index - 1
+                    end
+                else
+                    set fz_results to collections.push_right(fz_results, fz_value)
+                end
+            else if fz_task.kind is "record" then
+                set fz_collected to []
+                set fz_index to 0
+                while fz_index is less than fz_task.count
+                    set fz_result_popped to collections.pop_right(fz_results)
+                    append("fz_collected", fz_result_popped.value)
+                    set fz_results to fz_result_popped.deque
+                    set fz_index to fz_index + 1
+                end
+                set fz_values to []
+                set fz_index to fz_task.count - 1
+                while fz_index is greater than or equal to 0
+                    append("fz_values", fz_collected[fz_index])
+                    set fz_index to fz_index - 1
+                end
+                set fz_results to collections.push_right(fz_results, collections.namedtuple(fz_task.names, fz_values))
+            else if fz_task.kind is "list" then
+                set fz_collected to []
+                set fz_index to 0
+                while fz_index is less than fz_task.count
+                    set fz_result_popped to collections.pop_right(fz_results)
+                    append("fz_collected", fz_result_popped.value)
+                    set fz_results to fz_result_popped.deque
+                    set fz_index to fz_index + 1
+                end
+                set fz_items to []
+                set fz_index to fz_task.count - 1
+                while fz_index is greater than or equal to 0
+                    append("fz_items", fz_collected[fz_index])
+                    set fz_index to fz_index - 1
+                end
+                set fz_results to collections.push_right(fz_results, fz_items)
+            end
+        end
+        set fz_final to collections.pop_right(fz_results)
+        give back fz_final.value
+    end
+
     to parse_toml(source)
+        set _dtp_active to no
         if not is_text(source) then
             _dtp_fail("parse_toml expects text")
         end
@@ -1598,9 +1894,11 @@ module data_toml_parse
             set source to text.slice(source, 1, length(source) - 1)
         end
         set _dtp_source to source
+        set _dtp_chars to _dtp_chars_from_text(source)
         set _dtp_pos to 0
-        set _dtp_total to length(source)
-        set pt_root to _dtp_empty_record()
+        set _dtp_total to length(_dtp_chars)
+        set _dtp_active to yes
+        set pt_root to _dtp_new_builder()
         set pt_current_path to []
         set pt_defined_tables to []
         set pt_dotted_tables to []
@@ -1624,7 +1922,7 @@ module data_toml_parse
                     set pt_parent_path to []
                     set pt_path_index to 0
                     while pt_path_index is less than length(pt_path) - 1
-                        set pt_parent_path to push(pt_parent_path, pt_path[pt_path_index])
+                        append("pt_parent_path", pt_path[pt_path_index])
                         set pt_path_index to pt_path_index + 1
                     end
                     set pt_root to _dtp_ensure_table(pt_root, pt_parent_path, yes, pt_array_tables)
@@ -1641,7 +1939,7 @@ module data_toml_parse
                     set pt_key to pt_path[length(pt_path) - 1]
                     set pt_array to nothing
                     if _dtp_has(pt_parent, pt_key) then
-                        set pt_array to collections.field(pt_parent, pt_key)
+                        set pt_array to _dtp_field(pt_parent, pt_key)
                         if not is_list(pt_array) then
                             _dtp_fail("an array table reuses an existing non-array key")
                         end
@@ -1652,7 +1950,7 @@ module data_toml_parse
                         set pt_array to []
                     end
                     set pt_new_index to length(pt_array)
-                    set pt_array to push(pt_array, _dtp_empty_record())
+                    append("pt_array", _dtp_new_builder())
                     set pt_root to _dtp_set_path(pt_root, pt_path, pt_array)
                     set pt_array_tables to _dtp_add_unique(pt_array_tables, pt_array_key)
                     set pt_current_path to _dtp_join_paths(pt_path, [pt_new_index])
@@ -1688,14 +1986,17 @@ module data_toml_parse
                 end
                 set pt_value to _dtp_parse_value()
                 set pt_full_path to _dtp_join_paths(pt_current_path, pt_key_path)
+                if length(pt_full_path) is greater than DTP_MAX_DEPTH then
+                    _dtp_fail("maximum TOML nesting depth exceeded")
+                end
                 if _dtp_path_in_namespaces(pt_root, pt_full_path, pt_inline_tables) then
                     _dtp_fail("an inline table is immutable")
                 end
+                set pt_prefix_keys_before to _dtp_prefix_keys(pt_root, pt_full_path)
                 set pt_prefix_depth to 1
                 while pt_prefix_depth is less than length(pt_full_path)
                     if pt_prefix_depth is greater than length(pt_current_path) then
-                        set pt_prefix to _dtp_prefix(pt_full_path, pt_prefix_depth)
-                        set pt_prefix_key to _dtp_table_instance_key(pt_root, pt_prefix)
+                        set pt_prefix_key to pt_prefix_keys_before[pt_prefix_depth - 1]
                         if contains(pt_defined_tables, pt_prefix_key) then
                             _dtp_fail("dotted keys cannot redefine an explicit table")
                         end
@@ -1710,28 +2011,31 @@ module data_toml_parse
                     _dtp_fail("dotted keys cannot extend an array")
                 end
                 set pt_root to _dtp_set_path(pt_root, pt_full_path, pt_value)
+                set pt_prefix_keys_after to _dtp_prefix_keys(pt_root, pt_full_path)
                 if length(pt_key_path) is greater than 1 then
                     set pt_prefix_depth to 1
                     while pt_prefix_depth is less than length(pt_full_path)
                         if pt_prefix_depth is greater than length(pt_current_path) then
-                            set pt_prefix to _dtp_prefix(pt_full_path, pt_prefix_depth)
-                            set pt_prefix_key to _dtp_table_instance_key(pt_root, pt_prefix)
+                            set pt_prefix_key to pt_prefix_keys_after[pt_prefix_depth - 1]
                             set pt_dotted_tables to _dtp_add_unique(pt_dotted_tables, pt_prefix_key)
                         end
                         set pt_prefix_depth to pt_prefix_depth + 1
                     end
                 end
                 if is_record(pt_value) and not _dtp_is_wrapper(pt_value) then
-                    set pt_value_key to _dtp_table_instance_key(pt_root, pt_full_path)
+                    set pt_value_key to pt_prefix_keys_after[length(pt_prefix_keys_after) - 1]
                     set pt_inline_tables to _dtp_add_unique(pt_inline_tables, pt_value_key)
                 end
                 _dtp_finish_line()
             end
         end
-        give back pt_root
+        set pt_final to _dtp_finalize(pt_root)
+        set _dtp_active to no
+        give back pt_final
     end
 
     to toml_get(table, path, fallback)
+        set _dtp_active to no
         if not is_record(table) then
             give back fallback
         end
@@ -1756,6 +2060,7 @@ module data_toml_parse
     end
 
     to toml_table_keys(table, path)
+        set _dtp_active to no
         set tk_table to table
         if path is not nothing then
             if is_text(path) then
@@ -1835,6 +2140,74 @@ module data_toml_parse
         give back qs_result + "\""
     end
 
+    to _dtp_digits_in_base(digits, base)
+        if digits is "" then
+            give back no
+        end
+        set db_index to 0
+        while db_index is less than length(digits)
+            set db_digit to text.index_of(DTP_HEX_CHARS, lowercase(text.slice(digits, db_index, 1)))
+            if db_digit is nothing then
+                give back no
+            end
+            if db_digit is greater than or equal to base then
+                give back no
+            end
+            set db_index to db_index + 1
+        end
+        give back yes
+    end
+
+    to _dtp_valid_integer_raw(raw)
+        if not _dtp_valid_underscores(raw) then
+            give back no
+        end
+        set ir_text to text.replace(raw, "_", "")
+        set ir_plus to no
+        set ir_negative to no
+        if starts_with(ir_text, "+") then
+            set ir_plus to yes
+            set ir_text to text.slice(ir_text, 1, length(ir_text) - 1)
+        else if starts_with(ir_text, "-") then
+            set ir_negative to yes
+            set ir_text to text.slice(ir_text, 1, length(ir_text) - 1)
+        end
+        if starts_with(ir_text, "0x") then
+            if ir_plus or ir_negative then
+                give back no
+            end
+            give back _dtp_digits_in_base(text.slice(ir_text, 2, length(ir_text) - 2), 16)
+        end
+        if starts_with(ir_text, "0o") then
+            if ir_plus or ir_negative then
+                give back no
+            end
+            give back _dtp_digits_in_base(text.slice(ir_text, 2, length(ir_text) - 2), 8)
+        end
+        if starts_with(ir_text, "0b") then
+            if ir_plus or ir_negative then
+                give back no
+            end
+            give back _dtp_digits_in_base(text.slice(ir_text, 2, length(ir_text) - 2), 2)
+        end
+        give back _dtp_all_digits(ir_text)
+    end
+
+    to _dtp_valid_float_raw(raw)
+        if not _dtp_valid_underscores(raw) then
+            give back no
+        end
+        set fr_text to text.replace(raw, "_", "")
+        if starts_with(fr_text, "+") or starts_with(fr_text, "-") then
+            set fr_text to text.slice(fr_text, 1, length(fr_text) - 1)
+        end
+        give back _dtp_valid_float(fr_text)
+    end
+
+    to _dtp_valid_special_float_raw(raw)
+        give back contains(["inf", "+inf", "-inf", "nan", "+nan", "-nan"], raw)
+    end
+
     to _dtp_integer_canonical(raw)
         set ic_text to text.replace(raw, "_", "")
         if starts_with(ic_text, "+") then
@@ -1858,7 +2231,9 @@ module data_toml_parse
                 give back fi_raw_text
             end
         else if value is greater than 9007199254740991 or value is less than -9007199254740991 then
-            give back raw
+            if _dtp_valid_integer_raw(raw) then
+                give back raw
+            end
         end
         give back fi_value_text
     end
@@ -1879,18 +2254,31 @@ module data_toml_parse
         set fw_value to collections.field(wrapper, "value")
         set fw_raw to collections.field(wrapper, "raw")
         if fw_kind is "integer" then
+            if not _dtp_valid_integer_raw(fw_raw) then
+                _dtp_fail("invalid internal integer value")
+            end
             give back _dtp_format_integer(fw_value, fw_raw)
         end
         if fw_kind is "float" then
+            if not _dtp_valid_float_raw(fw_raw) then
+                _dtp_fail("invalid internal float value")
+            end
             give back _dtp_format_float(fw_value, fw_raw)
         end
         if fw_kind is "datetime" then
+            if not _dtp_valid_datetime(fw_raw) then
+                _dtp_fail("invalid internal datetime value")
+            end
             give back fw_raw
         end
         if fw_kind is "special_float" then
+            if not _dtp_valid_special_float_raw(fw_raw) then
+                _dtp_fail("invalid internal special float value")
+            end
             give back fw_raw
         end
-        give back to_text(fw_value)
+        _dtp_fail("invalid internal TOML value kind")
+        give back ""
     end
 
     to _dtp_format_key(key)
@@ -1917,7 +2305,7 @@ module data_toml_parse
     to _dtp_format_path(path)
         set fp_parts to []
         for each fp_key in path
-            set fp_parts to push(fp_parts, _dtp_format_key(fp_key))
+            append("fp_parts", _dtp_format_key(fp_key))
         end
         give back text.join(fp_parts, ".")
     end
@@ -1927,11 +2315,12 @@ module data_toml_parse
     end
 
     to _dtp_format_value(value)
-        set fv_stack to [{kind: "value", value: value}]
+        set fv_stack to collections.deque([{kind: "value", value: value}])
         set fv_out to ""
         while length(fv_stack) is greater than 0
-            set fv_task to fv_stack[length(fv_stack) - 1]
-            set fv_stack to _dtp_drop_last(fv_stack)
+            set fv_popped to collections.pop_right(fv_stack)
+            set fv_task to fv_popped.value
+            set fv_stack to fv_popped.deque
             if fv_task.kind is "text" then
                 set fv_out to fv_out + fv_task.text
             else
@@ -1956,15 +2345,15 @@ module data_toml_parse
                         set fv_out to fv_out + "{}"
                     else
                         set fv_out to fv_out + "{ "
-                        set fv_stack to push(fv_stack, {kind: "text", text: " }"})
+                        set fv_stack to collections.push_right(fv_stack, {kind: "text", text: " }"})
                         set fv_index to length(fv_keys) - 1
                         while fv_index is greater than or equal to 0
                             set fv_key to fv_keys[fv_index]
-                            set fv_stack to push(fv_stack, {kind: "value", value: collections.field(fv_value, fv_key)})
-                            set fv_stack to push(fv_stack, {kind: "text", text: " = "})
-                            set fv_stack to push(fv_stack, {kind: "text", text: _dtp_format_key(fv_key)})
+                            set fv_stack to collections.push_right(fv_stack, {kind: "value", value: _dtp_field(fv_value, fv_key)})
+                            set fv_stack to collections.push_right(fv_stack, {kind: "text", text: " = "})
+                            set fv_stack to collections.push_right(fv_stack, {kind: "text", text: _dtp_format_key(fv_key)})
                             if fv_index is greater than 0 then
-                                set fv_stack to push(fv_stack, {kind: "text", text: ", "})
+                                set fv_stack to collections.push_right(fv_stack, {kind: "text", text: ", "})
                             end
                             set fv_index to fv_index - 1
                         end
@@ -1974,12 +2363,12 @@ module data_toml_parse
                         set fv_out to fv_out + "[]"
                     else
                         set fv_out to fv_out + "["
-                        set fv_stack to push(fv_stack, {kind: "text", text: "]"})
+                        set fv_stack to collections.push_right(fv_stack, {kind: "text", text: "]"})
                         set fv_index to length(fv_value) - 1
                         while fv_index is greater than or equal to 0
-                            set fv_stack to push(fv_stack, {kind: "value", value: fv_value[fv_index]})
+                            set fv_stack to collections.push_right(fv_stack, {kind: "value", value: fv_value[fv_index]})
                             if fv_index is greater than 0 then
-                                set fv_stack to push(fv_stack, {kind: "text", text: ", "})
+                                set fv_stack to collections.push_right(fv_stack, {kind: "text", text: ", "})
                             end
                             set fv_index to fv_index - 1
                         end
@@ -1993,60 +2382,62 @@ module data_toml_parse
     end
 
     to _dtp_emit_table(record, path)
-        set em_stack to [{kind: "table", record: record, path: path, value: nothing, item: nothing}]
+        set em_stack to collections.deque([{kind: "table", record: record, path: path, value: nothing, item: nothing}])
         while length(em_stack) is greater than 0
-            set em_task to em_stack[length(em_stack) - 1]
-            set em_stack to _dtp_drop_last(em_stack)
+            set em_popped to collections.pop_right(em_stack)
+            set em_task to em_popped.value
+            set em_stack to em_popped.deque
             if em_task.kind is "table" then
                 set em_keys to keys(em_task.record)
                 set em_scalars to []
                 set em_tables to []
                 for each em_key in em_keys
-                    set em_value to collections.field(em_task.record, em_key)
+                    set em_value to _dtp_field(em_task.record, em_key)
                     if is_record(em_value) and not _dtp_is_wrapper(em_value) then
-                        set em_tables to push(em_tables, em_key)
+                        append("em_tables", em_key)
                     else if _dtp_is_table_array(em_value) then
-                        set em_tables to push(em_tables, em_key)
+                        append("em_tables", em_key)
                     else
-                        set em_scalars to push(em_scalars, em_key)
+                        append("em_scalars", em_key)
                     end
                 end
                 for each em_key in em_scalars
-                    set em_line to _dtp_format_key(em_key) + " = " + _dtp_format_value(collections.field(em_task.record, em_key))
-                    set _dtp_out_lines to push(_dtp_out_lines, em_line)
+                    set em_line to _dtp_format_key(em_key) + " = " + _dtp_format_value(_dtp_field(em_task.record, em_key))
+                    append("_dtp_out_lines", em_line)
                 end
                 set em_index to length(em_tables) - 1
                 while em_index is greater than or equal to 0
                     set em_key to em_tables[em_index]
                     set em_child_path to _dtp_join_paths(em_task.path, [em_key])
-                    set em_stack to push(em_stack, {kind: "entry", record: nothing, path: em_child_path, value: collections.field(em_task.record, em_key), item: nothing})
+                    set em_stack to collections.push_right(em_stack, {kind: "entry", record: nothing, path: em_child_path, value: _dtp_field(em_task.record, em_key), item: nothing})
                     set em_index to em_index - 1
                 end
             else if em_task.kind is "entry" then
                 if is_record(em_task.value) and not _dtp_is_wrapper(em_task.value) then
                     if length(_dtp_out_lines) is greater than 0 then
-                        set _dtp_out_lines to push(_dtp_out_lines, "")
+                        append("_dtp_out_lines", "")
                     end
-                    set _dtp_out_lines to push(_dtp_out_lines, "[" + _dtp_format_path(em_task.path) + "]")
-                    set em_stack to push(em_stack, {kind: "table", record: em_task.value, path: em_task.path, value: nothing, item: nothing})
+                    append("_dtp_out_lines", "[" + _dtp_format_path(em_task.path) + "]")
+                    set em_stack to collections.push_right(em_stack, {kind: "table", record: em_task.value, path: em_task.path, value: nothing, item: nothing})
                 else
                     set em_index to length(em_task.value) - 1
                     while em_index is greater than or equal to 0
-                        set em_stack to push(em_stack, {kind: "array_item", record: nothing, path: em_task.path, value: nothing, item: em_task.value[em_index]})
+                        set em_stack to collections.push_right(em_stack, {kind: "array_item", record: nothing, path: em_task.path, value: nothing, item: em_task.value[em_index]})
                         set em_index to em_index - 1
                     end
                 end
             else if em_task.kind is "array_item" then
                 if length(_dtp_out_lines) is greater than 0 then
-                    set _dtp_out_lines to push(_dtp_out_lines, "")
+                    append("_dtp_out_lines", "")
                 end
-                set _dtp_out_lines to push(_dtp_out_lines, "[[" + _dtp_format_path(em_task.path) + "]]")
-                set em_stack to push(em_stack, {kind: "table", record: em_task.item, path: em_task.path, value: nothing, item: nothing})
+                append("_dtp_out_lines", "[[" + _dtp_format_path(em_task.path) + "]]")
+                set em_stack to collections.push_right(em_stack, {kind: "table", record: em_task.item, path: em_task.path, value: nothing, item: nothing})
             end
         end
     end
 
     to toml_stringify(value)
+        set _dtp_active to no
         if not is_record(value) then
             _dtp_fail("toml_stringify expects a table record")
         end
