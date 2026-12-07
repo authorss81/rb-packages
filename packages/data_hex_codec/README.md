@@ -1,0 +1,135 @@
+# data_hex_codec
+
+Pure Redblue hexadecimal (RFC 4648 Base16) encoder and decoder. Every input
+byte becomes exactly two ASCII hexadecimal characters, and decoding returns the
+exact original byte list. The package has no FFI, native extensions, external
+processes, or placeholder code.
+
+## Install and import
+
+```redblue
+import data_hex_codec to H
+```
+
+Encoders accept either text, which is encoded as its UTF-8 bytes, or a list of
+whole-number byte values from `0` to `255`. Decoders return a byte list by
+default so arbitrary binary data round-trips losslessly. An optional output mode
+of `"text"` or `"string"` asks the decoder for UTF-8 text instead.
+
+## Required API
+
+### `hex_encode(data, style)`
+
+Returns lowercase hexadecimal text. Pass `yes`, `"upper"`, or `"uppercase"` as
+the optional second argument for uppercase output. There are always exactly two
+characters per input byte.
+
+```redblue
+expect H.hex_encode("abc") to be "616263"
+expect H.hex_encode([0, 15, 16, 255]) to be "000f10ff"
+expect H.hex_encode([0, 15, 255], "upper") to be "000FFF"
+expect H.hex_encode("café") to be "636166c3a9"
+expect H.hex_encode("") to be ""
+```
+
+### `hex_encode_upper(data)`
+
+Always returns uppercase hexadecimal text.
+
+```redblue
+expect H.hex_encode_upper([0, 15, 16, 255]) to be "000F10FF"
+expect H.hex_encode_upper("café") to be "636166C3A9"
+```
+
+### `hex_decode(value, mode)`
+
+Decodes an even number of hexadecimal digits, accepting either letter case. The
+default result is a byte list. Pass `"text"` or `"string"` to require UTF-8 text,
+or `"bytes"` / `"byte"` / `"list"` to require the byte list explicitly.
+
+```redblue
+expect H.hex_decode("") to be []
+expect H.hex_decode("000f10ff") to be [0, 15, 16, 255]
+expect H.hex_decode("DEADBEEF") to be [222, 173, 190, 239]
+expect H.hex_decode("616263", "text") to be "abc"
+expect H.hex_decode("636166c3a9", "string") to be "café"
+```
+
+Odd-length input, non-hex digits, embedded whitespace, non-ASCII characters, and
+non-text input raise a catchable Redblue runtime error. No partial byte list is
+returned. Empty text is valid and decodes to the empty byte list.
+
+### `hex_decode_upper(value, mode)`
+
+A strict uppercase decoder. Digits `0` through `9` are accepted, uppercase
+letters `A` through `F` are accepted, and lowercase letters are rejected. The
+optional output mode behaves like `hex_decode`.
+
+```redblue
+expect H.hex_decode_upper("DEADBEEF") to be [222, 173, 190, 239]
+expect H.hex_decode_upper("000F10FF") to be [0, 15, 16, 255]
+```
+
+### `hex_is_valid(value)`
+
+Answers `yes` when `value` is text containing an even number of hexadecimal
+digits in either letter case, otherwise `no`. The empty string is valid. Odd
+lengths, whitespace, prefixes such as `0x`, invalid characters, and non-text
+values are invalid. This function never raises for bad input.
+
+```redblue
+expect H.hex_is_valid("") to be yes
+expect H.hex_is_valid("DEADBEEF") to be yes
+expect H.hex_is_valid("deadbeef") to be yes
+expect H.hex_is_valid("0g") to be no
+expect H.hex_is_valid("abc") to be no
+expect H.hex_is_valid(" 00") to be no
+expect H.hex_is_valid(42) to be no
+```
+
+### `hex_encoded_len(size)`
+
+Returns exactly `2 * size` for a non-negative whole-number byte count. Negative,
+fractional, non-numeric, and sizes too large to double safely raise a catchable
+error instead of overflowing or producing a misleading length. Whole-number
+`decimal` values are also accepted.
+
+```redblue
+expect H.hex_encoded_len(0) to be 0
+expect H.hex_encoded_len(1) to be 2
+expect H.hex_encoded_len(4096) to be 8192
+expect H.hex_encoded_len(decimal.from_text("8")) to be 16
+```
+
+## Behaviour and edge cases
+
+- Each encoded byte consumes exactly two ASCII characters, including leading
+  zero nibbles (`0` encodes as `"00"`).
+- `hex_decode(hex_encode(bytes))` returns the original byte list for every byte
+  from `0` through `255`, for empty input, and for repeated or leading zero
+  bytes.
+- `hex_decode` accepts lowercase, uppercase, and mixed-case input;
+  `hex_decode_upper` accepts only uppercase letters.
+- Errors are raised before any result is returned, so failed decoding never
+  yields a partial byte list.
+- Encoding and decoding buffers are capped at 16 MiB of input bytes, which is
+  32 MiB of hexadecimal characters. Larger inputs are rejected before any large
+  allocation. `hex_encoded_len` independently covers every byte count whose
+  doubled value fits safely in a Redblue number.
+- Decoding allocates exactly `input_length / 2` output bytes for valid input.
+- Encoders reject byte lists containing negative, fractional, out-of-range,
+  non-number, or boolean values.
+- Decoded text mode raises when the bytes are not valid UTF-8.
+
+## Attribution
+
+The alphabet, nibble order, and validation rules follow RFC 4648 Base16. The API
+shape is modeled on Go `encoding/hex` (BSD-3-Clause), the Rust `hex` crate
+(MIT/Apache-2.0), and Python `binascii` (PSF-2.0). The implementation is original
+pure Redblue and uses only bounded integer, text, and byte-list operations.
+
+## Tests
+
+```sh
+rb test packages/data_hex_codec/tests/data_hex_codec_test.rb
+```
