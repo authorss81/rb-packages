@@ -81,6 +81,29 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   inputs are refused with a runtime error.
 - Salts longer than the 64-byte HMAC block size are hashed first, as required by
   HMAC.
+- Salt, pseudorandom-key, and input-keying-material lengths around the 64-byte
+  HMAC block boundary (63, 64, 65, and larger) are covered explicitly.
+- Info lengths around the 64-byte SHA-256 block boundary (63, 64, 65, 127, 128,
+  129) are covered explicitly, including multi-block info.
+- Outputs are deterministic and prefix-stable: expanding to a shorter length
+  returns the exact prefix of a longer expansion with the same PRK and info.
+- Text and byte-list inputs are interchangeable for salt, ikm, info, and PRK;
+  text is always processed as its UTF-8 bytes.
+- A stress case with a 1024-byte ikm, 128-byte salt, 64-byte info, and a
+  512-byte output is covered in the test suite.
 - All arithmetic is pure Redblue. Since Redblue has no bitwise operators, XOR
   is implemented with exact integer arithmetic and SHA-256 rotations use
   division and multiplication by powers of two.
+
+## Testing
+
+Run the full nominal, edge-case, malformed-input, and stress suite from the
+package directory:
+
+```sh
+rb test tests/crypto_hkdf_test.rb
+```
+
+The suite covers RFC 5869 test cases 1, 2, and 3 end to end, block-boundary
+inputs, maximum output length, prefix stability, and runtime errors for
+malformed salt, ikm, info, PRK, and output-length arguments.
