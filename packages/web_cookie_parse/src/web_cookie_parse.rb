@@ -10,7 +10,14 @@
 // one, so every non-parameter local below carries a function-specific prefix.
 module web_cookie_parse
     export parse_cookie_header, serialize_cookie, parse_set_cookie, cookie_attributes, format_set_cookie, get_cookie_value
-
+    // Bounds checked before any per-character scan so untrusted headers cannot
+    // trigger quadratic work or exhaust the interpreter step budget.
+    set wcp_max_header_length to 131072
+    set wcp_max_cookie_count to 32768
+    set wcp_max_attribute_count to 1024
+    set wcp_max_name_length to 1024
+    set wcp_max_value_length to 65536
+    set wcp_max_attribute_length to 16384
     to _field(record, key, fallback)
         if is_record(record) then
             if key is in keys(record) then
@@ -19,26 +26,26 @@ module web_cookie_parse
         end
         give back fallback
     end
-
     to _has_field(record, key)
         if not is_record(record) then
             give back no
         end
         give back key is in keys(record)
     end
-
     to _first_option(options, names, fallback)
         if not is_record(options) then
             give back fallback
         end
         for each wcp_option_name in names
             if _has_field(options, wcp_option_name) then
-                give back _field(options, wcp_option_name, fallback)
+                set wcp_option_value to _field(options, wcp_option_name, nothing)
+                if wcp_option_value is not nothing then
+                    give back wcp_option_value
+                end
             end
         end
         give back fallback
     end
-
     to _as_text(value, fallback)
         if value is nothing then
             give back fallback
@@ -48,7 +55,6 @@ module web_cookie_parse
         end
         give back to_text(value)
     end
-
     to _is_yes(value)
         if value is yes then
             give back yes
@@ -70,7 +76,6 @@ module web_cookie_parse
         end
         give back no
     end
-
     to _has_name(names, wanted)
         for each wcp_has_name_item in names
             if wcp_has_name_item is wanted then
@@ -79,7 +84,6 @@ module web_cookie_parse
         end
         give back no
     end
-
     to _put_entry(entries, key, value)
         set wcp_put_result to []
         set wcp_put_found to no
@@ -96,7 +100,6 @@ module web_cookie_parse
         end
         give back wcp_put_result
     end
-
     to _entries_to_record(entries)
         set wcp_record_names to []
         set wcp_record_values to []
@@ -106,7 +109,6 @@ module web_cookie_parse
         end
         give back collections.namedtuple(wcp_record_names, wcp_record_values)
     end
-
     to _header_label(header)
         set wcp_label_text to trim(header)
         set wcp_label_colon to text.index_of(wcp_label_text, ":")
@@ -115,7 +117,6 @@ module web_cookie_parse
         end
         give back lowercase(trim(text.slice(wcp_label_text, 0, wcp_label_colon)))
     end
-
     // Remove the optional "Cookie:" or "Set-Cookie:" label from a header line.
     to _header_value(header)
         set wcp_header_text to trim(header)
@@ -128,7 +129,6 @@ module web_cookie_parse
         end
         give back wcp_header_text
     end
-
     // Multiple Cookie header lines are equivalent to one semicolon-joined line.
     to _header_text(header)
         if is_text(header) then
@@ -150,33 +150,30 @@ module web_cookie_parse
         end
         give back ""
     end
-
     to _split_plain(text_value, separator)
-        set wcp_plain_parts to []
-        set wcp_plain_current to ""
-        set wcp_plain_index to 0
-        while wcp_plain_index < length(text_value)
-            set wcp_plain_character to text.slice(text_value, wcp_plain_index, 1)
-            if wcp_plain_character is separator then
-                set wcp_plain_parts to push(wcp_plain_parts, wcp_plain_current)
-                set wcp_plain_current to ""
-            else
-                set wcp_plain_current to wcp_plain_current + wcp_plain_character
-            end
-            set wcp_plain_index to wcp_plain_index + 1
+        if text_value is "" then
+            give back [""]
         end
-        give back push(wcp_plain_parts, wcp_plain_current)
+        give back text.split(text_value, separator)
     end
-
     // Split on a separator while respecting double quotes and backslash escapes.
-    // An unmatched quote is treated as a literal so later cookies are not lost.
+    // A double quote only opens a quoted value when it is the first
+    // non-whitespace byte after an equals sign. Quotes embedded in an unquoted
+    // value are literal, so a stray quote cannot hide separators.
+    //
+    // When a quote is left unterminated, only the segment that contains it is
+    // re-split literally. Segments that were already completed keep their
+    // quoted separators, so an earlier valid quoted value is never corrupted.
     to _split_quoted(text_value, separator)
         set wcp_split_parts to []
         set wcp_split_current to ""
         set wcp_split_quoted to no
         set wcp_split_escaped to no
+        set wcp_split_has_equals to no
+        set wcp_split_after_equals to no
+        set wcp_split_length to length(text_value)
         set wcp_split_index to 0
-        while wcp_split_index < length(text_value)
+        while wcp_split_index < wcp_split_length
             set wcp_split_character to text.slice(text_value, wcp_split_index, 1)
             if wcp_split_escaped then
                 set wcp_split_current to wcp_split_current + wcp_split_character
@@ -184,27 +181,48 @@ module web_cookie_parse
             else if wcp_split_character is "\\" and wcp_split_quoted then
                 set wcp_split_current to wcp_split_current + wcp_split_character
                 set wcp_split_escaped to yes
+                set wcp_split_after_equals to no
             else if wcp_split_character is "\"" then
                 if wcp_split_quoted then
                     set wcp_split_quoted to no
-                else
+                    set wcp_split_current to wcp_split_current + wcp_split_character
+                    set wcp_split_after_equals to no
+                else if wcp_split_has_equals and wcp_split_after_equals then
                     set wcp_split_quoted to yes
+                    set wcp_split_current to wcp_split_current + wcp_split_character
+                    set wcp_split_after_equals to no
+                else
+                    set wcp_split_current to wcp_split_current + wcp_split_character
+                    if wcp_split_has_equals then
+                        set wcp_split_after_equals to no
+                    end
                 end
-                set wcp_split_current to wcp_split_current + wcp_split_character
             else if wcp_split_character is separator and not wcp_split_quoted then
                 set wcp_split_parts to push(wcp_split_parts, wcp_split_current)
                 set wcp_split_current to ""
+                set wcp_split_has_equals to no
+                set wcp_split_after_equals to no
             else
                 set wcp_split_current to wcp_split_current + wcp_split_character
+                if wcp_split_character is "=" and not wcp_split_quoted and not wcp_split_has_equals then
+                    set wcp_split_has_equals to yes
+                    set wcp_split_after_equals to yes
+                else if wcp_split_has_equals then
+                    if trim(wcp_split_character) is not "" then
+                        set wcp_split_after_equals to no
+                    end
+                end
             end
             set wcp_split_index to wcp_split_index + 1
         end
         if wcp_split_quoted then
-            give back _split_plain(text_value, separator)
+            for each wcp_split_tail in _split_plain(wcp_split_current, separator)
+                set wcp_split_parts to push(wcp_split_parts, wcp_split_tail)
+            end
+            give back wcp_split_parts
         end
         give back push(wcp_split_parts, wcp_split_current)
     end
-
     // A quoted cookie value loses its enclosing quotes and backslash escapes.
     to _unquote(value)
         set wcp_quote_length to length(value)
@@ -215,11 +233,12 @@ module web_cookie_parse
             give back value
         end
         set wcp_quote_inner to text.slice(value, 1, wcp_quote_length - 2)
+        set wcp_quote_inner_length to length(wcp_quote_inner)
         set wcp_quote_output to ""
         set wcp_quote_index to 0
-        while wcp_quote_index < length(wcp_quote_inner)
+        while wcp_quote_index < wcp_quote_inner_length
             set wcp_quote_character to text.slice(wcp_quote_inner, wcp_quote_index, 1)
-            if wcp_quote_character is "\\" and wcp_quote_index + 1 < length(wcp_quote_inner) then
+            if wcp_quote_character is "\\" and wcp_quote_index + 1 < wcp_quote_inner_length then
                 set wcp_quote_index to wcp_quote_index + 1
                 set wcp_quote_character to text.slice(wcp_quote_inner, wcp_quote_index, 1)
             end
@@ -228,20 +247,24 @@ module web_cookie_parse
         end
         give back wcp_quote_output
     end
-
     // Return the raw [{name, value}] entries for one header line.
     to _single_header_pairs(header)
         set wcp_single_pairs to []
-        set wcp_single_header to _header_value(_header_text(header))
+        set wcp_single_text to _header_text(header)
+        if length(wcp_single_text) > wcp_max_header_length then
+            give back wcp_single_pairs
+        end
+        set wcp_single_header to _header_value(wcp_single_text)
         if wcp_single_header is "" then
             give back wcp_single_pairs
         end
-        if _header_label(_header_text(header)) is "set-cookie" then
+        if _header_label(wcp_single_text) is "set-cookie" then
             set wcp_single_segments to _split_quoted(wcp_single_header, ";")
-            if length(wcp_single_segments) is greater than 0 then
+            if length(wcp_single_segments) > 0 then
                 set wcp_single_header to trim(wcp_single_segments[0])
             end
         end
+        set wcp_single_count to 0
         for each wcp_single_segment in _split_quoted(wcp_single_header, ";")
             set wcp_single_part to trim(wcp_single_segment)
             if wcp_single_part is not "" then
@@ -250,14 +273,16 @@ module web_cookie_parse
                     set wcp_single_name to trim(text.slice(wcp_single_part, 0, wcp_single_equals))
                     set wcp_single_value to trim(text.slice(wcp_single_part, wcp_single_equals + 1, length(wcp_single_part) - wcp_single_equals - 1))
                     if wcp_single_name is not "" and not starts_with(wcp_single_name, "$") then
-                        set wcp_single_pairs to push(wcp_single_pairs, {name: wcp_single_name, value: _unquote(wcp_single_value)})
+                        if wcp_single_count < wcp_max_cookie_count and length(wcp_single_name) <= wcp_max_name_length and length(wcp_single_value) <= wcp_max_value_length then
+                            set wcp_single_pairs to push(wcp_single_pairs, {name: wcp_single_name, value: _unquote(wcp_single_value)})
+                            set wcp_single_count to wcp_single_count + 1
+                        end
                     end
                 end
             end
         end
         give back wcp_single_pairs
     end
-
     // Return the raw [{name, value}] entries in header order.
     to _cookie_pairs(header)
         set wcp_pairs to []
@@ -265,10 +290,25 @@ module web_cookie_parse
             give back wcp_pairs
         end
         if is_list(header) then
+            set wcp_pairs_count to 0
             for each wcp_pairs_header_item in header
+                if wcp_pairs_count >= wcp_max_cookie_count then
+                    give back wcp_pairs
+                end
                 if is_text(wcp_pairs_header_item) then
                     for each wcp_pairs_header_pair in _single_header_pairs(wcp_pairs_header_item)
-                        set wcp_pairs to push(wcp_pairs, wcp_pairs_header_pair)
+                        if wcp_pairs_count < wcp_max_cookie_count then
+                            set wcp_pairs to push(wcp_pairs, wcp_pairs_header_pair)
+                            set wcp_pairs_count to wcp_pairs_count + 1
+                        end
+                    end
+                else if is_record(wcp_pairs_header_item) then
+                    set wcp_pairs_record_text to _as_text(_field(wcp_pairs_header_item, "name", ""), "") + "=" + _as_text(_field(wcp_pairs_header_item, "value", ""), "")
+                    for each wcp_pairs_header_pair in _single_header_pairs(wcp_pairs_record_text)
+                        if wcp_pairs_count < wcp_max_cookie_count then
+                            set wcp_pairs to push(wcp_pairs, wcp_pairs_header_pair)
+                            set wcp_pairs_count to wcp_pairs_count + 1
+                        end
                     end
                 end
             end
@@ -276,45 +316,47 @@ module web_cookie_parse
         end
         give back _single_header_pairs(header)
     end
-
-    to _replace_pair(names, values, wanted, value)
-        set wcp_replace_names to []
-        set wcp_replace_values to []
-        set wcp_replace_index to 0
-        while wcp_replace_index < length(names)
-            if names[wcp_replace_index] is wanted then
-                set wcp_replace_names to push(wcp_replace_names, wanted)
-                set wcp_replace_values to push(wcp_replace_values, value)
-            else
-                set wcp_replace_names to push(wcp_replace_names, names[wcp_replace_index])
-                set wcp_replace_values to push(wcp_replace_values, values[wcp_replace_index])
-            end
-            set wcp_replace_index to wcp_replace_index + 1
-        end
-        give back [wcp_replace_names, wcp_replace_values]
-    end
-
     // Parse a Cookie header into a record keyed by cookie name. Later duplicates
     // replace earlier values, matching browser and Go net/http behaviour.
     to parse_cookie_header(header)
         if is_record(header) then
             give back header
         end
-        set wcp_parse_names to []
-        set wcp_parse_values to []
+        set wcp_parse_entries to []
+        set wcp_parse_index to 0
         for each wcp_parse_pair in _cookie_pairs(header)
-            if _has_name(wcp_parse_names, wcp_parse_pair.name) then
-                set wcp_parse_replaced to _replace_pair(wcp_parse_names, wcp_parse_values, wcp_parse_pair.name, wcp_parse_pair.value)
-                set wcp_parse_names to wcp_parse_replaced[0]
-                set wcp_parse_values to wcp_parse_replaced[1]
-            else
-                set wcp_parse_names to push(wcp_parse_names, wcp_parse_pair.name)
-                set wcp_parse_values to push(wcp_parse_values, wcp_parse_pair.value)
-            end
+            set wcp_parse_entries to push(wcp_parse_entries, {name: wcp_parse_pair.name, value: wcp_parse_pair.value, index: wcp_parse_index})
+            set wcp_parse_index to wcp_parse_index + 1
         end
-        give back collections.namedtuple(wcp_parse_names, wcp_parse_values)
+        // Group equal names with a stable sort, then keep the last value and the
+        // first position so duplicate collapsing stays linear-ish and ordered.
+        set wcp_parse_sorted to sort(wcp_parse_entries, "name")
+        set wcp_parse_sorted_length to length(wcp_parse_sorted)
+        set wcp_parse_unique to []
+        set wcp_parse_pos to 0
+        while wcp_parse_pos < wcp_parse_sorted_length
+            set wcp_parse_current to wcp_parse_sorted[wcp_parse_pos]
+            set wcp_parse_first_index to wcp_parse_current.index
+            set wcp_parse_last_value to wcp_parse_current.value
+            set wcp_parse_pos to wcp_parse_pos + 1
+            while wcp_parse_pos < wcp_parse_sorted_length
+                if wcp_parse_sorted[wcp_parse_pos].name is not wcp_parse_current.name then
+                    break
+                end
+                set wcp_parse_last_value to wcp_parse_sorted[wcp_parse_pos].value
+                set wcp_parse_pos to wcp_parse_pos + 1
+            end
+            set wcp_parse_unique to push(wcp_parse_unique, {name: wcp_parse_current.name, value: wcp_parse_last_value, index: wcp_parse_first_index})
+        end
+        set wcp_parse_ordered to sort(wcp_parse_unique, "index")
+        set wcp_parse_names to []
+        set wcp_parse_ordered_values to []
+        for each wcp_parse_entry in wcp_parse_ordered
+            set wcp_parse_names to push(wcp_parse_names, wcp_parse_entry.name)
+            set wcp_parse_ordered_values to push(wcp_parse_ordered_values, wcp_parse_entry.value)
+        end
+        give back collections.namedtuple(wcp_parse_names, wcp_parse_ordered_values)
     end
-
     to _pair_list_value(items, name)
         for each wcp_pair_list_item in items
             if is_record(wcp_pair_list_item) then
@@ -329,7 +371,6 @@ module web_cookie_parse
         end
         give back nothing
     end
-
     to get_cookie_value(source, name)
         if not is_text(name) then
             give back nothing
@@ -371,15 +412,14 @@ module web_cookie_parse
         end
         give back nothing
     end
-
     to _is_token_byte(byte)
-        if byte is greater than or equal to 48 and byte is less than or equal to 57 then
+        if byte >= 48 and byte <= 57 then
             give back yes
         end
-        if byte is greater than or equal to 65 and byte is less than or equal to 90 then
+        if byte >= 65 and byte <= 90 then
             give back yes
         end
-        if byte is greater than or equal to 97 and byte is less than or equal to 122 then
+        if byte >= 97 and byte <= 122 then
             give back yes
         end
         if byte is 33 or byte is 35 or byte is 36 or byte is 37 or byte is 38 or byte is 39 then
@@ -393,18 +433,15 @@ module web_cookie_parse
         end
         give back no
     end
-
     to _percent_byte(byte)
         give back "%" + uppercase(hex.encode([byte]))
     end
-
     to _is_unsafe_byte(byte)
         if byte < 32 or byte is 127 or byte > 126 then
             give back yes
         end
         give back no
     end
-
     // Normalise a cookie name (or unknown attribute name) to an RFC 6265 token.
     to _encode_token(value)
         set wcp_enc_token_output to ""
@@ -417,26 +454,24 @@ module web_cookie_parse
         end
         give back wcp_enc_token_output
     end
-
     to _is_cookie_octet(byte)
         if byte is 33 then
             give back yes
         end
-        if byte is greater than or equal to 35 and byte is less than or equal to 43 then
+        if byte >= 35 and byte <= 43 then
             give back yes
         end
-        if byte is greater than or equal to 45 and byte is less than or equal to 58 then
+        if byte >= 45 and byte <= 58 then
             give back yes
         end
-        if byte is greater than or equal to 60 and byte is less than or equal to 91 then
+        if byte >= 60 and byte <= 91 then
             give back yes
         end
-        if byte is greater than or equal to 93 and byte is less than or equal to 126 then
+        if byte >= 93 and byte <= 126 then
             give back yes
         end
         give back no
     end
-
     // A literal space is safe because _needs_quotes wraps such values. Every
     // other byte outside the RFC 6265 cookie-octet set is percent-encoded, so
     // ';', '"', '\' and commas can never act as delimiters or escapes.
@@ -446,7 +481,6 @@ module web_cookie_parse
         end
         give back _is_cookie_octet(byte)
     end
-
     // Percent-encode every byte that a Set-Cookie value cannot carry literally.
     to _encode_value(value)
         set wcp_enc_value_output to ""
@@ -459,11 +493,19 @@ module web_cookie_parse
         end
         give back wcp_enc_value_output
     end
-
+    // Raw output has no automatic quoting, so a literal space is not legal and
+    // must be percent-encoded like every other non-cookie-octet byte.
     to _encode_raw_value(value)
-        give back _encode_value(value)
+        set wcp_enc_raw_output to ""
+        for each wcp_enc_raw_byte in bytes.from_text(value)
+            if _is_cookie_octet(wcp_enc_raw_byte) then
+                set wcp_enc_raw_output to wcp_enc_raw_output + bytes.text([wcp_enc_raw_byte])
+            else
+                set wcp_enc_raw_output to wcp_enc_raw_output + _percent_byte(wcp_enc_raw_byte)
+            end
+        end
+        give back wcp_enc_raw_output
     end
-
     // Attribute values may not contain semicolons, quotes, backslashes,
     // control bytes, or non-ASCII.
     to _encode_attribute(value)
@@ -477,7 +519,6 @@ module web_cookie_parse
         end
         give back wcp_enc_attr_output
     end
-
     to _max_age_text(value)
         if value is nothing then
             give back ""
@@ -486,6 +527,7 @@ module web_cookie_parse
         if wcp_age_text is "" then
             give back ""
         end
+        set wcp_age_length to length(wcp_age_text)
         set wcp_age_index to 0
         if starts_with(wcp_age_text, "-") then
             if length(wcp_age_text) is 1 then
@@ -493,7 +535,7 @@ module web_cookie_parse
             end
             set wcp_age_index to 1
         end
-        while wcp_age_index < length(wcp_age_text)
+        while wcp_age_index < wcp_age_length
             set wcp_age_character to text.slice(wcp_age_text, wcp_age_index, 1)
             if text.index_of("0123456789", wcp_age_character) is nothing then
                 give back ""
@@ -502,7 +544,6 @@ module web_cookie_parse
         end
         give back wcp_age_text
     end
-
     // Serialise a value only when RFC 6265 cookie-octets require quoting.
     to _needs_quotes(value)
         for each wcp_quote_byte in bytes.from_text(value)
@@ -515,11 +556,11 @@ module web_cookie_parse
         end
         give back no
     end
-
     to _quote_value(value)
         set wcp_escape_output to ""
+        set wcp_escape_length to length(value)
         set wcp_escape_index to 0
-        while wcp_escape_index < length(value)
+        while wcp_escape_index < wcp_escape_length
             set wcp_escape_character to text.slice(value, wcp_escape_index, 1)
             if wcp_escape_character is "\\" or wcp_escape_character is "\"" then
                 set wcp_escape_output to wcp_escape_output + "\\"
@@ -529,7 +570,6 @@ module web_cookie_parse
         end
         give back "\"" + wcp_escape_output + "\""
     end
-
     to _serialize_value(value, options)
         if _is_yes(_first_option(options, ["raw", "unquoted", "no_quote", "noQuotes"], no)) then
             give back _encode_raw_value(value)
@@ -540,7 +580,6 @@ module web_cookie_parse
         end
         give back wcp_serialize_safe_value
     end
-
     to _same_site(value)
         if value is yes then
             give back "Strict"
@@ -559,7 +598,6 @@ module web_cookie_parse
         end
         give back ""
     end
-
     to _priority(value)
         if is_text(value) then
             set wcp_priority_word to lowercase(trim(value))
@@ -575,7 +613,6 @@ module web_cookie_parse
         end
         give back ""
     end
-
     to _attribute_key(raw_name)
         set wcp_attribute_word to lowercase(trim(raw_name))
         if wcp_attribute_word is "max-age" or wcp_attribute_word is "max_age" or wcp_attribute_word is "maxage" then
@@ -588,8 +625,9 @@ module web_cookie_parse
             give back "same_site"
         end
         set wcp_attribute_clean to ""
+        set wcp_attribute_length to length(wcp_attribute_word)
         set wcp_attribute_index to 0
-        while wcp_attribute_index < length(wcp_attribute_word)
+        while wcp_attribute_index < wcp_attribute_length
             set wcp_attribute_character to text.slice(wcp_attribute_word, wcp_attribute_index, 1)
             if wcp_attribute_character is "-" or wcp_attribute_character is " " then
                 set wcp_attribute_clean to wcp_attribute_clean + "_"
@@ -600,14 +638,12 @@ module web_cookie_parse
         end
         give back wcp_attribute_clean
     end
-
     to _is_flag_attribute(key)
         if key is "secure" or key is "http_only" or key is "partitioned" then
             give back yes
         end
         give back no
     end
-
     to _is_known_attribute(key)
         if key is "path" or key is "domain" or key is "expires" or key is "max_age" then
             give back yes
@@ -617,11 +653,15 @@ module web_cookie_parse
         end
         give back _is_flag_attribute(key)
     end
-
     to _attribute_entries_from_segments(segments, start)
         set wcp_attr_entries to []
+        set wcp_attr_count to 0
+        set wcp_attr_segment_length to length(segments)
         set wcp_attr_index to start
-        while wcp_attr_index < length(segments)
+        while wcp_attr_index < wcp_attr_segment_length
+            if wcp_attr_count >= wcp_max_attribute_count then
+                give back wcp_attr_entries
+            end
             set wcp_attr_part to trim(segments[wcp_attr_index])
             if wcp_attr_part is not "" then
                 set wcp_attr_equals to text.index_of(wcp_attr_part, "=")
@@ -635,44 +675,66 @@ module web_cookie_parse
                 end
                 set wcp_attr_key to _attribute_key(wcp_attr_name)
                 if wcp_attr_key is not "" then
+                    set wcp_attr_keep to yes
                     if _is_flag_attribute(wcp_attr_key) then
                         set wcp_attr_value to yes
+                    else if wcp_attr_key is "max_age" then
+                        if is_text(wcp_attr_value) then
+                            set wcp_attr_value to _max_age_text(wcp_attr_value)
+                        else
+                            set wcp_attr_value to ""
+                        end
+                        if wcp_attr_value is "" then
+                            set wcp_attr_keep to no
+                        end
+                    else if wcp_attr_key is "same_site" then
+                        if is_text(wcp_attr_value) then
+                            set wcp_attr_value to _same_site(wcp_attr_value)
+                        else
+                            set wcp_attr_value to ""
+                        end
+                        if wcp_attr_value is "" then
+                            set wcp_attr_keep to no
+                        end
+                    else if wcp_attr_key is "priority" then
+                        if is_text(wcp_attr_value) then
+                            set wcp_attr_value to _priority(wcp_attr_value)
+                        else
+                            set wcp_attr_value to ""
+                        end
+                        if wcp_attr_value is "" then
+                            set wcp_attr_keep to no
+                        end
+                    else if wcp_attr_key is "path" or wcp_attr_key is "domain" or wcp_attr_key is "expires" then
+                        if not is_text(wcp_attr_value) or trim(wcp_attr_value) is "" then
+                            set wcp_attr_keep to no
+                        end
                     end
-                    set wcp_attr_entries to _put_entry(wcp_attr_entries, wcp_attr_key, wcp_attr_value)
+                    if wcp_attr_keep is yes then
+                        set wcp_attr_entries to _put_entry(wcp_attr_entries, wcp_attr_key, wcp_attr_value)
+                        set wcp_attr_count to wcp_attr_count + 1
+                    end
                 end
             end
             set wcp_attr_index to wcp_attr_index + 1
         end
         give back wcp_attr_entries
     end
-
     to _attributes_record(entries)
         give back _entries_to_record(entries)
     end
-
     to _parse_set_cookie_record(name, value, attr_entries)
         set wcp_set_attributes to _attributes_record(attr_entries)
         set wcp_set_names to ["name", "value", "path", "domain", "expires", "max_age", "same_site", "secure", "http_only", "partitioned", "priority", "attributes"]
-        set wcp_set_values to [
-            name,
-            value,
-            _field(wcp_set_attributes, "path", nothing),
-            _field(wcp_set_attributes, "domain", nothing),
-            _field(wcp_set_attributes, "expires", nothing),
-            _field(wcp_set_attributes, "max_age", nothing),
-            _field(wcp_set_attributes, "same_site", nothing),
-            _is_yes(_field(wcp_set_attributes, "secure", no)),
-            _is_yes(_field(wcp_set_attributes, "http_only", no)),
-            _is_yes(_field(wcp_set_attributes, "partitioned", no)),
-            _field(wcp_set_attributes, "priority", nothing),
-            wcp_set_attributes
-        ]
+        set wcp_set_values to [name, value, _field(wcp_set_attributes, "path", nothing), _field(wcp_set_attributes, "domain", nothing), _field(wcp_set_attributes, "expires", nothing), _field(wcp_set_attributes, "max_age", nothing), _field(wcp_set_attributes, "same_site", nothing), _is_yes(_field(wcp_set_attributes, "secure", no)), _is_yes(_field(wcp_set_attributes, "http_only", no)), _is_yes(_field(wcp_set_attributes, "partitioned", no)), _field(wcp_set_attributes, "priority", nothing), wcp_set_attributes]
         give back collections.namedtuple(wcp_set_names, wcp_set_values)
     end
-
     to _parse_set_cookie_text(header)
         set wcp_set_text to _header_text(header)
-        if wcp_set_text is "" then
+        if wcp_set_text is "" or length(wcp_set_text) > wcp_max_header_length then
+            give back _parse_set_cookie_record("", "", [])
+        end
+        if _header_label(wcp_set_text) is "cookie" then
             give back _parse_set_cookie_record("", "", [])
         end
         set wcp_set_segments to _split_quoted(_header_value(wcp_set_text), ";")
@@ -685,14 +747,16 @@ module web_cookie_parse
             give back _parse_set_cookie_record("", "", [])
         end
         set wcp_set_name to trim(text.slice(wcp_set_first, 0, wcp_set_equals))
-        if wcp_set_name is "" then
+        if wcp_set_name is "" or length(wcp_set_name) > wcp_max_name_length then
             give back _parse_set_cookie_record("", "", [])
         end
         set wcp_set_value to _unquote(trim(text.slice(wcp_set_first, wcp_set_equals + 1, length(wcp_set_first) - wcp_set_equals - 1)))
+        if length(wcp_set_value) > wcp_max_value_length then
+            give back _parse_set_cookie_record("", "", [])
+        end
         set wcp_set_attr_entries to _attribute_entries_from_segments(wcp_set_segments, 1)
         give back _parse_set_cookie_record(wcp_set_name, wcp_set_value, wcp_set_attr_entries)
     end
-
     // Parse one Set-Cookie value, or a list of them, into cookie records.
     to parse_set_cookie(header)
         if is_record(header) then
@@ -700,8 +764,13 @@ module web_cookie_parse
                 give back header
             end
             set wcp_set_record_entries to []
+            set wcp_set_record_count to 0
             for each wcp_set_record_key in keys(header)
+                if wcp_set_record_count >= wcp_max_attribute_count then
+                    give back _parse_set_cookie_record("", "", wcp_set_record_entries)
+                end
                 set wcp_set_record_entries to _put_entry(wcp_set_record_entries, _attribute_key(wcp_set_record_key), _field(header, wcp_set_record_key, nothing))
+                set wcp_set_record_count to wcp_set_record_count + 1
             end
             give back _parse_set_cookie_record("", "", wcp_set_record_entries)
         end
@@ -718,38 +787,25 @@ module web_cookie_parse
         end
         give back _parse_set_cookie_text(header)
     end
-
-    to _looks_like_cookie_pair(header)
-        set wcp_looks_text to _header_text(header)
-        if wcp_looks_text is "" then
-            give back no
-        end
-        set wcp_looks_segments to _split_quoted(_header_value(wcp_looks_text), ";")
-        if length(wcp_looks_segments) is 0 then
-            give back no
-        end
-        set wcp_looks_first to trim(wcp_looks_segments[0])
-        set wcp_looks_equals to text.index_of(wcp_looks_first, "=")
-        if wcp_looks_equals is nothing then
-            give back no
-        end
-        set wcp_looks_name to trim(text.slice(wcp_looks_first, 0, wcp_looks_equals))
-        give back not _is_known_attribute(_attribute_key(wcp_looks_name))
-    end
-
     to _attribute_entries_from_list(items)
         set wcp_attr_list_entries to []
+        set wcp_attr_list_count to 0
         for each wcp_attr_list_item in items
+            if wcp_attr_list_count >= wcp_max_attribute_count then
+                give back wcp_attr_list_entries
+            end
             if is_record(wcp_attr_list_item) then
                 if _has_field(wcp_attr_list_item, "name") then
                     set wcp_attr_list_key to _attribute_key(_as_text(_field(wcp_attr_list_item, "name", ""), ""))
                     if wcp_attr_list_key is not "" then
                         set wcp_attr_list_entries to _put_entry(wcp_attr_list_entries, wcp_attr_list_key, _field(wcp_attr_list_item, "value", yes))
+                        set wcp_attr_list_count to wcp_attr_list_count + 1
                     end
                 else if _has_field(wcp_attr_list_item, "key") then
                     set wcp_attr_list_key to _attribute_key(_as_text(_field(wcp_attr_list_item, "key", ""), ""))
                     if wcp_attr_list_key is not "" then
                         set wcp_attr_list_entries to _put_entry(wcp_attr_list_entries, wcp_attr_list_key, _field(wcp_attr_list_item, "value", yes))
+                        set wcp_attr_list_count to wcp_attr_list_count + 1
                     end
                 end
             else if is_list(wcp_attr_list_item) then
@@ -757,19 +813,21 @@ module web_cookie_parse
                     set wcp_attr_list_key to _attribute_key(_as_text(wcp_attr_list_item[0], ""))
                     if wcp_attr_list_key is not "" then
                         set wcp_attr_list_entries to _put_entry(wcp_attr_list_entries, wcp_attr_list_key, wcp_attr_list_item[1])
+                        set wcp_attr_list_count to wcp_attr_list_count + 1
                     end
                 end
             else if is_text(wcp_attr_list_item) then
-                if _header_label(wcp_attr_list_item) is not "cookie" then
+                if _header_label(wcp_attr_list_item) is not "cookie" and length(wcp_attr_list_item) <= wcp_max_header_length then
                     set wcp_attr_list_text to _header_value(wcp_attr_list_item)
                     if wcp_attr_list_text is not "" then
                         set wcp_attr_list_start to 0
-                        if _header_label(wcp_attr_list_item) is "set-cookie" or _looks_like_cookie_pair(wcp_attr_list_item) then
+                        if _header_label(wcp_attr_list_item) is "set-cookie" then
                             set wcp_attr_list_start to 1
                         end
                         set wcp_attr_list_segments to _split_quoted(wcp_attr_list_text, ";")
                         for each wcp_attr_list_entry in _attribute_entries_from_segments(wcp_attr_list_segments, wcp_attr_list_start)
                             set wcp_attr_list_entries to _put_entry(wcp_attr_list_entries, wcp_attr_list_entry.key, wcp_attr_list_entry.value)
+                            set wcp_attr_list_count to wcp_attr_list_count + 1
                         end
                     end
                 end
@@ -777,8 +835,10 @@ module web_cookie_parse
         end
         give back wcp_attr_list_entries
     end
-
     // Return only the attributes of a Set-Cookie value, or of an attribute list.
+    // A leading cookie pair is stripped only when the source is explicitly
+    // labeled "Set-Cookie:"; unlabeled text is treated as attribute-only so an
+    // unknown leading attribute is never silently discarded.
     to cookie_attributes(source)
         if source is nothing then
             give back collections.namedtuple([], [])
@@ -787,11 +847,10 @@ module web_cookie_parse
             if _header_label(source) is "cookie" then
                 give back collections.namedtuple([], [])
             end
-            if _header_label(source) is "set-cookie" then
-                set wcp_attrs_segments to _split_quoted(_header_value(source), ";")
-                give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_segments, 1))
+            if length(source) > wcp_max_header_length then
+                give back collections.namedtuple([], [])
             end
-            if _looks_like_cookie_pair(source) then
+            if _header_label(source) is "set-cookie" then
                 set wcp_attrs_segments to _split_quoted(_header_value(source), ";")
                 give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_segments, 1))
             end
@@ -818,7 +877,6 @@ module web_cookie_parse
         end
         give back collections.namedtuple([], [])
     end
-
     to _attribute_output_name(key)
         if key is "path" then
             give back "Path"
@@ -849,7 +907,6 @@ module web_cookie_parse
         end
         give back key
     end
-
     to _render_attribute(key, value)
         set wcp_render_key to _attribute_key(key)
         if _is_known_attribute(wcp_render_key) then
@@ -899,67 +956,116 @@ module web_cookie_parse
         end
         give back wcp_render_name + "=" + wcp_render_text
     end
-
+    // Append a rendered extra attribute and record its normalized key. The
+    // first successful attribute for a key wins, so duplicate SameSite, Path,
+    // Domain, or Secure text can never smuggle a conflicting value. A
+    // SameSite=None attribute also forces Secure, matching browser policy.
+    to _append_rendered_attribute(output, key, rendered, emitted)
+        if rendered is "" then
+            give back [output, emitted]
+        end
+        set output to output + "; " + rendered
+        set emitted to push(emitted, key)
+        if key is "same_site" and rendered is "SameSite=None" and not _has_name(emitted, "secure") then
+            set output to output + "; Secure"
+            set emitted to push(emitted, "secure")
+        end
+        give back [output, emitted]
+    end
+    // Append one textual extra attribute. Bare tokens keep their previous
+    // spelling; name=value text is routed through the normal renderer so known
+    // attributes are validated, canonicalised, and cannot duplicate an option.
+    to _append_extra_text(output, raw, emitted)
+        set wcp_extra_text to trim(raw)
+        if wcp_extra_text is "" or length(wcp_extra_text) > wcp_max_attribute_length then
+            give back [output, emitted]
+        end
+        set wcp_extra_equals to text.index_of(wcp_extra_text, "=")
+        if wcp_extra_equals is nothing then
+            set wcp_extra_key to _attribute_key(wcp_extra_text)
+            if wcp_extra_key is "" or _has_name(emitted, wcp_extra_key) then
+                give back [output, emitted]
+            end
+            give back _append_rendered_attribute(output, wcp_extra_key, _encode_attribute(wcp_extra_text), emitted)
+        end
+        set wcp_extra_name to trim(text.slice(wcp_extra_text, 0, wcp_extra_equals))
+        set wcp_extra_value to trim(text.slice(wcp_extra_text, wcp_extra_equals + 1, length(wcp_extra_text) - wcp_extra_equals - 1))
+        set wcp_extra_key to _attribute_key(wcp_extra_name)
+        if wcp_extra_key is "" or _has_name(emitted, wcp_extra_key) then
+            give back [output, emitted]
+        end
+        set wcp_extra_rendered to _render_attribute(wcp_extra_name, wcp_extra_value)
+        give back _append_rendered_attribute(output, wcp_extra_key, wcp_extra_rendered, emitted)
+    end
     to _append_extra_attributes(output, extra, emitted)
+        set wcp_extra_count to 0
         if is_list(extra) then
             for each wcp_extra_item in extra
+                if wcp_extra_count >= wcp_max_attribute_count then
+                    give back output
+                end
                 if is_record(wcp_extra_item) then
                     if _has_field(wcp_extra_item, "name") then
                         set wcp_extra_raw_name to _as_text(_field(wcp_extra_item, "name", ""), "")
                         set wcp_extra_key to _attribute_key(wcp_extra_raw_name)
-                        if not _has_name(emitted, wcp_extra_key) then
+                        if wcp_extra_key is not "" and not _has_name(emitted, wcp_extra_key) then
                             set wcp_extra_rendered to _render_attribute(wcp_extra_raw_name, _field(wcp_extra_item, "value", yes))
-                            if wcp_extra_rendered is not "" then
-                                set output to output + "; " + wcp_extra_rendered
-                            end
+                            set wcp_extra_applied to _append_rendered_attribute(output, wcp_extra_key, wcp_extra_rendered, emitted)
+                            set output to wcp_extra_applied[0]
+                            set emitted to wcp_extra_applied[1]
+                            set wcp_extra_count to wcp_extra_count + 1
                         end
                     else if _has_field(wcp_extra_item, "key") then
                         set wcp_extra_raw_name to _as_text(_field(wcp_extra_item, "key", ""), "")
                         set wcp_extra_key to _attribute_key(wcp_extra_raw_name)
-                        if not _has_name(emitted, wcp_extra_key) then
+                        if wcp_extra_key is not "" and not _has_name(emitted, wcp_extra_key) then
                             set wcp_extra_rendered to _render_attribute(wcp_extra_raw_name, _field(wcp_extra_item, "value", yes))
-                            if wcp_extra_rendered is not "" then
-                                set output to output + "; " + wcp_extra_rendered
-                            end
+                            set wcp_extra_applied to _append_rendered_attribute(output, wcp_extra_key, wcp_extra_rendered, emitted)
+                            set output to wcp_extra_applied[0]
+                            set emitted to wcp_extra_applied[1]
+                            set wcp_extra_count to wcp_extra_count + 1
                         end
                     end
                 else if is_list(wcp_extra_item) then
                     if length(wcp_extra_item) >= 2 then
                         set wcp_extra_raw_name to _as_text(wcp_extra_item[0], "")
                         set wcp_extra_key to _attribute_key(wcp_extra_raw_name)
-                        if not _has_name(emitted, wcp_extra_key) then
+                        if wcp_extra_key is not "" and not _has_name(emitted, wcp_extra_key) then
                             set wcp_extra_rendered to _render_attribute(wcp_extra_raw_name, wcp_extra_item[1])
-                            if wcp_extra_rendered is not "" then
-                                set output to output + "; " + wcp_extra_rendered
-                            end
+                            set wcp_extra_applied to _append_rendered_attribute(output, wcp_extra_key, wcp_extra_rendered, emitted)
+                            set output to wcp_extra_applied[0]
+                            set emitted to wcp_extra_applied[1]
+                            set wcp_extra_count to wcp_extra_count + 1
                         end
                     end
                 else if is_text(wcp_extra_item) then
-                    set wcp_extra_text to trim(wcp_extra_item)
-                    if wcp_extra_text is not "" and not starts_with(wcp_extra_text, "=") then
-                        set output to output + "; " + _encode_attribute(wcp_extra_text)
-                    end
+                    set wcp_extra_applied to _append_extra_text(output, wcp_extra_item, emitted)
+                    set output to wcp_extra_applied[0]
+                    set emitted to wcp_extra_applied[1]
+                    set wcp_extra_count to wcp_extra_count + 1
                 end
             end
         else if is_record(extra) then
             for each wcp_extra_key_raw in keys(extra)
+                if wcp_extra_count >= wcp_max_attribute_count then
+                    give back output
+                end
                 set wcp_extra_key to _attribute_key(wcp_extra_key_raw)
-                if not _has_name(emitted, wcp_extra_key) then
+                if wcp_extra_key is not "" and not _has_name(emitted, wcp_extra_key) then
                     set wcp_extra_rendered to _render_attribute(wcp_extra_key_raw, _field(extra, wcp_extra_key_raw, nothing))
-                    if wcp_extra_rendered is not "" then
-                        set output to output + "; " + wcp_extra_rendered
-                    end
+                    set wcp_extra_applied to _append_rendered_attribute(output, wcp_extra_key, wcp_extra_rendered, emitted)
+                    set output to wcp_extra_applied[0]
+                    set emitted to wcp_extra_applied[1]
+                    set wcp_extra_count to wcp_extra_count + 1
                 end
             end
         else if is_text(extra) then
-            set wcp_extra_text to trim(extra)
-            if wcp_extra_text is not "" and not starts_with(wcp_extra_text, "=") then
-                set output to output + "; " + _encode_attribute(wcp_extra_text)
-            end
+            set wcp_extra_applied to _append_extra_text(output, extra, emitted)
+            set output to wcp_extra_applied[0]
+            set emitted to wcp_extra_applied[1]
         end
         give back output
     end
-
     // Build a Set-Cookie value. It accepts either (name, value, options) or a
     // single cookie record containing name, value, and attribute fields.
     to serialize_cookie(name, value, options)
@@ -979,27 +1085,28 @@ module web_cookie_parse
         if not is_record(wcp_serialize_options) then
             set wcp_serialize_options to {}
         end
-
-        set wcp_serialize_token to _encode_token(wcp_serialize_name)
+        if length(wcp_serialize_name) > wcp_max_name_length or length(wcp_serialize_value) > wcp_max_value_length then
+            give back ""
+        end
+        set wcp_serialize_token to _encode_token(trim(wcp_serialize_name))
         if wcp_serialize_token is "" then
             give back ""
         end
         set wcp_serialize_output to wcp_serialize_token + "=" + _serialize_value(wcp_serialize_value, wcp_serialize_options)
         set wcp_serialize_emitted to []
-
-        set wcp_serialize_path to _first_option(wcp_serialize_options, ["path", "Path"], nothing)
-        if wcp_serialize_path is not nothing and _as_text(wcp_serialize_path, "") is not "" then
-            set wcp_serialize_output to wcp_serialize_output + "; Path=" + _encode_attribute(_as_text(wcp_serialize_path, ""))
+        set wcp_serialize_path to trim(_as_text(_first_option(wcp_serialize_options, ["path", "Path"], nothing), ""))
+        if wcp_serialize_path is not "" and length(wcp_serialize_path) <= wcp_max_attribute_length then
+            set wcp_serialize_output to wcp_serialize_output + "; Path=" + _encode_attribute(wcp_serialize_path)
             set wcp_serialize_emitted to push(wcp_serialize_emitted, "path")
         end
-        set wcp_serialize_domain to _first_option(wcp_serialize_options, ["domain", "Domain"], nothing)
-        if wcp_serialize_domain is not nothing and _as_text(wcp_serialize_domain, "") is not "" then
-            set wcp_serialize_output to wcp_serialize_output + "; Domain=" + _encode_attribute(_as_text(wcp_serialize_domain, ""))
+        set wcp_serialize_domain to trim(_as_text(_first_option(wcp_serialize_options, ["domain", "Domain"], nothing), ""))
+        if wcp_serialize_domain is not "" and length(wcp_serialize_domain) <= wcp_max_attribute_length then
+            set wcp_serialize_output to wcp_serialize_output + "; Domain=" + _encode_attribute(wcp_serialize_domain)
             set wcp_serialize_emitted to push(wcp_serialize_emitted, "domain")
         end
-        set wcp_serialize_expires to _first_option(wcp_serialize_options, ["expires", "Expires"], nothing)
-        if wcp_serialize_expires is not nothing and _as_text(wcp_serialize_expires, "") is not "" then
-            set wcp_serialize_output to wcp_serialize_output + "; Expires=" + _encode_attribute(_as_text(wcp_serialize_expires, ""))
+        set wcp_serialize_expires to trim(_as_text(_first_option(wcp_serialize_options, ["expires", "Expires"], nothing), ""))
+        if wcp_serialize_expires is not "" and length(wcp_serialize_expires) <= wcp_max_attribute_length then
+            set wcp_serialize_output to wcp_serialize_output + "; Expires=" + _encode_attribute(wcp_serialize_expires)
             set wcp_serialize_emitted to push(wcp_serialize_emitted, "expires")
         end
         set wcp_serialize_max_age to _first_option(wcp_serialize_options, ["max_age", "max-age", "maxAge", "maxage", "Max-Age"], nothing)
@@ -1010,6 +1117,7 @@ module web_cookie_parse
                 set wcp_serialize_emitted to push(wcp_serialize_emitted, "max_age")
             end
         end
+        set wcp_serialize_same_site_text to ""
         set wcp_serialize_same_site to _first_option(wcp_serialize_options, ["same_site", "same-site", "sameSite", "samesite", "SameSite"], nothing)
         if wcp_serialize_same_site is not nothing and wcp_serialize_same_site is not no then
             set wcp_serialize_same_site_text to _same_site(wcp_serialize_same_site)
@@ -1018,7 +1126,7 @@ module web_cookie_parse
                 set wcp_serialize_emitted to push(wcp_serialize_emitted, "same_site")
             end
         end
-        if _is_yes(_first_option(wcp_serialize_options, ["secure", "Secure"], no)) then
+        if _is_yes(_first_option(wcp_serialize_options, ["secure", "Secure"], no)) or wcp_serialize_same_site_text is "None" then
             set wcp_serialize_output to wcp_serialize_output + "; Secure"
             set wcp_serialize_emitted to push(wcp_serialize_emitted, "secure")
         end
@@ -1042,7 +1150,6 @@ module web_cookie_parse
         set wcp_serialize_output to _append_extra_attributes(wcp_serialize_output, wcp_serialize_extra, wcp_serialize_emitted)
         give back wcp_serialize_output
     end
-
     to format_set_cookie(name, value, options)
         give back serialize_cookie(name, value, options)
     end

@@ -113,13 +113,13 @@ test "web_cookie_parse: quotes values that need quoting"
     import web_cookie_parse as W
     expect W.serialize_cookie("greeting", "hello world", {}) to be "greeting=\"hello world\""
     expect W.serialize_cookie("token", "a;b", {}) to be "token=a%3Bb"
-    expect W.serialize_cookie("raw", "hello world", {raw: yes}) to be "raw=hello world"
+    expect W.serialize_cookie("raw", "hello world", {raw: yes}) to be "raw=hello%20world"
 end
 
 test "web_cookie_parse: appends explicit attribute text and records"
     import web_cookie_parse as W
     set header to W.serialize_cookie("a", "b", {path: "/", attributes: ["X-Trace=1", "SameSite=None", ""]})
-    expect header to be "a=b; Path=/; X-Trace=1; SameSite=None"
+    expect header to be "a=b; Path=/; X-Trace=1; SameSite=None; Secure"
     set record_header to W.serialize_cookie("a", "b", {attributes: {SameSite: "None", Secure: yes}})
     expect record_header to be "a=b; SameSite=None; Secure"
 end
@@ -399,9 +399,10 @@ test "web_cookie_parse: cookie_attributes handles lists of labeled header string
     set request_only to W.cookie_attributes(["Cookie: a=1"])
     expect length(keys(request_only)) to be 0
     set bare to W.cookie_attributes(["sid=xyz; Domain=example.com; SameSite=None"])
+    expect bare.sid to be "xyz"
     expect bare.domain to be "example.com"
     expect bare.same_site to be "None"
-    expect length(keys(bare)) to be 2
+    expect length(keys(bare)) to be 3
 end
 
 test "web_cookie_parse: extra attribute pair lists preserve custom name casing"

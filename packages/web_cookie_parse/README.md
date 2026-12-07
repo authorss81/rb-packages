@@ -48,11 +48,11 @@ cookie record containing `name`, `value`, and attribute fields.
 Cookie names are normalized to RFC 6265 tokens. Control bytes, NUL, CR, LF,
 semicolons, double quotes, backslashes, commas, and non-ASCII bytes in values
 are percent-encoded before anything is emitted, so serialized values never
-contain raw control characters or injected attributes. A literal space is the
-one exception: it is kept as-is for readability and the whole value is then
-double-quoted. `serialize_cookie` followed by `parse_set_cookie` round-trips
-ordinary ASCII values. Pass `raw: yes` to write a value without automatic
-quoting; the same bytes are still percent-encoded. A name that normalizes to an
+contain raw control characters or injected attributes. A literal space is kept
+as-is and the whole value is then double-quoted. `serialize_cookie` followed by
+`parse_set_cookie` round-trips ordinary ASCII values. Pass `raw: yes` to write a
+value without automatic quoting; spaces and every other non-cookie-octet byte
+are percent-encoded. A name that normalizes to an
 empty token (including an empty or `nothing` name) produces an empty string
 instead of an invalid `=value` header.
 
@@ -80,7 +80,9 @@ Supported options:
 
 A truthy flag is `yes`, `"yes"`, `"true"`, `"1"`, `"on"`, or a nonzero number.
 A `SameSite` or `priority` value is matched case-insensitively and written in
-canonical case. Empty, `nothing`, and disabled attributes are omitted.
+canonical case. `SameSite=None` always emits `Secure`, even when `secure` is
+false, because browsers reject `None` without it. Empty, `nothing`, and disabled
+attributes are omitted.
 
 Attributes are emitted in this order: `Path`, `Domain`, `Expires`, `Max-Age`,
 `SameSite`, `Secure`, `HttpOnly`, `Partitioned`, `Priority`, then explicit
@@ -132,11 +134,13 @@ cookie.attributes.http_only // yes
 Returns just the attribute record. `source` may be a raw `Set-Cookie` value, a
 header with only attributes (`"Path=/; Secure"`), the record returned by
 `parse_set_cookie`, a plain attribute record, a list of attribute pairs, or a
-list of labeled header strings. Lists of `Set-Cookie:` strings strip the label
-and the leading cookie pair before reading attributes, while `Cookie:` request
-headers contribute no attributes because they contain cookies, not attributes.
-Attribute names are normalized to snake_case, so `HttpOnly`, `http-only`, and
-`http_only` all become `http_only`.
+list of labeled header strings. A leading cookie pair is stripped only when the
+input is explicitly labeled `Set-Cookie:`; unlabeled text is treated as
+attribute-only, so an unknown leading attribute such as `X-Custom=1` is
+preserved (and a bare `sid=xyz` is kept as an unknown `sid` attribute).
+`Cookie:` request headers contribute no attributes because they contain
+cookies, not attributes. Attribute names are normalized to snake_case, so
+`HttpOnly`, `http-only`, and `http_only` all become `http_only`.
 
 ```redblue
 set attrs to web_cookie_parse.cookie_attributes("sid=xyz; Path=/; SameSite=None; Secure")
@@ -150,6 +154,38 @@ attrs.secure     // yes
 Convenience lookup. `source` may be a raw header text, the record returned by
 `parse_cookie_header`, or a record containing a `cookies` or `pairs` field.
 Returns `nothing` when the cookie is absent.
+
+## Hardening and edge cases
+
+The parser is deliberately lenient with untrusted wire input and never raises
+for malformed text; it returns empty records or drops invalid attributes.
+Specific behaviours:
+
+- A double quote opens a quoted value only when it is the first non-whitespace
+  byte after `=`. Stray quotes inside an unquoted value are literal, so they
+  cannot hide later cookies or attributes.
+- Cookie names are case-sensitive and duplicates keep the last value. `$`
+  reserved request entries are ignored, while `$` bytes inside values survive.
+- Headers longer than 131,072 characters are rejected entirely. Parsing also
+  caps a header at 32,768 cookies and each Set-Cookie at 1,024 attributes;
+  names over 1,024 characters and values over 65,536 characters are dropped.
+  Serialization omits individual `Path`, `Domain`, `Expires`, or textual extra
+  attributes longer than 16,384 characters.
+- Empty headers, attribute-only Set-Cookie text, non-text list entries, and
+  headers without `=` produce empty records. A request `Cookie:` label is never
+  parsed as a Set-Cookie value.
+- Parsed `Max-Age` must be an integer with an optional leading `-`; invalid
+  values are omitted. `SameSite` and `Priority` accept only their documented
+  values, are canonicalised, and are omitted when invalid.
+- Empty `Path`, `Domain`, `Expires`, `Max-Age`, `SameSite`, and `Priority`
+  attributes are dropped on parse. Unknown empty attributes are retained.
+- `serialize_cookie` trims the name and textual `Path`/`Domain`/`Expires`,
+  omits whitespace-only values, validates textual extra attributes, and stops
+  textual extras from duplicating an explicitly emitted option. Repeated extras
+  keep the first valid value for a key, and explicit options take precedence.
+
+The test suite exercises large Cookie headers, thousands of duplicate names,
+20 KB values, hundreds of attributes, and large Set-Cookie lists.
 
 ## Tests
 
