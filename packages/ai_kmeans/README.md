@@ -17,14 +17,21 @@ lists of numbers; a data set is a non-empty list of equally sized points.
 | `predict(point, model)` | Assign a point using a fitted model record or a centroid list. |
 | `silhouette_nearest(point, centroids)` | Distance to the nearest centroid other than the point's own nearest centroid. Requires at least two centroids. |
 
-`kmeans_fit` accepts an options record with `max_iterations` (default `100`),
-`tolerance` (default `0.0001`), `init` (`"farthest"`, `"first"`, `"kmeans++"`,
-`"kmeanspp"`, `"random"`, `"auto"`, or a centroid list), and
-`centroids`/`initial_centroids` to seed explicitly. `"kmeans++"` uses
+`kmeans_fit` accepts an options record with `max_iterations` (aliases
+`max_iter`/`iterations`, default `100`), `tolerance` (alias `tol`, default
+`0.0001`), `init` (`"farthest"`, `"farthest-first"`, `"first"`, `"sample"`,
+`"kmeans++"`, `"k-means++"`, `"kmeanspp"`, `"random"`, `"auto"`, or a centroid
+list), and `centroids`/`initial_centroids` to seed explicitly. Text init modes
+are case-insensitive and surrounding whitespace is ignored. `"kmeans++"` uses
 deterministic seeded D² sampling, `"random"` uses deterministic seeded uniform
 sampling, and `"auto"` is an alias for the default `"farthest"` seeding. The
 default seeding is deterministic farthest-first, so repeated runs on the same
 input produce the same model.
+
+Explicit `centroids`/`initial_centroids` take precedence over `init`. Unknown
+option keys are ignored so callers can pass shared configuration records.
+`predict` reads `centroids`, `cluster_centers`, or `cluster_centers_` from a
+model record, checking them in that order.
 
 ## Example
 
@@ -41,7 +48,10 @@ say K.assign_cluster([9, 9], model.centroids)
 
 Empty vectors, ragged point lists, non-numeric coordinates, invalid `k`
 values, malformed assignments, and negative limits fail through Redblue's
-normal `try`/`catch` path.
+normal `try`/`catch` path. Euclidean distance uses a scaled norm for very large
+and very small coordinates, so extreme finite inputs neither overflow nor
+underflow to zero. The test suite also covers deterministic large data sets,
+high-dimensional points, duplicate points, empty clusters, and option aliases.
 
 ## Attribution
 

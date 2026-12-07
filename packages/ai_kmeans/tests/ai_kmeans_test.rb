@@ -651,3 +651,343 @@ test "a failed call leaves the module usable"
     set model to K.kmeans_fit([[0, 0], [10, 10]], 2)
     expect model.inertia to be 0
 end
+test "euclidean_dist stays finite for very large coordinates"
+    import ai_kmeans to K
+    set big to 1.0e200
+    expect K.euclidean_dist([big, 0], [0, 0]) to be big
+    set diagonal to K.euclidean_dist([big, big], [0, 0])
+    expect math.abs(diagonal - big * math.sqrt(2)) < big * 0.000000001 to be yes
+end
+test "euclidean_dist preserves very small coordinates without underflow"
+    import ai_kmeans to K
+    set tiny to 1.0e-200
+    expect K.euclidean_dist([tiny, 0], [0, 0]) to be tiny
+    set diagonal to K.euclidean_dist([tiny, tiny], [0, 0])
+    expect diagonal > 0 to be yes
+    expect math.abs(diagonal / tiny - math.sqrt(2)) < 0.000000001 to be yes
+end
+test "euclidean_dist handles mixed extreme magnitudes"
+    import ai_kmeans to K
+    set distance to K.euclidean_dist([1.0e-200, 1.0e200], [0, 0])
+    expect distance > 0 to be yes
+    expect math.abs(distance / 1.0e200 - 1) < 0.000000001 to be yes
+end
+test "euclidean_dist rejects booleans, scalars, records, and nested vectors"
+    import ai_kmeans to K
+    set bool_caught to no
+    set scalar_caught to no
+    set record_caught to no
+    set nested_caught to no
+    try
+        K.euclidean_dist([yes], [1])
+    catch problem
+        set bool_caught to yes
+    end
+    try
+        K.euclidean_dist(1, [1])
+    catch problem
+        set scalar_caught to yes
+    end
+    try
+        K.euclidean_dist([{value: 1}], [1])
+    catch problem
+        set record_caught to yes
+    end
+    try
+        K.euclidean_dist([[1]], [[1]])
+    catch problem
+        set nested_caught to yes
+    end
+    expect bool_caught to be yes
+    expect scalar_caught to be yes
+    expect record_caught to be yes
+    expect nested_caught to be yes
+end
+test "kmeans_fit accepts integral floating point k values"
+    import ai_kmeans to K
+    set model to K.kmeans_fit([[0, 0], [10, 10]], 2.0)
+    expect length(model.centroids) to be 2
+    expect model.assignments to be [0, 1]
+    expect model.inertia to be 0
+end
+test "kmeans_fit accepts max_iter and tol aliases and ignores unknown options"
+    import ai_kmeans to K
+    set points to [[0, 0], [2, 0], [10, 0], [12, 0]]
+    set quick to K.kmeans_fit(points, 2, {max_iter: 1, tol: 1000, mystery: "ignored"})
+    expect quick.iterations to be 1
+    expect quick.converged to be yes
+    set labelled to K.kmeans_fit(points, 2, {iterations: 2, tolerance: 0.0001})
+    expect labelled.iterations to be 2
+end
+test "kmeans_fit accepts trimmed case-insensitive init aliases"
+    import ai_kmeans to K
+    set points to [[0, 0], [0.5, 0], [10, 0]]
+    set hyphen to K.kmeans_fit(points, 2, {init: "k-means++", max_iterations: 1})
+    set canonical to K.kmeans_fit(points, 2, {init: "  KMeans++  ", max_iterations: 1})
+    expect hyphen.centroids to be canonical.centroids
+    expect hyphen.assignments to be canonical.assignments
+    set sample to K.kmeans_fit(points, 2, {init: "SAMPLE", max_iterations: 1})
+    set first to K.kmeans_fit(points, 2, {init: "first", max_iterations: 1})
+    expect sample.centroids to be first.centroids
+    set dashed to K.kmeans_fit(points, 2, {init: " FARTHEST-FIRST ", max_iterations: 1})
+    set farthest to K.kmeans_fit(points, 2, {init: "farthest", max_iterations: 1})
+    expect dashed.centroids to be farthest.centroids
+end
+test "kmeans_fit rejects malformed explicit initial centroids"
+    import ai_kmeans to K
+    set empty_centroids to no
+    set empty_init to no
+    set scalar_init to no
+    try
+        K.kmeans_fit([[0, 0]], 1, {centroids: []})
+    catch problem
+        set empty_centroids to yes
+    end
+    try
+        K.kmeans_fit([[0, 0]], 1, {init: []})
+    catch problem
+        set empty_init to yes
+    end
+    try
+        K.kmeans_fit([[0, 0]], 1, {init: 42})
+    catch problem
+        set scalar_init to yes
+    end
+    expect empty_centroids to be yes
+    expect empty_init to be yes
+    expect scalar_init to be yes
+end
+test "explicit centroids take precedence over the init mode"
+    import ai_kmeans to K
+    set model to K.kmeans_fit([[0, 0], [10, 0]], 2, {init: "first", centroids: [[10, 0], [0, 0]]})
+    expect model.assignments to be [1, 0]
+    expect model.converged to be yes
+end
+test "tolerance zero converges when the centroids are already stable"
+    import ai_kmeans to K
+    set model to K.kmeans_fit([[0, 0], [10, 0]], 2, {centroids: [[0, 0], [10, 0]], tolerance: 0})
+    expect model.iterations to be 1
+    expect model.converged to be yes
+end
+test "compute_centroids supports every documented argument order with empty clusters"
+    import ai_kmeans to K
+    set points to [[0, 0], [2, 0], [10, 10]]
+    set assignments to [0, 0, 2]
+    set previous to [[9, 9], [1, 0], [5, 5]]
+    set k_first to K.compute_centroids(points, 3, assignments, previous)
+    set k_middle to K.compute_centroids(points, assignments, 3, previous)
+    set previous_last to K.compute_centroids(points, assignments, previous)
+    expect k_first to be [[1, 0], [1, 0], [10, 10]]
+    expect k_middle to be k_first
+    expect previous_last to be k_first
+end
+test "compute_centroids falls back deterministically for a middle empty cluster"
+    import ai_kmeans to K
+    set centroids to K.compute_centroids([[0, 0], [2, 0], [10, 10]], [0, 0, 2], 3)
+    expect centroids[0] to be [1, 0]
+    expect centroids[1] to be [2, 0]
+    expect centroids[2] to be [10, 10]
+end
+test "compute_centroids rejects a previous centroid with the wrong dimension"
+    import ai_kmeans to K
+    set dimension_caught to no
+    set record_caught to no
+    try
+        K.compute_centroids([[0, 0], [2, 0]], [0, 0], 2, [[1, 0, 0], [2, 0, 0]])
+    catch problem
+        set dimension_caught to yes
+    end
+    try
+        K.compute_centroids([[0, 0]], [0], {previous: [[0, 0]]})
+    catch problem
+        set record_caught to yes
+    end
+    expect dimension_caught to be yes
+    expect record_caught to be yes
+end
+test "inertia accepts assignments in either argument position with empty clusters"
+    import ai_kmeans to K
+    set points to [[0, 0], [2, 0]]
+    set centroids to [[1, 0], [99, 99]]
+    expect K.inertia(points, [0, 0], centroids) to be 2
+    expect K.inertia(points, centroids, [0, 0]) to be 2
+end
+test "inertia rejects negative, fractional, out-of-range, and mismatched assignments"
+    import ai_kmeans to K
+    set negative_caught to no
+    set range_caught to no
+    set fraction_caught to no
+    set dimension_caught to no
+    try
+        K.inertia([[0, 0]], [-1], [[0, 0]])
+    catch problem
+        set negative_caught to yes
+    end
+    try
+        K.inertia([[0, 0]], [1], [[0, 0]])
+    catch problem
+        set range_caught to yes
+    end
+    try
+        K.inertia([[0, 0]], [0.5], [[0, 0]])
+    catch problem
+        set fraction_caught to yes
+    end
+    try
+        K.inertia([[0, 0]], [0], [[0, 0, 0]])
+    catch problem
+        set dimension_caught to yes
+    end
+    expect negative_caught to be yes
+    expect range_caught to be yes
+    expect fraction_caught to be yes
+    expect dimension_caught to be yes
+end
+test "silhouette_nearest rejects malformed points and centroids"
+    import ai_kmeans to K
+    set empty_point to no
+    set empty_centroids to no
+    set dimension_caught to no
+    set record_caught to no
+    try
+        K.silhouette_nearest([], [[0, 0], [1, 1]])
+    catch problem
+        set empty_point to yes
+    end
+    try
+        K.silhouette_nearest([0, 0], [])
+    catch problem
+        set empty_centroids to yes
+    end
+    try
+        K.silhouette_nearest([0, 0], [[0, 0, 0], [1, 1, 1]])
+    catch problem
+        set dimension_caught to yes
+    end
+    try
+        K.silhouette_nearest([0, 0], [{x: 0}, {x: 1}])
+    catch problem
+        set record_caught to yes
+    end
+    expect empty_point to be yes
+    expect empty_centroids to be yes
+    expect dimension_caught to be yes
+    expect record_caught to be yes
+end
+test "predict accepts scikit-learn style centroid record fields with precedence"
+    import ai_kmeans to K
+    set model to K.kmeans_fit([[0, 0], [10, 10]], 2)
+    expect K.predict([9, 9], {cluster_centers: model.centroids}) to be 1
+    expect K.predict([9, 9], {cluster_centers_: model.centroids}) to be 1
+    set both to {centroids: model.centroids, cluster_centers: [[0, 0], [0, 0]]}
+    expect K.predict([9, 9], both) to be 1
+end
+test "assign_clusters scales to thousands of points with stable boundaries"
+    import ai_kmeans to K
+    set points to []
+    set index to 0
+    while index < 2000
+        set point to [index % 200, 0]
+        set points to push(points, point)
+        set index to index + 1
+    end
+    set centroids to [[0, 0], [100, 0], [200, 0]]
+    set labels to K.assign_clusters(points, centroids)
+    expect length(labels) to be 2000
+    expect labels[0] to be 0
+    expect labels[51] to be 1
+    expect labels[149] to be 1
+    expect labels[151] to be 2
+    set out_of_range to 0
+    for each label in labels
+        if label < 0 or label > 2 then
+            set out_of_range to out_of_range + 1
+        end
+    end
+    expect out_of_range to be 0
+end
+test "kmeans_fit converges on a larger three dimensional grid"
+    import ai_kmeans to K
+    set points to []
+    set index to 0
+    while index < 300
+        set group to index % 3
+        set step to math.floor(index / 3)
+        set x to group * 100 + step % 10
+        set y to group * 100 + math.floor(step / 10) % 10
+        set z to group * 100
+        set points to push(points, [x, y, z])
+        set index to index + 1
+    end
+    set model to K.kmeans_fit(points, 3, {max_iterations: 100})
+    expect length(model.centroids) to be 3
+    expect length(model.assignments) to be 300
+    expect model.converged to be yes
+    expect model.inertia >= 0 to be yes
+    expect model.inertia < 10000 to be yes
+    expect K.euclidean_dist(model.centroids[0], model.centroids[1]) > 50 to be yes
+    expect K.euclidean_dist(model.centroids[0], model.centroids[2]) > 50 to be yes
+    expect K.euclidean_dist(model.centroids[1], model.centroids[2]) > 50 to be yes
+end
+test "kmeans_fit stays stable with many duplicate points"
+    import ai_kmeans to K
+    set points to []
+    set index to 0
+    while index < 100
+        set points to push(points, [7, -3])
+        set index to index + 1
+    end
+    set single to K.kmeans_fit(points, 1)
+    expect single.centroids to be [[7, -3]]
+    expect single.inertia to be 0
+    expect single.converged to be yes
+    set repeated to K.kmeans_fit(points, 3)
+    expect length(repeated.centroids) to be 3
+    expect repeated.centroids[0] to be [7, -3]
+    expect repeated.centroids[1] to be [7, -3]
+    expect repeated.centroids[2] to be [7, -3]
+    expect repeated.inertia to be 0
+    expect repeated.converged to be yes
+end
+test "kmeans_fit handles high dimensional points"
+    import ai_kmeans to K
+    set dimension to 128
+    set points to []
+    set index to 0
+    while index < 12
+        set point to []
+        set axis to 0
+        while axis < dimension
+            set point to push(point, index * 100 + axis)
+            set axis to axis + 1
+        end
+        set points to push(points, point)
+        set index to index + 1
+    end
+    set model to K.kmeans_fit(points, 3, {max_iterations: 50})
+    expect length(model.centroids) to be 3
+    expect length(model.centroids[0]) to be dimension
+    expect length(model.assignments) to be 12
+    expect model.inertia >= 0 to be yes
+    expect K.euclidean_dist(model.centroids[0], model.centroids[0]) to be 0
+end
+test "kmeans_fit handles a single high dimensional point"
+    import ai_kmeans to K
+    set point to []
+    set index to 0
+    while index < 64
+        set point to push(point, index - 32)
+        set index to index + 1
+    end
+    set model to K.kmeans_fit([point], 1)
+    expect model.centroids to be [point]
+    expect model.assignments to be [0]
+    expect model.inertia to be 0
+    expect model.converged to be yes
+end
+test "kmeans_fit terminates early when max_iterations is generous"
+    import ai_kmeans to K
+    set model to K.kmeans_fit([[0, 0], [0, 1], [10, 10], [10, 11]], 2, {max_iterations: 1000})
+    expect model.converged to be yes
+    expect model.iterations < 1000 to be yes
+end

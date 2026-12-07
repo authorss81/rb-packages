@@ -218,8 +218,28 @@ module ai_kmeans
         if length(akm_ed_first) is not length(akm_ed_second) then
             _akm_fail("vectors must have equal length")
         end
+        set akm_ed_peak to 0
+        set akm_ed_index to 0
+        while akm_ed_index < length(akm_ed_first)
+            set akm_ed_delta to math.abs(akm_ed_first[akm_ed_index] - akm_ed_second[akm_ed_index])
+            if akm_ed_delta > akm_ed_peak then
+                set akm_ed_peak to akm_ed_delta
+            end
+            set akm_ed_index to akm_ed_index + 1
+        end
+        if akm_ed_peak is 0 then
+            give back 0
+        end
         set akm_ed_total to 0
         set akm_ed_index to 0
+        if akm_ed_peak > 1.0e150 or akm_ed_peak < 1.0e-150 then
+            while akm_ed_index < length(akm_ed_first)
+                set akm_ed_scaled to (akm_ed_first[akm_ed_index] - akm_ed_second[akm_ed_index]) / akm_ed_peak
+                set akm_ed_total to akm_ed_total + akm_ed_scaled * akm_ed_scaled
+                set akm_ed_index to akm_ed_index + 1
+            end
+            give back math.sqrt(akm_ed_total) * akm_ed_peak
+        end
         while akm_ed_index < length(akm_ed_first)
             set akm_ed_delta to akm_ed_first[akm_ed_index] - akm_ed_second[akm_ed_index]
             set akm_ed_total to akm_ed_total + akm_ed_delta * akm_ed_delta
@@ -365,17 +385,17 @@ module ai_kmeans
         if not is_text(akm_i_mode) then
             _akm_fail("init must be text, a centroid list, or omitted")
         end
-        set akm_i_name to lowercase(akm_i_mode)
+        set akm_i_name to lowercase(text.trim(akm_i_mode))
         if akm_i_name is "first" or akm_i_name is "sample" then
             give back _akm_initial_first(points, k)
         end
-        if akm_i_name is "kmeans++" or akm_i_name is "kmeanspp" then
+        if akm_i_name is "kmeans++" or akm_i_name is "kmeanspp" or akm_i_name is "k-means++" or akm_i_name is "k-meanspp" then
             give back _akm_initial_kmeanspp(points, k)
         end
         if akm_i_name is "random" then
             give back _akm_initial_random(points, k)
         end
-        if akm_i_name is "farthest" or akm_i_name is "auto" then
+        if akm_i_name is "farthest" or akm_i_name is "farthestfirst" or akm_i_name is "farthest-first" or akm_i_name is "auto" then
             give back _akm_initial_farthest(points, k)
         end
         _akm_fail("unknown init mode: " + akm_i_mode)
@@ -550,6 +570,9 @@ module ai_kmeans
             end
             if "cluster_centers" is in keys(model) then
                 give back assign_cluster(point, model.cluster_centers)
+            end
+            if "cluster_centers_" is in keys(model) then
+                give back assign_cluster(point, model.cluster_centers_)
             end
         end
         if is_list(model) then
