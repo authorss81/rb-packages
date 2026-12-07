@@ -5,6 +5,10 @@ module crypto_aes_gcm
     set _ag_r to [225, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     set _ag_pow2 to [1, 2, 4, 8, 16, 32, 64, 128]
     set _ag_xor_table_cache to []
+    set _ag_max_data_bytes to 68719476704
+    set _ag_max_sealed_bytes to 68719476720
+    set _ag_max_nonce_bytes to 4096
+    set _ag_max_aad_bytes to 1048576
     to _ag_fail(reason)
         assert(no, "crypto_aes_gcm: " + reason)
     end
@@ -19,6 +23,14 @@ module crypto_aes_gcm
             give back no
         end
         give back yes
+    end
+    to _ag_precheck_size(value, max_bytes, reason)
+        if is_text(value) or is_list(value) then
+            if length(value) > max_bytes then
+                _ag_fail(reason)
+            end
+        end
+        give back value
     end
     to _ag_to_bytes(value, label)
         if is_text(value) then
@@ -114,6 +126,7 @@ module crypto_aes_gcm
         give back value * 2 % 256
     end
     to _ag_expand_key(key)
+        _ag_precheck_size(key, 32, "key must be 16, 24, or 32 bytes")
         set ag_ek_key to _ag_to_bytes(key, "key")
         set ag_ek_length to length(ag_ek_key)
         if ag_ek_length is not 16 and ag_ek_length is not 24 and ag_ek_length is not 32 then
@@ -316,9 +329,7 @@ module crypto_aes_gcm
         give back ag_i32_out
     end
     to _ag_gctr(expanded, counter, data)
-        if length(data) > 68719476704 then
-            _ag_fail("data exceeds the GCM limit of 2^32-2 blocks")
-        end
+        _ag_check_data_length(data, "data")
         set ag_gc_out to []
         set ag_gc_counter to _ag_inc32(counter)
         set ag_gc_offset to 0
@@ -335,9 +346,13 @@ module crypto_aes_gcm
         give back ag_gc_out
     end
     to _ag_nonce(value)
+        _ag_precheck_size(value, _ag_max_nonce_bytes, "nonce exceeds the supported maximum of " + to_text(_ag_max_nonce_bytes) + " bytes")
         set ag_nonce_bytes to _ag_to_bytes(value, "nonce")
         if length(ag_nonce_bytes) is 0 then
             _ag_fail("nonce must not be empty")
+        end
+        if length(ag_nonce_bytes) > _ag_max_nonce_bytes then
+            _ag_fail("nonce exceeds the supported maximum of " + to_text(_ag_max_nonce_bytes) + " bytes")
         end
         give back ag_nonce_bytes
     end
@@ -345,7 +360,33 @@ module crypto_aes_gcm
         if value is nothing then
             give back []
         end
-        give back _ag_to_bytes(value, "additional authenticated data")
+        _ag_precheck_size(value, _ag_max_aad_bytes, "additional authenticated data exceeds the supported maximum of " + to_text(_ag_max_aad_bytes) + " bytes")
+        set ag_aad_bytes to _ag_to_bytes(value, "additional authenticated data")
+        if length(ag_aad_bytes) > _ag_max_aad_bytes then
+            _ag_fail("additional authenticated data exceeds the supported maximum of " + to_text(_ag_max_aad_bytes) + " bytes")
+        end
+        give back ag_aad_bytes
+    end
+    to _ag_check_data_length(data, label)
+        if length(data) > _ag_max_data_bytes then
+            _ag_fail(label + " exceeds the GCM limit of 2^32-2 blocks")
+        end
+        give back data
+    end
+    to _ag_expected_tag_length(value)
+        if value is nothing then
+            give back 16
+        end
+        if not is_number(value) then
+            _ag_fail("tag length must be a whole number between 12 and 16")
+        end
+        if value is not math.floor(value) then
+            _ag_fail("tag length must be a whole number between 12 and 16")
+        end
+        if value < 12 or value > 16 then
+            _ag_fail("tag length must be between 12 and 16 bytes")
+        end
+        give back value
     end
     to _ag_j0(hash_subkey, nonce)
         if length(nonce) is 12 then
@@ -395,7 +436,8 @@ module crypto_aes_gcm
     to aes_gcm_encrypt(key, nonce, plaintext, aad)
         set ag_e_expanded to _ag_expand_key(key)
         set ag_e_nonce to _ag_nonce(nonce)
-        set ag_e_plaintext to _ag_to_bytes(plaintext, "plaintext")
+        _ag_precheck_size(plaintext, _ag_max_data_bytes, "plaintext exceeds the GCM limit of 2^32-2 blocks")
+        set ag_e_plaintext to _ag_check_data_length(_ag_to_bytes(plaintext, "plaintext"), "plaintext")
         set ag_e_aad to _ag_aad(aad)
         set ag_e_h to _ag_encrypt_block(ag_e_expanded, _ag_zero_block)
         set ag_e_j0 to _ag_j0(ag_e_h, ag_e_nonce)
@@ -403,12 +445,15 @@ module crypto_aes_gcm
         set ag_e_tag to _ag_tag(ag_e_expanded, ag_e_h, ag_e_j0, ag_e_aad, ag_e_ciphertext)
         give back {ciphertext: ag_e_ciphertext, tag: ag_e_tag}
     end
-    to aes_gcm_decrypt(key, nonce, ciphertext, tag, aad)
+    to aes_gcm_decrypt(key, nonce, ciphertext, tag, aad, tag_length)
         set ag_d_ciphertext to ciphertext
         set ag_d_tag to tag
         if is_record(ag_d_ciphertext) then
             if "ciphertext" is in keys(ag_d_ciphertext) then
-                if ag_d_tag is nothing and "tag" is in keys(ag_d_ciphertext) then
+                if "tag" is in keys(ag_d_ciphertext) then
+                    if ag_d_tag is not nothing then
+                        _ag_fail("tag must be omitted or nothing when the ciphertext record already contains a tag")
+                    end
                     set ag_d_tag to ag_d_ciphertext.tag
                 end
                 set ag_d_ciphertext to ag_d_ciphertext.ciphertext
@@ -419,12 +464,18 @@ module crypto_aes_gcm
         if ag_d_tag is nothing then
             _ag_fail("tag is required")
         end
+        set ag_d_expected_tag_length to _ag_expected_tag_length(tag_length)
         set ag_d_expanded to _ag_expand_key(key)
         set ag_d_nonce to _ag_nonce(nonce)
-        set ag_d_ciphertext_bytes to _ag_to_bytes(ag_d_ciphertext, "ciphertext")
+        _ag_precheck_size(ag_d_ciphertext, _ag_max_data_bytes, "ciphertext exceeds the GCM limit of 2^32-2 blocks")
+        set ag_d_ciphertext_bytes to _ag_check_data_length(_ag_to_bytes(ag_d_ciphertext, "ciphertext"), "ciphertext")
+        _ag_precheck_size(ag_d_tag, 16, "tag must be 12 to 16 bytes")
         set ag_d_tag_bytes to _ag_to_bytes(ag_d_tag, "tag")
-        if length(ag_d_tag_bytes) < 12 or length(ag_d_tag_bytes) > 16 then
-            _ag_fail("tag must be 12 to 16 bytes")
+        if length(ag_d_tag_bytes) is not ag_d_expected_tag_length then
+            if ag_d_expected_tag_length is 16 then
+                _ag_fail("tag must be exactly 16 bytes; pass an explicit tag_length of 12 to 15 only for legacy truncated-tag verification")
+            end
+            _ag_fail("tag length must match the expected tag length of " + to_text(ag_d_expected_tag_length) + " bytes")
         end
         set ag_d_aad to _ag_aad(aad)
         set ag_d_h to _ag_encrypt_block(ag_d_expanded, _ag_zero_block)
@@ -440,9 +491,13 @@ module crypto_aes_gcm
         give back chain(ag_s_result.ciphertext, ag_s_result.tag)
     end
     to aes_gcm_open(key, nonce, sealed, aad)
+        _ag_precheck_size(sealed, _ag_max_sealed_bytes, "sealed data exceeds the GCM limit of 2^32-2 blocks plus tag")
         set ag_o_sealed to _ag_to_bytes(sealed, "sealed data")
         if length(ag_o_sealed) < 16 then
             _ag_fail("sealed data must contain at least a 16-byte tag")
+        end
+        if length(ag_o_sealed) > _ag_max_sealed_bytes then
+            _ag_fail("sealed data exceeds the GCM limit of 2^32-2 blocks plus tag")
         end
         set ag_o_ciphertext to []
         set ag_o_i to 0
