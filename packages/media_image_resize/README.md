@@ -142,10 +142,31 @@ expect result.height to be 3
 
 Non-record and non-row-list images, missing dimensions, non-positive or
 non-whole dimensions, pixel lists whose length does not equal
-`width * height`, mixed pixel shapes, non-numeric channels, empty rows,
-ragged rows, non-positive target sizes, invalid crop origins or sizes, and
-non-numeric angles raise a Redblue runtime error. Tests exercise these paths
-with `try` / `catch`.
+`width * height`, mixed pixel shapes, non-numeric or non-finite channels,
+empty rows, ragged rows, non-positive target sizes, invalid crop origins or
+sizes, non-numeric angles, and invalid background pixels raise a Redblue
+runtime error. Tests exercise these paths with `try` / `catch`.
+
+Every error raised by this package starts with `media_image_resize:` so callers
+can distinguish package validation failures from VM errors.
+
+## Safety limits
+
+To keep malformed or hostile inputs from forcing unbounded work, the package
+enforces the following limits before allocating output:
+
+- Each image dimension, target dimension, crop size, and crop origin must be at
+  most `1,000,000`.
+- An image, target image, or expanded rotation must contain at most `4,000,000`
+  pixels.
+- Every pixel must use at most `256` channels.
+- Every channel value must be finite and have magnitude at most `1e300`.
+  This prevents extreme finite inputs from overflowing during bilinear
+  interpolation or rotation sampling.
+- Rotation angles must be finite and are normalized modulo 360 degrees.
+
+The limits are far above normal image sizes and apply equally to reference and
+fractional inputs. Existing behavior for values inside the limits is unchanged.
 
 ## Attribution
 
@@ -161,4 +182,6 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/media_image_resize_test.rb
+rb test tests/media_image_resize_hardening_test.rb
+rb test tests/media_image_resize_stress_test.rb
 ```

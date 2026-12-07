@@ -11,12 +11,28 @@
 // bilinear interpolation; fractional inputs keep fractional results.
 module media_image_resize
     constant MIR_PI to 3.141592653589793
+    constant MIR_MAX_DIMENSION to 1000000
+    constant MIR_MAX_PIXELS to 4000000
+    constant MIR_MAX_CHANNELS to 256
+    constant MIR_MAX_SAMPLE_MAGNITUDE to 1e300
     to _mir_fail(reason)
         assert(no, "media_image_resize: " + reason)
         give back nothing
     end
-    to _mir_is_whole(value)
+    to _mir_is_finite(value)
         if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+    to _mir_is_whole(value)
+        if not _mir_is_finite(value) then
             give back no
         end
         give back value is math.floor(value)
@@ -25,11 +41,17 @@ module media_image_resize
         if not is_number(value) then
             give back _mir_fail(label + " must be a number")
         end
+        if not _mir_is_finite(value) then
+            give back _mir_fail(label + " must be a finite number")
+        end
         if not _mir_is_whole(value) then
             give back _mir_fail(label + " must be a whole number")
         end
         if value <= 0 then
             give back _mir_fail(label + " must be positive")
+        end
+        if value > MIR_MAX_DIMENSION then
+            give back _mir_fail(label + " must be at most " + to_text(MIR_MAX_DIMENSION))
         end
         give back value
     end
@@ -37,17 +59,23 @@ module media_image_resize
         if not is_number(value) then
             give back _mir_fail(label + " must be a number")
         end
+        if not _mir_is_finite(value) then
+            give back _mir_fail(label + " must be a finite number")
+        end
         if not _mir_is_whole(value) then
             give back _mir_fail(label + " must be a whole number")
         end
         if value < 0 then
             give back _mir_fail(label + " must not be negative")
         end
+        if value > MIR_MAX_DIMENSION then
+            give back _mir_fail(label + " must be at most " + to_text(MIR_MAX_DIMENSION))
+        end
         give back value
     end
     to _mir_pixel_is_valid(pixel)
         if is_number(pixel) then
-            give back yes
+            give back _mir_is_finite(pixel)
         end
         if not is_list(pixel) then
             give back no
@@ -57,11 +85,25 @@ module media_image_resize
         end
         set mir_valid to yes
         for each mir_channel in pixel
-            if not is_number(mir_channel) then
+            if not _mir_is_finite(mir_channel) then
                 set mir_valid to no
             end
         end
         give back mir_valid
+    end
+    to _mir_pixel_in_range(pixel)
+        if not _mir_pixel_is_valid(pixel) then
+            give back no
+        end
+        if not is_list(pixel) then
+            give back math.abs(pixel) <= MIR_MAX_SAMPLE_MAGNITUDE
+        end
+        for each mir_channel in pixel
+            if math.abs(mir_channel) > MIR_MAX_SAMPLE_MAGNITUDE then
+                give back no
+            end
+        end
+        give back yes
     end
     to _mir_pixel_width(pixel)
         if is_list(pixel) then
@@ -87,13 +129,19 @@ module media_image_resize
         give back {width: image.width, height: image.height, pixels: mir_pixels}
     end
     to _mir_validate_pixels(raw, width, height)
+        if width * height > MIR_MAX_PIXELS then
+            _mir_fail("image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
+        end
         set mir_channel_count to 0
         set mir_channel_known to no
         for each mir_pixel in raw
             if not _mir_pixel_is_valid(mir_pixel) then
-                _mir_fail("every pixel must be a number or a non-empty list of numbers")
+                _mir_fail("every pixel must be a number or a non-empty list of finite numbers")
             end
             set mir_pixel_channels to _mir_pixel_width(mir_pixel)
+            if mir_pixel_channels > MIR_MAX_CHANNELS then
+                _mir_fail("image pixels must use at most " + to_text(MIR_MAX_CHANNELS) + " channels")
+            end
             if mir_channel_known then
                 if mir_pixel_channels is not mir_channel_count then
                     _mir_fail("image pixels must use a consistent channel count")
@@ -101,6 +149,9 @@ module media_image_resize
             else
                 set mir_channel_count to mir_pixel_channels
                 set mir_channel_known to yes
+            end
+            if not _mir_pixel_in_range(mir_pixel) then
+                _mir_fail("pixel channels must have magnitude at most " + to_text(MIR_MAX_SAMPLE_MAGNITUDE))
             end
         end
         give back {width: width, height: height, pixels: raw}
@@ -110,6 +161,9 @@ module media_image_resize
             _mir_fail("image must contain at least one row")
         end
         set mir_height to length(rows)
+        if mir_height > MIR_MAX_DIMENSION then
+            _mir_fail("image height must be at most " + to_text(MIR_MAX_DIMENSION))
+        end
         set mir_first to rows[0]
         if not is_list(mir_first) then
             _mir_fail("image rows must be lists of pixels")
@@ -117,6 +171,12 @@ module media_image_resize
         set mir_width to length(mir_first)
         if mir_width is 0 then
             _mir_fail("image rows must contain at least one pixel")
+        end
+        if mir_width > MIR_MAX_DIMENSION then
+            _mir_fail("image width must be at most " + to_text(MIR_MAX_DIMENSION))
+        end
+        if mir_width * mir_height > MIR_MAX_PIXELS then
+            _mir_fail("image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
         end
         set mir_pixels to []
         set mir_y to 0
@@ -147,6 +207,9 @@ module media_image_resize
             end
             set mir_width to _mir_positive_int(collections.field(image, "width"), "image width")
             set mir_height to _mir_positive_int(collections.field(image, "height"), "image height")
+            if mir_width * mir_height > MIR_MAX_PIXELS then
+                _mir_fail("image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
+            end
             set mir_raw to nothing
             if "pixels" is in keys(image) then
                 set mir_raw to collections.field(image, "pixels")
@@ -343,6 +406,9 @@ module media_image_resize
         if not is_number(degrees) then
             give back _mir_fail("angle must be a number")
         end
+        if not _mir_is_finite(degrees) then
+            give back _mir_fail("angle must be a finite number")
+        end
         set mir_angle to degrees % 360
         while mir_angle < 0
             set mir_angle to mir_angle + 360
@@ -369,6 +435,12 @@ module media_image_resize
         end
         if mir_dst_height < 1 then
             set mir_dst_height to 1
+        end
+        if mir_dst_width > MIR_MAX_DIMENSION or mir_dst_height > MIR_MAX_DIMENSION then
+            _mir_fail("rotated image dimensions must be at most " + to_text(MIR_MAX_DIMENSION))
+        end
+        if mir_dst_width * mir_dst_height > MIR_MAX_PIXELS then
+            _mir_fail("rotated image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
         end
         set mir_should_round to _mir_all_whole(image)
         set mir_blank to _mir_blank_pixel(image, background)
@@ -401,6 +473,9 @@ module media_image_resize
         set mir_image to _mir_normalize(image)
         set mir_width to _mir_positive_int(new_width, "target width")
         set mir_height to _mir_positive_int(new_height, "target height")
+        if mir_width * mir_height > MIR_MAX_PIXELS then
+            _mir_fail("target image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
+        end
         set mir_pixels to []
         set mir_y to 0
         while mir_y < mir_height
@@ -426,6 +501,9 @@ module media_image_resize
         set mir_image to _mir_normalize(image)
         set mir_width to _mir_positive_int(new_width, "target width")
         set mir_height to _mir_positive_int(new_height, "target height")
+        if mir_width * mir_height > MIR_MAX_PIXELS then
+            _mir_fail("target image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
+        end
         set mir_should_round to _mir_all_whole(mir_image)
         set mir_pixels to []
         set mir_y to 0
@@ -491,10 +569,13 @@ module media_image_resize
         end
         if background is not nothing then
             if not _mir_pixel_is_valid(background) then
-                _mir_fail("rotation background must be a number or a non-empty list of numbers")
+                _mir_fail("rotation background must be a number or a non-empty list of finite numbers")
             end
             if _mir_pixel_width(background) is not _mir_pixel_width(mir_image.pixels[0]) then
                 _mir_fail("rotation background must match the image channel count")
+            end
+            if not _mir_pixel_in_range(background) then
+                _mir_fail("rotation background channels must have magnitude at most " + to_text(MIR_MAX_SAMPLE_MAGNITUDE))
             end
         end
         if mir_angle is 0 then
