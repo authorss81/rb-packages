@@ -1,0 +1,134 @@
+# web_http_date
+
+Pure Redblue RFC 7231 HTTP-date parsing and formatting. The package has no
+native dependencies, FFI shims, external processes, or timezone database.
+
+`format_http_date` always emits the preferred IMF-fixdate form in GMT, with a
+zero-padded day, hour, minute, and second and a four-digit year:
+
+```text
+Sun, 06 Nov 1994 08:49:37 GMT
+```
+
+`parse_http_date` accepts all three HTTP-date forms defined by RFC 7231:
+
+| Form | Example |
+| --- | --- |
+| IMF-fixdate | `Sun, 06 Nov 1994 08:49:37 GMT` |
+| RFC 850 (obsolete) | `Sunday, 06-Nov-94 08:49:37 GMT` |
+| asctime (obsolete) | `Sun Nov  6 08:49:37 1994` |
+
+## API
+
+### `format_http_date(epoch)`
+
+Formats epoch seconds as an IMF-fixdate string in GMT. The result always has a
+two-digit day, two-digit time fields, a four-digit year, and the literal `GMT`
+designator.
+
+```redblue
+say web_http_date.format_http_date(784111777)
+// Sun, 06 Nov 1994 08:49:37 GMT
+
+say web_http_date.format_http_date(0)
+// Thu, 01 Jan 1970 00:00:00 GMT
+
+say web_http_date.format_http_date(-1)
+// Wed, 31 Dec 1969 23:59:59 GMT
+```
+
+### `parse_http_date(text)`
+
+Parses any of the three HTTP-date forms and returns epoch seconds. Weekday,
+month, and zone tokens are matched case-insensitively. A weekday must agree
+with the calendar date. Two-digit RFC 850 years use the conventional 69/68
+pivot: `69`-`99` map to `1969`-`1999`, and `00`-`68` map to `2000`-`2068`.
+
+```redblue
+say web_http_date.parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT")
+// 784111777
+
+say web_http_date.parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT")
+// 784111777
+
+say web_http_date.parse_http_date("Sun Nov  6 08:49:37 1994")
+// 784111777
+```
+
+### `parse_imf_fixdate(text)`
+
+Parses only the IMF-fixdate form. RFC 850 and asctime input is rejected.
+
+### `parse_rfc850(text)`
+
+Parses only the RFC 850 form, including its two-digit year and `DD-Mon-YY`
+date field.
+
+### `parse_asctime(text)`
+
+Parses only the asctime form. The day may be a single digit or zero-padded to
+two digits, and an optional timezone token is accepted.
+
+## Timezone offsets
+
+The standard forms use `GMT`, and that remains the preferred designator.
+Legacy inputs may also carry a numeric offset such as `+0100`, `-05:00`, or
+`+01`, or one of the common RFC 822 zone names such as `EST`, `EDT`, `CST`,
+`CDT`, `MST`, `MDT`, `PST`, and `PDT`. Numeric and named offsets are converted
+to UTC before the epoch value is returned. Formatting always renders `GMT`.
+
+```redblue
+say web_http_date.parse_http_date("Sun, 06 Nov 1994 08:49:37 +0100")
+// 784108177
+
+say web_http_date.parse_http_date("Sunday, 06-Nov-94 08:49:37 EST")
+// 784129777
+```
+
+## Error behavior
+
+Malformed input raises a catchable Redblue runtime failure with a
+`web_http_date:` message. This includes:
+
+- invalid weekday names and weekdays that disagree with the date
+- impossible calendar dates such as `31 Feb`, `30 Feb`, or `29 Feb 1900`
+- out-of-range time fields such as `24:00:00`, minute `60`, or second `60`
+- unknown or malformed timezone offsets
+- trailing garbage, missing fields, and extra fields
+- non-text input to the parsers and non-number input to the formatter
+- epochs outside the supported year range `0000` through `9999`
+
+## Boundaries
+
+- Leap days are accepted for years divisible by 4, except centuries that are
+  not divisible by 400. Year `0000` is a leap year.
+- Years `0000` and `9999` are supported in both parsing and formatting.
+- Negative epoch seconds and the Unix epoch boundary round trip exactly.
+- `format_http_date(parse_http_date(text))` is stable for every valid date in
+  the supported range.
+
+## Tests
+
+Run from the package directory:
+
+```bash
+rb test tests/web_http_date_test.rb
+```
+
+The suite covers nominal parsing and formatting, all three legacy forms,
+case-insensitive tokens, weekday validation, leap days, year boundaries,
+timezone offsets, trailing garbage, and typed failure paths.
+
+## Attribution
+
+The grammar and behaviour follow RFC 7231 section 7.1.1.1. Parsing and
+formatting behaviour is informed by Go's `net/http` and `time` packages
+(BSD-3-Clause), Python's `email.utils` module (PSF-2.0), and the Rust
+`httpdate` crate (MIT OR Apache-2.0). The era-based civil-date conversion is
+the algorithm published by Howard Hinnant. This package is an independent pure
+Redblue reimplementation and contains no upstream source code, FFI, or native
+shim.
+
+## License
+
+MIT
