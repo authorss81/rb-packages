@@ -25,9 +25,10 @@ the canonical implementation in `src/cli_ansi_color.rb`.
 Wraps text in a foreground colour and ends with a reset. Colours may be:
 
 - A named colour: `black`, `red`, `green`, `yellow`, `blue`, `magenta`,
-  `cyan`, `white`, `default`, `gray`/`grey`, or any `bright_*` variant.
+  `cyan`, `white`, `default`, `gray`/`grey`, any `bright_*` variant, or the
+  `light_*` and `dark_gray`/`dark_grey` aliases.
 - A 256-colour palette index from `0` to `255`.
-- A hexadecimal text such as `"#f00"` or `"#00ff80"`.
+- A hexadecimal text such as `"#f00"`, `"#00ff80"` or `"0xff8000"`.
 - An `[r, g, b]` list, or a record with `r`/`g`/`b`, `red`/`green`/`blue`, or
   `hex` fields.
 
@@ -39,6 +40,7 @@ expect A.colorize("ok", "green") to be "\u001b[32mok\u001b[0m"
 expect A.colorize("warn", "bright-yellow") to be "\u001b[93mwarn\u001b[0m"
 expect A.colorize("palette", 196) to be "\u001b[38;5;196mpalette\u001b[0m"
 expect A.colorize("rgb", [255, 128, 0]) to be "\u001b[38;2;255;128;0mrgb\u001b[0m"
+expect A.colorize("hex", "0XFF8000") to be "\u001b[38;2;255;128;0mhex\u001b[0m"
 ```
 
 ### `style_bold(text)`
@@ -84,8 +86,12 @@ expect A.reset() to be "\u001b[0m"
 
 Removes ANSI escape sequences from text. It handles SGR/CSI sequences, cursor
 and erase commands, OSC hyperlinks and titles terminated by ST or BEL, DCS and
-other string controls, character-set designations, C1 CSI/OSC forms, and
-malformed or trailing escapes. Plain text and Unicode characters are preserved.
+other string controls, character-set designations, C1 CSI/OSC/SS3 forms,
+legacy Linux-console `ESC[[`/`CSI [` introducer prefixes, standalone C1
+controls, adjacent escapes, malformed or trailing escapes, and CSI sequences
+aborted by an invalid control byte. Plain text and Unicode characters are
+preserved. Stripping scans a materialised byte view in linear time, so large or
+attacker-sized inputs do not suffer quadratic per-character slicing.
 
 ```redblue
 set coloured to A.style_bold(A.colorize("done", "green"))
@@ -125,10 +131,13 @@ expect A.supports_color({env: {}, is_tty: no}) to be no
 ```
 
 `env` may be a record of names to values or a list of `{name, value}` records
-or `"NAME=value"` texts. When `env` is omitted the package reads the process
-environment from `/proc/self/environ` on hosts that expose it. When `is_tty` is
-omitted, detection relies on the environment hints and defaults to `no` if no
-hint is present.
+or `"NAME=value"` texts. Environment hints are compared case-insensitively and
+ignored when they contain only whitespace; malformed list entries without a
+name or `=` are skipped. Boolean and numeric `yes`/`1` and `no`/`0` switches are
+accepted for `is_tty` and force/disable variables. When `env` is omitted the
+package reads the process environment from `/proc/self/environ` on hosts that
+expose it. When `is_tty` is omitted, detection relies on the environment hints
+and defaults to `no` if no hint is present.
 
 ## Error behaviour
 
@@ -147,6 +156,8 @@ rb test tests/cli_ansi_color_test.rb
 ```
 
 The suite covers named and truecolor styling, palette colours, hexadecimal
-conversion, background prefixes, SGR/CSI/OSC/C1 stripping, malformed escapes,
-Unicode visible lengths, colour-support environment precedence, and failure
-paths.
+conversion, background prefixes, SGR/CSI/OSC/C1 stripping, adjacent and
+malformed escapes, every CSI final byte, Unicode visible lengths, colour-support
+environment precedence, numeric switches, malformed-value failure paths,
+legacy double-bracket CSI forms, whitespace-only environment switches, and
+megabyte-scale linear-time stripping regressions.

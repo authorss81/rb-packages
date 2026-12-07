@@ -7,13 +7,36 @@
 // dependencies or bytecode shims are used.
 module cli_ansi_color
     constant ESC to "\u001b"
-    constant BEL to "\u0007"
-    constant C1_CSI to "\u009b"
-    constant C1_ST to "\u009c"
     constant RESET to "\u001b[0m"
-    constant CSI_FINAL to "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
-    constant INTERMEDIATES to " !\"#$%&'()*+,-./"
     constant HEX_DIGITS to "0123456789abcdef"
+    constant ESC_BYTE to 27
+    constant BEL_BYTE to 7
+    constant BACKSLASH_BYTE to 92
+    constant C1_LEAD_BYTE to 194
+    constant C1_MIN_BYTE to 128
+    constant C1_MAX_BYTE to 159
+    constant C1_CSI_BYTE to 155
+    constant C1_SS3_BYTE to 143
+    constant C1_OSC_BYTE to 157
+    constant C1_ST_BYTE to 156
+    constant C1_DCS_BYTE to 144
+    constant C1_SOS_BYTE to 152
+    constant C1_PM_BYTE to 158
+    constant C1_APC_BYTE to 159
+    constant INTERMEDIATE_MIN_BYTE to 32
+    constant INTERMEDIATE_MAX_BYTE to 47
+    constant CSI_PARAM_MAX_BYTE to 63
+    constant CSI_FINAL_MIN_BYTE to 64
+    constant FINAL_MIN_BYTE to 48
+    constant FINAL_MAX_BYTE to 126
+    constant CSI_PREFIX_BYTES to [91, 93, 40, 41, 35, 59, 63]
+    constant SCAN_NORMAL to 0
+    constant SCAN_ESC to 1
+    constant SCAN_CSI to 2
+    constant SCAN_STRING to 3
+    constant SCAN_SS3 to 4
+    constant SCAN_ESC_INTERMEDIATE to 5
+    constant SCAN_CHUNK_BYTES to 250000
 
     constant NAMED_COLORS to {
         black: 30,
@@ -37,7 +60,18 @@ module cli_ansi_color
         bright_magenta: 95,
         bright_purple: 95,
         bright_cyan: 96,
-        bright_white: 97
+        bright_white: 97,
+        light_black: 90,
+        light_red: 91,
+        light_green: 92,
+        light_yellow: 93,
+        light_blue: 94,
+        light_magenta: 95,
+        light_purple: 95,
+        light_cyan: 96,
+        light_white: 97,
+        dark_gray: 90,
+        dark_grey: 90
     }
 
     to _fail(cfc_fail_reason)
@@ -65,6 +99,12 @@ module cli_ansi_color
         if cfc_iy_value is yes then
             give back yes
         end
+        if is_number(cfc_iy_value) then
+            if cfc_iy_value is 1 then
+                give back yes
+            end
+            give back no
+        end
         if is_text(cfc_iy_value) then
             set cfc_iy_word to text.lowercase(text.trim(cfc_iy_value))
             if cfc_iy_word is "yes" or cfc_iy_word is "true" or cfc_iy_word is "1" or cfc_iy_word is "on" then
@@ -78,9 +118,28 @@ module cli_ansi_color
         if cfc_ios_value is no then
             give back yes
         end
+        if is_number(cfc_ios_value) then
+            if cfc_ios_value is 0 then
+                give back yes
+            end
+            give back no
+        end
         if is_text(cfc_ios_value) then
             set cfc_ios_word to text.lowercase(text.trim(cfc_ios_value))
             if cfc_ios_word is "0" or cfc_ios_word is "false" or cfc_ios_word is "off" or cfc_ios_word is "no" then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _is_background(cfc_ib_value)
+        if _is_yes(cfc_ib_value) then
+            give back yes
+        end
+        if is_text(cfc_ib_value) then
+            set cfc_ib_word to text.lowercase(text.trim(cfc_ib_value))
+            if cfc_ib_word is "bg" or cfc_ib_word is "background" or cfc_ib_word is "back" then
                 give back yes
             end
         end
@@ -199,7 +258,7 @@ module cli_ansi_color
             if cfc_cc_name is "" then
                 _fail("color name must not be empty")
             end
-            if starts_with(cfc_cc_name, "#") then
+            if starts_with(cfc_cc_name, "#") or starts_with(cfc_cc_name, "0x") then
                 set cfc_cc_rgb to _hex_rgb(cfc_cc_name)
                 give back _rgb_code(cfc_cc_rgb.r, cfc_cc_rgb.g, cfc_cc_rgb.b)
             end
@@ -259,16 +318,9 @@ module cli_ansi_color
         set cfc_ha_rgb to _hex_rgb(cfc_ha_value)
         set cfc_ha_background to no
         if is_record(cfc_ha_options) then
-            set cfc_ha_background to _is_yes(_field(cfc_ha_options, "background", no))
+            set cfc_ha_background to _is_background(_field(cfc_ha_options, "background", no))
         else if cfc_ha_options is not nothing then
-            if _is_yes(cfc_ha_options) then
-                set cfc_ha_background to yes
-            else if is_text(cfc_ha_options) then
-                set cfc_ha_word to text.lowercase(text.trim(cfc_ha_options))
-                if cfc_ha_word is "bg" or cfc_ha_word is "background" or cfc_ha_word is "back" then
-                    set cfc_ha_background to yes
-                end
-            end
+            set cfc_ha_background to _is_background(cfc_ha_options)
         end
         if cfc_ha_background then
             give back ESC + "[48;2;" + to_text(cfc_ha_rgb.r) + ";" + to_text(cfc_ha_rgb.g) + ";" + to_text(cfc_ha_rgb.b) + "m"
@@ -280,95 +332,164 @@ module cli_ansi_color
         give back RESET
     end
 
-    to _skip_csi(cfc_sc_value, cfc_sc_start)
-        set cfc_sc_index to cfc_sc_start
-        while cfc_sc_index < length(cfc_sc_value)
-            set cfc_sc_char to text.slice(cfc_sc_value, cfc_sc_index, 1)
-            if contains(CSI_FINAL, cfc_sc_char) then
-                give back cfc_sc_index + 1
-            end
-            set cfc_sc_index to cfc_sc_index + 1
-        end
-        give back length(cfc_sc_value)
-    end
-
-    to _skip_string(cfc_ss_value, cfc_ss_start, cfc_ss_allow_bel)
-        set cfc_ss_index to cfc_ss_start
-        while cfc_ss_index < length(cfc_ss_value)
-            set cfc_ss_char to text.slice(cfc_ss_value, cfc_ss_index, 1)
-            if cfc_ss_char is C1_ST then
-                give back cfc_ss_index + 1
-            end
-            if cfc_ss_allow_bel and cfc_ss_char is BEL then
-                give back cfc_ss_index + 1
-            end
-            if cfc_ss_char is ESC and cfc_ss_index + 1 < length(cfc_ss_value) then
-                if text.slice(cfc_ss_value, cfc_ss_index + 1, 1) is "\\" then
-                    give back cfc_ss_index + 2
+    to _scan_ansi_range(cfc_sr_source, cfc_sr_start, cfc_sr_stop, cfc_sr_count, cfc_sr_mode, cfc_sr_allow_bel, cfc_sr_prefixing)
+        set cfc_sr_out to []
+        set cfc_sr_index to cfc_sr_start
+        while cfc_sr_index < cfc_sr_stop
+            set cfc_sr_byte to cfc_sr_source[cfc_sr_index]
+            if cfc_sr_mode is SCAN_NORMAL then
+                if cfc_sr_byte is ESC_BYTE then
+                    set cfc_sr_mode to SCAN_ESC
+                    set cfc_sr_index to cfc_sr_index + 1
+                else if cfc_sr_byte is C1_LEAD_BYTE and cfc_sr_index + 1 < cfc_sr_count then
+                    set cfc_sr_next to cfc_sr_source[cfc_sr_index + 1]
+                    if cfc_sr_next >= C1_MIN_BYTE and cfc_sr_next <= C1_MAX_BYTE then
+                        if cfc_sr_next is C1_CSI_BYTE then
+                            set cfc_sr_mode to SCAN_CSI
+                            set cfc_sr_prefixing to yes
+                        else if cfc_sr_next is C1_SS3_BYTE then
+                            set cfc_sr_mode to SCAN_SS3
+                        else if cfc_sr_next is C1_OSC_BYTE then
+                            set cfc_sr_mode to SCAN_STRING
+                            set cfc_sr_allow_bel to yes
+                        else if cfc_sr_next is C1_DCS_BYTE or cfc_sr_next is C1_SOS_BYTE or cfc_sr_next is C1_PM_BYTE or cfc_sr_next is C1_APC_BYTE then
+                            set cfc_sr_mode to SCAN_STRING
+                            set cfc_sr_allow_bel to no
+                        else
+                            set cfc_sr_mode to SCAN_NORMAL
+                        end
+                        set cfc_sr_index to cfc_sr_index + 2
+                    else
+                        append("cfc_sr_out", cfc_sr_byte)
+                        set cfc_sr_index to cfc_sr_index + 1
+                    end
+                else
+                    append("cfc_sr_out", cfc_sr_byte)
+                    set cfc_sr_index to cfc_sr_index + 1
+                end
+            else if cfc_sr_mode is SCAN_ESC then
+                if cfc_sr_byte is 91 then
+                    set cfc_sr_mode to SCAN_CSI
+                    set cfc_sr_prefixing to yes
+                    set cfc_sr_index to cfc_sr_index + 1
+                else if cfc_sr_byte is 93 then
+                    set cfc_sr_mode to SCAN_STRING
+                    set cfc_sr_allow_bel to yes
+                    set cfc_sr_index to cfc_sr_index + 1
+                else if cfc_sr_byte is 79 then
+                    set cfc_sr_mode to SCAN_SS3
+                    set cfc_sr_index to cfc_sr_index + 1
+                else if cfc_sr_byte is 80 or cfc_sr_byte is 88 or cfc_sr_byte is 94 or cfc_sr_byte is 95 then
+                    set cfc_sr_mode to SCAN_STRING
+                    set cfc_sr_allow_bel to no
+                    set cfc_sr_index to cfc_sr_index + 1
+                else if cfc_sr_byte >= INTERMEDIATE_MIN_BYTE and cfc_sr_byte <= INTERMEDIATE_MAX_BYTE then
+                    set cfc_sr_mode to SCAN_ESC_INTERMEDIATE
+                    set cfc_sr_index to cfc_sr_index + 1
+                else if cfc_sr_byte >= FINAL_MIN_BYTE and cfc_sr_byte <= FINAL_MAX_BYTE then
+                    set cfc_sr_mode to SCAN_NORMAL
+                    set cfc_sr_index to cfc_sr_index + 1
+                else
+                    set cfc_sr_mode to SCAN_NORMAL
+                end
+            else if cfc_sr_mode is SCAN_CSI then
+                if cfc_sr_prefixing and contains(CSI_PREFIX_BYTES, cfc_sr_byte) then
+                    set cfc_sr_index to cfc_sr_index + 1
+                else
+                    set cfc_sr_prefixing to no
+                    if cfc_sr_byte >= CSI_FINAL_MIN_BYTE and cfc_sr_byte <= FINAL_MAX_BYTE then
+                        set cfc_sr_mode to SCAN_NORMAL
+                        set cfc_sr_index to cfc_sr_index + 1
+                    else if cfc_sr_byte < INTERMEDIATE_MIN_BYTE or cfc_sr_byte > CSI_PARAM_MAX_BYTE then
+                        set cfc_sr_mode to SCAN_NORMAL
+                    else
+                        set cfc_sr_index to cfc_sr_index + 1
+                    end
+                end
+            else if cfc_sr_mode is SCAN_STRING then
+                if cfc_sr_allow_bel and cfc_sr_byte is BEL_BYTE then
+                    set cfc_sr_mode to SCAN_NORMAL
+                    set cfc_sr_index to cfc_sr_index + 1
+                else if cfc_sr_byte is ESC_BYTE then
+                    if cfc_sr_index + 1 < cfc_sr_count then
+                        set cfc_sr_next to cfc_sr_source[cfc_sr_index + 1]
+                        if cfc_sr_next is BACKSLASH_BYTE then
+                            set cfc_sr_mode to SCAN_NORMAL
+                            set cfc_sr_index to cfc_sr_index + 2
+                        else
+                            set cfc_sr_index to cfc_sr_index + 1
+                        end
+                    else
+                        set cfc_sr_index to cfc_sr_index + 1
+                    end
+                else if cfc_sr_byte is C1_LEAD_BYTE then
+                    if cfc_sr_index + 1 < cfc_sr_count then
+                        set cfc_sr_next to cfc_sr_source[cfc_sr_index + 1]
+                        if cfc_sr_next is C1_ST_BYTE then
+                            set cfc_sr_mode to SCAN_NORMAL
+                            set cfc_sr_index to cfc_sr_index + 2
+                        else
+                            set cfc_sr_index to cfc_sr_index + 1
+                        end
+                    else
+                        set cfc_sr_index to cfc_sr_index + 1
+                    end
+                else
+                    set cfc_sr_index to cfc_sr_index + 1
+                end
+            else if cfc_sr_mode is SCAN_SS3 then
+                if cfc_sr_byte >= FINAL_MIN_BYTE and cfc_sr_byte <= FINAL_MAX_BYTE then
+                    set cfc_sr_index to cfc_sr_index + 1
+                end
+                set cfc_sr_mode to SCAN_NORMAL
+            else
+                if cfc_sr_byte >= INTERMEDIATE_MIN_BYTE and cfc_sr_byte <= INTERMEDIATE_MAX_BYTE then
+                    set cfc_sr_index to cfc_sr_index + 1
+                else if cfc_sr_byte >= FINAL_MIN_BYTE and cfc_sr_byte <= FINAL_MAX_BYTE then
+                    set cfc_sr_mode to SCAN_NORMAL
+                    set cfc_sr_index to cfc_sr_index + 1
+                else
+                    set cfc_sr_mode to SCAN_NORMAL
                 end
             end
-            set cfc_ss_index to cfc_ss_index + 1
         end
-        give back length(cfc_ss_value)
-    end
-
-    to _skip_ss3(cfc_s3_value, cfc_s3_start)
-        if cfc_s3_start < length(cfc_s3_value) then
-            give back cfc_s3_start + 1
-        end
-        give back length(cfc_s3_value)
-    end
-
-    to _skip_escape(cfc_se_value, cfc_se_start)
-        set cfc_se_index to cfc_se_start + 1
-        if cfc_se_index >= length(cfc_se_value) then
-            give back length(cfc_se_value)
-        end
-        set cfc_se_next to text.slice(cfc_se_value, cfc_se_index, 1)
-        if cfc_se_next is "[" then
-            give back _skip_csi(cfc_se_value, cfc_se_index + 1)
-        end
-        if cfc_se_next is "O" then
-            give back _skip_ss3(cfc_se_value, cfc_se_index + 1)
-        end
-        if cfc_se_next is "]" then
-            give back _skip_string(cfc_se_value, cfc_se_index + 1, yes)
-        end
-        if cfc_se_next is "P" or cfc_se_next is "X" or cfc_se_next is "^" or cfc_se_next is "_" then
-            give back _skip_string(cfc_se_value, cfc_se_index + 1, no)
-        end
-        while cfc_se_index < length(cfc_se_value)
-            set cfc_se_char to text.slice(cfc_se_value, cfc_se_index, 1)
-            if not contains(INTERMEDIATES, cfc_se_char) then
-                give back cfc_se_index + 1
-            end
-            set cfc_se_index to cfc_se_index + 1
-        end
-        give back length(cfc_se_value)
+        give back {
+            next: cfc_sr_index,
+            mode: cfc_sr_mode,
+            allow_bel: cfc_sr_allow_bel,
+            prefixing: cfc_sr_prefixing,
+            out: cfc_sr_out
+        }
     end
 
     to strip_ansi(cfc_sa_value)
-        set cfc_sa_source to _require_text(cfc_sa_value, "text")
-        set cfc_sa_result to ""
+        set cfc_sa_text to _require_text(cfc_sa_value, "text")
+        set cfc_sa_source to bytes.from_text(cfc_sa_text)
+        set cfc_sa_count to length(cfc_sa_source)
+        set cfc_sa_pieces to []
         set cfc_sa_index to 0
-        while cfc_sa_index < length(cfc_sa_source)
-            set cfc_sa_char to text.slice(cfc_sa_source, cfc_sa_index, 1)
-            if cfc_sa_char is ESC then
-                set cfc_sa_index to _skip_escape(cfc_sa_source, cfc_sa_index)
-            else if cfc_sa_char is C1_CSI then
-                set cfc_sa_index to _skip_csi(cfc_sa_source, cfc_sa_index + 1)
-            else if cfc_sa_char is "\u008f" then
-                set cfc_sa_index to _skip_ss3(cfc_sa_source, cfc_sa_index + 1)
-            else if cfc_sa_char is "\u009d" then
-                set cfc_sa_index to _skip_string(cfc_sa_source, cfc_sa_index + 1, yes)
-            else if cfc_sa_char is "\u0090" or cfc_sa_char is "\u0098" or cfc_sa_char is "\u009e" or cfc_sa_char is "\u009f" then
-                set cfc_sa_index to _skip_string(cfc_sa_source, cfc_sa_index + 1, no)
-            else
-                set cfc_sa_result to cfc_sa_result + cfc_sa_char
-                set cfc_sa_index to cfc_sa_index + 1
+        set cfc_sa_mode to SCAN_NORMAL
+        set cfc_sa_allow_bel to no
+        set cfc_sa_prefixing to no
+        while cfc_sa_index < cfc_sa_count
+            set cfc_sa_stop to cfc_sa_index + SCAN_CHUNK_BYTES
+            if cfc_sa_stop > cfc_sa_count then
+                set cfc_sa_stop to cfc_sa_count
+            end
+            set cfc_sa_part to _scan_ansi_range(cfc_sa_source, cfc_sa_index, cfc_sa_stop, cfc_sa_count, cfc_sa_mode, cfc_sa_allow_bel, cfc_sa_prefixing)
+            append("cfc_sa_pieces", cfc_sa_part.out)
+            set cfc_sa_index to cfc_sa_part.next
+            set cfc_sa_mode to cfc_sa_part.mode
+            set cfc_sa_allow_bel to cfc_sa_part.allow_bel
+            set cfc_sa_prefixing to cfc_sa_part.prefixing
+        end
+        set cfc_sa_result to []
+        for each cfc_sa_piece in cfc_sa_pieces
+            for each cfc_sa_byte in cfc_sa_piece
+                append("cfc_sa_result", cfc_sa_byte)
             end
         end
-        give back cfc_sa_result
+        give back bytes.text(cfc_sa_result)
     end
 
     to visible_len(cfc_vl_value)
@@ -465,6 +586,25 @@ module cli_ansi_color
         give back cfc_pe_entries
     end
 
+    to _env_is_blank(cfc_eib_value)
+        if cfc_eib_value is nothing then
+            give back yes
+        end
+        if is_text(cfc_eib_value) then
+            give back text.trim(cfc_eib_value) is ""
+        end
+        give back no
+    end
+
+    to _env_is_whitespace_only(cfc_eiwo_value)
+        if is_text(cfc_eiwo_value) then
+            if cfc_eiwo_value is not "" and text.trim(cfc_eiwo_value) is "" then
+                give back yes
+            end
+        end
+        give back no
+    end
+
     to supports_color(cfc_sp_options)
         set cfc_sp_config to cfc_sp_options
         if cfc_sp_config is nothing then
@@ -487,7 +627,7 @@ module cli_ansi_color
         end
 
         set cfc_sp_force to _env_lookup(cfc_sp_environment, "FORCE_COLOR")
-        if cfc_sp_force.found then
+        if cfc_sp_force.found and not _env_is_whitespace_only(cfc_sp_force.value) then
             if _is_off_switch(cfc_sp_force.value) then
                 give back no
             end
@@ -495,28 +635,27 @@ module cli_ansi_color
         end
 
         set cfc_sp_no_color to _env_lookup(cfc_sp_environment, "NO_COLOR")
-        if cfc_sp_no_color.found then
-            if _env_text(cfc_sp_no_color.value) is not "" then
-                give back no
-            end
+        if cfc_sp_no_color.found and not _env_is_blank(cfc_sp_no_color.value) then
+            give back no
         end
 
         set cfc_sp_clicolor_force to _env_lookup(cfc_sp_environment, "CLICOLOR_FORCE")
-        if cfc_sp_clicolor_force.found then
-            if _env_text(cfc_sp_clicolor_force.value) is not "0" then
+        if cfc_sp_clicolor_force.found and not _env_is_whitespace_only(cfc_sp_clicolor_force.value) then
+            if not _is_off_switch(cfc_sp_clicolor_force.value) then
                 give back yes
             end
         end
 
         set cfc_sp_clicolor to _env_lookup(cfc_sp_environment, "CLICOLOR")
         if cfc_sp_clicolor.found then
-            if _env_text(cfc_sp_clicolor.value) is "0" then
+            set cfc_sp_clicolor_word to text.lowercase(text.trim(_env_text(cfc_sp_clicolor.value)))
+            if cfc_sp_clicolor_word is "0" or cfc_sp_clicolor_word is "false" or cfc_sp_clicolor_word is "off" or cfc_sp_clicolor_word is "no" then
                 give back no
             end
         end
 
-        set cfc_sp_term to _env_value(cfc_sp_environment, "TERM")
-        if text.lowercase(cfc_sp_term) is "dumb" then
+        set cfc_sp_term to text.lowercase(text.trim(_env_value(cfc_sp_environment, "TERM")))
+        if cfc_sp_term is "dumb" then
             give back no
         end
 
@@ -524,10 +663,10 @@ module cli_ansi_color
             give back no
         end
 
-        if _env_value(cfc_sp_environment, "COLORTERM") is not "" then
+        if text.trim(_env_value(cfc_sp_environment, "COLORTERM")) is not "" then
             give back yes
         end
-        if _env_value(cfc_sp_environment, "TERM_PROGRAM") is not "" then
+        if text.trim(_env_value(cfc_sp_environment, "TERM_PROGRAM")) is not "" then
             give back yes
         end
         if cfc_sp_term is not "" then
