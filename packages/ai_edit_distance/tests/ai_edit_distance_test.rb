@@ -312,3 +312,570 @@ test "a failed call leaves the module usable"
     expect D.hamming("abc", "abd") to be 1
     expect D.normalized_distance("", "abc") to be 1
 end
+
+test "empty input behaves consistently across every metric"
+    import ai_edit_distance to D
+    expect D.levenshtein("", "") to be 0
+    expect D.damerau_levenshtein("", "") to be 0
+    expect D.hamming("", "") to be 0
+    expect D.jaro_winkler("", "") to be 1
+    expect D.normalized_distance("", "") to be 0
+    expect D.normalized_distance("", "", "levenshtein") to be 0
+    expect D.normalized_distance("", "", "damerau") to be 0
+    expect D.normalized_distance("", "", "hamming") to be 0
+    expect D.normalized_distance("", "", "jaro_winkler") to be 0
+end
+
+test "levenshtein handles whitespace control NUL and combining text"
+    import ai_edit_distance to D
+    expect D.levenshtein("a b", "ab") to be 1
+    expect D.levenshtein("a\nb", "a\tb") to be 1
+    expect D.levenshtein("a\r\nb", "a\nb") to be 1
+    expect D.levenshtein("\u0000", "a") to be 1
+    expect D.levenshtein("\u0000a", "\u0000b") to be 1
+    expect D.levenshtein("e\u0301", "é") to be 2
+end
+
+test "levenshtein handles astral and joined emoji code points"
+    import ai_edit_distance to D
+    expect length("😀") to be 1
+    expect D.levenshtein("😀", "😁") to be 1
+    expect D.levenshtein("👨‍👩‍👧‍👦", "👨‍👩‍👧") to be 2
+end
+
+test "levenshtein stays within the longer-length bound and is symmetric"
+    import ai_edit_distance to D
+    set aed_bound_pairs to [["kitten", "sitting"], ["", "abc"], ["abc", ""], ["CA", "ABC"], ["😀😁", "😁😀"]]
+    for each aed_bound_pair in aed_bound_pairs
+        set aed_bound_a to aed_bound_pair[0]
+        set aed_bound_b to aed_bound_pair[1]
+        set aed_bound_limit to length(aed_bound_a)
+        if length(aed_bound_b) > aed_bound_limit then
+            set aed_bound_limit to length(aed_bound_b)
+        end
+        set aed_bound_value to D.levenshtein(aed_bound_a, aed_bound_b)
+        expect aed_bound_value >= 0 to be yes
+        expect aed_bound_value <= aed_bound_limit to be yes
+        expect aed_bound_value to be D.levenshtein(aed_bound_b, aed_bound_a)
+    end
+end
+
+test "damerau_levenshtein handles repeated characters and larger transpositions"
+    import ai_edit_distance to D
+    expect D.damerau_levenshtein("aab", "aba") to be 1
+    expect D.damerau_levenshtein("ab", "aab") to be 1
+    expect D.damerau_levenshtein("aabb", "abab") to be 1
+    expect D.damerau_levenshtein("abcd", "badc") to be 2
+    expect D.damerau_levenshtein("abcdef", "badcfe") to be 3
+    expect D.damerau_levenshtein("banana", "ananas") to be 2
+    expect D.damerau_levenshtein("abcabc", "acbacb") to be 2
+end
+
+test "damerau_levenshtein never exceeds levenshtein and is non-negative"
+    import ai_edit_distance to D
+    set aed_dl_pairs to [["abcdef", "badcfe"], ["CA", "ABC"], ["abcabc", "acbacb"], ["", "abc"], ["😀😁", "😁😀"]]
+    for each aed_dl_pair in aed_dl_pairs
+        set aed_dl_value to D.damerau_levenshtein(aed_dl_pair[0], aed_dl_pair[1])
+        set aed_dl_lev to D.levenshtein(aed_dl_pair[0], aed_dl_pair[1])
+        expect aed_dl_value >= 0 to be yes
+        expect aed_dl_value <= aed_dl_lev to be yes
+        expect aed_dl_value to be D.damerau_levenshtein(aed_dl_pair[1], aed_dl_pair[0])
+    end
+end
+
+test "damerau_levenshtein handles whitespace control NUL and emoji"
+    import ai_edit_distance to D
+    expect D.damerau_levenshtein("a\nb", "a\tb") to be 1
+    expect D.damerau_levenshtein("\u0000a", "\u0000b") to be 1
+    expect D.damerau_levenshtein("😀😁", "😁😀") to be 1
+    expect D.damerau_levenshtein("👨‍👩‍👧‍👦", "👨‍👩‍👧") to be 2
+end
+
+test "jaro_winkler handles repeated and transposed short text"
+    import ai_edit_distance to D
+    expect math.abs(D.jaro_winkler("aa", "a") - 0.85) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("aaa", "a") - 0.8) < 0.000000001 to be yes
+    expect D.jaro_winkler("ab", "ba") to be 0
+    expect D.jaro_winkler("abc", "xyz") to be 0
+    expect math.abs(D.jaro_winkler("a b", "ab") - 0.6111111111111111) < 0.000000001 to be yes
+end
+
+test "jaro_winkler stays inside the unit interval"
+    import ai_edit_distance to D
+    set aed_jw_pairs to [["", ""], ["", "abc"], ["a", "b"], ["MARTHA", "MARHTA"], ["😀😁", "😁😀"], ["prefixlong", "prefixXXXX"], ["aaaaaaaaaa", "aaaaaaaaab"]]
+    for each aed_jw_pair in aed_jw_pairs
+        set aed_jw_value to D.jaro_winkler(aed_jw_pair[0], aed_jw_pair[1])
+        expect aed_jw_value >= 0 to be yes
+        expect aed_jw_value <= 1 to be yes
+    end
+end
+
+test "jaro_winkler handles control NUL and combining text"
+    import ai_edit_distance to D
+    expect D.jaro_winkler("\u0000", "a") to be 0
+    expect math.abs(D.jaro_winkler("\u0000a", "\u0000b") - 0.6666666666666666) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("e\u0301", "e") - 0.85) < 0.000000001 to be yes
+    expect D.jaro_winkler("e\u0301", "é") to be 0
+    expect D.jaro_winkler("😀😁", "😁😀") to be 0
+end
+
+test "jaro_winkler symmetry holds across varied pairs"
+    import ai_edit_distance to D
+    set aed_jw_sym_pairs to [["DWAYNE", "DUANE"], ["CRATE", "TRACE"], ["a b", "ab"], ["", "abc"], ["😀😁", "😁😀"], ["prefixlong", "prefixXXXX"]]
+    for each aed_jw_sym_pair in aed_jw_sym_pairs
+        set aed_jw_forward to D.jaro_winkler(aed_jw_sym_pair[0], aed_jw_sym_pair[1])
+        set aed_jw_reverse to D.jaro_winkler(aed_jw_sym_pair[1], aed_jw_sym_pair[0])
+        expect math.abs(aed_jw_forward - aed_jw_reverse) < 0.000000001 to be yes
+    end
+end
+
+test "hamming rejects unequal lengths in both directions"
+    import ai_edit_distance to D
+    set aed_h_short_caught to no
+    set aed_h_long_caught to no
+    set aed_h_empty_caught to no
+    try
+        D.hamming("abc", "ab")
+    catch problem
+        set aed_h_short_caught to yes
+    end
+    try
+        D.hamming("ab", "abc")
+    catch problem
+        set aed_h_long_caught to yes
+    end
+    try
+        D.hamming("", "a")
+    catch problem
+        set aed_h_empty_caught to yes
+    end
+    expect aed_h_short_caught to be yes
+    expect aed_h_long_caught to be yes
+    expect aed_h_empty_caught to be yes
+end
+
+test "hamming handles control characters and astral code points"
+    import ai_edit_distance to D
+    expect D.hamming("a\nb", "a\tb") to be 1
+    expect D.hamming("\u0000a", "\u0000b") to be 1
+    expect D.hamming("a\r", "a\n") to be 1
+    expect D.hamming("😀😁", "😁😀") to be 2
+    expect D.hamming("e\u0301", "e\u0301") to be 0
+end
+
+test "normalized hamming rejects unequal lengths and supports emoji"
+    import ai_edit_distance to D
+    set aed_nh_short_caught to no
+    set aed_nh_long_caught to no
+    set aed_nh_empty_caught to no
+    try
+        D.normalized_distance("abc", "ab", "hamming")
+    catch problem
+        set aed_nh_short_caught to yes
+    end
+    try
+        D.normalized_distance("ab", "abc", "hamming")
+    catch problem
+        set aed_nh_long_caught to yes
+    end
+    try
+        D.normalized_distance("", "a", "hamming")
+    catch problem
+        set aed_nh_empty_caught to yes
+    end
+    expect aed_nh_short_caught to be yes
+    expect aed_nh_long_caught to be yes
+    expect aed_nh_empty_caught to be yes
+    expect D.normalized_distance("😀😁", "😁😀", "hamming") to be 1
+    expect math.abs(D.normalized_distance("abcabc", "acbacb", "hamming") - (4 / 6)) < 0.000000001 to be yes
+end
+
+test "normalized_distance stays inside the unit interval for every metric"
+    import ai_edit_distance to D
+    set aed_range_metrics to ["levenshtein", "damerau", "hamming", "jaro_winkler"]
+    set aed_range_pairs to [["kitten", "sitting"], ["", "abc"], ["abc", ""], ["", ""], ["same", "same"], ["😀😁", "😁😀"]]
+    for each aed_range_pair in aed_range_pairs
+        for each aed_range_metric in aed_range_metrics
+            set aed_range_skip to no
+            if aed_range_metric is "hamming" then
+                if length(aed_range_pair[0]) is not length(aed_range_pair[1]) then
+                    set aed_range_skip to yes
+                end
+            end
+            if aed_range_skip is no then
+                set aed_range_value to D.normalized_distance(aed_range_pair[0], aed_range_pair[1], aed_range_metric)
+                expect aed_range_value >= 0 to be yes
+                expect aed_range_value <= 1 to be yes
+            end
+        end
+    end
+end
+
+test "normalized_distance rejects blank and padded metric names"
+    import ai_edit_distance to D
+    set aed_bad_metrics to ["", " ", "\t", " lev", "lev ", "levenshtein\n", " damerau ", "jaro_winkler "]
+    for each aed_bad_metric in aed_bad_metrics
+        set aed_bad_metric_caught to no
+        try
+            D.normalized_distance("a", "b", aed_bad_metric)
+        catch problem
+            set aed_bad_metric_caught to yes
+        end
+        expect aed_bad_metric_caught to be yes
+    end
+end
+
+test "normalized_distance rejects every malformed metric value"
+    import ai_edit_distance to D
+    set aed_bad_metric_values to [0, 1.5, yes, no, [], {x: 1}]
+    for each aed_bad_metric_value in aed_bad_metric_values
+        set aed_bad_metric_value_caught to no
+        try
+            D.normalized_distance("a", "b", aed_bad_metric_value)
+        catch problem
+            set aed_bad_metric_value_caught to yes
+        end
+        expect aed_bad_metric_value_caught to be yes
+    end
+end
+
+test "all metrics reject malformed first arguments"
+    import ai_edit_distance to D
+    set aed_bad_first_values to [0, 1.5, yes, no, nothing, [], {x: 1}]
+    for each aed_bad_first in aed_bad_first_values
+        set aed_bad_first_lev to no
+        set aed_bad_first_dl to no
+        set aed_bad_first_jw to no
+        set aed_bad_first_ham to no
+        set aed_bad_first_norm to no
+        try
+            D.levenshtein(aed_bad_first, "a")
+        catch problem
+            set aed_bad_first_lev to yes
+        end
+        try
+            D.damerau_levenshtein(aed_bad_first, "a")
+        catch problem
+            set aed_bad_first_dl to yes
+        end
+        try
+            D.jaro_winkler(aed_bad_first, "a")
+        catch problem
+            set aed_bad_first_jw to yes
+        end
+        try
+            D.hamming(aed_bad_first, "a")
+        catch problem
+            set aed_bad_first_ham to yes
+        end
+        try
+            D.normalized_distance(aed_bad_first, "a")
+        catch problem
+            set aed_bad_first_norm to yes
+        end
+        expect aed_bad_first_lev to be yes
+        expect aed_bad_first_dl to be yes
+        expect aed_bad_first_jw to be yes
+        expect aed_bad_first_ham to be yes
+        expect aed_bad_first_norm to be yes
+    end
+end
+
+test "all metrics reject malformed second arguments"
+    import ai_edit_distance to D
+    set aed_bad_second_values to [0, 1.5, yes, no, nothing, [], {x: 1}]
+    for each aed_bad_second in aed_bad_second_values
+        set aed_bad_second_lev to no
+        set aed_bad_second_dl to no
+        set aed_bad_second_jw to no
+        set aed_bad_second_ham to no
+        set aed_bad_second_norm to no
+        try
+            D.levenshtein("a", aed_bad_second)
+        catch problem
+            set aed_bad_second_lev to yes
+        end
+        try
+            D.damerau_levenshtein("a", aed_bad_second)
+        catch problem
+            set aed_bad_second_dl to yes
+        end
+        try
+            D.jaro_winkler("a", aed_bad_second)
+        catch problem
+            set aed_bad_second_jw to yes
+        end
+        try
+            D.hamming("a", aed_bad_second)
+        catch problem
+            set aed_bad_second_ham to yes
+        end
+        try
+            D.normalized_distance("a", aed_bad_second)
+        catch problem
+            set aed_bad_second_norm to yes
+        end
+        expect aed_bad_second_lev to be yes
+        expect aed_bad_second_dl to be yes
+        expect aed_bad_second_jw to be yes
+        expect aed_bad_second_ham to be yes
+        expect aed_bad_second_norm to be yes
+    end
+end
+
+test "missing second argument raises catchable errors"
+    import ai_edit_distance to D
+    set aed_missing_lev to no
+    set aed_missing_dl to no
+    set aed_missing_jw to no
+    set aed_missing_ham to no
+    set aed_missing_norm to no
+    try
+        D.levenshtein("a")
+    catch problem
+        set aed_missing_lev to yes
+    end
+    try
+        D.damerau_levenshtein("a")
+    catch problem
+        set aed_missing_dl to yes
+    end
+    try
+        D.jaro_winkler("a")
+    catch problem
+        set aed_missing_jw to yes
+    end
+    try
+        D.hamming("a")
+    catch problem
+        set aed_missing_ham to yes
+    end
+    try
+        D.normalized_distance("a")
+    catch problem
+        set aed_missing_norm to yes
+    end
+    expect aed_missing_lev to be yes
+    expect aed_missing_dl to be yes
+    expect aed_missing_jw to be yes
+    expect aed_missing_ham to be yes
+    expect aed_missing_norm to be yes
+end
+
+test "levenshtein handles long patterned input"
+    import ai_edit_distance to D
+    set aed_stress_a to ""
+    set aed_stress_b to ""
+    set aed_stress_i to 0
+    while aed_stress_i < 20
+        set aed_stress_a to aed_stress_a + "abcdefghij"
+        set aed_stress_b to aed_stress_b + "badcfehgji"
+        set aed_stress_i to aed_stress_i + 1
+    end
+    expect length(aed_stress_a) to be 200
+    expect D.levenshtein(aed_stress_a, aed_stress_b) to be 101
+    expect D.levenshtein(aed_stress_a, aed_stress_a) to be 0
+end
+
+test "damerau_levenshtein handles long patterned input"
+    import ai_edit_distance to D
+    set aed_dl_stress_a to ""
+    set aed_dl_stress_b to ""
+    set aed_dl_stress_i to 0
+    while aed_dl_stress_i < 15
+        set aed_dl_stress_a to aed_dl_stress_a + "abcdefghij"
+        set aed_dl_stress_b to aed_dl_stress_b + "badcfehgji"
+        set aed_dl_stress_i to aed_dl_stress_i + 1
+    end
+    expect length(aed_dl_stress_a) to be 150
+    expect D.levenshtein(aed_dl_stress_a, aed_dl_stress_b) to be 76
+    expect D.damerau_levenshtein(aed_dl_stress_a, aed_dl_stress_b) to be 75
+    expect D.damerau_levenshtein(aed_dl_stress_a, aed_dl_stress_a) to be 0
+end
+
+test "jaro_winkler and hamming handle long input"
+    import ai_edit_distance to D
+    set aed_jh_stress_a to ""
+    set aed_jh_stress_b to ""
+    set aed_jh_stress_i to 0
+    while aed_jh_stress_i < 100
+        set aed_jh_stress_a to aed_jh_stress_a + "abcdefghij"
+        set aed_jh_stress_b to aed_jh_stress_b + "badcfehgji"
+        set aed_jh_stress_i to aed_jh_stress_i + 1
+    end
+    expect length(aed_jh_stress_a) to be 1000
+    expect math.abs(D.jaro_winkler(aed_jh_stress_a, aed_jh_stress_b) - 0.8333333333333334) < 0.000000001 to be yes
+    expect D.hamming(aed_jh_stress_a, aed_jh_stress_b) to be 1000
+    expect D.hamming(aed_jh_stress_a, aed_jh_stress_a) to be 0
+end
+
+test "identical large text returns the identity result"
+    import ai_edit_distance to D
+    set aed_ident_text to ""
+    set aed_ident_i to 0
+    while aed_ident_i < 2000
+        set aed_ident_text to aed_ident_text + "x"
+        set aed_ident_i to aed_ident_i + 1
+    end
+    expect length(aed_ident_text) to be 2000
+    expect D.levenshtein(aed_ident_text, aed_ident_text) to be 0
+    expect D.damerau_levenshtein(aed_ident_text, aed_ident_text) to be 0
+    expect D.jaro_winkler(aed_ident_text, aed_ident_text) to be 1
+    expect D.hamming(aed_ident_text, aed_ident_text) to be 0
+    expect D.normalized_distance(aed_ident_text, aed_ident_text) to be 0
+    expect D.normalized_distance(aed_ident_text, aed_ident_text, "jaro_winkler") to be 0
+end
+
+test "normalized_distance handles long patterned input"
+    import ai_edit_distance to D
+    set aed_norm_stress_a to ""
+    set aed_norm_stress_b to ""
+    set aed_norm_stress_i to 0
+    while aed_norm_stress_i < 10
+        set aed_norm_stress_a to aed_norm_stress_a + "abcdefghij"
+        set aed_norm_stress_b to aed_norm_stress_b + "badcfehgji"
+        set aed_norm_stress_i to aed_norm_stress_i + 1
+    end
+    expect math.abs(D.normalized_distance(aed_norm_stress_a, aed_norm_stress_b) - (51 / 100)) < 0.000000001 to be yes
+    expect math.abs(D.normalized_distance(aed_norm_stress_a, aed_norm_stress_b, "damerau") - (50 / 100)) < 0.000000001 to be yes
+end
+
+test "levenshtein and damerau handle repeated-character worst cases within limits"
+    import ai_edit_distance to D
+    set aed_worst_a to ""
+    set aed_worst_i to 0
+    while aed_worst_i < 400
+        set aed_worst_a to aed_worst_a + "a"
+        set aed_worst_i to aed_worst_i + 1
+    end
+    set aed_worst_b to text.slice(aed_worst_a, 0, 399) + "b"
+    expect length(aed_worst_a) to be 400
+    expect D.levenshtein(aed_worst_a, aed_worst_b) to be 1
+    expect D.damerau_levenshtein(aed_worst_a, aed_worst_b) to be 1
+    expect D.levenshtein(aed_worst_a, aed_worst_a) to be 0
+    expect D.damerau_levenshtein(aed_worst_a, aed_worst_a) to be 0
+end
+
+test "jaro_winkler handles repeated-character worst cases within limits"
+    import ai_edit_distance to D
+    set aed_jw_worst_a to ""
+    set aed_jw_worst_i to 0
+    while aed_jw_worst_i < 1000
+        set aed_jw_worst_a to aed_jw_worst_a + "a"
+        set aed_jw_worst_i to aed_jw_worst_i + 1
+    end
+    set aed_jw_worst_b to text.slice(aed_jw_worst_a, 0, 999) + "b"
+    set aed_jw_worst_value to D.jaro_winkler(aed_jw_worst_a, aed_jw_worst_b)
+    expect length(aed_jw_worst_a) to be 1000
+    expect aed_jw_worst_value >= 0 to be yes
+    expect aed_jw_worst_value <= 1 to be yes
+    expect math.abs(aed_jw_worst_value - D.jaro_winkler(aed_jw_worst_b, aed_jw_worst_a)) < 0.000000001 to be yes
+end
+
+test "levenshtein rejects over-limit input with a catchable error"
+    import ai_edit_distance to D
+    set aed_lev_limit_a to ""
+    set aed_lev_limit_i to 0
+    while aed_lev_limit_i < 2000
+        set aed_lev_limit_a to aed_lev_limit_a + "a"
+        set aed_lev_limit_i to aed_lev_limit_i + 1
+    end
+    set aed_lev_limit_b to text.slice(aed_lev_limit_a, 0, 1999) + "b"
+    set aed_lev_limit_caught to no
+    try
+        D.levenshtein(aed_lev_limit_a, aed_lev_limit_b)
+    catch problem
+        set aed_lev_limit_caught to yes
+    end
+    expect aed_lev_limit_caught to be yes
+end
+
+test "damerau_levenshtein rejects over-limit input with a catchable error"
+    import ai_edit_distance to D
+    set aed_dl_limit_a to ""
+    set aed_dl_limit_i to 0
+    while aed_dl_limit_i < 2000
+        set aed_dl_limit_a to aed_dl_limit_a + "a"
+        set aed_dl_limit_i to aed_dl_limit_i + 1
+    end
+    set aed_dl_limit_b to text.slice(aed_dl_limit_a, 0, 1999) + "b"
+    set aed_dl_limit_caught to no
+    try
+        D.damerau_levenshtein(aed_dl_limit_a, aed_dl_limit_b)
+    catch problem
+        set aed_dl_limit_caught to yes
+    end
+    expect aed_dl_limit_caught to be yes
+end
+
+test "jaro_winkler rejects over-limit input with a catchable error"
+    import ai_edit_distance to D
+    set aed_jw_limit_a to ""
+    set aed_jw_limit_i to 0
+    while aed_jw_limit_i < 2000
+        set aed_jw_limit_a to aed_jw_limit_a + "a"
+        set aed_jw_limit_i to aed_jw_limit_i + 1
+    end
+    set aed_jw_limit_b to text.slice(aed_jw_limit_a, 0, 1999) + "b"
+    set aed_jw_limit_direct to no
+    set aed_jw_limit_normalized to no
+    try
+        D.jaro_winkler(aed_jw_limit_a, aed_jw_limit_b)
+    catch problem
+        set aed_jw_limit_direct to yes
+    end
+    try
+        D.normalized_distance(aed_jw_limit_a, aed_jw_limit_b, "jaro_winkler")
+    catch problem
+        set aed_jw_limit_normalized to yes
+    end
+    expect aed_jw_limit_direct to be yes
+    expect aed_jw_limit_normalized to be yes
+end
+
+test "levenshtein and damerau reject over-limit work budgets"
+    import ai_edit_distance to D
+    set aed_cell_limit_a to ""
+    set aed_cell_limit_b to ""
+    set aed_cell_limit_i to 0
+    while aed_cell_limit_i < 600
+        set aed_cell_limit_a to aed_cell_limit_a + "a"
+        set aed_cell_limit_b to aed_cell_limit_b + "b"
+        set aed_cell_limit_i to aed_cell_limit_i + 1
+    end
+    set aed_cell_limit_lev to no
+    set aed_cell_limit_dl to no
+    set aed_cell_limit_norm to no
+    try
+        D.levenshtein(aed_cell_limit_a, aed_cell_limit_b)
+    catch problem
+        set aed_cell_limit_lev to yes
+    end
+    try
+        D.damerau_levenshtein(aed_cell_limit_a, aed_cell_limit_b)
+    catch problem
+        set aed_cell_limit_dl to yes
+    end
+    try
+        D.normalized_distance(aed_cell_limit_a, aed_cell_limit_b, "damerau")
+    catch problem
+        set aed_cell_limit_norm to yes
+    end
+    expect aed_cell_limit_lev to be yes
+    expect aed_cell_limit_dl to be yes
+    expect aed_cell_limit_norm to be yes
+end
+
+test "normalized_distance rejects metrics containing control characters"
+    import ai_edit_distance to D
+    set aed_control_metrics to ["levenshtein\nforged", "damerau\rforged", "jaro\twinkler", "bad\u0000metric", "bad\u001bmetric"]
+    for each aed_control_metric in aed_control_metrics
+        set aed_control_metric_caught to no
+        try
+            D.normalized_distance("a", "b", aed_control_metric)
+        catch problem
+            set aed_control_metric_caught to yes
+        end
+        expect aed_control_metric_caught to be yes
+    end
+end

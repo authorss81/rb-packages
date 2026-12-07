@@ -1,5 +1,10 @@
 
 module ai_edit_distance
+    constant AED_MAX_TEXT_LENGTH to 1024
+    constant AED_MAX_WORK_CELLS to 250000
+    constant AED_MAX_DISPLAY_LENGTH to 40
+    constant AED_CONTROL_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f"
+
     to _aed_fail(reason)
         assert(no, "ai_edit_distance: " + reason)
         give back nothing
@@ -10,6 +15,50 @@ module ai_edit_distance
             _aed_fail(label + " must be text")
         end
         give back value
+    end
+
+    to _aed_display(value)
+        set aed_display_text to text.slice(value, 0, AED_MAX_DISPLAY_LENGTH)
+        if length(value) > AED_MAX_DISPLAY_LENGTH then
+            set aed_display_text to aed_display_text + "..."
+        end
+        set aed_display_out to ""
+        set aed_display_index to 0
+        while aed_display_index < length(aed_display_text)
+            set aed_display_char to text.slice(aed_display_text, aed_display_index, 1)
+            if aed_display_char is "\n" then
+                set aed_display_out to aed_display_out + "\\n"
+            else if aed_display_char is "\r" then
+                set aed_display_out to aed_display_out + "\\r"
+            else if aed_display_char is "\t" then
+                set aed_display_out to aed_display_out + "\\t"
+            else if aed_display_char is "\u0000" then
+                set aed_display_out to aed_display_out + "\\0"
+            else if aed_display_char is "\\" then
+                set aed_display_out to aed_display_out + "\\\\"
+            else if text.index_of(AED_CONTROL_CHARS, aed_display_char) is not nothing then
+                set aed_display_out to aed_display_out + "?"
+            else
+                set aed_display_out to aed_display_out + aed_display_char
+            end
+            set aed_display_index to aed_display_index + 1
+        end
+        give back aed_display_out
+    end
+
+    to _aed_guard_length(first, second, operation)
+        if length(first) > AED_MAX_TEXT_LENGTH or length(second) > AED_MAX_TEXT_LENGTH then
+            _aed_fail(operation + " input must be at most " + to_text(AED_MAX_TEXT_LENGTH) + " codepoints")
+        end
+        give back nothing
+    end
+
+    to _aed_guard_work(first, second, operation)
+        _aed_guard_length(first, second, operation)
+        if length(first) * length(second) > AED_MAX_WORK_CELLS then
+            _aed_fail(operation + " input requires more than " + to_text(AED_MAX_WORK_CELLS) + " comparison cells")
+        end
+        give back nothing
     end
 
     to _aed_min2(first, second)
@@ -38,6 +87,10 @@ module ai_edit_distance
         if aed_lev_lb is 0 then
             give back aed_lev_la
         end
+        if aed_lev_a is aed_lev_b then
+            give back 0
+        end
+        _aed_guard_work(aed_lev_a, aed_lev_b, "levenshtein")
 
         if aed_lev_la > aed_lev_lb then
             set aed_lev_swap to aed_lev_a
@@ -90,6 +143,10 @@ module ai_edit_distance
         if aed_dl_lb is 0 then
             give back aed_dl_la
         end
+        if aed_dl_a is aed_dl_b then
+            give back 0
+        end
+        _aed_guard_work(aed_dl_a, aed_dl_b, "damerau_levenshtein")
 
         set aed_dl_maxdist to aed_dl_la + aed_dl_lb
 
@@ -150,6 +207,10 @@ module ai_edit_distance
         if aed_j_la is 0 or aed_j_lb is 0 then
             give back 0.0
         end
+        if first is second then
+            give back 1.0
+        end
+        _aed_guard_length(first, second, "jaro_winkler")
 
         set aed_j_span to aed_j_la
         if aed_j_lb > aed_j_span then
@@ -160,8 +221,19 @@ module ai_edit_distance
             set aed_j_window to 0
         end
 
-        set aed_j_matched_a to []
-        set aed_j_matched_b to []
+        set aed_j_matched_a to ""
+        set aed_j_index to 0
+        while aed_j_index < aed_j_la
+            set aed_j_matched_a to aed_j_matched_a + "0"
+            set aed_j_index to aed_j_index + 1
+        end
+        set aed_j_matched_b to ""
+        set aed_j_index to 0
+        while aed_j_index < aed_j_lb
+            set aed_j_matched_b to aed_j_matched_b + "0"
+            set aed_j_index to aed_j_index + 1
+        end
+
         set aed_j_matches to 0
         set aed_j_index to 0
         while aed_j_index < aed_j_la
@@ -177,10 +249,10 @@ module ai_edit_distance
             set aed_j_other to aed_j_start
             set aed_j_found to no
             while aed_j_other < aed_j_stop
-                if not (aed_j_other is in aed_j_matched_b) then
+                if text.slice(aed_j_matched_b, aed_j_other, 1) is "0" then
                     if aed_j_char is text.slice(second, aed_j_other, 1) then
-                        set aed_j_matched_a to push(aed_j_matched_a, aed_j_index)
-                        set aed_j_matched_b to push(aed_j_matched_b, aed_j_other)
+                        set aed_j_matched_a to text.slice(aed_j_matched_a, 0, aed_j_index) + "1" + text.slice(aed_j_matched_a, aed_j_index + 1, aed_j_la - aed_j_index - 1)
+                        set aed_j_matched_b to text.slice(aed_j_matched_b, 0, aed_j_other) + "1" + text.slice(aed_j_matched_b, aed_j_other + 1, aed_j_lb - aed_j_other - 1)
                         set aed_j_matches to aed_j_matches + 1
                         set aed_j_found to yes
                         set aed_j_other to aed_j_stop
@@ -201,8 +273,8 @@ module ai_edit_distance
         set aed_j_other to 0
         set aed_j_index to 0
         while aed_j_index < aed_j_la
-            if aed_j_index is in aed_j_matched_a then
-                while not (aed_j_other is in aed_j_matched_b)
+            if text.slice(aed_j_matched_a, aed_j_index, 1) is "1" then
+                while text.slice(aed_j_matched_b, aed_j_other, 1) is "0"
                     set aed_j_other to aed_j_other + 1
                 end
                 if text.slice(first, aed_j_index, 1) is not text.slice(second, aed_j_other, 1) then
@@ -256,6 +328,9 @@ module ai_edit_distance
         if length(aed_h_a) is not length(aed_h_b) then
             _aed_fail("hamming distance requires equal-length text")
         end
+        if aed_h_a is aed_h_b then
+            give back 0
+        end
         set aed_h_total to 0
         set aed_h_index to 0
         while aed_h_index < length(aed_h_a)
@@ -287,7 +362,7 @@ module ai_edit_distance
         if aed_m_name is "jaro_winkler" or aed_m_name is "jaro-winkler" or aed_m_name is "jaro" then
             give back "jaro_winkler"
         end
-        _aed_fail("unknown distance metric: " + metric)
+        _aed_fail("unknown distance metric: " + _aed_display(metric))
         give back "levenshtein"
     end
 
@@ -295,6 +370,9 @@ module ai_edit_distance
         set aed_nd_a to _aed_text(first, "first")
         set aed_nd_b to _aed_text(second, "second")
         set aed_nd_metric to _aed_metric(metric)
+        if aed_nd_a is aed_nd_b then
+            give back 0.0
+        end
 
         if aed_nd_metric is "jaro_winkler" then
             set aed_nd_distance to 1.0 - _aed_jaro(aed_nd_a, aed_nd_b)
@@ -334,5 +412,5 @@ module ai_edit_distance
         give back aed_nd_raw / aed_nd_span
     end
 
-    export all
+    export levenshtein, damerau_levenshtein, jaro_winkler, hamming, normalized_distance
 end

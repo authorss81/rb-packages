@@ -89,8 +89,16 @@ The following conditions raise a catchable Redblue runtime error:
 - a non-text argument to any public function
 - `hamming` (or normalized Hamming) with unequal lengths
 - an unknown metric name
+- a non-identical input longer than 1024 code points passed to
+  `levenshtein`, `damerau_levenshtein`, `jaro_winkler`, or
+  `normalized_distance` with one of those metrics
+- a `levenshtein` or `damerau_levenshtein` pair whose code-point product
+  exceeds 250000 comparison cells
 
-Use `try`/`catch` when input is untrusted.
+Identical inputs are detected before the size checks, so comparing a long
+text with itself remains a constant-space identity check. The limits keep
+untrusted input from exhausting CPU or retaining an unbounded
+Damerau-Levenshtein matrix. Use `try`/`catch` when input is untrusted.
 
 ```redblue
 set caught to no
