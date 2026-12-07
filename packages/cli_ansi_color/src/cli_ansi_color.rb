@@ -11,6 +11,8 @@ module cli_ansi_color
     constant HEX_DIGITS to "0123456789abcdef"
     constant ESC_BYTE to 27
     constant BEL_BYTE to 7
+    constant CAN_BYTE to 24
+    constant SUB_BYTE to 26
     constant BACKSLASH_BYTE to 92
     constant C1_LEAD_BYTE to 194
     constant C1_MIN_BYTE to 128
@@ -133,16 +135,42 @@ module cli_ansi_color
         give back no
     end
 
-    to _is_background(cfc_ib_value)
-        if _is_yes(cfc_ib_value) then
+    to _background_flag(cfc_bf_value)
+        if cfc_bf_value is nothing then
+            give back no
+        end
+        if cfc_bf_value is yes then
             give back yes
         end
-        if is_text(cfc_ib_value) then
-            set cfc_ib_word to text.lowercase(text.trim(cfc_ib_value))
-            if cfc_ib_word is "bg" or cfc_ib_word is "background" or cfc_ib_word is "back" then
+        if cfc_bf_value is no then
+            give back no
+        end
+        if is_record(cfc_bf_value) then
+            if not _has_field(cfc_bf_value, "background") then
+                give back no
+            end
+            give back _background_flag(_field(cfc_bf_value, "background", nothing))
+        end
+        if is_number(cfc_bf_value) then
+            if cfc_bf_value is 1 then
                 give back yes
             end
+            if cfc_bf_value is 0 then
+                give back no
+            end
+            _fail("background option must be yes/no, 0/1, a text switch, or a record")
         end
+        if is_text(cfc_bf_value) then
+            set cfc_bf_word to text.lowercase(text.trim(cfc_bf_value))
+            if cfc_bf_word is "bg" or cfc_bf_word is "background" or cfc_bf_word is "back" or cfc_bf_word is "yes" or cfc_bf_word is "true" or cfc_bf_word is "1" or cfc_bf_word is "on" then
+                give back yes
+            end
+            if cfc_bf_word is "fg" or cfc_bf_word is "foreground" or cfc_bf_word is "front" or cfc_bf_word is "no" or cfc_bf_word is "false" or cfc_bf_word is "0" or cfc_bf_word is "off" then
+                give back no
+            end
+            _fail("background option must be yes/no, bg/fg, or a record")
+        end
+        _fail("background option must be yes/no, 0/1, a text switch, or a record")
         give back no
     end
 
@@ -318,9 +346,9 @@ module cli_ansi_color
         set cfc_ha_rgb to _hex_rgb(cfc_ha_value)
         set cfc_ha_background to no
         if is_record(cfc_ha_options) then
-            set cfc_ha_background to _is_background(_field(cfc_ha_options, "background", no))
+            set cfc_ha_background to _background_flag(_field(cfc_ha_options, "background", nothing))
         else if cfc_ha_options is not nothing then
-            set cfc_ha_background to _is_background(cfc_ha_options)
+            set cfc_ha_background to _background_flag(cfc_ha_options)
         end
         if cfc_ha_background then
             give back ESC + "[48;2;" + to_text(cfc_ha_rgb.r) + ";" + to_text(cfc_ha_rgb.g) + ";" + to_text(cfc_ha_rgb.b) + "m"
@@ -408,6 +436,10 @@ module cli_ansi_color
                 end
             else if cfc_sr_mode is SCAN_STRING then
                 if cfc_sr_allow_bel and cfc_sr_byte is BEL_BYTE then
+                    set cfc_sr_mode to SCAN_NORMAL
+                    set cfc_sr_index to cfc_sr_index + 1
+                else if cfc_sr_byte is CAN_BYTE or cfc_sr_byte is SUB_BYTE then
+                    append("cfc_sr_out", cfc_sr_byte)
                     set cfc_sr_mode to SCAN_NORMAL
                     set cfc_sr_index to cfc_sr_index + 1
                 else if cfc_sr_byte is ESC_BYTE then
@@ -506,10 +538,22 @@ module cli_ansi_color
         give back to_text(cfc_et_value)
     end
 
+    to _env_key_is(cfc_eki_key, cfc_eki_target)
+        if not is_text(cfc_eki_key) then
+            give back cfc_eki_key is cfc_eki_target
+        end
+        give back text.lowercase(cfc_eki_key) is text.lowercase(cfc_eki_target)
+    end
+
     to _env_lookup(cfc_el_environment, cfc_el_key)
         if is_record(cfc_el_environment) then
             if contains(keys(cfc_el_environment), cfc_el_key) then
                 give back {found: yes, value: collections.field(cfc_el_environment, cfc_el_key)}
+            end
+            for each cfc_el_name in keys(cfc_el_environment)
+                if _env_key_is(cfc_el_name, cfc_el_key) then
+                    give back {found: yes, value: collections.field(cfc_el_environment, cfc_el_name)}
+                end
             end
             give back {found: no, value: nothing}
         end
@@ -517,7 +561,7 @@ module cli_ansi_color
             for each cfc_el_entry in cfc_el_environment
                 if is_record(cfc_el_entry) then
                     if _has_field(cfc_el_entry, "name") then
-                        if _field(cfc_el_entry, "name", "") is cfc_el_key then
+                        if _env_key_is(_field(cfc_el_entry, "name", ""), cfc_el_key) then
                             give back {found: yes, value: _field(cfc_el_entry, "value", "")}
                         end
                     end
@@ -525,7 +569,7 @@ module cli_ansi_color
                     set cfc_el_equals to text.index_of(cfc_el_entry, "=")
                     if cfc_el_equals is not nothing then
                         set cfc_el_name to text.slice(cfc_el_entry, 0, cfc_el_equals)
-                        if cfc_el_name is cfc_el_key then
+                        if _env_key_is(cfc_el_name, cfc_el_key) then
                             give back {found: yes, value: text.slice(cfc_el_entry, cfc_el_equals + 1, length(cfc_el_entry) - cfc_el_equals - 1)}
                         end
                     end

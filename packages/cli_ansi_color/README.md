@@ -59,7 +59,9 @@ Converts a hexadecimal colour into a truecolor SGR prefix. It accepts three- or
 six-digit hexadecimal text with an optional `#` or `0x` prefix. By default the
 prefix is a foreground colour (`38;2;r;g;b`); pass `yes`, `"bg"`,
 `"background"` or `{background: yes}` to produce a background prefix
-(`48;2;r;g;b`).
+(`48;2;r;g;b`). Explicit foreground switches such as `no`, `"fg"`,
+`"foreground"`, `"0"` and `0` are also accepted. Any other option value raises a
+Redblue runtime error.
 
 ```redblue
 expect A.hex_to_ansi("#f00") to be "\u001b[38;2;255;0;0m"
@@ -86,12 +88,15 @@ expect A.reset() to be "\u001b[0m"
 
 Removes ANSI escape sequences from text. It handles SGR/CSI sequences, cursor
 and erase commands, OSC hyperlinks and titles terminated by ST or BEL, DCS and
-other string controls, character-set designations, C1 CSI/OSC/SS3 forms,
-legacy Linux-console `ESC[[`/`CSI [` introducer prefixes, standalone C1
-controls, adjacent escapes, malformed or trailing escapes, and CSI sequences
-aborted by an invalid control byte. Plain text and Unicode characters are
-preserved. Stripping scans a materialised byte view in linear time, so large or
-attacker-sized inputs do not suffer quadratic per-character slicing.
+other string controls (including CAN/SUB cancellation), character-set
+designations, C1 CSI/OSC/SS3 forms, legacy Linux-console `ESC[[`/`CSI [`
+introducer prefixes, every CSI parameter/intermediate byte, every two-character
+ESC final byte, standalone C1 controls, adjacent escapes, malformed or trailing
+escapes, and CSI sequences aborted by an invalid control byte. Plain text,
+Unicode characters and standalone C0 controls are preserved. Stripping scans a
+materialised byte view in linear time and carries scanner state across chunk
+boundaries, so large or attacker-sized inputs do not suffer quadratic
+per-character slicing or boundary corruption.
 
 ```redblue
 set coloured to A.style_bold(A.colorize("done", "green"))
@@ -131,21 +136,23 @@ expect A.supports_color({env: {}, is_tty: no}) to be no
 ```
 
 `env` may be a record of names to values or a list of `{name, value}` records
-or `"NAME=value"` texts. Environment hints are compared case-insensitively and
-ignored when they contain only whitespace; malformed list entries without a
-name or `=` are skipped. Boolean and numeric `yes`/`1` and `no`/`0` switches are
-accepted for `is_tty` and force/disable variables. When `env` is omitted the
-package reads the process environment from `/proc/self/environ` on hosts that
-expose it. When `is_tty` is omitted, detection relies on the environment hints
-and defaults to `no` if no hint is present.
+or `"NAME=value"` texts. Environment variable names and hint values are compared
+case-insensitively and hints are ignored when they contain only whitespace;
+malformed list entries without a name or `=` are skipped. Boolean and numeric
+`yes`/`1` and `no`/`0` switches are accepted for `is_tty` and force/disable
+variables. When `env` is omitted the package reads the process environment from
+`/proc/self/environ` on hosts that expose it. When `is_tty` is omitted, detection
+relies on the environment hints and defaults to `no` if no hint is present.
 
 ## Error behaviour
 
 Non-text values passed to styling, stripping or measuring functions raise a
 Redblue runtime error. Unknown colour names, empty colour names, fractional or
 out-of-range palette indexes, malformed hexadecimal colours, RGB lists without
-exactly three channels, incomplete RGB records, and RGB channels outside `0` to
-`255` also raise a runtime error. Tests exercise these paths with `try`/`catch`.
+exactly three channels, incomplete RGB records, RGB channels outside `0` to
+`255`, invalid `hex_to_ansi` switches, and malformed `supports_color`
+containers also raise a runtime error. Tests exercise these paths with
+`try`/`catch`.
 
 ## Tests
 
@@ -157,7 +164,9 @@ rb test tests/cli_ansi_color_test.rb
 
 The suite covers named and truecolor styling, palette colours, hexadecimal
 conversion, background prefixes, SGR/CSI/OSC/C1 stripping, adjacent and
-malformed escapes, every CSI final byte, Unicode visible lengths, colour-support
-environment precedence, numeric switches, malformed-value failure paths,
-legacy double-bracket CSI forms, whitespace-only environment switches, and
+malformed escapes, every CSI final byte, every CSI parameter/intermediate byte,
+every two-character ESC final, CAN/SUB cancellation, chunk-boundary integrity,
+Unicode and emoji visible lengths, colour-support environment precedence and
+case-insensitive names, numeric switches, malformed-value failure paths, legacy
+double-bracket CSI forms, whitespace-only environment switches, and repeated
 megabyte-scale linear-time stripping regressions.
