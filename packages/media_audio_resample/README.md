@@ -82,11 +82,32 @@ expect A.audio_duration([[1, 2], [3, 4], [5, 6]], 3) to be 1
 
 ## Error behavior
 
-Non-list samples, non-numeric sample values, non-positive or invalid sample
-rates, non-positive channel counts, malformed frame lists, interleaved data
-whose length is not a multiple of the channel count, and non-positive sinc
-kernel sizes raise a Redblue runtime error. Tests exercise these paths with
-`try` / `catch`.
+Non-list samples, non-numeric or non-finite sample values, sample magnitudes
+above the documented limit, non-positive or invalid sample rates, non-positive
+channel counts, malformed frame lists, interleaved data whose length is not a
+multiple of the channel count, non-positive sinc kernel sizes, and inputs above
+the package safety caps raise a Redblue runtime error. Tests exercise these
+paths with `try` / `catch`.
+
+The safety caps are constant and reject hostile expansion factors before any
+large allocation or kernel loop:
+
+- `MAR_MIN_RATE` = `0.000000001`: sample rates must be at least this value.
+- `MAR_MAX_RATE` = `10000000`: sample rates must not exceed this value.
+- `MAR_MAX_CHANNELS` = `256`: `from_channels`, `to_channels`, duration channel
+  counts, and frame widths must not exceed this value.
+- `MAR_MAX_KERNEL_RADIUS` = `128`: sinc `zero_crossings` must not exceed this
+  value.
+- `MAR_MAX_SAMPLE_MAGNITUDE` = `1e300`: sample magnitudes must not exceed this
+  value, keeping intermediate sums finite.
+- `MAR_MAX_OUTPUT` = `1000000`: resampling and channel conversion may not
+  produce more output samples than this. For frame lists the cap covers every
+  channel, so `output frames * frame width` must stay within the limit.
+- `MAR_MAX_SINC_WORK` = `50000000`: estimated sinc sample taps
+  (`output frames * frame width * 2 * radius`) may not exceed this value across
+  all channels.
+
+Inputs at or below the caps are unaffected.
 
 ## Attribution
 
