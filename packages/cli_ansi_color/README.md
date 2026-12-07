@@ -32,8 +32,9 @@ Wraps text in a foreground colour and ends with a reset. Colours may be:
 - An `[r, g, b]` list, or a record with `r`/`g`/`b`, `red`/`green`/`blue`, or
   `hex` fields.
 
-Names are case-insensitive; spaces and hyphens are treated as underscores, so
-`"BRIGHT-RED"` and `"bright_red"` are the same colour.
+Names are case-insensitive; spaces, tabs, hyphens and underscores are treated as
+separators and repeated separators collapse, so `"BRIGHT-RED"`, `"bright_red"`,
+`"bright---red"` and `"bright \t red"` are the same colour.
 
 ```redblue
 expect A.colorize("ok", "green") to be "\u001b[32mok\u001b[0m"
@@ -170,3 +171,11 @@ Unicode and emoji visible lengths, colour-support environment precedence and
 case-insensitive names, numeric switches, malformed-value failure paths, legacy
 double-bracket CSI forms, whitespace-only environment switches, and repeated
 megabyte-scale linear-time stripping regressions.
+
+`tests/cli_ansi_color_hardening_test.rb` extends this with the complete named
+colour table, repeated-separator normalisation, whole-number channels, every
+single-character escape final and intermediate byte, private and colon-style
+CSI sequences, all string controls, scanner state carried across scan-chunk
+boundaries, multi-chunk OSC payloads, idempotent stripping, exhaustive
+force/disable precedence, malformed environment list entries, and additional
+failure paths. The original tests remain unchanged.

@@ -198,6 +198,14 @@ module cli_ansi_color
         set cfc_nc_name to text.lowercase(text.trim(cfc_nc_value))
         set cfc_nc_name to text.replace(cfc_nc_name, " ", "_")
         set cfc_nc_name to text.replace(cfc_nc_name, "-", "_")
+        set cfc_nc_name to text.replace(cfc_nc_name, "\t", "_")
+        set cfc_nc_name to text.replace(cfc_nc_name, "\n", "_")
+        set cfc_nc_name to text.replace(cfc_nc_name, "\r", "_")
+        set cfc_nc_previous to ""
+        while cfc_nc_previous is not cfc_nc_name
+            set cfc_nc_previous to cfc_nc_name
+            set cfc_nc_name to text.replace(cfc_nc_name, "__", "_")
+        end
         give back cfc_nc_name
     end
 
