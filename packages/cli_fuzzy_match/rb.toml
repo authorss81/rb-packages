@@ -1,0 +1,9 @@
+[package]
+name = "cli_fuzzy_match"
+version = "0.1.0"
+description = "Pure Redblue fuzzy subsequence matching and ranking with Unicode case folding, byte positions, boundary and consecutive-run bonuses."
+license = "MIT"
+concept_id = 'cli_cli_fuzzy_match'
+authors = ["authorss81"]
+main = "src/cli_fuzzy_match.rb"
+attribution = "Scoring conventions follow fzf (MIT, https://github.com/junegunn/fzf), fuzzy-matcher's SkimMatcherV2 (MIT, https://github.com/lotabout/fuzzy-matcher), and the VS Code fuzzy scorer (MIT, https://github.com/microsoft/vscode). The implementation is original pure Redblue."
