@@ -363,6 +363,25 @@ module net_uri_parse
         give back yes
     end
 
+    to is_reg_name_byte(byte)
+        if byte is greater than or equal to 65 and byte is less than or equal to 90 then
+            give back yes
+        end
+        if byte is greater than or equal to 97 and byte is less than or equal to 122 then
+            give back yes
+        end
+        if byte is greater than or equal to 48 and byte is less than or equal to 57 then
+            give back yes
+        end
+        if byte is 45 or byte is 46 or byte is 95 or byte is 126 then
+            give back yes
+        end
+        if byte is 33 or byte is 36 or byte is 38 or byte is 39 or byte is 40 or byte is 41 or byte is 42 or byte is 43 or byte is 44 or byte is 59 or byte is 61 then
+            give back yes
+        end
+        give back no
+    end
+
     to is_control_or_space(character)
         for each nup_cs_byte in bytes.from_text(character)
             if nup_cs_byte is less than 32 or nup_cs_byte is 32 or nup_cs_byte is 127 then
@@ -468,19 +487,20 @@ module net_uri_parse
         if value is "" then
             give back no
         end
+        set nup_zone_data to bytes.from_text(value)
         set nup_zone_index to 0
-        set nup_zone_total to length(value)
+        set nup_zone_total to length(nup_zone_data)
         while nup_zone_index is less than nup_zone_total
-            set nup_zone_character to text.slice(value, nup_zone_index, 1)
-            if nup_zone_character is "%" then
+            set nup_zone_byte to nup_zone_data[nup_zone_index]
+            if nup_zone_byte is 37 then
                 if nup_zone_index + 2 is greater than or equal to nup_zone_total then
                     give back no
                 end
-                if not (is_hex_digit(text.slice(value, nup_zone_index + 1, 1)) and is_hex_digit(text.slice(value, nup_zone_index + 2, 1))) then
+                if not (is_hex_byte(nup_zone_data[nup_zone_index + 1]) and is_hex_byte(nup_zone_data[nup_zone_index + 2])) then
                     give back no
                 end
                 set nup_zone_index to nup_zone_index + 3
-            else if is_unreserved_character(nup_zone_character) then
+            else if is_unreserved_byte(nup_zone_byte) then
                 set nup_zone_index to nup_zone_index + 1
             else
                 give back no
@@ -576,10 +596,11 @@ module net_uri_parse
             if nup_vh_interior is "" then
                 refuse("an IPv6 host literal cannot be empty")
             end
+            set nup_vh_interior_data to bytes.from_text(nup_vh_interior)
             set nup_vh_index to 0
-            while nup_vh_index is less than length(nup_vh_interior)
-                set nup_vh_character to text.slice(nup_vh_interior, nup_vh_index, 1)
-                if nup_vh_character is "[" or nup_vh_character is "]" or is_control_or_space(nup_vh_character) then
+            while nup_vh_index is less than length(nup_vh_interior_data)
+                set nup_vh_byte to nup_vh_interior_data[nup_vh_index]
+                if nup_vh_byte is 91 or nup_vh_byte is 93 or nup_vh_byte is less than 32 or nup_vh_byte is 32 or nup_vh_byte is 127 then
                     refuse("invalid character in an IPv6 host")
                 end
                 set nup_vh_index to nup_vh_index + 1
@@ -592,18 +613,20 @@ module net_uri_parse
         if text.index_of(host, ":") is not nothing then
             refuse("an unbracketed host cannot contain ':'")
         end
+        set nup_vh_data to bytes.from_text(host)
+        set nup_vh_total to length(nup_vh_data)
         set nup_vh_index to 0
-        while nup_vh_index is less than length(host)
-            set nup_vh_character to text.slice(host, nup_vh_index, 1)
-            if nup_vh_character is "%" then
-                if nup_vh_index + 2 is greater than or equal to length(host) then
+        while nup_vh_index is less than nup_vh_total
+            set nup_vh_byte to nup_vh_data[nup_vh_index]
+            if nup_vh_byte is 37 then
+                if nup_vh_index + 2 is greater than or equal to nup_vh_total then
                     refuse("invalid percent-encoding in host")
                 end
-                if not (is_hex_digit(text.slice(host, nup_vh_index + 1, 1)) and is_hex_digit(text.slice(host, nup_vh_index + 2, 1))) then
+                if not (is_hex_byte(nup_vh_data[nup_vh_index + 1]) and is_hex_byte(nup_vh_data[nup_vh_index + 2])) then
                     refuse("invalid percent-encoding in host")
                 end
                 set nup_vh_index to nup_vh_index + 3
-            else if is_reg_name_character(nup_vh_character) then
+            else if is_reg_name_byte(nup_vh_byte) then
                 set nup_vh_index to nup_vh_index + 1
             else
                 refuse("invalid character in host")
@@ -841,6 +864,13 @@ module net_uri_parse
         }
     end
 
+    to protect_path_from_authority(path)
+        if starts_with(path, "//") then
+            give back "/." + path
+        end
+        give back path
+    end
+
     to format_uri(parts)
         if not is_record(parts) then
             refuse("format_uri expects a URI record")
@@ -887,7 +917,11 @@ module net_uri_parse
         end
 
         if nup_fmt_path is not nothing then
-            set nup_fmt_output to nup_fmt_output + to_text(nup_fmt_path)
+            set nup_fmt_path_text to to_text(nup_fmt_path)
+            if nup_fmt_authority is nothing then
+                set nup_fmt_path_text to protect_path_from_authority(nup_fmt_path_text)
+            end
+            set nup_fmt_output to nup_fmt_output + nup_fmt_path_text
         end
 
         if nup_fmt_query is not nothing then
@@ -1380,6 +1414,9 @@ module net_uri_parse
         set nup_rrp_joined to join(nup_rrp_output, "/")
         if nup_rrp_joined is "" then
             give back "/"
+        end
+        if starts_with(base_path, "/") and not starts_with(nup_rrp_joined, "/") then
+            give back "/" + nup_rrp_joined
         end
         give back nup_rrp_joined
     end

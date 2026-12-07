@@ -57,11 +57,12 @@ Applies RFC 3986 syntax-based normalization to a text URI or to a record returne
 - removes the default port for `http`, `https`, `ftp`, `ws`, and `wss`;
 - decodes percent-encoded unreserved characters and uppercases remaining escapes;
 - removes `.` and `..` path segments while preserving leading `../` and trailing separators in relative paths;
+- guards a normalized path that would begin with `//` when no authority is present by inserting a leading `.` segment, so `normalize_uri("urn:/a/..//x")` returns `urn:/.//x` and reparsing cannot mistake the path for an authority;
 - applies the same forbidden raw character checks as `parse_uri`;
 
 ### `join_uri(base, reference)`
 
-Resolves a URI reference against a base URI using RFC 3986 section 5.2, including authority replacement, query inheritance, fragment replacement, and dot-segment removal. Both arguments are parsed and validated; an empty base is no longer passed through verbatim. When the base has no scheme or authority, excess `..` segments are clamped at the root. If no parent segment remains, the result uses `/` (for example, `join_uri("", "a/../b")` returns `/b`).
+Resolves a URI reference against a base URI using RFC 3986 section 5.2, including authority replacement, query inheritance, fragment replacement, and dot-segment removal. Both arguments are parsed and validated; an empty base is no longer passed through verbatim. When the base has no scheme or authority, excess `..` segments are clamped at the root. If no parent segment remains, the result uses `/` (for example, `join_uri("", "a/../b")` returns `/b`). Rooted relative bases retain their leading `/` after clamping, so `join_uri("/a", "../d")` returns `/d`. When the resolved target has no authority but its path would begin with `//`, a leading `.` segment is inserted so the result cannot be reparsed with an unintended host; for example, `join_uri("urn:a", "/.//evil")` returns `urn:/.//evil`.
 
 ### `query_pairs(query)`
 
@@ -69,7 +70,7 @@ Decodes an `application/x-www-form-urlencoded` query into an ordered list of `[n
 
 ### `format_uri(record)`
 
-Serializes a record with the component fields used by `parse_uri`. This is a formatter, not a validator or sanitizer: callers are responsible for supplying well-formed fields, and malformed records may produce malformed URIs. When `username`, `userinfo`, `host`, and `port` are all `nothing`, the raw `authority` field is serialized as-is; otherwise the individual component fields take precedence. Records returned by `parse_uri` round-trip through `format_uri`.
+Serializes a record with the component fields used by `parse_uri`. This is a formatter, not a validator or sanitizer: callers are responsible for supplying well-formed fields, and malformed records may produce malformed URIs. When `username`, `userinfo`, `host`, and `port` are all `nothing`, the raw `authority` field is serialized as-is; otherwise the individual component fields take precedence. If no authority is serialized and the path begins with `//`, a leading `.` segment is inserted so the path cannot be reparsed as an authority. Records returned by `parse_uri` round-trip through `format_uri`.
 
 ## License
 
