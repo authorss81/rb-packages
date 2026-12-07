@@ -97,12 +97,18 @@ T.encode_bpe("abcabc", vocab, merges)  // [5, 5]
 
 Options:
 
-- `pattern` / `split_pattern` / `token_pattern` — pre-tokenization pattern.
-  Defaults to the tiktoken pattern above.
+- `pattern` / `split_pattern` / `token_pattern` — pre-tokenization pattern. May
+  be a regular expression, a list of regular expressions (joined with `|`), or
+  `nothing`. Defaults to the tiktoken pattern above. An empty pattern splits
+  into individual characters, matching `split_pattern`.
 - `split` / `pre_tokenize` — set to `no` to run BPE over the whole text without
   pre-tokenization.
 - `byte_level` / `bytes` — `yes` or `no`. Defaults to `yes` for the built-in
-  vocabulary and for vocabularies that look like a 256-token byte alphabet.
+  vocabulary and for vocabularies that look like a 256-token byte alphabet,
+  including list-of-pairs and list-of-record shapes.
+
+Options must be a record (or, for convenience, a pattern string). Other values
+raise a catchable error instead of being silently ignored.
 
 ```redblue
 set vocab to {a: 0, b: 1, c: 2, ab: 3}
@@ -136,6 +142,38 @@ T.count_tokens("hello")                  // 5
 T.count_tokens("abcabc", vocab, merges)  // 2
 T.count_tokens([1, 2, 3])                // 3
 ```
+
+## Hardened edge cases
+
+The Slice 2 hardening pass adds explicit handling for inputs that are easy to get
+wrong:
+
+- Empty, whitespace-only, combining-mark, emoji, non-breaking-space, and
+  contraction text in `split_pattern`.
+- Empty patterns and empty pattern lists, plus explicit `match`/`split` mode
+  aliases (`findall`, `tokens`, `delimiter`, `separator`).
+- Pattern lists in `encode_bpe` options, with entries validated as text.
+- Malformed options, mode names, patterns, numeric ids, merge ranks, and merge
+  key shapes raise catchable errors instead of being ignored.
+- Vocabulary token text may contain spaces, tabs, NULs, or be empty; duplicate
+  ids keep the last mapping.
+- Merge pair records accept space, tab, or NUL separators between the two
+  tokens. A key with more than two components is refused instead of silently
+  truncating it.
+- Pair keys are length-prefixed, so tokens that themselves contain NUL bytes
+  cannot collide with a different token pair.
+- Byte-level detection recognizes a complete 256-token alphabet in list, pair,
+  and record vocabulary shapes.
+- `split_pattern`, `encode_bpe`, and text input to `count_tokens` accept at most
+  1,000,000 characters; larger inputs raise a catchable error.
+- A list passed to `count_tokens` still validates the vocabulary, merges, and
+  byte-level option before returning its length.
+- Text-valued options are accepted only by `encode_bpe`; `split_pattern`,
+  `decode_bpe`, and `count_tokens` require a record or `nothing`.
+- Invalid, overlong, surrogate, out-of-range, and truncated UTF-8 byte
+  sequences decode to `U+FFFD` without raising.
+- Stress tests cover long text round trips, large invalid-byte runs, and
+  iterative merge chains of 1,000 merges without quadratic map copies.
 
 ## Error behavior
 

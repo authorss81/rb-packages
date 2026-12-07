@@ -1,6 +1,7 @@
 module ai_tiktoken
     constant DEFAULT_PATTERN to "'s|'t|'re|'ve|'m|'ll|'d| ?\\pL+| ?\\pN+| ?[^\\s\\pL\\pN]+|\\s+(?!\\S)|\\s+"
     constant BASE_PATTERN to "'s|'t|'re|'ve|'m|'ll|'d| ?\\pL+| ?\\pN+| ?[^\\s\\pL\\pN]+|\\s+"
+    constant MAX_INPUT_LENGTH to 1000000
     constant BYTE_UNICODE to "\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107\u0108\u0109\u010a\u010b\u010c\u010d\u010e\u010f\u0110\u0111\u0112\u0113\u0114\u0115\u0116\u0117\u0118\u0119\u011a\u011b\u011c\u011d\u011e\u011f\u0120!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u0121\u0122\u0123\u0124\u0125\u0126\u0127\u0128\u0129\u012a\u012b\u012c\u012d\u012e\u012f\u0130\u0131\u0132\u0133\u0134\u0135\u0136\u0137\u0138\u0139\u013a\u013b\u013c\u013d\u013e\u013f\u0140\u0141\u0142\u00a1\u00a2\u00a3\u00a4\u00a5\u00a6\u00a7\u00a8\u00a9\u00aa\u00ab\u00ac\u0143\u00ae\u00af\u00b0\u00b1\u00b2\u00b3\u00b4\u00b5\u00b6\u00b7\u00b8\u00b9\u00ba\u00bb\u00bc\u00bd\u00be\u00bf\u00c0\u00c1\u00c2\u00c3\u00c4\u00c5\u00c6\u00c7\u00c8\u00c9\u00ca\u00cb\u00cc\u00cd\u00ce\u00cf\u00d0\u00d1\u00d2\u00d3\u00d4\u00d5\u00d6\u00d7\u00d8\u00d9\u00da\u00db\u00dc\u00dd\u00de\u00df\u00e0\u00e1\u00e2\u00e3\u00e4\u00e5\u00e6\u00e7\u00e8\u00e9\u00ea\u00eb\u00ec\u00ed\u00ee\u00ef\u00f0\u00f1\u00f2\u00f3\u00f4\u00f5\u00f6\u00f7\u00f8\u00f9\u00fa\u00fb\u00fc\u00fd\u00fe\u00ff"
 
     to _tk_map_entry(key, value)
@@ -69,7 +70,12 @@ module ai_tiktoken
 
     to _tk_number(value, label)
         if is_text(value) then
-            set tk_n to to_number(value)
+            set tk_n to nothing
+            try
+                set tk_n to to_number(value)
+            catch problem
+                _tk_fail(label + " must be a number")
+            end
         else if is_number(value) then
             set tk_n to value
         else
@@ -89,15 +95,6 @@ module ai_tiktoken
         give back tk_nn
     end
 
-    to _tk_option(options, key, fallback)
-        if is_record(options) then
-            if key is in keys(options) then
-                give back collections.field(options, key)
-            end
-        end
-        give back fallback
-    end
-
     to _tk_yes_no(value, label)
         if value is yes then
             give back yes
@@ -107,6 +104,29 @@ module ai_tiktoken
         end
         _tk_fail(label + " must be yes or no")
         give back no
+    end
+
+    to _tk_options_check(options, label, allow_text)
+        if options is nothing then
+            give back nothing
+        end
+        if is_record(options) then
+            give back options
+        end
+        if allow_text then
+            if is_text(options) then
+                give back options
+            end
+        end
+        _tk_fail(label + " must be a record of options or nothing")
+        give back nothing
+    end
+
+    to _tk_check_input_size(value, label)
+        if length(value) > MAX_INPUT_LENGTH then
+            _tk_fail(label + " exceeds the maximum length of " + to_text(MAX_INPUT_LENGTH))
+        end
+        give back value
     end
 
     to _tk_lookup(map, key)
@@ -152,10 +172,22 @@ module ai_tiktoken
     end
 
     to _tk_looks_byte_level(vocab)
-        set tk_lb_sentinels to [text.slice(BYTE_UNICODE, 0, 1), text.slice(BYTE_UNICODE, 32, 1), text.slice(BYTE_UNICODE, 128, 1)]
+        set tk_lb_sentinels to []
+        set tk_lb_b to 0
+        while tk_lb_b < 256
+            append("tk_lb_sentinels", text.slice(BYTE_UNICODE, tk_lb_b, 1))
+            set tk_lb_b to tk_lb_b + 1
+        end
         if is_list(vocab) then
+            if length(vocab) < 256 then
+                give back no
+            end
+            set tk_lb_tokens to []
+            for each tk_lb_item in vocab
+                append("tk_lb_tokens", _tk_vocab_item_token(tk_lb_item))
+            end
             for each tk_lb_sentinel in tk_lb_sentinels
-                if not _tk_contains_value(vocab, tk_lb_sentinel) then
+                if not _tk_contains_value(tk_lb_tokens, tk_lb_sentinel) then
                     give back no
                 end
             end
@@ -164,8 +196,11 @@ module ai_tiktoken
         if is_record(vocab) then
             set tk_lb_keys to keys(vocab)
             set tk_lb_values to values(vocab)
+            if length(tk_lb_keys) + length(tk_lb_values) < 256 then
+                give back no
+            end
             for each tk_lb_sentinel in tk_lb_sentinels
-                if not (tk_lb_sentinel is in tk_lb_keys) and not _tk_contains_value(tk_lb_values, tk_lb_sentinel) then
+                if not _tk_contains_value(tk_lb_keys, tk_lb_sentinel) and not _tk_contains_value(tk_lb_values, tk_lb_sentinel) then
                     give back no
                 end
             end
@@ -386,33 +421,32 @@ module ai_tiktoken
     end
 
     to _tk_pair_key(first, second)
-        give back first + "\u0000" + second
+        give back to_text(length(first)) + "\u0000" + first + second
     end
 
     to _tk_split_merge_text(value)
         set tk_sm_nul to text.split(value, "\u0000")
-        if length(tk_sm_nul) >= 2 then
+        if length(tk_sm_nul) > 1 then
+            if length(tk_sm_nul) is not 2 then
+                _tk_fail("merge pair key must contain exactly two tokens")
+            end
             give back tk_sm_nul
         end
         set tk_sm_tab to text.split(value, "\t")
-        if length(tk_sm_tab) >= 2 then
+        if length(tk_sm_tab) > 1 then
+            if length(tk_sm_tab) is not 2 then
+                _tk_fail("merge pair key must contain exactly two tokens")
+            end
             give back tk_sm_tab
         end
-        set tk_sm_pos to text.index_of(value, " ")
-        if tk_sm_pos is nothing then
-            give back [value]
+        set tk_sm_space to text.split(value, " ")
+        if length(tk_sm_space) > 1 then
+            if length(tk_sm_space) is not 2 then
+                _tk_fail("merge pair key must contain exactly two tokens")
+            end
+            give back tk_sm_space
         end
-        set tk_sm_first to text.slice(value, 0, tk_sm_pos)
-        set tk_sm_second to text.slice(value, tk_sm_pos + 1, length(value) - tk_sm_pos - 1)
-        give back [tk_sm_first, tk_sm_second]
-    end
-
-    to _tk_normalize_pair_key(key)
-        set tk_np_parts to _tk_split_merge_text(key)
-        if length(tk_np_parts) >= 2 then
-            give back _tk_pair_key(tk_np_parts[0], tk_np_parts[1])
-        end
-        give back key
+        give back [value]
     end
 
     to _tk_merge_ranks(merges)
@@ -423,7 +457,11 @@ module ai_tiktoken
         if is_record(merges) then
             for each tk_mr_key in keys(merges)
                 set tk_mr_rank to _tk_non_negative(collections.field(merges, tk_mr_key), "merge rank")
-                append("tk_mr_parts", _tk_map_entry(_tk_normalize_pair_key(tk_mr_key), tk_mr_rank))
+                set tk_mr_key_parts to _tk_split_merge_text(tk_mr_key)
+                if length(tk_mr_key_parts) < 2 then
+                    _tk_fail("merge pair key must contain two tokens")
+                end
+                append("tk_mr_parts", _tk_map_entry(_tk_pair_key(tk_mr_key_parts[0], tk_mr_key_parts[1]), tk_mr_rank))
             end
             give back _tk_map_from_entries(tk_mr_parts)
         end
@@ -463,7 +501,7 @@ module ai_tiktoken
         set tk_ch_out to []
         set tk_ch_i to 0
         while tk_ch_i < length(value)
-            set tk_ch_out to push(tk_ch_out, text.slice(value, tk_ch_i, 1))
+            append("tk_ch_out", text.slice(value, tk_ch_i, 1))
             set tk_ch_i to tk_ch_i + 1
         end
         give back tk_ch_out
@@ -487,7 +525,7 @@ module ai_tiktoken
         set tk_te_out to []
         set tk_te_i to tk_te_start
         while tk_te_i < tk_te_stop
-            set tk_te_out to push(tk_te_out, parts[tk_te_i])
+            append("tk_te_out", parts[tk_te_i])
             set tk_te_i to tk_te_i + 1
         end
         give back tk_te_out
@@ -540,9 +578,9 @@ module ai_tiktoken
         set tk_md to "auto"
         if is_record(options) then
             if "mode" is in keys(options) then
-                set tk_md to lowercase(to_text(collections.field(options, "mode")))
+                set tk_md to lowercase(_tk_text(collections.field(options, "mode"), "mode"))
             else if "by" is in keys(options) then
-                set tk_md to lowercase(to_text(collections.field(options, "by")))
+                set tk_md to lowercase(_tk_text(collections.field(options, "by"), "by"))
             end
         end
         if tk_md is "split" or tk_md is "delimiter" or tk_md is "separator" or tk_md is "delimit" then
@@ -560,29 +598,173 @@ module ai_tiktoken
         give back "match"
     end
 
-    to _tk_find_matches(value, pattern)
-        set tk_fm_out to []
-        set tk_fm_rest to value
-        while length(tk_fm_rest) > 0
-            set tk_fm_match to regex.match(tk_fm_rest, pattern)
-            if tk_fm_match is nothing then
-                set tk_fm_rest to ""
+    to _tk_marker_for(value)
+        set tk_mf_ch to "\u0000"
+        set tk_mf_longest to 0
+        set tk_mf_run to 0
+        set tk_mf_i to 0
+        set tk_mf_len to length(value)
+        while tk_mf_i < tk_mf_len
+            if text.slice(value, tk_mf_i, 1) is tk_mf_ch then
+                set tk_mf_run to tk_mf_run + 1
             else
-                set tk_fm_text to tk_fm_match.text
-                set tk_fm_finish to tk_fm_match.finish
-                if length(tk_fm_text) is 0 then
-                    set tk_fm_advance to tk_fm_finish + 1
-                    if tk_fm_advance > length(tk_fm_rest) then
-                        set tk_fm_advance to length(tk_fm_rest)
-                    end
-                    set tk_fm_rest to text.slice(tk_fm_rest, tk_fm_advance, length(tk_fm_rest) - tk_fm_advance)
-                else
-                    set tk_fm_out to push(tk_fm_out, tk_fm_text)
-                    set tk_fm_rest to text.slice(tk_fm_rest, tk_fm_finish, length(tk_fm_rest) - tk_fm_finish)
+                if tk_mf_run > tk_mf_longest then
+                    set tk_mf_longest to tk_mf_run
+                end
+                set tk_mf_run to 0
+            end
+            set tk_mf_i to tk_mf_i + 1
+        end
+        if tk_mf_run > tk_mf_longest then
+            set tk_mf_longest to tk_mf_run
+        end
+        set tk_mf_n to tk_mf_longest + 1
+        set tk_mf_out to ""
+        while tk_mf_n > 0
+            set tk_mf_out to tk_mf_out + tk_mf_ch
+            set tk_mf_n to tk_mf_n - 1
+        end
+        give back tk_mf_out
+    end
+
+    to _tk_find_matches(value, pattern)
+        if length(value) is 0 then
+            give back []
+        end
+        set tk_fm_marker to _tk_marker_for(value)
+        set tk_fm_start to tk_fm_marker + "\u0001"
+        set tk_fm_end to tk_fm_marker + "\u0002"
+        set tk_fm_replaced to regex.replace(value, pattern, tk_fm_start + "$0" + tk_fm_end)
+        set tk_fm_segments to text.split(tk_fm_replaced, tk_fm_start)
+        set tk_fm_out to []
+        set tk_fm_i to 1
+        while tk_fm_i < length(tk_fm_segments)
+            set tk_fm_segment to tk_fm_segments[tk_fm_i]
+            set tk_fm_end_pos to text.index_of(tk_fm_segment, tk_fm_end)
+            if tk_fm_end_pos is not nothing then
+                set tk_fm_match to text.slice(tk_fm_segment, 0, tk_fm_end_pos)
+                if length(tk_fm_match) > 0 then
+                    append("tk_fm_out", tk_fm_match)
                 end
             end
+            set tk_fm_i to tk_fm_i + 1
         end
         give back tk_fm_out
+    end
+
+    to _tk_char_kind(character, cache)
+        set tk_ck_entry to collections.get(cache, character)
+        set tk_ck_cached to tk_ck_entry.value
+        set tk_ck_cache to tk_ck_entry.dict
+        if tk_ck_cached is not nothing then
+            give back {kind: tk_ck_cached, cache: tk_ck_cache}
+        end
+        set tk_ck_kind to "other"
+        if regex.is_match(character, "\\s") then
+            set tk_ck_kind to "space"
+        else if regex.is_match(character, "\\pL") then
+            set tk_ck_kind to "letter"
+        else if regex.is_match(character, "\\pN") then
+            set tk_ck_kind to "number"
+        end
+        set tk_ck_cache to collections.put(tk_ck_cache, character, tk_ck_kind)
+        give back {kind: tk_ck_kind, cache: tk_ck_cache}
+    end
+
+    to _tk_base_matches(value)
+        set tk_bm_out to []
+        set tk_bm_len to length(value)
+        set tk_bm_i to 0
+        set tk_bm_cache to collections.defaultdict(nothing)
+        while tk_bm_i < tk_bm_len
+            set tk_bm_ch to text.slice(value, tk_bm_i, 1)
+            set tk_bm_advance to 0
+            if tk_bm_ch is "'" then
+                set tk_bm_second to ""
+                if tk_bm_i + 1 < tk_bm_len then
+                    set tk_bm_second to text.slice(value, tk_bm_i + 1, 1)
+                end
+                if tk_bm_second is "s" or tk_bm_second is "t" or tk_bm_second is "m" or tk_bm_second is "d" then
+                    set tk_bm_advance to 2
+                else if tk_bm_second is "r" or tk_bm_second is "v" or tk_bm_second is "l" then
+                    if tk_bm_i + 2 < tk_bm_len then
+                        set tk_bm_third to text.slice(value, tk_bm_i + 2, 1)
+                        if tk_bm_second is "l" then
+                            if tk_bm_third is "l" then
+                                set tk_bm_advance to 3
+                            end
+                        else
+                            if tk_bm_third is "e" then
+                                set tk_bm_advance to 3
+                            end
+                        end
+                    end
+                end
+            end
+            if tk_bm_advance is 0 then
+                set tk_bm_j to tk_bm_i
+                if tk_bm_ch is " " then
+                    set tk_bm_j to tk_bm_i + 1
+                end
+                set tk_bm_kind to ""
+                if tk_bm_j < tk_bm_len then
+                    set tk_bm_ck to _tk_char_kind(text.slice(value, tk_bm_j, 1), tk_bm_cache)
+                    set tk_bm_kind to tk_bm_ck.kind
+                    set tk_bm_cache to tk_bm_ck.cache
+                end
+                if tk_bm_kind is "letter" then
+                    set tk_bm_end to tk_bm_j
+                    while tk_bm_end < tk_bm_len
+                        set tk_bm_ck to _tk_char_kind(text.slice(value, tk_bm_end, 1), tk_bm_cache)
+                        set tk_bm_cache to tk_bm_ck.cache
+                        if tk_bm_ck.kind is not "letter" then
+                            break
+                        end
+                        set tk_bm_end to tk_bm_end + 1
+                    end
+                    set tk_bm_advance to tk_bm_end - tk_bm_i
+                else if tk_bm_kind is "number" then
+                    set tk_bm_end to tk_bm_j
+                    while tk_bm_end < tk_bm_len
+                        set tk_bm_ck to _tk_char_kind(text.slice(value, tk_bm_end, 1), tk_bm_cache)
+                        set tk_bm_cache to tk_bm_ck.cache
+                        if tk_bm_ck.kind is not "number" then
+                            break
+                        end
+                        set tk_bm_end to tk_bm_end + 1
+                    end
+                    set tk_bm_advance to tk_bm_end - tk_bm_i
+                else if tk_bm_kind is "other" then
+                    set tk_bm_end to tk_bm_j
+                    while tk_bm_end < tk_bm_len
+                        set tk_bm_ck to _tk_char_kind(text.slice(value, tk_bm_end, 1), tk_bm_cache)
+                        set tk_bm_cache to tk_bm_ck.cache
+                        if tk_bm_ck.kind is not "other" then
+                            break
+                        end
+                        set tk_bm_end to tk_bm_end + 1
+                    end
+                    set tk_bm_advance to tk_bm_end - tk_bm_i
+                else
+                    set tk_bm_end to tk_bm_i
+                    while tk_bm_end < tk_bm_len
+                        set tk_bm_ck to _tk_char_kind(text.slice(value, tk_bm_end, 1), tk_bm_cache)
+                        set tk_bm_cache to tk_bm_ck.cache
+                        if tk_bm_ck.kind is not "space" then
+                            break
+                        end
+                        set tk_bm_end to tk_bm_end + 1
+                    end
+                    set tk_bm_advance to tk_bm_end - tk_bm_i
+                end
+            end
+            if tk_bm_advance is 0 then
+                set tk_bm_advance to 1
+            end
+            append("tk_bm_out", text.slice(value, tk_bm_i, tk_bm_advance))
+            set tk_bm_i to tk_bm_i + tk_bm_advance
+        end
+        give back tk_bm_out
     end
 
     to _tk_is_all_whitespace(value)
@@ -596,7 +778,7 @@ module ai_tiktoken
     end
 
     to _tk_gpt2_matches(value)
-        set tk_gm_raw to _tk_find_matches(value, BASE_PATTERN)
+        set tk_gm_raw to _tk_base_matches(value)
         set tk_gm_out to []
         set tk_gm_carry to ""
         set tk_gm_i to 0
@@ -605,7 +787,7 @@ module ai_tiktoken
             set tk_gm_chunk to tk_gm_carry + tk_gm_raw[tk_gm_i]
             set tk_gm_carry to ""
             if tk_gm_had_carry then
-                for each tk_gm_part in _tk_find_matches(tk_gm_chunk, BASE_PATTERN)
+                for each tk_gm_part in _tk_base_matches(tk_gm_chunk)
                     append("tk_gm_out", tk_gm_part)
                 end
             else if _tk_is_all_whitespace(tk_gm_chunk) and tk_gm_i + 1 < length(tk_gm_raw) then
@@ -631,11 +813,12 @@ module ai_tiktoken
     end
 
     to split_pattern(value, pattern, options)
-        set tk_sp_text to _tk_text(value, "split_pattern text")
+        set tk_sp_text to _tk_check_input_size(_tk_text(value, "split_pattern text"), "split_pattern text")
         if is_record(pattern) and options is nothing then
             set options to pattern
             set pattern to nothing
         end
+        _tk_options_check(options, "split_pattern options", no)
         set tk_sp_pattern to pattern
         if tk_sp_pattern is nothing then
             if is_record(options) then
@@ -651,7 +834,7 @@ module ai_tiktoken
         if is_list(tk_sp_pattern) then
             set tk_sp_parts to []
             for each tk_sp_part in tk_sp_pattern
-                set tk_sp_parts to push(tk_sp_parts, _tk_text(tk_sp_part, "split pattern"))
+                append("tk_sp_parts", _tk_text(tk_sp_part, "split pattern"))
             end
             set tk_sp_pattern to join(tk_sp_parts, "|")
         end
@@ -693,7 +876,14 @@ module ai_tiktoken
                     if is_text(tk_op_value) then
                         give back tk_op_value
                     end
-                    _tk_fail(tk_op_name + " must be text")
+                    if is_list(tk_op_value) then
+                        set tk_op_parts to []
+                        for each tk_op_part in tk_op_value
+                            append("tk_op_parts", _tk_text(tk_op_part, tk_op_name + " entry"))
+                        end
+                        give back join(tk_op_parts, "|")
+                    end
+                    _tk_fail(tk_op_name + " must be text, a list of text, or nothing")
                 end
             end
         end
@@ -739,7 +929,7 @@ module ai_tiktoken
         end
         set tk_pc_pattern to _tk_options_pattern(options)
         if tk_pc_pattern is "" then
-            give back [value]
+            give back _tk_chars(value)
         end
         if tk_pc_pattern is DEFAULT_PATTERN or tk_pc_pattern is BASE_PATTERN then
             give back _tk_gpt2_matches(value)
@@ -753,70 +943,177 @@ module ai_tiktoken
             set tk_ps_data to bytes.from_text(piece)
             set tk_ps_i to 0
             while tk_ps_i < length(tk_ps_data)
-                set tk_ps_out to push(tk_ps_out, text.slice(BYTE_UNICODE, tk_ps_data[tk_ps_i], 1))
+                append("tk_ps_out", text.slice(BYTE_UNICODE, tk_ps_data[tk_ps_i], 1))
                 set tk_ps_i to tk_ps_i + 1
             end
         else
             set tk_ps_i to 0
             while tk_ps_i < length(piece)
-                set tk_ps_out to push(tk_ps_out, text.slice(piece, tk_ps_i, 1))
+                append("tk_ps_out", text.slice(piece, tk_ps_i, 1))
                 set tk_ps_i to tk_ps_i + 1
             end
         end
         give back tk_ps_out
     end
 
+    to _tk_state_get(tree, index, lo, hi)
+        if tree is nothing then
+            give back nothing
+        end
+        if lo >= hi then
+            give back tree.value
+        end
+        set tk_sg_mid to floor((lo + hi) / 2)
+        if index <= tk_sg_mid then
+            give back _tk_state_get(tree.left, index, lo, tk_sg_mid)
+        end
+        give back _tk_state_get(tree.right, index, tk_sg_mid + 1, hi)
+    end
+
+    to _tk_state_set(tree, index, lo, hi, state)
+        if lo >= hi then
+            give back {value: state, left: nothing, right: nothing}
+        end
+        set tk_ss_mid to floor((lo + hi) / 2)
+        if tree is nothing then
+            set tree to {value: nothing, left: nothing, right: nothing}
+        end
+        if index <= tk_ss_mid then
+            give back {value: tree.value, left: _tk_state_set(tree.left, index, lo, tk_ss_mid, state), right: tree.right}
+        end
+        give back {value: tree.value, left: tree.left, right: _tk_state_set(tree.right, index, tk_ss_mid + 1, hi, state)}
+    end
+
+    to _tk_heap_npl(node)
+        if node is nothing then
+            give back 0
+        end
+        give back node.npl
+    end
+
+    to _tk_heap_less(a, b)
+        if a.rank < b.rank then
+            give back yes
+        end
+        if a.rank > b.rank then
+            give back no
+        end
+        give back a.left < b.left
+    end
+
+    to _tk_heap_merge(a, b)
+        if a is nothing then
+            give back b
+        end
+        if b is nothing then
+            give back a
+        end
+        if _tk_heap_less(b, a) is yes then
+            set tk_hm_swap to a
+            set a to b
+            set b to tk_hm_swap
+        end
+        set tk_hm_right to _tk_heap_merge(a.rc, b)
+        set tk_hm_left to a.lc
+        if _tk_heap_npl(tk_hm_left) < _tk_heap_npl(tk_hm_right) then
+            set tk_hm_swap to tk_hm_left
+            set tk_hm_left to tk_hm_right
+            set tk_hm_right to tk_hm_swap
+        end
+        give back {rank: a.rank, left: a.left, npl: _tk_heap_npl(tk_hm_right) + 1, lc: tk_hm_left, rc: tk_hm_right}
+    end
+
+    to _tk_heap_push(heap, rank, left)
+        give back _tk_heap_merge(heap, {rank: rank, left: left, npl: 1, lc: nothing, rc: nothing})
+    end
+
+    to _tk_heap_pop(heap)
+        give back {heap: _tk_heap_merge(heap.lc, heap.rc), entry: heap}
+    end
+
     to _tk_merge_symbols(symbols, ranks)
-        set tk_ms_current to symbols
-        while length(tk_ms_current) > 1
-            set tk_ms_best_rank to nothing
-            set tk_ms_best_first to nothing
-            set tk_ms_best_second to nothing
-            set tk_ms_i to 0
-            while tk_ms_i + 1 < length(tk_ms_current)
-                set tk_ms_key to _tk_pair_key(tk_ms_current[tk_ms_i], tk_ms_current[tk_ms_i + 1])
-                set tk_ms_rank to _tk_lookup(ranks, tk_ms_key)
-                if tk_ms_rank is not nothing then
-                    if tk_ms_best_rank is nothing then
-                        set tk_ms_best_rank to tk_ms_rank
-                        set tk_ms_best_first to tk_ms_current[tk_ms_i]
-                        set tk_ms_best_second to tk_ms_current[tk_ms_i + 1]
-                    else if tk_ms_rank < tk_ms_best_rank then
-                        set tk_ms_best_rank to tk_ms_rank
-                        set tk_ms_best_first to tk_ms_current[tk_ms_i]
-                        set tk_ms_best_second to tk_ms_current[tk_ms_i + 1]
-                    end
-                end
-                set tk_ms_i to tk_ms_i + 1
+        set tk_ms_len to length(symbols)
+        if tk_ms_len <= 1 then
+            give back symbols
+        end
+        set tk_ms_limit to tk_ms_len - 1
+        set tk_ms_tree to nothing
+        set tk_ms_i to 0
+        while tk_ms_i < tk_ms_len
+            set tk_ms_state to {value: symbols[tk_ms_i], prev: tk_ms_i - 1, next: tk_ms_i + 1, alive: yes}
+            if tk_ms_i is tk_ms_limit then
+                set tk_ms_state.next to -1
             end
-            if tk_ms_best_rank is nothing then
-                give back tk_ms_current
+            set tk_ms_tree to _tk_state_set(tk_ms_tree, tk_ms_i, 0, tk_ms_limit, tk_ms_state)
+            set tk_ms_i to tk_ms_i + 1
+        end
+        set tk_ms_heap to nothing
+        set tk_ms_i to 0
+        while tk_ms_i + 1 < tk_ms_len
+            set tk_ms_left_state to _tk_state_get(tk_ms_tree, tk_ms_i, 0, tk_ms_limit)
+            set tk_ms_right_state to _tk_state_get(tk_ms_tree, tk_ms_i + 1, 0, tk_ms_limit)
+            set tk_ms_rank to _tk_lookup(ranks, _tk_pair_key(tk_ms_left_state.value, tk_ms_right_state.value))
+            if tk_ms_rank is not nothing then
+                set tk_ms_heap to _tk_heap_push(tk_ms_heap, tk_ms_rank, tk_ms_i)
             end
-            set tk_ms_merged to []
-            set tk_ms_i to 0
-            while tk_ms_i < length(tk_ms_current)
-                set tk_ms_can_merge to no
-                if tk_ms_i + 1 < length(tk_ms_current) then
-                    if tk_ms_current[tk_ms_i] is tk_ms_best_first then
-                        if tk_ms_current[tk_ms_i + 1] is tk_ms_best_second then
-                            set tk_ms_can_merge to yes
+            set tk_ms_i to tk_ms_i + 1
+        end
+        while tk_ms_heap is not nothing
+            set tk_ms_pop to _tk_heap_pop(tk_ms_heap)
+            set tk_ms_heap to tk_ms_pop.heap
+            set tk_ms_entry to tk_ms_pop.entry
+            set tk_ms_left to tk_ms_entry.left
+            set tk_ms_left_state to _tk_state_get(tk_ms_tree, tk_ms_left, 0, tk_ms_limit)
+            if tk_ms_left_state.alive is yes then
+                set tk_ms_right to tk_ms_left_state.next
+                if tk_ms_right >= 0 then
+                    set tk_ms_right_state to _tk_state_get(tk_ms_tree, tk_ms_right, 0, tk_ms_limit)
+                    if tk_ms_right_state.alive is yes then
+                        set tk_ms_current_rank to _tk_lookup(ranks, _tk_pair_key(tk_ms_left_state.value, tk_ms_right_state.value))
+                        if tk_ms_current_rank is not nothing and tk_ms_current_rank is tk_ms_entry.rank then
+                            set tk_ms_merged_value to tk_ms_left_state.value + tk_ms_right_state.value
+                            set tk_ms_after to tk_ms_right_state.next
+                            set tk_ms_before to tk_ms_left_state.prev
+                            set tk_ms_left_state.value to tk_ms_merged_value
+                            set tk_ms_left_state.next to tk_ms_after
+                            set tk_ms_tree to _tk_state_set(tk_ms_tree, tk_ms_left, 0, tk_ms_limit, tk_ms_left_state)
+                            set tk_ms_right_state.alive to no
+                            set tk_ms_tree to _tk_state_set(tk_ms_tree, tk_ms_right, 0, tk_ms_limit, tk_ms_right_state)
+                            set tk_ms_after_value to nothing
+                            if tk_ms_after >= 0 then
+                                set tk_ms_after_state to _tk_state_get(tk_ms_tree, tk_ms_after, 0, tk_ms_limit)
+                                set tk_ms_after_value to tk_ms_after_state.value
+                                set tk_ms_after_state.prev to tk_ms_left
+                                set tk_ms_tree to _tk_state_set(tk_ms_tree, tk_ms_after, 0, tk_ms_limit, tk_ms_after_state)
+                            end
+                            if tk_ms_before >= 0 then
+                                set tk_ms_before_state to _tk_state_get(tk_ms_tree, tk_ms_before, 0, tk_ms_limit)
+                                set tk_ms_before_rank to _tk_lookup(ranks, _tk_pair_key(tk_ms_before_state.value, tk_ms_merged_value))
+                                if tk_ms_before_rank is not nothing then
+                                    set tk_ms_heap to _tk_heap_push(tk_ms_heap, tk_ms_before_rank, tk_ms_before)
+                                end
+                            end
+                            if tk_ms_after >= 0 then
+                                set tk_ms_after_rank to _tk_lookup(ranks, _tk_pair_key(tk_ms_merged_value, tk_ms_after_value))
+                                if tk_ms_after_rank is not nothing then
+                                    set tk_ms_heap to _tk_heap_push(tk_ms_heap, tk_ms_after_rank, tk_ms_left)
+                                end
+                            end
                         end
                     end
                 end
-                if tk_ms_can_merge then
-                    set tk_ms_merged to push(tk_ms_merged, tk_ms_best_first + tk_ms_best_second)
-                    set tk_ms_i to tk_ms_i + 2
-                else
-                    set tk_ms_merged to push(tk_ms_merged, tk_ms_current[tk_ms_i])
-                    set tk_ms_i to tk_ms_i + 1
-                end
             end
-            if length(tk_ms_merged) is length(tk_ms_current) then
-                give back tk_ms_current
-            end
-            set tk_ms_current to tk_ms_merged
         end
-        give back tk_ms_current
+        set tk_ms_out to []
+        set tk_ms_i to 0
+        while tk_ms_i >= 0 and tk_ms_i < tk_ms_len
+            set tk_ms_state to _tk_state_get(tk_ms_tree, tk_ms_i, 0, tk_ms_limit)
+            if tk_ms_state.alive is yes then
+                append("tk_ms_out", tk_ms_state.value)
+            end
+            set tk_ms_i to tk_ms_state.next
+        end
+        give back tk_ms_out
     end
 
     to _tk_encode_piece(piece, forward, ranks, byte_level)
@@ -827,13 +1124,14 @@ module ai_tiktoken
             if tk_ep_id is nothing then
                 _tk_fail("token not in vocabulary: " + tk_ep_symbol)
             end
-            set tk_ep_ids to push(tk_ep_ids, _tk_non_negative(tk_ep_id, "vocabulary id"))
+            append("tk_ep_ids", _tk_non_negative(tk_ep_id, "vocabulary id"))
         end
         give back tk_ep_ids
     end
 
     to encode_bpe(value, vocab, merges, options)
-        set tk_en_text to _tk_text(value, "encode_bpe text")
+        set tk_en_text to _tk_check_input_size(_tk_text(value, "encode_bpe text"), "encode_bpe text")
+        _tk_options_check(options, "encode_bpe options", yes)
         set tk_en_forward to _tk_vocab_forward(vocab)
         set tk_en_ranks to _tk_merge_ranks(merges)
         set tk_en_byte_level to _tk_byte_level(options, vocab)
@@ -841,7 +1139,7 @@ module ai_tiktoken
         set tk_en_ids to []
         for each tk_en_piece in tk_en_pieces
             for each tk_en_id in _tk_encode_piece(tk_en_piece, tk_en_forward, tk_en_ranks, tk_en_byte_level)
-                set tk_en_ids to push(tk_en_ids, tk_en_id)
+                append("tk_en_ids", tk_en_id)
             end
         end
         give back tk_en_ids
@@ -873,13 +1171,13 @@ module ai_tiktoken
         if tk_ul_fast is not nothing then
             give back tk_ul_fast
         end
-        set tk_ul_out to ""
+        set tk_ul_out to []
         set tk_ul_i to 0
         set tk_ul_len to length(data)
         while tk_ul_i < tk_ul_len
             set tk_ul_b to data[tk_ul_i]
             if tk_ul_b < 128 then
-                set tk_ul_out to tk_ul_out + bytes.text([tk_ul_b])
+                append("tk_ul_out", bytes.text([tk_ul_b]))
                 set tk_ul_i to tk_ul_i + 1
             else
                 set tk_ul_n to 0
@@ -891,7 +1189,7 @@ module ai_tiktoken
                     set tk_ul_n to 4
                 end
                 if tk_ul_n is 0 then
-                    set tk_ul_out to tk_ul_out + "\uFFFD"
+                    append("tk_ul_out", "\uFFFD")
                     set tk_ul_i to tk_ul_i + 1
                 else
                     set tk_ul_j to tk_ul_i + 1
@@ -937,22 +1235,23 @@ module ai_tiktoken
                         set tk_ul_j to tk_ul_j + 1
                     end
                     if tk_ul_ok is yes then
-                        set tk_ul_out to tk_ul_out + _tk_utf8_bytes_text(data, tk_ul_i, tk_ul_n)
+                        append("tk_ul_out", _tk_utf8_bytes_text(data, tk_ul_i, tk_ul_n))
                         set tk_ul_i to tk_ul_i + tk_ul_n
                     else if tk_ul_j >= tk_ul_len then
-                        set tk_ul_out to tk_ul_out + "\uFFFD"
+                        append("tk_ul_out", "\uFFFD")
                         set tk_ul_i to tk_ul_len
                     else
-                        set tk_ul_out to tk_ul_out + "\uFFFD"
+                        append("tk_ul_out", "\uFFFD")
                         set tk_ul_i to tk_ul_j
                     end
                 end
             end
         end
-        give back tk_ul_out
+        give back join(tk_ul_out, "")
     end
 
     to decode_bpe(tokens, vocab, options)
+        _tk_options_check(options, "decode_bpe options", no)
         set tk_de_reverse to _tk_vocab_reverse(vocab)
         set tk_de_byte_level to _tk_byte_level(options, vocab)
         set tk_de_pieces to []
@@ -969,7 +1268,7 @@ module ai_tiktoken
             else
                 _tk_fail("token must be a number or text")
             end
-            set tk_de_pieces to push(tk_de_pieces, _tk_text(tk_de_text, "token text"))
+            append("tk_de_pieces", _tk_text(tk_de_text, "token text"))
         end
         if tk_de_byte_level then
             set tk_de_bytes to []
@@ -981,7 +1280,7 @@ module ai_tiktoken
                     if tk_de_byte is nothing then
                         _tk_fail("token text is not byte-level encoded: " + tk_de_piece)
                     end
-                    set tk_de_bytes to push(tk_de_bytes, tk_de_byte)
+                    append("tk_de_bytes", tk_de_byte)
                     set tk_de_i to tk_de_i + 1
                 end
             end
@@ -993,8 +1292,40 @@ module ai_tiktoken
         give back join(tk_de_pieces, "")
     end
 
+    to _tk_count_check_tokens(tokens, reverse, byte_level)
+        for each tk_cc_token in tokens
+            set tk_cc_text to nothing
+            if is_number(tk_cc_token) then
+                set tk_cc_id to _tk_non_negative(tk_cc_token, "token id")
+                set tk_cc_text to _tk_lookup(reverse, to_text(tk_cc_id))
+                if tk_cc_text is nothing then
+                    _tk_fail("unknown token id: " + to_text(tk_cc_id))
+                end
+            else if is_text(tk_cc_token) then
+                set tk_cc_text to tk_cc_token
+            else
+                _tk_fail("token must be a number or text")
+            end
+            if byte_level then
+                set tk_cc_i to 0
+                while tk_cc_i < length(tk_cc_text)
+                    if text.index_of(BYTE_UNICODE, text.slice(tk_cc_text, tk_cc_i, 1)) is nothing then
+                        _tk_fail("token text is not byte-level encoded: " + tk_cc_text)
+                    end
+                    set tk_cc_i to tk_cc_i + 1
+                end
+            end
+        end
+        give back nothing
+    end
+
     to count_tokens(value, vocab, merges, options)
+        _tk_options_check(options, "count_tokens options", no)
         if is_list(value) then
+            set tk_ct_reverse to _tk_vocab_reverse(vocab)
+            _tk_merge_ranks(merges)
+            set tk_ct_byte_level to _tk_byte_level(options, vocab)
+            _tk_count_check_tokens(value, tk_ct_reverse, tk_ct_byte_level)
             give back length(value)
         end
         give back length(encode_bpe(value, vocab, merges, options))
