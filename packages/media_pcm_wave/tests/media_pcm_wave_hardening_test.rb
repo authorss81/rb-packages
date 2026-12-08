@@ -165,31 +165,15 @@ end
 test "phase bounds change generated sample values"
     import media_pcm_wave to W
     set phase to 1000000000000
-    set cycle to phase / (2 * 3.141592653589793)
-    set fraction to cycle - math.floor(cycle)
-    set expected_square to 0 - 1
-    if fraction < 0.5 then
-        set expected_square to 1
-    end
-    expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [expected_square]
-    set triangle_value to 0
-    if fraction < 0.25 then
-        set triangle_value to 4 * fraction
-    else if fraction < 0.75 then
-        set triangle_value to 2 - 4 * fraction
-    else
-        set triangle_value to 4 * fraction - 4
-    end
-    expect math.abs(W.triangle_wave(0, 1, 1, 1, phase)[0] - triangle_value) < 0.000000001 to be yes
-    set negative_cycle to (0 - phase) / (2 * 3.141592653589793)
-    set negative_fraction to negative_cycle - math.floor(negative_cycle)
-    set expected_negative to 0 - 1
-    if negative_fraction < 0.5 then
-        set expected_negative to 1
-    end
-    expect W.square_wave(0, 1, 1, 1, 0.5, 0 - phase) to be [expected_negative]
+    expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [0 - 1]
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, phase)[0] + 0.4186569244649465) < 0.000000001 to be yes
+    expect math.abs(W.sine_wave(0, 1, 1, 1, phase)[0] - math.sin(phase)) < 0.000000001 to be yes
+    set negative_phase to 0 - phase
+    expect W.square_wave(0, 1, 1, 1, 0.5, negative_phase) to be [1]
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, negative_phase)[0] - 0.4186569244649465) < 0.000000001 to be yes
+    expect math.abs(W.sine_wave(0, 1, 1, 1, negative_phase)[0] - math.sin(negative_phase)) < 0.000000001 to be yes
 end
-test "generators reject cycle spans that cannot preserve phase precision"
+test "generators reject phase increments that cannot preserve precision"
     import media_pcm_wave to W
     set kinds to ["sine", "square", "triangle"]
     for each kind in kinds
@@ -213,36 +197,56 @@ test "generators reject cycle spans that cannot preserve phase precision"
     end
     expect length(W.sine_wave(1000000000, 1, 1)) to be 1
 end
-test "generators reject the known degenerate precision window"
+test "formerly degenerate long spans now use wrapped phase increments"
     import media_pcm_wave to W
-    set kinds to ["sine", "square", "triangle"]
-    for each kind in kinds
-        set caught to no
-        set message to ""
-        try
-            if kind is "sine" then
-                W.sine_wave(1000000000, 0.15, 4800000)
-            else if kind is "square" then
-                W.square_wave(1000000000, 0.15, 4800000)
-            else
-                W.triangle_wave(1000000000, 0.15, 4800000)
-            end
-        catch error of Runtime
-            set caught to yes
-            set message to to_text(error)
+    set pulse to W.square_wave(1000000000, 0.15, 4800000)
+    expect length(pulse) to be 720000
+    set high to 0
+    set low to 0
+    set index to 0
+    while index < length(pulse)
+        if pulse[index] > 0 then
+            set high to high + 1
+        else
+            set low to low + 1
         end
-        expect caught to be yes
-        expect text.contains(message, "media_pcm_wave:") to be yes
-        expect text.contains(message, "phase precision") to be yes
+        set index to index + 1
     end
+    expect high > 0 to be yes
+    expect low > 0 to be yes
+    expect high + low to be 720000
 end
-test "cycle precision boundary accepts spans below 2^52 and rejects at or above"
+test "incremental phase accumulation removes large-angle error at extreme spans"
     import media_pcm_wave to W
     set tiny_rate to 0.000000001
     set long_duration to 2000000000
-    expect length(W.sine_wave(4500000, tiny_rate, long_duration)) to be 2
-    expect length(W.square_wave(4500000, tiny_rate, long_duration)) to be 2
-    expect length(W.triangle_wave(4500000, tiny_rate, long_duration)) to be 2
+    set pulse to W.square_wave(1000000, tiny_rate, long_duration)
+    expect length(pulse) to be 2
+    expect pulse[0] to be 1
+    expect pulse[1] to be 1
+    set sine to W.sine_wave(4000000, tiny_rate, long_duration)
+    expect length(sine) to be 2
+    expect math.abs(sine[0]) < 0.000000001 to be yes
+    expect math.abs(sine[1]) < 0.000000001 to be yes
+    set high_pulse to W.square_wave(4000000, tiny_rate, long_duration)
+    expect length(high_pulse) to be 2
+    expect high_pulse[0] to be 1
+    expect high_pulse[1] to be 1
+    set ramp to W.triangle_wave(4000000, tiny_rate, long_duration)
+    expect length(ramp) to be 2
+    expect math.abs(ramp[0]) < 0.000000001 to be yes
+    expect math.abs(ramp[1]) < 0.000000001 to be yes
+end
+test "phase increment boundary accepts values below 2^52 and rejects at or above"
+    import media_pcm_wave to W
+    set tiny_rate to 0.000000001
+    set long_duration to 2000000000
+    set sine_at_cap to W.sine_wave(4500000, tiny_rate, long_duration)
+    expect length(sine_at_cap) to be 2
+    expect math.abs(sine_at_cap[0]) < 0.000000001 to be yes
+    expect math.abs(sine_at_cap[1]) < 0.000000001 to be yes
+    expect W.square_wave(4500000, tiny_rate, long_duration) to be [1, 0 - 1]
+    expect W.triangle_wave(4500000, tiny_rate, long_duration) to be [0, 0]
     set kinds to ["sine", "square", "triangle"]
     for each kind in kinds
         set caught to no
@@ -264,26 +268,19 @@ test "cycle precision boundary accepts spans below 2^52 and rejects at or above"
         expect text.contains(message, "phase precision") to be yes
     end
 end
-test "cycle precision guard includes the phase offset"
+test "phase offset is wrapped without affecting the per-sample increment cap"
     import media_pcm_wave to W
     set tiny_rate to 0.000000001
     set long_duration to 2000000000
     set near_cap_frequency to 4503500
     expect length(W.triangle_wave(near_cap_frequency, tiny_rate, long_duration)) to be 2
-    set phases to [1000000000000, 0 - 1000000000000]
-    for each phase in phases
-        set caught to no
-        set message to ""
-        try
-            W.triangle_wave(near_cap_frequency, tiny_rate, long_duration, 1, phase)
-        catch error of Runtime
-            set caught to yes
-            set message to to_text(error)
-        end
-        expect caught to be yes
-        expect text.contains(message, "media_pcm_wave:") to be yes
-        expect text.contains(message, "phase precision") to be yes
-    end
+    set phase to 1000000000000
+    set positive to W.square_wave(near_cap_frequency, tiny_rate, long_duration, 1, 0.5, phase)
+    expect length(positive) to be 2
+    expect positive[0] to be 0 - 1
+    set negative to W.square_wave(near_cap_frequency, tiny_rate, long_duration, 1, 0.5, 0 - phase)
+    expect length(negative) to be 2
+    expect negative[0] to be 1
 end
 test "unknown module members are rejected"
     import media_pcm_wave to W
@@ -313,6 +310,37 @@ test "internal validation helpers remain callable but validate their inputs"
     expect caught to be yes
     expect text.contains(message, "media_pcm_wave:") to be yes
     expect text.contains(message, "sample_rate must be positive") to be yes
+    set wrap_caught to no
+    set wrap_message to ""
+    try
+        W._mpw_wrap01("x")
+    catch error of Runtime
+        set wrap_caught to yes
+        set wrap_message to to_text(error)
+    end
+    expect wrap_caught to be yes
+    expect text.contains(wrap_message, "media_pcm_wave:") to be yes
+    set cycle_caught to no
+    set cycle_message to ""
+    try
+        W._mpw_check_cycle_precision(1, 0, 2, 0)
+    catch error of Runtime
+        set cycle_caught to yes
+        set cycle_message to to_text(error)
+    end
+    expect cycle_caught to be yes
+    expect text.contains(cycle_message, "media_pcm_wave:") to be yes
+    set increment_caught to no
+    set increment_message to ""
+    try
+        W._mpw_check_cycle_precision(1000000000, 0.000000001, 2, 0)
+    catch error of Runtime
+        set increment_caught to yes
+        set increment_message to to_text(error)
+    end
+    expect increment_caught to be yes
+    expect text.contains(increment_message, "media_pcm_wave:") to be yes
+    expect text.contains(increment_message, "phase precision") to be yes
 end
 test "sample rate bounds accept the inclusive minimum and maximum"
     import media_pcm_wave to W

@@ -8,7 +8,8 @@ bounded stress coverage was added.
 
 ## Changes
 
-Source (`src/media_pcm_wave.rb`, mirrored through the existing
+Source (`src/media_pcm_wave.rb`, mirrored through the package-local
+`packages/media_pcm_wave/modules/media_pcm_wave.rb` symlink and the repo-root
 `modules/media_pcm_wave.rb` symlink):
 
 - Added `_mpw_is_finite()` using the standard `value is not value` (NaN) and
@@ -89,10 +90,75 @@ README now documents non-finite rejection and the inclusive resource limits.
 - Corrected the README test command for `rb 0.16.0`, which rejects a directory
   argument.
 
+## Round 3 edge extension
+
+- Added `tests/media_pcm_wave_edge_test.rbl` (canonical `.rbl` for new files)
+  without modifying the source or any existing test. It covers direct
+  `_mpw_wrap01` and `_mpw_is_finite` behavior, signed-zero frequency/duration,
+  sub-sample durations, one-cycle phase invariance, inclusive frequency and
+  phase maxima on every generator, exact `MPW_MAX_SAMPLES` acceptance and
+  overflow rejection through `_mpw_sample_count`, one-sided clamp bounds,
+  negative-limit mixing, malformed tracks mixed with valid tracks, nested and
+  non-numeric RMS samples, in-place RMS immutability, prefixed validation
+  errors, the exact `MPW_MAX_TRACKS` boundary, non-zero-frequency duty-cycle
+  extremes, and triangle peak amplitude under phase shift.
+- No source changes were required: every new assertion passes against the
+  existing validated entry points and caps, confirming the Slice 3 contracts.
+
+## Round 4 review fixes
+
+- Replaced absolute `frequency * time` phase evaluation with incremental
+  wrapped-cycle accumulation in `sine_wave`, `square_wave`, and
+  `triangle_wave`. The initial phase is wrapped once, then each sample advances
+  by `frequency / sample_rate` and wraps modulo one cycle. This removes the
+  large-angle error that previously made accepted long-span calls degenerate.
+- Moved the precision cap from total cycle span to the per-sample increment
+  (`frequency / sample_rate`, exclusive at `2^52`). Long-duration calls with a
+  small increment are no longer rejected, while calls whose per-sample
+  increment reaches `2^52` still fail with a package-prefixed
+  `phase precision` error.
+- Corrected `_mpw_sample_count` to accept products in `(MAX, MAX + 0.5)` whose
+  rounded count is exactly `MPW_MAX_SAMPLES`, while still guarding the
+  multiplication against overflow and keeping `count > MAX` authoritative.
+- Validated `_mpw_wrap01` and `_mpw_check_cycle_precision` inputs so direct
+  helper calls raise package-prefixed errors instead of raw VM errors.
+- Added value-level tests for the reported long-span waveform, a formerly
+  degenerate long-span case, non-divisible-rate sample-count boundaries, and
+  direct helper validation.
+
+## Round 5 review fixes
+
+- Added `_mpw_reduce_phase`, which reduces large initial phases with a
+  compensated multi-part decomposition of `2*pi` (`MPW_TWO_PI_0` through
+  `MPW_TWO_PI_4`). Phases within `MPW_DIRECT_PHASE_LIMIT` (`1e6`) keep the
+  direct division path so exact small multiples of `2*pi` and half-cycle
+  boundaries retain their previous behavior. Larger phases now preserve
+  fractional-cycle position instead of collapsing to an integer or the wrong
+  side of a duty/segment boundary. For example,
+  `square_wave(0, 1, 1, 1, 0.5, 999999999997.516)` now returns `[1]` and
+  `sine_wave(0, 1, 1, 1, 999999999997.516)` matches `math.sin(phase)`.
+- Wrapped each generator's per-sample `frequency / sample_rate` increment
+  modulo one cycle before accumulation. Since the increment's integer part
+  does not affect the sampled cycle position, this keeps `cycle + step` below
+  `2` and prevents an accepted increment from crossing the `2^52` precision
+  cliff during accumulation. The existing exclusive `2^52` increment cap is
+  unchanged.
+- Added independent-reference regression tests for large positive and negative
+  phases: the reported reproducer, the inclusive phase maximum, hard-coded
+  high-precision square/triangle expectations, and `math.sin(phase)` as the
+  sine reference. Replaced the two self-referential `phase / (2*pi)` expected
+  calculations in the hardening suite with those independent references.
+- Added a modulo-one increment test showing that `frequency = 4.5` produces the
+  same samples as `frequency = 0.5`, and that an integer increment behaves like
+  zero.
+- Added the repo-root `modules/media_pcm_wave.rb` symlink so
+  `import media_pcm_wave` works from the repository root like the other
+  packages.
+
 ## Tests
 
 - `tests/media_pcm_wave_test.rb` — existing 25 tests (unchanged, passing).
-- `tests/media_pcm_wave_hardening_test.rb` — 41 tests: omitted and
+- `tests/media_pcm_wave_hardening_test.rb` — 42 tests: omitted and
   explicit-`nothing` defaults, zero-duration empty output, rounded sample
   counts, sine/triangle reference samples, quarter-cycle phase shifts,
   multiple cycles per duration, zero-frequency DC behavior, exact square duty
@@ -105,10 +171,12 @@ README now documents non-finite rejection and the inclusive resource limits.
   containers and shapes, track-count and mixed-sample-total caps, oversized
   sample-list rejection, invalid mix limits, analytic RMS values, malformed
   RMS inputs, malformed required and optional arguments for every generator,
-  malformed duty cycles, value-level phase assertions, cycle-precision
-  rejection for the known `2^52` degenerate window, inclusive boundary
-  acceptance below `2^52`, at/above-cap rejection, phase-offset rejection,
-  unknown-module-member rejection, and internal-helper validation.
+  malformed duty cycles, value-level phase assertions, incremental
+  accumulation at extreme long spans, formerly degenerate long-span
+  acceptance, inclusive boundary acceptance below `2^52`, at/above-cap
+  rejection, phase-offset wrapping without a spurious cap rejection,
+  non-divisible-rate sample-count boundaries, unknown-module-member rejection,
+  and direct internal-helper validation.
 - `tests/media_pcm_wave_stress_test.rb` — 9 tests: 4096-sample sine bounds and
   RMS, 4096-sample square level/duty balance, 4096-sample triangle bounds and
   RMS, 16-track mixing with a custom limit, analytic constant/alternating RMS,
@@ -120,13 +188,15 @@ README now documents non-finite rejection and the inclusive resource limits.
   length and values, the 256-track/100,000-sample long-track work-cap case is
   rejected with a package-prefixed error, and `rms_level` validates a full
   1,000,000-sample list without copying it.
+- `tests/media_pcm_wave_edge_test.rbl` — 18 added edge tests described in
+  Rounds 3 and 5 above (canonical `.rbl` for new files).
 
 ## Verification
 
-- `rb test` for all four files: 78/78 passing (25 + 41 + 3 + 9).
+- `rb test` for all five files: 97/97 passing (25 + 42 + 3 + 9 + 18).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (4 test file(s))`.
-- `rb lint` passes for the source and all four test files.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (5 test file(s))`.
+- `rb lint` passes for the source and all five test files.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
