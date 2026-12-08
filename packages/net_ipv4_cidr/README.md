@@ -3,8 +3,9 @@
 Pure-Redblue IPv4 address parsing and CIDR subnet arithmetic. Addresses use
 strict dotted-decimal text with four octets in the range `0` to `255`.
 Leading zeroes, signed values, whitespace inside an octet, IPv6 text, zone
-identifiers, and malformed prefixes are rejected. Surrounding whitespace is
-trimmed.
+identifiers, and malformed prefixes are rejected. Surrounding ASCII space,
+tab, carriage return, and line feed are trimmed; other Unicode whitespace is
+rejected rather than silently stripped.
 
 ## API
 
@@ -12,8 +13,9 @@ trimmed.
 
 Parses an IPv4 address into a list of four integer octets. A CIDR suffix is
 accepted and validated, but only the address part is returned. Lists of four
-octets and unsigned 32-bit integers are also accepted. Invalid input returns
-`nothing`.
+octets and unsigned 32-bit integers are also accepted. When an explicit prefix
+argument and an embedded CIDR suffix are both present they must agree; a
+mismatch returns `nothing`. Invalid input returns `nothing`.
 
 ```redblue
 import net_ipv4_cidr
@@ -32,7 +34,9 @@ say net_ipv4_cidr.parse_ip("192.168.01.1")
 Parses CIDR text such as `"192.168.1.10/24"` into a record. The second argument
 is optional and can supply the prefix separately, for example
 `parse_cidr("192.168.1.10", 24)`. A bare address is treated as a `/32` host
-route. Prefix lengths must be whole numbers from `0` to `32`.
+route. Prefix lengths must be whole numbers from `0` to `32`. If the value
+already contains a CIDR suffix and an explicit prefix is also supplied, the two
+prefixes must agree; otherwise `nothing` is returned.
 
 The slash part may also be a contiguous netmask such as `255.255.255.0` or a
 hostmask such as `0.0.0.255`. Host bits in the address are preserved in `ip`
@@ -112,6 +116,17 @@ say net_ipv4_cidr.contains("10.0.0.0/8", "10.20.0.0/16")     // yes
 
 All helpers return `nothing` for invalid input, except predicates that return
 `no`.
+
+## Validation and limits
+
+Text is capped at 256 raw characters and 64 characters after ASCII trimming
+before any dotted-quad or prefix scanning, so oversized input fails quickly
+instead of exhausting the interpreter step budget. Prefix text is capped at 64
+raw characters. Only the four ASCII whitespace characters are trimmed at text
+boundaries; non-breaking, line-separator, ideographic, and other Unicode spaces
+are not treated as surrounding whitespace. Records whose `ip`/`address` field
+contains CIDR text are validated against an explicit record prefix using the
+same agreement rule.
 
 ## Tests
 

@@ -1,4 +1,37 @@
 module net_ipv4_cidr
+    constant NCID_WHITESPACE to " \t\n\r"
+    constant NCID_MAX_RAW_TEXT to 256
+    constant NCID_MAX_TEXT to 64
+    constant NCID_MAX_PREFIX_TEXT to 64
+
+    to ncid_is_whitespace(character)
+        if character is "" then
+            give back no
+        end
+        if text.index_of(NCID_WHITESPACE, character) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to ncid_trim_ascii(value)
+        set ncid_ta_start to 0
+        set ncid_ta_end to length(value)
+        while ncid_ta_start < ncid_ta_end
+            if not ncid_is_whitespace(text.slice(value, ncid_ta_start, 1)) then
+                break
+            end
+            set ncid_ta_start to ncid_ta_start + 1
+        end
+        while ncid_ta_end > ncid_ta_start
+            if not ncid_is_whitespace(text.slice(value, ncid_ta_end - 1, 1)) then
+                break
+            end
+            set ncid_ta_end to ncid_ta_end - 1
+        end
+        give back text.slice(value, ncid_ta_start, ncid_ta_end - ncid_ta_start)
+    end
+
     to ncid_is_integer(value)
         if not is_number(value) then
             give back no
@@ -41,8 +74,14 @@ module net_ipv4_cidr
         if not is_text(value) then
             give back nothing
         end
-        set ncid_parse_text to text.trim(value)
+        if length(value) > NCID_MAX_RAW_TEXT then
+            give back nothing
+        end
+        set ncid_parse_text to ncid_trim_ascii(value)
         if length(ncid_parse_text) is 0 then
+            give back nothing
+        end
+        if length(ncid_parse_text) > NCID_MAX_TEXT then
             give back nothing
         end
         set ncid_parse_parts to split(ncid_parse_text, ".")
@@ -175,7 +214,10 @@ module net_ipv4_cidr
         if not is_text(value) then
             give back nothing
         end
-        set ncid_prefix_text to text.trim(value)
+        if length(value) > NCID_MAX_PREFIX_TEXT then
+            give back nothing
+        end
+        set ncid_prefix_text to ncid_trim_ascii(value)
         set ncid_prefix_length to length(ncid_prefix_text)
         if ncid_prefix_length < 1 or ncid_prefix_length > 2 then
             give back nothing
@@ -291,15 +333,15 @@ module net_ipv4_cidr
             if ncid_cv_prefix is nothing then
                 give back ncid_parse_cidr_value(ncid_cv_ip)
             end
-            set ncid_cv_ip_u32 to ncid_ip_to_u32(ncid_cv_ip)
-            if ncid_cv_ip_u32 is nothing then
-                give back nothing
-            end
             set ncid_cv_prefix_value to ncid_prefix_value(ncid_cv_prefix)
             if ncid_cv_prefix_value is nothing then
                 give back nothing
             end
-            give back ncid_build_cidr(ncid_cv_ip_u32, ncid_cv_prefix_value)
+            set ncid_cv_resolved to ncid_resolve_cidr(ncid_cv_ip, ncid_cv_prefix_value)
+            if ncid_cv_resolved is nothing then
+                give back nothing
+            end
+            give back ncid_cv_resolved
         end
         if is_list(value) then
             if length(value) is 4 then
@@ -328,8 +370,14 @@ module net_ipv4_cidr
         if not is_text(value) then
             give back nothing
         end
-        set ncid_cv_text to text.trim(value)
+        if length(value) > NCID_MAX_RAW_TEXT then
+            give back nothing
+        end
+        set ncid_cv_text to ncid_trim_ascii(value)
         if length(ncid_cv_text) is 0 then
+            give back nothing
+        end
+        if length(ncid_cv_text) > NCID_MAX_TEXT then
             give back nothing
         end
         set ncid_cv_slash to text.index_of(ncid_cv_text, "/")
@@ -342,7 +390,7 @@ module net_ipv4_cidr
         end
         set ncid_cv_ip_text to text.slice(ncid_cv_text, 0, ncid_cv_slash)
         set ncid_cv_prefix_text to text.slice(ncid_cv_text, ncid_cv_slash + 1, length(ncid_cv_text) - ncid_cv_slash - 1)
-        set ncid_cv_prefix_text to text.trim(ncid_cv_prefix_text)
+        set ncid_cv_prefix_text to ncid_trim_ascii(ncid_cv_prefix_text)
         if length(ncid_cv_prefix_text) is 0 then
             give back nothing
         end
@@ -378,6 +426,25 @@ module net_ipv4_cidr
             if ncid_rc_prefix is nothing then
                 give back nothing
             end
+            if is_text(value) then
+                if length(value) > NCID_MAX_RAW_TEXT then
+                    give back nothing
+                end
+                set ncid_rc_text to ncid_trim_ascii(value)
+                if length(ncid_rc_text) > NCID_MAX_TEXT then
+                    give back nothing
+                end
+                if text.index_of(ncid_rc_text, "/") is not nothing then
+                    set ncid_rc_embedded to ncid_parse_cidr_value(ncid_rc_text)
+                    if ncid_rc_embedded is nothing then
+                        give back nothing
+                    end
+                    if ncid_rc_embedded.prefix is not ncid_rc_prefix then
+                        give back nothing
+                    end
+                    give back ncid_rc_embedded
+                end
+            end
             set ncid_rc_ip to ncid_ip_to_u32(value)
             if ncid_rc_ip is nothing then
                 give back nothing
@@ -402,8 +469,14 @@ module net_ipv4_cidr
             end
             give back ncid_u32_to_octets(ncid_pip_u32)
         end
-        set ncid_pip_text to text.trim(value)
+        if length(value) > NCID_MAX_RAW_TEXT then
+            give back nothing
+        end
+        set ncid_pip_text to ncid_trim_ascii(value)
         if length(ncid_pip_text) is 0 then
+            give back nothing
+        end
+        if length(ncid_pip_text) > NCID_MAX_TEXT then
             give back nothing
         end
         set ncid_pip_slash to text.index_of(ncid_pip_text, "/")
@@ -419,8 +492,28 @@ module net_ipv4_cidr
 
     to parse_ip(value, prefix)
         if not (prefix is nothing) then
-            if ncid_prefix_value(prefix) is nothing then
+            set ncid_pi_prefix to ncid_prefix_value(prefix)
+            if ncid_pi_prefix is nothing then
                 give back nothing
+            end
+            if is_text(value) then
+                if length(value) > NCID_MAX_RAW_TEXT then
+                    give back nothing
+                end
+                set ncid_pi_text to ncid_trim_ascii(value)
+                if length(ncid_pi_text) > NCID_MAX_TEXT then
+                    give back nothing
+                end
+                if text.index_of(ncid_pi_text, "/") is not nothing then
+                    set ncid_pi_cidr to ncid_parse_cidr_value(ncid_pi_text)
+                    if ncid_pi_cidr is nothing then
+                        give back nothing
+                    end
+                    if ncid_pi_cidr.prefix is not ncid_pi_prefix then
+                        give back nothing
+                    end
+                    give back ncid_pi_cidr.ip
+                end
             end
         end
         give back ncid_parse_ip_value(value)
