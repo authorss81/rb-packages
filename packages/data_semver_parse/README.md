@@ -108,8 +108,11 @@ expect data_semver_parse.semver_satisfies("1.3.0", "~1.2.3") to be no
 
 Pre-release versions are admitted only when a comparator in the matching set
 names a pre-release with the same `major.minor.patch` tuple, matching
-node-semver behaviour. Malformed ranges and contradictory comparator sets such
-as `>=2.0.0 <1.0.0` raise an explicit error.
+node-semver behaviour. Malformed ranges and a lone contradictory comparator set
+such as `>=2.0.0 <1.0.0` raise an explicit error. Inside a union, a
+contradictory branch matches nothing and does not poison the other branches, so
+`>=2.0.0 <1.0.0 || 3.0.0` still accepts `3.0.0`; a union whose every branch is
+contradictory raises the explicit error.
 
 ### `semver_sort(versions)`
 
@@ -152,13 +155,26 @@ expect data_semver_parse.semver_max_satisfying(["1.2.3"], "^2") to be nothing
   partial versions and wildcard components.
 - A version may be at most 4096 characters, a range at most 16384 characters,
   and a comparator set at most 1024 tokens or 1024 expanded comparators.
+- `semver_sort` and `semver_max_satisfying` accept at most 100000 versions and
+  at most 131072 characters in total; larger lists raise a catchable error
+  before any version is parsed. Every list entry, including numeric record
+  identifiers, contributes to that budget. Sorting and comparison use byte
+  scanning and cached pre-release bytes so long identifiers stay linear rather
+  than quadratic.
+- A version record's expanded `prerelease` and `build` lists must join to at
+  most 4096 characters and contain at most 4096 list entries; expansion is
+  bounded before the joined text is built.
+- Comparator operators are strict: `==1.2.3` and `=1.2.3` are accepted, but
+  doubled operator forms such as `<==1.2.3`, `>==1.2.3`, and `===1.2.3` are
+  rejected.
 - Pre-release identifiers may contain ASCII letters, digits, and hyphens, but
   no empty identifiers or leading zeros in numeric identifiers.
 - Build metadata follows the same character rules and is ignored by
   `semver_compare` and `semver_satisfies`.
 - A version record's `prerelease` and `build` fields must be text, a list, or
   `nothing`; any other type raises an error. A `+` cannot smuggle build
-  metadata into a pre-release record field.
+  metadata into a pre-release record field. A record's `text` field must be
+  text when present; a non-text `text` field is rejected rather than ignored.
 - Only ASCII whitespace (space, tab, LF, CR) is trimmed. Non-ASCII whitespace
   such as a non-breaking space is rejected rather than silently accepted.
 - An empty range, `*`, `x`, or `X` matches every non-pre-release version.

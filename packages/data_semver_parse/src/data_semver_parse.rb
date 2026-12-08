@@ -5,89 +5,137 @@ module data_semver_parse
     constant DSP_MAX_RANGE_LENGTH to 16384
     constant DSP_MAX_COMPARATORS to 1024
     constant DSP_MAX_VERSION_LENGTH to 4096
-    constant DSP_WHITESPACE to " \t\n\r"
+    constant DSP_MAX_VERSION_LIST to 100000
+    constant DSP_MAX_VERSION_LIST_CHARS to 131072
     to _dsp_fail(reason)
         assert(no, "data_semver_parse: " + reason)
         give back nothing
     end
-    to _dsp_is_whitespace(character)
-        if character is "" then
-            give back no
+    to _dsp_error_token(value)
+        if not is_text(value) then
+            give back "<non-text>"
         end
-        if text.index_of(DSP_WHITESPACE, character) is nothing then
-            give back no
+        set dsp_et_data to bytes.from_text(value)
+        set dsp_et_total to length(dsp_et_data)
+        set dsp_et_limit to dsp_et_total
+        if dsp_et_limit > 80 then
+            set dsp_et_limit to 80
         end
-        give back yes
+        set dsp_et_out to []
+        set dsp_et_index to 0
+        while dsp_et_index < dsp_et_limit
+            set dsp_et_byte to dsp_et_data[dsp_et_index]
+            if dsp_et_byte >= 32 and dsp_et_byte <= 126 then
+                if dsp_et_byte is 39 or dsp_et_byte is 92 then
+                    append("dsp_et_out", 63)
+                else
+                    append("dsp_et_out", dsp_et_byte)
+                end
+            else
+                append("dsp_et_out", 63)
+            end
+            set dsp_et_index to dsp_et_index + 1
+        end
+        if dsp_et_total > dsp_et_limit then
+            append("dsp_et_out", 46)
+            append("dsp_et_out", 46)
+            append("dsp_et_out", 46)
+        end
+        give back bytes.text(dsp_et_out)
+    end
+    to _dsp_is_whitespace_byte(byte)
+        if byte is 32 or byte is 9 or byte is 10 or byte is 13 then
+            give back yes
+        end
+        give back no
+    end
+    to _dsp_is_digit_byte(byte)
+        if byte >= 48 and byte <= 57 then
+            give back yes
+        end
+        give back no
+    end
+    to _dsp_is_identifier_byte(byte)
+        if _dsp_is_digit_byte(byte) then
+            give back yes
+        end
+        if byte >= 65 and byte <= 90 then
+            give back yes
+        end
+        if byte >= 97 and byte <= 122 then
+            give back yes
+        end
+        if byte is 45 then
+            give back yes
+        end
+        give back no
+    end
+    to _dsp_bytes_text_range(data, start, stop)
+        set dsp_btr_out to []
+        set dsp_btr_index to start
+        while dsp_btr_index < stop
+            append("dsp_btr_out", data[dsp_btr_index])
+            set dsp_btr_index to dsp_btr_index + 1
+        end
+        give back bytes.text(dsp_btr_out)
     end
     to _dsp_normalize_whitespace(value)
+        set dsp_nw_data to bytes.from_text(value)
+        set dsp_nw_total to length(dsp_nw_data)
         set dsp_nw_parts to []
         set dsp_nw_pending_space to no
         set dsp_nw_index to 0
-        while dsp_nw_index < length(value)
-            set dsp_nw_character to text.slice(value, dsp_nw_index, 1)
-            if _dsp_is_whitespace(dsp_nw_character) then
+        while dsp_nw_index < dsp_nw_total
+            set dsp_nw_byte to dsp_nw_data[dsp_nw_index]
+            if _dsp_is_whitespace_byte(dsp_nw_byte) then
                 if length(dsp_nw_parts) > 0 then
                     set dsp_nw_pending_space to yes
                 end
             else
                 if dsp_nw_pending_space then
-                    set dsp_nw_parts to push(dsp_nw_parts, " ")
+                    append("dsp_nw_parts", 32)
                     set dsp_nw_pending_space to no
                 end
-                set dsp_nw_parts to push(dsp_nw_parts, dsp_nw_character)
+                append("dsp_nw_parts", dsp_nw_byte)
             end
             set dsp_nw_index to dsp_nw_index + 1
         end
-        give back text.join(dsp_nw_parts, "")
+        give back bytes.text(dsp_nw_parts)
     end
     to _dsp_trim_ascii(value)
+        set dsp_ta_data to bytes.from_text(value)
+        set dsp_ta_total to length(dsp_ta_data)
         set dsp_ta_start to 0
-        set dsp_ta_finish to length(value)
+        set dsp_ta_finish to dsp_ta_total
         while dsp_ta_start < dsp_ta_finish
-            if not _dsp_is_whitespace(text.slice(value, dsp_ta_start, 1)) then
+            if not _dsp_is_whitespace_byte(dsp_ta_data[dsp_ta_start]) then
                 break
             end
             set dsp_ta_start to dsp_ta_start + 1
         end
         while dsp_ta_finish > dsp_ta_start
-            if not _dsp_is_whitespace(text.slice(value, dsp_ta_finish - 1, 1)) then
+            if not _dsp_is_whitespace_byte(dsp_ta_data[dsp_ta_finish - 1]) then
                 break
             end
             set dsp_ta_finish to dsp_ta_finish - 1
         end
-        if dsp_ta_start is 0 and dsp_ta_finish is length(value) then
+        if dsp_ta_start is 0 and dsp_ta_finish is dsp_ta_total then
             give back value
         end
-        give back text.slice(value, dsp_ta_start, dsp_ta_finish - dsp_ta_start)
-    end
-    to _dsp_is_digit(character)
-        if character is "" then
-            give back no
-        end
-        if text.index_of("0123456789", character) is nothing then
-            give back no
-        end
-        give back yes
-    end
-    to _dsp_is_identifier_character(character)
-        if character is "" then
-            give back no
-        end
-        if text.index_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-", character) is nothing then
-            give back no
-        end
-        give back yes
+        give back _dsp_bytes_text_range(dsp_ta_data, dsp_ta_start, dsp_ta_finish)
     end
     to _dsp_is_all_digits(value)
         if not is_text(value) then
             give back no
         end
-        if length(value) is 0 then
+        set dsp_digits_data to bytes.from_text(value)
+        set dsp_digits_total to length(dsp_digits_data)
+        if dsp_digits_total is 0 then
             give back no
         end
         set dsp_digits_index to 0
-        while dsp_digits_index < length(value)
-            if not _dsp_is_digit(text.slice(value, dsp_digits_index, 1)) then
+        while dsp_digits_index < dsp_digits_total
+            if not _dsp_is_digit_byte(dsp_digits_data[dsp_digits_index]) then
                 give back no
             end
             set dsp_digits_index to dsp_digits_index + 1
@@ -95,16 +143,22 @@ module data_semver_parse
         give back yes
     end
     to _dsp_compare_digit_text(left, right)
+        if left is right then
+            give back 0
+        end
         if length(left) < length(right) then
             give back -1
         end
         if length(left) > length(right) then
             give back 1
         end
+        set dsp_cdt_left_data to bytes.from_text(left)
+        set dsp_cdt_right_data to bytes.from_text(right)
+        set dsp_cdt_total to length(dsp_cdt_left_data)
         set dsp_cdt_index to 0
-        while dsp_cdt_index < length(left)
-            set dsp_cdt_left to text.index_of("0123456789", text.slice(left, dsp_cdt_index, 1))
-            set dsp_cdt_right to text.index_of("0123456789", text.slice(right, dsp_cdt_index, 1))
+        while dsp_cdt_index < dsp_cdt_total
+            set dsp_cdt_left to dsp_cdt_left_data[dsp_cdt_index]
+            set dsp_cdt_right to dsp_cdt_right_data[dsp_cdt_index]
             if dsp_cdt_left < dsp_cdt_right then
                 give back -1
             end
@@ -137,16 +191,19 @@ module data_semver_parse
         give back nothing
     end
     to _dsp_require_u64_digits(value, label)
+        if not is_text(value) then
+            _dsp_fail(label + " must be a non-negative integer")
+        end
+        if length(value) > DSP_U64_MAX_LENGTH then
+            _dsp_fail(label + " must not exceed u64")
+        end
         if not _dsp_is_all_digits(value) then
             _dsp_fail(label + " must be a non-negative integer")
         end
         if length(value) > 1 then
-            if text.slice(value, 0, 1) is "0" then
+            if starts_with(value, "0") then
                 _dsp_fail(label + " must not have leading zeros")
             end
-        end
-        if length(value) > DSP_U64_MAX_LENGTH then
-            _dsp_fail(label + " must not exceed u64")
         end
         if length(value) is DSP_U64_MAX_LENGTH then
             if _dsp_compare_digit_text(value, DSP_U64_MAX_TEXT) > 0 then
@@ -187,9 +244,11 @@ module data_semver_parse
         if length(value) is 0 then
             _dsp_fail(label + " must not be empty")
         end
+        set dsp_identifier_data to bytes.from_text(value)
+        set dsp_identifier_total to length(dsp_identifier_data)
         set dsp_identifier_index to 0
-        while dsp_identifier_index < length(value)
-            if not _dsp_is_identifier_character(text.slice(value, dsp_identifier_index, 1)) then
+        while dsp_identifier_index < dsp_identifier_total
+            if not _dsp_is_identifier_byte(dsp_identifier_data[dsp_identifier_index]) then
                 _dsp_fail(label + " must contain only ASCII letters, digits, or hyphens")
             end
             set dsp_identifier_index to dsp_identifier_index + 1
@@ -201,27 +260,29 @@ module data_semver_parse
         set dsp_prerelease_texts to []
         set dsp_prerelease_values to []
         set dsp_prerelease_numeric to []
+        set dsp_prerelease_bytes to []
         for each dsp_prerelease_part in dsp_prerelease_parts
             if dsp_prerelease_part is "" then
                 _dsp_fail("prerelease identifiers must not be empty")
             end
             _dsp_validate_identifier(dsp_prerelease_part, "prerelease identifier")
+            append("dsp_prerelease_bytes", bytes.from_text(dsp_prerelease_part))
             if _dsp_is_all_digits(dsp_prerelease_part) then
                 _dsp_require_u64_digits(dsp_prerelease_part, "numeric prerelease identifier")
-                set dsp_prerelease_texts to push(dsp_prerelease_texts, dsp_prerelease_part)
+                append("dsp_prerelease_texts", dsp_prerelease_part)
                 set dsp_prerelease_id to _dsp_number_if_safe(dsp_prerelease_part)
                 if dsp_prerelease_id is nothing then
                     set dsp_prerelease_id to dsp_prerelease_part
                 end
-                set dsp_prerelease_values to push(dsp_prerelease_values, dsp_prerelease_id)
-                set dsp_prerelease_numeric to push(dsp_prerelease_numeric, yes)
+                append("dsp_prerelease_values", dsp_prerelease_id)
+                append("dsp_prerelease_numeric", yes)
             else
-                set dsp_prerelease_texts to push(dsp_prerelease_texts, dsp_prerelease_part)
-                set dsp_prerelease_values to push(dsp_prerelease_values, dsp_prerelease_part)
-                set dsp_prerelease_numeric to push(dsp_prerelease_numeric, no)
+                append("dsp_prerelease_texts", dsp_prerelease_part)
+                append("dsp_prerelease_values", dsp_prerelease_part)
+                append("dsp_prerelease_numeric", no)
             end
         end
-        give back {texts: dsp_prerelease_texts, values: dsp_prerelease_values, numeric: dsp_prerelease_numeric}
+        give back {texts: dsp_prerelease_texts, values: dsp_prerelease_values, numeric: dsp_prerelease_numeric, bytes: dsp_prerelease_bytes}
     end
     to _dsp_parse_build(value)
         set dsp_build_parts to text.split(value, ".")
@@ -231,7 +292,7 @@ module data_semver_parse
                 _dsp_fail("build identifiers must not be empty")
             end
             _dsp_validate_identifier(dsp_build_part, "build identifier")
-            set dsp_build_texts to push(dsp_build_texts, dsp_build_part)
+            append("dsp_build_texts", dsp_build_part)
         end
         give back dsp_build_texts
     end
@@ -287,11 +348,13 @@ module data_semver_parse
         set dsp_parse_prerelease_texts to []
         set dsp_parse_prerelease_values to []
         set dsp_parse_prerelease_numeric to []
+        set dsp_parse_prerelease_bytes to []
         if dsp_parse_split.prerelease_text is not "" then
             set dsp_parse_prerelease_info to _dsp_parse_prerelease(dsp_parse_split.prerelease_text)
             set dsp_parse_prerelease_texts to dsp_parse_prerelease_info.texts
             set dsp_parse_prerelease_values to dsp_parse_prerelease_info.values
             set dsp_parse_prerelease_numeric to dsp_parse_prerelease_info.numeric
+            set dsp_parse_prerelease_bytes to dsp_parse_prerelease_info.bytes
         end
         set dsp_parse_build_texts to []
         if dsp_parse_split.build_text is not "" then
@@ -304,7 +367,35 @@ module data_semver_parse
         if dsp_parse_split.build_text is not "" then
             set dsp_parse_canonical to dsp_parse_canonical + "+" + dsp_parse_split.build_text
         end
-        give back {major: _dsp_number_if_safe(dsp_parse_major_text), minor: _dsp_number_if_safe(dsp_parse_minor_text), patch: _dsp_number_if_safe(dsp_parse_patch_text), major_text: dsp_parse_major_text, minor_text: dsp_parse_minor_text, patch_text: dsp_parse_patch_text, prerelease: dsp_parse_prerelease_texts, prerelease_ids: dsp_parse_prerelease_values, prerelease_numeric: dsp_parse_prerelease_numeric, prerelease_text: dsp_parse_split.prerelease_text, build: dsp_parse_build_texts, build_text: dsp_parse_split.build_text, original: dsp_parse_source, text: dsp_parse_canonical, version: dsp_parse_canonical}
+        give back {major: _dsp_number_if_safe(dsp_parse_major_text), minor: _dsp_number_if_safe(dsp_parse_minor_text), patch: _dsp_number_if_safe(dsp_parse_patch_text), major_text: dsp_parse_major_text, minor_text: dsp_parse_minor_text, patch_text: dsp_parse_patch_text, prerelease: dsp_parse_prerelease_texts, prerelease_ids: dsp_parse_prerelease_values, prerelease_numeric: dsp_parse_prerelease_numeric, prerelease_bytes: dsp_parse_prerelease_bytes, prerelease_text: dsp_parse_split.prerelease_text, build: dsp_parse_build_texts, build_text: dsp_parse_split.build_text, original: dsp_parse_source, text: dsp_parse_canonical, version: dsp_parse_canonical}
+    end
+    to _dsp_record_join_identifiers(items, label)
+        if length(items) > DSP_MAX_VERSION_LENGTH then
+            _dsp_fail(label + " must not exceed 4096 characters")
+        end
+        set dsp_rji_parts to []
+        set dsp_rji_chars to 0
+        for each dsp_rji_item in items
+            if is_number(dsp_rji_item) then
+                set dsp_rji_text to _dsp_whole_component_text(dsp_rji_item, label)
+            else if is_text(dsp_rji_item) then
+                set dsp_rji_text to dsp_rji_item
+            else
+                _dsp_fail(label + " identifiers must be text or numbers")
+            end
+            if dsp_rji_text is "" then
+                _dsp_fail(label + " identifiers must not be empty")
+            end
+            if length(dsp_rji_parts) > 0 then
+                set dsp_rji_chars to dsp_rji_chars + 1
+            end
+            set dsp_rji_chars to dsp_rji_chars + length(dsp_rji_text)
+            if dsp_rji_chars > DSP_MAX_VERSION_LENGTH then
+                _dsp_fail(label + " must not exceed 4096 characters")
+            end
+            append("dsp_rji_parts", dsp_rji_text)
+        end
+        give back text.join(dsp_rji_parts, ".")
     end
     to _dsp_record_prerelease(value)
         if "prerelease_text" is in keys(value) then
@@ -323,21 +414,7 @@ module data_semver_parse
                 give back value.prerelease
             end
             if is_list(value.prerelease) then
-                set dsp_rp_parts to []
-                for each dsp_rp_item in value.prerelease
-                    if is_number(dsp_rp_item) then
-                        set dsp_rp_item_text to _dsp_whole_component_text(dsp_rp_item, "prerelease identifier")
-                    else if is_text(dsp_rp_item) then
-                        set dsp_rp_item_text to dsp_rp_item
-                    else
-                        _dsp_fail("version prerelease identifiers must be text or numbers")
-                    end
-                    if dsp_rp_item_text is "" then
-                        _dsp_fail("version prerelease identifiers must not be empty")
-                    end
-                    set dsp_rp_parts to push(dsp_rp_parts, dsp_rp_item_text)
-                end
-                set dsp_rp_joined to text.join(dsp_rp_parts, ".")
+                set dsp_rp_joined to _dsp_record_join_identifiers(value.prerelease, "version prerelease")
                 if dsp_rp_joined is not "" then
                     _dsp_parse_prerelease(dsp_rp_joined)
                 end
@@ -366,21 +443,7 @@ module data_semver_parse
                 give back value.build
             end
             if is_list(value.build) then
-                set dsp_rb_parts to []
-                for each dsp_rb_item in value.build
-                    if is_number(dsp_rb_item) then
-                        set dsp_rb_item_text to _dsp_whole_component_text(dsp_rb_item, "build identifier")
-                    else if is_text(dsp_rb_item) then
-                        set dsp_rb_item_text to dsp_rb_item
-                    else
-                        _dsp_fail("version build identifiers must be text or numbers")
-                    end
-                    if dsp_rb_item_text is "" then
-                        _dsp_fail("version build identifiers must not be empty")
-                    end
-                    set dsp_rb_parts to push(dsp_rb_parts, dsp_rb_item_text)
-                end
-                set dsp_rb_joined to text.join(dsp_rb_parts, ".")
+                set dsp_rb_joined to _dsp_record_join_identifiers(value.build, "version build")
                 if dsp_rb_joined is not "" then
                     _dsp_parse_build(dsp_rb_joined)
                 end
@@ -421,14 +484,21 @@ module data_semver_parse
         end
         give back _dsp_parse_text(dsp_record_text)
     end
+    to _dsp_record_as_version(value)
+        if "text" is in keys(value) then
+            set dsp_rav_text to collections.field(value, "text")
+            if not is_text(dsp_rav_text) then
+                _dsp_fail("version text must be text")
+            end
+            if dsp_rav_text is not "" then
+                give back _dsp_parse_text(dsp_rav_text)
+            end
+        end
+        give back _dsp_record_to_version(value)
+    end
     to _dsp_as_version(value)
         if is_record(value) then
-            if "text" is in keys(value) then
-                if is_text(value.text) and value.text is not "" then
-                    give back _dsp_parse_text(value.text)
-                end
-            end
-            give back _dsp_record_to_version(value)
+            give back _dsp_record_as_version(value)
         end
         give back _dsp_parse_text(value)
     end
@@ -441,22 +511,15 @@ module data_semver_parse
         end
         give back 0
     end
-    to _dsp_character_rank(character)
-        set dsp_character_result to text.index_of("-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", character)
-        if dsp_character_result is nothing then
-            give back -1
-        end
-        give back dsp_character_result
-    end
-    to _dsp_compare_text(left, right)
+    to _dsp_compare_byte_lists(left, right)
         set dsp_compare_text_index to 0
         set dsp_compare_text_limit to length(left)
         if length(right) < dsp_compare_text_limit then
             set dsp_compare_text_limit to length(right)
         end
         while dsp_compare_text_index < dsp_compare_text_limit
-            set dsp_compare_text_left to _dsp_character_rank(text.slice(left, dsp_compare_text_index, 1))
-            set dsp_compare_text_right to _dsp_character_rank(text.slice(right, dsp_compare_text_index, 1))
+            set dsp_compare_text_left to left[dsp_compare_text_index]
+            set dsp_compare_text_right to right[dsp_compare_text_index]
             if dsp_compare_text_left < dsp_compare_text_right then
                 give back -1
             end
@@ -467,7 +530,10 @@ module data_semver_parse
         end
         give back _dsp_compare_numbers(length(left), length(right))
     end
-    to _dsp_compare_prerelease(left, right, left_numeric, right_numeric)
+    to _dsp_compare_text(left, right)
+        give back _dsp_compare_byte_lists(bytes.from_text(left), bytes.from_text(right))
+    end
+    to _dsp_compare_prerelease(left, right, left_numeric, right_numeric, left_bytes, right_bytes)
         set dsp_cp_limit to length(left)
         if length(right) < dsp_cp_limit then
             set dsp_cp_limit to length(right)
@@ -488,7 +554,7 @@ module data_semver_parse
             else if dsp_cp_right_number then
                 give back 1
             else
-                set dsp_cp_order to _dsp_compare_text(dsp_cp_left, dsp_cp_right)
+                set dsp_cp_order to _dsp_compare_byte_lists(left_bytes[dsp_cp_index], right_bytes[dsp_cp_index])
                 if dsp_cp_order is not 0 then
                     give back dsp_cp_order
                 end
@@ -521,7 +587,7 @@ module data_semver_parse
         if not dsp_compare_second_has_prerelease then
             give back -1
         end
-        give back _dsp_compare_prerelease(first.prerelease, second.prerelease, first.prerelease_numeric, second.prerelease_numeric)
+        give back _dsp_compare_prerelease(first.prerelease, second.prerelease, first.prerelease_numeric, second.prerelease_numeric, first.prerelease_bytes, second.prerelease_bytes)
     end
     to _dsp_partial_component(parts, position, label)
         if position >= length(parts) then
@@ -859,11 +925,16 @@ module data_semver_parse
             set dsp_token_body to text.slice(token, 1, length(token) - 1)
         end
         set dsp_token_body to _dsp_trim_ascii(dsp_token_body)
+        if starts_with(dsp_token_body, "=") then
+            if dsp_token_op is "<=" or dsp_token_op is ">=" or dsp_token_op is "=" then
+                _dsp_fail("range comparator '" + _dsp_error_token(token) + "' has an invalid operator")
+            end
+        end
         if length(dsp_token_body) is 0 then
             if dsp_token_op is "" then
                 give back []
             end
-            _dsp_fail("range comparator '" + token + "' is missing a version")
+            _dsp_fail("range comparator '" + _dsp_error_token(token) + "' is missing a version")
         end
         set dsp_token_partial to _dsp_parse_partial(dsp_token_body, "range comparator version")
         give back _dsp_expand_comparator(dsp_token_op, dsp_token_partial)
@@ -994,6 +1065,14 @@ module data_semver_parse
         end
         give back nothing
     end
+    to _dsp_branch_is_consistent(comparators)
+        try
+            _dsp_check_comparator_set(comparators)
+            give back yes
+        catch problem
+            give back no
+        end
+    end
     to _dsp_parse_range(range)
         set dsp_range_text to _dsp_require_text(range, "range")
         if length(dsp_range_text) > DSP_MAX_RANGE_LENGTH then
@@ -1003,11 +1082,21 @@ module data_semver_parse
         if length(dsp_range_trimmed) is 0 then
             give back [[]]
         end
-        set dsp_range_sets to []
-        for each dsp_range_part in text.split(dsp_range_trimmed, "||")
-            set dsp_range_set to _dsp_parse_comparator_set(dsp_range_part)
+        set dsp_range_parts to text.split(dsp_range_trimmed, "||")
+        if length(dsp_range_parts) is 1 then
+            set dsp_range_set to _dsp_parse_comparator_set(dsp_range_parts[0])
             _dsp_check_comparator_set(dsp_range_set)
-            set dsp_range_sets to push(dsp_range_sets, dsp_range_set)
+            give back [dsp_range_set]
+        end
+        set dsp_range_sets to []
+        for each dsp_range_part in dsp_range_parts
+            set dsp_range_set to _dsp_parse_comparator_set(dsp_range_part)
+            if _dsp_branch_is_consistent(dsp_range_set) then
+                append("dsp_range_sets", dsp_range_set)
+            end
+        end
+        if length(dsp_range_sets) is 0 then
+            _dsp_fail("range is contradictory")
         end
         give back dsp_range_sets
     end
@@ -1077,12 +1166,7 @@ module data_semver_parse
     end
     to semver_parse(version)
         if is_record(version) then
-            if "text" is in keys(version) then
-                if is_text(version.text) and version.text is not "" then
-                    give back _dsp_parse_text(version.text)
-                end
-            end
-            give back _dsp_record_to_version(version)
+            give back _dsp_record_as_version(version)
         end
         give back _dsp_parse_text(version)
     end
@@ -1133,19 +1217,19 @@ module data_semver_parse
                 set dsp_msv_right_index to dsp_msv_middle
                 while dsp_msv_left_index < dsp_msv_middle and dsp_msv_right_index < dsp_msv_end
                     if _dsp_compare_versions(dsp_msv_current[dsp_msv_left_index], dsp_msv_current[dsp_msv_right_index]) <= 0 then
-                        set dsp_msv_next to push(dsp_msv_next, dsp_msv_current[dsp_msv_left_index])
+                        append("dsp_msv_next", dsp_msv_current[dsp_msv_left_index])
                         set dsp_msv_left_index to dsp_msv_left_index + 1
                     else
-                        set dsp_msv_next to push(dsp_msv_next, dsp_msv_current[dsp_msv_right_index])
+                        append("dsp_msv_next", dsp_msv_current[dsp_msv_right_index])
                         set dsp_msv_right_index to dsp_msv_right_index + 1
                     end
                 end
                 while dsp_msv_left_index < dsp_msv_middle
-                    set dsp_msv_next to push(dsp_msv_next, dsp_msv_current[dsp_msv_left_index])
+                    append("dsp_msv_next", dsp_msv_current[dsp_msv_left_index])
                     set dsp_msv_left_index to dsp_msv_left_index + 1
                 end
                 while dsp_msv_right_index < dsp_msv_end
-                    set dsp_msv_next to push(dsp_msv_next, dsp_msv_current[dsp_msv_right_index])
+                    append("dsp_msv_next", dsp_msv_current[dsp_msv_right_index])
                     set dsp_msv_right_index to dsp_msv_right_index + 1
                 end
                 set dsp_msv_start to dsp_msv_end
@@ -1155,18 +1239,67 @@ module data_semver_parse
         end
         give back dsp_msv_current
     end
+    to _dsp_input_cost(value)
+        if is_text(value) then
+            give back length(value)
+        end
+        if not is_record(value) then
+            give back 0
+        end
+        set dsp_ic_cost to 0
+        for each dsp_ic_field in ["text", "original", "major_text", "minor_text", "patch_text", "prerelease_text", "build_text"]
+            if dsp_ic_field is in keys(value) then
+                set dsp_ic_field_value to collections.field(value, dsp_ic_field)
+                if is_text(dsp_ic_field_value) then
+                    set dsp_ic_cost to dsp_ic_cost + length(dsp_ic_field_value)
+                end
+            end
+        end
+        for each dsp_ic_list_name in ["prerelease", "build"]
+            if dsp_ic_list_name is in keys(value) then
+                set dsp_ic_list_value to collections.field(value, dsp_ic_list_name)
+                if is_list(dsp_ic_list_value) then
+                    set dsp_ic_cost to dsp_ic_cost + length(dsp_ic_list_value)
+                    for each dsp_ic_item in dsp_ic_list_value
+                        if is_text(dsp_ic_item) then
+                            set dsp_ic_cost to dsp_ic_cost + length(dsp_ic_item)
+                        else if is_number(dsp_ic_item) then
+                            set dsp_ic_cost to dsp_ic_cost + length(to_text(dsp_ic_item))
+                        else
+                            set dsp_ic_cost to dsp_ic_cost + 1
+                        end
+                    end
+                end
+            end
+        end
+        give back dsp_ic_cost
+    end
+    to _dsp_check_version_list_budget(versions)
+        if length(versions) > DSP_MAX_VERSION_LIST then
+            _dsp_fail("versions must not contain more than " + to_text(DSP_MAX_VERSION_LIST) + " entries")
+        end
+        set dsp_vlb_total to 0
+        for each dsp_vlb_value in versions
+            set dsp_vlb_total to dsp_vlb_total + _dsp_input_cost(dsp_vlb_value)
+            if dsp_vlb_total > DSP_MAX_VERSION_LIST_CHARS then
+                _dsp_fail("versions must not exceed " + to_text(DSP_MAX_VERSION_LIST_CHARS) + " total characters")
+            end
+        end
+        give back nothing
+    end
     to semver_sort(versions)
         if not is_list(versions) then
             _dsp_fail("versions must be a list")
         end
+        _dsp_check_version_list_budget(versions)
         set dsp_sort_versions to []
         for each dsp_sort_value in versions
-            set dsp_sort_versions to push(dsp_sort_versions, _dsp_as_version(dsp_sort_value))
+            append("dsp_sort_versions", _dsp_as_version(dsp_sort_value))
         end
         set dsp_sort_result to _dsp_merge_sort_versions(dsp_sort_versions)
         set dsp_sort_texts to []
         for each dsp_sort_version in dsp_sort_result
-            set dsp_sort_texts to push(dsp_sort_texts, dsp_sort_version.text)
+            append("dsp_sort_texts", dsp_sort_version.text)
         end
         give back dsp_sort_texts
     end
@@ -1174,6 +1307,7 @@ module data_semver_parse
         if not is_list(versions) then
             _dsp_fail("versions must be a list")
         end
+        _dsp_check_version_list_budget(versions)
         set dsp_max_sets to _dsp_parse_range(range)
         set dsp_max_found to nothing
         for each dsp_max_value in versions
