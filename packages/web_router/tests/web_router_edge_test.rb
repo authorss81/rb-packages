@@ -1,0 +1,449 @@
+// Slice 3 edge-case tests for web_router. These complement the nominal,
+// hardening and stress suites with adversarial request targets, malformed
+// text, percent-decoding boundaries, parameter naming, precedence, registry
+// detachment and bounded large-input checks. Every existing behaviour is
+// preserved; the only new rejection is for raw ASCII control characters,
+// which are never valid in an HTTP request-target or route pattern.
+
+test "web_router edge: raw ASCII control characters are rejected"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    to wr_e_reject_pattern(value)
+        try
+            R.add_route(router, "GET", value, "h")
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_e_reject_pattern("/x" + bytes.text([1])) to be yes
+    expect wr_e_reject_pattern("/x" + bytes.text([9])) to be yes
+    expect wr_e_reject_pattern("/x" + bytes.text([31])) to be yes
+    expect wr_e_reject_pattern("/x" + bytes.text([127])) to be yes
+
+    to wr_e_reject_path(value)
+        try
+            R.match_route(router, "GET", value)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_e_reject_path("/f/a" + bytes.text([1])) to be yes
+    expect wr_e_reject_path("/f/a" + bytes.text([9])) to be yes
+    expect wr_e_reject_path("/f/a" + bytes.text([127])) to be yes
+
+    to wr_e_reject_method(value)
+        try
+            R.add_route(router, value, "/m", "m")
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_e_reject_method("GET" + bytes.text([9])) to be yes
+    expect wr_e_reject_method("GET" + bytes.text([127])) to be yes
+
+    to wr_e_reject_segments(value)
+        try
+            R.split_segments(value)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_e_reject_segments("a" + bytes.text([1]) + "b") to be yes
+    expect wr_e_reject_segments("a" + bytes.text([127]) + "b") to be yes
+end
+
+test "web_router edge: percent-encoded controls are allowed in captures"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    expect R.match_route(router, "GET", "/f/%09").params.v to be bytes.text([9])
+    expect R.match_route(router, "GET", "/f/%7F").params.v to be bytes.text([127])
+    expect R.match_route(router, "GET", "/f/%1F").params.v to be bytes.text([31])
+end
+
+test "web_router edge: percent escapes decode at every boundary position"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    expect R.match_route(router, "GET", "/f/%41").params.v to be "A"
+    expect R.match_route(router, "GET", "/f/x%41").params.v to be "xA"
+    expect R.match_route(router, "GET", "/f/%41x").params.v to be "Ax"
+    expect R.match_route(router, "GET", "/f/%41%42").params.v to be "AB"
+    expect R.match_route(router, "GET", "/f/%4").params.v to be "%4"
+    expect R.match_route(router, "GET", "/f/%").params.v to be "%"
+    expect R.match_route(router, "GET", "/f/%%").params.v to be "%%"
+    expect R.match_route(router, "GET", "/f/%41%").params.v to be "A%"
+    expect R.match_route(router, "GET", "/f/%G1").params.v to be "%G1"
+    expect R.match_route(router, "GET", "/f/%2F").params.v to be "/"
+end
+
+test "web_router edge: encoded slash and backslash stay inside one parameter"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    expect R.match_route(router, "GET", "/f/a%2Fb").params.v to be "a/b"
+    expect R.match_route(router, "GET", "/f/a%5Cb").params.v to be "a\\b"
+    expect R.match_route(router, "GET", "/f/a/b").matched to be no
+end
+
+test "web_router edge: dot segments are preserved and never traversed"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/a/:x/b", "dotted")
+    set router to R.add_route(router, "GET", "/static", "static")
+
+    expect R.match_route(router, "GET", "/a/../b").params.x to be ".."
+    expect R.match_route(router, "GET", "/a/./b").params.x to be "."
+    expect R.match_route(router, "GET", "/static/..").status to be 404
+    expect R.match_route(router, "GET", "/a/%2E%2E/b").params.x to be ".."
+end
+
+test "web_router edge: parameter names allow underscores, digits and hyphens"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/u/:user-id/:_id/:User9", "u")
+    set result to R.match_route(router, "GET", "/u/1/2/bob")
+    expect result.matched to be yes
+    expect collections.field(result.params, "user-id") to be "1"
+    expect result.params._id to be "2"
+    expect result.params.User9 to be "bob"
+end
+
+test "web_router edge: case-insensitive unicode static segments"
+    import web_router as R
+    set router to R.new_router({case_sensitive: no})
+    set router to R.add_route(router, "GET", "/Café/:id", "cafe")
+
+    expect R.match_route(router, "GET", "/café/1").handler to be "cafe"
+    expect R.match_route(router, "GET", "/CAFÉ/2").handler to be "cafe"
+    expect R.match_route(router, "GET", "/caf%C3%A9/3").handler to be "cafe"
+end
+
+test "web_router edge: unknown options are ignored and nothing means defaults"
+    import web_router as R
+    expect R.new_router({unknown: 1}).case_sensitive to be yes
+    expect R.new_router({case_sensitive: " off ", extra: []}).case_sensitive to be no
+    expect R.new_router(nothing).case_sensitive to be yes
+end
+
+test "web_router edge: surrounding whitespace is trimmed from methods and paths"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "  get  ", "/x", "x")
+
+    expect router.routes[0].methods to be ["GET"]
+    expect R.match_route(router, " get ", "  /x  ").handler to be "x"
+end
+
+test "web_router edge: wildcard aliases and duplicate methods collapse"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, ["any", "all", "*"], "/a", "a")
+    set router to R.add_route(router, ["get", "GET", "get"], "/b", "b")
+
+    expect router.routes[0].methods to be ["*"]
+    expect router.routes[1].methods to be ["GET"]
+end
+
+test "web_router edge: invalid method is rejected even beside a wildcard"
+    import web_router as R
+    set router to R.new_router()
+
+    to wr_e_reject_method_list(value)
+        try
+            R.add_route(router, value, "/a", "a")
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_e_reject_method_list(["*", "BAD METHOD"]) to be yes
+    expect wr_e_reject_method_list(["*", ""]) to be yes
+    expect wr_e_reject_method_list([]) to be yes
+end
+
+test "web_router edge: route records keep metadata and arbitrary handlers"
+    import web_router as R
+    set router to R.new_router()
+    set handler to {kind: "record", nested: [1, 2, 3]}
+    set router to R.add_route(router, {method: "GET", path: "/m", handler: handler, name: "meta"})
+
+    expect router.routes[0].name to be "meta"
+    expect R.match_route(router, "GET", "/m").handler.kind to be "record"
+    expect R.match_route(router, "GET", "/m").handler.nested[2] to be 3
+end
+
+test "web_router edge: allowed_methods is empty for unknown paths"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/x", "x")
+
+    expect R.allowed_methods(router, "/nope") to be []
+    expect R.allowed_methods(router, "/x") to be ["GET", "HEAD"]
+end
+
+test "web_router edge: identical routes keep the first registration"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/dup", "first")
+    set router to R.add_route(router, "GET", "/dup", "second")
+
+    expect R.route_count(router) to be 2
+    expect R.match_route(router, "GET", "/dup").handler to be "first"
+end
+
+test "web_router edge: documented HEAD precedence over GET fallback"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/h", "get")
+    set router to R.add_route(router, "*", "/h", "any")
+    set result to R.match_route(router, "HEAD", "/h")
+
+    expect result.handler to be "any"
+    expect result.route_method to be "HEAD"
+    expect result.head_fallback to be no
+end
+
+test "web_router edge: explicit HEAD route beats wildcard and GET"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/h", "get")
+    set router to R.add_route(router, "*", "/h", "any")
+    set router to R.add_route(router, "HEAD", "/h", "head")
+    set result to R.match_route(router, "HEAD", "/h")
+
+    expect result.handler to be "head"
+    expect result.route_method to be "HEAD"
+    expect result.head_fallback to be no
+end
+
+test "web_router edge: long segments and deep catch-all paths"
+    import web_router as R
+    set router to R.new_router()
+    set long to ""
+    set index to 0
+    while index < 2000
+        set long to long + "a"
+        set index to index + 1
+    end
+    set router to R.add_route(router, "GET", "/long/:value", "long")
+    expect R.match_route(router, "GET", "/long/" + long).params.value to be long
+
+    set router to R.add_route(router, "GET", "/deep/*rest", "deep")
+    set path to "/deep"
+    set index to 0
+    while index < 200
+        set path to path + "/s" + to_text(index)
+        set index to index + 1
+    end
+    set deep to R.match_route(router, "GET", path)
+    expect deep.matched to be yes
+    expect deep.handler to be "deep"
+    expect text.contains(deep.params.rest, "s0") to be yes
+    expect text.contains(deep.params.rest, "s199") to be yes
+end
+
+test "web_router edge: long request segments, methods and escapes stay linear"
+    import web_router as R
+    set long to "a"
+    set index to 0
+    while index < 16
+        set long to long + long
+        set index to index + 1
+    end
+
+    set empty_router to R.new_router()
+    expect R.match_route(empty_router, "GET", "/" + long).status to be 404
+
+    set router to R.add_route(empty_router, "GET", "/f/:v", "f")
+    set result to R.match_route(router, "GET", "/f/" + long)
+    expect result.matched to be yes
+    expect length(result.params.v) to be length(long)
+
+    set encoded to "%41"
+    set index to 0
+    while index < 14
+        set encoded to encoded + encoded
+        set index to index + 1
+    end
+    set decoded to R.match_route(router, "GET", "/f/" + encoded)
+    expect decoded.matched to be yes
+    expect length(decoded.params.v) to be 16384
+
+    set method to "A"
+    set index to 0
+    while index < 16
+        set method to method + method
+        set index to index + 1
+    end
+    expect R.match_route(router, method, "/f/x").status to be 404
+end
+
+test "web_router edge: long parameter names and catch-all stars register linearly"
+    import web_router as R
+    set name to "a"
+    set index to 0
+    while index < 15
+        set name to name + name
+        set index to index + 1
+    end
+
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/:" + name, "param")
+    expect length(router.routes[0].param_names[0]) to be length(name)
+    expect R.match_route(router, "GET", "/value").matched to be yes
+
+    set stars to "*"
+    set index to 0
+    while index < 15
+        set stars to stars + stars
+        set index to index + 1
+    end
+    set router to R.add_route(router, "GET", "/" + stars, "stars")
+    expect router.routes[1].param_names[0] to be "wildcard"
+    expect R.match_route(router, "GET", "/any/deep").handler to be "stars"
+end
+
+test "web_router edge: trailing and repeated slashes normalize"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/a/", "a")
+
+    expect R.match_route(router, "GET", "/a").handler to be "a"
+    expect R.match_route(router, "GET", "/a/").handler to be "a"
+    expect R.match_route(router, "GET", "//a///").handler to be "a"
+    expect R.match_route(router, "GET", "///").status to be 404
+end
+
+test "web_router edge: path-only and nil-method request forms"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/x", "x")
+
+    expect R.match_route(router, "/x").handler to be "x"
+    expect R.match_route(router, nothing, "/x").handler to be "x"
+    expect R.match_route(router, "/x", "GET").handler to be "x"
+end
+
+test "web_router edge: encoded pattern first segment matches both hex cases"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/a%3Fb/:id", "q")
+    set router to R.add_route(router, "GET", "/a%23b/:id", "h")
+
+    expect R.match_route(router, "GET", "/a%3Fb/1").handler to be "q"
+    expect R.match_route(router, "GET", "/a%3fb/1").handler to be "q"
+    expect R.match_route(router, "GET", "/a%23b/1").handler to be "h"
+    expect R.match_route(router, "GET", "/a%23b/1?x=1").handler to be "h"
+end
+
+test "web_router edge: malformed UTF-8 sequences remain literal"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    expect R.match_route(router, "GET", "/f/%C0%AF").params.v to be "%C0%AF"
+    expect R.match_route(router, "GET", "/f/%ED%A0%80").params.v to be "%ED%A0%80"
+    expect R.match_route(router, "GET", "/f/%80").params.v to be "%80"
+    expect R.match_route(router, "GET", "/f/%C3").params.v to be "%C3"
+end
+
+test "web_router edge: NUL is sanitized in optional and wildcard captures"
+    import web_router as R
+    set replacement to bytes.text([239, 191, 189])
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/o/:v?", "o")
+    set router to R.add_route(router, "GET", "/w/*rest", "w")
+
+    expect R.match_route(router, "GET", "/o/a%00b").params.v to be "a" + replacement + "b"
+    expect R.match_route(router, "GET", "/w/a%00b").params.rest to be "a" + replacement + "b"
+    expect text.contains(R.match_route(router, "GET", "/w/%00").params.rest, bytes.text([0])) to be no
+end
+
+test "web_router edge: matrix parameters stay inside their segment"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/a;v=1/:id", "matrix")
+
+    set result to R.match_route(router, "GET", "/a;v=1/7?x=1")
+    expect result.matched to be yes
+    expect result.handler to be "matrix"
+    expect result.params.id to be "7"
+    expect R.match_route(router, "GET", "/a/7").status to be 404
+end
+
+test "web_router edge: query strings may contain slashes without changing the path"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/a/:id", "a")
+
+    set result to R.match_route(router, "GET", "/a/1?next=/b/c#frag/too")
+    expect result.matched to be yes
+    expect result.path to be "/a/1"
+    expect result.params.id to be "1"
+end
+
+test "web_router edge: encoded query and fragment markers stay in captures"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/q/:v", "q")
+
+    expect R.match_route(router, "GET", "/q/x%3Fy").params.v to be "x?y"
+    expect R.match_route(router, "GET", "/q/x%23y").params.v to be "x#y"
+    expect R.match_route(router, "GET", "/q/x%3Fy?real=1").params.v to be "x?y"
+end
+
+test "web_router edge: zero-length optional and catch-all precedence at root"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/*rest", "wild")
+    set router to R.add_route(router, "GET", "/:id?", "optional")
+    set router to R.add_route(router, "GET", "/", "home")
+
+    expect R.match_route(router, "GET", "/").handler to be "home"
+    expect R.match_route(router, "GET", "/x").handler to be "optional"
+    expect R.match_route(router, "GET", "/x/y").handler to be "wild"
+    expect R.match_route(router, "GET", "/x/y").params.rest to be "x/y"
+end
+
+test "web_router edge: method_allowed supports both orders and wildcards"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/x", "x")
+    set router to R.add_route(router, "*", "/any", "any")
+
+    expect R.method_allowed(router, "GET", "/x") to be yes
+    expect R.method_allowed(router, "/x", "GET") to be yes
+    expect R.method_allowed(router, "POST", "/x") to be no
+    expect R.method_allowed(router, "BREW", "/any") to be yes
+    expect R.method_allowed(router, "/any", "BREW") to be yes
+end
+
+test "web_router edge: released snapshots stay detached when ids are reused"
+    import web_router as R
+    set old to R.new_router()
+    set old to R.add_route(old, "GET", "/old", "old")
+    R.release_router(old)
+
+    set live to R.new_router()
+    set live to R.add_route(live, "GET", "/live", "live")
+
+    set old to R.add_route(old, "GET", "/late", "late")
+    expect R.match_route(old, "GET", "/late").handler to be "late"
+    expect R.match_route(live, "GET", "/late").status to be 404
+    expect R.match_route(live, "GET", "/live").handler to be "live"
+
+    set old to R.clear_routes(old)
+    expect R.route_count(old) to be 0
+    expect R.match_route(old, "GET", "/late").status to be 404
+    expect R.match_route(live, "GET", "/live").handler to be "live"
+end

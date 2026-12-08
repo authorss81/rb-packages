@@ -32,12 +32,27 @@ module web_router
         give back nothing
     end
 
+    to _wr_has_control_byte(value)
+        for each wr_hcb_byte in bytes.from_text(value)
+            if wr_hcb_byte < 32 then
+                give back yes
+            end
+            if wr_hcb_byte is 127 then
+                give back yes
+            end
+        end
+        give back no
+    end
+
     to _wr_require_text(value, label)
         if not is_text(value) then
             _wr_fail(label + " must be text")
         end
         if text.contains(value, WR_NUL) then
             _wr_fail(label + " must not contain a NUL character")
+        end
+        if _wr_has_control_byte(value) then
+            _wr_fail(label + " must not contain ASCII control characters")
         end
         give back value
     end
@@ -199,44 +214,65 @@ module web_router
         give back no
     end
 
-    to _wr_char_is_name_start(character)
-        if character is "" then
-            give back no
+    to _wr_name_start_byte(byte)
+        if byte >= 65 and byte <= 90 then
+            give back yes
         end
-        if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", character) is nothing then
-            give back no
+        if byte >= 97 and byte <= 122 then
+            give back yes
         end
-        give back yes
+        if byte is 95 then
+            give back yes
+        end
+        give back no
     end
 
-    to _wr_char_is_name_part(character)
-        if character is "" then
-            give back no
+    to _wr_name_part_byte(byte)
+        if _wr_name_start_byte(byte) then
+            give back yes
         end
-        if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789-", character) is nothing then
-            give back no
+        if byte >= 48 and byte <= 57 then
+            give back yes
         end
-        give back yes
+        if byte is 45 then
+            give back yes
+        end
+        give back no
     end
 
     to _wr_valid_param_name(name)
         if not is_text(name) then
             give back no
         end
-        if name is "" then
+        set wr_vpn_bytes to bytes.from_text(name)
+        set wr_vpn_total to length(wr_vpn_bytes)
+        if wr_vpn_total is 0 then
             give back no
         end
-        if not _wr_char_is_name_start(text.slice(name, 0, 1)) then
+        if not _wr_name_start_byte(wr_vpn_bytes[0]) then
             give back no
         end
         set wr_vpn_index to 1
-        while wr_vpn_index < length(name)
-            if not _wr_char_is_name_part(text.slice(name, wr_vpn_index, 1)) then
+        while wr_vpn_index < wr_vpn_total
+            if not _wr_name_part_byte(wr_vpn_bytes[wr_vpn_index]) then
                 give back no
             end
             set wr_vpn_index to wr_vpn_index + 1
         end
         give back yes
+    end
+
+    to _wr_method_token_byte(byte)
+        if byte >= 65 and byte <= 90 then
+            give back yes
+        end
+        if byte >= 48 and byte <= 57 then
+            give back yes
+        end
+        if byte is 33 or byte is 35 or byte is 36 or byte is 37 or byte is 38 or byte is 39 or byte is 42 or byte is 43 or byte is 45 or byte is 46 or byte is 94 or byte is 95 or byte is 96 or byte is 124 or byte is 126 then
+            give back yes
+        end
+        give back no
     end
 
     to _wr_normalize_method(method)
@@ -248,10 +284,11 @@ module web_router
         if wr_nm_upper is "ANY" or wr_nm_upper is "ALL" or wr_nm_upper is "*" then
             give back "*"
         end
+        set wr_nm_bytes to bytes.from_text(wr_nm_upper)
+        set wr_nm_total to length(wr_nm_bytes)
         set wr_nm_index to 0
-        while wr_nm_index < length(wr_nm_upper)
-            set wr_nm_character to text.slice(wr_nm_upper, wr_nm_index, 1)
-            if text.index_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~", wr_nm_character) is nothing then
+        while wr_nm_index < wr_nm_total
+            if not _wr_method_token_byte(wr_nm_bytes[wr_nm_index]) then
                 _wr_fail("a route method may only contain RFC 9110 token characters")
             end
             set wr_nm_index to wr_nm_index + 1
@@ -350,10 +387,16 @@ module web_router
                 if wr_pp_wildcard then
                     _wr_fail("a route pattern may contain only one catch-all parameter")
                 end
-                set wr_pp_name to text.slice(wr_pp_part, 1, length(wr_pp_part) - 1)
-                while starts_with(wr_pp_name, "*")
-                    set wr_pp_name to text.slice(wr_pp_name, 1, length(wr_pp_name) - 1)
+                set wr_pp_star_name to text.slice(wr_pp_part, 1, length(wr_pp_part) - 1)
+                set wr_pp_star_bytes to bytes.from_text(wr_pp_star_name)
+                set wr_pp_star_index to 0
+                while wr_pp_star_index < length(wr_pp_star_bytes)
+                    if wr_pp_star_bytes[wr_pp_star_index] is not 42 then
+                        break
+                    end
+                    set wr_pp_star_index to wr_pp_star_index + 1
                 end
+                set wr_pp_name to text.slice(wr_pp_star_name, wr_pp_star_index, length(wr_pp_star_name) - wr_pp_star_index)
                 if wr_pp_name is "" then
                     set wr_pp_name to "wildcard"
                 end
@@ -387,12 +430,17 @@ module web_router
         }
     end
 
-    to _wr_hex_value(character)
-        set wr_hv_digit to text.index_of("0123456789abcdef", lowercase(character))
-        if wr_hv_digit is nothing then
-            give back nothing
+    to _wr_hex_byte(byte)
+        if byte >= 48 and byte <= 57 then
+            give back byte - 48
         end
-        give back wr_hv_digit
+        if byte >= 65 and byte <= 70 then
+            give back byte - 55
+        end
+        if byte >= 97 and byte <= 102 then
+            give back byte - 87
+        end
+        give back nothing
     end
 
     to _wr_bytes_to_text_or_nothing(byte_list)
@@ -403,46 +451,97 @@ module web_router
         end
     end
 
+    to _wr_chunk_starts_escape(chunk)
+        set wr_cse_bytes to bytes.from_text(chunk)
+        if length(wr_cse_bytes) < 2 then
+            give back no
+        end
+        if _wr_hex_byte(wr_cse_bytes[0]) is nothing then
+            give back no
+        end
+        if _wr_hex_byte(wr_cse_bytes[1]) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
     to _wr_percent_decode_safe(value)
-        set wr_pds_output to ""
-        set wr_pds_index to 0
-        set wr_pds_total to length(value)
-        while wr_pds_index < wr_pds_total
-            set wr_pds_character to text.slice(value, wr_pds_index, 1)
-            set wr_pds_high to nothing
-            set wr_pds_low to nothing
-            if wr_pds_character is "%" and wr_pds_index + 2 < wr_pds_total then
-                set wr_pds_high to _wr_hex_value(text.slice(value, wr_pds_index + 1, 1))
-                set wr_pds_low to _wr_hex_value(text.slice(value, wr_pds_index + 2, 1))
-            end
-            if wr_pds_high is not nothing and wr_pds_low is not nothing then
-                set wr_pds_bytes to []
-                set wr_pds_start to wr_pds_index
-                while wr_pds_index + 2 < wr_pds_total
-                    set wr_pds_run_character to text.slice(value, wr_pds_index, 1)
-                    if wr_pds_run_character is not "%" then
-                        break
+        if text.index_of(value, "%") is nothing then
+            give back value
+        end
+        set wr_pds_chunks to text.split(value, "%")
+        set wr_pds_count to length(wr_pds_chunks)
+        set wr_pds_parts to []
+        set wr_pds_first to wr_pds_chunks[0]
+        if wr_pds_first is not "" then
+            set wr_pds_parts to push(wr_pds_parts, wr_pds_first)
+        end
+        set wr_pds_index to 1
+        set wr_pds_cursor to length(wr_pds_first) + 1
+        while wr_pds_index < wr_pds_count
+            set wr_pds_chunk to wr_pds_chunks[wr_pds_index]
+            if _wr_chunk_starts_escape(wr_pds_chunk) then
+                set wr_pds_run_start to wr_pds_cursor - 1
+                if length(wr_pds_chunk) is 2 then
+                    set wr_pds_scan to wr_pds_index + 1
+                    set wr_pds_scan_cursor to wr_pds_cursor + 3
+                    while wr_pds_scan < wr_pds_count
+                        set wr_pds_next to wr_pds_chunks[wr_pds_scan]
+                        if length(wr_pds_next) is not 2 then
+                            break
+                        end
+                        if not _wr_chunk_starts_escape(wr_pds_next) then
+                            break
+                        end
+                        set wr_pds_scan to wr_pds_scan + 1
+                        set wr_pds_scan_cursor to wr_pds_scan_cursor + 3
                     end
-                    set wr_pds_run_high to _wr_hex_value(text.slice(value, wr_pds_index + 1, 1))
-                    set wr_pds_run_low to _wr_hex_value(text.slice(value, wr_pds_index + 2, 1))
-                    if wr_pds_run_high is nothing or wr_pds_run_low is nothing then
-                        break
+                    if wr_pds_scan < wr_pds_count then
+                        set wr_pds_final to wr_pds_chunks[wr_pds_scan]
+                        if _wr_chunk_starts_escape(wr_pds_final) then
+                            set wr_pds_run_end to wr_pds_scan_cursor + 2
+                            set wr_pds_tail to text.slice(wr_pds_final, 2, length(wr_pds_final) - 2)
+                            set wr_pds_next_index to wr_pds_scan + 1
+                            set wr_pds_next_cursor to wr_pds_scan_cursor + length(wr_pds_final) + 1
+                        else
+                            set wr_pds_run_end to wr_pds_scan_cursor - 1
+                            set wr_pds_tail to nothing
+                            set wr_pds_next_index to wr_pds_scan
+                            set wr_pds_next_cursor to wr_pds_scan_cursor
+                        end
+                    else
+                        set wr_pds_run_end to wr_pds_scan_cursor - 1
+                        set wr_pds_tail to nothing
+                        set wr_pds_next_index to wr_pds_scan
+                        set wr_pds_next_cursor to wr_pds_scan_cursor
                     end
-                    set wr_pds_bytes to push(wr_pds_bytes, wr_pds_run_high * 16 + wr_pds_run_low)
-                    set wr_pds_index to wr_pds_index + 3
-                end
-                set wr_pds_text to _wr_bytes_to_text_or_nothing(wr_pds_bytes)
-                if wr_pds_text is nothing then
-                    set wr_pds_output to wr_pds_output + text.slice(value, wr_pds_start, wr_pds_index - wr_pds_start)
                 else
-                    set wr_pds_output to wr_pds_output + wr_pds_text
+                    set wr_pds_run_end to wr_pds_cursor + 2
+                    set wr_pds_tail to text.slice(wr_pds_chunk, 2, length(wr_pds_chunk) - 2)
+                    set wr_pds_next_index to wr_pds_index + 1
+                    set wr_pds_next_cursor to wr_pds_cursor + length(wr_pds_chunk) + 1
                 end
+                set wr_pds_raw_run to text.slice(value, wr_pds_run_start, wr_pds_run_end - wr_pds_run_start)
+                set wr_pds_hex to text.replace(wr_pds_raw_run, "%", "")
+                set wr_pds_run_bytes to hex.decode(wr_pds_hex)
+                set wr_pds_text to _wr_bytes_to_text_or_nothing(wr_pds_run_bytes)
+                if wr_pds_text is nothing then
+                    set wr_pds_parts to push(wr_pds_parts, wr_pds_raw_run)
+                else
+                    set wr_pds_parts to push(wr_pds_parts, wr_pds_text)
+                end
+                if wr_pds_tail is not nothing and wr_pds_tail is not "" then
+                    set wr_pds_parts to push(wr_pds_parts, wr_pds_tail)
+                end
+                set wr_pds_index to wr_pds_next_index
+                set wr_pds_cursor to wr_pds_next_cursor
             else
-                set wr_pds_output to wr_pds_output + wr_pds_character
+                set wr_pds_parts to push(wr_pds_parts, "%" + wr_pds_chunk)
+                set wr_pds_cursor to wr_pds_cursor + length(wr_pds_chunk) + 1
                 set wr_pds_index to wr_pds_index + 1
             end
         end
-        give back wr_pds_output
+        give back text.join(wr_pds_parts, "")
     end
 
     to _wr_percent_decode(value)
@@ -473,6 +572,13 @@ module web_router
             set wr_po_text to "/"
         end
         give back wr_po_text
+    end
+
+    to _wr_canonical_path(segments)
+        if length(segments) is 0 then
+            give back "/"
+        end
+        give back "/" + text.join(segments, "/")
     end
 
     to _wr_looks_like_path(value)
@@ -841,6 +947,9 @@ module web_router
     to match_route(router, method, path)
         if path is nothing then
             if is_text(method) then
+                if _wr_is_known_method(method) then
+                    _wr_fail("a request path is required for method '" + trim(method) + "'")
+                end
                 set path to method
                 set method to "GET"
             end
@@ -856,8 +965,9 @@ module web_router
             set method to "GET"
         end
         set wr_mr_method to _wr_normalize_method(method)
-        set wr_mr_path to _wr_path_only(path)
-        set wr_mr_segments to split_segments(wr_mr_path)
+        set wr_mr_raw_path to _wr_path_only(path)
+        set wr_mr_segments to split_segments(wr_mr_raw_path)
+        set wr_mr_path to _wr_canonical_path(wr_mr_segments)
         set wr_mr_router to _wr_find(router)
 
         set wr_mr_allowed to []
@@ -941,6 +1051,7 @@ module web_router
                 status: 200,
                 method_allowed: yes,
                 path: wr_mr_path,
+                raw_path: wr_mr_raw_path,
                 method: wr_mr_method,
                 route_method: wr_mr_best_method,
                 head_fallback: wr_mr_best_head_fallback,
@@ -957,6 +1068,7 @@ module web_router
                 status: 405,
                 method_allowed: no,
                 path: wr_mr_path,
+                raw_path: wr_mr_raw_path,
                 method: wr_mr_method,
                 route_method: nothing,
                 head_fallback: no,
@@ -972,6 +1084,7 @@ module web_router
             status: 404,
             method_allowed: no,
             path: wr_mr_path,
+            raw_path: wr_mr_raw_path,
             method: wr_mr_method,
             route_method: nothing,
             head_fallback: no,
@@ -1006,12 +1119,16 @@ module web_router
             set wr_ma_method to first
             set wr_ma_path to second
         end
+        if wr_ma_path is nothing then
+            _wr_fail("a request path is required")
+        end
         set wr_ma_result to match_route(router, wr_ma_method, wr_ma_path)
         give back wr_ma_result.method_allowed
     end
 
     to allowed_methods(router, path)
-        set wr_am_result to match_route(router, "GET", path)
+        set wr_am_path to _wr_require_text(path, "a request path")
+        set wr_am_result to match_route(router, "GET", wr_am_path)
         give back wr_am_result.allowed_methods
     end
 

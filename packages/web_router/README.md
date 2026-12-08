@@ -202,10 +202,13 @@ R.release_router(router)
 ## Errors
 
 Malformed input raises a catchable Redblue runtime error. This includes
-non-text routers, paths, methods or patterns; NUL characters; invalid method
-characters; a missing handler in the two-argument short form; empty or duplicate
-parameter names; misplaced optional or catch-all segments; and patterns
-containing `#`. Use `try`/`catch` when input is untrusted.
+non-text routers, paths, methods or patterns; NUL and other raw ASCII control
+characters; invalid method characters; a missing handler in the two-argument
+short form; empty or duplicate parameter names; misplaced optional or catch-all
+segments; and patterns containing `#`. Percent-encoded control bytes such as
+`%09` or `%7F` are still decoded normally inside captures; only raw control
+characters in the method, pattern or request target are rejected. Use
+`try`/`catch` when input is untrusted.
 
 ## Scope
 
@@ -224,5 +227,6 @@ Semantics. The implementation is original pure Redblue.
 ```sh
 rb test packages/web_router/tests/web_router_test.rb
 rb test packages/web_router/tests/web_router_hardening_test.rb
+rb test packages/web_router/tests/web_router_edge_test.rb
 rb test packages/web_router/tests/web_router_stress_test.rb
 ```

@@ -278,6 +278,76 @@ test "web_router hardening: malformed paths and routers are rejected"
     expect wr_h_reject_router({routes: "not-a-list"}) to be yes
 end
 
+test "web_router hardening: result paths are canonical slash-normalized"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/admin/secret", "secret")
+    set router to R.add_route(router, "GET", "/a/:x/b", "dotted")
+
+    set repeated to R.match_route(router, "GET", "//admin///secret/?x=1")
+    expect repeated.matched to be yes
+    expect repeated.path to be "/admin/secret"
+    expect repeated.raw_path to be "//admin///secret/"
+
+    set relative to R.match_route(router, "GET", "a//b/")
+    expect relative.status to be 404
+    expect relative.path to be "/a/b"
+    expect relative.raw_path to be "a//b/"
+
+    set root to R.match_route(router, "GET", "///")
+    expect root.status to be 404
+    expect root.path to be "/"
+
+    set dotted to R.match_route(router, "GET", "/a/../b")
+    expect dotted.matched to be yes
+    expect dotted.path to be "/a/../b"
+    expect dotted.params.x to be ".."
+
+    expect R.match_route(router, "//admin//secret/").path to be "/admin/secret"
+end
+
+test "web_router hardening: explicit nil paths are rejected"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/GET", "get-get")
+    set router to R.add_route(router, "POST", "/GET", "post-get")
+
+    set caught to no
+    try
+        R.match_route(router, "GET", nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        R.allowed_methods(router, nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        R.match_route(router, nothing, nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        R.method_allowed(router, nothing, nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+
+    expect R.match_route(router, "GET", "/GET").handler to be "get-get"
+    expect R.allowed_methods(router, "/GET") to be ["GET", "HEAD", "POST"]
+end
+
 test "web_router hardening: malformed patterns are rejected without side effects"
     import web_router as R
     set router to R.new_router()
