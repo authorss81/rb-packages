@@ -45,8 +45,8 @@ expect P.is_prime(-7) to be no
 ### `nth_prime(position)`
 
 Returns the one-based `position`-th prime. Positions below `1`, fractional
-positions, and positions at or beyond the safe integer ceiling are refused with
-a runtime error.
+positions, and positions above the documented cap of `50,000` are refused with
+a runtime error. `nth_prime(50,000)` is `611,953`.
 
 ```redblue
 expect P.nth_prime(1) to be 2
@@ -85,8 +85,21 @@ refused with a runtime error instead of being silently rounded. Search helpers
 such as `next_prime`, `nth_prime`, and `is_twin_prime` also refuse inputs whose
 search or neighbouring checks would cross that ceiling. Invalid inputs fail
 through Redblue's normal `try`/`catch` mechanism rather than returning partial
-results. The sieve marks composites in a dictionary keyed by value, so it needs
-no list mutation and remains pure Redblue.
+results.
+
+Primality testing uses deterministic trial division up to `10^12` and a
+deterministic Miller-Rabin test with the first twelve prime bases above that
+boundary. Factorization uses trial division up to `10^12` and Brent's variant
+of Pollard's rho with batched GCDs and exact decimal modular multiplication
+above it. A prime square is detected directly from its integer square root, so
+large-prime squares factor in constant time. Each `prime_factors` call carries a
+per-call work ceiling; if it is ever exhausted, the call raises the catchable
+package-prefixed error `math_prime_sieve: factorization exceeded the work limit`
+instead of running until the VM step budget aborts. `prime_sieve` accepts
+limits up to `1,000,000`; `nth_prime` accepts one-based positions up to
+`50,000`; oversize requests raise a package-prefixed runtime error before doing
+unbounded work. The sieve collects composite multiples and scans them in sorted
+order, so it stays pure Redblue without FFI or mutable byte buffers.
 
 ## Attribution
 
@@ -102,7 +115,18 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/math_prime_sieve_test.rb
+rb test tests/math_prime_sieve_hardening_test.rb
+rb test tests/math_prime_sieve_stress_test.rb
 ```
+
+The nominal suite covers the documented API, the hardening suite covers
+malformed inputs, package-prefixed error identities, Carmichael numbers, strong
+pseudoprimes, safe-integer boundaries, and large factorizations, and the stress
+suite exercises the documented sieve and nth-prime limits plus dense
+factorization invariants. Regression coverage includes the exact large prime
+square `94,381,613^2`, the close near-ceiling semiprime
+`94,063,843 * 94,689,703`, a portfolio of safe-range semiprimes, the 50,000th
+prime, and rejection-message checks for every documented cap.
 
 ## License
 
