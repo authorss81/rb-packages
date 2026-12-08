@@ -29,7 +29,9 @@ F.url_encode_component("a b/c?d=e&f")
 
 Decodes `%XX` escapes into text. A `+` is preserved because it is a literal
 plus in a generic URL component. Invalid or truncated escapes raise a catchable
-Redblue runtime error.
+Redblue runtime error. Percent escapes must also form valid UTF-8; lone
+continuation bytes, overlong forms, surrogate encodings, and truncated
+multibyte sequences raise a catchable error instead of being replaced.
 
 ```redblue
 F.url_decode_component("caf%C3%A9%20a+b")
@@ -68,7 +70,9 @@ Encodes a record, a list of `[key, value]` pairs, or a list of
 `&`. Spaces become `+`, unreserved bytes are kept, every other byte is
 percent-encoded as uppercase hexadecimal, a list value expands into one pair
 per item, and a `nothing` value becomes an empty value. `nothing` input returns
-an empty string. Malformed builder input raises a catchable error.
+an empty string. Malformed builder input raises a catchable error: a pair must
+have exactly two elements, a record item must have a non-`nothing` key, and
+keys and values may not be nested lists or records.
 
 ```redblue
 F.form_urlencoded_build({q: "hello world", tag: ["red", "blue"]})
@@ -91,8 +95,10 @@ F.form_decode_component("hello+world")
 ## Errors
 
 Invalid input raises a catchable Redblue runtime error: non-text form strings,
-invalid percent escapes, malformed builder input, and pair items without both a
-key and a value. Use `try`/`catch` when the input is untrusted.
+invalid percent escapes, percent escapes that decode to invalid UTF-8,
+malformed builder input, pair items without exactly a key and a value, and
+nested list or record keys and values. Use `try`/`catch` when the input is
+untrusted.
 
 ## Attribution
 
@@ -106,4 +112,6 @@ Redblue.
 
 ```sh
 rb test packages/web_url_encode/tests/web_url_encode_test.rb
+rb test packages/web_url_encode/tests/web_url_encode_hardening_test.rb
+rb test packages/web_url_encode/tests/web_url_encode_stress_test.rb
 ```

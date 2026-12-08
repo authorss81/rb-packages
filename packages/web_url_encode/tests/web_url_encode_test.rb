@@ -234,3 +234,62 @@ test "web_url_encode: build and parse a form round trip"
     expect decoded.word to be "café"
     expect decoded.empty to be ""
 end
+
+test "web_url_encode: control bytes, lowercase escapes and invalid UTF-8"
+    import web_url_encode as F
+    expect F.url_encode_component(bytes.text([0, 9, 10, 13])) to be "%00%09%0A%0D"
+    expect F.url_decode_component("%00%09%0A%0D") to be bytes.text([0, 9, 10, 13])
+    expect F.url_decode_component("%7e%2b%41") to be "~+A"
+    set caught to no
+    try
+        F.url_decode_component("%FF")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        F.form_urlencoded_parse("a=%ED%A0%80")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "web_url_encode: parse preserves empty keys and encoded duplicates"
+    import web_url_encode as F
+    expect F.form_urlencoded_parse_pairs("=x") to be [["", "x"]]
+    expect F.form_urlencoded_parse_pairs("a=1&%61=2") to be [["a", "1"], ["a", "2"]]
+    set form to F.form_urlencoded_parse("a=1&%61=2")
+    expect form.a to be "2"
+    expect length(keys(form)) to be 1
+end
+
+test "web_url_encode: builder rejects extra pair fields and nested values"
+    import web_url_encode as F
+    set caught to no
+    try
+        F.form_urlencoded_build([["a", "b", "c"]])
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        F.form_urlencoded_build({a: {b: 1}})
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        F.form_urlencoded_build({a: [["b", "c"]]})
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    expect F.form_urlencoded_build([{key: "a"}]) to be "a="
+end

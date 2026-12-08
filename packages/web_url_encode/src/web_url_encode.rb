@@ -44,23 +44,36 @@ module web_url_encode
         give back wue_hex_digit
     end
 
+    to hex_value_byte(byte)
+        if byte is greater than or equal to 48 and byte is less than or equal to 57 then
+            give back byte - 48
+        end
+        if byte is greater than or equal to 65 and byte is less than or equal to 70 then
+            give back byte - 55
+        end
+        if byte is greater than or equal to 97 and byte is less than or equal to 102 then
+            give back byte - 87
+        end
+        give back nothing
+    end
+
     to percent_encode(value, space_as_plus)
         if not is_text(value) then
             set wue_encode_text to to_text(value)
         else
             set wue_encode_text to value
         end
-        set wue_encode_output to ""
+        set wue_encode_parts to []
         for each wue_encode_byte in bytes.from_text(wue_encode_text)
             if wue_encode_byte is 32 and space_as_plus then
-                set wue_encode_output to wue_encode_output + "+"
+                set wue_encode_parts to push(wue_encode_parts, "+")
             else if is_unreserved(wue_encode_byte) then
-                set wue_encode_output to wue_encode_output + bytes.text([wue_encode_byte])
+                set wue_encode_parts to push(wue_encode_parts, bytes.text([wue_encode_byte]))
             else
-                set wue_encode_output to wue_encode_output + "%" + uppercase(hex.encode([wue_encode_byte]))
+                set wue_encode_parts to push(wue_encode_parts, "%" + uppercase(hex.encode([wue_encode_byte])))
             end
         end
-        give back wue_encode_output
+        give back text.join(wue_encode_parts, "")
     end
 
     to url_encode_component(value)
@@ -77,33 +90,38 @@ module web_url_encode
         else
             set wue_decode_text to value
         end
+        set wue_decode_bytes to bytes.from_text(wue_decode_text)
         set wue_decode_output to []
         set wue_decode_index to 0
-        set wue_decode_total to length(wue_decode_text)
+        set wue_decode_total to length(wue_decode_bytes)
         while wue_decode_index is less than wue_decode_total
-            set wue_decode_character to text.slice(wue_decode_text, wue_decode_index, 1)
-            if wue_decode_character is "+" and plus_to_space then
+            set wue_decode_byte to wue_decode_bytes[wue_decode_index]
+            if wue_decode_byte is 43 and plus_to_space then
                 set wue_decode_output to push(wue_decode_output, 32)
                 set wue_decode_index to wue_decode_index + 1
-            else if wue_decode_character is "%" then
+            else if wue_decode_byte is 37 then
                 if wue_decode_index + 2 is greater than or equal to wue_decode_total then
                     refuse("invalid percent-encoding at position " + to_text(wue_decode_index))
                 end
-                set wue_decode_high to hex_value(text.slice(wue_decode_text, wue_decode_index + 1, 1))
-                set wue_decode_low to hex_value(text.slice(wue_decode_text, wue_decode_index + 2, 1))
+                set wue_decode_high to hex_value_byte(wue_decode_bytes[wue_decode_index + 1])
+                set wue_decode_low to hex_value_byte(wue_decode_bytes[wue_decode_index + 2])
                 if wue_decode_high is nothing or wue_decode_low is nothing then
                     refuse("invalid percent-encoding at position " + to_text(wue_decode_index))
                 end
                 set wue_decode_output to push(wue_decode_output, wue_decode_high * 16 + wue_decode_low)
                 set wue_decode_index to wue_decode_index + 3
             else
-                for each wue_decode_byte in bytes.from_text(wue_decode_character)
-                    set wue_decode_output to push(wue_decode_output, wue_decode_byte)
-                end
+                set wue_decode_output to push(wue_decode_output, wue_decode_byte)
                 set wue_decode_index to wue_decode_index + 1
             end
         end
-        give back bytes.text(wue_decode_output)
+        set wue_decode_result to nothing
+        try
+            set wue_decode_result to bytes.text(wue_decode_output)
+        catch error
+            refuse("invalid UTF-8 in percent-decoded input")
+        end
+        give back wue_decode_result
     end
 
     to url_decode_component(value)
@@ -190,6 +208,12 @@ module web_url_encode
     end
 
     to add_form_pair(pairs, key, value)
+        if is_list(key) or is_record(key) then
+            refuse("a form key must be text, a number, or nothing")
+        end
+        if is_list(value) or is_record(value) then
+            refuse("a form value must be text, a number, a boolean, or nothing")
+        end
         set wue_pair_encoded_key to form_encode_component(to_text(key))
         if value is nothing then
             give back push(pairs, wue_pair_encoded_key + "=")
@@ -230,8 +254,8 @@ module web_url_encode
                     end
                     set wue_build_pairs to add_form_value(wue_build_pairs, wue_build_item.key, wue_build_item.value)
                 else if is_list(wue_build_item) then
-                    if length(wue_build_item) is less than 2 then
-                        refuse("a form_urlencoded_build pair needs a key and a value")
+                    if length(wue_build_item) is not 2 then
+                        refuse("a form_urlencoded_build pair needs exactly a key and a value")
                     end
                     set wue_build_pairs to add_form_value(wue_build_pairs, wue_build_item[0], wue_build_item[1])
                 else
