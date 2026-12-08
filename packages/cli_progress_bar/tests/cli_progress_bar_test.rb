@@ -20,7 +20,7 @@ test "clamp_ratio rejects non-numeric input"
     import cli_progress_bar as P
     set caught to no
     try
-        set value to P.clamp_ratio("half")
+        P.clamp_ratio("half")
     catch problem
         set caught to yes
     end
@@ -52,7 +52,7 @@ test "format_percent rejects invalid options"
     import cli_progress_bar as P
     set caught to no
     try
-        set value to P.format_percent(1, {decimals: -1})
+        P.format_percent(1, {decimals: -1})
     catch problem
         set caught to yes
     end
@@ -60,7 +60,7 @@ test "format_percent rejects invalid options"
 
     set caught to no
     try
-        set value to P.format_percent(1, {decimals: 1.5})
+        P.format_percent(1, {decimals: 1.5})
     catch problem
         set caught to yes
     end
@@ -68,7 +68,7 @@ test "format_percent rejects invalid options"
 
     set caught to no
     try
-        set value to P.format_percent("x", {})
+        P.format_percent("x", {})
     catch problem
         set caught to yes
     end
@@ -81,7 +81,7 @@ test "option-taking helpers reject non-record options"
     for each options in cpb_bad_options
         set cpb_percent_caught to no
         try
-            set cpb_percent to P.format_percent(0.5, options)
+            P.format_percent(0.5, options)
         catch cpb_percent_problem
             set cpb_percent_caught to yes
         end
@@ -89,7 +89,7 @@ test "option-taking helpers reject non-record options"
 
         set cpb_bar_caught to no
         try
-            set cpb_bar to P.render_bar(0.5, options)
+            P.render_bar(0.5, options)
         catch cpb_bar_problem
             set cpb_bar_caught to yes
         end
@@ -97,7 +97,7 @@ test "option-taking helpers reject non-record options"
 
         set cpb_eta_caught to no
         try
-            set cpb_eta to P.eta_label(5, options)
+            P.eta_label(5, options)
         catch cpb_eta_problem
             set cpb_eta_caught to yes
         end
@@ -105,7 +105,7 @@ test "option-taking helpers reject non-record options"
 
         set cpb_progress_caught to no
         try
-            set cpb_progress to P.format_progress(1, 2, options)
+            P.format_progress(1, 2, options)
         catch cpb_progress_problem
             set cpb_progress_caught to yes
         end
@@ -152,7 +152,7 @@ test "render_bar rejects invalid width or glyph options"
     import cli_progress_bar as P
     set caught to no
     try
-        set bar to P.render_bar(0.5, {width: 0})
+        P.render_bar(0.5, {width: 0})
     catch problem
         set caught to yes
     end
@@ -160,7 +160,7 @@ test "render_bar rejects invalid width or glyph options"
 
     set caught to no
     try
-        set bar to P.render_bar(0.5, {width: 2.5})
+        P.render_bar(0.5, {width: 2.5})
     catch problem
         set caught to yes
     end
@@ -168,7 +168,7 @@ test "render_bar rejects invalid width or glyph options"
 
     set caught to no
     try
-        set bar to P.render_bar(0.5, {fill: "##"})
+        P.render_bar(0.5, {fill: "##"})
     catch problem
         set caught to yes
     end
@@ -176,7 +176,7 @@ test "render_bar rejects invalid width or glyph options"
 
     set caught to no
     try
-        set bar to P.render_bar(0.5, {empty: ""})
+        P.render_bar(0.5, {empty: ""})
     catch problem
         set caught to yes
     end
@@ -184,7 +184,7 @@ test "render_bar rejects invalid width or glyph options"
 
     set caught to no
     try
-        set bar to P.render_bar(0.5, {head: ">>"})
+        P.render_bar(0.5, {head: ">>"})
     catch problem
         set caught to yes
     end
@@ -197,7 +197,7 @@ test "format_percent and render_bar reject oversized decimals and widths"
     for each decimals in cpb_big_decimals
         set cpb_percent_caught to no
         try
-            set cpb_percent to P.format_percent(0.5, {ratio: yes, decimals: decimals})
+            P.format_percent(0.5, {ratio: yes, decimals: decimals})
         catch cpb_percent_problem
             set cpb_percent_caught to yes
         end
@@ -206,7 +206,7 @@ test "format_percent and render_bar reject oversized decimals and widths"
 
     set cpb_width_caught to no
     try
-        set cpb_bar to P.render_bar(0.5, {width: 10001})
+        P.render_bar(0.5, {width: 10001})
     catch cpb_width_problem
         set cpb_width_caught to yes
     end
@@ -214,7 +214,7 @@ test "format_percent and render_bar reject oversized decimals and widths"
 
     set cpb_progress_decimals_caught to no
     try
-        set cpb_progress to P.format_progress(1, 2, {decimals: 21})
+        P.format_progress(1, 2, {decimals: 21})
     catch cpb_progress_decimals_problem
         set cpb_progress_decimals_caught to yes
     end
@@ -222,7 +222,7 @@ test "format_percent and render_bar reject oversized decimals and widths"
 
     set cpb_progress_width_caught to no
     try
-        set cpb_progress to P.format_progress(1, 2, {width: 10001})
+        P.format_progress(1, 2, {width: 10001})
     catch cpb_progress_width_problem
         set cpb_progress_width_caught to yes
     end
@@ -289,7 +289,7 @@ test "spinner_frame rejects unknown style"
     import cli_progress_bar as P
     set cpb_bad_style_caught to no
     try
-        set cpb_bad_style_frame to P.spinner_frame(0, "unknown")
+        P.spinner_frame(0, "unknown")
     catch cpb_bad_style_problem
         set cpb_bad_style_caught to yes
     end
@@ -300,7 +300,7 @@ test "spinner_frame rejects invalid custom frame values"
     import cli_progress_bar as P
     set cpb_bad_frame_type_caught to no
     try
-        set cpb_bad_frame_type_frame to P.spinner_frame(0, {frames: ["ok", 1]})
+        P.spinner_frame(0, {frames: ["ok", 1]})
     catch cpb_bad_frame_type_problem
         set cpb_bad_frame_type_caught to yes
     end
@@ -311,7 +311,7 @@ test "spinner_frame rejects empty custom frame list"
     import cli_progress_bar as P
     set cpb_empty_frames_caught to no
     try
-        set cpb_empty_frames_frame to P.spinner_frame(0, {frames: []})
+        P.spinner_frame(0, {frames: []})
     catch cpb_empty_frames_problem
         set cpb_empty_frames_caught to yes
     end
@@ -322,7 +322,7 @@ test "spinner_frame rejects non-integer index"
     import cli_progress_bar as P
     set cpb_bad_index_caught to no
     try
-        set cpb_bad_index_frame to P.spinner_frame(1.2, "classic")
+        P.spinner_frame(1.2, "classic")
     catch cpb_bad_index_problem
         set cpb_bad_index_caught to yes
     end
@@ -361,7 +361,7 @@ test "eta_label rounds fractional seconds and rejects invalid input"
 
     set caught to no
     try
-        set label to P.eta_label(-1, {})
+        P.eta_label(-1, {})
     catch problem
         set caught to yes
     end
@@ -369,7 +369,7 @@ test "eta_label rounds fractional seconds and rejects invalid input"
 
     set caught to no
     try
-        set label to P.eta_label("soon", {})
+        P.eta_label("soon", {})
     catch problem
         set caught to yes
     end
@@ -377,7 +377,7 @@ test "eta_label rounds fractional seconds and rejects invalid input"
 
     set caught to no
     try
-        set label to P.eta_label(5, {unit_style: "weird"})
+        P.eta_label(5, {unit_style: "weird"})
     catch problem
         set caught to yes
     end
@@ -419,7 +419,7 @@ test "format_progress rejects invalid custom bar glyphs"
     for each options in cpb_bad_glyphs
         set cpb_glyph_caught to no
         try
-            set cpb_glyph_line to P.format_progress(1, 2, options)
+            P.format_progress(1, 2, options)
         catch cpb_glyph_problem
             set cpb_glyph_caught to yes
         end
@@ -431,7 +431,7 @@ test "format_progress validates decimals even when percent is hidden"
     import cli_progress_bar as P
     set cpb_hidden_decimals_caught to no
     try
-        set cpb_hidden_decimals_line to P.format_progress(1, 2, {show_percent: no, decimals: -5})
+        P.format_progress(1, 2, {show_percent: no, decimals: -5})
     catch cpb_hidden_decimals_problem
         set cpb_hidden_decimals_caught to yes
     end
@@ -444,7 +444,7 @@ test "format_progress rejects fractional totals and current values"
     for each total in cpb_bad_totals
         set cpb_total_caught to no
         try
-            set cpb_total_line to P.format_progress(1, total, {width: 4})
+            P.format_progress(1, total, {width: 4})
         catch cpb_total_problem
             set cpb_total_caught to yes
         end
@@ -453,7 +453,7 @@ test "format_progress rejects fractional totals and current values"
 
     set cpb_current_caught to no
     try
-        set cpb_current_line to P.format_progress(1.9, 2, {width: 4})
+        P.format_progress(1.9, 2, {width: 4})
     catch cpb_current_problem
         set cpb_current_caught to yes
     end
@@ -467,7 +467,7 @@ test "format_progress clamps overrun and rejects invalid totals"
 
     set caught to no
     try
-        set line to P.format_progress(1, 0, {width: 4})
+        P.format_progress(1, 0, {width: 4})
     catch problem
         set caught to yes
     end
@@ -475,7 +475,7 @@ test "format_progress clamps overrun and rejects invalid totals"
 
     set caught to no
     try
-        set line to P.format_progress(1, -2, {width: 4})
+        P.format_progress(1, -2, {width: 4})
     catch problem
         set caught to yes
     end

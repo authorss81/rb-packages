@@ -152,12 +152,34 @@ test "bar glyphs, spinner frames and labels reject control characters"
     expect cpbh_label_caught to be yes
 end
 
-test "ANSI decoration is allowed while raw line breaks are rejected"
+test "ANSI is confined to explicit bar edge decorations"
     import cli_progress_bar as P
 
     expect P.render_bar(0.5, {width: 4, left: "\u001b[32m", right: "\u001b[0m"}) to be "\u001b[32m##--\u001b[0m"
-    expect P.spinner_frame(0, {frames: ["\u001b[31m*\u001b[0m"]}) to be "\u001b[31m*\u001b[0m"
-    expect P.format_progress(1, 2, {width: 4, label: "\u001b[1mJob\u001b[0m"}) to be "\u001b[1mJob\u001b[0m [##--] 50% 1/2"
+
+    set cpbh_ansi_frame_caught to no
+    try
+        P.spinner_frame(0, {frames: ["\u001b[31m*\u001b[0m"]})
+    catch cpbh_ansi_frame_problem
+        set cpbh_ansi_frame_caught to yes
+    end
+    expect cpbh_ansi_frame_caught to be yes
+
+    set cpbh_ansi_label_caught to no
+    try
+        P.format_progress(1, 2, {width: 4, label: "\u001b[1mJob\u001b[0m"})
+    catch cpbh_ansi_label_problem
+        set cpbh_ansi_label_caught to yes
+    end
+    expect cpbh_ansi_label_caught to be yes
+
+    set cpbh_ansi_glyph_caught to no
+    try
+        P.render_bar(0.5, {width: 4, fill: "\u001b[31m"})
+    catch cpbh_ansi_glyph_problem
+        set cpbh_ansi_glyph_caught to yes
+    end
+    expect cpbh_ansi_glyph_caught to be yes
 end
 
 test "format_percent rounds half away from zero across binary float boundaries"
@@ -330,4 +352,149 @@ test "validation failures are catchable and package-prefixed"
         set cpbh_message to failure.message
     end
     expect contains(cpbh_message, "line breaks or control characters") to be yes
+end
+
+test "unknown spinner styles are validated before being echoed"
+    import cli_progress_bar as P
+
+    set cpbh_message to ""
+    try
+        P.spinner_frame(0, "evil\nrm -rf")
+    catch error of Runtime failure
+        set cpbh_message to failure.message
+    end
+    expect contains(cpbh_message, "cli_progress_bar:") to be yes
+    expect contains(cpbh_message, "control characters") to be yes
+    expect contains(cpbh_message, "\n") to be no
+end
+
+test "bidi and zero-width format controls are rejected"
+    import cli_progress_bar as P
+
+    set cpbh_format_controls to [
+        "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
+        "\u2066", "\u2067", "\u2068", "\u2069",
+        "\u200b", "\u200c", "\u200d", "\u200e", "\u200f", "\ufeff"
+    ]
+    for each mark in cpbh_format_controls
+        set cpbh_label_caught to no
+        try
+            P.format_progress(1, 2, {label: "a" + mark + "b"})
+        catch cpbh_label_problem
+            set cpbh_label_caught to yes
+        end
+        expect cpbh_label_caught to be yes
+
+        set cpbh_frame_caught to no
+        try
+            P.spinner_frame(0, {frames: ["a" + mark + "b"]})
+        catch cpbh_frame_problem
+            set cpbh_frame_caught to yes
+        end
+        expect cpbh_frame_caught to be yes
+
+        set cpbh_decoration_caught to no
+        try
+            P.render_bar(0.5, {width: 4, left: "a" + mark + "b"})
+        catch cpbh_decoration_problem
+            set cpbh_decoration_caught to yes
+        end
+        expect cpbh_decoration_caught to be yes
+    end
+end
+
+test "oversized magnitudes fail with package-prefixed errors"
+    import cli_progress_bar as P
+
+    set cpbh_overflow_cases to [
+        [1e308, {ratio: yes}],
+        [1e308, {decimals: 20}],
+        [1e308, {ratio: yes, clamp: yes}],
+        [1e300, {decimals: 20}]
+    ]
+    for each item in cpbh_overflow_cases
+        set cpbh_message to ""
+        set cpbh_caught to no
+        try
+            P.format_percent(item[0], item[1])
+        catch error of Runtime failure
+            set cpbh_caught to yes
+            set cpbh_message to failure.message
+        end
+        expect cpbh_caught to be yes
+        expect contains(cpbh_message, "cli_progress_bar:") to be yes
+    end
+end
+
+test "negative values that round to zero omit the minus sign"
+    import cli_progress_bar as P
+
+    expect P.format_percent(0 - 0.0001, {decimals: 0}) to be "0%"
+    expect P.format_percent(0 - 0.004, {decimals: 2}) to be "0.00%"
+    expect P.format_percent(0 - 0.0000001, {ratio: yes, decimals: 1, clamp: yes}) to be "0.0%"
+end
+
+test "percent rounding stays correct at large magnitudes"
+    import cli_progress_bar as P
+
+    expect P.format_percent(1000000000.4999, {decimals: 0}) to be "1000000000%"
+    expect P.format_percent(1000000000.4999999, {decimals: 0}) to be "1000000000%"
+    expect P.format_percent(1000000000.5, {decimals: 0}) to be "1000000001%"
+    expect P.format_percent(0 - 1000000000.4999, {decimals: 0}) to be "-1000000000%"
+    expect P.format_percent(0 - 1000000000.5, {decimals: 0}) to be "-1000000001%"
+    expect P.format_percent(1000000000000.004, {decimals: 2}) to be "1000000000000.00%"
+    expect P.format_percent(1000000000000.005, {decimals: 2}) to be "1000000000000.01%"
+end
+
+test "width-one bars show partial progress"
+    import cli_progress_bar as P
+
+    expect P.render_bar(0.9, {width: 1, left: "", right: ""}) to be "#"
+    expect P.render_bar(0.1, {width: 1, left: "", right: ""}) to be "#"
+    expect P.render_bar(0.5, {width: 1, head: ">", left: "", right: ""}) to be ">"
+    expect P.render_bar(0, {width: 1, left: "", right: ""}) to be "-"
+    expect P.render_bar(1, {width: 1, left: "", right: ""}) to be "#"
+end
+
+test "eta compact still validates unit_style"
+    import cli_progress_bar as P
+
+    set cpbh_eta_style_caught to no
+    try
+        P.eta_label(5, {compact: yes, unit_style: "weird"})
+    catch cpbh_eta_style_problem
+        set cpbh_eta_style_caught to yes
+    end
+    expect cpbh_eta_style_caught to be yes
+
+    expect P.eta_label(5, {compact: yes, unit_style: "long"}) to be "0:05"
+    expect P.eta_label(5, {compact: yes, unit_style: " SHORT "}) to be "0:05"
+end
+
+test "bar width is measured in terminal columns for wide glyphs"
+    import cli_progress_bar as P
+
+    expect P.render_bar(0.5, {width: 4, fill: "界", empty: ".", left: "", right: ""}) to be "界.."
+    expect P.render_bar(0.5, {width: 4, fill: "😀", empty: ".", left: "", right: ""}) to be "😀.."
+    expect P.render_bar(1.0, {width: 5, fill: "界", empty: ".", left: "", right: ""}) to be "界界 "
+    expect P.render_bar(0.0, {width: 5, fill: "界", empty: ".", left: "", right: ""}) to be "....."
+end
+
+test "zero-width bar glyphs are rejected"
+    import cli_progress_bar as P
+
+    set cpbh_zero_glyph_caught to no
+    try
+        P.render_bar(0.5, {width: 4, fill: "\u0301"})
+    catch cpbh_zero_glyph_problem
+        set cpbh_zero_glyph_caught to yes
+    end
+    expect cpbh_zero_glyph_caught to be yes
+end
+
+test "eta rounding uses the same large-magnitude half rule"
+    import cli_progress_bar as P
+
+    expect P.eta_label(1000000000.4999, {}) to be "277777h 46m 40s"
+    expect P.eta_label(1000000000.5, {}) to be "277777h 46m 41s"
 end

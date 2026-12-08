@@ -10,6 +10,7 @@ module cli_progress_bar
     constant MAX_WIDTH to 10000
     constant MAX_DECIMALS to 20
     constant MAX_SPINNER_FRAMES to 10000
+    constant MAX_FORMAT_VALUE to 1.0e308
     constant DEFAULT_FILL to "#"
     constant DEFAULT_EMPTY to "-"
     constant DEFAULT_HEAD to ""
@@ -182,7 +183,35 @@ module cli_progress_bar
         give back -1
     end
 
-    to _has_forbidden_control(cpb_hfc_value)
+    to _is_format_control(cpb_fc_code)
+        if cpb_fc_code is 1564 then
+            give back yes
+        end
+        if cpb_fc_code is 173 or cpb_fc_code is 847 then
+            give back yes
+        end
+        if cpb_fc_code is 4447 then
+            give back yes
+        end
+        if cpb_fc_code >= 8203 and cpb_fc_code <= 8207 then
+            give back yes
+        end
+        if cpb_fc_code >= 8234 and cpb_fc_code <= 8238 then
+            give back yes
+        end
+        if cpb_fc_code >= 8288 and cpb_fc_code <= 8292 then
+            give back yes
+        end
+        if cpb_fc_code >= 8294 and cpb_fc_code <= 8297 then
+            give back yes
+        end
+        if cpb_fc_code is 65279 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _has_forbidden_control(cpb_hfc_value, cpb_hfc_allow_esc)
         set cpb_hfc_text to _require_text(cpb_hfc_value, "text")
         set cpb_hfc_index to 0
         while cpb_hfc_index < length(cpb_hfc_text)
@@ -191,10 +220,16 @@ module cli_progress_bar
             if cpb_hfc_code < 32 and cpb_hfc_code is not 27 then
                 give back yes
             end
+            if cpb_hfc_code is 27 and not cpb_hfc_allow_esc then
+                give back yes
+            end
             if cpb_hfc_code is 127 or cpb_hfc_code >= 128 and cpb_hfc_code < 160 then
                 give back yes
             end
             if cpb_hfc_code is 8232 or cpb_hfc_code is 8233 then
+                give back yes
+            end
+            if _is_format_control(cpb_hfc_code) then
                 give back yes
             end
             set cpb_hfc_index to cpb_hfc_index + 1
@@ -204,25 +239,55 @@ module cli_progress_bar
 
     to _reject_controls(cpb_rc_value, cpb_rc_label)
         set cpb_rc_text to _require_text(cpb_rc_value, cpb_rc_label)
-        if _has_forbidden_control(cpb_rc_text) then
+        if _has_forbidden_control(cpb_rc_text, no) then
             _fail(cpb_rc_label + " must not contain line breaks or control characters")
         end
         give back cpb_rc_text
     end
 
+    to _reject_decoration(cpb_rdc_value, cpb_rdc_label)
+        set cpb_rdc_text to _require_text(cpb_rdc_value, cpb_rdc_label)
+        if _has_forbidden_control(cpb_rdc_text, yes) then
+            _fail(cpb_rdc_label + " must not contain line breaks or control characters")
+        end
+        give back cpb_rdc_text
+    end
+
+    to _increment_digits(cpb_id_text)
+        set cpb_id_out to cpb_id_text
+        set cpb_id_index to length(cpb_id_out) - 1
+        set cpb_id_carry to 1
+        while cpb_id_index >= 0 and cpb_id_carry is 1
+            set cpb_id_digit to _char_code(text.slice(cpb_id_out, cpb_id_index, 1)) - 48 + cpb_id_carry
+            if cpb_id_digit >= 10 then
+                set cpb_id_digit to cpb_id_digit - 10
+                set cpb_id_carry to 1
+            else
+                set cpb_id_carry to 0
+            end
+            set cpb_id_out to text.slice(cpb_id_out, 0, cpb_id_index) + to_text(cpb_id_digit) + text.slice(cpb_id_out, cpb_id_index + 1, length(cpb_id_out) - cpb_id_index - 1)
+            set cpb_id_index to cpb_id_index - 1
+        end
+        if cpb_id_carry is 1 then
+            set cpb_id_out to "1" + cpb_id_out
+        end
+        give back cpb_id_out
+    end
+
+    to _digits_are_zero(cpb_dz_text)
+        set cpb_dz_index to 0
+        while cpb_dz_index < length(cpb_dz_text)
+            if text.slice(cpb_dz_text, cpb_dz_index, 1) is not "0" then
+                give back no
+            end
+            set cpb_dz_index to cpb_dz_index + 1
+        end
+        give back yes
+    end
+
     to _round_half(cpb_rh_value)
         set cpb_rh_n to _require_number(cpb_rh_value, "value")
-        set cpb_rh_sign to 1
-        set cpb_rh_abs to cpb_rh_n
-        if cpb_rh_abs < 0 then
-            set cpb_rh_sign to 0 - 1
-            set cpb_rh_abs to 0 - cpb_rh_abs
-        end
-        set cpb_rh_tolerance to 0.000000001 * (cpb_rh_abs + 1)
-        if cpb_rh_tolerance > 0.001 then
-            set cpb_rh_tolerance to 0.001
-        end
-        give back cpb_rh_sign * math.floor(cpb_rh_abs + 0.5 + cpb_rh_tolerance)
+        give back to_number(_format_fixed(cpb_rh_n, 0))
     end
 
     to _format_fixed(cpb_ff_value, cpb_ff_decimals)
@@ -235,18 +300,60 @@ module cli_progress_bar
             set cpb_ff_abs to 0 - cpb_ff_abs
         end
         set cpb_ff_factor to _pow10(cpb_ff_places)
-        set cpb_ff_raw to cpb_ff_abs * cpb_ff_factor
-        set cpb_ff_tolerance to 0.000000001 * (cpb_ff_raw + 1)
-        if cpb_ff_tolerance > 0.001 then
-            set cpb_ff_tolerance to 0.001
+        if cpb_ff_abs > MAX_FORMAT_VALUE / cpb_ff_factor then
+            _fail("value is too large to format")
         end
-        set cpb_ff_scaled to math.floor(cpb_ff_raw + 0.5 + cpb_ff_tolerance)
-        set cpb_ff_int_part to math.floor(cpb_ff_scaled / cpb_ff_factor)
+
+        set cpb_ff_text to to_text(cpb_ff_abs)
+        set cpb_ff_dot to text.index_of(cpb_ff_text, ".")
+        set cpb_ff_int to cpb_ff_text
+        set cpb_ff_frac to ""
+        if cpb_ff_dot is not nothing then
+            set cpb_ff_int to text.slice(cpb_ff_text, 0, cpb_ff_dot)
+            set cpb_ff_frac to text.slice(cpb_ff_text, cpb_ff_dot + 1, length(cpb_ff_text) - cpb_ff_dot - 1)
+        end
+
+        set cpb_ff_kept to ""
+        set cpb_ff_index to 0
+        while cpb_ff_index < cpb_ff_places
+            if cpb_ff_index < length(cpb_ff_frac) then
+                set cpb_ff_kept to cpb_ff_kept + text.slice(cpb_ff_frac, cpb_ff_index, 1)
+            else
+                set cpb_ff_kept to cpb_ff_kept + "0"
+            end
+            set cpb_ff_index to cpb_ff_index + 1
+        end
+
+        set cpb_ff_round_digit to 0
+        if cpb_ff_places < length(cpb_ff_frac) then
+            set cpb_ff_round_digit to _char_code(text.slice(cpb_ff_frac, cpb_ff_places, 1)) - 48
+        end
+
+        set cpb_ff_combined to cpb_ff_int + cpb_ff_kept
+        if cpb_ff_round_digit >= 5 then
+            set cpb_ff_combined to _increment_digits(cpb_ff_combined)
+        end
+
+        set cpb_ff_out_int to cpb_ff_combined
+        set cpb_ff_out_frac to ""
+        if cpb_ff_places > 0 then
+            if length(cpb_ff_combined) <= cpb_ff_places then
+                set cpb_ff_out_frac to _pad_left(cpb_ff_combined, cpb_ff_places, "0")
+                set cpb_ff_out_int to "0"
+            else
+                set cpb_ff_out_int to text.slice(cpb_ff_combined, 0, length(cpb_ff_combined) - cpb_ff_places)
+                set cpb_ff_out_frac to text.slice(cpb_ff_combined, length(cpb_ff_combined) - cpb_ff_places, cpb_ff_places)
+            end
+        end
+
+        if cpb_ff_sign is "-" and _digits_are_zero(cpb_ff_out_int) and _digits_are_zero(cpb_ff_out_frac) then
+            set cpb_ff_sign to ""
+        end
+
         if cpb_ff_places is 0 then
-            give back cpb_ff_sign + to_text(cpb_ff_int_part)
+            give back cpb_ff_sign + cpb_ff_out_int
         end
-        set cpb_ff_frac_part to cpb_ff_scaled - (cpb_ff_int_part * cpb_ff_factor)
-        give back cpb_ff_sign + to_text(cpb_ff_int_part) + "." + _pad_left(to_text(cpb_ff_frac_part), cpb_ff_places, "0")
+        give back cpb_ff_sign + cpb_ff_out_int + "." + cpb_ff_out_frac
     end
 
     to version()
@@ -272,6 +379,13 @@ module cli_progress_bar
         set cpb_fp_ratio_mode to _option_bool(cpb_fp_options, "ratio", no)
         set cpb_fp_percent to cpb_fp_n
         if cpb_fp_ratio_mode then
+            set cpb_fp_abs to cpb_fp_n
+            if cpb_fp_abs < 0 then
+                set cpb_fp_abs to 0 - cpb_fp_abs
+            end
+            if cpb_fp_abs > MAX_FORMAT_VALUE / 100 then
+                _fail("value is too large to format")
+            end
             set cpb_fp_percent to cpb_fp_n * 100
         end
         if cpb_fp_clamp then
@@ -283,6 +397,220 @@ module cli_progress_bar
             end
         end
         give back _format_fixed(cpb_fp_percent, cpb_fp_decimals) + "%"
+    end
+
+    to _is_zero_width_code(cpb_zw_code)
+        if cpb_zw_code is 173 or cpb_zw_code is 847 then
+            give back yes
+        end
+        if cpb_zw_code is 4447 then
+            give back yes
+        end
+        if cpb_zw_code >= 768 and cpb_zw_code <= 879 then
+            give back yes
+        end
+        if cpb_zw_code >= 1155 and cpb_zw_code <= 1161 then
+            give back yes
+        end
+        if cpb_zw_code >= 1425 and cpb_zw_code <= 1469 then
+            give back yes
+        end
+        if cpb_zw_code >= 1536 and cpb_zw_code <= 1541 then
+            give back yes
+        end
+        if cpb_zw_code >= 1552 and cpb_zw_code <= 1562 then
+            give back yes
+        end
+        if cpb_zw_code >= 1611 and cpb_zw_code <= 1631 then
+            give back yes
+        end
+        if cpb_zw_code >= 1750 and cpb_zw_code <= 1764 then
+            give back yes
+        end
+        if cpb_zw_code >= 1840 and cpb_zw_code <= 1866 then
+            give back yes
+        end
+        if cpb_zw_code >= 1958 and cpb_zw_code <= 1968 then
+            give back yes
+        end
+        if cpb_zw_code >= 2027 and cpb_zw_code <= 2035 then
+            give back yes
+        end
+        if cpb_zw_code >= 2070 and cpb_zw_code <= 2093 then
+            give back yes
+        end
+        if cpb_zw_code >= 2250 and cpb_zw_code <= 2306 then
+            give back yes
+        end
+        if cpb_zw_code >= 8203 and cpb_zw_code <= 8207 then
+            give back yes
+        end
+        if cpb_zw_code >= 8234 and cpb_zw_code <= 8238 then
+            give back yes
+        end
+        if cpb_zw_code >= 8288 and cpb_zw_code <= 8303 then
+            give back yes
+        end
+        if cpb_zw_code >= 65024 and cpb_zw_code <= 65039 then
+            give back yes
+        end
+        if cpb_zw_code is 65279 then
+            give back yes
+        end
+        if cpb_zw_code >= 917760 and cpb_zw_code <= 917999 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _is_wide_code(cpb_wc_code)
+        if cpb_wc_code >= 4352 and cpb_wc_code <= 4447 then
+            give back yes
+        end
+        if cpb_wc_code >= 8986 and cpb_wc_code <= 8987 then
+            give back yes
+        end
+        if cpb_wc_code >= 9001 and cpb_wc_code <= 9002 then
+            give back yes
+        end
+        if cpb_wc_code >= 9193 and cpb_wc_code <= 9196 then
+            give back yes
+        end
+        if cpb_wc_code is 9200 or cpb_wc_code is 9203 then
+            give back yes
+        end
+        if cpb_wc_code >= 9725 and cpb_wc_code <= 9726 then
+            give back yes
+        end
+        if cpb_wc_code >= 9748 and cpb_wc_code <= 9749 then
+            give back yes
+        end
+        if cpb_wc_code >= 9776 and cpb_wc_code <= 9783 then
+            give back yes
+        end
+        if cpb_wc_code >= 9800 and cpb_wc_code <= 9811 then
+            give back yes
+        end
+        if cpb_wc_code is 9855 or cpb_wc_code is 9875 or cpb_wc_code is 9889 then
+            give back yes
+        end
+        if cpb_wc_code >= 9866 and cpb_wc_code <= 9871 then
+            give back yes
+        end
+        if cpb_wc_code >= 9898 and cpb_wc_code <= 9899 then
+            give back yes
+        end
+        if cpb_wc_code >= 9917 and cpb_wc_code <= 9918 then
+            give back yes
+        end
+        if cpb_wc_code >= 9924 and cpb_wc_code <= 9925 then
+            give back yes
+        end
+        if cpb_wc_code is 9934 or cpb_wc_code is 9940 then
+            give back yes
+        end
+        if cpb_wc_code is 9962 then
+            give back yes
+        end
+        if cpb_wc_code >= 9970 and cpb_wc_code <= 9971 then
+            give back yes
+        end
+        if cpb_wc_code is 9973 or cpb_wc_code is 9978 or cpb_wc_code is 9981 then
+            give back yes
+        end
+        if cpb_wc_code is 9989 then
+            give back yes
+        end
+        if cpb_wc_code >= 9994 and cpb_wc_code <= 9995 then
+            give back yes
+        end
+        if cpb_wc_code is 10024 or cpb_wc_code is 10060 or cpb_wc_code is 10062 then
+            give back yes
+        end
+        if cpb_wc_code >= 10067 and cpb_wc_code <= 10069 then
+            give back yes
+        end
+        if cpb_wc_code is 10071 then
+            give back yes
+        end
+        if cpb_wc_code >= 10133 and cpb_wc_code <= 10135 then
+            give back yes
+        end
+        if cpb_wc_code is 10160 or cpb_wc_code is 10175 then
+            give back yes
+        end
+        if cpb_wc_code >= 11035 and cpb_wc_code <= 11036 then
+            give back yes
+        end
+        if cpb_wc_code is 11088 or cpb_wc_code is 11093 then
+            give back yes
+        end
+        if cpb_wc_code >= 11904 and cpb_wc_code <= 42182 then
+            give back yes
+        end
+        if cpb_wc_code >= 43360 and cpb_wc_code <= 43388 then
+            give back yes
+        end
+        if cpb_wc_code >= 44032 and cpb_wc_code <= 55203 then
+            give back yes
+        end
+        if cpb_wc_code >= 63744 and cpb_wc_code <= 64255 then
+            give back yes
+        end
+        if cpb_wc_code >= 65040 and cpb_wc_code <= 65049 then
+            give back yes
+        end
+        if cpb_wc_code >= 65072 and cpb_wc_code <= 65131 then
+            give back yes
+        end
+        if cpb_wc_code >= 65281 and cpb_wc_code <= 65376 then
+            give back yes
+        end
+        if cpb_wc_code >= 65504 and cpb_wc_code <= 65510 then
+            give back yes
+        end
+        if cpb_wc_code >= 94176 and cpb_wc_code <= 94193 then
+            give back yes
+        end
+        if cpb_wc_code >= 94208 and cpb_wc_code <= 101589 then
+            give back yes
+        end
+        if cpb_wc_code >= 101631 and cpb_wc_code <= 101640 then
+            give back yes
+        end
+        if cpb_wc_code >= 110576 and cpb_wc_code <= 110951 then
+            give back yes
+        end
+        if cpb_wc_code >= 110960 and cpb_wc_code <= 111355 then
+            give back yes
+        end
+        if cpb_wc_code >= 119552 and cpb_wc_code <= 119670 then
+            give back yes
+        end
+        if cpb_wc_code >= 126980 and cpb_wc_code <= 129784 then
+            give back yes
+        end
+        if cpb_wc_code >= 131072 and cpb_wc_code <= 262141 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _glyph_width(cpb_gw_glyph)
+        set cpb_gw_code to _char_code(cpb_gw_glyph)
+        if cpb_gw_code < 0 then
+            give back 1
+        end
+        if cpb_gw_code < 32 or cpb_gw_code >= 127 and cpb_gw_code < 160 then
+            give back 0
+        end
+        if _is_zero_width_code(cpb_gw_code) then
+            give back 0
+        end
+        if _is_wide_code(cpb_gw_code) then
+            give back 2
+        end
+        give back 1
     end
 
     to render_bar(cpb_rb_progress, cpb_rb_options)
@@ -308,8 +636,24 @@ module cli_progress_bar
         _reject_controls(cpb_rb_fill, "fill")
         _reject_controls(cpb_rb_empty, "empty")
         _reject_controls(cpb_rb_head, "head")
-        _reject_controls(cpb_rb_left, "left")
-        _reject_controls(cpb_rb_right, "right")
+        _reject_decoration(cpb_rb_left, "left")
+        _reject_decoration(cpb_rb_right, "right")
+
+        set cpb_rb_fill_width to _glyph_width(cpb_rb_fill)
+        set cpb_rb_empty_width to _glyph_width(cpb_rb_empty)
+        set cpb_rb_head_width to 0
+        if cpb_rb_head is not "" then
+            set cpb_rb_head_width to _glyph_width(cpb_rb_head)
+        end
+        if cpb_rb_fill_width < 1 then
+            _fail("fill must occupy at least one terminal column")
+        end
+        if cpb_rb_empty_width < 1 then
+            _fail("empty must occupy at least one terminal column")
+        end
+        if cpb_rb_head is not "" and cpb_rb_head_width < 1 then
+            _fail("head must occupy at least one terminal column")
+        end
 
         set cpb_rb_ratio to cpb_rb_p
         if not cpb_rb_ratio_mode then
@@ -333,31 +677,50 @@ module cli_progress_bar
         if cpb_rb_filled < 0 then
             set cpb_rb_filled to 0
         end
+        if cpb_rb_width is 1 and cpb_rb_ratio > 0 then
+            set cpb_rb_filled to 1
+        end
 
-        set cpb_rb_fill_count to cpb_rb_filled
         set cpb_rb_head_text to ""
+        set cpb_rb_fill_cols to cpb_rb_filled
         if cpb_rb_head is not "" and cpb_rb_ratio > 0 and cpb_rb_ratio < 1 then
-            set cpb_rb_fill_count to cpb_rb_filled - 1
-            if cpb_rb_fill_count < 0 then
-                set cpb_rb_fill_count to 0
+            set cpb_rb_fill_cols to cpb_rb_filled - cpb_rb_head_width
+            if cpb_rb_fill_cols < 0 then
+                set cpb_rb_fill_cols to 0
             end
             set cpb_rb_head_text to cpb_rb_head
-        else
-            set cpb_rb_fill_count to cpb_rb_filled
-            set cpb_rb_head_text to ""
         end
 
-        set cpb_rb_bar to _repeat_text(cpb_rb_fill, cpb_rb_fill_count) + cpb_rb_head_text
-        set cpb_rb_remaining to cpb_rb_width - length(cpb_rb_bar)
-        if cpb_rb_remaining < 0 then
-            set cpb_rb_remaining to 0
+        set cpb_rb_bar to ""
+        set cpb_rb_used to 0
+        while cpb_rb_used + cpb_rb_fill_width <= cpb_rb_fill_cols
+            set cpb_rb_bar to cpb_rb_bar + cpb_rb_fill
+            set cpb_rb_used to cpb_rb_used + cpb_rb_fill_width
         end
-        set cpb_rb_bar to cpb_rb_bar + _repeat_text(cpb_rb_empty, cpb_rb_remaining)
+        if cpb_rb_fill_cols > 0 and cpb_rb_used is 0 then
+            set cpb_rb_bar to cpb_rb_bar + cpb_rb_fill
+            set cpb_rb_used to cpb_rb_used + cpb_rb_fill_width
+        end
+        if cpb_rb_head_text is not "" and cpb_rb_used + cpb_rb_head_width <= cpb_rb_width then
+            set cpb_rb_bar to cpb_rb_bar + cpb_rb_head_text
+            set cpb_rb_used to cpb_rb_used + cpb_rb_head_width
+        end
+        if cpb_rb_ratio < 1 then
+            while cpb_rb_used + cpb_rb_empty_width <= cpb_rb_width
+                set cpb_rb_bar to cpb_rb_bar + cpb_rb_empty
+                set cpb_rb_used to cpb_rb_used + cpb_rb_empty_width
+            end
+        end
+        while cpb_rb_used < cpb_rb_width
+            set cpb_rb_bar to cpb_rb_bar + " "
+            set cpb_rb_used to cpb_rb_used + 1
+        end
         give back cpb_rb_left + cpb_rb_bar + cpb_rb_right
     end
 
     to _spinner_frames(cpb_sf_name)
-        set cpb_sf_key to text.lowercase(text.trim(_require_text(cpb_sf_name, "style")))
+        set cpb_sf_name_safe to _reject_controls(cpb_sf_name, "style")
+        set cpb_sf_key to text.lowercase(text.trim(cpb_sf_name_safe))
         if cpb_sf_key is "classic" or cpb_sf_key is "ascii" then
             give back SPINNER_CLASSIC
         end
@@ -373,7 +736,7 @@ module cli_progress_bar
         if cpb_sf_key is "arrows" or cpb_sf_key is "arrow" then
             give back SPINNER_ARROWS
         end
-        _fail("unknown spinner style: " + cpb_sf_name)
+        _fail("unknown spinner style: " + cpb_sf_name_safe)
         give back SPINNER_CLASSIC
     end
 
@@ -435,8 +798,11 @@ module cli_progress_bar
             _fail("seconds must not be negative")
         end
         set cpb_eta_compact to _option_bool(cpb_eta_options, "compact", no)
-        set cpb_eta_unit_style to _option_text(cpb_eta_options, "unit_style", "short")
+        set cpb_eta_unit_style to _reject_controls(_option_text(cpb_eta_options, "unit_style", "short"), "unit_style")
         set cpb_eta_unit_key to text.lowercase(text.trim(cpb_eta_unit_style))
+        if cpb_eta_unit_key is not "short" and cpb_eta_unit_key is not "long" then
+            _fail("unit_style must be short or long")
+        end
 
         set cpb_eta_total to _round_half(cpb_eta_value)
         set cpb_eta_hours to math.floor(cpb_eta_total / 3600)

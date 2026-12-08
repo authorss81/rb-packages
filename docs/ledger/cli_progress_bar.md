@@ -2,58 +2,86 @@
 
 Package: `packages/cli_progress_bar` (pkg-cli.terminal.progress-147)
 
-Scope: Slice 3 hardening. The existing public API (`version`, `clamp_ratio`,
-`format_percent`, `render_bar`, `spinner_frame`, `eta_label`,
-`format_progress`) and the original 31-test suite are preserved unchanged. New
-edge-case, malformed-input, spec-compliance, and bounded stress coverage has
-been added.
+Scope: Slice 3 hardening plus review follow-up. The existing public API
+(`version`, `clamp_ratio`, `format_percent`, `render_bar`, `spinner_frame`,
+`eta_label`, `format_progress`) and all original successful-output behaviour
+are preserved. New edge-case, malformed-input, trust-boundary, numeric and
+bounded stress coverage has been added.
 
 ## Source changes
 
 `src/cli_progress_bar.rb` (mirrored byte-for-byte by
+`packages/cli_progress_bar/modules/cli_progress_bar.rb` and the root
 `modules/cli_progress_bar.rb`):
 
-- Added `_char_code`, `_has_forbidden_control`, and `_reject_controls` helpers.
-  Bar glyphs (`fill`, `empty`, `head`, `left`, `right`), custom spinner frames,
-  and progress labels now reject C0 controls (except ESC), DEL, C1 controls, and
-  the U+2028/U+2029 line/paragraph separators. ESC is deliberately allowed so
-  ANSI-coloured decorations and spinner frames keep working.
+- Added `_char_code`, `_has_forbidden_control`, `_is_format_control`,
+  `_reject_controls`, and `_reject_decoration` helpers.
+- Defined an explicit terminal trust boundary: ANSI `ESC` sequences are allowed
+  only in the developer-supplied bar edge decorations (`left`/`right`). Labels,
+  spinner frames, spinner styles, and bar glyphs (`fill`/`empty`/`head`) reject
+  `ESC` along with C0/C1 controls, DEL, `U+2028`/`U+2029`, bidi embeddings and
+  overrides (`U+202A`–`U+202E`, `U+2066`–`U+2069`), and zero-width/format
+  controls (`U+200B`–`U+200F`, `U+2060`–`U+2064`, `U+061C`, `U+00AD`, `U+FEFF`).
+  Spinner style names are validated before use, so an unknown-style error never
+  echoes an unvalidated newline/escape sequence.
+- Replaced the magnitude-capped rounding tolerance with decimal-string rounding
+  in `_format_fixed` (and `_round_half` now uses it). This keeps half-away-from-
+  zero behaviour for binary-float cases such as `1.005 → 1.01` while fixing
+  large-magnitude cases such as `1000000000.4999 → 1000000000` and suppressing
+  a rendered `-0` when the rounded magnitude is zero.
+- Added a `MAX_FORMAT_VALUE` magnitude guard before percent scaling and fixed-
+  point scaling, so oversized finite inputs fail with a package-prefixed
+  `cli_progress_bar:` assertion instead of a bare `infinity is not a finite
+  number` runtime error.
+- Reworked `render_bar` to measure glyphs in terminal columns instead of
+  codepoints. Wide CJK/emoji glyphs occupy two columns and zero-width glyphs are
+  rejected, so the rendered bar matches the requested visual width. A width-one
+  partial bar now shows a fill glyph (or the requested head glyph) instead of
+  rendering empty.
+- `eta_label` validates `unit_style` before the compact branch, so
+  `{compact: yes, unit_style: "weird"}` fails consistently while valid styles
+  still produce compact output.
 - Added a `MAX_SPINNER_FRAMES` cap of 10,000 entries for custom spinner frame
-  lists, validated in `spinner_frame` before the per-frame scan, so an
-  arbitrarily large list cannot drive unbounded work.
-- Added `_round_half` and a scaled equivalent inside `_format_fixed` that apply
-  a tiny, magnitude-aware tolerance before half-away-from-zero rounding. This
-  fixes binary-float boundary cases such as `format_percent(1.005, {decimals:
-  2})` and `format_percent(0.01005, {ratio: yes, decimals: 2})`, which now both
-  report `1.01%` instead of `1.00%`, without changing the existing outputs in
-  the original suite. `eta_label` uses the same half-up helper for fractional
-  seconds.
-- No public function names, signatures, defaults, return shapes, constants, or
-  documented successful-output behaviour were removed or renamed.
+  lists, validated in `spinner_frame` before the per-frame scan.
+
+No public function names, signatures, defaults, return shapes, constants, or
+documented successful-output behaviour were removed or renamed.
 
 ## Tests
 
-- `tests/cli_progress_bar_test.rb` — original 31 tests, unchanged and passing.
-- `tests/cli_progress_bar_hardening_test.rb` — 13 tests covering wrong option
+- `tests/cli_progress_bar_test.rb` — original 31 tests, preserved and passing;
+  unused temporary variables removed so `rb lint` is clean.
+- `tests/cli_progress_bar_hardening_test.rb` — 23 tests covering wrong option
   field types for every formatter, exact/inclusive `width` and `decimals`
-  limits, control-character rejection in glyphs/frames/labels, ANSI
-  pass-through, half-away-from-zero percentage and ETA rounding, spinner style
-  case/whitespace normalisation, record `frames` precedence, the 10,000-frame
-  cap boundary, progress toggle/label edges, malformed totals/currents/labels,
-  extreme `clamp_ratio` values, unknown option fields, and package-prefixed
-  catchable error messages.
+  limits, control/ANSI/bidi/zero-width rejection, ANSI confinement to
+  `left`/`right`, safe spinner-style errors, half-away-from-zero percentage and
+  ETA rounding, large-magnitude rounding, overflow guards, negative-zero
+  suppression, spinner style normalisation, record `frames` precedence, the
+  10,000-frame cap boundary, progress toggle/label edges, width-one bars, wide
+  glyph column widths, malformed totals/currents/labels, extreme `clamp_ratio`
+  values, unknown option fields, and package-prefixed catchable error messages.
 - `tests/cli_progress_bar_stress_test.rb` — 6 tests covering 40 renders at the
-  maximum 10,000-column width, 2,000 varied percentage calls, 5,000 positive
-  and negative spinner indexes, 3,000 progress updates, ETA formatting across
-  durations up to one year, and a full 10,000-entry custom frame list.
+  maximum 10,000-column width with filled/empty boundary assertions, 2,000
+  varied percentage calls with exact expected output, 5,000 positive and
+  negative spinner indexes, 3,000 progress updates plus exact boundary lines,
+  ETA formatting across durations up to one year with exact spot checks, and a
+  full 10,000-entry custom frame list.
+- `tests/cli_progress_bar_edge_test.rb` — 6 tests covering control characters
+  in `format_progress` bar decorations, C1/DEL/form-feed/non-breaking-space
+  classification, ANSI confinement while composing lines, `nothing` options
+  plus raw count preservation when bars are clamped, malformed spinner option
+  containers, and negative-zero/fractional ETA boundaries.
 
 ## Verification
 
 - `rb test tests/cli_progress_bar_test.rb`: 31/31 passing.
-- `rb test tests/cli_progress_bar_hardening_test.rb`: 13/13 passing.
+- `rb test tests/cli_progress_bar_hardening_test.rb`: 23/23 passing.
 - `rb test tests/cli_progress_bar_stress_test.rb`: 6/6 passing.
+- `rb test tests/cli_progress_bar_edge_test.rb`: 6/6 passing.
 - `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
-  `[PASS] Package 'cli_progress_bar' passed delta verification (3 test file(s))`.
-- `rb lint` on the source and both new test files: clean.
+  `[PASS] Package 'cli_progress_bar' passed delta verification (4 test file(s))`.
+- `rb lint` on the source and all test files: clean (no warnings).
+- The hardened source is synced to both the package-local `modules/` copy and
+  the repository-root `modules/cli_progress_bar.rb` copy.
 
 No `[BLOCKED_BY_CORE]` findings were encountered.
