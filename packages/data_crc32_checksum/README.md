@@ -67,7 +67,8 @@ unchanged, and `crc32_update(nothing, data)` also starts from zero.
 `value`, and `length` fields. `crc32_update(state, data)` then returns a new
 state record, and `crc32_final(state)` returns its checksum. A third argument
 to `crc32_update(state, data, algorithm)` validates and overrides the record's
-algorithm for that update.
+algorithm for that update; an override that changes the algorithm is rejected
+when the state already contains data.
 
 ### `crc32_hex(data, algorithm)`
 
@@ -88,14 +89,13 @@ expect C.crc32_hex("") to be "00000000"
 
 Compares a checksum with `expected` and answers `yes` or `no`. `expected` may be
 a whole number, decimal text, hexadecimal text, or `0x`-prefixed hexadecimal
-text. Bare all-digit text is accepted as either decimal or hexadecimal, because
-an eight-digit canonical hex checksum may contain only digits; bare text
-containing `a` through `f` is hexadecimal; use the `0x` prefix to force
-hexadecimal parsing. Leading zeros are accepted before the numeric range check.
-A mismatch returns `no` without raising. Corrupted or unparseable checksums are
-also reported as `no`. Unknown algorithm names, invalid data, and over-limit
-inputs raise a catchable package error even when the expected checksum is
-unparseable.
+text. Bare all-digit text is always parsed as decimal; bare text containing
+`a` through `f` is parsed as hexadecimal; use the `0x` prefix to force
+hexadecimal parsing when a hexadecimal checksum contains only digits. Leading
+zeros are accepted before the numeric range check. A mismatch returns `no`
+without raising. Corrupted or unparseable checksums are also reported as `no`.
+Unknown algorithm names, invalid data, and over-limit inputs raise a catchable
+package error even when the expected checksum is unparseable.
 
 ```redblue
 expect C.crc32_verify("123456789", 3421780262) to be yes
@@ -105,8 +105,10 @@ expect C.crc32_verify("123456789", "cbf43927") to be no
 expect C.crc32_verify("123456789", "e3069283", "crc32c") to be yes
 ```
 
-The algorithm aliases are `ieee`, `crc32`, `crc-32`, `ieee8023`, `802.3`,
-`iso-hdlc`, `castagnoli`, `crc32c`, `crc-32c`, and `iscsi`.
+The algorithm aliases are `ieee`, `crc32`, `crc-32`, `crc32_ieee`,
+`crc32/ieee`, `ieee8023`, `802.3`, `iso-hdlc`, `crc-32/iso-hdlc`,
+`castagnoli`, `crc32c`, `crc-32c`, `iscsi`, `crc32/iscsi`, and
+`crc-32c/iscsi`. Algorithm names are case-insensitive.
 
 ## Behaviour and edge cases
 
@@ -117,12 +119,15 @@ The algorithm aliases are `ieee`, `crc32`, `crc-32`, `ieee8023`, `802.3`,
 - Byte lists must contain whole numbers (or whole `decimal` values) from `0` to
   `255`; negative, fractional, and out-of-range bytes are refused with a
   catchable error.
-- Inputs larger than 32,768 bytes are refused with a catchable error before
-  conversion or scanning. Stream large payloads in bounded chunks with
-  `crc32_update` when needed.
+- Inputs larger than 32,768 bytes are refused with a catchable error. Text
+  whose character count already exceeds the cap is refused before conversion;
+  UTF-8 text is otherwise converted first and then refused if its encoded byte
+  length exceeds the cap. Byte lists are refused before scanning. Stream large
+  payloads in bounded chunks with `crc32_update` when needed.
 - Running checksums must be whole numbers from `0` to `4294967295`. A
-  streaming state record whose `length` field is not a non-negative whole
-  number is refused with a catchable error.
+  streaming state record whose `length` field is not a whole number from `0` to
+  `9007199254740991` is refused with a catchable error, and an update that
+  would make the length exceed that limit is also refused.
 - The IEEE and Castagnoli lookup tables are built once and cached per process.
 - All arithmetic stays in the exact integer range below 2^32. Redblue exposes
   no bitwise operators, so XOR is implemented arithmetically with explicit

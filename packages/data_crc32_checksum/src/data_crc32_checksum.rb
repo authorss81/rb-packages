@@ -30,6 +30,7 @@ module data_crc32_checksum
     set _dcx_max_input to 32768
     set _dcx_max_expected_chars to 1024
     set _dcx_max_algorithm_chars to 64
+    set _dcx_max_length to 9007199254740991
 
     to _dcx_fail(reason)
         assert(no, "data_crc32_checksum: " + reason)
@@ -100,6 +101,9 @@ module data_crc32_checksum
         if not _dcx_is_whole(value) or value < 0 then
             _dcx_fail("state length must be a whole number that is not negative")
         end
+        if value > _dcx_max_length then
+            _dcx_fail("state length must be at most " + to_text(_dcx_max_length))
+        end
         give back value
     end
 
@@ -159,16 +163,22 @@ module data_crc32_checksum
         if dcx_a_name is "ieee" or dcx_a_name is "crc32" or dcx_a_name is "crc-32" or dcx_a_name is "crc_32" then
             give back "ieee"
         end
+        if dcx_a_name is "crc32_ieee" or dcx_a_name is "crc-32-ieee" or dcx_a_name is "crc32ieee" or dcx_a_name is "crc32/ieee" then
+            give back "ieee"
+        end
         if dcx_a_name is "ieee8023" or dcx_a_name is "ieee-802.3" or dcx_a_name is "ieee_802_3" or dcx_a_name is "802.3" or dcx_a_name is "8023" then
             give back "ieee"
         end
-        if dcx_a_name is "iso-hdlc" or dcx_a_name is "iso_hdlc" or dcx_a_name is "isohdlc" then
+        if dcx_a_name is "iso-hdlc" or dcx_a_name is "iso_hdlc" or dcx_a_name is "isohdlc" or dcx_a_name is "crc-32/iso-hdlc" or dcx_a_name is "crc32/iso-hdlc" then
             give back "ieee"
         end
         if dcx_a_name is "castagnoli" or dcx_a_name is "crc32c" or dcx_a_name is "crc-32c" or dcx_a_name is "crc_32c" or dcx_a_name is "crc32-c" then
             give back "castagnoli"
         end
         if dcx_a_name is "crc32_castagnoli" or dcx_a_name is "crc32-castagnoli" or dcx_a_name is "iscsi" then
+            give back "castagnoli"
+        end
+        if dcx_a_name is "crc-32/iscsi" or dcx_a_name is "crc32/iscsi" or dcx_a_name is "crc-32c/iscsi" or dcx_a_name is "crc32c/iscsi" then
             give back "castagnoli"
         end
         _dcx_fail("unknown CRC algorithm")
@@ -393,7 +403,7 @@ module data_crc32_checksum
             give back _dcx_add_candidate(dcx_pe_values, _dcx_hex_to_number(dcx_pe_text))
         end
         if _dcx_is_decimal_text(dcx_pe_text) then
-            set dcx_pe_values to _dcx_add_candidate(dcx_pe_values, _dcx_decimal_to_u32(dcx_pe_text))
+            give back _dcx_add_candidate(dcx_pe_values, _dcx_decimal_to_u32(dcx_pe_text))
         end
         if _dcx_is_hex_text(dcx_pe_text) then
             set dcx_pe_hex_text to _dcx_trim_leading_zeros(dcx_pe_text)
@@ -435,18 +445,28 @@ module data_crc32_checksum
             if not ("algorithm" is in keys(first)) or not ("value" is in keys(first)) then
                 _dcx_fail("state must be a record returned by crc32_init or crc32_update")
             end
-            set dcx_u_algorithm to _dcx_algorithm(first.algorithm)
+            set dcx_u_state_algorithm to _dcx_algorithm(first.algorithm)
+            set dcx_u_algorithm to dcx_u_state_algorithm
             if third is not nothing then
                 set dcx_u_algorithm to _dcx_algorithm(third)
             end
             set dcx_u_prior to _dcx_require_u32(first.value, "state checksum")
-            set dcx_u_incoming to _dcx_bytes(second, "data")
-            set dcx_u_new to _dcx_checksum_bytes(dcx_u_incoming, dcx_u_algorithm, dcx_u_prior)
             set dcx_u_length to 0
             if "length" is in keys(first) then
                 set dcx_u_length to _dcx_require_length(first.length)
             end
-            give back {algorithm: dcx_u_algorithm, value: dcx_u_new, length: dcx_u_length + length(dcx_u_incoming)}
+            if dcx_u_algorithm is not dcx_u_state_algorithm then
+                if dcx_u_length > 0 or dcx_u_prior is not 0 then
+                    _dcx_fail("cannot change algorithm on a non-empty state")
+                end
+            end
+            set dcx_u_incoming to _dcx_bytes(second, "data")
+            set dcx_u_new_length to dcx_u_length + length(dcx_u_incoming)
+            if dcx_u_new_length > _dcx_max_length then
+                _dcx_fail("state length must be at most " + to_text(_dcx_max_length))
+            end
+            set dcx_u_new to _dcx_checksum_bytes(dcx_u_incoming, dcx_u_algorithm, dcx_u_prior)
+            give back {algorithm: dcx_u_algorithm, value: dcx_u_new, length: dcx_u_new_length}
         end
         set dcx_u_data to first
         set dcx_u_prior to 0

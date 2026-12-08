@@ -112,3 +112,30 @@ test "over-limit text is rejected before conversion or scanning"
     expect caught to be yes
     expect C.crc32_castagnoli("123456789") to be 3808858755
 end
+test "multibyte text over the byte limit is rejected after conversion"
+    import data_crc32_checksum to C
+    set chunk to "😀😀😀😀😀😀😀😀😀😀"
+    set parts to []
+    set index to 0
+    while index < 900
+        append("parts", chunk)
+        set index to index + 1
+    end
+    set value to text.join(parts, "")
+    expect length(value) to be 9000
+    set caught to no
+    try
+        C.crc32_ieee(value)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        C.crc32_update(0, value)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect C.crc32_ieee("123456789") to be 3421780262
+end

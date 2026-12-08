@@ -2,7 +2,7 @@
 // parsing, leading-zero widths, decimal byte values, state algorithm
 // overrides, argument-order normalization, and sanitized errors.
 
-test "crc32_verify accepts all-digit expected text as decimal or hexadecimal"
+test "crc32_verify parses all-digit expected text as decimal only"
     import data_crc32_checksum to C
     set data to [120, 120, 29, 240, 161]
     expect C.crc32_ieee(data) to be 10000000
@@ -10,19 +10,21 @@ test "crc32_verify accepts all-digit expected text as decimal or hexadecimal"
     expect C.crc32_verify(data, to_text(C.crc32_ieee(data))) to be yes
     set other to [120, 188, 204, 209, 167]
     expect C.crc32_ieee(other) to be 268435456
-    expect C.crc32_verify(other, "10000000") to be yes
+    expect C.crc32_verify(other, "10000000") to be no
     expect C.crc32_verify(other, 10000000) to be no
     expect C.crc32_verify(other, "0x10000000") to be yes
+    expect C.crc32_verify(other, 268435456) to be yes
     expect C.crc32_verify("😀", "88978756") to be yes
     expect C.crc32_verify("😀", to_text(C.crc32_ieee("😀"))) to be yes
 end
-test "crc32_verify round-trips all-digit hexadecimal output"
+test "crc32_verify requires explicit hex for all-digit hexadecimal output"
     import data_crc32_checksum to C
     expect C.crc32_hex("an") to be "97350446"
-    expect C.crc32_verify("an", "97350446") to be yes
+    expect C.crc32_verify("an", "97350446") to be no
     expect C.crc32_verify("an", "0x97350446") to be yes
     expect C.crc32_verify("an", 2536834118) to be yes
     expect C.crc32_verify("an", "97350447") to be no
+    expect C.crc32_verify("123456789", "cbf43926") to be yes
 end
 test "crc32_verify validates data before parsing an unparseable checksum"
     import data_crc32_checksum to C
@@ -136,6 +138,60 @@ test "crc32_update state records honor a third-argument algorithm override"
         set caught to yes
     end
     expect caught to be yes
+end
+test "crc32_update rejects an algorithm override on a non-empty state"
+    import data_crc32_checksum to C
+    set state to C.crc32_update(C.crc32_init("ieee"), "abc")
+    expect C.crc32_final(state) to be C.crc32_ieee("abc")
+    set caught to no
+    try
+        C.crc32_update(state, "def", "castagnoli")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        C.crc32_update(state, "", "crc32c")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set same to C.crc32_update(state, "def", "ieee")
+    expect same.algorithm to be "ieee"
+    expect same.length to be 6
+    expect C.crc32_final(same) to be C.crc32_ieee("abcdef")
+    set empty_override to C.crc32_update(C.crc32_init("ieee"), "", "castagnoli")
+    expect empty_override.algorithm to be "castagnoli"
+    expect empty_override.length to be 0
+    expect C.crc32_final(empty_override) to be 0
+    set nonempty_override to C.crc32_update(C.crc32_init("ieee"), "abc", "castagnoli")
+    expect nonempty_override.algorithm to be "castagnoli"
+    expect C.crc32_final(nonempty_override) to be C.crc32_castagnoli("abc")
+end
+test "crc32_update caps state length to the safe integer range"
+    import data_crc32_checksum to C
+    set max_length to 9007199254740991
+    set at_limit to {algorithm: "ieee", value: 0, length: max_length}
+    set same to C.crc32_update(at_limit, "", nothing)
+    expect same.length to be max_length
+    set caught to no
+    try
+        C.crc32_update(at_limit, "a", nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        set over to {algorithm: "ieee", value: 0, length: max_length + 1}
+        C.crc32_update(over, "", nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set good to {algorithm: "ieee", value: 0, length: decimal.from_number(3)}
+    expect C.crc32_update(good, "abc").length to be 6
 end
 test "crc32_hex accepts the style and algorithm in either text position"
     import data_crc32_checksum to C

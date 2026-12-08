@@ -288,3 +288,40 @@ test "crc32_ieee and crc32_castagnoli accept an initial running checksum"
     set first to C.crc32_castagnoli("1234")
     expect C.crc32_castagnoli("56789", first) to be C.crc32_castagnoli("123456789")
 end
+test "CRC-32 IEEE and Castagnoli match RFC 3720 and standard block vectors"
+    import data_crc32_checksum to C
+    set zeros to []
+    set ones to []
+    set ascending to []
+    set descending to []
+    set index to 0
+    while index < 32
+        append("zeros", 0)
+        append("ones", 255)
+        append("ascending", index)
+        append("descending", 31 - index)
+        set index to index + 1
+    end
+    expect C.crc32_castagnoli(zeros) to be 2324772522
+    expect C.crc32_castagnoli(ones) to be 1655221059
+    expect C.crc32_castagnoli(ascending) to be 1188919630
+    expect C.crc32_castagnoli(descending) to be 289397596
+    expect C.crc32_ieee(zeros) to be 420107693
+    expect C.crc32_ieee(ones) to be 4285311755
+    expect C.crc32_ieee(ascending) to be 2435219082
+    expect C.crc32_ieee(descending) to be 2595286898
+    expect C.crc32_hex(zeros, "crc32c") to be "8a9136aa"
+    expect C.crc32_hex(ones) to be "ff6cab0b"
+    expect C.crc32_verify(zeros, "8a9136aa", "crc32c") to be yes
+    expect C.crc32_verify(ascending, "91267e8a", "ieee") to be yes
+end
+test "crc32 accepts standard catalogue algorithm aliases"
+    import data_crc32_checksum to C
+    expect C.crc32_hex("123456789", "crc32_ieee") to be "cbf43926"
+    expect C.crc32_hex("123456789", "crc32/ieee") to be "cbf43926"
+    expect C.crc32_hex("123456789", "CRC-32/ISO-HDLC") to be "cbf43926"
+    expect C.crc32_hex("123456789", "crc32/iscsi") to be "e3069283"
+    expect C.crc32_hex("123456789", "CRC-32C/iSCSI") to be "e3069283"
+    expect C.crc32_update("123456789", "crc-32/iso-hdlc") to be C.crc32_ieee("123456789")
+    expect C.crc32_update("123456789", "crc-32c/iscsi") to be C.crc32_castagnoli("123456789")
+end
