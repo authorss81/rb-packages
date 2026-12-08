@@ -36,7 +36,10 @@ expect OTP.counter_steps({timestamp: 119, period: 30}) to be 3
 ```
 
 The period must be a whole number from 1 to 604800. Fractional timestamps are
-floored, matching the RFC 6238 time-step definition.
+floored, matching the RFC 6238 time-step definition. Counters (including the
+computed TOTP counter) must fit the Redblue safe-integer range
+(`0` through `9007199254740991`); larger values are rejected instead of being
+silently truncated.
 
 ### `format_code(code, digits)`
 
@@ -76,9 +79,11 @@ expect OTP.hotp(secret, 1) to be "287082"
 
 A text secret is decoded as base32, which is the format used by otpauth URIs.
 Text that is not valid base32 is treated as raw UTF-8 bytes, and a `hex:`
-prefix decodes a hexadecimal secret. Text made only of base32 alphabet
-characters and separators is always decoded as base32, so malformed lengths or
-padding are rejected instead of silently falling back to raw bytes.
+prefix decodes a hexadecimal secret. Hex payloads must contain an even number
+of hexadecimal digits; empty, odd-length, separated, or non-hex payloads are
+rejected. Text made only of base32 alphabet characters and separators (spaces,
+hyphens, tabs, and line breaks) is always decoded as base32, so malformed
+lengths or padding are rejected instead of silently falling back to raw bytes.
 
 ### `totp(secret, timestamp, period, digits, t0, algorithm)`
 
@@ -104,8 +109,8 @@ Verify a code against the HOTP counters from `counter - window` through
 code contents. `window` defaults to `1`, must be between `0` and `100`, `digits`
 defaults to `6`, and the algorithm to `"SHA1"`. Supplied codes must contain
 exactly `digits` decimal digits; shorter values such as a missing leading zero
-and longer values are rejected rather than zero-padded, while spaces and hyphens
-are ignored.
+and longer values are rejected rather than zero-padded, while spaces, hyphens,
+tabs, and line breaks are ignored.
 
 ```redblue
 set secret to bytes.from_text("12345678901234567890")
@@ -202,7 +207,11 @@ The suite covers the RFC 4226 HOTP vectors, RFC 6238 SHA-1/SHA-256/SHA-512 TOTP
 vectors, RFC 4231 HMAC known answers, the RFC 3174 multi-block SHA-1 vector,
 base32 decoding and padding validation, time-step boundaries, exact-length and
 window-boundary verification, URI construction, percent encoding, period
-parsing, and failure cases.
+parsing, and failure cases. `tests/crypto_otp_frame_hardening_test.rb` adds
+independent block-boundary hashes, RFC 2202 HMAC vectors, every-byte base32
+round-trips, separator tolerance, strict hex validation, HOTP/TOTP sequence
+stress, wide-window offset detection, URI round-trips, digit-count bounds, and
+safe-integer boundary failures.
 
 ## Attribution and license
 

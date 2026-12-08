@@ -23,6 +23,9 @@ module crypto_otp_frame
         if of_rc_value < 0 then
             _of_fail(label + " must not be negative")
         end
+        if of_rc_value > 9007199254740991 then
+            _of_fail(label + " exceeds the safe integer range supported by Redblue")
+        end
         give back of_rc_value
     end
 
@@ -54,6 +57,16 @@ module crypto_otp_frame
             _of_fail("window must not exceed 100 steps")
         end
         give back of_rw_window
+    end
+
+    to _of_is_ignorable(character)
+        if character is " " or character is "-" then
+            give back yes
+        end
+        if character is "\t" or character is "\n" or character is "\r" then
+            give back yes
+        end
+        give back no
     end
 
     to _of_is_byte(value)
@@ -360,7 +373,7 @@ module crypto_otp_frame
         set of_ibt_index to 0
         while of_ibt_index < length(value)
             set of_ibt_char to text.slice(value, of_ibt_index, 1)
-            if of_ibt_char is " " or of_ibt_char is "-" or of_ibt_char is "=" then
+            if _of_is_ignorable(of_ibt_char) or of_ibt_char is "=" then
                 set of_ibt_index to of_ibt_index + 1
                 skip
             end
@@ -379,7 +392,7 @@ module crypto_otp_frame
         set of_bc_index to 0
         while of_bc_index < length(value)
             set of_bc_char to text.slice(value, of_bc_index, 1)
-            if of_bc_char is not " " and of_bc_char is not "-" then
+            if not _of_is_ignorable(of_bc_char) then
                 set of_bc_text to of_bc_text + uppercase(of_bc_char)
             end
             set of_bc_index to of_bc_index + 1
@@ -487,6 +500,30 @@ module crypto_otp_frame
         give back of_be_text
     end
 
+    to _of_is_hex_digit(character)
+        if text.index_of("0123456789abcdefABCDEF", character) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to _of_hex_decode_secret(value)
+        if length(value) is 0 then
+            _of_fail("hex secret must not be empty")
+        end
+        if length(value) % 2 is not 0 then
+            _of_fail("hex secret must contain an even number of digits")
+        end
+        set of_hds_index to 0
+        while of_hds_index < length(value)
+            if not _of_is_hex_digit(text.slice(value, of_hds_index, 1)) then
+                _of_fail("hex secret must contain only hexadecimal digits")
+            end
+            set of_hds_index to of_hds_index + 1
+        end
+        give back hex.decode(value)
+    end
+
     to _of_secret_bytes(value)
         if is_list(value) then
             give back _of_to_bytes(value)
@@ -499,7 +536,7 @@ module crypto_otp_frame
             _of_fail("secret must not be empty")
         end
         if starts_with(lowercase(of_sb_text), "hex:") then
-            give back hex.decode(text.slice(of_sb_text, 4, length(of_sb_text) - 4))
+            give back _of_hex_decode_secret(text.slice(of_sb_text, 4, length(of_sb_text) - 4))
         end
         if _of_is_base32_text(of_sb_text) then
             give back _of_base32_decode(of_sb_text)
@@ -558,9 +595,6 @@ module crypto_otp_frame
 
     to _of_counter_bytes(counter)
         set of_cb_counter to _of_require_counter(counter, "counter")
-        if of_cb_counter > 9007199254740991 then
-            _of_fail("counter exceeds the safe integer range supported by Redblue")
-        end
         set of_cb_high to math.floor(of_cb_counter / 4294967296)
         set of_cb_low to of_cb_counter % 4294967296
         give back chain(_of_bytes32(of_cb_high), _of_bytes32(of_cb_low))
@@ -599,7 +633,7 @@ module crypto_otp_frame
         set of_nnt_index to 0
         while of_nnt_index < length(value)
             set of_nnt_char to text.slice(value, of_nnt_index, 1)
-            if of_nnt_char is not " " and of_nnt_char is not "-" then
+            if not _of_is_ignorable(of_nnt_char) then
                 set of_nnt_text to of_nnt_text + of_nnt_char
             end
             set of_nnt_index to of_nnt_index + 1
@@ -736,7 +770,7 @@ module crypto_otp_frame
         set of_cs_period to _of_require_period(of_cs_period)
         set of_cs_t0 to _of_require_counter(of_cs_t0, "t0")
         if of_cs_period is not 0 then
-            give back math.floor((of_cs_timestamp - of_cs_t0) / of_cs_period)
+            give back _of_require_counter(math.floor((of_cs_timestamp - of_cs_t0) / of_cs_period), "counter")
         end
     end
 
@@ -842,7 +876,7 @@ module crypto_otp_frame
             set of_vc_index to 0
             while of_vc_index < length(of_vc_source)
                 set of_vc_char to text.slice(of_vc_source, of_vc_index, 1)
-                if of_vc_char is not " " and of_vc_char is not "-" then
+                if not _of_is_ignorable(of_vc_char) then
                     if text.index_of("0123456789", of_vc_char) is nothing then
                         _of_fail("code must contain only decimal digits")
                     end
@@ -972,7 +1006,7 @@ module crypto_otp_frame
                     set of_vw_index to 0
                     while of_vw_index < length(of_vw_text)
                         set of_vw_char to text.slice(of_vw_text, of_vw_index, 1)
-                        if of_vw_char is not " " and of_vw_char is not "-" then
+                        if not _of_is_ignorable(of_vw_char) then
                             if text.index_of("0123456789", of_vw_char) is nothing then
                                 _of_fail("code must contain only decimal digits")
                             end
@@ -1250,6 +1284,9 @@ module crypto_otp_frame
             else if "otpauth_uri" is in keys(uri) then
                 set of_pp_input to uri.otpauth_uri
             else if "query" is in keys(uri) then
+                if not is_text(uri.query) then
+                    _of_fail("period query must be text")
+                end
                 set of_pp_period to _of_query_period(uri.query)
                 if of_pp_period is nothing then
                     give back of_pp_default
@@ -1363,8 +1400,14 @@ module crypto_otp_frame
         set of_ou_counter to 0
         if is_record(of_ou_options) then
             if "type" is in keys(of_ou_options) then
+                if not is_text(of_ou_options.type) then
+                    _of_fail("otpauth type must be text")
+                end
                 set of_ou_type to lowercase(trim(of_ou_options.type))
             else if "kind" is in keys(of_ou_options) then
+                if not is_text(of_ou_options.kind) then
+                    _of_fail("otpauth type must be text")
+                end
                 set of_ou_type to lowercase(trim(of_ou_options.kind))
             end
             if "algorithm" is in keys(of_ou_options) then
