@@ -163,6 +163,31 @@ environment values, invalid variable names, unterminated expansions, and
 malformed expansion operators raise a Redblue runtime error. Tests exercise
 these cases with `try` / `catch`.
 
+The package never mutates a caller's environment record or list. Assignment
+operators update only the private expansion environment built for the current
+`expand_vars` call.
+
+POSIX pattern-removal operators such as `${NAME#word}`, `${NAME##word}`,
+`${NAME%word}`, and `${NAME%%word}` are not part of this package's environment
+path scope and are rejected as malformed expansions rather than silently
+treated as literals.
+
+## Hardening limits
+
+To keep malformed or hostile inputs from causing unbounded work, the package
+enforces explicit, catchable limits:
+
+| Limit | Value | Applies to |
+| :--- | :--- | :--- |
+| `MAX_TEXT_LENGTH` | 8,388,608 characters | Path lists, paths, separators, path entries, environment keys and values |
+| `MAX_ENVIRONMENT_ENTRIES` | 100,000 | Record and `NAME=VALUE` list environments |
+| `MAX_PATH_ENTRIES` | 1,000,000 | Split results, joined entry lists, normalized components |
+| `MAX_EXPANSION_OPERATIONS` | 100,000 | Nested default, alternate, and assignment frames |
+
+Inputs below the limits keep their complete POSIX behavior. Inputs above a
+limit raise a package-prefixed runtime error instead of returning or continuing
+with an unbounded result.
+
 ## Tests
 
 Run the package tests from this directory:
@@ -175,3 +200,13 @@ The suite covers nominal PATH splitting and joining, round-trip invariants,
 relative and absolute normalization, idempotence, POSIX parameter expansion
 operators, list and record environments, malformed inputs, and stress cases
 with large path lists, deep dot chains, and many substitutions.
+
+The Slice 3 hardening coverage adds boundary-empty PATH fields, multi-character
+and Unicode separators, dot and dot-dot edge cases, non-separator whitespace
+preservation, empty-word default and alternate operators, set-versus-unset
+query behavior, character-count length expansion for Unicode and numeric
+values, escape and literal-dollar matrices, nested expansions, duplicate list
+entries, `=` inside list values, malformed environments and expansions,
+non-mutation guarantees, 2,000-entry round trips, 1,000-deep normalization
+chains, 2,000 substitutions, 100 nested defaults, 500-entry environments,
+4,096-character variable names, and bounded repeated malformed expansions.
