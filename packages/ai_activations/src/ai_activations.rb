@@ -7,17 +7,43 @@
 //
 // Numerical stability:
 //   sigmoid and tanh avoid exp overflow by only exponentiating non-positive
-//   arguments. softmax subtracts the maximum score before exponentiating and
-//   clamps vanishing contributions, which is the standard stable formulation.
+//   arguments. tanh uses a small-argument series before the exp form so tiny
+//   inputs keep their exact sign and magnitude instead of collapsing to zero.
+//   softmax subtracts the maximum score before exponentiating and clamps
+//   vanishing contributions, which is the standard stable formulation.
+//
+// Hardening:
+//   Inputs are checked for finiteness (NaN and infinity are rejected even if a
+//   future runtime starts producing them from arithmetic), lists are capped at
+//   AA_MAX_VECTOR_LENGTH entries so a single call stays inside the VM step
+//   budget, and result lists are built with in-place append rather than
+//   copy-on-push so large inputs stay linear. leaky_relu rejects finite inputs
+//   whose scaled result would leave the finite double range instead of letting
+//   the multiplication abort with a native overflow error.
 //
 // Ported conventions:
 //   PyTorch activation semantics     BSD-3-Clause  https://pytorch.org
 //   SciPy special.softmax            BSD-3-Clause  https://scipy.org
 //   NumPy argmax tie handling        BSD-3-Clause  https://numpy.org
 module ai_activations
+    constant AA_MAX_VECTOR_LENGTH to 131072
+    constant AA_SOFTMAX_FLOOR to 745
+    constant AA_TANH_SERIES_LIMIT to 0.0001
+    constant AA_MAX_FINITE to 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
     to _aa_fail(reason)
         assert(no, "ai_activations: " + reason)
-        give back nothing
+    end
+    to _aa_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
     end
     to _aa_is_number_vector(value)
         if not is_list(value) then
@@ -26,41 +52,77 @@ module ai_activations
         if length(value) is 0 then
             give back no
         end
+        if length(value) > AA_MAX_VECTOR_LENGTH then
+            give back no
+        end
         for each aa_inv_item in value
-            if not is_number(aa_inv_item) then
+            if not _aa_is_finite_number(aa_inv_item) then
                 give back no
             end
         end
         give back yes
     end
     to _aa_vector(value, label)
+        if is_list(value) then
+            if length(value) > AA_MAX_VECTOR_LENGTH then
+                give back _aa_fail(label + " must contain at most " + to_text(AA_MAX_VECTOR_LENGTH) + " finite numbers")
+            end
+        end
         if not _aa_is_number_vector(value) then
-            _aa_fail(label + " must be a non-empty list of numbers")
+            give back _aa_fail(label + " must be a non-empty list of finite numbers")
         end
         set aa_vec_out to []
         for each aa_vec_item in value
-            set aa_vec_out to push(aa_vec_out, aa_vec_item)
+            append("aa_vec_out", aa_vec_item)
         end
         give back aa_vec_out
     end
     to _aa_number(value, label)
-        if not is_number(value) then
-            _aa_fail(label + " must be a number")
+        if not _aa_is_finite_number(value) then
+            give back _aa_fail(label + " must be a finite number")
         end
         give back value
     end
     to _aa_activate_scalar(value, mode, alpha)
+        if not _aa_is_finite_number(value) then
+            give back _aa_fail("input must be a finite number")
+        end
         if mode is "relu" then
             if value > 0 then
                 give back value
             end
-            give back 0
+            give back value * 0
         end
         if mode is "leaky_relu" then
+            set aa_as_alpha to alpha
+            if aa_as_alpha is nothing then
+                set aa_as_alpha to 0.01
+            else
+                if not _aa_is_finite_number(aa_as_alpha) then
+                    give back _aa_fail("alpha must be a finite number")
+                end
+                if aa_as_alpha < 0 then
+                    give back _aa_fail("alpha must not be negative")
+                end
+            end
             if value > 0 then
                 give back value
             end
-            give back alpha * value
+            if aa_as_alpha > 1 then
+                if math.abs(value) > AA_MAX_FINITE / aa_as_alpha then
+                    give back _aa_fail("leaky_relu result is outside the finite number range")
+                end
+            end
+            set aa_as_product to 0
+            try
+                set aa_as_product to aa_as_alpha * value
+            catch problem
+                give back _aa_fail("leaky_relu result is outside the finite number range")
+            end
+            if not _aa_is_finite_number(aa_as_product) then
+                give back _aa_fail("leaky_relu result is outside the finite number range")
+            end
+            give back aa_as_product
         end
         if mode is "sigmoid" then
             if value >= 0 then
@@ -70,22 +132,28 @@ module ai_activations
             set aa_as_z to math.exp(value)
             give back aa_as_z / (1 + aa_as_z)
         end
-        if value is 0 then
-            give back 0
+        if mode is "tanh" then
+            if value is 0 then
+                give back value * 0
+            end
+            if math.abs(value) < AA_TANH_SERIES_LIMIT then
+                give back value - value * value * value / 3
+            end
+            set aa_as_e to math.exp(- math.abs(value))
+            set aa_as_e2 to aa_as_e * aa_as_e
+            if value > 0 then
+                give back (1 - aa_as_e2) / (1 + aa_as_e2)
+            end
+            give back (aa_as_e2 - 1) / (1 + aa_as_e2)
         end
-        set aa_as_e to math.exp(- math.abs(value))
-        set aa_as_e2 to aa_as_e * aa_as_e
-        if value > 0 then
-            give back (1 - aa_as_e2) / (1 + aa_as_e2)
-        end
-        give back (aa_as_e2 - 1) / (1 + aa_as_e2)
+        give back _aa_fail("unknown activation mode: " + mode)
     end
     to _aa_activate(value, mode, alpha)
         if is_list(value) then
             set aa_act_vec to _aa_vector(value, "input")
             set aa_act_out to []
             for each aa_act_item in aa_act_vec
-                set aa_act_out to push(aa_act_out, _aa_activate_scalar(aa_act_item, mode, alpha))
+                append("aa_act_out", _aa_activate_scalar(aa_act_item, mode, alpha))
             end
             give back aa_act_out
         end
@@ -98,11 +166,11 @@ module ai_activations
     to leaky_relu(value, alpha)
         set aa_lr_alpha to 0.01
         if alpha is not nothing then
-            if not is_number(alpha) then
-                _aa_fail("alpha must be a number")
+            if not _aa_is_finite_number(alpha) then
+                give back _aa_fail("alpha must be a finite number")
             end
             if alpha < 0 then
-                _aa_fail("alpha must not be negative")
+                give back _aa_fail("alpha must not be negative")
             end
             set aa_lr_alpha to alpha
         end
@@ -126,18 +194,15 @@ module ai_activations
         set aa_sm_total to 0
         for each aa_sm_item in aa_sm_vec
             set aa_sm_exp to 0
-            if aa_sm_item >= aa_sm_max - 745 then
+            if aa_sm_item >= aa_sm_max - AA_SOFTMAX_FLOOR then
                 set aa_sm_exp to math.exp(aa_sm_item - aa_sm_max)
             end
-            set aa_sm_exps to push(aa_sm_exps, aa_sm_exp)
+            append("aa_sm_exps", aa_sm_exp)
             set aa_sm_total to aa_sm_total + aa_sm_exp
-        end
-        if aa_sm_total is 0 then
-            _aa_fail("softmax normalization sum must be positive")
         end
         set aa_sm_out to []
         for each aa_sm_exp in aa_sm_exps
-            set aa_sm_out to push(aa_sm_out, aa_sm_exp / aa_sm_total)
+            append("aa_sm_out", aa_sm_exp / aa_sm_total)
         end
         give back aa_sm_out
     end
@@ -153,5 +218,5 @@ module ai_activations
         end
         give back aa_am_best
     end
-    export all
+    export relu, leaky_relu, sigmoid, tanh, softmax, argmax
 end
