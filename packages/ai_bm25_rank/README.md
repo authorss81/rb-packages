@@ -65,7 +65,8 @@ log(1 + (N - df + 0.5) / (df + 0.5))
 ```
 
 `N` is the number of documents and `df` is the number of documents containing
-the term. An empty corpus or an empty term returns `0`.
+the term. An empty corpus or an empty term returns `0`. Direct count inputs are
+limited to `9007199254740992` (`2^53`) so the result remains finite.
 
 ```redblue
 set corpus to ["the cat sat", "the dog sat", "the bird flew"]
@@ -122,9 +123,10 @@ expect length(top) to be 1
 ```
 
 `score_doc` and `rank_corpus` accept the same `k1`, `b`, `use_idf`, and
-tokenization options. For convenience, `tokenise`, `term_frequencies`,
-`inverse_document_frequency`, `score_document`, `bm25_score`,
-`rank_documents`, and `rank` are aliases.
+tokenization options. Explicit `nothing` option values are treated as omitted
+and fall back to their defaults. For convenience, `tokenise`,
+`term_frequencies`, `inverse_document_frequency`, `score_document`,
+`bm25_score`, `rank_documents`, and `rank` are aliases.
 
 ## Error behavior
 
@@ -133,12 +135,14 @@ The following conditions raise a catchable Redblue runtime error:
 - a non-text/non-list query, document, or token
 - a corpus that is not a list of documents
 - options that are not a record
-- a non-numeric or negative `k1`
+- a non-numeric or negative `k1`, or `k1` above `1000000`
 - `b` outside the range `0` to `1`
 - a non-`yes`/`no` `use_idf`, `lowercase`, or `keep_numbers`
 - a negative or fractional `min_length` or `limit`
 - a malformed stopword list
 - `document_frequency` greater than `document_count`, or negative counts
+- `document_frequency` or `document_count` above `9007199254740992`
+- input that exceeds the resource limits below
 
 Use `try`/`catch` when input is untrusted.
 
@@ -146,6 +150,55 @@ Use `try`/`catch` when input is untrusted.
 set caught to no
 try
     B.score_doc("cat", "cat", "not a corpus")
+catch problem
+    set caught to yes
+end
+expect caught to be yes
+```
+
+## Robustness and limits
+
+The implementation is hardened against malformed input, numeric overflow, and
+resource exhaustion:
+
+- Term frequencies are counted with a deterministic sort-and-group pass, so a
+  document with many repeated or distinct terms stays near `O(n log n)`.
+- Stopwords are parsed, trimmed, lowercased, validated, and deduplicated once
+  per public call. Membership uses a record-backed set instead of rescanning
+  the stopword list for every token or re-parsing it for every document.
+- Corpus raw tokens and characters are budgeted before token filtering and
+  regex splitting, so oversized or stopword-only corpora fail fast instead of
+  exhausting the VM step budget.
+- IDF is computed from the unique query terms, so ranking cost depends on the
+  query and corpus token volume rather than the size of the corpus vocabulary.
+- The BM25 term-frequency component uses an algebraically equivalent stable
+  form that stays finite for very large `k1` values up to the documented cap.
+- IDF counts are capped at `9007199254740992` (`2^53`) and evaluated as a
+  difference of logarithms, so large whole counts cannot overflow to infinity.
+- Deterministic output order is preserved: `term_freq` keeps first-appearance
+  order and `rank_corpus` keeps corpus order for tied scores.
+
+To keep every call inside the Redblue VM step budget, the following limits raise
+a catchable package error before expensive work starts:
+
+| Limit | Maximum |
+| --- | --- |
+| characters in one text input or stopword set | 200000 |
+| characters in one token | 4096 |
+| tokens in one document or token list | 20000 |
+| tokens in a query | 1024 |
+| documents in a corpus | 20000 |
+| raw tokens in a corpus (before stopword filtering) | 200000 |
+| characters in a corpus (before regex splitting) | 2000000 |
+| tokens in a corpus (after filtering) | 200000 |
+| stopword entries | 10000 |
+| unique query terms multiplied by corpus tokens | 4000000 |
+| `document_frequency` or `document_count` | 9007199254740992 |
+
+```redblue
+set caught to no
+try
+    B.tokenize("text", {min_length: -1})
 catch problem
     set caught to yes
 end

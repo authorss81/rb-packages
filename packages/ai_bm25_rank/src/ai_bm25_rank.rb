@@ -3,6 +3,18 @@ module ai_bm25_rank
     constant DEFAULT_B to 0.75
     constant SPLIT_PATTERN to "[^\\pL\\pN]+"
     constant NUMBER_PATTERN to "\\A\\pN+\\z"
+    constant BM25_MAX_INPUT_CHARS to 200000
+    constant BM25_MAX_TOKEN_CHARS to 4096
+    constant BM25_MAX_TOKENS to 20000
+    constant BM25_MAX_QUERY_TOKENS to 1024
+    constant BM25_MAX_DOCUMENTS to 20000
+    constant BM25_MAX_CORPUS_TOKENS to 200000
+    constant BM25_MAX_CORPUS_RAW_TOKENS to 200000
+    constant BM25_MAX_CORPUS_CHARS to 2000000
+    constant BM25_MAX_STOPWORDS to 10000
+    constant BM25_MAX_K1 to 1000000
+    constant BM25_MAX_WORK_CELLS to 4000000
+    constant BM25_MAX_COUNT to 9007199254740992
 
     to _bm25_fail(reason)
         assert(no, "ai_bm25_rank: " + reason)
@@ -23,11 +35,28 @@ module ai_bm25_rank
         if is_record(options) then
             for each bm25_o_name in names
                 if bm25_o_name is in keys(options) then
-                    give back collections.field(options, bm25_o_name)
+                    set bm25_o_value to collections.field(options, bm25_o_name)
+                    if bm25_o_value is not nothing then
+                        give back bm25_o_value
+                    end
                 end
             end
         end
         give back fallback
+    end
+
+    to _bm25_guard_chars(value, label)
+        if length(value) > BM25_MAX_INPUT_CHARS then
+            _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
+        end
+        give back nothing
+    end
+
+    to _bm25_guard_token_chars(value, label)
+        if length(value) > BM25_MAX_TOKEN_CHARS then
+            _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
+        end
+        give back nothing
     end
 
     to _bm25_yes_no(value, label)
@@ -69,22 +98,32 @@ module ai_bm25_rank
             set bm25_sw_raw to []
         end
         if is_text(bm25_sw_raw) then
+            _bm25_guard_chars(bm25_sw_raw, "stopwords")
             set bm25_sw_raw to text.split(bm25_sw_raw, ",")
         end
         if not is_list(bm25_sw_raw) then
             _bm25_fail("stopwords must be text or a list of text")
         end
+        if length(bm25_sw_raw) > BM25_MAX_STOPWORDS then
+            _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_STOPWORDS) + " terms")
+        end
         set bm25_sw_out to []
+        set bm25_sw_chars to 0
         for each bm25_sw_item in bm25_sw_raw
             if not is_text(bm25_sw_item) then
                 _bm25_fail("stopwords must be text or a list of text")
+            end
+            _bm25_guard_token_chars(bm25_sw_item, "stopwords")
+            set bm25_sw_chars to bm25_sw_chars + length(bm25_sw_item)
+            if bm25_sw_chars > BM25_MAX_INPUT_CHARS then
+                _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
             end
             set bm25_sw_word to text.trim(bm25_sw_item)
             if lower then
                 set bm25_sw_word to lowercase(bm25_sw_word)
             end
             if bm25_sw_word is not "" then
-                set bm25_sw_out to push(bm25_sw_out, bm25_sw_word)
+                append("bm25_sw_out", bm25_sw_word)
             end
         end
         give back bm25_sw_out
@@ -92,15 +131,29 @@ module ai_bm25_rank
 
     to _bm25_raw_terms(value, label)
         if is_text(value) then
-            give back regex.split(value, SPLIT_PATTERN)
+            _bm25_guard_chars(value, label)
+            set bm25_rt_split to regex.split(value, SPLIT_PATTERN)
+            if length(bm25_rt_split) > BM25_MAX_TOKENS then
+                _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+            end
+            give back bm25_rt_split
         end
         if is_list(value) then
+            if length(value) > BM25_MAX_TOKENS then
+                _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+            end
             set bm25_rt_out to []
+            set bm25_rt_chars to 0
             for each bm25_rt_item in value
                 if not is_text(bm25_rt_item) then
                     _bm25_fail(label + " must be text or a list of text tokens")
                 end
-                set bm25_rt_out to push(bm25_rt_out, bm25_rt_item)
+                _bm25_guard_token_chars(bm25_rt_item, label + " token")
+                set bm25_rt_chars to bm25_rt_chars + length(bm25_rt_item)
+                if bm25_rt_chars > BM25_MAX_INPUT_CHARS then
+                    _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
+                end
+                append("bm25_rt_out", bm25_rt_item)
             end
             give back bm25_rt_out
         end
@@ -108,43 +161,97 @@ module ai_bm25_rank
         give back []
     end
 
-    to _bm25_terms(value, options)
-        set bm25_t_opts to _bm25_options(options)
-        set bm25_t_lower to _bm25_lowercase(bm25_t_opts)
-        set bm25_t_min to _bm25_min_length(bm25_t_opts)
-        set bm25_t_numbers to _bm25_keep_numbers(bm25_t_opts)
-        set bm25_t_stop to _bm25_stopwords(bm25_t_opts, bm25_t_lower)
-        set bm25_t_raw to _bm25_raw_terms(value, "text")
-        set bm25_t_out to []
-        for each bm25_t_item in bm25_t_raw
-            set bm25_t_token to text.trim(bm25_t_item)
-            if bm25_t_lower then
-                set bm25_t_token to lowercase(bm25_t_token)
+    to _bm25_sorted_unique(values)
+        set bm25_su_out to []
+        for each bm25_su_item in sort(values)
+            set bm25_su_len to length(bm25_su_out)
+            if bm25_su_len is 0 then
+                append("bm25_su_out", bm25_su_item)
+            else if bm25_su_out[bm25_su_len - 1] is not bm25_su_item then
+                append("bm25_su_out", bm25_su_item)
             end
-            if bm25_t_token is not "" then
-                if length(bm25_t_token) >= bm25_t_min then
-                    set bm25_t_keep to yes
-                    if bm25_t_numbers is no then
-                        if regex.is_match(bm25_t_token, NUMBER_PATTERN) then
-                            set bm25_t_keep to no
+        end
+        give back bm25_su_out
+    end
+
+    to _bm25_prepare(options)
+        set bm25_p_opts to _bm25_options(options)
+        set bm25_p_lower to _bm25_lowercase(bm25_p_opts)
+        set bm25_p_min to _bm25_min_length(bm25_p_opts)
+        set bm25_p_numbers to _bm25_keep_numbers(bm25_p_opts)
+        set bm25_p_stopwords to _bm25_sorted_unique(_bm25_stopwords(bm25_p_opts, bm25_p_lower))
+        set bm25_p_marks to []
+        set bm25_p_index to 0
+        while bm25_p_index < length(bm25_p_stopwords)
+            append("bm25_p_marks", yes)
+            set bm25_p_index to bm25_p_index + 1
+        end
+        give back {
+            options: bm25_p_opts,
+            lower: bm25_p_lower,
+            min_length: bm25_p_min,
+            keep_numbers: bm25_p_numbers,
+            stopwords: bm25_p_stopwords,
+            stop_count: length(bm25_p_stopwords),
+            stop_record: collections.namedtuple(bm25_p_stopwords, bm25_p_marks)
+        }
+    end
+
+    to _bm25_is_stopword(prepared, token)
+        if prepared.stop_count is 0 then
+            give back no
+        end
+        set bm25_is_found to no
+        try
+            if collections.field(prepared.stop_record, token) is yes then
+                set bm25_is_found to yes
+            end
+        catch problem
+            set bm25_is_found to no
+        end
+        give back bm25_is_found
+    end
+
+    to _bm25_terms_from_raw(raw, prepared)
+        set bm25_tp_out to []
+        for each bm25_tp_item in raw
+            set bm25_tp_token to text.trim(bm25_tp_item)
+            if prepared.lower then
+                set bm25_tp_token to lowercase(bm25_tp_token)
+            end
+            if bm25_tp_token is not "" then
+                _bm25_guard_token_chars(bm25_tp_token, "text token")
+                if length(bm25_tp_token) >= prepared.min_length then
+                    set bm25_tp_keep to yes
+                    if prepared.keep_numbers is no then
+                        if regex.is_match(bm25_tp_token, NUMBER_PATTERN) then
+                            set bm25_tp_keep to no
                         end
                     end
-                    if bm25_t_keep then
-                        if not (bm25_t_token is in bm25_t_stop) then
-                            set bm25_t_out to push(bm25_t_out, bm25_t_token)
+                    if bm25_tp_keep then
+                        if not _bm25_is_stopword(prepared, bm25_tp_token) then
+                            append("bm25_tp_out", bm25_tp_token)
                         end
                     end
                 end
             end
         end
-        give back bm25_t_out
+        give back bm25_tp_out
+    end
+
+    to _bm25_terms_prepared(value, prepared)
+        give back _bm25_terms_from_raw(_bm25_raw_terms(value, "text"), prepared)
+    end
+
+    to _bm25_terms(value, options)
+        give back _bm25_terms_prepared(value, _bm25_prepare(options))
     end
 
     to _bm25_unique(values)
         set bm25_u_out to []
         for each bm25_u_item in values
             if not (bm25_u_item is in bm25_u_out) then
-                set bm25_u_out to push(bm25_u_out, bm25_u_item)
+                append("bm25_u_out", bm25_u_item)
             end
         end
         give back bm25_u_out
@@ -159,13 +266,52 @@ module ai_bm25_rank
         give back bm25_tf_counts
     end
 
+    to _bm25_tf_entries(terms)
+        set bm25_te_items to []
+        set bm25_te_index to 0
+        for each bm25_te_term in terms
+            append("bm25_te_items", {term: bm25_te_term, first: bm25_te_index})
+            set bm25_te_index to bm25_te_index + 1
+        end
+        set bm25_te_sorted to sort(bm25_te_items, "term")
+        set bm25_te_groups to []
+        set bm25_te_pos to 0
+        set bm25_te_total to length(bm25_te_sorted)
+        while bm25_te_pos < bm25_te_total
+            set bm25_te_current to bm25_te_sorted[bm25_te_pos]
+            set bm25_te_count to 0
+            set bm25_te_first to bm25_te_current.first
+            while bm25_te_pos < bm25_te_total
+                if bm25_te_sorted[bm25_te_pos].term is not bm25_te_current.term then
+                    break
+                end
+                set bm25_te_count to bm25_te_count + 1
+                if bm25_te_sorted[bm25_te_pos].first < bm25_te_first then
+                    set bm25_te_first to bm25_te_sorted[bm25_te_pos].first
+                end
+                set bm25_te_pos to bm25_te_pos + 1
+            end
+            append("bm25_te_groups", {term: bm25_te_current.term, count: bm25_te_count, first: bm25_te_first})
+        end
+        give back sort(bm25_te_groups, "first")
+    end
+
+    to _bm25_tf_count(entries, term)
+        for each bm25_tc_entry in entries
+            if bm25_tc_entry.term is term then
+                give back bm25_tc_entry.count
+            end
+        end
+        give back 0
+    end
+
     to _bm25_df_map(documents)
         set bm25_df_counts to collections.defaultdict(0)
         for each bm25_df_doc in documents
             set bm25_df_seen to []
             for each bm25_df_term in bm25_df_doc
                 if not (bm25_df_term is in bm25_df_seen) then
-                    set bm25_df_seen to push(bm25_df_seen, bm25_df_term)
+                    append("bm25_df_seen", bm25_df_term)
                     set bm25_df_found to collections.get(bm25_df_counts, bm25_df_term)
                     set bm25_df_counts to collections.put(bm25_df_counts, bm25_df_term, bm25_df_found.value + 1)
                 end
@@ -174,15 +320,110 @@ module ai_bm25_rank
         give back bm25_df_counts
     end
 
-    to _bm25_documents(corpus, options)
+    to _bm25_documents(corpus, prepared)
         if not is_list(corpus) then
             _bm25_fail("corpus must be a list of documents")
         end
+        if length(corpus) > BM25_MAX_DOCUMENTS then
+            _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_DOCUMENTS) + " documents")
+        end
         set bm25_d_out to []
+        set bm25_d_total to 0
+        set bm25_d_raw_total to 0
+        set bm25_d_chars to 0
         for each bm25_d_item in corpus
-            set bm25_d_out to push(bm25_d_out, _bm25_terms(bm25_d_item, options))
+            set bm25_d_raw to []
+            if is_text(bm25_d_item) then
+                _bm25_guard_chars(bm25_d_item, "corpus document")
+                set bm25_d_chars to bm25_d_chars + length(bm25_d_item)
+                if bm25_d_chars > BM25_MAX_CORPUS_CHARS then
+                    _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_CHARS) + " characters")
+                end
+                set bm25_d_raw to regex.split(bm25_d_item, SPLIT_PATTERN)
+                if length(bm25_d_raw) > BM25_MAX_TOKENS then
+                    _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+                end
+            else if is_list(bm25_d_item) then
+                if length(bm25_d_item) > BM25_MAX_TOKENS then
+                    _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+                end
+                if bm25_d_raw_total + length(bm25_d_item) > BM25_MAX_CORPUS_RAW_TOKENS then
+                    _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
+                end
+                set bm25_d_item_chars to 0
+                set bm25_d_raw to []
+                for each bm25_d_token in bm25_d_item
+                    if not is_text(bm25_d_token) then
+                        _bm25_fail("corpus must be a list of documents")
+                    end
+                    _bm25_guard_token_chars(bm25_d_token, "corpus token")
+                    set bm25_d_item_chars to bm25_d_item_chars + length(bm25_d_token)
+                    if bm25_d_item_chars > BM25_MAX_INPUT_CHARS then
+                        _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
+                    end
+                    append("bm25_d_raw", bm25_d_token)
+                end
+                set bm25_d_chars to bm25_d_chars + bm25_d_item_chars
+                if bm25_d_chars > BM25_MAX_CORPUS_CHARS then
+                    _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_CHARS) + " characters")
+                end
+            else
+                _bm25_fail("corpus must be a list of documents")
+            end
+            set bm25_d_raw_total to bm25_d_raw_total + length(bm25_d_raw)
+            if bm25_d_raw_total > BM25_MAX_CORPUS_RAW_TOKENS then
+                _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
+            end
+            set bm25_d_terms to _bm25_terms_from_raw(bm25_d_raw, prepared)
+            set bm25_d_total to bm25_d_total + length(bm25_d_terms)
+            if bm25_d_total > BM25_MAX_CORPUS_TOKENS then
+                _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_TOKENS) + " tokens")
+            end
+            append("bm25_d_out", bm25_d_terms)
         end
         give back bm25_d_out
+    end
+
+    to _bm25_query_unique(query, prepared)
+        set bm25_qu_terms to _bm25_terms_prepared(query, prepared)
+        if length(bm25_qu_terms) > BM25_MAX_QUERY_TOKENS then
+            _bm25_fail("query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
+        end
+        give back _bm25_unique(bm25_qu_terms)
+    end
+
+    to _bm25_guard_work(unique_terms, documents)
+        set bm25_gw_total to 0
+        for each bm25_gw_doc in documents
+            set bm25_gw_total to bm25_gw_total + length(bm25_gw_doc)
+        end
+        if length(unique_terms) * bm25_gw_total > BM25_MAX_WORK_CELLS then
+            _bm25_fail("query and corpus require more than " + to_text(BM25_MAX_WORK_CELLS) + " term comparisons")
+        end
+        give back nothing
+    end
+
+    to _bm25_term_document_frequency(term, documents)
+        set bm25_tdf_count to 0
+        for each bm25_tdf_doc in documents
+            if term is in bm25_tdf_doc then
+                set bm25_tdf_count to bm25_tdf_count + 1
+            end
+        end
+        give back bm25_tdf_count
+    end
+
+    to _bm25_query_weights(unique_terms, documents, document_count, use_idf)
+        set bm25_qw_out to []
+        for each bm25_qw_term in unique_terms
+            set bm25_qw_weight to 1
+            if use_idf then
+                set bm25_qw_df to _bm25_term_document_frequency(bm25_qw_term, documents)
+                set bm25_qw_weight to _bm25_idf_value(bm25_qw_df, document_count)
+            end
+            append("bm25_qw_out", bm25_qw_weight)
+        end
+        give back bm25_qw_out
     end
 
     to _bm25_average_length(documents)
@@ -206,12 +447,23 @@ module ai_bm25_rank
         give back value
     end
 
+    to _bm25_count(value, label)
+        set bm25_c_value to _bm25_int(value, label)
+        if bm25_c_value > BM25_MAX_COUNT then
+            _bm25_fail(label + " must be at most " + to_text(BM25_MAX_COUNT))
+        end
+        give back bm25_c_value
+    end
+
     to _bm25_idf_value(document_frequency, document_count)
         if document_count <= 0 then
             give back 0
         end
-        set bm25_iv_ratio to (document_count - document_frequency + 0.5) / (document_frequency + 0.5)
-        give back math.log(1 + bm25_iv_ratio)
+        set bm25_iv_value to math.log(document_count + 1) - math.log(document_frequency + 0.5)
+        if bm25_iv_value < 0 then
+            give back 0
+        end
+        give back bm25_iv_value
     end
 
     to _bm25_k1(options)
@@ -221,6 +473,9 @@ module ai_bm25_rank
         end
         if bm25_k1_value < 0 then
             _bm25_fail("k1 must not be negative")
+        end
+        if bm25_k1_value > BM25_MAX_K1 then
+            _bm25_fail("k1 must be at most " + to_text(BM25_MAX_K1))
         end
         give back bm25_k1_value
     end
@@ -273,9 +528,22 @@ module ai_bm25_rank
         give back bm25_l_int
     end
 
-    to _bm25_score_terms(query_terms, document_terms, document_frequency, document_count, average_length, k1, b, use_idf)
-        set bm25_st_unique to _bm25_unique(query_terms)
-        set bm25_st_tf to _bm25_tf_map(document_terms)
+    to _bm25_tf_component(term_frequency, k1, base)
+        if term_frequency <= 0 then
+            give back 0
+        end
+        if k1 is 0 then
+            give back 1
+        end
+        set bm25_tc_denominator to term_frequency / (k1 + 1) + (k1 / (k1 + 1)) * base
+        if bm25_tc_denominator <= 0 then
+            give back 0
+        end
+        give back term_frequency / bm25_tc_denominator
+    end
+
+    to _bm25_score_terms(unique_terms, weights, document_terms, average_length, k1, b)
+        set bm25_st_entries to _bm25_tf_entries(document_terms)
         set bm25_st_length to length(document_terms)
         set bm25_st_norm to 0
         if average_length > 0 then
@@ -283,17 +551,14 @@ module ai_bm25_rank
         end
         set bm25_st_base to 1 - b + b * bm25_st_norm
         set bm25_st_score to 0
-        for each bm25_st_term in bm25_st_unique
-            set bm25_st_tf_value to collections.get(bm25_st_tf, bm25_st_term).value
+        set bm25_st_index to 0
+        while bm25_st_index < length(unique_terms)
+            set bm25_st_tf_value to _bm25_tf_count(bm25_st_entries, unique_terms[bm25_st_index])
             if bm25_st_tf_value > 0 then
-                set bm25_st_weight to 1
-                if use_idf then
-                    set bm25_st_df to collections.get(document_frequency, bm25_st_term).value
-                    set bm25_st_weight to _bm25_idf_value(bm25_st_df, document_count)
-                end
-                set bm25_st_denominator to bm25_st_tf_value + k1 * bm25_st_base
-                set bm25_st_score to bm25_st_score + bm25_st_weight * (bm25_st_tf_value * (k1 + 1)) / bm25_st_denominator
+                set bm25_st_component to _bm25_tf_component(bm25_st_tf_value, k1, bm25_st_base)
+                set bm25_st_score to bm25_st_score + weights[bm25_st_index] * bm25_st_component
             end
+            set bm25_st_index to bm25_st_index + 1
         end
         give back bm25_st_score
     end
@@ -304,19 +569,19 @@ module ai_bm25_rank
 
     to term_freq(value, options)
         set bm25_tf_terms to _bm25_terms(value, options)
-        set bm25_tf_counts to _bm25_tf_map(bm25_tf_terms)
+        set bm25_tf_entries to _bm25_tf_entries(bm25_tf_terms)
         set bm25_tf_names to []
         set bm25_tf_values to []
-        for each bm25_tf_entry in bm25_tf_counts.entries
-            set bm25_tf_names to push(bm25_tf_names, bm25_tf_entry[0])
-            set bm25_tf_values to push(bm25_tf_values, bm25_tf_entry[1])
+        for each bm25_tf_entry in bm25_tf_entries
+            append("bm25_tf_names", bm25_tf_entry.term)
+            append("bm25_tf_values", bm25_tf_entry.count)
         end
         give back collections.namedtuple(bm25_tf_names, bm25_tf_values)
     end
 
     to idf_from_counts(document_frequency, document_count)
-        set bm25_ifc_df to _bm25_int(document_frequency, "document_frequency")
-        set bm25_ifc_n to _bm25_int(document_count, "document_count")
+        set bm25_ifc_df to _bm25_count(document_frequency, "document_frequency")
+        set bm25_ifc_n to _bm25_count(document_count, "document_count")
         if bm25_ifc_df < 0 then
             _bm25_fail("document_frequency must not be negative")
         end
@@ -331,15 +596,18 @@ module ai_bm25_rank
 
     to idf(term, documents, options)
         set bm25_i_opts to _bm25_options(options)
+        set bm25_i_prepared to _bm25_prepare(bm25_i_opts)
         if is_number(term) and is_number(documents) then
-            _bm25_terms("", bm25_i_opts)
             give back idf_from_counts(term, documents)
         end
-        set bm25_i_terms to _bm25_terms(term, bm25_i_opts)
+        set bm25_i_terms to _bm25_terms_prepared(term, bm25_i_prepared)
+        if length(bm25_i_terms) > BM25_MAX_QUERY_TOKENS then
+            _bm25_fail("idf term must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
+        end
         if not is_list(documents) then
             _bm25_fail("documents must be a list of documents")
         end
-        set bm25_i_docs to _bm25_documents(documents, bm25_i_opts)
+        set bm25_i_docs to _bm25_documents(documents, bm25_i_prepared)
         if length(bm25_i_terms) is 0 then
             give back 0
         end
@@ -350,8 +618,7 @@ module ai_bm25_rank
         if bm25_i_count is 0 then
             give back 0
         end
-        set bm25_i_df to _bm25_df_map(bm25_i_docs)
-        set bm25_i_df_value to collections.get(bm25_i_df, bm25_i_terms[0]).value
+        set bm25_i_df_value to _bm25_term_document_frequency(bm25_i_terms[0], bm25_i_docs)
         give back _bm25_idf_value(bm25_i_df_value, bm25_i_count)
     end
 
@@ -360,16 +627,18 @@ module ai_bm25_rank
         set bm25_s_k1 to _bm25_k1(bm25_s_opts)
         set bm25_s_b to _bm25_b(bm25_s_opts)
         set bm25_s_use_idf to _bm25_use_idf(bm25_s_opts)
-        set bm25_s_query to _bm25_terms(query, bm25_s_opts)
-        set bm25_s_document to _bm25_terms(document, bm25_s_opts)
-        set bm25_s_docs to _bm25_documents(corpus, bm25_s_opts)
+        set bm25_s_prepared to _bm25_prepare(bm25_s_opts)
+        set bm25_s_query to _bm25_query_unique(query, bm25_s_prepared)
+        set bm25_s_document to _bm25_terms_prepared(document, bm25_s_prepared)
+        set bm25_s_docs to _bm25_documents(corpus, bm25_s_prepared)
         set bm25_s_count to length(bm25_s_docs)
         if bm25_s_count is 0 then
             give back 0
         end
-        set bm25_s_df to _bm25_df_map(bm25_s_docs)
+        _bm25_guard_work(bm25_s_query, bm25_s_docs)
+        set bm25_s_weights to _bm25_query_weights(bm25_s_query, bm25_s_docs, bm25_s_count, bm25_s_use_idf)
         set bm25_s_average to _bm25_average_length(bm25_s_docs)
-        give back _bm25_score_terms(bm25_s_query, bm25_s_document, bm25_s_df, bm25_s_count, bm25_s_average, bm25_s_k1, bm25_s_b, bm25_s_use_idf)
+        give back _bm25_score_terms(bm25_s_query, bm25_s_weights, bm25_s_document, bm25_s_average, bm25_s_k1, bm25_s_b)
     end
 
     to rank_corpus(query, corpus, options)
@@ -381,26 +650,28 @@ module ai_bm25_rank
         set bm25_r_b to _bm25_b(bm25_r_opts)
         set bm25_r_use_idf to _bm25_use_idf(bm25_r_opts)
         set bm25_r_limit to _bm25_limit(bm25_r_opts)
-        set bm25_r_query to _bm25_terms(query, bm25_r_opts)
-        set bm25_r_docs to _bm25_documents(corpus, bm25_r_opts)
+        set bm25_r_prepared to _bm25_prepare(bm25_r_opts)
+        set bm25_r_query to _bm25_query_unique(query, bm25_r_prepared)
+        set bm25_r_docs to _bm25_documents(corpus, bm25_r_prepared)
         set bm25_r_count to length(bm25_r_docs)
         if bm25_r_count is 0 then
             give back []
         end
-        set bm25_r_df to _bm25_df_map(bm25_r_docs)
+        _bm25_guard_work(bm25_r_query, bm25_r_docs)
+        set bm25_r_weights to _bm25_query_weights(bm25_r_query, bm25_r_docs, bm25_r_count, bm25_r_use_idf)
         set bm25_r_average to _bm25_average_length(bm25_r_docs)
         set bm25_r_candidates to []
         set bm25_r_index to 0
         while bm25_r_index < bm25_r_count
-            set bm25_r_score to _bm25_score_terms(bm25_r_query, bm25_r_docs[bm25_r_index], bm25_r_df, bm25_r_count, bm25_r_average, bm25_r_k1, bm25_r_b, bm25_r_use_idf)
+            set bm25_r_score to _bm25_score_terms(bm25_r_query, bm25_r_weights, bm25_r_docs[bm25_r_index], bm25_r_average, bm25_r_k1, bm25_r_b)
             set bm25_r_candidate to {index: bm25_r_index, score: bm25_r_score, neg: 0 - bm25_r_score, document: corpus[bm25_r_index]}
-            set bm25_r_candidates to push(bm25_r_candidates, bm25_r_candidate)
+            append("bm25_r_candidates", bm25_r_candidate)
             set bm25_r_index to bm25_r_index + 1
         end
         set bm25_r_ranked to []
         for each bm25_r_sorted in sort(bm25_r_candidates, "neg")
             set bm25_r_item to {index: bm25_r_sorted.index, score: bm25_r_sorted.score, document: bm25_r_sorted.document}
-            set bm25_r_ranked to push(bm25_r_ranked, bm25_r_item)
+            append("bm25_r_ranked", bm25_r_item)
         end
         if bm25_r_limit is nothing then
             give back bm25_r_ranked
@@ -411,7 +682,7 @@ module ai_bm25_rank
         set bm25_r_out to []
         set bm25_r_position to 0
         while bm25_r_position < bm25_r_limit
-            set bm25_r_out to push(bm25_r_out, bm25_r_ranked[bm25_r_position])
+            append("bm25_r_out", bm25_r_ranked[bm25_r_position])
             set bm25_r_position to bm25_r_position + 1
         end
         give back bm25_r_out
