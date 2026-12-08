@@ -620,3 +620,86 @@ test "two hundred successive quarter turns compose to the expected angle"
     expect math.abs(direct.y - composed.y) < 0.000000001 to be yes
     expect math.abs(direct.z - composed.z) < 0.000000001 to be yes
 end
+
+test "norm and inverse stay finite at the largest finite magnitude"
+    import quaternion to Q
+    set big to Q.new(1.7e308, 0, 0, 0)
+    expect Q.norm(big) to be 1.7e308
+    expect Q.norm(Q.new(0, -1.7e308, 0, 0)) to be 1.7e308
+    expect Q.same(Q.normalize(big), Q.identity()) to be yes
+    set inverted to Q.inverse(big)
+    expect inverted.w > 0 to be yes
+    expect inverted.w < 1e-308 to be yes
+end
+
+test "normalize handles a quaternion of largest finite components"
+    import quaternion to Q
+    set normalized to Q.normalize(Q.new(1.7e308, -1.7e308, 1.7e308, -1.7e308))
+    expect Q.close(normalized, Q.new(0.5, -0.5, 0.5, -0.5), 0.000000001) to be yes
+    expect math.abs(Q.norm(normalized) - 1) < 0.000000001 to be yes
+end
+
+test "zero factors dominate huge components without overflowing"
+    import quaternion to Q
+    set zero to Q.new(0, 0, 0, 0)
+    set huge to Q.new(1.7e308, -1.7e308, 1.7e308, -1.7e308)
+    expect Q.same(Q.multiply(zero, huge), zero) to be yes
+    expect Q.same(Q.multiply(huge, zero), zero) to be yes
+    expect Q.dot(zero, huge) to be 0
+    expect Q.dot(huge, zero) to be 0
+    expect Q.norm_squared(zero) to be 0
+end
+
+test "rotate rejects a zero rotation supplied as a list"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.rotate([1, 0, 0], [0, 0, 0, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "from_axis_angle rejects an all negative-zero axis"
+    import quaternion to Q
+    set list_caught to no
+    try
+        Q.from_axis_angle([-0.0, -0.0, -0.0], 1)
+    catch problem
+        set list_caught to yes
+    end
+    expect list_caught to be yes
+    set record_caught to no
+    try
+        Q.from_axis_angle({x: -0.0, y: 0, z: -0.0}, 1)
+    catch problem
+        set record_caught to yes
+    end
+    expect record_caught to be yes
+end
+
+test "close rejects opposite huge values beyond a huge tolerance"
+    import quaternion to Q
+    expect Q.close(Q.new(1e308, 0, 0, 0), Q.new(-1e308, 0, 0, 0), 1.7e308) to be no
+    expect Q.close(Q.new(1e308, 1e308, 0, 0), Q.new(-1e308, -1e308, 0, 0), 1.7e308) to be no
+end
+
+test "same and close accept extended records on both sides"
+    import quaternion to Q
+    set first to {w: 1, x: 2, y: 3, z: 4, tag: "a"}
+    set second to {w: 1, x: 2, y: 3, z: 4, tag: "b"}
+    expect Q.same(first, second) to be yes
+    expect Q.close(first, second, 0) to be yes
+    expect Q.same(first, [1, 2, 3, 4]) to be yes
+    expect Q.close([1, 2, 3, 4], second, 0) to be yes
+end
+
+test "rotate normalizes a non-unit rotation supplied as a list"
+    import quaternion to Q
+    set unit to Q.rotate([1, 0, 0], [0.7071067811865476, 0, 0, 0.7071067811865476])
+    set scaled to Q.rotate([1, 0, 0], [7.071067811865476, 0, 0, 7.071067811865476])
+    expect math.abs(unit.x - scaled.x) < 0.000000001 to be yes
+    expect math.abs(unit.y - scaled.y) < 0.000000001 to be yes
+    expect math.abs(unit.z - scaled.z) < 0.000000001 to be yes
+end

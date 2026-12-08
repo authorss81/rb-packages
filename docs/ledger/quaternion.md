@@ -127,3 +127,39 @@ existing package keeps its working `.rb` entry point.
   (2 test file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Edge-Case Extension (current pass)
+
+Added eight further boundary tests to the canonical `.rbl` suite without
+changing the source or removing any prior test. Coverage added:
+
+- Largest finite magnitude: `norm` of `±1.7e308` single components stays
+  finite, `normalize` yields the identity, and `inverse` produces a positive
+  subnormal reciprocal.
+- `normalize` of a quaternion whose four components are all `1.7e308` in
+  mixed signs reduces to `(0.5, -0.5, 0.5, -0.5)` with unit norm.
+- Zero factors dominate huge components: multiplying a zero quaternion by a
+  `1.7e308` quaternion in either order yields exact zero, `dot` with zero is
+  zero in either order, and `norm_squared` of zero is zero, all without
+  overflow.
+- `rotate` rejects a zero rotation supplied as a list.
+- `from_axis_angle` rejects an all negative-zero axis in both list and record
+  form.
+- `close` returns `no` for opposite `1e308` values even when the tolerance is
+  `1.7e308`, because the true difference exceeds the representable tolerance.
+- `same` and `close` accept extended records with extra fields on either side
+  and across list/record forms.
+- `rotate` normalizes a non-unit rotation supplied as a four-element list.
+
+### Verification (current pass)
+
+- `rb test packages/quaternion/tests/quaternion_test.rb`: 130/130 passing,
+  exit 0.
+- `rb test packages/quaternion/tests/quaternion_test.rbl`: 49/49 passing,
+  exit 0.
+- `rb lint` clean for the source and the `.rbl` test file.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (2 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
