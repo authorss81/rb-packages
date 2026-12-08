@@ -28,8 +28,8 @@ supported field:
 | --- | --- | --- |
 | `case_sensitive` | `yes` | When `no`, static segments compare without regard to case. |
 
-Boolean options accept `yes`/`no` or the text words `true`, `false`, `1`, `0`,
-`on`, `off`.
+Boolean options accept `yes`/`no`, numeric `1`/`0`, or the text words `true`,
+`false`, `1`, `0`, `on`, `off`.
 
 ```redblue
 set router to R.new_router({case_sensitive: no})
@@ -223,4 +223,6 @@ Semantics. The implementation is original pure Redblue.
 
 ```sh
 rb test packages/web_router/tests/web_router_test.rb
+rb test packages/web_router/tests/web_router_hardening_test.rb
+rb test packages/web_router/tests/web_router_stress_test.rb
 ```

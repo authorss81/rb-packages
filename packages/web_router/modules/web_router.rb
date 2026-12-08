@@ -118,6 +118,9 @@ module web_router
     end
 
     to _wr_save(router)
+        if router.id is nothing then
+            give back router
+        end
         if _wr_retired(router) then
             give back router
         end
@@ -140,20 +143,24 @@ module web_router
 
     to release_router(router)
         _wr_require_router(router)
-        set wr_release_kept to []
-        if router.id is not nothing then
-            set wr_release_state to _wr_id_state(router.id)
-            if wr_release_state is not nothing and router.generation is wr_release_state.generation then
+        set wr_release_router to _wr_find(router)
+        if wr_release_router.id is nothing then
+            give back wr_release_router
+        end
+        set wr_release_state to _wr_id_state(wr_release_router.id)
+        if wr_release_state is not nothing then
+            if wr_release_router.generation is wr_release_state.generation then
                 _wr_put_id_state({id: wr_release_state.id, generation: wr_release_state.generation, released: yes})
             end
-            for each wr_release_stored in _wr_routers
-                if wr_release_stored.id is not router.id or wr_release_stored.generation is not router.generation then
-                    set wr_release_kept to push(wr_release_kept, wr_release_stored)
-                end
+        end
+        set wr_release_kept to []
+        for each wr_release_stored in _wr_routers
+            if wr_release_stored.id is not wr_release_router.id or wr_release_stored.generation is not wr_release_router.generation then
+                set wr_release_kept to push(wr_release_kept, wr_release_stored)
             end
         end
         set _wr_routers to wr_release_kept
-        give back router
+        give back wr_release_router
     end
 
     to forget_router(router)
@@ -172,6 +179,12 @@ module web_router
     to _wr_yes_no(value, label)
         if value is yes or value is no then
             give back value
+        end
+        if value is 1 then
+            give back yes
+        end
+        if value is 0 then
+            give back no
         end
         if is_text(value) then
             set wr_yn_word to lowercase(trim(value))
@@ -447,7 +460,9 @@ module web_router
         end
         set wr_po_hash to text.index_of(wr_po_text, "#")
         if wr_po_hash is not nothing then
-            if wr_po_cut is nothing or wr_po_hash < wr_po_cut then
+            if wr_po_cut is nothing then
+                set wr_po_cut to wr_po_hash
+            else if wr_po_hash < wr_po_cut then
                 set wr_po_cut to wr_po_hash
             end
         end
@@ -481,6 +496,54 @@ module web_router
             give back no
         end
         give back uppercase(trim(value)) is in WR_KNOWN_METHODS
+    end
+
+    to _wr_first_static_key(route, case_sensitive)
+        if length(route.segments) is 0 then
+            give back nothing
+        end
+        set wr_fsk_first to route.segments[0]
+        if wr_fsk_first.kind is not "static" then
+            give back nothing
+        end
+        set wr_fsk_key to _wr_percent_decode(wr_fsk_first.value)
+        if case_sensitive is no then
+            set wr_fsk_key to lowercase(wr_fsk_key)
+        end
+        give back wr_fsk_key
+    end
+
+    to _wr_candidates(router, request_segments)
+        if not ("static_index" is in keys(router)) then
+            give back router.routes
+        end
+        if not ("dynamic_routes" is in keys(router)) then
+            give back router.routes
+        end
+        if not is_record(router.static_index) then
+            give back router.routes
+        end
+        if not is_list(router.dynamic_routes) then
+            give back router.routes
+        end
+
+        set wr_cand_result to []
+        for each wr_cand_route in router.dynamic_routes
+            set wr_cand_result to push(wr_cand_result, wr_cand_route)
+        end
+        if length(request_segments) > 0 then
+            set wr_cand_key to _wr_percent_decode(request_segments[0])
+            if router.case_sensitive is no then
+                set wr_cand_key to lowercase(wr_cand_key)
+            end
+            set wr_cand_bucket to collections.get(router.static_index, wr_cand_key).value
+            if wr_cand_bucket is not nothing then
+                for each wr_cand_route in wr_cand_bucket
+                    set wr_cand_result to push(wr_cand_result, wr_cand_route)
+                end
+            end
+        end
+        give back wr_cand_result
     end
 
     to _wr_better(score, static_count, param_count, has_wildcard, order, best_score, best_static, best_param, best_wildcard, best_order, has_best)
@@ -689,7 +752,9 @@ module web_router
             generation: wr_new_generation,
             routes: [],
             route_count: 0,
-            case_sensitive: wr_new_case_sensitive
+            case_sensitive: wr_new_case_sensitive,
+            static_index: collections.defaultdict(nothing),
+            dynamic_routes: []
         }
         give back _wr_save(wr_new_router)
     end
@@ -737,6 +802,25 @@ module web_router
         set _wr_next_order to _wr_next_order + 1
         set wr_ar_router.routes to push(wr_ar_router.routes, wr_ar_route)
         set wr_ar_router.route_count to length(wr_ar_router.routes)
+        if "static_index" is in keys(wr_ar_router) then
+            if "dynamic_routes" is in keys(wr_ar_router) then
+                if is_record(wr_ar_router.static_index) then
+                    if is_list(wr_ar_router.dynamic_routes) then
+                        set wr_ar_key to _wr_first_static_key(wr_ar_route, wr_ar_router.case_sensitive)
+                        if wr_ar_key is nothing then
+                            set wr_ar_router.dynamic_routes to push(wr_ar_router.dynamic_routes, wr_ar_route)
+                        else
+                            set wr_ar_bucket to collections.get(wr_ar_router.static_index, wr_ar_key).value
+                            if wr_ar_bucket is nothing then
+                                set wr_ar_bucket to []
+                            end
+                            set wr_ar_bucket to push(wr_ar_bucket, wr_ar_route)
+                            set wr_ar_router.static_index to collections.put(wr_ar_router.static_index, wr_ar_key, wr_ar_bucket)
+                        end
+                    end
+                end
+            end
+        end
         give back _wr_save(wr_ar_router)
     end
 
@@ -796,7 +880,8 @@ module web_router
         set wr_mr_any_wildcard to no
         set wr_mr_any_order to 0
 
-        for each wr_mr_route in wr_mr_router.routes
+        set wr_mr_candidates to _wr_candidates(wr_mr_router, wr_mr_segments)
+        for each wr_mr_route in wr_mr_candidates
             set wr_mr_trial to _wr_match_segments(wr_mr_route, wr_mr_segments, wr_mr_router.case_sensitive)
             if wr_mr_trial.matched is yes then
                 set wr_mr_allowed to _wr_add_allowed(wr_mr_allowed, wr_mr_route)
@@ -901,12 +986,12 @@ module web_router
         set wr_ma_method to nothing
         set wr_ma_path to nothing
         if second is nothing then
-            if _wr_looks_like_path(first) then
-                set wr_ma_path to first
-                set wr_ma_method to "GET"
-            else
+            if _wr_is_known_method(first) then
                 set wr_ma_method to first
                 set wr_ma_path to "/"
+            else
+                set wr_ma_path to first
+                set wr_ma_method to "GET"
             end
         else if _wr_is_known_method(first) and not _wr_is_known_method(second) then
             set wr_ma_method to first
@@ -938,6 +1023,12 @@ module web_router
         set wr_cr_router to _wr_find(router)
         set wr_cr_router.routes to []
         set wr_cr_router.route_count to 0
+        if "static_index" is in keys(wr_cr_router) then
+            set wr_cr_router.static_index to collections.defaultdict(nothing)
+        end
+        if "dynamic_routes" is in keys(wr_cr_router) then
+            set wr_cr_router.dynamic_routes to []
+        end
         give back _wr_save(wr_cr_router)
     end
 
