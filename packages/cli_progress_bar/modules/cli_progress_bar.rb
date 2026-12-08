@@ -9,6 +9,7 @@ module cli_progress_bar
     constant DEFAULT_WIDTH to 20
     constant MAX_WIDTH to 10000
     constant MAX_DECIMALS to 20
+    constant MAX_SPINNER_FRAMES to 10000
     constant DEFAULT_FILL to "#"
     constant DEFAULT_EMPTY to "-"
     constant DEFAULT_HEAD to ""
@@ -164,6 +165,66 @@ module cli_progress_bar
         give back cpb_rep_out
     end
 
+    to _char_code(cpb_cc_character)
+        set cpb_cc_bytes to bytes_from_text(cpb_cc_character)
+        if length(cpb_cc_bytes) is 1 then
+            give back cpb_cc_bytes[0]
+        end
+        if length(cpb_cc_bytes) is 2 then
+            give back (cpb_cc_bytes[0] - 192) * 64 + (cpb_cc_bytes[1] - 128)
+        end
+        if length(cpb_cc_bytes) is 3 then
+            give back (cpb_cc_bytes[0] - 224) * 4096 + (cpb_cc_bytes[1] - 128) * 64 + (cpb_cc_bytes[2] - 128)
+        end
+        if length(cpb_cc_bytes) is 4 then
+            give back (cpb_cc_bytes[0] - 240) * 262144 + (cpb_cc_bytes[1] - 128) * 4096 + (cpb_cc_bytes[2] - 128) * 64 + (cpb_cc_bytes[3] - 128)
+        end
+        give back -1
+    end
+
+    to _has_forbidden_control(cpb_hfc_value)
+        set cpb_hfc_text to _require_text(cpb_hfc_value, "text")
+        set cpb_hfc_index to 0
+        while cpb_hfc_index < length(cpb_hfc_text)
+            set cpb_hfc_char to text.slice(cpb_hfc_text, cpb_hfc_index, 1)
+            set cpb_hfc_code to _char_code(cpb_hfc_char)
+            if cpb_hfc_code < 32 and cpb_hfc_code is not 27 then
+                give back yes
+            end
+            if cpb_hfc_code is 127 or cpb_hfc_code >= 128 and cpb_hfc_code < 160 then
+                give back yes
+            end
+            if cpb_hfc_code is 8232 or cpb_hfc_code is 8233 then
+                give back yes
+            end
+            set cpb_hfc_index to cpb_hfc_index + 1
+        end
+        give back no
+    end
+
+    to _reject_controls(cpb_rc_value, cpb_rc_label)
+        set cpb_rc_text to _require_text(cpb_rc_value, cpb_rc_label)
+        if _has_forbidden_control(cpb_rc_text) then
+            _fail(cpb_rc_label + " must not contain line breaks or control characters")
+        end
+        give back cpb_rc_text
+    end
+
+    to _round_half(cpb_rh_value)
+        set cpb_rh_n to _require_number(cpb_rh_value, "value")
+        set cpb_rh_sign to 1
+        set cpb_rh_abs to cpb_rh_n
+        if cpb_rh_abs < 0 then
+            set cpb_rh_sign to 0 - 1
+            set cpb_rh_abs to 0 - cpb_rh_abs
+        end
+        set cpb_rh_tolerance to 0.000000001 * (cpb_rh_abs + 1)
+        if cpb_rh_tolerance > 0.001 then
+            set cpb_rh_tolerance to 0.001
+        end
+        give back cpb_rh_sign * math.floor(cpb_rh_abs + 0.5 + cpb_rh_tolerance)
+    end
+
     to _format_fixed(cpb_ff_value, cpb_ff_decimals)
         set cpb_ff_n to _require_number(cpb_ff_value, "value")
         set cpb_ff_places to _require_decimals(cpb_ff_decimals, "decimals")
@@ -174,7 +235,12 @@ module cli_progress_bar
             set cpb_ff_abs to 0 - cpb_ff_abs
         end
         set cpb_ff_factor to _pow10(cpb_ff_places)
-        set cpb_ff_scaled to math.floor(cpb_ff_abs * cpb_ff_factor + 0.5)
+        set cpb_ff_raw to cpb_ff_abs * cpb_ff_factor
+        set cpb_ff_tolerance to 0.000000001 * (cpb_ff_raw + 1)
+        if cpb_ff_tolerance > 0.001 then
+            set cpb_ff_tolerance to 0.001
+        end
+        set cpb_ff_scaled to math.floor(cpb_ff_raw + 0.5 + cpb_ff_tolerance)
         set cpb_ff_int_part to math.floor(cpb_ff_scaled / cpb_ff_factor)
         if cpb_ff_places is 0 then
             give back cpb_ff_sign + to_text(cpb_ff_int_part)
@@ -239,6 +305,11 @@ module cli_progress_bar
         if cpb_rb_head is not "" and length(cpb_rb_head) is not 1 then
             _fail("head must be empty or a single character")
         end
+        _reject_controls(cpb_rb_fill, "fill")
+        _reject_controls(cpb_rb_empty, "empty")
+        _reject_controls(cpb_rb_head, "head")
+        _reject_controls(cpb_rb_left, "left")
+        _reject_controls(cpb_rb_right, "right")
 
         set cpb_rb_ratio to cpb_rb_p
         if not cpb_rb_ratio_mode then
@@ -334,11 +405,15 @@ module cli_progress_bar
         end
 
         set cpb_sp_total to length(cpb_sp_frames)
+        if cpb_sp_total > MAX_SPINNER_FRAMES then
+            _fail("frames must contain at most " + to_text(MAX_SPINNER_FRAMES) + " entries")
+        end
         set cpb_sp_validate_index to 0
         while cpb_sp_validate_index < cpb_sp_total
             if not is_text(cpb_sp_frames[cpb_sp_validate_index]) then
                 _fail("spinner frame must be text")
             end
+            _reject_controls(cpb_sp_frames[cpb_sp_validate_index], "spinner frame")
             set cpb_sp_validate_index to cpb_sp_validate_index + 1
         end
 
@@ -363,7 +438,7 @@ module cli_progress_bar
         set cpb_eta_unit_style to _option_text(cpb_eta_options, "unit_style", "short")
         set cpb_eta_unit_key to text.lowercase(text.trim(cpb_eta_unit_style))
 
-        set cpb_eta_total to math.floor(cpb_eta_value + 0.5)
+        set cpb_eta_total to _round_half(cpb_eta_value)
         set cpb_eta_hours to math.floor(cpb_eta_total / 3600)
         set cpb_eta_rem to cpb_eta_total - (cpb_eta_hours * 3600)
         set cpb_eta_minutes to math.floor(cpb_eta_rem / 60)
@@ -425,7 +500,7 @@ module cli_progress_bar
         set cpb_fp2_percent_decimals to _require_decimals(_option_int(cpb_fp2_options, "decimals", 0), "decimals")
         set cpb_fp2_show_counts to _option_bool(cpb_fp2_options, "show_counts", yes)
         set cpb_fp2_show_percent to _option_bool(cpb_fp2_options, "show_percent", yes)
-        set cpb_fp2_label to _option_text(cpb_fp2_options, "label", "")
+        set cpb_fp2_label to _reject_controls(_option_text(cpb_fp2_options, "label", ""), "label")
 
         set cpb_fp2_bar to render_bar(cpb_fp2_clamped, {width: cpb_fp2_width, ratio: yes})
         set cpb_fp2_custom_bar to no
