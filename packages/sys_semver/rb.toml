@@ -1,8 +1,0 @@
-[package]
-name = "sys_semver"
-version = "0.1.0"
-description = "Semantic Version 2.0.0 parser, comparator, compatibility checker, and bumper"
-license = "MIT"
-concept_id = 'sys_sys_semver'
-authors = ["authorss81"]
-entry = "src/sys_semver.rb"

@@ -1,1 +1,0 @@
-../src/sys_byte_size.rb

@@ -1,9 +1,0 @@
-[package]
-name = "ai_cosine_similarity"
-version = "0.1.0"
-description = "Pure Redblue vector cosine similarity: dot product, vector norm, normalization, and cosine similarity."
-license = "MIT"
-concept_id = 'ai_ai_cosine_similarity'
-authors = ["authorss81"]
-entry = "src/ai_cosine_similarity.rb"
-attribution = "Cosine similarity, L2 norm, and normalization conventions follow NumPy (BSD-3-Clause, https://numpy.org) and scikit-learn cosine_similarity (BSD-3-Clause, https://scikit-learn.org)."

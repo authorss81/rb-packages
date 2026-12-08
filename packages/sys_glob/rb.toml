@@ -1,7 +1,0 @@
-[package]
-name = "sys_glob"
-version = "0.1.0"
-description = "POSIX-style glob pattern matcher with wildcard, character class, globstar, and brace support"
-license = "MIT"
-concept_id = 'sys_sys_glob'
-authors = ["authorss81"]

@@ -1,1 +1,0 @@
-../src/math_primes.rb

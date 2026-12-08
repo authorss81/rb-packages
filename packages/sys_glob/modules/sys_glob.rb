@@ -1,1 +1,0 @@
-../src/sys_glob.rb
