@@ -127,19 +127,37 @@ expect C.decode_b32hex("cpnmuoj1e8") to be "foobar"
 ### Validators
 
 `is_valid_b64url`, `is_valid_b64`, `is_valid_b32`, and `is_valid_b32hex`
-answer `yes` or `no` without raising for bad input.
+answer `yes` or `no` without raising for bad input. The aliases
+`is_valid_base64url`, `is_valid_base64`, `is_valid_base32`, and
+`is_valid_base32hex` behave identically.
 
 ## Aliases
 
 `encode_base64url`, `decode_base64url`, `encode_base64`, `decode_base64`,
 `encode_base32`, `decode_base32`, `encode_base32hex`, and `decode_base32hex`
-are aliases for the matching short names.
+are aliases for the matching short names. The matching `is_valid_base*`
+validators are aliases too.
+
+## Padding and style options
+
+The optional `pad` argument accepts `yes`/`no`, `"true"`/`"false"`,
+`"on"`/`"off"`, `"pad"`/`"padded"`, `"standard"`, `"raw"`, `"unpadded"`,
+`"nopad"`, `"nopadding"`, `"none"`, and `"without"`. Unknown values raise a
+catchable error. The optional hex `style` argument accepts `yes`/`no`,
+`"upper"`/`"uppercase"`, `"lower"`/`"lowercase"`, `"true"`/`"false"`, and
+`"on"`/`"off"`.
 
 ## Behaviour and edge cases
 
 - URL-safe encoding emits `-` and `_`; standard Base64 emits `+` and `/`.
 - Base64url and Base64 decoders reject the other codec's alphabet characters.
 - Base32 and Base32hex decoding is case-insensitive.
+- Decoding and validation are ASCII-strict. Case folding is applied only to
+  ASCII letters, so non-ASCII lookalikes such as U+212A KELVIN SIGN or
+  fullwidth letters are rejected instead of being folded to an ASCII symbol.
+- Encoders accept at most 1,000,000 input bytes. Decoders accept at most
+  3,000,000 encoded characters and produce at most 1,000,000 decoded bytes.
+  Oversized input is rejected: validators answer `no`, decoders raise.
 - Padded and unpadded input is accepted, but padding must sit at the end and
   must be exactly the amount the final group needs.
 - Canonical trailing bits are enforced: a non-zero pad bit, such as `"Zh"` in
@@ -164,4 +182,18 @@ implementation is original pure Redblue.
 
 ```sh
 rb test packages/crypto_base_codec/tests/crypto_base_codec_test.rb
+rb test packages/crypto_base_codec/tests/crypto_base_codec_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_hardening_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_stress_test.rbl
 ```
+
+The original test file covers the public API and RFC 4648 vectors. The
+canonical `.rbl` file adds the nominal surface plus compact edge/failure
+assertions. The hardening file adds full vector coverage for both padding
+modes, exact and terminal padding rules, non-canonical trailing bits, foreign
+alphabets and non-ASCII lookalikes, whitespace/control/NUL rejection, malformed
+byte lists, output-mode contracts, UTF-8 classification, validator totality, and
+per-byte round trips. The stress file exercises an 8 KiB payload, a 32 KiB
+round trip, 200,000-character canonical runs, long zero runs, canonical
+repeated-byte encodings, explicit encoded/decoded size limits, and rejection of
+long malformed inputs.
