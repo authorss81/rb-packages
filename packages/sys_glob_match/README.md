@@ -31,11 +31,19 @@ expect sys_glob_match.glob_is_match("*.rb", "main.rb") to be yes
 | `{a,b}` | One of the comma-separated alternatives. Braces may nest. |
 | `\*`, `\?`, `\[` | Escaped literal metacharacter. A backslash escapes the next character. |
 
+Balanced brace groups with zero or one comma-free alternative are normalised:
+`{}` matches the empty string and `{a}` matches `a`. Escaped commas do not split
+alternatives, so `{a\,b}` matches the literal text `a,b`.
+
 A pattern with no `/` is treated as a basename pattern, so `*.rb` matches both
 `main.rb` and `src/main.rb`. A pattern containing `/` is path aware, so
 `src/*.rb` does not cross into `src/lib/main.rb`; use `src/**/*.rb` for that.
 Path mode is derived once from the whole pattern, so every brace alternative
 shares the same separator policy.
+
+Dotfiles are not special. `*`, `?`, and path-aware `*` match a leading `.`, so
+`*.rb` matches `.hidden.rb` and `src/*` matches `src/.env`. Callers that want
+shell-like hidden-file exclusion must filter those names themselves.
 
 Path awareness is matching semantics only. The matcher does not normalize or
 canonicalize `.`, `..`, absolute paths, symlinks, or duplicate separators. For
@@ -43,14 +51,17 @@ example, `src/*` matches `src/..` and `src/**` matches
 `src/../../etc/passwd`. Callers that use matched names as filesystem paths must
 apply their own traversal and containment policy before opening them.
 
-Malformed bracket expressions and brace groups are treated as literal text
-instead of raising or producing an invalid regular expression. Unknown POSIX
-class names such as `[[:bogus:]]` fall back to a valid class built from the
-literal bracket members rather than reaching the regex engine as an invalid
-construct. A trailing backslash matches a literal backslash. Brace expansion is
-capped at 10000 alternatives, 50000 expansion steps, and 16 MiB of estimated
-expanded text. Patterns that would exceed a cap raise a catchable runtime error
-before the expensive expansion is materialised.
+Malformed bracket expressions are treated as literal text instead of raising or
+producing an invalid regular expression. If a pattern contains an unclosed
+brace, all brace syntax in that pattern is treated literally; unescaped `*`,
+`?`, and `[` still act as glob syntax. Unknown POSIX class names such as
+`[[:bogus:]]` fall back to a valid class built from the literal bracket members
+rather than reaching the regex engine as an invalid construct. A trailing
+backslash matches a literal backslash. Brace expansion is capped at 10000
+alternatives, 50000 expansion steps, 16 MiB of estimated expanded text, 2048
+sequence nodes, and 2200000 units of expansion work, where work counts
+characters combined while building brace cross-products. Patterns that would exceed a cap raise a
+catchable runtime error before the expensive expansion is materialised.
 
 ## API
 
@@ -73,6 +84,13 @@ Compiled records must contain a `pattern` field. Raw regex-only records are
 rejected, and a supplied `regex` field must exactly equal the regex recomputed
 from `pattern`. Passing a valid compiled record back to `glob_compile`
 normalizes the record and recomputes its fields from `pattern`.
+
+For security, every call that accepts a record carrying a `regex` validates it
+by recomputing the expected regex from `pattern`. This prevents tampered records
+from bypassing anchoring or path rules, but it also means an attacker-supplied
+record costs a full compile per match. Applications that use records as a cache
+should compile trusted patterns themselves and avoid accepting records from
+untrusted callers.
 
 ### `glob_is_match(pattern, text)`
 
@@ -112,6 +130,11 @@ list of patterns matches an item when any pattern matches. The arguments may
 also be reversed when the first argument is the item list and the second is a
 single pattern or compiled record.
 
+That reversal makes one shape ambiguous: when the first argument is a list and
+the second is bare text, the first argument is always treated as the item list.
+To match one value against a list of patterns, pass the value as a one-item list
+as the first argument, for example `glob_match_list(["a.rb"], "*.rb")`.
+
 `items` must be a list of text values. Non-list items, non-text entries, and NUL
 characters raise a catchable runtime error.
 
@@ -135,8 +158,16 @@ runtime error.
 It accepts a pattern text or a compiled record.
 
 `glob_is_pattern(pattern)` answers `yes` when the text contains unescaped glob
-syntax, otherwise `no`. For a compiled record it inspects the record's
-`pattern` field.
+syntax that the matcher will actually apply, otherwise `no`. For a compiled
+record it inspects the record's `pattern` field.
+
+The detector follows matcher semantics. `*`, `?`, and `[` always count as glob
+syntax. A balanced brace group counts as brace syntax even when it has zero or
+one alternative, so `{}`, `{a}`, `{a\,b}`, and `{a{b,c}}` are patterns. If the
+pattern contains any unclosed brace, all braces are treated literally and only
+`*`, `?`, and `[` count. Escaped characters never count. This agrees with
+`glob_escape`, which escapes `{` and `}` so that escaped literals are not
+reported as patterns.
 
 ## Tests
 
@@ -148,8 +179,9 @@ rb test tests/sys_glob_match_test.rb
 
 The suite covers wildcards, embedded newlines, path separators, globstars,
 character classes, POSIX named classes, reversed ranges, escaped
-metacharacters, brace alternatives, unbalanced braces, canonical argument
+metacharacters, brace alternatives, empty and single-part brace groups,
+unbalanced braces, brace pattern detection consistency, canonical argument
 order, compiled record validation, raw-regex rejection, path mode across brace
-alternatives, traversal documentation, list filtering, escaping round trips,
-malformed patterns, alternative/step/byte expansion limits, Unicode, control
-characters, failure paths, and stress cases.
+alternatives, traversal documentation, dotfile behaviour, list filtering,
+escaping round trips, malformed patterns, alternative/step/byte/work expansion
+limits, Unicode, control characters, failure paths, and stress cases.

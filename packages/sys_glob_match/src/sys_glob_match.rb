@@ -20,6 +20,8 @@ module sys_glob_match
     constant SGM_MAX_ALTERNATIVES to 10000
     constant SGM_MAX_EXPANSION_STEPS to 50000
     constant SGM_MAX_EXPANSION_BYTES to 16777216
+    constant SGM_MAX_EXPANSION_WORK to 2200000
+    constant SGM_MAX_SEQUENCE_NODES to 2048
     constant SGM_MAX_POSIX_NAME_LENGTH to 6
     to _sgm_fail(reason)
         assert(no, "sys_glob_match: " + reason)
@@ -325,9 +327,15 @@ module sys_glob_match
             else
                 set sgm_ss_index to _sgm_char_stop(sgm_ss_data, sgm_ss_index, sgm_ss_total)
             end
+            if length(sgm_ss_segments) > SGM_MAX_SEQUENCE_NODES then
+                _sgm_fail("glob brace expansion exceeds the work budget")
+            end
         end
         if sgm_ss_literal_start < sgm_ss_total then
             set sgm_ss_segments to push(sgm_ss_segments, {kind: "text", value: _sgm_byte_text(sgm_ss_data, sgm_ss_literal_start, sgm_ss_total)})
+        end
+        if length(sgm_ss_segments) > SGM_MAX_SEQUENCE_NODES then
+            _sgm_fail("glob brace expansion exceeds the work budget")
         end
         give back {segments: sgm_ss_segments}
     end
@@ -372,6 +380,9 @@ module sys_glob_match
         end
     end
     to _sgm_ast_append(nodes, combos, total_bytes, node)
+        if length(nodes) >= SGM_MAX_SEQUENCE_NODES then
+            _sgm_fail("glob brace expansion exceeds the work budget")
+        end
         set sgm_aa_combos to combos * node.combos
         set sgm_aa_bytes to node.combos * total_bytes + combos * node.bytes
         if sgm_aa_combos > SGM_MAX_ALTERNATIVES then
@@ -406,10 +417,15 @@ module sys_glob_match
             set sgm_as_projected to sgm_as_projected * length(sgm_as_node.options)
         end
         set sgm_as_results to [""]
+        set sgm_as_work to 0
         for each sgm_as_node in nodes
             set sgm_as_next to []
             for each sgm_as_result in sgm_as_results
                 for each sgm_as_option in sgm_as_node.options
+                    set sgm_as_work to sgm_as_work + length(bytes.from_text(sgm_as_result)) + length(bytes.from_text(sgm_as_option))
+                    if sgm_as_work > SGM_MAX_EXPANSION_WORK then
+                        _sgm_fail("glob brace expansion exceeds the work budget")
+                    end
                     set sgm_as_next to push(sgm_as_next, sgm_as_result + sgm_as_option)
                 end
             end
@@ -705,6 +721,39 @@ module sys_glob_match
         end
         give back "^" + join(sgm_cd_pieces, "") + "$"
     end
+    to _sgm_direct_alternatives(pattern)
+        set sgm_da_simple to _sgm_simple_segments(pattern)
+        if sgm_da_simple is nothing then
+            _sgm_fail("glob direct alternatives require balanced brace groups")
+        end
+        _sgm_check_simple_budget(sgm_da_simple.segments)
+        set sgm_da_results to [""]
+        set sgm_da_work to 0
+        for each sgm_da_segment in sgm_da_simple.segments
+            set sgm_da_next to []
+            if sgm_da_segment.kind is "group" then
+                for each sgm_da_result in sgm_da_results
+                    for each sgm_da_part in sgm_da_segment.parts
+                        set sgm_da_work to sgm_da_work + length(bytes.from_text(sgm_da_result)) + length(bytes.from_text(sgm_da_part))
+                        if sgm_da_work > SGM_MAX_EXPANSION_WORK then
+                            _sgm_fail("glob brace expansion exceeds the work budget")
+                        end
+                        set sgm_da_next to push(sgm_da_next, sgm_da_result + sgm_da_part)
+                    end
+                end
+            else
+                for each sgm_da_result in sgm_da_results
+                    set sgm_da_work to sgm_da_work + length(bytes.from_text(sgm_da_result)) + length(bytes.from_text(sgm_da_segment.value))
+                    if sgm_da_work > SGM_MAX_EXPANSION_WORK then
+                        _sgm_fail("glob brace expansion exceeds the work budget")
+                    end
+                    set sgm_da_next to push(sgm_da_next, sgm_da_result + sgm_da_segment.value)
+                end
+            end
+            set sgm_da_results to sgm_da_next
+        end
+        give back sgm_da_results
+    end
     to _sgm_compile_expression(pattern)
         _sgm_require_text(pattern, "glob pattern")
         set sgm_ce_path_mode to text.contains(pattern, "/")
@@ -718,7 +767,7 @@ module sys_glob_match
         _sgm_require_text(pattern, "glob pattern")
         set sgm_ip_data to bytes.from_text(pattern)
         set sgm_ip_total to length(sgm_ip_data)
-        set sgm_ip_stack to collections.deque([])
+        set sgm_ip_braces_literal to _sgm_has_unclosed_brace(sgm_ip_data, sgm_ip_total)
         set sgm_ip_index to 0
         while sgm_ip_index < sgm_ip_total
             set sgm_ip_byte to sgm_ip_data[sgm_ip_index]
@@ -726,24 +775,8 @@ module sys_glob_match
                 set sgm_ip_index to _sgm_char_stop(sgm_ip_data, sgm_ip_index + 1, sgm_ip_total)
             else if sgm_ip_byte is 42 or sgm_ip_byte is 63 or sgm_ip_byte is 91 then
                 give back yes
-            else if sgm_ip_byte is 123 then
-                set sgm_ip_stack to collections.push_right(sgm_ip_stack, 1)
-                set sgm_ip_index to sgm_ip_index + 1
-            else if sgm_ip_byte is 44 then
-                if length(sgm_ip_stack) > 0 then
-                    set sgm_ip_top to collections.pop_right(sgm_ip_stack)
-                    set sgm_ip_stack to collections.push_right(sgm_ip_top.deque, sgm_ip_top.value + 1)
-                end
-                set sgm_ip_index to sgm_ip_index + 1
-            else if sgm_ip_byte is 125 then
-                if length(sgm_ip_stack) > 0 then
-                    set sgm_ip_top to collections.pop_right(sgm_ip_stack)
-                    set sgm_ip_stack to sgm_ip_top.deque
-                    if sgm_ip_top.value >= 2 then
-                        give back yes
-                    end
-                end
-                set sgm_ip_index to sgm_ip_index + 1
+            else if sgm_ip_byte is 123 and sgm_ip_braces_literal is no then
+                give back yes
             else
                 set sgm_ip_index to _sgm_char_stop(sgm_ip_data, sgm_ip_index, sgm_ip_total)
             end
@@ -788,12 +821,14 @@ module sys_glob_match
         give back no
     end
     to _sgm_compiled_record(pattern)
-        set sgm_cr_expanded to _sgm_expand_braces(pattern)
         set sgm_cr_path_mode to text.contains(pattern, "/")
         set sgm_cr_regex to _sgm_compile_direct(pattern, sgm_cr_path_mode)
-        if sgm_cr_regex is nothing then
-            set sgm_cr_regex to _sgm_compile_expanded(sgm_cr_expanded, sgm_cr_path_mode)
+        if sgm_cr_regex is not nothing then
+            set sgm_cr_alternatives to _sgm_direct_alternatives(pattern)
+            give back {pattern: pattern, regex: sgm_cr_regex, path_mode: sgm_cr_path_mode, alternatives: sgm_cr_alternatives}
         end
+        set sgm_cr_expanded to _sgm_expand_braces(pattern)
+        set sgm_cr_regex to _sgm_compile_expanded(sgm_cr_expanded, sgm_cr_path_mode)
         give back {pattern: pattern, regex: sgm_cr_regex, path_mode: sgm_cr_path_mode, alternatives: sgm_cr_expanded}
     end
     to glob_compile(pattern)
