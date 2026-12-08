@@ -16,8 +16,11 @@ Python `hmac.compare_digest`.
 import crypto_sha256_hash to D
 ```
 
-`modules/crypto_sha256_hash.rb` mirrors `src/crypto_sha256_hash.rb` for `rb test`
-and `rb run` from the package directory.
+`packages/crypto_sha256_hash/modules/crypto_sha256_hash.rb` mirrors
+`src/crypto_sha256_hash.rb` for `rb test` and `rb run` from the package
+directory. The repository-root `modules/crypto_sha256_hash.rb` symlink provides
+the same mirror for `rb test packages/crypto_sha256_hash/tests/<file>.rb` from
+the repository root, as required by `AGENTS.md`.
 
 ## Data inputs
 
@@ -28,6 +31,25 @@ Functions that accept data take either:
 
 Invalid byte lists and other value types raise a runtime error instead of being
 silently coerced.
+
+## Input size limits
+
+The pure Redblue compression path has a large per-byte cost, so the package
+enforces a maximum message size of **4096 bytes**. `sha256_update` checks the
+cumulative message length (including bytes from earlier updates) and raises a
+`crypto_sha256_hash:`-prefixed runtime error when the limit would be exceeded.
+`sha256_digest`, `sha256`, `sha256_bytes`, and `sha256_hex` inherit the same
+limit because they call the guarded update path. Inputs of exactly 4096 bytes
+are supported; the limit keeps hashing bounded well below the interpreter step
+budget.
+
+HMAC entry points also accept caller messages of exactly **4096 bytes**. The
+64-byte inner and outer pads are accounted for separately from the caller
+message limit, so the HMAC message boundary is 4096 bytes rather than 4032. HMAC
+keys may be up to **4096 bytes** before the normal RFC 2104 preprocessing (keys
+over 64 bytes are hashed first). `constant_time_eq` likewise accepts inputs up
+to 4096 bytes. One byte beyond any of these limits raises the same
+package-prefixed size error; `verify_hmac` converts that error to `no`.
 
 ## SHA-256
 
@@ -79,7 +101,9 @@ expect hex.encode(D.sha256_final(state)) to be "d7a8fbb307d7809469ca9abcb0082e4f
 
 Returns the 32-byte HMAC-SHA256 tag as 64 lowercase hexadecimal digits. Keys
 longer than the 64-byte SHA-256 block size are hashed first, as required by
-RFC 2104. Keys shorter than 64 bytes are zero-padded.
+RFC 2104. Keys shorter than 64 bytes are zero-padded. Keys may be up to 4096
+bytes; keys of 4097 bytes or more raise a `crypto_sha256_hash:`-prefixed size
+error.
 
 ```redblue
 expect D.sha256_hmac("Jefe", "what do ya want for nothing?") to be "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
@@ -103,7 +127,8 @@ expect D.hmac_final_hex(state) to be D.sha256_hmac("Jefe", "what do ya want for 
 ```
 
 State records are ordinary data structures, not authenticated values. The library
-validates their shape (hash words, buffered bytes, and lengths), but a state
+validates their shape (hash words, buffered bytes, and lengths), including that
+the buffered byte count is consistent with the total byte length, but a state
 record is still forgeable by its creator. Do not accept or deserialize SHA or
 HMAC state records from untrusted sources.
 
@@ -139,6 +164,14 @@ Compares two text or byte-list values without an early return on byte content.
 Unequal lengths produce `no`. The loop always runs over the longer of the two
 inputs and folds every byte difference into one accumulator.
 
+Malformed inputs raise a runtime error: both arguments must be text or a list of
+whole-number byte values from `0` to `255`. In particular, `nothing`, records,
+numbers, and byte lists containing invalid values are rejected rather than
+returning `no`. Inputs larger than 4096 bytes also raise the package-prefixed
+size error, which bounds the comparison loop for attacker-supplied data. Use
+`verify_hmac` when a non-raising boolean result is required for an untrusted
+tag.
+
 ```redblue
 expect D.constant_time_eq([1, 2, 3], [1, 2, 3]) to be yes
 expect D.constant_time_eq([1, 2, 3], [1, 2, 4]) to be no
@@ -150,9 +183,15 @@ expect D.constant_time_eq("", "") to be yes
 ## Padding boundaries
 
 The tests cover the empty message, the NIST one-block `"abc"` vector, the
-two-block NIST sentence, and inputs of 55, 56, 63, 64, 65, 127, 128, 129, and
-1000 bytes. These exercise the `0x80` marker, zero fill, and the 64-bit
-big-endian bit length on both sides of the 56-byte and 64-byte boundaries.
+two-block NIST sentence, and inputs of 55, 56, 63, 64, 65, 127, 128, 129, 1000,
+and 4096 bytes. These exercise the `0x80` marker, zero fill, and the 64-bit
+big-endian bit length on both sides of the 56-byte and 64-byte boundaries. The
+4096-byte case is the documented input-size limit; one byte beyond it raises the
+package-prefixed size error instead of exhausting the interpreter step budget.
+
+HMAC tests cover the former 4032-byte inner-state boundary, the first formerly
+rejected 4033-byte message, the documented 4096-byte maximum, a 4096-byte key,
+and the 4097-byte rejections for both message and key.
 
 ## References
 

@@ -2,6 +2,8 @@ module crypto_sha256_hash
     set _csh_k to [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
     set _csh_h0 to [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
     set _csh_pow2s to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
+    set _csh_max_input to 4096
+    set _csh_max_hmac_input to 4160
     set _csh_xor4_table_cache to []
     to _csh_fail(reason)
         assert(no, "crypto_sha256_hash: " + reason)
@@ -268,6 +270,9 @@ module crypto_sha256_hash
         if state.length < length(state.buffer) then
             give back no
         end
+        if state.length % 64 is not length(state.buffer) then
+            give back no
+        end
         give back yes
     end
     to _csh_state_guard(state)
@@ -324,18 +329,32 @@ module crypto_sha256_hash
     to sha256_init()
         give back {hash: _csh_h0, buffer: [], length: 0}
     end
-    to sha256_update(state, data)
-        set csh_u_state to _csh_state_guard(state)
-        set csh_u_incoming to _csh_to_bytes(data)
-        set csh_u_buffer to chain(csh_u_state.buffer, csh_u_incoming)
-        set csh_u_processed to _csh_process_blocks(csh_u_state.hash, csh_u_buffer)
-        set csh_u_remaining to []
-        set csh_u_index to csh_u_processed.consumed
-        while csh_u_index < length(csh_u_buffer)
-            set csh_u_remaining to push(csh_u_remaining, csh_u_buffer[csh_u_index])
-            set csh_u_index to csh_u_index + 1
+    to _csh_update_bytes(state, incoming, max_total)
+        if state.length + length(incoming) > max_total then
+            _csh_fail("message exceeds the maximum supported size of " + to_text(_csh_max_input) + " bytes")
         end
-        give back {hash: csh_u_processed.hash, buffer: csh_u_remaining, length: csh_u_state.length + length(csh_u_incoming)}
+        set csh_ub_buffer to chain(state.buffer, incoming)
+        set csh_ub_processed to _csh_process_blocks(state.hash, csh_ub_buffer)
+        set csh_ub_remaining to []
+        set csh_ub_index to csh_ub_processed.consumed
+        while csh_ub_index < length(csh_ub_buffer)
+            set csh_ub_remaining to push(csh_ub_remaining, csh_ub_buffer[csh_ub_index])
+            set csh_ub_index to csh_ub_index + 1
+        end
+        give back {hash: csh_ub_processed.hash, buffer: csh_ub_remaining, length: state.length + length(incoming)}
+    end
+    to _csh_update_checked(state, data, max_total)
+        set csh_uc_state to _csh_state_guard(state)
+        if is_text(data) or is_list(data) then
+            if length(data) > _csh_max_input then
+                _csh_fail("message exceeds the maximum supported size of " + to_text(_csh_max_input) + " bytes")
+            end
+        end
+        set csh_uc_incoming to _csh_to_bytes(data)
+        give back _csh_update_bytes(csh_uc_state, csh_uc_incoming, max_total)
+    end
+    to sha256_update(state, data)
+        give back _csh_update_checked(state, data, _csh_max_input)
     end
     to sha256_final(state)
         set csh_f_state to _csh_state_guard(state)
@@ -366,7 +385,15 @@ module crypto_sha256_hash
         give back sha256(data)
     end
     to _csh_hmac_prepare(key)
+        if is_text(key) or is_list(key) then
+            if length(key) > _csh_max_input then
+                _csh_fail("key exceeds the maximum supported size of " + to_text(_csh_max_input) + " bytes")
+            end
+        end
         set csh_hp_key to _csh_to_bytes(key)
+        if length(csh_hp_key) > _csh_max_input then
+            _csh_fail("key exceeds the maximum supported size of " + to_text(_csh_max_input) + " bytes")
+        end
         if length(csh_hp_key) > 64 then
             set csh_hp_key to sha256_digest(csh_hp_key)
         end
@@ -398,9 +425,13 @@ module crypto_sha256_hash
         end
         give back state
     end
+    to _csh_hmac_update(state, message)
+        set csh_hu_state to _csh_hmac_state_guard(state)
+        give back {inner_state: _csh_update_checked(csh_hu_state.inner_state, message, _csh_max_hmac_input), outer_state: csh_hu_state.outer_state}
+    end
     to _csh_hmac_prepared(prepared, message)
-        set csh_hd_state to _csh_hmac_state_guard(prepared)
-        set csh_hd_inner_digest to sha256_final(sha256_update(csh_hd_state.inner_state, message))
+        set csh_hd_state to _csh_hmac_update(prepared, message)
+        set csh_hd_inner_digest to sha256_final(csh_hd_state.inner_state)
         give back sha256_final(sha256_update(csh_hd_state.outer_state, csh_hd_inner_digest))
     end
     to sha256_hmac_bytes(key, message)
@@ -419,8 +450,7 @@ module crypto_sha256_hash
         give back _csh_hmac_prepare(key)
     end
     to hmac_update(state, message)
-        set csh_hu_state to _csh_hmac_state_guard(state)
-        give back {inner_state: sha256_update(csh_hu_state.inner_state, message), outer_state: csh_hu_state.outer_state}
+        give back _csh_hmac_update(state, message)
     end
     to hmac_final(state)
         give back _csh_hmac_prepared(state, [])
@@ -492,7 +522,22 @@ module crypto_sha256_hash
         give back no
     end
     to constant_time_eq(first, second)
-        give back _csh_constant_compare(_csh_to_bytes(first), _csh_to_bytes(second))
+        if is_text(first) or is_list(first) then
+            if length(first) > _csh_max_input then
+                _csh_fail("comparison input exceeds the maximum supported size of " + to_text(_csh_max_input) + " bytes")
+            end
+        end
+        if is_text(second) or is_list(second) then
+            if length(second) > _csh_max_input then
+                _csh_fail("comparison input exceeds the maximum supported size of " + to_text(_csh_max_input) + " bytes")
+            end
+        end
+        set csh_cte_first to _csh_to_bytes(first)
+        set csh_cte_second to _csh_to_bytes(second)
+        if length(csh_cte_first) > _csh_max_input or length(csh_cte_second) > _csh_max_input then
+            _csh_fail("comparison input exceeds the maximum supported size of " + to_text(_csh_max_input) + " bytes")
+        end
+        give back _csh_constant_compare(csh_cte_first, csh_cte_second)
     end
     to _csh_verify_try(key, message, tag_value)
         set csh_vt_tag to _csh_tag_bytes(tag_value)
@@ -509,10 +554,20 @@ module crypto_sha256_hash
         give back _csh_constant_compare(csh_vt_expected, csh_vt_tag)
     end
     to verify_hmac(key, message, tag)
-        give back _csh_verify_try(key, message, tag)
+        set csh_vh_ok to no
+        try
+            set csh_vh_ok to _csh_verify_try(key, message, tag)
+        catch csh_vh_problem
+            set csh_vh_ok to no
+        end
+        give back csh_vh_ok
     end
     to verify_hmac_sha256(key, message, tag)
         give back verify_hmac(key, message, tag)
     end
-    export all
+    export sha256, sha256_hex, sha256_bytes, sha256_digest
+    export sha256_init, sha256_update, sha256_final
+    export sha256_hmac, sha256_hmac_bytes, sha256_hmac_hex, hmac_sha256
+    export hmac_init, hmac_update, hmac_final, hmac_final_hex
+    export verify_hmac, verify_hmac_sha256, constant_time_eq
 end
