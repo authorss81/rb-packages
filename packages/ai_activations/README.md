@@ -30,8 +30,9 @@ Lists are limited to 131,072 entries per call. The cap keeps a single call insid
 the Redblue VM step budget and prevents oversized adversarial inputs from
 running unbounded. Lists are validated before use, so a list that contains a
 nested list, record, boolean, `nothing`, or any non-finite value is rejected
-rather than partially processed. Result lists are built with in-place `append`,
-so large accepted inputs stay linear in their length.
+rather than partially processed. Elementwise activations and `softmax`/`argmax`
+validate the input in place without copying it; result lists are built with
+in-place `append`, so large accepted inputs stay linear in their length.
 
 `leaky_relu` checks the scaled result before multiplying when `alpha` is greater
 than `1`. A finite value/`alpha` pair whose product would leave the finite
@@ -153,6 +154,8 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/ai_activations_test.rb
+rb test tests/ai_activations_hardening_test.rbl
+rb test tests/ai_activations_stress_test.rbl
 ```
 
 The suite covers nominal values, elementwise vector behavior, numerical
@@ -163,3 +166,11 @@ scalar/list/record/boolean inputs, the exact list-length cap boundary for every
 public function with a truncated-list success check after rejection, directly
 called internal helpers, and bounded stress over thousands of elements. Every
 public function has both nominal and failure-path coverage.
+
+The additional `.rbl` suites add negative-zero handling, maximum-finite and
+subnormal magnitudes, monotonicity and saturation checks, softmax
+floor-adjacent contributions and extreme spread, malformed first/middle/last
+elements for every function with replacement-success checks, repeated
+malformed/valid calls, an 8,192-element gradient, 300 deterministic repeated
+calls, mixed-magnitude and uniform 16,384-element softmax distributions, and a
+1,000-iteration scalar call chain.

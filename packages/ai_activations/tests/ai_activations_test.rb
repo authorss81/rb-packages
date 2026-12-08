@@ -135,6 +135,10 @@ test "leaky_relu rejects finite inputs whose scaled result would overflow"
     expect scalar_caught to be yes
     expect vector_caught to be yes
     expect helper_caught to be yes
+    expect A._aa_leaky_scale(- big, big) to be nothing
+    expect math.abs(A._aa_leaky_scale(-2, 0.1) - -0.2) < 0.000000000001 to be yes
+    expect A._aa_leaky_scale(-1, big) to be - big
+    expect A._aa_leaky_scale(0, big) to be 0
     expect A.leaky_relu(big, big) to be big
     expect A.leaky_relu(- big, 0) to be 0
     set accepted to A.leaky_relu([-2, 3], 0.1)
@@ -690,6 +694,47 @@ test "activation functions reject 131073 entries just above the cap"
     expect length(A.tanh(accepted)) to be 131072
     expect length(A.softmax(accepted)) to be 131072
     expect A.argmax(accepted) to be 0
+    set vector_cap_caught to no
+    try
+        A._aa_vector(values, "input")
+    catch problem
+        set vector_cap_caught to yes
+    end
+    expect vector_cap_caught to be yes
+    set vector_copy to A._aa_vector(accepted, "input")
+    expect length(vector_copy) to be 131072
+    expect vector_copy[0] to be 1
+    expect vector_copy[131071] to be 1
+end
+test "internal vector helper copies valid lists and rejects malformed inputs"
+    import ai_activations to A
+    set source to [1, -2, 3.5]
+    set copy to A._aa_vector(source, "input")
+    expect copy to be [1, -2, 3.5]
+    append("source", 99)
+    expect copy to be [1, -2, 3.5]
+    expect length(source) to be 4
+    set invalid_caught to no
+    set scalar_caught to no
+    set empty_caught to no
+    try
+        A._aa_vector([1, nothing, 3], "input")
+    catch problem
+        set invalid_caught to yes
+    end
+    try
+        A._aa_vector(5, "input")
+    catch problem
+        set scalar_caught to yes
+    end
+    try
+        A._aa_vector([], "input")
+    catch problem
+        set empty_caught to yes
+    end
+    expect invalid_caught to be yes
+    expect scalar_caught to be yes
+    expect empty_caught to be yes
 end
 test "tanh preserves tiny magnitudes and signs instead of collapsing to zero"
     import ai_activations to A

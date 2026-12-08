@@ -62,7 +62,7 @@ module ai_activations
         end
         give back yes
     end
-    to _aa_vector(value, label)
+    to _aa_checked_vector(value, label)
         if is_list(value) then
             if length(value) > AA_MAX_VECTOR_LENGTH then
                 give back _aa_fail(label + " must contain at most " + to_text(AA_MAX_VECTOR_LENGTH) + " finite numbers")
@@ -70,6 +70,13 @@ module ai_activations
         end
         if not _aa_is_number_vector(value) then
             give back _aa_fail(label + " must be a non-empty list of finite numbers")
+        end
+        give back yes
+    end
+    to _aa_vector(value, label)
+        set aa_vec_ok to _aa_checked_vector(value, label)
+        if aa_vec_ok is not yes then
+            give back aa_vec_ok
         end
         set aa_vec_out to []
         for each aa_vec_item in value
@@ -83,6 +90,26 @@ module ai_activations
         end
         give back value
     end
+    to _aa_leaky_scale(value, alpha)
+        if alpha > 1 then
+            if math.abs(value) > AA_MAX_FINITE / alpha then
+                give back nothing
+            end
+        end
+        set aa_ls_product to 0
+        try
+            set aa_ls_product to alpha * value
+        catch problem
+            give back nothing
+        end
+        if not _aa_is_finite_number(aa_ls_product) then
+            give back nothing
+        end
+        if aa_ls_product is 0 then
+            give back 0
+        end
+        give back aa_ls_product
+    end
     to _aa_activate_scalar(value, mode, alpha)
         if not _aa_is_finite_number(value) then
             give back _aa_fail("input must be a finite number")
@@ -91,7 +118,7 @@ module ai_activations
             if value > 0 then
                 give back value
             end
-            give back value * 0
+            give back 0
         end
         if mode is "leaky_relu" then
             set aa_as_alpha to alpha
@@ -108,18 +135,8 @@ module ai_activations
             if value > 0 then
                 give back value
             end
-            if aa_as_alpha > 1 then
-                if math.abs(value) > AA_MAX_FINITE / aa_as_alpha then
-                    give back _aa_fail("leaky_relu result is outside the finite number range")
-                end
-            end
-            set aa_as_product to 0
-            try
-                set aa_as_product to aa_as_alpha * value
-            catch problem
-                give back _aa_fail("leaky_relu result is outside the finite number range")
-            end
-            if not _aa_is_finite_number(aa_as_product) then
+            set aa_as_product to _aa_leaky_scale(value, aa_as_alpha)
+            if aa_as_product is nothing then
                 give back _aa_fail("leaky_relu result is outside the finite number range")
             end
             give back aa_as_product
@@ -134,7 +151,7 @@ module ai_activations
         end
         if mode is "tanh" then
             if value is 0 then
-                give back value * 0
+                give back 0
             end
             if math.abs(value) < AA_TANH_SERIES_LIMIT then
                 give back value - value * value * value / 3
@@ -150,9 +167,12 @@ module ai_activations
     end
     to _aa_activate(value, mode, alpha)
         if is_list(value) then
-            set aa_act_vec to _aa_vector(value, "input")
+            set aa_act_ok to _aa_checked_vector(value, "input")
+            if aa_act_ok is not yes then
+                give back aa_act_ok
+            end
             set aa_act_out to []
-            for each aa_act_item in aa_act_vec
+            for each aa_act_item in value
                 append("aa_act_out", _aa_activate_scalar(aa_act_item, mode, alpha))
             end
             give back aa_act_out
@@ -183,7 +203,11 @@ module ai_activations
         give back _aa_activate(value, "tanh", 0)
     end
     to softmax(value)
-        set aa_sm_vec to _aa_vector(value, "input")
+        set aa_sm_ok to _aa_checked_vector(value, "input")
+        if aa_sm_ok is not yes then
+            give back aa_sm_ok
+        end
+        set aa_sm_vec to value
         set aa_sm_max to aa_sm_vec[0]
         for each aa_sm_item in aa_sm_vec
             if aa_sm_item > aa_sm_max then
@@ -200,6 +224,12 @@ module ai_activations
             append("aa_sm_exps", aa_sm_exp)
             set aa_sm_total to aa_sm_total + aa_sm_exp
         end
+        if not _aa_is_finite_number(aa_sm_total) then
+            give back _aa_fail("softmax denominator is not finite")
+        end
+        if aa_sm_total <= 0 then
+            give back _aa_fail("softmax denominator must be positive")
+        end
         set aa_sm_out to []
         for each aa_sm_exp in aa_sm_exps
             append("aa_sm_out", aa_sm_exp / aa_sm_total)
@@ -207,7 +237,11 @@ module ai_activations
         give back aa_sm_out
     end
     to argmax(value)
-        set aa_am_vec to _aa_vector(value, "input")
+        set aa_am_ok to _aa_checked_vector(value, "input")
+        if aa_am_ok is not yes then
+            give back aa_am_ok
+        end
+        set aa_am_vec to value
         set aa_am_best to 0
         set aa_am_index to 1
         while aa_am_index < length(aa_am_vec)

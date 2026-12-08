@@ -46,14 +46,24 @@ and tie-breaking (lowest index) are unchanged.
   (`value is not value`), and infinities (`value - value is not 0`) before any
   arithmetic. This makes the documented "finite numbers" contract enforced even
   if a future runtime starts producing non-finite values from arithmetic.
-- `leaky_relu` now applies an explicit overflow policy. When `alpha` is greater
-  than `1`, it compares `abs(value)` against `AA_MAX_FINITE / alpha` before
-  multiplying and raises a catchable package error for an out-of-range product.
-  The multiplication is also guarded defensively so an exact-boundary rounding
-  case is converted to the same package error instead of a native overflow.
+- `leaky_relu` now applies an explicit overflow policy. `_aa_leaky_scale`
+  isolates the decision and returns `nothing` when `alpha` is greater than `1`
+  and `abs(value)` exceeds `AA_MAX_FINITE / alpha`, when the guarded
+  multiplication raises, or when the product is not finite.
+  `_aa_activate_scalar` converts `nothing` into the catchable package error, so
+  the overflow policy is directly observable and unit-tested rather than only
+  inferred from a caught native failure. The multiplication is still guarded
+  defensively so an exact-boundary rounding case is converted to the same
+  package error instead of a native overflow.
 - `_aa_vector` distinguishes an over-limit list from a malformed list and
   reports the 131,072-entry cap in the catchable error. Validation rejects
   nested lists, records, booleans, `nothing`, text, and any non-finite element.
+  It is now directly tested for a fresh-copy result, cap rejection, scalar
+  rejection, empty-list rejection, and malformed-element rejection.
+- The `relu` and `tanh` zero branches and the `leaky_relu` scaled-product path
+  return the literal `0` when the mathematical result is zero, so a `-0`
+  operand cannot leak a negative sign into sign-sensitive consumers. The
+  negative-zero hardening test covers scalar and vector paths.
 - `leaky_relu` validates `alpha` as a finite number before the existing
   non-negative check. Passing `nothing` still selects the `0.01` default.
 - Replaced copy-on-`push` result construction in `_aa_vector`, `_aa_activate`,
@@ -78,9 +88,10 @@ and tie-breaking (lowest index) are unchanged.
 
 `tests/ai_activations_test.rb`: all 36 original tests remain, with the weak
 input-immutability and large-vector stress assertions extended to check output
-values instead of only output lengths. The suite now has 54 tests: 18 more than
+values instead of only output lengths. The suite now has 55 tests: 19 more than
 the original 36. The previous 200,000-entry cap test was replaced by
-exact-boundary tests, and additional edge-case tests cover overflow and direct
+exact-boundary tests, and additional edge-case tests cover overflow, the
+observable `_aa_leaky_scale` decision, direct `_aa_vector` behavior, and direct
 helper validation.
 
 Coverage includes:
@@ -95,7 +106,13 @@ Coverage includes:
   followed by truncating the same list to 131,072 entries and asserting every
   function succeeds, which isolates the cap as the only failure cause
 - scalar, vector, and directly-called-helper `leaky_relu` overflow rejection for
-  finite inputs whose scaled product would leave the finite double range
+  finite inputs whose scaled product would leave the finite double range, plus
+  direct assertions that `_aa_leaky_scale` returns `nothing` on overflow and a
+  finite product otherwise
+- direct `_aa_vector` tests for a fresh copy, cap rejection, scalar rejection,
+  empty-list rejection, and malformed-element rejection
+- negative-zero normalization across scalar and vector `relu`, `leaky_relu`,
+  `tanh`, and `_aa_leaky_scale` paths
 - unknown internal activation modes rejected rather than silently treated as
   tanh, and direct helper calls rejecting malformed values and slopes
 - nested lists, records, booleans, and `nothing` rejected by scalar activations,
@@ -112,6 +129,54 @@ Coverage includes:
   a softmax sum-to-one check (the test asserts values rather than claiming a
   specific wall-clock complexity)
 
+## Slice 3 follow-up hardening (pkg-pkg-141)
+
+Additional edge-case, failure-path, and stress coverage was added on top of the
+existing Slice 3 work. No existing public function, signature, behavior,
+manifest, original test, or README contract was removed.
+
+### Source hardening
+
+- Added `_aa_checked_vector`, which validates a list in place (non-list, empty,
+  over-cap, nested list, record, boolean, `nothing`, text, and non-finite
+  element rejection) without allocating a copy. `_aa_activate`, `softmax`, and
+  `argmax` now use it, so read-only and elementwise paths avoid the extra
+  full-list copy that `_aa_vector` performs. `_aa_vector` now delegates to
+  `_aa_checked_vector` and still returns a fresh copy for any direct caller.
+- `softmax` now defensively rejects a non-finite or non-positive denominator
+  before dividing. With finite bounded inputs the maximum always contributes
+  `exp(0) = 1`, so this guard is unreachable in normal operation; it protects
+  the division boundary if a future runtime changes `math.exp` behavior.
+- Kept the existing stable formulation, 131,072-entry cap, explicit overflow
+  policy for `leaky_relu`, tiny-argument `tanh` series, and finiteness checks.
+
+### Additional tests
+
+- `tests/ai_activations_hardening_test.rbl` — 25 tests using canonical `.rbl`:
+  negative zero across every function, relu idempotence and maximum-finite
+  magnitudes, `leaky_relu` slope `1`, maximum finite slope acceptance at
+  `-1`/rejection at `-2`, default-vs-explicit slope equivalence, sigmoid
+  monotonicity and saturation, tanh monotonicity/oddness/subnormal magnitudes,
+  softmax uniform equal-maximum scores, constant-shift invariance, extreme
+  score spread, underflow-floor behavior, a 2,048-element repeated score,
+  argmax extreme/repeated maxima, malformed first/middle/last elements for all
+  six functions with replacement-success isolation, direct
+  `_aa_is_number_vector` position checks, input immutability after failure,
+  `nothing`/boolean rejection for softmax and argmax, single-element vectors,
+  and 200 alternating malformed/valid calls.
+- `tests/ai_activations_stress_test.rbl` — 5 tests using canonical `.rbl`:
+  an 8,192-element gradient through every activation with sampled value checks
+  and a softmax sum-to-one check, 300 deterministic repeated calls, a
+  512-element mixed-magnitude softmax, a 16,384-element uniform softmax, and a
+  1,000-iteration scalar call chain.
+
+### Verification (follow-up)
+
+- `rb test` for all three test files: 85/85 passing (55 main + 25 hardening
+  + 5 stress), exit 0.
+- `rb lint` passes for the source and the new test files.
+- `ops-core/verify.sh ai_activations` from the ops root: exit 0.
+
 ## Known limitations ([BLOCKED_BY_CORE])
 
 - OOS-003: Redblue v0.16.0 does not enforce module-member visibility for an
@@ -127,14 +192,21 @@ Coverage includes:
   cap-plus-one rejection for all six functions, then truncates the rejected list
   to 131,072 entries and asserts every function succeeds, which isolates the cap
   path from unrelated errors and step-budget aborts.
+- OOS-005: `rb compile` of a file that directly `import`s a local module succeeds,
+  but running the resulting bytecode with `rb vm` fails with
+  `Unknown function '_aa_*'` for the first public function called. `rb test` and
+  the `rb bundle` workflow resolve the same imports, so this is a core
+  compiler/import limitation and is recorded in
+  `docs/OUT_OF_SCOPE_FINDINGS_LEDGER.md` rather than worked around in `src/`.
 - The current runtime cannot construct `NaN` or infinity from source, so the
   finiteness guard is defensive and not directly exercised by a test. Overflow
   from finite `leaky_relu` operands is exercised and now rejected by the package
-  before any overflowing arithmetic can escape.
+  through the directly tested `_aa_leaky_scale` helper before any overflowing
+  arithmetic can escape.
 
-## Verification
+## Verification (initial Slice 3)
 
-- `rb test packages/ai_activations/tests/ai_activations_test.rb`: 54/54 passing,
+- `rb test packages/ai_activations/tests/ai_activations_test.rb`: 55/55 passing,
   exit 0.
 - `rb format --check` and `rb lint` pass for the source and test file.
 - `ops-core/verify.sh ai_activations` from the ops root: exit 0.
