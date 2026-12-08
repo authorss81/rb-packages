@@ -146,6 +146,23 @@ expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "release") to be "1
   version can exist, so valid ceiling versions remain satisfiable.
 - An empty range, `*`, `x`, or `X` matches every non-pre-release version.
 - `>` and `<` with an entirely wildcard operand match nothing.
+- Range operators must be well formed. Doubled or stacked operators such as
+  `<==1.2.3`, `>==1.2.3`, `===1.2.3`, `<<1.2.3`, and `~~1.2.3` raise an error
+  instead of being reinterpreted as a different comparator.
+- Only ASCII space, tab, carriage return, and newline are treated as
+  surrounding or separating whitespace. Non-ASCII whitespace and control
+  bytes are rejected rather than silently trimmed.
+- Versions are capped at 4096 characters and ranges at 16384 characters.
+  A parsed range may contain at most 1024 comparators. A version record's
+  pre-release and build metadata, whether supplied as text or as a list, is
+  capped at 1024 identifiers and 4096 characters. These bounds keep adversarial
+  input from consuming unbounded memory or CPU.
+- Attacker-controlled fragments included in error messages are restricted to
+  printable ASCII and truncated, so malformed input cannot inject control bytes
+  or amplify error output.
+- Contradictory but syntactically valid comparator sets, such as
+  `>2.0.0 <1.0.0`, simply match nothing and return `no`; only malformed ranges
+  raise an error.
 - Invalid versions, records, ranges, and bump parts raise an error.
 
 ## Tests

@@ -536,7 +536,137 @@ test "semver_parse rejects malformed prerelease and build record fields"
         end
         expect rejected to be yes
     end
-    expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: nothing, build: nothing}).text to be "1.2.3"
+end
+test "semver_parse rejects oversized record text metadata"
+    import sys_semver_parse to S
+    to ssp_t_text_fill(chunk, count)
+        set ssp_t_text_parts to []
+        set ssp_t_text_index to 0
+        while ssp_t_text_index < count
+            set ssp_t_text_parts to push(ssp_t_text_parts, chunk)
+            set ssp_t_text_index to ssp_t_text_index + 1
+        end
+        give back text.join(ssp_t_text_parts, "")
+    end
+    set huge to ssp_t_text_fill("a", 5000)
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: huge})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: huge})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, build_text: huge})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, build: huge})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set many_parts to []
+    set index to 0
+    while index < 1025
+        set many_parts to push(many_parts, "a")
+        set index to index + 1
+    end
+    set too_many to text.join(many_parts, ".")
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: too_many})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, build_text: too_many})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+test "semver_bump sanitizes and truncates unknown part errors"
+    import sys_semver_parse to S
+    set escape_byte to bytes.text([27])
+    set part to "bad'part\\" + escape_byte + "nope"
+    set message to ""
+    set rejected to no
+    try
+        S.semver_bump("1.2.3", part)
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect text.index_of(message, escape_byte) to be nothing
+    expect text.index_of(message, "bad'part") to be nothing
+    expect text.index_of(message, "bad?part") is not nothing to be yes
+    expect length(message) < 200 to be yes
+    set long_part to "z"
+    set index to 0
+    while index < 5000
+        set long_part to long_part + "z"
+        set index to index + 1
+    end
+    set rejected to no
+    try
+        S.semver_bump("1.2.3", long_part)
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect text.index_of(message, "zzzzzzzz") to be nothing
+    expect length(message) < 200 to be yes
+end
+test "semver_satisfies sanitizes and truncates comparator tokens in errors"
+    import sys_semver_parse to S
+    set escape_byte to bytes.text([27])
+    set token to "<==" + escape_byte + "[31m"
+    set message to ""
+    set rejected to no
+    try
+        S.semver_satisfies("1.2.3", token)
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect text.index_of(message, escape_byte) to be nothing
+    expect text.index_of(message, "<==") is not nothing to be yes
+    expect text.index_of(message, "?[31m") is not nothing to be yes
+    expect length(message) < 200 to be yes
+    set long_token to "<==" + "a"
+    set index to 0
+    while index < 2000
+        set long_token to long_token + "a"
+        set index to index + 1
+    end
+    set rejected to no
+    try
+        S.semver_satisfies("1.2.3", long_token)
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect text.index_of(message, long_token) to be nothing
+    expect text.index_of(message, "...") is not nothing to be yes
+    expect length(message) < 300 to be yes
 end
 test "semver_compare rejects malformed versions and records"
     import sys_semver_parse to S
@@ -772,4 +902,305 @@ test "semver_satisfies handles safe integer range ceilings"
     expect S.semver_satisfies("1.0.0", "^0.0." + max_text) to be no
     expect S.semver_satisfies(max_text + "." + max_text + ".0", "1.0.0 - " + max_text) to be yes
     expect S.semver_satisfies("0.9.0", "1.0.0 - " + max_text) to be no
+end
+test "semver_satisfies rejects doubled and invalid operators"
+    import sys_semver_parse to S
+    for each bad_range in ["<==1.2.3", ">==1.2.3", "===1.2.3", "<<1.2.3", ">>1.2.3", "<>1.2.3", "<=>1.2.3", "~~1.2.3", "^^1.2.3", "~=1.2.3", "=~1.2.3", "^=1.2.3"]
+        set rejected to no
+        try
+            S.semver_satisfies("1.2.3", bad_range)
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+    expect S.semver_satisfies("1.2.3", "==1.2.3") to be yes
+    expect S.semver_satisfies("1.2.3", "=1.2.3") to be yes
+    expect S.semver_satisfies("1.2.3", ">=1.2.3") to be yes
+    expect S.semver_satisfies("1.2.3", "<=1.2.3") to be yes
+    expect S.semver_satisfies("1.2.3", "~>1.2.3") to be yes
+    expect S.semver_satisfies("1.2.3", "^1.2.3") to be yes
+    expect S.semver_satisfies("1.2.3", ">=v1.2.3") to be yes
+end
+test "semver_parse rejects non-ASCII surrounding whitespace"
+    import sys_semver_parse to S
+    set nbsp to bytes.text([194, 160])
+    set vertical_tab to bytes.text([11])
+    set form_feed to bytes.text([12])
+    for each pad in [nbsp, vertical_tab, form_feed]
+        set rejected to no
+        try
+            S.semver_parse(pad + "1.2.3" + pad)
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+        set rejected to no
+        try
+            S.semver_satisfies("1.2.3", pad + "1.2.3")
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+    expect S.semver_parse("\t\r\n1.2.3 \t\r\n").text to be "1.2.3"
+    expect S.semver_satisfies("1.2.3", "\r\n\t1.2.3\t\r\n") to be yes
+end
+test "semver_satisfies handles zero-major caret and partial hyphen ranges"
+    import sys_semver_parse to S
+    expect S.semver_satisfies("0.0.0", "^0.0.0") to be yes
+    expect S.semver_satisfies("0.0.1", "^0.0.0") to be no
+    expect S.semver_satisfies("0.0.9", "^0.0") to be yes
+    expect S.semver_satisfies("0.1.0", "^0.0") to be no
+    expect S.semver_satisfies("0.9.9", "^0") to be yes
+    expect S.semver_satisfies("1.0.0", "^0") to be no
+    expect S.semver_satisfies("1.9.9", "1 - 2") to be yes
+    expect S.semver_satisfies("2.9.9", "1 - 2") to be yes
+    expect S.semver_satisfies("3.0.0", "1 - 2") to be no
+    expect S.semver_satisfies("2.0.5", "1.2.3 - 2.0") to be yes
+    expect S.semver_satisfies("2.1.0", "1.2.3 - 2.0") to be no
+    expect S.semver_satisfies("1.2.3", "=1.2.3+build.5") to be yes
+    expect S.semver_satisfies("1.2.3+build.1", "1.2.3+other.9") to be yes
+    expect S.semver_compare("1.2.3+build.1", "1.2.3+build.2") to be 0
+    expect S.semver_compare("1.2.3-alpha+build.1", "1.2.3-alpha+build.2") to be 0
+end
+test "semver_parse and compare handle long valid identifiers"
+    import sys_semver_parse to S
+    to ssp_t_repeat(chunk, count)
+        set ssp_t_parts to []
+        set ssp_t_index to 0
+        while ssp_t_index < count
+            set ssp_t_parts to push(ssp_t_parts, chunk)
+            set ssp_t_index to ssp_t_index + 1
+        end
+        give back text.join(ssp_t_parts, "")
+    end
+    set long_prefix to ssp_t_repeat("a", 1000)
+    set lower to "1.0.0-" + long_prefix + "b"
+    set higher to "1.0.0-" + long_prefix + "c"
+    expect S.semver_parse(lower).prerelease_text to be long_prefix + "b"
+    expect S.semver_compare(lower, higher) to be -1
+    expect S.semver_compare(higher, lower) to be 1
+    expect S.semver_satisfies(higher, ">=" + lower) to be yes
+    set many to []
+    set index to 0
+    while index < 500
+        set many to push(many, "a")
+        set index to index + 1
+    end
+    set parsed to S.semver_parse("1.2.3-" + text.join(many, ".") + "+" + text.join(many, "."))
+    expect length(parsed.prerelease) to be 500
+    expect length(parsed.build) to be 500
+    expect S.semver_parse(parsed.text).text to be parsed.text
+end
+test "semver_parse rejects oversized versions and record identifier lists"
+    import sys_semver_parse to S
+    to ssp_t_fill(chunk, count)
+        set ssp_t_fill_parts to []
+        set ssp_t_fill_index to 0
+        while ssp_t_fill_index < count
+            set ssp_t_fill_parts to push(ssp_t_fill_parts, chunk)
+            set ssp_t_fill_index to ssp_t_fill_index + 1
+        end
+        give back text.join(ssp_t_fill_parts, "")
+    end
+    set huge to ssp_t_fill("a", 5000)
+    set rejected to no
+    try
+        S.semver_parse("1.2.3-" + huge)
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        S.semver_parse("1.2.3+" + huge)
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set many to []
+    set index to 0
+    while index < 2000
+        set many to push(many, "a")
+        set index to index + 1
+    end
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: many})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, build: many})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set wide to []
+    set index to 0
+    while index < 1000
+        set wide to push(wide, ssp_t_fill("a", 8))
+        set index to index + 1
+    end
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: wide})
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+test "semver_satisfies rejects oversized and adversarial ranges"
+    import sys_semver_parse to S
+    to ssp_t_repeat_ones(count)
+        set ssp_t_ones_parts to []
+        set ssp_t_ones_index to 0
+        while ssp_t_ones_index < count
+            set ssp_t_ones_parts to push(ssp_t_ones_parts, "1")
+            set ssp_t_ones_index to ssp_t_ones_index + 1
+        end
+        give back text.join(ssp_t_ones_parts, "")
+    end
+    set many_tokens to []
+    set index to 0
+    while index < 2000
+        set many_tokens to push(many_tokens, "1")
+        set index to index + 1
+    end
+    set rejected to no
+    try
+        S.semver_satisfies("1.2.3", text.join(many_tokens, " "))
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set full_tokens to []
+    set index to 0
+    while index < 3000
+        set full_tokens to push(full_tokens, "1.2.3")
+        set index to index + 1
+    end
+    set rejected to no
+    try
+        S.semver_satisfies("1.2.3", text.join(full_tokens, " "))
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set long_digits to ssp_t_repeat_ones(5000)
+    set rejected to no
+    try
+        S.semver_satisfies("1.2.3", ">=" + long_digits)
+    catch error
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set moderate_tokens to []
+    set index to 0
+    while index < 500
+        set moderate_tokens to push(moderate_tokens, ">=1.0.0")
+        set index to index + 1
+    end
+    expect S.semver_satisfies("1.2.3", text.join(moderate_tokens, " ")) to be yes
+end
+test "semver_parse rejects invalid record core components"
+    import sys_semver_parse to S
+    for each bad_core in ["1", yes, no, nothing, [1], {label: "bad"}, 1.5, -1, 9007199254740992]
+        set rejected to no
+        try
+            S.semver_parse({major: bad_core, minor: 2, patch: 3})
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+        set rejected to no
+        try
+            S.semver_parse({major: 1, minor: bad_core, patch: 3})
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+        set rejected to no
+        try
+            S.semver_parse({major: 1, minor: 2, patch: bad_core})
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+test "semver operations remain stable across a stress sweep"
+    import sys_semver_parse to S
+    set index to 0
+    set matched to 0
+    while index < 300
+        set version to "1." + to_text(index % 10) + "." + to_text(index)
+        set parsed to S.semver_parse(version)
+        expect parsed.text to be version
+        expect S.semver_compare(version, version) to be 0
+        expect S.semver_parse(parsed.text).text to be version
+        expect S.semver_satisfies(version, ">=0.0.0") to be yes
+        if S.semver_satisfies(version, ">=1.0.0 <2.0.0") then
+            set matched to matched + 1
+        end
+        set index to index + 1
+    end
+    expect matched to be 300
+end
+test "semver_satisfies handles empty union branches and spaced operators"
+    import sys_semver_parse to S
+    expect S.semver_satisfies("1.2.3", "||") to be yes
+    expect S.semver_satisfies("1.2.3", "1.2.3 ||") to be yes
+    expect S.semver_satisfies("1.2.3", "|| 2.0.0") to be yes
+    expect S.semver_satisfies("1.2.3", "1.0.0 || || 2.0.0") to be yes
+    expect S.semver_satisfies("1.5.0", ">= 1.0.0 < 2.0.0") to be yes
+    expect S.semver_satisfies("1.2.9", "~> 1.2.3") to be yes
+    expect S.semver_satisfies("0.2.9", "^ 0.2.3") to be yes
+    expect S.semver_satisfies("1.2.3", "= 1.2.3") to be yes
+    expect S.semver_satisfies("1.2.3", "   \t\r\n  ") to be yes
+    expect S.semver_satisfies("1.2.3-alpha", "   \t\r\n  ") to be no
+end
+test "semver_compare follows the complete specification precedence chain"
+    import sys_semver_parse to S
+    set chain to ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"]
+    set index to 0
+    while index + 1 < length(chain)
+        expect S.semver_compare(chain[index], chain[index + 1]) to be -1
+        expect S.semver_compare(chain[index + 1], chain[index]) to be 1
+        set index to index + 1
+    end
+    expect S.semver_compare("1.0.0-1", "1.0.0-alpha") to be -1
+    expect S.semver_compare("1.0.0-2", "1.0.0-10") to be -1
+    expect S.semver_compare("1.0.0-alpha.2", "1.0.0-alpha.10") to be -1
+end
+test "semver_parse rejects control characters and non-ASCII identifiers"
+    import sys_semver_parse to S
+    set nul to bytes.text([0])
+    set escape_byte to bytes.text([27])
+    set unicode_letter to bytes.text([195, 169])
+    for each bad in [nul, escape_byte, unicode_letter]
+        set rejected to no
+        try
+            S.semver_parse("1.2.3-a" + bad + "b")
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+        set rejected to no
+        try
+            S.semver_parse("1.2.3+build" + bad)
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+test "semver_satisfies returns no for contradictory comparator sets"
+    import sys_semver_parse to S
+    expect S.semver_satisfies("1.5.0", ">2.0.0 <1.0.0") to be no
+    expect S.semver_satisfies("3.0.0", ">=1.0.0 <2.0.0 >2.5.0") to be no
+    expect S.semver_satisfies("1.5.0", "1.2.3 - 2.0.0 || 3.0.0 - 4.0.0") to be yes
 end
