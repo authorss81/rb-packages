@@ -12,6 +12,9 @@ test "char_width measures ASCII, CJK and numeric code points"
     expect W.char_width(19990) to be 2
     expect W.char_width(65) to be 1
     expect W.char_width("") to be 0
+    expect W.char_width("世界") to be 4
+    expect W.char_width("👨‍👩‍👧‍👦") to be 2
+    expect W.char_width("⌘" + "‍" + "⌘") to be 2
 end
 test "char_width treats controls, combining marks and joiners as zero width"
     import cli_unicode_width to W
@@ -80,6 +83,20 @@ test "str_width measures emoji, keycaps, flags and modifiers as one glyph"
     expect W.str_width("👍🏽") to be 2
     expect W.str_width("👨‍👩‍👧‍👦") to be 2
 end
+test "keycaps only widen valid keycap bases"
+    import cli_unicode_width to W
+    set keycap to "⃣"
+    expect W.str_width("1" + keycap) to be 2
+    expect W.str_width("#" + keycap) to be 2
+    expect W.str_width("*" + keycap) to be 2
+    expect W.str_width("1️⃣") to be 2
+    expect W.str_width("é" + keycap) to be 1
+    expect W.str_width("☺" + keycap) to be 1
+    expect W.str_width("a" + keycap) to be 1
+    expect W.truncate_width("é" + keycap, 1) to be "é" + keycap
+    expect W.truncate_width("☺" + keycap, 1) to be "☺" + keycap
+    expect W.str_width(W.truncate_width("é" + keycap, 1)) to be 1
+end
 test "str_width ignores ANSI escape sequences"
     import cli_unicode_width to W
     set esc to bytes_text([27])
@@ -145,9 +162,72 @@ test "truncate_width never splits grapheme clusters"
     expect W.truncate_width("1️⃣1️⃣", 3) to be "1️⃣"
     expect W.truncate_width("❤️❤️", 3) to be "❤️"
     expect W.truncate_width("a​b", 1) to be "a​"
-    expect W.truncate_width("a‍b", 1) to be "a‍"
-    expect W.truncate_width("a‍世", 2) to be "a‍"
-    expect W.truncate_width("世‍界", 2) to be "世‍"
+    expect W.truncate_width("a‍b", 1) to be "a"
+    expect W.truncate_width("a‍世", 2) to be "a"
+    expect W.truncate_width("世‍界", 2) to be "世"
+end
+test "regional-indicator pairs stay atomic after a zero-width joiner"
+    import cli_unicode_width to W
+    set zwj to "‍"
+    set man to "👨"
+    set woman to "👩"
+    set flag to "🇺🇸"
+    set man_flag to man + zwj + flag
+    expect W.str_width(man_flag) to be 2
+    expect W.truncate_width(man_flag, 0) to be ""
+    expect W.truncate_width(man_flag, 1) to be ""
+    expect W.truncate_width(man_flag, 2) to be man_flag
+    expect W.truncate_width(man_flag, 3) to be man_flag
+    expect W.pad_width(man_flag, 2) to be man_flag
+    expect W.pad_width(man_flag, 3) to be man_flag + " "
+    expect W.pad_width(man_flag, 4) to be man_flag + "  "
+    expect W.str_width(W.pad_width(man_flag, 3)) to be 3
+    set flag_man to flag + zwj + man
+    expect W.str_width(flag_man) to be 2
+    expect W.truncate_width(flag_man, 1) to be ""
+    expect W.truncate_width(flag_man, 2) to be flag_man
+    expect W.pad_width(flag_man, 3) to be flag_man + " "
+    expect W.str_width(man + zwj + flag + zwj + woman) to be 2
+    set odd to man + zwj + flag + "🇬"
+    expect W.str_width(odd) to be 3
+    expect W.truncate_width(odd, 2) to be man_flag
+    expect W.truncate_width(odd, 3) to be odd
+    expect W.str_width("🇺🇸🇬") to be 3
+    expect W.truncate_width("🇺🇸🇬", 2) to be flag
+end
+test "non-emoji zero-width joiners do not hide display width"
+    import cli_unicode_width to W
+    set zwj to "‍"
+    set command to "⌘"
+    set box to "☐"
+    set check to "✓"
+    expect W.str_width(command + zwj + command) to be 2
+    expect W.str_width(box + zwj + box) to be 2
+    expect W.str_width(check + zwj + check) to be 2
+    expect W.truncate_width(command + zwj + command, 1) to be command
+    expect W.truncate_width(box + zwj + box, 1) to be box
+    expect W.truncate_width(check + zwj + check, 1) to be check
+    expect W.pad_width(command + zwj + command, 1) to be command
+    expect W.pad_width(command + zwj + command, 2) to be command + zwj + command
+    expect W.pad_width(command + zwj + command, 3) to be command + zwj + command + " "
+    set chain to command
+    set step to 0
+    while step < 1000
+        set chain to chain + zwj + command
+        set step to step + 1
+    end
+    expect W.str_width(chain) to be 1001
+    expect W.truncate_width(chain, 1) to be command
+    expect W.str_width(W.truncate_width(chain, 1)) to be 1
+    expect length(bytes.from_text(W.truncate_width(chain, 1))) to be 3
+    set box_chain to box
+    set step to 0
+    while step < 5
+        set box_chain to box_chain + zwj + box
+        set step to step + 1
+    end
+    expect W.str_width(box_chain) to be 6
+    expect W.truncate_width(box_chain, 3) to be box + zwj + box + zwj + box
 end
 test "truncate_width preserves leading ANSI state and never cuts escapes"
     import cli_unicode_width to W
@@ -160,7 +240,7 @@ end
 test "truncate_width keeps UTF-8 text valid on every boundary"
     import cli_unicode_width to W
     set esc to bytes_text([27])
-    set samples to ["café世界🙂", esc + "[31m世界🙂" + esc + "[0m", "👨‍👩‍👧‍👦1️⃣🇺🇸é", "a‍世‍b"]
+    set samples to ["café世界🙂", esc + "[31m世界🙂" + esc + "[0m", "👨‍👩‍👧‍👦1️⃣🇺🇸é", "a‍世‍b", "👨‍🇺🇸", "🇺🇸‍👨", "👨‍🇺🇸🇬"]
     for each sample in samples
         set maximum to W.str_width(sample)
         set limit to 0
@@ -168,8 +248,9 @@ test "truncate_width keeps UTF-8 text valid on every boundary"
             set piece to W.truncate_width(sample, limit)
             expect W.str_width(piece) <= limit to be yes
             expect starts_with(sample, piece) to be yes
-            set roundtrip to bytes.text(bytes.from_text(piece))
-            expect roundtrip to be piece
+            set replacement to bytes_text([239, 191, 189])
+            expect contains(piece, replacement) to be no
+            expect W.truncate_width(piece, limit) to be piece
             set limit to limit + 1
         end
     end
@@ -354,4 +435,36 @@ test "str_width and truncate_width handle long ASCII input"
     end
     expect W.str_width(text) to be 65536
     expect W.truncate_width(text, 7) to be "xxxxxxx"
+end
+test "emoji presentation selectors switch between narrow and wide"
+    import cli_unicode_width to W
+    expect W.str_width("☺") to be 1
+    expect W.str_width("☺️") to be 2
+    expect W.str_width("❤") to be 1
+    expect W.str_width("❤️") to be 2
+    expect W.str_width("❤︎") to be 1
+    expect W.str_width("✈") to be 1
+    expect W.str_width("✈️") to be 2
+    expect W.is_wide("❤︎") to be no
+    expect W.is_wide("❤️") to be yes
+end
+test "truncate_width handles tabs, controls and mid-character boundaries"
+    import cli_unicode_width to W
+    expect W.truncate_width("a\tb", 1) to be "a\t"
+    expect W.str_width(W.truncate_width("a\tb", 1)) to be 1
+    expect W.truncate_width("🙂abc", 2) to be "🙂"
+    expect W.truncate_width("🙂abc", 3) to be "🙂a"
+    expect W.truncate_width("世́x", 2) to be "世́"
+    expect W.str_width(W.truncate_width("世́x", 2)) to be 2
+    expect W.truncate_width("́a", 0) to be "́"
+    expect W.str_width(W.truncate_width("́a", 0)) to be 0
+end
+test "pad_width keeps control characters and reaches exact columns"
+    import cli_unicode_width to W
+    expect W.pad_width("\t", 3) to be "\t   "
+    expect W.str_width(W.pad_width("\t", 3)) to be 3
+    expect W.pad_width("a\tb", 5) to be "a\tb   "
+    expect W.str_width(W.pad_width("a\tb", 5)) to be 5
+    expect W.pad_width("世́", 3) to be "世́ "
+    expect W.str_width(W.pad_width("世́", 3)) to be 3
 end
