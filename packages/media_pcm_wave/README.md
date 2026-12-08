@@ -99,10 +99,46 @@ expect math.abs(W.rms_level([3, 4]) - 3.5355339059327378) < 0.000000001 to be ye
 ## Error behavior
 
 Negative frequencies, non-positive sample rates, negative durations, negative
-amplitudes, non-numeric parameters, duty cycles outside `[0, 1]`, inverted
-clamp bounds, malformed track lists, non-positive mix limits, and non-numeric
-sample values raise a Redblue runtime error. Tests exercise these paths with
-`try` / `catch`.
+amplitudes, non-numeric or non-finite parameters, duty cycles outside `[0, 1]`,
+inverted clamp bounds, malformed track lists, non-positive mix limits, and
+non-numeric or non-finite sample values raise a Redblue runtime error. Tests
+exercise these paths with `try` / `catch`.
+
+## Resource limits
+
+To keep malformed or hostile input from triggering unbounded allocation or
+raw VM step-budget failures, the public API enforces these caps (all are
+inclusive except the cycle-span cap, which is exclusive):
+
+| Limit | Value |
+| --- | --- |
+| Minimum sample rate | `0.000000001` samples/second |
+| Maximum sample rate | `10000000` samples/second |
+| Maximum generated samples per call | `1000000` |
+| Maximum frequency | `1000000000` Hz |
+| Maximum phase magnitude | `1000000000000` radians |
+| Maximum amplitude | `1000000` |
+| Maximum sample magnitude | `1e150` |
+| Maximum tracks per mix | `256` |
+| Maximum total samples across mixed tracks | `1000000` |
+| Maximum mix work (`max track length * track count`) | `2000000` sample operations |
+| Maximum precise cycle span (exclusive) | `4503599627370496` (`2^52`) cycles |
+
+Inputs exactly at an inclusive cap are accepted; values above a cap raise a
+package-prefixed runtime error before the VM step budget is exhausted. The
+cycle-span cap is exclusive: a total cycle position at or above `2^52` is
+rejected because IEEE-754 double precision loses the fractional cycle
+position. Generated samples and mixed output are built with linear-time list
+construction, and input sample lists are validated in place without copying.
+Extreme finite values such as `1.7e308` are rejected by these caps before any
+arithmetic can overflow.
+
+Square and triangle phase wrapping is evaluated in IEEE-754 double precision.
+Starting at `2^52` cycles, adjacent representable doubles are `1.0` apart, so
+the fractional cycle position can no longer be represented. The generators
+therefore reject calls whose last-sample cycle span plus `abs(phase) / (2*pi)`
+reaches `2^52`, instead of silently returning a degenerate constant waveform.
+The phase argument itself remains capped by the maximum phase magnitude above.
 
 ## Attribution
 
@@ -115,8 +151,12 @@ implementation and contains no copied upstream source code.
 
 ## Tests
 
-Run the package tests from this directory:
+Run each test file from this directory (`rb 0.16.0` does not accept a directory
+argument):
 
 ```bash
 rb test tests/media_pcm_wave_test.rb
+rb test tests/media_pcm_wave_hardening_test.rb
+rb test tests/media_pcm_wave_limits_test.rb
+rb test tests/media_pcm_wave_stress_test.rb
 ```
