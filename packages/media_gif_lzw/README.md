@@ -38,7 +38,14 @@ L.code_width(8, 2)     // 4
 
 Returns a fresh codec state record containing `min_code_size`, `clear_code`,
 `end_code` (also `eoi_code`), `next_code`, `code_width`, `overflow`, `table`,
-`reverse`, and `dictionary`.
+`dictionary`, `reverse`, `transitions`, `literal_reverse`, and
+`reverse_literals`.
+
+`reverse` (also `transitions`) is the encoder-compatible transition cache. Its
+keys are `"prefix_code,symbol"` pairs and it starts empty because no dictionary
+transitions exist until an encoder adds them. `literal_reverse` (also
+`reverse_literals`) is the inverse of the initial decoder table: it maps each
+single symbol's decimal text to its literal code.
 
 ```text
 set state to L.reset_dictionary(2)
@@ -46,6 +53,7 @@ state.clear_code       // 4
 state.end_code         // 5
 state.next_code        // 6
 state.code_width       // 3
+collections.get(state.literal_reverse, "3").value   // 3
 ```
 
 ### `lzw_encode(indices, min_code_size, options)`
@@ -70,11 +78,15 @@ streams, over-wide codes, and data before the initial clear code raise explicit
 
 The optional `options` record also accepts `unpacked`/`codes`, `max_input`,
 `max_codes`, `max_output`, and `strict`. Decoding defaults to a `max_output` of
-16,777,216 symbols, a `max_input` of 16,777,216 items, and a `max_codes` of
-16,777,216 codes so a crafted expansion bomb fails explicitly instead of
-exhausting memory. Pass `nothing` for any limit to disable it. With
-`strict: yes`, trailing non-zero bytes or bits after the end-of-information code
-(and any trailing codes in unpacked mode) are rejected.
+524,288 symbols, a `max_input` of 524,288 items, and a `max_codes` of 524,288
+codes. These conservative defaults keep the worst allowed call inside the fixed
+32,000,000-step VM budget, so a crafted expansion bomb fails with a catchable
+`media_gif_lzw:` limit error instead of a raw step-budget `RuntimeError`. They
+comfortably cover a 512x512 GIF frame while larger payloads can raise the limits
+explicitly (or pass `nothing` to disable one), at which point the caller must
+account for the VM budget. With `strict: yes`, trailing non-zero bytes or bits
+after the end-of-information code (and any trailing codes in unpacked mode) are
+rejected.
 
 A record may instead be passed as the first argument:
 `{data: bytes, min_code_size: 8, max_output: 1000000}` or

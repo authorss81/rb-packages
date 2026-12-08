@@ -416,3 +416,144 @@ test "code_width rejects ambiguous arguments"
     expect L.code_width(5, 3) to be 4
     expect L.code_width(8, 2) to be 4
 end
+test "reset_dictionary defaults to an eight-bit dictionary"
+    import media_gif_lzw to L
+    set state to L.reset_dictionary()
+    expect state.min_code_size to be 8
+    expect state.clear_code to be 256
+    expect state.end_code to be 257
+    expect state.next_code to be 258
+    expect state.code_width to be 9
+    expect state.overflow to be 512
+end
+test "validate_min_code_size strict mode raises for invalid values"
+    import media_gif_lzw to L
+    expect L.validate_min_code_size(2, yes) to be yes
+    expect L.validate_min_code_size(8, yes) to be yes
+    set invalid to [0, 1, 9, -1, 2.5, "2", nothing]
+    for each bad in invalid
+        set caught to no
+        try
+            L.validate_min_code_size(bad, yes)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+test "empty streams round-trip for every minimum code size"
+    import media_gif_lzw to L
+    set min_size to 2
+    while min_size <= 8
+        set packed to L.lzw_encode([], min_size)
+        expect length(packed) > 0 to be yes
+        expect L.lzw_decode(packed, min_size) to be []
+        set min_size to min_size + 1
+    end
+end
+test "data before the initial clear is rejected for every minimum code size"
+    import media_gif_lzw to L
+    set min_size to 2
+    while min_size <= 8
+        set end_code to math.pow(2, min_size) + 1
+        set caught to no
+        try
+            L.lzw_decode_codes([0, 1, end_code], min_size)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+        set min_size to min_size + 1
+    end
+end
+test "over-wide codes are rejected for every minimum code size"
+    import media_gif_lzw to L
+    set min_size to 2
+    while min_size <= 8
+        set clear to math.pow(2, min_size)
+        set wide to math.pow(2, min_size + 1)
+        set caught to no
+        try
+            L.lzw_decode_codes([clear, wide, clear + 1], min_size)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+        set min_size to min_size + 1
+    end
+end
+test "truncated packed streams are rejected for every minimum code size"
+    import media_gif_lzw to L
+    set sample to [0, 1, 0, 2, 3, 1, 0, 2, 1, 0, 3, 3]
+    set min_size to 2
+    while min_size <= 8
+        set limit to math.pow(2, min_size)
+        set data to []
+        set index to 0
+        while index < length(sample)
+            append("data", sample[index] % limit)
+            set index to index + 1
+        end
+        set packed to L.lzw_encode(data, min_size)
+        set shorter to []
+        set index to 0
+        while index < length(packed) - 1
+            append("shorter", packed[index])
+            set index to index + 1
+        end
+        set caught to no
+        try
+            L.lzw_decode(shorter, min_size)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+        set min_size to min_size + 1
+    end
+end
+test "repeated clears at different widths reset the dictionary correctly"
+    import media_gif_lzw to L
+    set codes to [4, 0, 1, 4, 0, 2, 4, 3, 0, 5]
+    expect L.lzw_decode_codes(codes, 2) to be [0, 1, 0, 2, 3, 0]
+    set long to []
+    set index to 0
+    while index < 12000
+        append("long", (index * 191 + math.floor(index / 13)) % 256)
+        set index to index + 1
+    end
+    set packed to L.lzw_encode(long, 8)
+    expect L.lzw_decode(packed, 8) to be long
+end
+test "an all-clear stream decodes to empty output without rebuilding per clear"
+    import media_gif_lzw to L
+    set codes to []
+    set index to 0
+    while index < 100000
+        append("codes", 256)
+        set index to index + 1
+    end
+    append("codes", 257)
+    expect L.lzw_decode_codes(codes, 8) to be []
+end
+test "dictionary entries from before a clear are not reused afterwards"
+    import media_gif_lzw to L
+    expect L.lzw_decode_codes([256, 0, 1, 256, 0, 258, 257], 8) to be [0, 1, 0, 0, 0]
+    set caught to no
+    try
+        L.lzw_decode_codes([256, 0, 1, 256, 0, 259, 257], 8)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "encoder max_input counts UTF-8 bytes after text conversion"
+    import media_gif_lzw to L
+    set caught to no
+    try
+        L.lzw_encode("éé", 8, {max_input: 3})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect length(L.lzw_encode("éé", 8, {max_input: 4})) > 0 to be yes
+end

@@ -24,9 +24,17 @@ module media_gif_lzw
     constant MG_MAX_MIN_CODE_SIZE to 8
     constant MG_MAX_CODE_SIZE to 12
     constant MG_MAX_CODE to 4095
-    constant MG_DEFAULT_MAX_OUTPUT to 16777216
-    constant MG_DEFAULT_MAX_INPUT to 16777216
-    constant MG_DEFAULT_MAX_CODES to 16777216
+    // The VM enforces a fixed 32,000,000-step budget per program. A single
+    // decode call walks its input once, emits at most one output symbol per
+    // stored dictionary symbol, and copies at most one previous entry per new
+    // dictionary code, so bounded calls stay well inside that budget when all
+    // three defaults share the same conservative envelope. Expansion bombs now
+    // hit these package limits instead of a raw step-budget RuntimeError.
+    // Callers with larger legitimate payloads can raise the limits explicitly
+    // (or pass nothing to disable one), but must then account for the VM budget.
+    constant MG_DEFAULT_MAX_OUTPUT to 524288
+    constant MG_DEFAULT_MAX_INPUT to 524288
+    constant MG_DEFAULT_MAX_CODES to 524288
     to _mg_fail(reason)
         assert(no, "media_gif_lzw: " + reason)
         give back nothing
@@ -177,22 +185,18 @@ module media_gif_lzw
         end
         give back mg_dt_table
     end
-    to _mg_decode_table_list(clear_code)
-        set mg_dtl_table to []
-        set mg_dtl_index to 0
-        while mg_dtl_index < clear_code
-            append("mg_dtl_table", [mg_dtl_index])
-            set mg_dtl_index to mg_dtl_index + 1
-        end
-        append("mg_dtl_table", nothing)
-        append("mg_dtl_table", nothing)
-        give back mg_dtl_table
-    end
-    to _mg_table_entry(table, code)
-        if code < 0 or code >= length(table) then
+    to _mg_table_entry(table, code, clear_code)
+        if code < 0 or code > MG_MAX_CODE then
             give back nothing
         end
-        give back table[code]
+        if code < clear_code then
+            give back [code]
+        end
+        set mg_te_index to code - (clear_code + 2)
+        if mg_te_index < 0 or mg_te_index >= length(table) then
+            give back nothing
+        end
+        give back table[mg_te_index]
     end
     to _mg_limit(options, key, fallback)
         set mg_lim_value to _mg_option(options, key, fallback)
@@ -205,7 +209,11 @@ module media_gif_lzw
         end
         give back mg_lim_number
     end
-    to _mg_reverse_table(clear_code)
+    to _mg_literal_reverse_table(clear_code)
+        // Inverse of the initial decoder table: each single-symbol sequence is
+        // keyed by its decimal literal text and maps to its code. Dictionary
+        // transitions built while encoding use pair keys ("prefix_code,symbol")
+        // and are deliberately kept in a separate table below.
         set mg_rt_table to collections.defaultdict(nothing)
         set mg_rt_index to 0
         while mg_rt_index < clear_code
@@ -214,7 +222,7 @@ module media_gif_lzw
         end
         give back mg_rt_table
     end
-    to _mg_empty_reverse_table()
+    to _mg_empty_pair_table()
         give back collections.defaultdict(nothing)
     end
     to reset_dictionary(min_code_size, mode)
@@ -235,8 +243,9 @@ module media_gif_lzw
         set mg_rd_next to mg_rd_clear + 2
         set mg_rd_width to mg_rd_min + 1
         set mg_rd_table to _mg_decode_table(mg_rd_clear)
-        set mg_rd_reverse to _mg_reverse_table(mg_rd_clear)
-        give back {min_code_size: mg_rd_min, clear_code: mg_rd_clear, clear: mg_rd_clear, end_code: mg_rd_end, eoi_code: mg_rd_end, end_of_information: mg_rd_end, next_code: mg_rd_next, next: mg_rd_next, code_size: mg_rd_width, code_width: mg_rd_width, width: mg_rd_width, overflow: _mg_pow2(mg_rd_width), table: mg_rd_table, dictionary: mg_rd_table, reverse: mg_rd_reverse, entries: mg_rd_next}
+        set mg_rd_literal_reverse to _mg_literal_reverse_table(mg_rd_clear)
+        set mg_rd_reverse to _mg_empty_pair_table()
+        give back {min_code_size: mg_rd_min, clear_code: mg_rd_clear, clear: mg_rd_clear, end_code: mg_rd_end, eoi_code: mg_rd_end, end_of_information: mg_rd_end, next_code: mg_rd_next, next: mg_rd_next, code_size: mg_rd_width, code_width: mg_rd_width, width: mg_rd_width, overflow: _mg_pow2(mg_rd_width), table: mg_rd_table, dictionary: mg_rd_table, reverse: mg_rd_reverse, transitions: mg_rd_reverse, literal_reverse: mg_rd_literal_reverse, reverse_literals: mg_rd_literal_reverse, entries: mg_rd_next}
     end
     to _mg_option(options, key, fallback)
         if is_record(options) then
@@ -265,8 +274,13 @@ module media_gif_lzw
         end
         give back mg_b_out
     end
-    to _mg_indices(data, clear_code)
+    to _mg_indices(data, clear_code, max_input)
         set mg_i_bytes to _mg_bytes(data, "pixel indices")
+        if max_input is not nothing then
+            if length(mg_i_bytes) > max_input then
+                _mg_fail("input exceeds max_input of " + to_text(max_input) + " symbols")
+            end
+        end
         set mg_i_out to []
         set mg_i_index to 0
         while mg_i_index < length(mg_i_bytes)
@@ -279,14 +293,25 @@ module media_gif_lzw
         end
         give back mg_i_out
     end
-    to _mg_codes(data)
+    to _mg_codes(data, max_input)
+        set mg_c_data to data
         if is_text(data) then
+            if max_input is not nothing then
+                if length(data) > max_input then
+                    _mg_fail("input exceeds max_input of " + to_text(max_input) + " codes")
+                end
+            end
             set mg_c_text to bytes.from_text(data)
             set mg_c_data to mg_c_text
         else if is_list(data) then
             set mg_c_data to data
         else
             _mg_fail("LZW codes must be a list of whole numbers")
+        end
+        if max_input is not nothing then
+            if length(mg_c_data) > max_input then
+                _mg_fail("input exceeds max_input of " + to_text(max_input) + " codes")
+            end
         end
         set mg_c_out to []
         set mg_c_index to 0
@@ -300,12 +325,17 @@ module media_gif_lzw
         end
         give back mg_c_out
     end
-    to _mg_write_code(out, buffer, nbits, code, width)
+    to _mg_write_code(out, buffer, nbits, code, width, max_output)
         set mg_wc_out to out
         set mg_wc_buffer to buffer + code * _mg_pow2(nbits)
         set mg_wc_nbits to nbits + width
         while mg_wc_nbits >= 8
             append("mg_wc_out", mg_wc_buffer % 256)
+            if max_output is not nothing then
+                if length(mg_wc_out) > max_output then
+                    _mg_fail("encoded output exceeds max_output of " + to_text(max_output) + " bytes")
+                end
+            end
             set mg_wc_buffer to math.floor(mg_wc_buffer / 256)
             set mg_wc_nbits to mg_wc_nbits - 8
         end
@@ -332,8 +362,16 @@ module media_gif_lzw
     to _mg_encode(indices, min_code_size, options)
         set mg_e_clear to _mg_pow2(min_code_size)
         set mg_e_end to mg_e_clear + 1
-        set mg_e_data to _mg_indices(indices, mg_e_clear)
         set mg_e_max_input to _mg_limit(options, "max_input", nothing)
+        set mg_e_max_output to _mg_limit(options, "max_output", nothing)
+        if mg_e_max_input is not nothing then
+            if is_list(indices) or is_text(indices) then
+                if length(indices) > mg_e_max_input then
+                    _mg_fail("input exceeds max_input of " + to_text(mg_e_max_input) + " symbols")
+                end
+            end
+        end
+        set mg_e_data to _mg_indices(indices, mg_e_clear, mg_e_max_input)
         if mg_e_max_input is not nothing then
             if length(mg_e_data) > mg_e_max_input then
                 _mg_fail("input exceeds max_input of " + to_text(mg_e_max_input) + " symbols")
@@ -342,16 +380,16 @@ module media_gif_lzw
         set mg_e_width to min_code_size + 1
         set mg_e_hi to mg_e_end
         set mg_e_overflow to _mg_pow2(mg_e_width)
-        set mg_e_reverse to _mg_empty_reverse_table()
+        set mg_e_pairs to _mg_empty_pair_table()
         set mg_e_out to []
         set mg_e_buffer to 0
         set mg_e_nbits to 0
-        set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_clear, mg_e_width)
+        set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_clear, mg_e_width, mg_e_max_output)
         set mg_e_out to mg_e_written.out
         set mg_e_buffer to mg_e_written.buffer
         set mg_e_nbits to mg_e_written.nbits
         if length(mg_e_data) is 0 then
-            set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_end, mg_e_width)
+            set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_end, mg_e_width, mg_e_max_output)
             set mg_e_out to mg_e_written.out
             set mg_e_buffer to mg_e_written.buffer
             set mg_e_nbits to mg_e_written.nbits
@@ -361,12 +399,12 @@ module media_gif_lzw
             while mg_e_pos < length(mg_e_data)
                 set mg_e_literal to mg_e_data[mg_e_pos]
                 set mg_e_key to to_text(mg_e_code) + "," + to_text(mg_e_literal)
-                set mg_e_found to collections.get(mg_e_reverse, mg_e_key)
+                set mg_e_found to collections.get(mg_e_pairs, mg_e_key)
                 if mg_e_found.value is not nothing then
                     set mg_e_code to mg_e_found.value
                     set mg_e_pos to mg_e_pos + 1
                 else
-                    set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_code, mg_e_width)
+                    set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_code, mg_e_width, mg_e_max_output)
                     set mg_e_out to mg_e_written.out
                     set mg_e_buffer to mg_e_written.buffer
                     set mg_e_nbits to mg_e_written.nbits
@@ -377,22 +415,22 @@ module media_gif_lzw
                         set mg_e_overflow to _mg_pow2(mg_e_width)
                     end
                     if mg_e_hi > MG_MAX_CODE then
-                        set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_clear, mg_e_width)
+                        set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_clear, mg_e_width, mg_e_max_output)
                         set mg_e_out to mg_e_written.out
                         set mg_e_buffer to mg_e_written.buffer
                         set mg_e_nbits to mg_e_written.nbits
                         set mg_e_width to min_code_size + 1
                         set mg_e_hi to mg_e_end
                         set mg_e_overflow to _mg_pow2(mg_e_width)
-                        set mg_e_reverse to _mg_empty_reverse_table()
+                        set mg_e_pairs to _mg_empty_pair_table()
                         set mg_e_pos to mg_e_pos + 1
                     else
-                        set mg_e_reverse to collections.put(mg_e_reverse, mg_e_key, mg_e_hi)
+                        set mg_e_pairs to collections.put(mg_e_pairs, mg_e_key, mg_e_hi)
                         set mg_e_pos to mg_e_pos + 1
                     end
                 end
             end
-            set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_code, mg_e_width)
+            set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_code, mg_e_width, mg_e_max_output)
             set mg_e_out to mg_e_written.out
             set mg_e_buffer to mg_e_written.buffer
             set mg_e_nbits to mg_e_written.nbits
@@ -402,7 +440,7 @@ module media_gif_lzw
                 set mg_e_overflow to _mg_pow2(mg_e_width)
             end
             if mg_e_hi > MG_MAX_CODE then
-                set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_clear, mg_e_width)
+                set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_clear, mg_e_width, mg_e_max_output)
                 set mg_e_out to mg_e_written.out
                 set mg_e_buffer to mg_e_written.buffer
                 set mg_e_nbits to mg_e_written.nbits
@@ -410,7 +448,7 @@ module media_gif_lzw
                 set mg_e_hi to mg_e_end
                 set mg_e_overflow to _mg_pow2(mg_e_width)
             end
-            set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_end, mg_e_width)
+            set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_end, mg_e_width, mg_e_max_output)
             set mg_e_out to mg_e_written.out
             set mg_e_buffer to mg_e_written.buffer
             set mg_e_nbits to mg_e_written.nbits
@@ -450,7 +488,7 @@ module media_gif_lzw
         set mg_ds_width to min_code_size + 1
         set mg_ds_hi to mg_ds_end
         set mg_ds_overflow to _mg_pow2(mg_ds_width)
-        set mg_ds_table to _mg_decode_table_list(mg_ds_clear)
+        set mg_ds_table to []
         set mg_ds_last to nothing
         set mg_ds_out to []
         set mg_ds_pos to 0
@@ -494,7 +532,7 @@ module media_gif_lzw
                 set mg_ds_width to min_code_size + 1
                 set mg_ds_hi to mg_ds_end
                 set mg_ds_overflow to _mg_pow2(mg_ds_width)
-                set mg_ds_table to _mg_decode_table_list(mg_ds_clear)
+                set mg_ds_table to []
                 set mg_ds_last to nothing
             else if mg_ds_code is mg_ds_end then
                 if mg_ds_strict is yes then
@@ -531,14 +569,14 @@ module media_gif_lzw
                         if mg_ds_last is nothing then
                             _mg_fail("code " + to_text(mg_ds_code) + " cannot extend an empty prefix")
                         end
-                        set mg_ds_prev to _mg_table_entry(mg_ds_table, mg_ds_last)
+                        set mg_ds_prev to _mg_table_entry(mg_ds_table, mg_ds_last, mg_ds_clear)
                         if mg_ds_prev is nothing then
                             _mg_fail("code " + to_text(mg_ds_last) + " is not in the dictionary")
                         end
                         set mg_ds_entry to push(mg_ds_prev, mg_ds_prev[0])
                         set mg_ds_new_entry to mg_ds_entry
                     else
-                        set mg_ds_entry to _mg_table_entry(mg_ds_table, mg_ds_code)
+                        set mg_ds_entry to _mg_table_entry(mg_ds_table, mg_ds_code, mg_ds_clear)
                         if mg_ds_entry is nothing then
                             _mg_fail("code " + to_text(mg_ds_code) + " is not in the dictionary")
                         end
@@ -552,14 +590,14 @@ module media_gif_lzw
                     end
                 end
                 if mg_ds_last is not nothing and mg_ds_hi <= MG_MAX_CODE then
-                    set mg_ds_prev to _mg_table_entry(mg_ds_table, mg_ds_last)
+                    set mg_ds_prev to _mg_table_entry(mg_ds_table, mg_ds_last, mg_ds_clear)
                     if mg_ds_prev is nothing then
                         _mg_fail("code " + to_text(mg_ds_last) + " is not in the dictionary")
                     end
                     if mg_ds_new_entry is nothing then
                         set mg_ds_new_entry to push(mg_ds_prev, mg_ds_suffix)
                     end
-                    if length(mg_ds_table) is not mg_ds_hi then
+                    if length(mg_ds_table) is not mg_ds_hi - (mg_ds_clear + 2) then
                         _mg_fail("dictionary state is inconsistent")
                     end
                     append("mg_ds_table", mg_ds_new_entry)
@@ -584,7 +622,8 @@ module media_gif_lzw
     end
     to lzw_decode_codes(codes, min_code_size, options)
         set mg_ldc_min to _mg_min_or_default(min_code_size)
-        set mg_ldc_codes to _mg_codes(codes)
+        set mg_ldc_max_input to _mg_limit(options, "max_input", MG_DEFAULT_MAX_INPUT)
+        set mg_ldc_codes to _mg_codes(codes, mg_ldc_max_input)
         give back _mg_decode_stream(mg_ldc_codes, mg_ldc_min, yes, options)
     end
     to lzw_decode(data, min_code_size, options)
@@ -622,10 +661,22 @@ module media_gif_lzw
             set mg_ld_unpacked to yes
         end
         if mg_ld_unpacked is yes then
-            set mg_ld_codes to _mg_codes(mg_ld_arg)
-            give back _mg_decode_stream(mg_ld_codes, mg_ld_min, yes, mg_ld_opts)
+            give back lzw_decode_codes(mg_ld_arg, mg_ld_min, mg_ld_opts)
+        end
+        set mg_ld_max_input to _mg_limit(mg_ld_opts, "max_input", MG_DEFAULT_MAX_INPUT)
+        if mg_ld_max_input is not nothing then
+            if is_list(mg_ld_arg) or is_text(mg_ld_arg) then
+                if length(mg_ld_arg) > mg_ld_max_input then
+                    _mg_fail("input exceeds max_input of " + to_text(mg_ld_max_input) + " bytes")
+                end
+            end
         end
         set mg_ld_bytes to _mg_bytes(mg_ld_arg, "compressed data")
+        if mg_ld_max_input is not nothing then
+            if length(mg_ld_bytes) > mg_ld_max_input then
+                _mg_fail("input exceeds max_input of " + to_text(mg_ld_max_input) + " bytes")
+            end
+        end
         give back _mg_decode_stream(mg_ld_bytes, mg_ld_min, no, mg_ld_opts)
     end
     export all
