@@ -35,6 +35,30 @@ loader can resolve the import from the package root.
 
 An unterminated quote or a dangling backslash raises a Redblue runtime error.
 
+Carriage return is intentionally part of this package's whitespace set, so
+`split_command("a\rb")` returns two words. Bash would keep a literal CR inside
+one word. If results are used to validate text before a real shell executes the
+original bytes, normalize CR first or account for this documented difference.
+
+## Limits and rejected input
+
+- Commands and single arguments are capped at 1,048,576 UTF-8 bytes. The full
+  range is usable: scanning is chunked so no single `while` loop exceeds the
+  runtime's iteration budget.
+- `quote_arg` output is also capped at 1,048,576 bytes. Because each embedded
+  single quote expands to four bytes, a quote-heavy argument whose quoted form
+  would exceed the cap is rejected rather than producing output that
+  `unquote_arg` or `split_command` cannot consume.
+- `join_command` is capped at 100,000 words and exactly 1,048,576 output bytes;
+  separators are counted as `n - 1`, so a command whose rendered length is
+  exactly the cap is accepted.
+- NUL (`\u0000`) is rejected by every public function. POSIX `execve`/`system`
+  command strings are NUL-terminated, so quoting cannot make an embedded NUL
+  safe.
+- Scanning is byte-oriented and linear, avoiding the runtime's O(n)
+  `text.slice` behavior (OOS-001). Word and join accumulators use in-place
+  appends so large but allowed lists do not become quadratic.
+
 ## Public functions
 
 ### `split_command(command)`
@@ -55,7 +79,8 @@ Returns one argument quoted for a POSIX-style shell. Arguments made entirely of
 safe characters (`A-Z`, `a-z`, `0-9`, `_@%+=:,./-`) are returned unchanged.
 Empty arguments and arguments containing whitespace or shell metacharacters are
 wrapped in single quotes. Embedded single quotes use the portable `'\''`
-sequence.
+sequence. The quoted result is capped at 1,048,576 bytes, so arguments whose
+expansion would exceed that limit raise an error.
 
 ```redblue
 expect shell.quote_arg("file.txt") to be "file.txt"
@@ -88,10 +113,21 @@ expect shell.unquote_arg("'it'\\''s'") to be "it's"
 expect shell.unquote_arg("a\\ b") to be "a b"
 ```
 
+### `version()`
+
+Returns the package version string.
+
+### `character_sets()`
+
+Returns `{whitespace, safe}` text records containing the exact whitespace and
+safe-character sets used by the tokenizer and `quote_arg`.
+
 ## Round-tripping
 
-`quote_arg` and `unquote_arg` are inverses for arbitrary text, and
-`join_command` followed by `split_command` reproduces the original word list.
+`quote_arg` and `unquote_arg` are inverses for every argument accepted by
+`quote_arg` (arguments whose quoted form would exceed 1,048,576 bytes are
+rejected), and `join_command` followed by `split_command` reproduces the
+original word list when the joined command is within the documented limits.
 
 ```redblue
 set words to ["echo", "hello world", "it's", "", "$HOME", "*.rb"]
