@@ -27,17 +27,30 @@ expect sys_glob_match.glob_is_match("*.rb", "main.rb") to be yes
 | `**` | Any run of characters including `/`. The form `**/` also matches zero directories. |
 | `[abc]` | One character from the set. Ranges such as `[a-z]` are supported. |
 | `[!abc]`, `[^abc]` | One character outside the set. |
+| `[[:alpha:]]` | A POSIX named class such as `alpha`, `alnum`, `digit`, `space`, `word`, or `xdigit`. Multiple classes may be combined in one bracket expression. |
 | `{a,b}` | One of the comma-separated alternatives. Braces may nest. |
 | `\*`, `\?`, `\[` | Escaped literal metacharacter. A backslash escapes the next character. |
 
 A pattern with no `/` is treated as a basename pattern, so `*.rb` matches both
 `main.rb` and `src/main.rb`. A pattern containing `/` is path aware, so
 `src/*.rb` does not cross into `src/lib/main.rb`; use `src/**/*.rb` for that.
+Path mode is derived once from the whole pattern, so every brace alternative
+shares the same separator policy.
+
+Path awareness is matching semantics only. The matcher does not normalize or
+canonicalize `.`, `..`, absolute paths, symlinks, or duplicate separators. For
+example, `src/*` matches `src/..` and `src/**` matches
+`src/../../etc/passwd`. Callers that use matched names as filesystem paths must
+apply their own traversal and containment policy before opening them.
 
 Malformed bracket expressions and brace groups are treated as literal text
-instead of raising or producing an invalid regular expression. A trailing
-backslash matches a literal backslash. Brace expansion is capped at 10000
-alternatives; patterns that would produce more raise a catchable runtime error.
+instead of raising or producing an invalid regular expression. Unknown POSIX
+class names such as `[[:bogus:]]` fall back to a valid class built from the
+literal bracket members rather than reaching the regex engine as an invalid
+construct. A trailing backslash matches a literal backslash. Brace expansion is
+capped at 10000 alternatives, 50000 expansion steps, and 16 MiB of estimated
+expanded text. Patterns that would exceed a cap raise a catchable runtime error
+before the expensive expansion is materialised.
 
 ## API
 
@@ -52,17 +65,21 @@ Compiles a glob pattern into a reusable record with these fields:
 
 ```redblue
 set matcher to sys_glob_match.glob_compile("src/*.{rb,txt}")
-expect matcher.regex to be "^(?:src/[^/]*\\.rb|src/[^/]*\\.txt)$"
+expect matcher.regex to be "^src/[^/]*\\.(?:rb|txt)$"
 expect sys_glob_match.glob_is_match(matcher, "src/main.rb") to be yes
 ```
 
-Passing an already compiled record back to `glob_compile` validates its
-`regex` field and returns it unchanged.
+Compiled records must contain a `pattern` field. Raw regex-only records are
+rejected, and a supplied `regex` field must exactly equal the regex recomputed
+from `pattern`. Passing a valid compiled record back to `glob_compile`
+normalizes the record and recomputes its fields from `pattern`.
 
 ### `glob_is_match(pattern, text)`
 
-Answers `yes` when `text` matches `pattern`, otherwise `no`. The first argument
-may be a pattern text or a record returned by `glob_compile`.
+Answers `yes` when `text` matches `pattern`, otherwise `no`. Arguments are
+always interpreted in canonical order: pattern first, text second. Either
+argument may be a record returned by `glob_compile`; when a record is present
+the other argument is the subject text.
 
 ```redblue
 expect sys_glob_match.glob_is_match("*.rb", "main.rb") to be yes
@@ -72,11 +89,11 @@ expect sys_glob_match.glob_is_match("src/*.rb", "src/lib/main.rb") to be no
 expect sys_glob_match.glob_is_match("[!a-z]*.txt", "report.txt") to be no
 ```
 
-The canonical order is pattern first, text second. For convenience the reverse
-order is accepted when only the second argument contains glob syntax, so
-`glob_is_match("main.rb", "*.rb")` is also `yes`.
+There is no subject-as-pattern reversal. `glob_is_match("main.rb", "*.rb")`
+asks whether the text `main.rb` matches the pattern `"*.rb"` and therefore
+answers `no`.
 
-Both arguments must be text. Non-text arguments and text containing a NUL
+Both text arguments are validated. Non-text arguments and text containing a NUL
 character raise a catchable runtime error.
 
 ### `glob_match_list(pattern, items)`
@@ -118,7 +135,8 @@ runtime error.
 It accepts a pattern text or a compiled record.
 
 `glob_is_pattern(pattern)` answers `yes` when the text contains unescaped glob
-syntax, otherwise `no`.
+syntax, otherwise `no`. For a compiled record it inspects the record's
+`pattern` field.
 
 ## Tests
 
@@ -129,7 +147,9 @@ rb test tests/sys_glob_match_test.rb
 ```
 
 The suite covers wildcards, embedded newlines, path separators, globstars,
-character classes, reversed ranges, escaped metacharacters, brace
-alternatives, unbalanced braces, compiled records, list filtering, escaping
-round trips, malformed patterns, expansion limits, Unicode, failure paths, and
-stress cases.
+character classes, POSIX named classes, reversed ranges, escaped
+metacharacters, brace alternatives, unbalanced braces, canonical argument
+order, compiled record validation, raw-regex rejection, path mode across brace
+alternatives, traversal documentation, list filtering, escaping round trips,
+malformed patterns, alternative/step/byte expansion limits, Unicode, control
+characters, failure paths, and stress cases.

@@ -12,11 +12,17 @@ test "glob_is_match handles stars, question marks and literals"
     expect sys_glob_match.glob_is_match("", "") to be yes
     expect sys_glob_match.glob_is_match("", "a") to be no
 end
-test "glob_is_match accepts the text first when the pattern is unambiguous"
+test "glob_is_match uses canonical pattern-first order, never subject-as-pattern"
     import sys_glob_match
-    expect sys_glob_match.glob_is_match("main.rb", "*.rb") to be yes
+    expect sys_glob_match.glob_is_match("main.rb", "*.rb") to be no
     expect sys_glob_match.glob_is_match("main.txt", "*.rb") to be no
-    expect sys_glob_match.glob_is_match("file7.txt", "file?.txt") to be yes
+    expect sys_glob_match.glob_is_match("*.rb", "main.rb") to be yes
+    expect sys_glob_match.glob_is_match("file?.txt", "file7.txt") to be yes
+    expect sys_glob_match.glob_is_match("a", "?") to be no
+    expect sys_glob_match.glob_is_match("?", "a") to be yes
+    expect sys_glob_match.glob_is_match("secret.txt", "*") to be no
+    expect sys_glob_match.glob_is_match("*", "secret.txt") to be yes
+    expect sys_glob_match.glob_is_match(sys_glob_match.glob_escape("a"), "?") to be no
 end
 test "glob_is_match supports character classes, ranges and negation"
     import sys_glob_match
@@ -116,7 +122,7 @@ test "glob_compile records brace alternatives and path mode"
     import sys_glob_match
     set compiled to sys_glob_match.glob_compile("src/*.{rb,txt}")
     expect compiled.pattern to be "src/*.{rb,txt}"
-    expect compiled.regex to be "^(?:src/[^/]*\\.rb|src/[^/]*\\.txt)$"
+    expect compiled.regex to be "^src/[^/]*\\.(?:rb|txt)$"
     expect compiled.path_mode to be yes
     expect compiled.alternatives to be ["src/*.rb", "src/*.txt"]
     expect sys_glob_match.glob_is_match(compiled, "src/main.rb") to be yes
@@ -131,7 +137,7 @@ test "glob_to_regex produces anchored regular expressions"
     expect sys_glob_match.glob_to_regex("\\*.txt") to be "^\\*\\.txt$"
     expect sys_glob_match.glob_to_regex("src/*.rb") to be "^src/[^/]*\\.rb$"
     expect sys_glob_match.glob_to_regex("src/**/*.rb") to be "^src/(?:[\\s\\S]*/)?[^/]*\\.rb$"
-    expect sys_glob_match.glob_to_regex("*.{rb,txt}") to be "^(?:[\\s\\S]*\\.rb|[\\s\\S]*\\.txt)$"
+    expect sys_glob_match.glob_to_regex("*.{rb,txt}") to be "^[\\s\\S]*\\.(?:rb|txt)$"
     expect sys_glob_match.glob_to_regex("[z-a]") to be "^[z\\-a]$"
 end
 test "glob_match_list filters a list in order"
@@ -394,7 +400,7 @@ test "balanced single-part braces do not hide later alternatives"
     expect sys_glob_match.glob_is_pattern("{" + "b}") to be no
     expect sys_glob_match.glob_is_pattern("{a,b}{}c{d,e}") to be yes
 end
-test "glob_compile and glob_is_pattern reject malformed compiled records"
+test "compiled records require a pattern and reject raw or mismatched regexes"
     import sys_glob_match
     set nul to bytes.text([0])
     set rejected to no
@@ -427,13 +433,6 @@ test "glob_compile and glob_is_pattern reject malformed compiled records"
     expect rejected to be yes
     set rejected to no
     try
-        sys_glob_match.glob_is_pattern({regex: "x" + nul})
-    catch problem
-        set rejected to yes
-    end
-    expect rejected to be yes
-    set rejected to no
-    try
         sys_glob_match.glob_is_pattern({foo: "bar"})
     catch problem
         set rejected to yes
@@ -453,8 +452,48 @@ test "glob_compile and glob_is_pattern reject malformed compiled records"
         set rejected to yes
     end
     expect rejected to be yes
-    expect sys_glob_match.glob_is_pattern({regex: "^x$"}) to be yes
-    expect sys_glob_match.glob_compile({regex: "^x$"}).regex to be "^x$"
+    set rejected to no
+    try
+        sys_glob_match.glob_is_pattern({regex: "^x$"})
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_compile({regex: "^x$"})
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_compile({pattern: "*.rb", regex: ".*"})
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_is_match({pattern: "*.rb", regex: ".*"}, "evil.rb")
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_compile({pattern: 123})
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect sys_glob_match.glob_is_pattern({pattern: "abc"}) to be no
+    expect sys_glob_match.glob_is_pattern({pattern: "*.rb"}) to be yes
+    expect sys_glob_match.glob_compile({pattern: "abc"}).regex to be "^abc$"
+    expect sys_glob_match.glob_is_match({pattern: "*.rb"}, "main.rb") to be yes
+    set compiled to sys_glob_match.glob_compile("*.rb")
+    expect sys_glob_match.glob_compile({pattern: "*.rb", regex: compiled.regex}).regex to be compiled.regex
+    expect sys_glob_match.glob_is_match({pattern: "*.rb", regex: compiled.regex}, "main.rb") to be yes
 end
 test "glob helpers reject NUL in patterns, list candidates and records"
     import sys_glob_match
@@ -621,10 +660,546 @@ test "edge cases: empty patterns, invalid record regexes and escaped class brack
     expect sys_glob_match.glob_compile("").regex to be "^$"
     expect sys_glob_match.glob_is_match("", "") to be yes
     expect sys_glob_match.glob_match_list("", []) to be []
-    expect sys_glob_match.glob_is_match({regex: "["}, "x") to be no
+    expect sys_glob_match.glob_is_match({pattern: "["}, "x") to be no
     expect sys_glob_match.glob_is_match("[a\\]b]", "]") to be yes
     expect sys_glob_match.glob_is_match("[a\\]b]", "a") to be yes
     expect sys_glob_match.glob_is_match("[a\\]b]", "b") to be yes
     expect sys_glob_match.glob_is_match("[a\\]b]", "c") to be no
     expect sys_glob_match.glob_to_regex("[a\\]b]") to be "^[a\\]b]$"
+end
+test "POSIX character classes match their named character sets"
+    import sys_glob_match
+    expect sys_glob_match.glob_to_regex("[[:alpha:]]") to be "^[[:alpha:]]$"
+    expect sys_glob_match.glob_is_match("[[:alpha:]]", "a") to be yes
+    expect sys_glob_match.glob_is_match("[[:alpha:]]", "Z") to be yes
+    expect sys_glob_match.glob_is_match("[[:alpha:]]", "5") to be no
+    expect sys_glob_match.glob_is_match("[[:alpha:]]", "_") to be no
+    expect sys_glob_match.glob_is_match("[[:alnum:]]", "a") to be yes
+    expect sys_glob_match.glob_is_match("[[:alnum:]]", "7") to be yes
+    expect sys_glob_match.glob_is_match("[[:alnum:]]", "_") to be no
+    expect sys_glob_match.glob_is_match("[[:digit:]]", "0") to be yes
+    expect sys_glob_match.glob_is_match("[[:digit:]]", "9") to be yes
+    expect sys_glob_match.glob_is_match("[[:digit:]]", "a") to be no
+    expect sys_glob_match.glob_is_match("[[:lower:]]", "a") to be yes
+    expect sys_glob_match.glob_is_match("[[:lower:]]", "A") to be no
+    expect sys_glob_match.glob_is_match("[[:upper:]]", "A") to be yes
+    expect sys_glob_match.glob_is_match("[[:upper:]]", "a") to be no
+    expect sys_glob_match.glob_is_match("[[:xdigit:]]", "f") to be yes
+    expect sys_glob_match.glob_is_match("[[:xdigit:]]", "F") to be yes
+    expect sys_glob_match.glob_is_match("[[:xdigit:]]", "9") to be yes
+    expect sys_glob_match.glob_is_match("[[:xdigit:]]", "g") to be no
+    expect sys_glob_match.glob_is_match("[[:word:]]", "_") to be yes
+    expect sys_glob_match.glob_is_match("[[:word:]]", "a") to be yes
+    expect sys_glob_match.glob_is_match("[[:word:]]", "-") to be no
+    expect sys_glob_match.glob_is_match("[[:ascii:]]", "a") to be yes
+    expect sys_glob_match.glob_is_match("[[:ascii:]]", "é") to be no
+end
+test "POSIX whitespace, punctuation and control classes stay precise"
+    import sys_glob_match
+    set tab to bytes.text([9])
+    set newline to bytes.text([10])
+    expect sys_glob_match.glob_is_match("[[:space:]]", " ") to be yes
+    expect sys_glob_match.glob_is_match("[[:space:]]", tab) to be yes
+    expect sys_glob_match.glob_is_match("[[:space:]]", "a") to be no
+    expect sys_glob_match.glob_is_match("[[:blank:]]", " ") to be yes
+    expect sys_glob_match.glob_is_match("[[:blank:]]", tab) to be yes
+    expect sys_glob_match.glob_is_match("[[:blank:]]", newline) to be no
+    expect sys_glob_match.glob_is_match("[[:cntrl:]]", newline) to be yes
+    expect sys_glob_match.glob_is_match("[[:cntrl:]]", "a") to be no
+    expect sys_glob_match.glob_is_match("[[:punct:]]", "!") to be yes
+    expect sys_glob_match.glob_is_match("[[:punct:]]", "a") to be no
+    expect sys_glob_match.glob_is_match("[[:graph:]]", "!") to be yes
+    expect sys_glob_match.glob_is_match("[[:graph:]]", " ") to be no
+    expect sys_glob_match.glob_is_match("[[:print:]]", " ") to be yes
+    expect sys_glob_match.glob_is_match("[[:print:]]", newline) to be no
+end
+test "POSIX classes combine with negation, ranges, paths and braces"
+    import sys_glob_match
+    expect sys_glob_match.glob_is_match("[[:alpha:][:digit:]]", "a") to be yes
+    expect sys_glob_match.glob_is_match("[[:alpha:][:digit:]]", "7") to be yes
+    expect sys_glob_match.glob_is_match("[[:alpha:][:digit:]]", "_") to be no
+    expect sys_glob_match.glob_is_match("[![:digit:]]", "a") to be yes
+    expect sys_glob_match.glob_is_match("[![:digit:]]", "4") to be no
+    expect sys_glob_match.glob_is_match("[^[:digit:]]", "a") to be yes
+    expect sys_glob_match.glob_is_match("[^[:digit:]]", "4") to be no
+    expect sys_glob_match.glob_is_match("src/[[:lower:]]*.rb", "src/main.rb") to be yes
+    expect sys_glob_match.glob_is_match("src/[[:lower:]]*.rb", "src/Main.rb") to be no
+    expect sys_glob_match.glob_is_match("src/[![:digit:]]*", "src/main.rb") to be yes
+    expect sys_glob_match.glob_is_match("src/[![:digit:]]*", "src/9main.rb") to be no
+    expect sys_glob_match.glob_is_match("src/[![:digit:]]*", "src//main.rb") to be no
+    expect sys_glob_match.glob_is_match("[[:alpha:]]{txt,log}", "atxt") to be yes
+    expect sys_glob_match.glob_is_match("[[:alpha:]]{txt,log}", "alog") to be yes
+    expect sys_glob_match.glob_is_match("[[:alpha:]]{txt,log}", "3txt") to be no
+    expect sys_glob_match.glob_compile("[[:alpha:]]{a,b}").alternatives to be ["[[:alpha:]]a", "[[:alpha:]]b"]
+    expect sys_glob_match.glob_to_regex("[[:alpha:]-z]") to be "^[[:alpha:]\\-z]$"
+    expect sys_glob_match.glob_is_match("[[:alpha:]-z]", "-") to be yes
+end
+test "unknown POSIX class names degrade to a valid literal-ish class"
+    import sys_glob_match
+    expect sys_glob_match.glob_is_pattern("[[:bogus:]]") to be yes
+    expect sys_glob_match.glob_to_regex("[[:bogus:]]") to be "^[\\[:bogus:]\\]$"
+    expect sys_glob_match.glob_is_match("[[:bogus:]]", "b]") to be yes
+    expect sys_glob_match.glob_is_match("[[:bogus:]]", "x]") to be no
+    expect sys_glob_match.glob_is_match("[[:bogus:]]", "[[:bogus:]]") to be no
+    expect sys_glob_match.glob_is_match("[[:alpha:]", "[[:alpha:]") to be no
+end
+test "brace alternatives preserve order and per-alternative path semantics"
+    import sys_glob_match
+    expect sys_glob_match.glob_compile("{a,{b,c}}").alternatives to be ["a", "b", "c"]
+    expect sys_glob_match.glob_compile("{a,b}{c,d}").alternatives to be ["ac", "ad", "bc", "bd"]
+    expect sys_glob_match.glob_compile("{a,b}{c,d}{e,f}").alternatives to be ["ace", "acf", "ade", "adf", "bce", "bcf", "bde", "bdf"]
+    expect sys_glob_match.glob_compile("{,a}{b,}").alternatives to be ["b", "", "ab", "a"]
+    expect sys_glob_match.glob_to_regex("{,}") to be "^(?:|)$"
+    expect sys_glob_match.glob_is_match("{,}", "") to be yes
+    expect sys_glob_match.glob_is_match("{a/b,c}", "a/b") to be yes
+    expect sys_glob_match.glob_is_match("{a/b,c}", "c") to be yes
+    expect sys_glob_match.glob_is_match("{a/b,c}", "a") to be no
+    expect sys_glob_match.glob_is_match("{a/b,c}", "x/y") to be no
+    expect sys_glob_match.glob_to_regex("{a/b,c}") to be "^(?:a/b|c)$"
+end
+test "globstar and path edge cases keep segment boundaries"
+    import sys_glob_match
+    expect sys_glob_match.glob_is_match("a/**/b", "a/b") to be yes
+    expect sys_glob_match.glob_is_match("a/**/b", "a/x/b") to be yes
+    expect sys_glob_match.glob_is_match("a/**/b", "a/x/y/b") to be yes
+    expect sys_glob_match.glob_is_match("a/**/b", "b") to be no
+    expect sys_glob_match.glob_is_match("a/*/b", "a/x/b") to be yes
+    expect sys_glob_match.glob_is_match("a/*/b", "a/x/y/b") to be no
+    expect sys_glob_match.glob_is_match("a/*/b", "a//b") to be yes
+    expect sys_glob_match.glob_is_match("a//b", "a//b") to be yes
+    expect sys_glob_match.glob_is_match("a//b", "a/b") to be no
+    expect sys_glob_match.glob_is_match("**/", "") to be yes
+    expect sys_glob_match.glob_is_match("**/", "a/b/") to be yes
+    expect sys_glob_match.glob_is_match("**/", "a/b") to be no
+    expect sys_glob_match.glob_to_regex("**/") to be "^(?:[\\s\\S]*/)?$"
+    expect sys_glob_match.glob_is_match("/**", "/") to be yes
+    expect sys_glob_match.glob_is_match("/**", "/a/b") to be yes
+    expect sys_glob_match.glob_is_match("/**", "a/b") to be no
+    expect sys_glob_match.glob_is_match("src/**", "src/") to be yes
+    expect sys_glob_match.glob_is_match("src/**", "src") to be no
+    expect sys_glob_match.glob_is_match("[/]", "/") to be yes
+    expect sys_glob_match.glob_is_match("[/]", "a") to be no
+end
+test "escaped brackets, braces and backslashes stay literal"
+    import sys_glob_match
+    expect sys_glob_match.glob_escape("]") to be "\\]"
+    expect sys_glob_match.glob_escape("}") to be "\\}"
+    expect sys_glob_match.glob_is_match("\\]", "]") to be yes
+    expect sys_glob_match.glob_is_match("\\}", "}") to be yes
+    expect sys_glob_match.glob_is_match("\\\\", "\\") to be yes
+    expect sys_glob_match.glob_is_match("\\\\", "x") to be no
+    expect sys_glob_match.glob_is_match("\\\\*", "\\abc") to be yes
+    expect sys_glob_match.glob_is_match("a\\\\b", "a\\b") to be yes
+    expect sys_glob_match.glob_is_match("a\\\\b", "ab") to be no
+    expect sys_glob_match.glob_escape("]") to be "\\]"
+end
+test "escaped text round trips across control, slash and Unicode characters"
+    import sys_glob_match
+    set tab to bytes.text([9])
+    set newline to bytes.text([10])
+    set carriage to bytes.text([13])
+    set literal to "line" + newline + "tab" + tab + "café/[]{}*?"
+    expect sys_glob_match.glob_is_match(sys_glob_match.glob_escape(literal), literal) to be yes
+    set changed to "line" + newline + "tab" + tab + "café/[]{}X?"
+    expect sys_glob_match.glob_is_match(sys_glob_match.glob_escape(literal), changed) to be no
+    set crlf to "a" + carriage + newline + "b"
+    expect sys_glob_match.glob_is_match(sys_glob_match.glob_escape(crlf), crlf) to be yes
+    expect sys_glob_match.glob_is_match(sys_glob_match.glob_escape(crlf), "a" + newline + "b") to be no
+    expect sys_glob_match.glob_is_match("a?b", "a" + carriage + "b") to be yes
+    expect sys_glob_match.glob_is_match("a[[:space:]]b", "a" + tab + "b") to be yes
+end
+test "hardening: canonical pattern-first order wins when both sides look like globs"
+    import sys_glob_match
+    expect sys_glob_match.glob_is_match("a*", "*") to be no
+    expect sys_glob_match.glob_is_match("*", "a*") to be yes
+    expect sys_glob_match.glob_is_match("*.rb", "*.txt") to be no
+    expect sys_glob_match.glob_is_match("[ab]", "a") to be yes
+    expect sys_glob_match.glob_is_match("a", "[ab]") to be no
+    expect sys_glob_match.glob_is_match("a", "[bc]") to be no
+    expect sys_glob_match.glob_is_match("{a,b}", "a") to be yes
+    expect sys_glob_match.glob_is_match("a", "{a,b}") to be no
+end
+test "hardening: compiled records work in either argument position"
+    import sys_glob_match
+    set compiled to sys_glob_match.glob_compile("*.rb")
+    expect sys_glob_match.glob_is_match("main.rb", compiled) to be yes
+    expect sys_glob_match.glob_is_match("main.txt", compiled) to be no
+    expect sys_glob_match.glob_is_match(compiled, "lib/main.rb") to be yes
+    expect sys_glob_match.glob_is_match("lib/main.txt", compiled) to be no
+    set names to ["main.rb", "main.txt", "lib/util.rb"]
+    expect sys_glob_match.glob_match_list(names, compiled) to be ["main.rb", "lib/util.rb"]
+    expect sys_glob_match.glob_match_list(compiled, names) to be ["main.rb", "lib/util.rb"]
+    set empty_record to sys_glob_match.glob_compile("")
+    expect sys_glob_match.glob_is_match(empty_record, "") to be yes
+    expect sys_glob_match.glob_is_match(empty_record, "a") to be no
+    expect sys_glob_match.glob_to_regex(compiled) to be "^[\\s\\S]*\\.rb$"
+    expect sys_glob_match.glob_compile(compiled).regex to be compiled.regex
+    expect sys_glob_match.glob_is_pattern(sys_glob_match.glob_compile("abc")) to be no
+end
+test "hardening: every public entry point rejects non-text values"
+    import sys_glob_match
+    set rejected to no
+    try
+        sys_glob_match.glob_compile([])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_to_regex(nothing)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_is_pattern(nothing)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_is_match([], "x")
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_is_match("x", [])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_match_list(nothing, [])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_match_list([], nothing)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_match_list([1], [])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_match_list([], [1])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_escape(nothing)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+test "hardening: NUL characters are rejected in list items and records"
+    import sys_glob_match
+    set nul to bytes.text([0])
+    set rejected to no
+    try
+        sys_glob_match.glob_match_list("*.rb", ["ok", "a" + nul])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_match_list(["*.rb"], ["a" + nul])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_compile({regex: "x", pattern: "p" + nul})
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_to_regex({regex: "x", pattern: "p" + nul})
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+test "stress: deeply nested braces and long character classes terminate"
+    import sys_glob_match
+    set nested to "a,b"
+    for each i from 0 to 49
+        set nested to "{" + nested + "}"
+    end
+    expect sys_glob_match.glob_compile(nested).alternatives to be ["a", "b"]
+    expect sys_glob_match.glob_is_match(nested, "a") to be yes
+    expect sys_glob_match.glob_is_match(nested, "b") to be yes
+    expect sys_glob_match.glob_is_match(nested, "c") to be no
+    set class_body to ""
+    for each i from 0 to 999
+        set class_body to class_body + to_text(i % 10)
+    end
+    set long_class to "[" + class_body + "]"
+    expect sys_glob_match.glob_is_match(long_class, "7") to be yes
+    expect sys_glob_match.glob_is_match(long_class, "x") to be no
+    set posix_body to ""
+    for each i from 0 to 99
+        set posix_body to posix_body + "[:alpha:]"
+    end
+    set long_posix to "[" + posix_body + "]"
+    expect sys_glob_match.glob_to_regex(long_posix) to be "^[" + posix_body + "]$"
+    expect sys_glob_match.glob_is_match(long_posix, "a") to be yes
+    expect sys_glob_match.glob_is_match(long_posix, "1") to be no
+end
+test "stress: large lists with POSIX and globstar patterns remain stable"
+    import sys_glob_match
+    set names to []
+    for each i from 0 to 999
+        set names to push(names, "dir" + to_text(i % 10) + "/file" + to_text(i) + ".rb")
+        set names to push(names, "dir" + to_text(i % 10) + "/file" + to_text(i) + ".txt")
+    end
+    expect length(sys_glob_match.glob_match_list("**/file[[:digit:]]*.rb", names)) to be 1000
+    expect length(sys_glob_match.glob_match_list("**/file[[:digit:]]*.txt", names)) to be 1000
+    expect length(sys_glob_match.glob_match_list(["**/*.rb", "**/*.log"], names)) to be 1000
+    expect length(sys_glob_match.glob_match_list("dir[[:digit:]]/file?*.rb", names)) to be 1000
+    expect length(sys_glob_match.glob_match_list("**/*.md", names)) to be 0
+end
+test "stress: long question runs and malformed fragments remain bounded"
+    import sys_glob_match
+    set questions to ""
+    for each i from 0 to 499
+        set questions to questions + "?"
+    end
+    set subject to ""
+    for each i from 0 to 499
+        set subject to subject + "x"
+    end
+    expect sys_glob_match.glob_is_match(questions, subject) to be yes
+    expect sys_glob_match.glob_is_match(questions, subject + "x") to be no
+    set shorter to ""
+    for each i from 0 to 498
+        set shorter to shorter + "x"
+    end
+    expect sys_glob_match.glob_is_match(questions, shorter) to be no
+    set malformed to ""
+    for each i from 0 to 299
+        set malformed to malformed + "{[("
+    end
+    expect sys_glob_match.glob_is_pattern(malformed) to be yes
+    expect sys_glob_match.glob_is_match(malformed, malformed) to be yes
+    expect sys_glob_match.glob_is_match(malformed, "no-match") to be no
+    set literal to sys_glob_match.glob_escape(malformed)
+    expect sys_glob_match.glob_is_match(literal, malformed) to be yes
+end
+test "brace alternatives share path mode from the whole pattern"
+    import sys_glob_match
+    expect sys_glob_match.glob_compile("{a/b,c*}").path_mode to be yes
+    expect sys_glob_match.glob_to_regex("{a/b,c*}") to be "^(?:a/b|c[^/]*)$"
+    expect sys_glob_match.glob_is_match("{a/b,c*}", "a/b") to be yes
+    expect sys_glob_match.glob_is_match("{a/b,c*}", "cfile") to be yes
+    expect sys_glob_match.glob_is_match("{a/b,c*}", "c/d") to be no
+    expect sys_glob_match.glob_is_match("{a/b,c*}", "c/../../etc/passwd") to be no
+    expect sys_glob_match.glob_compile("{a*,b/c}").path_mode to be yes
+    expect sys_glob_match.glob_to_regex("{a*,b/c}") to be "^(?:a[^/]*|b/c)$"
+    expect sys_glob_match.glob_is_match("{a*,b/c}", "abc") to be yes
+    expect sys_glob_match.glob_is_match("{a*,b/c}", "a/x") to be no
+    expect sys_glob_match.glob_is_match("{a*,b/c}", "a/x/y") to be no
+    expect sys_glob_match.glob_is_match("{a*,b/c}", "b/c") to be yes
+    expect sys_glob_match.glob_compile("{a*,c}").path_mode to be no
+    expect sys_glob_match.glob_is_match("{a*,c}", "a/x/y") to be yes
+end
+test "path-aware matching is a matcher, not a traversal guard"
+    import sys_glob_match
+    expect sys_glob_match.glob_is_match("src/*", "src/..") to be yes
+    expect sys_glob_match.glob_is_match("src/*", "src/../secret") to be no
+    expect sys_glob_match.glob_is_match("src/**", "src/../../etc/passwd") to be yes
+    expect sys_glob_match.glob_is_match("*", "../../etc/passwd") to be yes
+    expect sys_glob_match.glob_is_match("/etc/**", "/etc/passwd") to be yes
+end
+test "hardening: raw regex records cannot bypass glob anchoring"
+    import sys_glob_match
+    set rejected to no
+    try
+        sys_glob_match.glob_is_match({regex: ".*"}, "anything")
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_is_match({regex: "rb"}, "main.rb")
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set compiled to sys_glob_match.glob_compile("*.rb")
+    expect sys_glob_match.glob_to_regex(compiled) to be "^[\\s\\S]*\\.rb$"
+    expect sys_glob_match.glob_is_match(compiled, "main.rb") to be yes
+    expect sys_glob_match.glob_is_match(compiled, "evil.rb.txt") to be no
+end
+test "hardening: brace expansion enforces amplification and byte budgets"
+    import sys_glob_match
+    set prefix_parts to []
+    for each i from 0 to 1999
+        append("prefix_parts", "p")
+    end
+    set prefix to text.join(prefix_parts, "")
+    set groups to ""
+    for each i from 0 to 8
+        set groups to groups + "{a,b}"
+    end
+    set amplified to prefix + groups
+    set compiled to sys_glob_match.glob_compile(amplified)
+    expect length(compiled.alternatives) to be 512
+    expect sys_glob_match.glob_is_match(compiled, prefix + "aaaaaaaaa") to be yes
+    expect sys_glob_match.glob_is_match(compiled, prefix + "aaaaaaaac") to be no
+    set choices to []
+    for each i from 0 to 8999
+        append("choices", "a")
+    end
+    set wide to prefix + "{" + text.join(choices, ",") + "}"
+    set rejected to no
+    try
+        sys_glob_match.glob_compile(wide)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+test "hardening: brace expansion enforces the step budget before materialising"
+    import sys_glob_match
+    set steps to ""
+    for each i from 0 to 3
+        set steps to steps + "{a,b,c,d,e,f,g,h,i,j}"
+    end
+    for each i from 0 to 5
+        set steps to steps + "{" + "x" + "}"
+    end
+    set rejected to no
+    try
+        sys_glob_match.glob_compile(steps)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+test "review: deeply nested braces and large malformed delimiters stay linear"
+    import sys_glob_match
+    set nested to "a,b"
+    for each i from 0 to 1999
+        set nested to "{" + nested + "}"
+    end
+    expect sys_glob_match.glob_compile(nested).alternatives to be ["a", "b"]
+    expect sys_glob_match.glob_is_match(nested, "a") to be yes
+    expect sys_glob_match.glob_is_match(nested, "b") to be yes
+    expect sys_glob_match.glob_is_match(nested, "c") to be no
+    set brace_parts to []
+    for each i from 0 to 2999
+        append("brace_parts", "{")
+    end
+    set braces to text.join(brace_parts, "")
+    expect sys_glob_match.glob_is_pattern(braces) to be no
+    expect sys_glob_match.glob_is_match(braces, braces) to be yes
+    set bracket_parts to []
+    for each i from 0 to 2999
+        append("bracket_parts", "[")
+    end
+    set brackets to text.join(bracket_parts, "")
+    expect sys_glob_match.glob_is_pattern(brackets) to be yes
+    expect sys_glob_match.glob_is_match(brackets, brackets) to be yes
+end
+test "review: nested fallback brace expansion enforces all budgets"
+    import sys_glob_match
+    set valid to "{" + "{a,b}{c,d}" + "}"
+    expect sys_glob_match.glob_compile(valid).alternatives to be ["ac", "ad", "bc", "bd"]
+    set wide_inner to ""
+    for each i from 0 to 4
+        set wide_inner to wide_inner + "{a,b,c,d,e,f,g,h,i,j}"
+    end
+    set wide to "{" + wide_inner + "}"
+    set rejected to no
+    try
+        sys_glob_match.glob_compile(wide)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set step_inner to ""
+    for each i from 0 to 3
+        set step_inner to step_inner + "{a,b,c,d,e,f,g,h,i,j}"
+    end
+    for each i from 0 to 5
+        set step_inner to step_inner + "{" + "x" + "}"
+    end
+    set steps to "{" + step_inner + "}"
+    set rejected to no
+    try
+        sys_glob_match.glob_compile(steps)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set prefix_parts to []
+    for each i from 0 to 1999
+        append("prefix_parts", "p")
+    end
+    set prefix to text.join(prefix_parts, "")
+    set choices to []
+    for each i from 0 to 8999
+        append("choices", "a")
+    end
+    set bytes_pattern to "{" + prefix + "{" + text.join(choices, ",") + "}" + "}"
+    set rejected to no
+    try
+        sys_glob_match.glob_compile(bytes_pattern)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+test "review: bracket expressions spanning brace groups use expansion semantics"
+    import sys_glob_match
+    set spanning to sys_glob_match.glob_compile("[a{b,c}]")
+    expect spanning.alternatives to be ["[ab]", "[ac]"]
+    expect spanning.regex to be "^(?:[ab]|[ac])$"
+    expect spanning.regex to be sys_glob_match.glob_to_regex("[a{b,c}]")
+    expect sys_glob_match.glob_is_match("[a{b,c}]", "a") to be yes
+    expect sys_glob_match.glob_is_match("[a{b,c}]", "b") to be yes
+    expect sys_glob_match.glob_is_match("[a{b,c}]", "c") to be yes
+    expect sys_glob_match.glob_is_match("[a{b,c}]", "d") to be no
+    set negated to sys_glob_match.glob_compile("[!{a,b}]")
+    expect negated.alternatives to be ["[!a]", "[!b]"]
+    expect negated.regex to be "^(?:[^a]|[^b])$"
+    expect negated.regex to be sys_glob_match.glob_to_regex("[!{a,b}]")
+    expect sys_glob_match.glob_is_match("[!{a,b}]", "z") to be yes
+    set posix_spanning to sys_glob_match.glob_compile("[[:alpha:]{a,b}]")
+    expect posix_spanning.alternatives to be ["[[:alpha:]a]", "[[:alpha:]b]"]
+    expect posix_spanning.regex to be sys_glob_match.glob_to_regex("[[:alpha:]{a,b}]")
+    expect sys_glob_match.glob_is_match("[[:alpha:]{a,b}]", "z") to be yes
+    expect sys_glob_match.glob_is_match("[[:alpha:]{a,b}]", "1") to be no
+end
+test "review: brace pattern detection understands nested alternatives"
+    import sys_glob_match
+    set nested to "{" + "{a,b}" + "}"
+    expect sys_glob_match.glob_is_pattern(nested) to be yes
+    expect sys_glob_match.glob_is_match(nested, "a") to be yes
+    expect sys_glob_match.glob_is_match(nested, "b") to be yes
+    expect sys_glob_match.glob_is_pattern("{" + "a" + "}") to be no
+    expect sys_glob_match.glob_is_pattern("{" + "{" + "a" + "}" + "}") to be no
 end
