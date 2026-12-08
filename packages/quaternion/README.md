@@ -192,6 +192,16 @@ paths across every public entry point, axis-angle and rotation spec checks,
 overflow-safe tolerance cases, and bounded stress runs (inverse round trips,
 unit multiplications, rotation length sweeps, and angle sweeps).
 
+The canonical `.rbl` hardening suite adds explicit boundary coverage for
+zero/negative-zero parts, the largest finite and smallest subnormal values,
+tolerance boundaries and opposite-sign comparisons, subnormal normalization
+and axis inputs, negated axes, list/record rotation forms, hugely scaled
+rotations, catchable overflow errors across arithmetic entry points, module
+reuse after a failed call, and deterministic stress runs (conjugate
+involution, normalization idempotence, add/subtract round trips, rotation
+length preservation, Hamilton associativity, mixed-scale inverse round trips,
+and composed quarter turns).
+
 ## Attribution
 
 The API semantics and Hamilton-convention rotation formulas follow the
@@ -206,10 +216,12 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/quaternion_test.rb
+rb test tests/quaternion_test.rbl
 ```
 
 Or from the repository root:
 
 ```bash
 rb test packages/quaternion/tests/quaternion_test.rb
+rb test packages/quaternion/tests/quaternion_test.rbl
 ```

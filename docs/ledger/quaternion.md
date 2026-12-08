@@ -83,3 +83,47 @@ the `three.js` quaternion implementation (MIT),
 https://github.com/mrdoob/three.js/blob/dev/src/math/Quaternion.js, as recorded
 in `rb.toml`. This package remains an original pure Redblue implementation with
 no copied upstream source, C shim, or FFI.
+
+## Slice 3 Acceptance Hardening (additional)
+
+The Slice 3 hardening request was applied on top of the existing Slice 5
+source. No existing public API, source file, or prior test was removed or
+renamed; `src/quaternion.rb` and the original 130-test suite remain the
+baseline. New work is confined to a canonical `.rbl` test suite so the
+existing package keeps its working `.rb` entry point.
+
+`packages/quaternion/tests/quaternion_test.rbl` (41 additional tests):
+
+- Construction/spec boundaries: zero and negative zero, the largest finite
+  `1.7e308` values, the smallest subnormal `5e-324` values, reflexive and
+  symmetric `same`, and `close` at the exact tolerance boundary, across zero,
+  with negative zero tolerance, and with a negative tolerance rejection.
+- Algebra identities: additive commutativity, add/subtract round trips,
+  scalar distribution and composition, scalar/Hamilton commutation,
+  conjugation over add and scale, conjugation-invariant norm, `norm` versus
+  `sqrt(dot(v, v))`, inverse as conjugate over squared norm, rotation as the
+  quaternion sandwich, full turns, and half turns about every axis.
+- Edge inputs: subnormal normalization and axis construction, negative zero
+  angle, negated axis conjugation, list and extended-record rotations, and
+  hugely scaled rotations including the zero vector.
+- Error paths: malformed quaternion matrices on both sides of every binary
+  entry point, malformed unary inputs, malformed axes/angles/vectors/rotations,
+  catchable overflow in add, subtract, scale, multiply, `norm_squared`, and
+  `dot`, plus module reuse after an overflowing call.
+- Stress: 500 conjugate applications, 400 normalization idempotence checks,
+  300 exact add/subtract round trips, 300 rotation length checks, 200 Hamilton
+  associativity checks, 200 mixed-scale inverse round trips from `1e-99` to
+  `1e100`, and 200 composed quarter turns compared against a direct rotation.
+
+## Verification (Slice 3 hardening)
+
+- `rb test packages/quaternion/tests/quaternion_test.rb`: 130/130 passing,
+  exit 0.
+- `rb test packages/quaternion/tests/quaternion_test.rbl`: 41/41 passing,
+  exit 0.
+- `rb lint` clean for the source and both test files.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (2 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
