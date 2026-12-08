@@ -1,0 +1,22 @@
+[package]
+name = "data_ipv4_parse"
+version = "0.1.0"
+description = "Pure Redblue strict dotted-quad IPv4 parsing, canonical formatting, 32-bit big-endian integer conversion, and range classification."
+license = "MIT"
+concept_id = 'data_data_ipv4_parse'
+authors = ["authorss81"]
+entry = "src/data_ipv4_parse.rb"
+main = "src/data_ipv4_parse.rb"
+
+[package.metadata]
+domain = "data"
+category = "network"
+specification = "RFC 791 IPv4 dotted-decimal notation; RFC 1918 private addressing; RFC 3927 link-local addressing; RFC 1112 multicast addressing"
+upstream = "Go net/netip (BSD-3-Clause), Python ipaddress module (PSF-2.0), Rust std::net::Ipv4Addr and the ipnet crate (MIT OR Apache-2.0), and POSIX inet_pton"
+upstream_license = "BSD-3-Clause AND PSF-2.0 AND MIT AND Apache-2.0"
+port_notes = "Strict canonical parsing, formatting, and exact 32-bit big-endian conversion are reimplemented from scratch in pure Redblue. Leading zeros, signs, surrounding whitespace, non-ASCII digits, and non-canonical dot placement are rejected with catchable octet-specific errors. No FFI, native shims, or external processes are used."
+
+[package.metadata.upstream]
+original_project = "IPv4 (RFC 791); Go net/netip; Python ipaddress; Rust std::net and ipnet; POSIX inet_pton"
+source = "https://www.rfc-editor.org/rfc/rfc791"
+original_license = "BSD-3-Clause (Go); PSF-2.0 (Python); MIT OR Apache-2.0 (Rust); POSIX (inet_pton)"
