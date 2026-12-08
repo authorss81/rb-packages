@@ -30,12 +30,15 @@ test "row_stride rejects malformed widths and bit depths"
     ]
     for each entry in bad_calls
         set rejected to no
+        set message to ""
         try
             B.row_stride(entry[1], entry[2])
-        catch error
+        catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_bmp_decode:") to be yes
     end
 end
 test "parse_bmp_header reads a 24-bit bottom-up BITMAPINFOHEADER"
@@ -110,12 +113,15 @@ test "parse_bmp_header rejects malformed headers"
     ]
     for each data in bad_inputs
         set rejected to no
+        set message to ""
         try
             B.parse_bmp_header(data)
-        catch error
+        catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_bmp_decode:") to be yes
     end
 end
 test "decode_bmp decodes a 24-bit bottom-up BMP with BGR ordering and padding"
@@ -184,12 +190,15 @@ test "decode_bmp rejects truncated pixel data and inconsistent sizes"
     ]
     for each bad in bad_inputs
         set rejected to no
+        set message to ""
         try
             B.decode_bmp(bad)
-        catch error
+        catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_bmp_decode:") to be yes
     end
     set ok_before_mutation to B.decode_bmp(data)
     expect ok_before_mutation.width to be 2
@@ -201,19 +210,25 @@ test "decode_bmp accepts text input and rejects invalid byte lists"
     set image to B.decode_bmp(bytes.text(data))
     expect image.pixels to be [127, 0, 0, 255]
     set rejected to no
+    set message to ""
     try
         B.decode_bmp([66, 77, 1.5])
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
     set rejected to no
+    set message to ""
     try
         B.decode_bmp(nothing)
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
 end
 test "read_pixel reads decoded images, raw BMP data, and byte offsets"
     import media_bmp_decode to B
@@ -241,40 +256,55 @@ test "read_pixel reads decoded images, raw BMP data, and byte offsets"
     expect low_level.b to be 255
     expect low_level.source_offset to be 54
     set rejected to no
+    set message to ""
     try
         B.read_pixel(data, 0)
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
     set rejected to no
+    set message to ""
     try
         B.read_pixel(data, 55)
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
     set rejected to no
+    set message to ""
     try
         B.read_pixel(data, 60)
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
     set rejected to no
+    set message to ""
     try
         B.read_pixel(image, 2, 0)
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
     set rejected to no
+    set message to ""
     try
         B.read_pixel(image, -1, 0)
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
 end
 test "read_pixel works with nested pixel lists and row records"
     import media_bmp_decode to B
@@ -310,20 +340,23 @@ end
 test "to_rgba rejects empty and malformed pixel inputs"
     import media_bmp_decode to B
     set bad_inputs to [
-        [nothing],
-        [[1, 2]],
+        [nothing, nothing],
+        [[1, 2], nothing],
         [{g: 1, r: 2}, nothing],
         [1, 2],
         ["BM", nothing]
     ]
     for each args in bad_inputs
         set rejected to no
+        set message to ""
         try
             B.to_rgba(args[0], args[1])
-        catch error
+        catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_bmp_decode:") to be yes
     end
 end
 test "is_bmp_signature accepts BM text and byte lists only"
@@ -354,12 +387,15 @@ test "to_rgba converts longer flat BGR and BGRA buffers without guessing"
     ]
     for each entry in bad_calls
         set rejected to no
+        set message to ""
         try
             B.to_rgba(entry[0], entry[1])
-        catch error
+        catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_bmp_decode:") to be yes
     end
 end
 test "to_rgba does not mistake a flat BGR buffer for BMP data"
@@ -424,12 +460,15 @@ test "to_rgba rejects malformed nested pixel lists"
     ]
     for each image in bad_images
         set rejected to no
+        set message to ""
         try
             B.to_rgba(image)
-        catch error
+        catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_bmp_decode:") to be yes
     end
 end
 test "parse_bmp_header enforces dimension and pixel caps"
@@ -444,24 +483,33 @@ test "parse_bmp_header enforces dimension and pixel caps"
     expect boundary.width to be 1000
     expect boundary.height to be 1000
     set rejected to no
+    set message to ""
     try
         B.parse_bmp_header(mbd_header(1001, 1000))
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
     set rejected to no
+    set message to ""
     try
         B.decode_bmp(mbd_header(1001, 1000))
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
     set rejected to no
+    set message to ""
     try
         B.parse_bmp_header(mbd_header(1000001, 1))
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
 end

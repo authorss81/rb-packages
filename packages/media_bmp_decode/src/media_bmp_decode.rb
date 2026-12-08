@@ -19,6 +19,9 @@ module media_bmp_decode
     constant BI_RGB to 0
     constant MAX_PIXELS to 1000000
     constant MAX_DIMENSION to 1000000
+    constant MAX_STRIDE to 4000000
+    constant CHUNK_SIZE to 250000
+    constant FULL_DETAIL_BYTES to 1000000
     constant DIB_SIZES to [12, 40, 52, 56, 64, 108, 124]
 
     to _mbd_fail(reason)
@@ -26,8 +29,29 @@ module media_bmp_decode
         give back nothing
     end
 
-    to _mbd_is_whole(value)
+    to _mbd_chunk_end(total, start, size)
+        set mbd_ce_end to start + size
+        if mbd_ce_end > total then
+            set mbd_ce_end to total
+        end
+        give back mbd_ce_end
+    end
+
+    to _mbd_is_finite(value)
         if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _mbd_is_whole(value)
+        if not _mbd_is_finite(value) then
             give back no
         end
         if value is not math.floor(value) then
@@ -44,6 +68,28 @@ module media_bmp_decode
             give back no
         end
         give back yes
+    end
+
+    to _mbd_require_byte(value, label)
+        if not _mbd_is_byte(value) then
+            _mbd_fail(label + " must be a finite whole number from 0 to 255")
+        end
+        give back value
+    end
+
+    to _mbd_validate_rgba_buffer(values, label)
+        set mbd_vrb_index to 0
+        while mbd_vrb_index < length(values)
+            set mbd_vrb_end to _mbd_chunk_end(length(values), mbd_vrb_index, CHUNK_SIZE)
+            while mbd_vrb_index < mbd_vrb_end
+                set mbd_vrb_value to values[mbd_vrb_index]
+                if not is_number(mbd_vrb_value) or mbd_vrb_value < 0 or mbd_vrb_value > 255 or mbd_vrb_value is not mbd_vrb_value or mbd_vrb_value is not math.floor(mbd_vrb_value) then
+                    _mbd_fail(label + " channel at index " + to_text(mbd_vrb_index) + " must be a finite whole number from 0 to 255")
+                end
+                set mbd_vrb_index to mbd_vrb_index + 1
+            end
+        end
+        give back values
     end
 
     to _mbd_nonnegative_int(value, label)
@@ -63,17 +109,18 @@ module media_bmp_decode
         if not is_list(value) then
             _mbd_fail(label + " must be text or a list of byte values")
         end
-        set mbd_b_out to []
         set mbd_b_index to 0
         while mbd_b_index < length(value)
-            set mbd_b_item to value[mbd_b_index]
-            if not _mbd_is_byte(mbd_b_item) then
-                _mbd_fail("byte at index " + to_text(mbd_b_index) + " must be a whole number from 0 to 255")
+            set mbd_b_end to _mbd_chunk_end(length(value), mbd_b_index, CHUNK_SIZE)
+            while mbd_b_index < mbd_b_end
+                set mbd_b_item to value[mbd_b_index]
+                if not is_number(mbd_b_item) or mbd_b_item < 0 or mbd_b_item > 255 or mbd_b_item is not mbd_b_item or mbd_b_item is not math.floor(mbd_b_item) then
+                    _mbd_fail("byte at index " + to_text(mbd_b_index) + " must be a whole number from 0 to 255")
+                end
+                set mbd_b_index to mbd_b_index + 1
             end
-            append("mbd_b_out", mbd_b_item)
-            set mbd_b_index to mbd_b_index + 1
         end
-        give back mbd_b_out
+        give back value
     end
 
     to _mbd_byte(data, index, label)
@@ -206,9 +253,16 @@ module media_bmp_decode
         if mbd_rs_bits <= 0 then
             _mbd_fail("row_stride bit_count must be positive")
         end
+        if mbd_rs_bits is not 24 and mbd_rs_bits is not 32 then
+            _mbd_fail("row_stride bit_count must be 24 or 32")
+        end
         set mbd_rs_bits_total to mbd_rs_width * mbd_rs_bits
         set mbd_rs_raw_bytes to math.floor((mbd_rs_bits_total + 7) / 8)
-        give back math.floor((mbd_rs_raw_bytes + 3) / 4) * 4
+        set mbd_rs_stride to math.floor((mbd_rs_raw_bytes + 3) / 4) * 4
+        if mbd_rs_stride > MAX_STRIDE then
+            _mbd_fail("row_stride byte length must be at most " + to_text(MAX_STRIDE))
+        end
+        give back mbd_rs_stride
     end
 
     to _mbd_core_header(data, dib_size)
@@ -252,8 +306,7 @@ module media_bmp_decode
         }
     end
 
-    to parse_bmp_header(value)
-        set mbd_data to _mbd_bytes(value, "BMP data")
+    to _mbd_parse_header(mbd_data)
         if length(mbd_data) < FILE_HEADER_SIZE then
             _mbd_fail("BMP file header requires at least 14 bytes")
         end
@@ -367,6 +420,11 @@ module media_bmp_decode
         }
     end
 
+    to parse_bmp_header(value)
+        set mbd_data to _mbd_bytes(value, "BMP data")
+        give back _mbd_parse_header(mbd_data)
+    end
+
     to _mbd_pixel_record(red, green, blue, alpha, x, y)
         set mbd_pr_values to [red, green, blue, alpha]
         give back {
@@ -421,6 +479,7 @@ module media_bmp_decode
         if "rgba" is in keys(image) then
             if is_list(image.rgba) then
                 if length(image.rgba) is mbd_if_width * mbd_if_height * 4 then
+                    _mbd_validate_rgba_buffer(image.rgba, "image rgba")
                     give back {kind: "flat", data: image.rgba, width: mbd_if_width, height: mbd_if_height}
                 end
             end
@@ -431,6 +490,7 @@ module media_bmp_decode
             end
             if length(image.pixels) is mbd_if_width * mbd_if_height * 4 then
                 if length(image.pixels) is 0 or is_number(image.pixels[0]) then
+                    _mbd_validate_rgba_buffer(image.pixels, "image pixels")
                     give back {kind: "flat", data: image.pixels, width: mbd_if_width, height: mbd_if_height}
                 end
             end
@@ -441,6 +501,7 @@ module media_bmp_decode
         if "data" is in keys(image) then
             if is_list(image.data) then
                 if length(image.data) is mbd_if_width * mbd_if_height * 4 then
+                    _mbd_validate_rgba_buffer(image.data, "image data")
                     give back {kind: "flat", data: image.data, width: mbd_if_width, height: mbd_if_height}
                 end
             end
@@ -471,22 +532,31 @@ module media_bmp_decode
             if length(mbd_ip_value) < 3 then
                 _mbd_fail("image pixel needs at least three channels")
             end
+            set mbd_ip_red to _mbd_require_byte(mbd_ip_value[0], "image pixel red")
+            set mbd_ip_green to _mbd_require_byte(mbd_ip_value[1], "image pixel green")
+            set mbd_ip_blue to _mbd_require_byte(mbd_ip_value[2], "image pixel blue")
             set mbd_ip_alpha to 255
             if length(mbd_ip_value) >= 4 then
-                set mbd_ip_alpha to mbd_ip_value[3]
+                set mbd_ip_alpha to _mbd_require_byte(mbd_ip_value[3], "image pixel alpha")
             end
-            set mbd_ip_pixel to _mbd_pixel_record(mbd_ip_value[0], mbd_ip_value[1], mbd_ip_value[2], mbd_ip_alpha, mbd_ip_x, mbd_ip_y)
+            set mbd_ip_pixel to _mbd_pixel_record(mbd_ip_red, mbd_ip_green, mbd_ip_blue, mbd_ip_alpha, mbd_ip_x, mbd_ip_y)
             set mbd_ip_pixel.index to mbd_ip_index
             give back mbd_ip_pixel
         end
         if is_record(mbd_ip_value) then
+            if not ("r" is in keys(mbd_ip_value)) or not ("g" is in keys(mbd_ip_value)) or not ("b" is in keys(mbd_ip_value)) then
+                _mbd_fail("image pixel record needs r, g, and b fields")
+            end
+            set mbd_ip_red to _mbd_require_byte(mbd_ip_value.r, "image pixel red")
+            set mbd_ip_green to _mbd_require_byte(mbd_ip_value.g, "image pixel green")
+            set mbd_ip_blue to _mbd_require_byte(mbd_ip_value.b, "image pixel blue")
             set mbd_ip_alpha to 255
             if "a" is in keys(mbd_ip_value) then
-                set mbd_ip_alpha to mbd_ip_value.a
+                set mbd_ip_alpha to _mbd_require_byte(mbd_ip_value.a, "image pixel alpha")
             else if "alpha" is in keys(mbd_ip_value) then
-                set mbd_ip_alpha to mbd_ip_value.alpha
+                set mbd_ip_alpha to _mbd_require_byte(mbd_ip_value.alpha, "image pixel alpha")
             end
-            set mbd_ip_pixel to _mbd_pixel_record(mbd_ip_value.r, mbd_ip_value.g, mbd_ip_value.b, mbd_ip_alpha, mbd_ip_x, mbd_ip_y)
+            set mbd_ip_pixel to _mbd_pixel_record(mbd_ip_red, mbd_ip_green, mbd_ip_blue, mbd_ip_alpha, mbd_ip_x, mbd_ip_y)
             set mbd_ip_pixel.index to mbd_ip_index
             give back mbd_ip_pixel
         end
@@ -517,7 +587,7 @@ module media_bmp_decode
 
     to decode_bmp(value)
         set mbd_data to _mbd_bytes(value, "BMP data")
-        set mbd_header to parse_bmp_header(mbd_data)
+        set mbd_header to _mbd_parse_header(mbd_data)
         _mbd_validate_decoded_size(mbd_header, mbd_data)
         set mbd_width to mbd_header.width
         set mbd_height to mbd_header.height
@@ -525,45 +595,60 @@ module media_bmp_decode
         set mbd_bpp_bytes to mbd_header.bytes_per_pixel
         set mbd_stride to mbd_header.row_stride
         set mbd_offset to mbd_header.data_offset
+        set mbd_full_detail to length(mbd_data) <= FULL_DETAIL_BYTES
         set mbd_rgba to []
         set mbd_pixel_lists to []
         set mbd_rows to []
         set mbd_pixel_rows to []
-        set mbd_row to 0
-        while mbd_row < mbd_height
-            set mbd_src_row to mbd_row
-            if mbd_header.top_down is no then
-                set mbd_src_row to mbd_height - 1 - mbd_row
-            end
-            set mbd_row_start to mbd_offset + mbd_src_row * mbd_stride
-            set mbd_row_bytes to []
-            set mbd_row_pixels to []
-            set mbd_column to 0
-            while mbd_column < mbd_width
-                set mbd_src to mbd_row_start + mbd_column * mbd_bpp_bytes
-                set mbd_blue to mbd_data[mbd_src]
-                set mbd_green to mbd_data[mbd_src + 1]
-                set mbd_red to mbd_data[mbd_src + 2]
-                set mbd_alpha to 255
-                if mbd_bit_count is 32 then
-                    set mbd_alpha to mbd_data[mbd_src + 3]
+        set mbd_row_chunk_start to 0
+        while mbd_row_chunk_start < mbd_height
+            set mbd_row_chunk_end to _mbd_chunk_end(mbd_height, mbd_row_chunk_start, CHUNK_SIZE)
+            set mbd_row to mbd_row_chunk_start
+            while mbd_row < mbd_row_chunk_end
+                set mbd_src_row to mbd_row
+                if mbd_header.top_down is no then
+                    set mbd_src_row to mbd_height - 1 - mbd_row
                 end
-                set mbd_pixel to [mbd_red, mbd_green, mbd_blue, mbd_alpha]
-                append("mbd_rgba", mbd_red)
-                append("mbd_rgba", mbd_green)
-                append("mbd_rgba", mbd_blue)
-                append("mbd_rgba", mbd_alpha)
-                append("mbd_row_bytes", mbd_red)
-                append("mbd_row_bytes", mbd_green)
-                append("mbd_row_bytes", mbd_blue)
-                append("mbd_row_bytes", mbd_alpha)
-                append("mbd_row_pixels", mbd_pixel)
-                append("mbd_pixel_lists", mbd_pixel)
-                set mbd_column to mbd_column + 1
+                set mbd_row_start to mbd_offset + mbd_src_row * mbd_stride
+                set mbd_row_bytes to []
+                set mbd_row_pixels to []
+                set mbd_column_chunk_start to 0
+                while mbd_column_chunk_start < mbd_width
+                    set mbd_column_chunk_end to _mbd_chunk_end(mbd_width, mbd_column_chunk_start, CHUNK_SIZE)
+                    set mbd_column to mbd_column_chunk_start
+                    while mbd_column < mbd_column_chunk_end
+                        set mbd_src to mbd_row_start + mbd_column * mbd_bpp_bytes
+                        set mbd_blue to mbd_data[mbd_src]
+                        set mbd_green to mbd_data[mbd_src + 1]
+                        set mbd_red to mbd_data[mbd_src + 2]
+                        set mbd_alpha to 255
+                        if mbd_bit_count is 32 then
+                            set mbd_alpha to mbd_data[mbd_src + 3]
+                        end
+                        append("mbd_rgba", mbd_red)
+                        append("mbd_rgba", mbd_green)
+                        append("mbd_rgba", mbd_blue)
+                        append("mbd_rgba", mbd_alpha)
+                        if mbd_full_detail is yes then
+                            set mbd_pixel to [mbd_red, mbd_green, mbd_blue, mbd_alpha]
+                            append("mbd_row_bytes", mbd_red)
+                            append("mbd_row_bytes", mbd_green)
+                            append("mbd_row_bytes", mbd_blue)
+                            append("mbd_row_bytes", mbd_alpha)
+                            append("mbd_row_pixels", mbd_pixel)
+                            append("mbd_pixel_lists", mbd_pixel)
+                        end
+                        set mbd_column to mbd_column + 1
+                    end
+                    set mbd_column_chunk_start to mbd_column_chunk_end
+                end
+                if mbd_full_detail is yes then
+                    append("mbd_rows", mbd_row_bytes)
+                    append("mbd_pixel_rows", mbd_row_pixels)
+                end
+                set mbd_row to mbd_row + 1
             end
-            append("mbd_rows", mbd_row_bytes)
-            append("mbd_pixel_rows", mbd_row_pixels)
-            set mbd_row to mbd_row + 1
+            set mbd_row_chunk_start to mbd_row_chunk_end
         end
         give back {
             width: mbd_width,
@@ -645,7 +730,7 @@ module media_bmp_decode
             give back _mbd_read_pixel_at(mbd_read_data, x, bit_count, x, y)
         end
         if y is nothing then
-            set mbd_read_header to parse_bmp_header(mbd_read_data)
+            set mbd_read_header to _mbd_parse_header(mbd_read_data)
             _mbd_validate_decoded_size(mbd_read_header, mbd_read_data)
             _mbd_validate_pixel_offset(mbd_read_header, mbd_read_data, x)
             give back _mbd_read_pixel_at(mbd_read_data, x, mbd_read_header.bit_count, x, 0)
@@ -655,83 +740,73 @@ module media_bmp_decode
     end
 
     to _mbd_image_rgba(image)
-        if is_record(image) then
-            if "rgba" is in keys(image) then
-                if is_list(image.rgba) then
-                    give back image.rgba
+        if not is_record(image) then
+            _mbd_fail("image must be a decoded image record with rgba, pixels, or data")
+        end
+        if not ("width" is in keys(image)) or not ("height" is in keys(image)) then
+            _mbd_fail("image record needs width and height fields")
+        end
+        set mbd_ir_flat to _mbd_image_flat(image)
+        if mbd_ir_flat.kind is "flat" then
+            give back mbd_ir_flat.data
+        end
+        set mbd_ir_out to []
+        set mbd_ir_index to 0
+        set mbd_ir_total to mbd_ir_flat.width * mbd_ir_flat.height
+        while mbd_ir_index < mbd_ir_total
+            set mbd_ir_end to _mbd_chunk_end(mbd_ir_total, mbd_ir_index, CHUNK_SIZE)
+            while mbd_ir_index < mbd_ir_end
+                set mbd_ir_pixel to mbd_ir_flat.data[mbd_ir_index]
+                if not is_list(mbd_ir_pixel) then
+                    _mbd_fail("image pixels must be lists of at least three channels")
                 end
-            end
-            if "pixels" is in keys(image) then
-                if is_list(image.pixels) then
-                    if length(image.pixels) is 0 then
-                        give back []
-                    end
-                    if is_number(image.pixels[0]) then
-                        give back image.pixels
-                    end
-                    set mbd_ir_out to []
-                    for each mbd_ir_pixel in image.pixels
-                        if not is_list(mbd_ir_pixel) then
-                            _mbd_fail("image pixels must be lists of at least three channels")
-                        end
-                        if length(mbd_ir_pixel) < 3 then
-                            _mbd_fail("image pixel needs at least three channels")
-                        end
-                        if not _mbd_is_byte(mbd_ir_pixel[0]) or not _mbd_is_byte(mbd_ir_pixel[1]) or not _mbd_is_byte(mbd_ir_pixel[2]) then
-                            _mbd_fail("image pixel channels must be whole numbers from 0 to 255")
-                        end
-                        set mbd_ir_alpha to 255
-                        if length(mbd_ir_pixel) >= 4 then
-                            if not _mbd_is_byte(mbd_ir_pixel[3]) then
-                                _mbd_fail("image pixel alpha must be a whole number from 0 to 255")
-                            end
-                            set mbd_ir_alpha to mbd_ir_pixel[3]
-                        end
-                        append("mbd_ir_out", mbd_ir_pixel[0])
-                        append("mbd_ir_out", mbd_ir_pixel[1])
-                        append("mbd_ir_out", mbd_ir_pixel[2])
-                        append("mbd_ir_out", mbd_ir_alpha)
-                    end
-                    give back mbd_ir_out
+                if length(mbd_ir_pixel) < 3 then
+                    _mbd_fail("image pixel needs at least three channels")
                 end
-            end
-            if "data" is in keys(image) then
-                if is_list(image.data) then
-                    give back image.data
+                set mbd_ir_red to _mbd_require_byte(mbd_ir_pixel[0], "image pixel red")
+                set mbd_ir_green to _mbd_require_byte(mbd_ir_pixel[1], "image pixel green")
+                set mbd_ir_blue to _mbd_require_byte(mbd_ir_pixel[2], "image pixel blue")
+                set mbd_ir_alpha to 255
+                if length(mbd_ir_pixel) >= 4 then
+                    set mbd_ir_alpha to _mbd_require_byte(mbd_ir_pixel[3], "image pixel alpha")
                 end
+                append("mbd_ir_out", mbd_ir_red)
+                append("mbd_ir_out", mbd_ir_green)
+                append("mbd_ir_out", mbd_ir_blue)
+                append("mbd_ir_out", mbd_ir_alpha)
+                set mbd_ir_index to mbd_ir_index + 1
             end
         end
-        _mbd_fail("image must be a decoded image record with rgba, pixels, or data")
-        give back []
+        give back mbd_ir_out
     end
 
     to _mbd_rgba_pixel(first, second, third, fourth)
         if is_record(first) then
-            set mbd_rgp_b to first.b
-            set mbd_rgp_g to first.g
-            set mbd_rgp_r to first.r
+            if not ("b" is in keys(first)) or not ("g" is in keys(first)) or not ("r" is in keys(first)) then
+                _mbd_fail("pixel record needs b, g, and r fields")
+            end
+            set mbd_rgp_b to _mbd_require_byte(first.b, "pixel record blue")
+            set mbd_rgp_g to _mbd_require_byte(first.g, "pixel record green")
+            set mbd_rgp_r to _mbd_require_byte(first.r, "pixel record red")
             set mbd_rgp_a to 255
             if "a" is in keys(first) then
-                set mbd_rgp_a to first.a
+                set mbd_rgp_a to _mbd_require_byte(first.a, "pixel record alpha")
             end
             if "alpha" is in keys(first) then
-                set mbd_rgp_a to first.alpha
+                set mbd_rgp_a to _mbd_require_byte(first.alpha, "pixel record alpha")
             end
-            if is_number(mbd_rgp_b) and is_number(mbd_rgp_g) and is_number(mbd_rgp_r) then
-                give back _mbd_pixel_record(mbd_rgp_r, mbd_rgp_g, mbd_rgp_b, mbd_rgp_a, 0, 0)
-            end
-            _mbd_fail("pixel record needs b, g, and r fields")
+            give back _mbd_pixel_record(mbd_rgp_r, mbd_rgp_g, mbd_rgp_b, mbd_rgp_a, 0, 0)
         end
         if is_list(first) then
             if length(first) < 3 then
                 _mbd_fail("pixel list needs at least three BGR channels")
             end
-            set mbd_rgp_b to first[0]
-            set mbd_rgp_g to first[1]
-            set mbd_rgp_r to first[2]
+            set mbd_rgp_b to _mbd_require_byte(first[0], "pixel list blue")
+            set mbd_rgp_g to _mbd_require_byte(first[1], "pixel list green")
+            set mbd_rgp_r to _mbd_require_byte(first[2], "pixel list red")
             set mbd_rgp_a to 255
             if length(first) >= 4 then
-                set mbd_rgp_a to first[3]
+                set mbd_rgp_a to _mbd_require_byte(first[3], "pixel list alpha")
             end
             give back [mbd_rgp_r, mbd_rgp_g, mbd_rgp_b, mbd_rgp_a]
         end
@@ -741,13 +816,13 @@ module media_bmp_decode
         if second is nothing or third is nothing then
             _mbd_fail("to_rgba numeric pixel needs blue, green, and red channels")
         end
+        set mbd_rgp_b to _mbd_require_byte(first, "to_rgba blue")
+        set mbd_rgp_g to _mbd_require_byte(second, "to_rgba green")
+        set mbd_rgp_r to _mbd_require_byte(third, "to_rgba red")
         set mbd_rgp_a to 255
         if fourth is not nothing then
-            set mbd_rgp_a to fourth
+            set mbd_rgp_a to _mbd_require_byte(fourth, "to_rgba alpha")
         end
-        set mbd_rgp_b to first
-        set mbd_rgp_g to second
-        set mbd_rgp_r to third
         give back [mbd_rgp_r, mbd_rgp_g, mbd_rgp_b, mbd_rgp_a]
     end
 
@@ -788,23 +863,69 @@ module media_bmp_decode
         set mbd_fr_out to []
         set mbd_fr_index to 0
         while mbd_fr_index < length(values)
-            if not _mbd_is_byte(values[mbd_fr_index]) or not _mbd_is_byte(values[mbd_fr_index + 1]) or not _mbd_is_byte(values[mbd_fr_index + 2]) then
-                _mbd_fail("flat BGR buffer channels must be whole numbers from 0 to 255")
-            end
-            set mbd_fr_alpha to 255
-            if channels is 4 then
-                if not _mbd_is_byte(values[mbd_fr_index + 3]) then
-                    _mbd_fail("flat BGRA buffer alpha must be a whole number from 0 to 255")
+            set mbd_fr_end to _mbd_chunk_end(length(values), mbd_fr_index, CHUNK_SIZE)
+            while mbd_fr_index < mbd_fr_end
+                if not _mbd_is_byte(values[mbd_fr_index]) or not _mbd_is_byte(values[mbd_fr_index + 1]) or not _mbd_is_byte(values[mbd_fr_index + 2]) then
+                    _mbd_fail("flat BGR buffer channels must be whole numbers from 0 to 255")
                 end
-                set mbd_fr_alpha to values[mbd_fr_index + 3]
+                set mbd_fr_alpha to 255
+                if channels is 4 then
+                    if not _mbd_is_byte(values[mbd_fr_index + 3]) then
+                        _mbd_fail("flat BGRA buffer alpha must be a whole number from 0 to 255")
+                    end
+                    set mbd_fr_alpha to values[mbd_fr_index + 3]
+                end
+                append("mbd_fr_out", values[mbd_fr_index + 2])
+                append("mbd_fr_out", values[mbd_fr_index + 1])
+                append("mbd_fr_out", values[mbd_fr_index])
+                append("mbd_fr_out", mbd_fr_alpha)
+                set mbd_fr_index to mbd_fr_index + channels
             end
-            append("mbd_fr_out", values[mbd_fr_index + 2])
-            append("mbd_fr_out", values[mbd_fr_index + 1])
-            append("mbd_fr_out", values[mbd_fr_index])
-            append("mbd_fr_out", mbd_fr_alpha)
-            set mbd_fr_index to mbd_fr_index + channels
         end
         give back mbd_fr_out
+    end
+
+    to _mbd_u32_soft(data, offset)
+        if offset < 0 or offset + 3 >= length(data) then
+            give back nothing
+        end
+        set mbd_us_index to offset
+        while mbd_us_index < offset + 4
+            if not _mbd_is_byte(data[mbd_us_index]) then
+                give back nothing
+            end
+            set mbd_us_index to mbd_us_index + 1
+        end
+        give back _mbd_u32le(data, offset, "BMP header")
+    end
+
+    to _mbd_bmp_intent(data)
+        if not is_bmp_signature(data) then
+            give back no
+        end
+        if length(data) < FILE_HEADER_SIZE then
+            give back no
+        end
+        set mbd_bi_dib to _mbd_u32_soft(data, 14)
+        if mbd_bi_dib is nothing or not _mbd_dib_supported(mbd_bi_dib) then
+            give back no
+        end
+        set mbd_bi_file_size to _mbd_u32_soft(data, 2)
+        set mbd_bi_offset to _mbd_u32_soft(data, 10)
+        if mbd_bi_file_size is nothing or mbd_bi_offset is nothing then
+            give back no
+        end
+        set mbd_bi_header_end to FILE_HEADER_SIZE + mbd_bi_dib
+        if mbd_bi_file_size < mbd_bi_header_end then
+            give back no
+        end
+        if mbd_bi_offset < mbd_bi_header_end then
+            give back no
+        end
+        if mbd_bi_offset > mbd_bi_file_size then
+            give back no
+        end
+        give back yes
     end
 
     to to_rgba(first, second, third, fourth)
@@ -825,30 +946,33 @@ module media_bmp_decode
             _mbd_fail("to_rgba text must contain BMP file bytes")
         end
         if is_list(first) then
-            if is_bmp_signature(first) and length(first) >= FILE_HEADER_SIZE then
-                set mbd_tr_header to nothing
-                try
-                    set mbd_tr_header to parse_bmp_header(first)
-                catch error
-                    set mbd_tr_header to nothing
-                end
-                if mbd_tr_header is not nothing then
-                    give back _mbd_image_rgba(decode_bmp(first))
-                end
+            if _mbd_bmp_intent(first) then
+                give back _mbd_image_rgba(decode_bmp(first))
             end
             if length(first) > 0 and is_list(first[0]) then
                 set mbd_tr_pixels to []
-                for each mbd_tr_pixel in first
-                    set mbd_tr_rgba to _mbd_rgba_pixel(mbd_tr_pixel, nothing, nothing, nothing)
-                    append("mbd_tr_pixels", mbd_tr_rgba)
+                set mbd_tr_pixel_index to 0
+                while mbd_tr_pixel_index < length(first)
+                    set mbd_tr_pixel_end to _mbd_chunk_end(length(first), mbd_tr_pixel_index, CHUNK_SIZE)
+                    while mbd_tr_pixel_index < mbd_tr_pixel_end
+                        set mbd_tr_pixel to first[mbd_tr_pixel_index]
+                        set mbd_tr_rgba to _mbd_rgba_pixel(mbd_tr_pixel, nothing, nothing, nothing)
+                        append("mbd_tr_pixels", mbd_tr_rgba)
+                        set mbd_tr_pixel_index to mbd_tr_pixel_index + 1
+                    end
                 end
                 give back mbd_tr_pixels
             end
             if length(first) > 4 then
                 set mbd_tr_numbers to yes
-                for each mbd_tr_item in first
-                    if not is_number(mbd_tr_item) then
-                        set mbd_tr_numbers to no
+                set mbd_tr_item_index to 0
+                while mbd_tr_item_index < length(first)
+                    set mbd_tr_item_end to _mbd_chunk_end(length(first), mbd_tr_item_index, CHUNK_SIZE)
+                    while mbd_tr_item_index < mbd_tr_item_end
+                        if not is_number(first[mbd_tr_item_index]) then
+                            set mbd_tr_numbers to no
+                        end
+                        set mbd_tr_item_index to mbd_tr_item_index + 1
                     end
                 end
                 if mbd_tr_numbers is yes then
