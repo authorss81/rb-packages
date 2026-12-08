@@ -47,13 +47,6 @@ module sys_env_path
         give back sep_rtl_value
     end
 
-    to _char_at(sep_ca_source, sep_ca_index, sep_ca_total)
-        if sep_ca_index >= 0 and sep_ca_index < sep_ca_total then
-            give back text.slice(sep_ca_source, sep_ca_index, 1)
-        end
-        give back ""
-    end
-
     to _is_name_start(sep_ns_character)
         if sep_ns_character is "" then
             give back no
@@ -74,6 +67,45 @@ module sys_env_path
         give back yes
     end
 
+    to _name_end_in_text(sep_neit_value, sep_neit_allow_digit)
+        set sep_neit_total to length(sep_neit_value)
+        if sep_neit_total is 0 then
+            give back 0
+        end
+        set sep_neit_first to text.slice(sep_neit_value, 0, 1)
+        if sep_neit_allow_digit then
+            if not _is_name_character(sep_neit_first) then
+                give back 0
+            end
+        else
+            if not _is_name_start(sep_neit_first) then
+                give back 0
+            end
+        end
+        if sep_neit_total <= 256 then
+            set sep_neit_index to 1
+            while sep_neit_index < sep_neit_total
+                if not _is_name_character(text.slice(sep_neit_value, sep_neit_index, 1)) then
+                    give back sep_neit_index
+                end
+                set sep_neit_index to sep_neit_index + 1
+            end
+            give back sep_neit_total
+        end
+        set sep_neit_filtered to sep_neit_value
+        set sep_neit_allowed to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
+        set sep_neit_index to 0
+        while sep_neit_index < length(sep_neit_allowed)
+            set sep_neit_filtered to text.replace(sep_neit_filtered, text.slice(sep_neit_allowed, sep_neit_index, 1), "")
+            set sep_neit_index to sep_neit_index + 1
+        end
+        if sep_neit_filtered is "" then
+            give back sep_neit_total
+        end
+        set sep_neit_bad to text.slice(sep_neit_filtered, 0, 1)
+        give back text.index_of(sep_neit_value, sep_neit_bad)
+    end
+
     to _is_valid_name(sep_vn_name)
         if not is_text(sep_vn_name) then
             give back no
@@ -81,51 +113,10 @@ module sys_env_path
         if length(sep_vn_name) is 0 then
             give back no
         end
-        if not _is_name_start(text.slice(sep_vn_name, 0, 1)) then
-            give back no
+        if _name_end_in_text(sep_vn_name, no) is length(sep_vn_name) then
+            give back yes
         end
-        set sep_vn_index to 1
-        while sep_vn_index < length(sep_vn_name)
-            if not _is_name_character(text.slice(sep_vn_name, sep_vn_index, 1)) then
-                give back no
-            end
-            set sep_vn_index to sep_vn_index + 1
-        end
-        give back yes
-    end
-
-    to _name_end_at(sep_nea_source, sep_nea_start, sep_nea_stop)
-        if sep_nea_start >= sep_nea_stop then
-            give back sep_nea_start
-        end
-        if not _is_name_start(_char_at(sep_nea_source, sep_nea_start, sep_nea_stop)) then
-            give back sep_nea_start
-        end
-        set sep_nea_index to sep_nea_start + 1
-        while sep_nea_index < sep_nea_stop
-            if not _is_name_character(_char_at(sep_nea_source, sep_nea_index, sep_nea_stop)) then
-                break
-            end
-            set sep_nea_index to sep_nea_index + 1
-        end
-        give back sep_nea_index
-    end
-
-    to _valid_name_range(sep_vnr_source, sep_vnr_start, sep_vnr_stop)
-        if sep_vnr_start >= sep_vnr_stop then
-            give back no
-        end
-        if not _is_name_start(_char_at(sep_vnr_source, sep_vnr_start, sep_vnr_stop)) then
-            give back no
-        end
-        set sep_vnr_index to sep_vnr_start + 1
-        while sep_vnr_index < sep_vnr_stop
-            if not _is_name_character(_char_at(sep_vnr_source, sep_vnr_index, sep_vnr_stop)) then
-                give back no
-            end
-            set sep_vnr_index to sep_vnr_index + 1
-        end
-        give back yes
+        give back no
     end
 
     to _dedupe_pairs(sep_dp_names, sep_dp_values)
@@ -282,72 +273,142 @@ module sys_env_path
         give back _environment_from_parts(sep_ef_names, sep_ef_values)
     end
 
-    to _brace_map(sep_bm_source)
-        set sep_bm_names to []
-        set sep_bm_values to []
-        if not text.contains(sep_bm_source, "$" + "{") then
-            give back collections.namedtuple(sep_bm_names, sep_bm_values)
-        end
-        set sep_bm_stack to collections.deque([])
-        set sep_bm_index to 0
-        set sep_bm_total to length(sep_bm_source)
-        while sep_bm_index < sep_bm_total
-            set sep_bm_character to text.slice(sep_bm_source, sep_bm_index, 1)
-            if sep_bm_character is "\\" then
-                set sep_bm_index to sep_bm_index + 2
-            else if sep_bm_character is "$" then
-                if sep_bm_index + 1 < sep_bm_total then
-                    set sep_bm_next_character to text.slice(sep_bm_source, sep_bm_index + 1, 1)
-                    if sep_bm_next_character is "$" then
-                        set sep_bm_index to sep_bm_index + 2
-                    else if sep_bm_next_character is "{" then
-                        set sep_bm_stack to collections.push_right(sep_bm_stack, sep_bm_index + 1)
-                        set sep_bm_index to sep_bm_index + 2
-                    else
-                        set sep_bm_index to sep_bm_index + 1
-                    end
-                else
-                    set sep_bm_index to sep_bm_index + 1
-                end
-            else if sep_bm_character is "}" then
-                if length(sep_bm_stack) > 0 then
-                    set sep_bm_popped to collections.pop_right(sep_bm_stack)
-                    set sep_bm_stack to sep_bm_popped.deque
-                    append("sep_bm_names", to_text(sep_bm_popped.value))
-                    append("sep_bm_values", sep_bm_index)
-                end
-                set sep_bm_index to sep_bm_index + 1
-            else
-                set sep_bm_index to sep_bm_index + 1
+    to _expansion_tokens(sep_xt_source)
+        set sep_xt_marker to "\u0000"
+        set sep_xt_marked to text.replace(sep_xt_source, "$", sep_xt_marker + "$")
+        set sep_xt_marked to text.replace(sep_xt_marked, "\\", sep_xt_marker + "\\")
+        set sep_xt_marked to text.replace(sep_xt_marked, "{", sep_xt_marker + "{")
+        set sep_xt_marked to text.replace(sep_xt_marked, "}", sep_xt_marker + "}")
+        give back text.split(sep_xt_marked, sep_xt_marker)
+    end
+
+    to _tokens_range_text(sep_trt_tokens, sep_trt_start, sep_trt_offset, sep_trt_stop)
+        set sep_trt_parts to []
+        set sep_trt_index to sep_trt_start
+        while sep_trt_index < sep_trt_stop
+            set sep_trt_token to sep_trt_tokens[sep_trt_index]
+            set sep_trt_from to 0
+            if sep_trt_index is sep_trt_start then
+                set sep_trt_from to sep_trt_offset
             end
+            if sep_trt_from < length(sep_trt_token) then
+                append("sep_trt_parts", text.slice(sep_trt_token, sep_trt_from, length(sep_trt_token) - sep_trt_from))
+            end
+            set sep_trt_index to sep_trt_index + 1
         end
-        give back collections.namedtuple(sep_bm_names, sep_bm_values)
+        give back text.join(sep_trt_parts, "")
     end
 
-    to _brace_close(sep_bc_map, sep_bc_open)
-        give back might fail collections.field(sep_bc_map, to_text(sep_bc_open))
+    to _brace_close_map(sep_bcm_tokens)
+        set sep_bcm_total to length(sep_bcm_tokens)
+        set sep_bcm_pairs to []
+        set sep_bcm_stack to collections.deque([])
+        set sep_bcm_opens to 0
+        set sep_bcm_index to 0
+        while sep_bcm_index < sep_bcm_total
+            set sep_bcm_token to sep_bcm_tokens[sep_bcm_index]
+            if sep_bcm_token is "" then
+                set sep_bcm_index to sep_bcm_index + 1
+                skip
+            end
+            set sep_bcm_first to text.slice(sep_bcm_token, 0, 1)
+            if sep_bcm_first is "\\" then
+                if length(sep_bcm_token) is 1 then
+                    set sep_bcm_index to sep_bcm_index + 2
+                else
+                    set sep_bcm_index to sep_bcm_index + 1
+                end
+                skip
+            end
+            if sep_bcm_first is "$" then
+                if length(sep_bcm_token) > 1 then
+                    set sep_bcm_index to sep_bcm_index + 1
+                    skip
+                end
+                if sep_bcm_index + 1 < sep_bcm_total then
+                    set sep_bcm_next to sep_bcm_tokens[sep_bcm_index + 1]
+                    if sep_bcm_next is "" then
+                        set sep_bcm_index to sep_bcm_index + 1
+                        skip
+                    end
+                    set sep_bcm_next_first to text.slice(sep_bcm_next, 0, 1)
+                    if sep_bcm_next_first is "$" then
+                        set sep_bcm_index to sep_bcm_index + 2
+                        skip
+                    else if sep_bcm_next_first is "{" then
+                        set sep_bcm_opens to sep_bcm_opens + 1
+                        if sep_bcm_opens > MAX_EXPANSION_OPERATIONS then
+                            _sep_fail("variable expansion is too complex")
+                        end
+                        if length(sep_bcm_stack) >= MAX_EXPANSION_OPERATIONS then
+                            _sep_fail("variable expansion is too complex")
+                        end
+                        set sep_bcm_stack to collections.push_right(sep_bcm_stack, sep_bcm_index + 1)
+                        set sep_bcm_index to sep_bcm_index + 2
+                        skip
+                    end
+                end
+                set sep_bcm_index to sep_bcm_index + 1
+                skip
+            end
+            if sep_bcm_first is "}" then
+                if length(sep_bcm_stack) > 0 then
+                    set sep_bcm_popped to collections.pop_right(sep_bcm_stack)
+                    set sep_bcm_stack to sep_bcm_popped.deque
+                    append("sep_bcm_pairs", {open: sep_bcm_popped.value, close: sep_bcm_index})
+                end
+                set sep_bcm_index to sep_bcm_index + 1
+                skip
+            end
+            set sep_bcm_index to sep_bcm_index + 1
+        end
+        set sep_bcm_sorted to sort(sep_bcm_pairs, "open")
+        set sep_bcm_opens_list to []
+        set sep_bcm_closes_list to []
+        set sep_bcm_index to 0
+        while sep_bcm_index < length(sep_bcm_sorted)
+            append("sep_bcm_opens_list", sep_bcm_sorted[sep_bcm_index].open)
+            append("sep_bcm_closes_list", sep_bcm_sorted[sep_bcm_index].close)
+            set sep_bcm_index to sep_bcm_index + 1
+        end
+        give back {opens: sep_bcm_opens_list, closes: sep_bcm_closes_list}
     end
 
-    to _braced_outcome(sep_bo_base, sep_bo_overlay_names, sep_bo_overlay_values, sep_bo_source, sep_bo_expression_start, sep_bo_expression_stop)
-        if sep_bo_expression_start >= sep_bo_expression_stop then
+    to _word_outcome(sep_wo_open, sep_wo_rest_length, sep_wo_word_start_rest, sep_wo_close)
+        if sep_wo_word_start_rest >= sep_wo_rest_length then
+            give back {kind: "word", start_token: sep_wo_open + 1, start_offset: 0, stop_token: sep_wo_close}
+        end
+        give back {kind: "word", start_token: sep_wo_open, start_offset: 1 + sep_wo_word_start_rest, stop_token: sep_wo_close}
+    end
+
+    to _assign_outcome(sep_ao_open, sep_ao_rest_length, sep_ao_word_start_rest, sep_ao_close, sep_ao_name)
+        set sep_ao_word to _word_outcome(sep_ao_open, sep_ao_rest_length, sep_ao_word_start_rest, sep_ao_close)
+        give back {kind: "assign", name: sep_ao_name, start_token: sep_ao_word.start_token, start_offset: sep_ao_word.start_offset, stop_token: sep_ao_word.stop_token}
+    end
+
+    to _braced_outcome(sep_bo_base, sep_bo_overlay_names, sep_bo_overlay_values, sep_bo_tokens, sep_bo_open, sep_bo_close)
+        set sep_bo_head to sep_bo_tokens[sep_bo_open]
+        set sep_bo_rest to text.slice(sep_bo_head, 1, length(sep_bo_head) - 1)
+        set sep_bo_rest_length to length(sep_bo_rest)
+        if sep_bo_rest_length is 0 then
             _sep_fail("empty variable expansion")
         end
-        if _char_at(sep_bo_source, sep_bo_expression_start, sep_bo_expression_stop) is "#" then
-            set sep_bo_length_start to sep_bo_expression_start + 1
-            if not _valid_name_range(sep_bo_source, sep_bo_length_start, sep_bo_expression_stop) then
-                set sep_bo_expression to text.slice(sep_bo_source, sep_bo_expression_start, sep_bo_expression_stop - sep_bo_expression_start)
-                _sep_fail("invalid variable name in $" + "{" + sep_bo_expression + "}")
+        if text.slice(sep_bo_rest, 0, 1) is "#" then
+            set sep_bo_length_name to text.slice(sep_bo_rest, 1, sep_bo_rest_length - 1)
+            if not _is_valid_name(sep_bo_length_name) then
+                _sep_fail("invalid variable name in $" + "{" + _tokens_range_text(sep_bo_tokens, sep_bo_open, 1, sep_bo_close) + "}")
             end
-            set sep_bo_length_name to text.slice(sep_bo_source, sep_bo_length_start, sep_bo_expression_stop - sep_bo_length_start)
+            if sep_bo_open + 1 is not sep_bo_close then
+                _sep_fail("invalid variable name in $" + "{" + _tokens_range_text(sep_bo_tokens, sep_bo_open, 1, sep_bo_close) + "}")
+            end
             set sep_bo_length_entry to _environment_lookup(sep_bo_base, sep_bo_overlay_names, sep_bo_overlay_values, sep_bo_length_name)
             give back {kind: "literal", text: to_text(length(sep_bo_length_entry.value))}
         end
-        set sep_bo_name_end to _name_end_at(sep_bo_source, sep_bo_expression_start, sep_bo_expression_stop)
-        if sep_bo_name_end is sep_bo_expression_start then
-            set sep_bo_expression to text.slice(sep_bo_source, sep_bo_expression_start, sep_bo_expression_stop - sep_bo_expression_start)
-            _sep_fail("invalid variable name in $" + "{" + sep_bo_expression + "}")
+        set sep_bo_name_end to _name_end_in_text(sep_bo_rest, no)
+        if sep_bo_name_end is 0 then
+            _sep_fail("invalid variable name in $" + "{" + _tokens_range_text(sep_bo_tokens, sep_bo_open, 1, sep_bo_close) + "}")
         end
-        set sep_bo_name to text.slice(sep_bo_source, sep_bo_expression_start, sep_bo_name_end - sep_bo_expression_start)
+        set sep_bo_name to text.slice(sep_bo_rest, 0, sep_bo_name_end)
         set sep_bo_entry to _environment_lookup(sep_bo_base, sep_bo_overlay_names, sep_bo_overlay_values, sep_bo_name)
         set sep_bo_value to sep_bo_entry.value
         set sep_bo_found to sep_bo_entry.found
@@ -357,21 +418,27 @@ module sys_env_path
                 set sep_bo_nonempty to yes
             end
         end
-        if sep_bo_name_end >= sep_bo_expression_stop then
+        if sep_bo_name_end >= sep_bo_rest_length then
+            if sep_bo_open + 1 is not sep_bo_close then
+                _sep_fail("malformed variable expansion $" + "{" + _tokens_range_text(sep_bo_tokens, sep_bo_open, 1, sep_bo_close) + "}")
+            end
             give back {kind: "literal", text: sep_bo_value}
         end
-        set sep_bo_first to _char_at(sep_bo_source, sep_bo_name_end, sep_bo_expression_stop)
-        set sep_bo_second to _char_at(sep_bo_source, sep_bo_name_end + 1, sep_bo_expression_stop)
+        set sep_bo_first to text.slice(sep_bo_rest, sep_bo_name_end, 1)
+        set sep_bo_second to ""
+        if sep_bo_name_end + 1 < sep_bo_rest_length then
+            set sep_bo_second to text.slice(sep_bo_rest, sep_bo_name_end + 1, 1)
+        end
         if sep_bo_first is ":" then
             if sep_bo_second is "-" then
                 if sep_bo_nonempty then
                     give back {kind: "literal", text: sep_bo_value}
                 end
-                give back {kind: "word", start: sep_bo_name_end + 2, stop: sep_bo_expression_stop}
+                give back _word_outcome(sep_bo_open, sep_bo_rest_length, sep_bo_name_end + 2, sep_bo_close)
             end
             if sep_bo_second is "+" then
                 if sep_bo_nonempty then
-                    give back {kind: "word", start: sep_bo_name_end + 2, stop: sep_bo_expression_stop}
+                    give back _word_outcome(sep_bo_open, sep_bo_rest_length, sep_bo_name_end + 2, sep_bo_close)
                 end
                 give back {kind: "literal", text: ""}
             end
@@ -379,13 +446,13 @@ module sys_env_path
                 if sep_bo_nonempty then
                     give back {kind: "literal", text: sep_bo_value}
                 end
-                give back {kind: "assign", name: sep_bo_name, start: sep_bo_name_end + 2, stop: sep_bo_expression_stop}
+                give back _assign_outcome(sep_bo_open, sep_bo_rest_length, sep_bo_name_end + 2, sep_bo_close, sep_bo_name)
             end
             if sep_bo_second is "?" then
                 if sep_bo_nonempty then
                     give back {kind: "literal", text: sep_bo_value}
                 end
-                set sep_bo_message to text.slice(sep_bo_source, sep_bo_name_end + 2, sep_bo_expression_stop - sep_bo_name_end - 2)
+                set sep_bo_message to _tokens_range_text(sep_bo_tokens, sep_bo_open, 1 + sep_bo_name_end + 2, sep_bo_close)
                 if sep_bo_message is "" then
                     set sep_bo_message to sep_bo_name + " is unset or empty"
                 end
@@ -395,29 +462,28 @@ module sys_env_path
             if sep_bo_found then
                 give back {kind: "literal", text: sep_bo_value}
             end
-            give back {kind: "word", start: sep_bo_name_end + 1, stop: sep_bo_expression_stop}
+            give back _word_outcome(sep_bo_open, sep_bo_rest_length, sep_bo_name_end + 1, sep_bo_close)
         else if sep_bo_first is "+" then
             if sep_bo_found then
-                give back {kind: "word", start: sep_bo_name_end + 1, stop: sep_bo_expression_stop}
+                give back _word_outcome(sep_bo_open, sep_bo_rest_length, sep_bo_name_end + 1, sep_bo_close)
             end
             give back {kind: "literal", text: ""}
         else if sep_bo_first is "=" then
             if sep_bo_found then
                 give back {kind: "literal", text: sep_bo_value}
             end
-            give back {kind: "assign", name: sep_bo_name, start: sep_bo_name_end + 1, stop: sep_bo_expression_stop}
+            give back _assign_outcome(sep_bo_open, sep_bo_rest_length, sep_bo_name_end + 1, sep_bo_close, sep_bo_name)
         else if sep_bo_first is "?" then
             if sep_bo_found then
                 give back {kind: "literal", text: sep_bo_value}
             end
-            set sep_bo_message to text.slice(sep_bo_source, sep_bo_name_end + 1, sep_bo_expression_stop - sep_bo_name_end - 1)
+            set sep_bo_message to _tokens_range_text(sep_bo_tokens, sep_bo_open, 1 + sep_bo_name_end + 1, sep_bo_close)
             if sep_bo_message is "" then
                 set sep_bo_message to sep_bo_name + " is unset"
             end
             _sep_fail(sep_bo_message)
         end
-        set sep_bo_expression to text.slice(sep_bo_source, sep_bo_expression_start, sep_bo_expression_stop - sep_bo_expression_start)
-        _sep_fail("malformed variable expansion $" + "{" + sep_bo_expression + "}")
+        _sep_fail("malformed variable expansion $" + "{" + _tokens_range_text(sep_bo_tokens, sep_bo_open, 1, sep_bo_close) + "}")
         give back {kind: "literal", text: ""}
     end
 
@@ -439,9 +505,30 @@ module sys_env_path
         give back text.join(sep_jcf_parts, "")
     end
 
+    to _push_text_frame(sep_ptf_pending, sep_ptf_tokens, sep_ptf_start_token, sep_ptf_start_offset, sep_ptf_stop_token)
+        set sep_ptf_token to sep_ptf_start_token
+        set sep_ptf_offset to sep_ptf_start_offset
+        while sep_ptf_token < sep_ptf_stop_token
+            if sep_ptf_offset < length(sep_ptf_tokens[sep_ptf_token]) then
+                give back collections.push_right(sep_ptf_pending, {kind: "text", start_token: sep_ptf_token, start_offset: sep_ptf_offset, stop_token: sep_ptf_stop_token})
+            end
+            set sep_ptf_token to sep_ptf_token + 1
+            set sep_ptf_offset to 0
+        end
+        give back sep_ptf_pending
+    end
+
     to _expand_text(sep_et_source, sep_et_base, sep_et_base_names, sep_et_base_values)
-        set sep_et_brace_map to _brace_map(sep_et_source)
-        set sep_et_pending to collections.deque([{kind: "text", start: 0, stop: length(sep_et_source)}])
+        if not text.contains(sep_et_source, "$") and not text.contains(sep_et_source, "\\") then
+            give back sep_et_source
+        end
+        set sep_et_specials to text.count(sep_et_source, "$") + text.count(sep_et_source, "\\") + text.count(sep_et_source, "{") + text.count(sep_et_source, "}")
+        if sep_et_specials > MAX_EXPANSION_OPERATIONS then
+            _sep_fail("variable expansion is too complex")
+        end
+        set sep_et_tokens to _expansion_tokens(sep_et_source)
+        set sep_et_brace_map to _brace_close_map(sep_et_tokens)
+        set sep_et_pending to _push_text_frame(collections.deque([]), sep_et_tokens, 0, 0, length(sep_et_tokens))
         set sep_et_chunks to []
         set sep_et_length to 0
         set sep_et_base to sep_et_base
@@ -450,16 +537,13 @@ module sys_env_path
         set sep_et_overlay_names to []
         set sep_et_overlay_values to []
         set sep_et_operations to 0
+        set sep_et_open_cursor to 0
         while length(sep_et_pending) > 0
-            set sep_et_operations to sep_et_operations + 1
-            if sep_et_operations > MAX_EXPANSION_OPERATIONS then
-                _sep_fail("variable expansion is too complex")
-            end
             set sep_et_popped to collections.pop_right(sep_et_pending)
             set sep_et_pending to sep_et_popped.deque
             set sep_et_frame to sep_et_popped.value
             if sep_et_frame.kind is "assign" then
-                set sep_et_assigned to _join_chunks_from(sep_et_chunks, sep_et_frame.start)
+                set sep_et_assigned to _join_chunks_from(sep_et_chunks, sep_et_frame.start_chunk)
                 append("sep_et_overlay_names", sep_et_frame.name)
                 append("sep_et_overlay_values", sep_et_assigned)
                 if length(sep_et_overlay_names) >= ENVIRONMENT_OVERLAY_LIMIT then
@@ -471,97 +555,167 @@ module sys_env_path
                     set sep_et_overlay_values to []
                 end
             else
-                set sep_et_index to sep_et_frame.start
-                set sep_et_stop to sep_et_frame.stop
-                while sep_et_index < sep_et_stop
-                    set sep_et_character to text.slice(sep_et_source, sep_et_index, 1)
-                    if sep_et_character is "\\" then
-                        if sep_et_index + 1 < sep_et_stop then
-                            set sep_et_next_character to text.slice(sep_et_source, sep_et_index + 1, 1)
-                            if sep_et_next_character is "$" or sep_et_next_character is "\\" or sep_et_next_character is "{" or sep_et_next_character is "}" then
-                                set sep_et_length to _checked_output_length(sep_et_length, sep_et_next_character)
-                                append("sep_et_chunks", sep_et_next_character)
-                                set sep_et_index to sep_et_index + 2
-                            else
-                                set sep_et_length to _checked_output_length(sep_et_length, "\\")
-                                append("sep_et_chunks", "\\")
-                                set sep_et_index to sep_et_index + 1
-                            end
-                        else
-                            set sep_et_length to _checked_output_length(sep_et_length, "\\")
-                            append("sep_et_chunks", "\\")
-                            set sep_et_index to sep_et_index + 1
+                set sep_et_token_index to sep_et_frame.start_token
+                set sep_et_offset to sep_et_frame.start_offset
+                while sep_et_token_index < sep_et_frame.stop_token
+                    if sep_et_token_index > 0 then
+                        set sep_et_operations to sep_et_operations + 1
+                        if sep_et_operations > MAX_EXPANSION_OPERATIONS then
+                            _sep_fail("variable expansion is too complex")
                         end
-                    else if sep_et_character is not "$" then
-                        set sep_et_run_start to sep_et_index
-                        while sep_et_index < sep_et_stop
-                            set sep_et_run_character to text.slice(sep_et_source, sep_et_index, 1)
-                            if sep_et_run_character is "$" or sep_et_run_character is "\\" then
-                                break
-                            end
-                            set sep_et_index to sep_et_index + 1
+                    end
+                    set sep_et_token to sep_et_tokens[sep_et_token_index]
+                    set sep_et_token_length to length(sep_et_token)
+                    if sep_et_offset > 0 then
+                        set sep_et_run to text.slice(sep_et_token, sep_et_offset, sep_et_token_length - sep_et_offset)
+                        if sep_et_run is not "" then
+                            set sep_et_length to _checked_output_length(sep_et_length, sep_et_run)
+                            append("sep_et_chunks", sep_et_run)
                         end
-                        set sep_et_run to text.slice(sep_et_source, sep_et_run_start, sep_et_index - sep_et_run_start)
-                        set sep_et_length to _checked_output_length(sep_et_length, sep_et_run)
-                        append("sep_et_chunks", sep_et_run)
+                        set sep_et_token_index to sep_et_token_index + 1
+                        set sep_et_offset to 0
+                    else if sep_et_token_index is 0 then
+                        if sep_et_token is not "" then
+                            set sep_et_length to _checked_output_length(sep_et_length, sep_et_token)
+                            append("sep_et_chunks", sep_et_token)
+                        end
+                        set sep_et_token_index to sep_et_token_index + 1
                     else
-                        if sep_et_index + 1 >= sep_et_stop then
-                            set sep_et_length to _checked_output_length(sep_et_length, "$")
-                            append("sep_et_chunks", "$")
-                            set sep_et_index to sep_et_index + 1
-                        else
-                            set sep_et_next_character to text.slice(sep_et_source, sep_et_index + 1, 1)
-                            if sep_et_next_character is "$" then
-                                set sep_et_length to _checked_output_length(sep_et_length, "$")
-                                append("sep_et_chunks", "$")
-                                set sep_et_index to sep_et_index + 2
-                            else if sep_et_next_character is "{" then
-                                set sep_et_open to sep_et_index + 1
-                                set sep_et_close to _brace_close(sep_et_brace_map, sep_et_open)
-                                if sep_et_close is nothing then
-                                    _sep_fail("unterminated variable expansion")
-                                end
-                                set sep_et_outcome to _braced_outcome(sep_et_base, sep_et_overlay_names, sep_et_overlay_values, sep_et_source, sep_et_index + 2, sep_et_close)
-                                if sep_et_outcome.kind is "word" then
-                                    set sep_et_remainder_start to sep_et_close + 1
-                                    if sep_et_remainder_start < sep_et_stop then
-                                        set sep_et_pending to collections.push_right(sep_et_pending, {kind: "text", start: sep_et_remainder_start, stop: sep_et_stop})
+                        set sep_et_special to text.slice(sep_et_token, 0, 1)
+                        set sep_et_rest to text.slice(sep_et_token, 1, sep_et_token_length - 1)
+                        if sep_et_special is "\\" then
+                            if sep_et_token_length > 1 then
+                                set sep_et_next_character to text.slice(sep_et_rest, 0, 1)
+                                if sep_et_next_character is "$" or sep_et_next_character is "\\" or sep_et_next_character is "{" or sep_et_next_character is "}" then
+                                    set sep_et_length to _checked_output_length(sep_et_length, sep_et_next_character)
+                                    append("sep_et_chunks", sep_et_next_character)
+                                    set sep_et_remainder to text.slice(sep_et_rest, 1, length(sep_et_rest) - 1)
+                                    if sep_et_remainder is not "" then
+                                        set sep_et_length to _checked_output_length(sep_et_length, sep_et_remainder)
+                                        append("sep_et_chunks", sep_et_remainder)
                                     end
-                                    set sep_et_pending to collections.push_right(sep_et_pending, {kind: "text", start: sep_et_outcome.start, stop: sep_et_outcome.stop})
-                                    set sep_et_index to sep_et_stop
-                                    break
-                                else if sep_et_outcome.kind is "assign" then
-                                    set sep_et_remainder_start to sep_et_close + 1
-                                    if sep_et_remainder_start < sep_et_stop then
-                                        set sep_et_pending to collections.push_right(sep_et_pending, {kind: "text", start: sep_et_remainder_start, stop: sep_et_stop})
-                                    end
-                                    set sep_et_pending to collections.push_right(sep_et_pending, {kind: "assign", name: sep_et_outcome.name, start: length(sep_et_chunks)})
-                                    set sep_et_pending to collections.push_right(sep_et_pending, {kind: "text", start: sep_et_outcome.start, stop: sep_et_outcome.stop})
-                                    set sep_et_index to sep_et_stop
-                                    break
                                 else
-                                    set sep_et_length to _checked_output_length(sep_et_length, sep_et_outcome.text)
-                                    append("sep_et_chunks", sep_et_outcome.text)
-                                    set sep_et_index to sep_et_close + 1
+                                    set sep_et_length to _checked_output_length(sep_et_length, "\\")
+                                    append("sep_et_chunks", "\\")
+                                    set sep_et_length to _checked_output_length(sep_et_length, sep_et_rest)
+                                    append("sep_et_chunks", sep_et_rest)
                                 end
-                            else if _is_name_start(sep_et_next_character) then
-                                set sep_et_name_end to sep_et_index + 1
-                                while sep_et_name_end < sep_et_stop
-                                    if not _is_name_character(text.slice(sep_et_source, sep_et_name_end, 1)) then
-                                        break
-                                    end
-                                    set sep_et_name_end to sep_et_name_end + 1
-                                end
-                                set sep_et_name to text.slice(sep_et_source, sep_et_index + 1, sep_et_name_end - sep_et_index - 1)
-                                set sep_et_entry to _environment_lookup(sep_et_base, sep_et_overlay_names, sep_et_overlay_values, sep_et_name)
-                                set sep_et_length to _checked_output_length(sep_et_length, sep_et_entry.value)
-                                append("sep_et_chunks", sep_et_entry.value)
-                                set sep_et_index to sep_et_name_end
+                                set sep_et_token_index to sep_et_token_index + 1
                             else
-                                set sep_et_length to _checked_output_length(sep_et_length, "$")
-                                append("sep_et_chunks", "$")
-                                set sep_et_index to sep_et_index + 1
+                                if sep_et_token_index + 1 < sep_et_frame.stop_token then
+                                    set sep_et_next_token to sep_et_tokens[sep_et_token_index + 1]
+                                    set sep_et_next_special to text.slice(sep_et_next_token, 0, 1)
+                                    if sep_et_next_special is "$" or sep_et_next_special is "\\" or sep_et_next_special is "{" or sep_et_next_special is "}" then
+                                        set sep_et_length to _checked_output_length(sep_et_length, sep_et_next_special)
+                                        append("sep_et_chunks", sep_et_next_special)
+                                        set sep_et_remainder to text.slice(sep_et_next_token, 1, length(sep_et_next_token) - 1)
+                                        if sep_et_remainder is not "" then
+                                            set sep_et_length to _checked_output_length(sep_et_length, sep_et_remainder)
+                                            append("sep_et_chunks", sep_et_remainder)
+                                        end
+                                        set sep_et_token_index to sep_et_token_index + 2
+                                    else
+                                        set sep_et_length to _checked_output_length(sep_et_length, "\\")
+                                        append("sep_et_chunks", "\\")
+                                        set sep_et_token_index to sep_et_token_index + 1
+                                    end
+                                else
+                                    set sep_et_length to _checked_output_length(sep_et_length, "\\")
+                                    append("sep_et_chunks", "\\")
+                                    set sep_et_token_index to sep_et_token_index + 1
+                                end
                             end
+                            set sep_et_offset to 0
+                        else if sep_et_special is "$" then
+                            if sep_et_token_length > 1 then
+                                if _is_name_start(text.slice(sep_et_rest, 0, 1)) then
+                                    set sep_et_name_end to _name_end_in_text(sep_et_rest, no)
+                                    set sep_et_name to text.slice(sep_et_rest, 0, sep_et_name_end)
+                                    set sep_et_entry to _environment_lookup(sep_et_base, sep_et_overlay_names, sep_et_overlay_values, sep_et_name)
+                                    set sep_et_length to _checked_output_length(sep_et_length, sep_et_entry.value)
+                                    append("sep_et_chunks", sep_et_entry.value)
+                                    set sep_et_remainder to text.slice(sep_et_rest, sep_et_name_end, length(sep_et_rest) - sep_et_name_end)
+                                    if sep_et_remainder is not "" then
+                                        set sep_et_length to _checked_output_length(sep_et_length, sep_et_remainder)
+                                        append("sep_et_chunks", sep_et_remainder)
+                                    end
+                                else
+                                    set sep_et_length to _checked_output_length(sep_et_length, "$")
+                                    append("sep_et_chunks", "$")
+                                    set sep_et_length to _checked_output_length(sep_et_length, sep_et_rest)
+                                    append("sep_et_chunks", sep_et_rest)
+                                end
+                                set sep_et_token_index to sep_et_token_index + 1
+                            else
+                                if sep_et_token_index + 1 < sep_et_frame.stop_token then
+                                    set sep_et_next_token to sep_et_tokens[sep_et_token_index + 1]
+                                    set sep_et_next_special to text.slice(sep_et_next_token, 0, 1)
+                                    if sep_et_next_special is "$" then
+                                        set sep_et_length to _checked_output_length(sep_et_length, "$")
+                                        append("sep_et_chunks", "$")
+                                        set sep_et_remainder to text.slice(sep_et_next_token, 1, length(sep_et_next_token) - 1)
+                                        if sep_et_remainder is not "" then
+                                            set sep_et_length to _checked_output_length(sep_et_length, sep_et_remainder)
+                                            append("sep_et_chunks", sep_et_remainder)
+                                        end
+                                        set sep_et_token_index to sep_et_token_index + 2
+                                    else if sep_et_next_special is "{" then
+                                        set sep_et_open to sep_et_token_index + 1
+                                        while sep_et_open_cursor < length(sep_et_brace_map.opens)
+                                            if sep_et_brace_map.opens[sep_et_open_cursor] < sep_et_open then
+                                                set sep_et_open_cursor to sep_et_open_cursor + 1
+                                            else
+                                                break
+                                            end
+                                        end
+                                        set sep_et_close to nothing
+                                        if sep_et_open_cursor < length(sep_et_brace_map.opens) then
+                                            if sep_et_brace_map.opens[sep_et_open_cursor] is sep_et_open then
+                                                set sep_et_close to sep_et_brace_map.closes[sep_et_open_cursor]
+                                            end
+                                        end
+                                        if sep_et_close is nothing then
+                                            _sep_fail("unterminated variable expansion")
+                                        end
+                                        set sep_et_outcome to _braced_outcome(sep_et_base, sep_et_overlay_names, sep_et_overlay_values, sep_et_tokens, sep_et_open, sep_et_close)
+                                        if sep_et_outcome.kind is "word" then
+                                            set sep_et_pending to _push_text_frame(sep_et_pending, sep_et_tokens, sep_et_close, 1, sep_et_frame.stop_token)
+                                            set sep_et_pending to _push_text_frame(sep_et_pending, sep_et_tokens, sep_et_outcome.start_token, sep_et_outcome.start_offset, sep_et_outcome.stop_token)
+                                            set sep_et_token_index to sep_et_frame.stop_token
+                                            set sep_et_offset to 0
+                                            break
+                                        else if sep_et_outcome.kind is "assign" then
+                                            set sep_et_pending to _push_text_frame(sep_et_pending, sep_et_tokens, sep_et_close, 1, sep_et_frame.stop_token)
+                                            set sep_et_pending to collections.push_right(sep_et_pending, {kind: "assign", name: sep_et_outcome.name, start_chunk: length(sep_et_chunks)})
+                                            set sep_et_pending to _push_text_frame(sep_et_pending, sep_et_tokens, sep_et_outcome.start_token, sep_et_outcome.start_offset, sep_et_outcome.stop_token)
+                                            set sep_et_token_index to sep_et_frame.stop_token
+                                            set sep_et_offset to 0
+                                            break
+                                        else
+                                            set sep_et_length to _checked_output_length(sep_et_length, sep_et_outcome.text)
+                                            append("sep_et_chunks", sep_et_outcome.text)
+                                            set sep_et_token_index to sep_et_close
+                                            set sep_et_offset to 1
+                                        end
+                                    else
+                                        set sep_et_length to _checked_output_length(sep_et_length, "$")
+                                        append("sep_et_chunks", "$")
+                                        set sep_et_token_index to sep_et_token_index + 1
+                                    end
+                                else
+                                    set sep_et_length to _checked_output_length(sep_et_length, "$")
+                                    append("sep_et_chunks", "$")
+                                    set sep_et_token_index to sep_et_token_index + 1
+                                end
+                            end
+                        else
+                            set sep_et_length to _checked_output_length(sep_et_length, sep_et_special)
+                            append("sep_et_chunks", sep_et_special)
+                            if sep_et_rest is not "" then
+                                set sep_et_length to _checked_output_length(sep_et_length, sep_et_rest)
+                                append("sep_et_chunks", sep_et_rest)
+                            end
+                            set sep_et_token_index to sep_et_token_index + 1
                         end
                     end
                 end
@@ -634,31 +788,12 @@ module sys_env_path
         if sep_n_source is "" then
             give back "."
         end
-        set sep_n_absolute to no
-        if _char_at(sep_n_source, 0, length(sep_n_source)) is "/" then
-            set sep_n_absolute to yes
-        end
+        set sep_n_absolute to text.starts_with(sep_n_source, "/")
+        set sep_n_segments to _checked_split(sep_n_source, "/")
         set sep_n_stack to collections.deque([])
         set sep_n_index to 0
-        set sep_n_total to length(sep_n_source)
-        while sep_n_index < sep_n_total
-            while sep_n_index < sep_n_total
-                if _char_at(sep_n_source, sep_n_index, sep_n_total) is not "/" then
-                    break
-                end
-                set sep_n_index to sep_n_index + 1
-            end
-            if sep_n_index >= sep_n_total then
-                break
-            end
-            set sep_n_start to sep_n_index
-            while sep_n_index < sep_n_total
-                if _char_at(sep_n_source, sep_n_index, sep_n_total) is "/" then
-                    break
-                end
-                set sep_n_index to sep_n_index + 1
-            end
-            set sep_n_segment to text.slice(sep_n_source, sep_n_start, sep_n_index - sep_n_start)
+        while sep_n_index < length(sep_n_segments)
+            set sep_n_segment to sep_n_segments[sep_n_index]
             if sep_n_segment is "." then
                 set sep_n_segment to ""
             else if sep_n_segment is ".." then
@@ -683,6 +818,7 @@ module sys_env_path
                 end
                 set sep_n_stack to collections.push_right(sep_n_stack, sep_n_segment)
             end
+            set sep_n_index to sep_n_index + 1
         end
         set sep_n_components to []
         while length(sep_n_stack) > 0
@@ -712,10 +848,7 @@ module sys_env_path
 
     to is_absolute(sep_ia_path)
         set sep_ia_source to _require_text(sep_ia_path, "path")
-        if _char_at(sep_ia_source, 0, length(sep_ia_source)) is "/" then
-            give back yes
-        end
-        give back no
+        give back text.starts_with(sep_ia_source, "/")
     end
 
     export split_path, split_path_with, join_path, join_path_with, normalize, expand_vars, is_absolute

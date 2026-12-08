@@ -181,12 +181,15 @@ enforces explicit, catchable limits:
 | :--- | :--- | :--- |
 | `MAX_TEXT_LENGTH` | 8,388,608 characters | Path lists, paths, separators, path entries, environment keys and values |
 | `MAX_ENVIRONMENT_ENTRIES` | 100,000 | Record and `NAME=VALUE` list environments |
-| `MAX_PATH_ENTRIES` | 1,000,000 | Split results, joined entry lists, normalized components |
-| `MAX_EXPANSION_OPERATIONS` | 100,000 | Nested default, alternate, and assignment frames |
+| `MAX_PATH_ENTRIES` | 1,000,000 | Split results, joined entry lists, slash-separated normalization segments, and normalized components |
+| `MAX_EXPANSION_OPERATIONS` | 100,000 | Expansion syntax events, variable substitutions, escapes, brace opens, and nested expansion frames |
 
 Inputs below the limits keep their complete POSIX behavior. Inputs above a
 limit raise a package-prefixed runtime error instead of returning or continuing
-with an unbounded result.
+with an unbounded result. Path normalization and variable expansion use linear
+token and segment scans rather than per-character source slicing, so large
+accepted inputs stay bounded. Expansion syntax is counted before tokenization,
+and unmatched brace depth is bounded before stack state is allocated.
 
 ## Tests
 
@@ -194,6 +197,7 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/sys_env_path_test.rb
+rb test tests/sys_env_path_hardening_test.rbl
 ```
 
 The suite covers nominal PATH splitting and joining, round-trip invariants,
@@ -210,3 +214,11 @@ entries, `=` inside list values, malformed environments and expansions,
 non-mutation guarantees, 2,000-entry round trips, 1,000-deep normalization
 chains, 2,000 substitutions, 100 nested defaults, 500-entry environments,
 4,096-character variable names, and bounded repeated malformed expansions.
+
+The canonical `.rbl` hardening file also exercises the exact and over-limit
+boundaries for text length, split entries, joined output, and environment
+entries; accepted near-limit normalization and substitution scans with bounded
+wall-clock checks; early rejection of excessive expansion syntax; assignment-
+overlay folding at the 256-entry fold boundary; deterministic last-wins
+duplicate environment records; underscore-prefixed and digit-bearing variable
+names; and an end-to-end expand/split/normalize/join PATH workflow.
