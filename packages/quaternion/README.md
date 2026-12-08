@@ -161,7 +161,36 @@ Non-quaternion arguments, records missing a numeric `w`, `x`, `y`, or `z`
 field, lists whose length is not four, lists containing non-number elements,
 non-number scalar factors, zero-norm normalization or inversion, zero axis
 vectors, malformed vectors, and negative tolerances all raise a Redblue
-runtime error. Tests exercise these cases with `try` / `catch`.
+runtime error. Numeric parts are also checked by defensive finite-number
+guards, but Redblue already rejects non-finite literals and the arithmetic
+results that would produce `inf` or `NaN` before such a value can reach these
+guards. That branch is therefore defense in depth rather than a separately
+exercisable path; tests exercise the reachable rejection cases with `try` /
+`catch`.
+
+## Hardening
+
+Norm, normalization, inversion, and axis normalization scale by the largest
+absolute component first, so tiny and huge quaternions avoid premature
+overflow or underflow. Dot products and Hamilton products decompose every
+factor into a mantissa and a power-of-two exponent, partition the resulting
+terms by magnitude, and accumulate each partition with Neumaier compensation.
+This keeps small representable terms after huge cancellation and allows
+intermediate products above the floating-point ceiling when the final result is
+finite. Vector rotation builds the rotation-matrix coefficients with the same
+compensated accumulation, snaps sub-epsilon coefficients to zero so canonical
+quarter and half turns stay exact, and then applies the matrix with the same
+mixed-scale summation. Inverse divides by the squared norm before applying the
+component scale, keeping the `1.4e-309` multi-component band representable.
+`close` compares opposite-sign components without subtracting them directly,
+so extreme values such as `1e308` and `-1e308` return `no` for a small
+tolerance instead of raising. The package exports only the documented public
+functions; internal validation helpers remain private.
+
+The test suite includes Hamilton algebra identities, malformed-input and error
+paths across every public entry point, axis-angle and rotation spec checks,
+overflow-safe tolerance cases, and bounded stress runs (inverse round trips,
+unit multiplications, rotation length sweeps, and angle sweeps).
 
 ## Attribution
 

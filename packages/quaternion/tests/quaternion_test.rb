@@ -864,3 +864,534 @@ test "close accepts list quaternions and rejects non-number tolerances"
     end
     expect all_rejected to be yes
 end
+
+test "multiply follows the cyclic imaginary unit rules"
+    import quaternion to Q
+    set qi to Q.new(0, 1, 0, 0)
+    set qj to Q.new(0, 0, 1, 0)
+    set qk to Q.new(0, 0, 0, 1)
+    expect Q.same(Q.multiply(qj, qk), qi) to be yes
+    expect Q.same(Q.multiply(qk, qi), qj) to be yes
+    expect Q.same(Q.multiply(qj, qi), Q.scale(qk, -1)) to be yes
+    expect Q.same(Q.multiply(qk, qj), Q.scale(qi, -1)) to be yes
+    expect Q.same(Q.multiply(qi, qk), Q.scale(qj, -1)) to be yes
+end
+
+test "multiply is not commutative in general"
+    import quaternion to Q
+    set qa to Q.new(1, 2, 3, 4)
+    set qb to Q.new(5, -6, 7, -8)
+    expect Q.same(Q.multiply(qa, qb), Q.multiply(qb, qa)) to be no
+end
+
+test "conjugate of a product reverses the factors"
+    import quaternion to Q
+    set qa to Q.new(1, 2, -3, 4)
+    set qb to Q.new(-5, 6, 7, -8)
+    set left to Q.conjugate(Q.multiply(qa, qb))
+    set right to Q.multiply(Q.conjugate(qb), Q.conjugate(qa))
+    expect Q.close(left, right, 0.000000001) to be yes
+end
+
+test "dot of a quaternion with itself equals norm squared"
+    import quaternion to Q
+    set values to [[1, 2, 3, 4], [-1, 0.5, -2.25, 7], [0, 0, 0, 0], [1e150, 0, 0, 0]]
+    for each value in values
+        expect Q.dot(value, value) to be Q.norm_squared(value)
+    end
+end
+
+test "norm_squared is multiplicative for moderate quaternions"
+    import quaternion to Q
+    set qa to Q.new(1, 2, 3, 4)
+    set qb to Q.new(5, 6, 7, 8)
+    set left to Q.norm_squared(Q.multiply(qa, qb))
+    set right to Q.norm_squared(qa) * Q.norm_squared(qb)
+    expect math.abs(left - right) < 0.000001 to be yes
+end
+
+test "norm is dominated by the largest mixed component"
+    import quaternion to Q
+    expect Q.norm(Q.new(1e200, 1, 1, 1)) to be 1e200
+    expect Q.norm(Q.new(1e-200, 1e-200, 0, 0)) > 1e-200 to be yes
+    expect Q.norm(Q.new(0, 0, -1e200, 1e-200)) to be 1e200
+end
+
+test "normalize of a scaled quaternion keeps the same direction"
+    import quaternion to Q
+    set q to Q.new(1, -2, 3, -4)
+    set base to Q.normalize(q)
+    set positive to Q.normalize(Q.scale(q, 7.5))
+    set negative to Q.normalize(Q.scale(q, -2.5))
+    expect Q.close(positive, base, 0.000000001) to be yes
+    expect Q.close(negative, Q.scale(base, -1), 0.000000001) to be yes
+end
+
+test "normalize is idempotent"
+    import quaternion to Q
+    set n to Q.normalize(Q.new(-3, 4, 12, -84))
+    expect Q.close(Q.normalize(n), n, 0.000000001) to be yes
+end
+
+test "normalize handles mixed extreme components"
+    import quaternion to Q
+    set n to Q.normalize(Q.new(1e200, 1e-200, -1e150, 0))
+    expect math.abs(Q.norm(n) - 1) < 0.000000001 to be yes
+    expect math.abs(n.w - 1) < 0.000000001 to be yes
+end
+
+test "inverse is an involution for moderate quaternions"
+    import quaternion to Q
+    set values to [[1, 2, 3, 4], [-3, 0, 0, 0], [0, 1, 0, 0], [0.5, -1.5, 2.5, -3.5]]
+    for each value in values
+        set inverted to Q.inverse(value)
+        expect Q.close(Q.inverse(inverted), value, 0.000000001) to be yes
+    end
+end
+
+test "inverse of a pure imaginary unit is its negative"
+    import quaternion to Q
+    expect Q.same(Q.inverse(Q.new(0, 1, 0, 0)), Q.new(0, -1, 0, 0)) to be yes
+    expect Q.same(Q.inverse(Q.new(0, 0, 1, 0)), Q.new(0, 0, -1, 0)) to be yes
+    expect Q.same(Q.inverse(Q.new(0, 0, 0, 1)), Q.new(0, 0, 0, -1)) to be yes
+end
+
+test "inverse of a nonzero real quaternion is its reciprocal"
+    import quaternion to Q
+    expect Q.close(Q.inverse(Q.new(4, 0, 0, 0)), Q.new(0.25, 0, 0, 0), 0.000000001) to be yes
+    expect Q.close(Q.inverse(Q.new(-0.5, 0, 0, 0)), Q.new(-2, 0, 0, 0), 0.000000001) to be yes
+end
+
+test "from_axis_angle builds the expected quarter turns about each axis"
+    import quaternion to Q
+    set half to 0.7071067811865476
+    set qx to Q.from_axis_angle([1, 0, 0], 1.5707963267948966)
+    set qy to Q.from_axis_angle([0, 1, 0], 1.5707963267948966)
+    set qz to Q.from_axis_angle([0, 0, 1], 1.5707963267948966)
+    expect Q.close(qx, Q.new(half, half, 0, 0), 0.000000001) to be yes
+    expect Q.close(qy, Q.new(half, 0, half, 0), 0.000000001) to be yes
+    expect Q.close(qz, Q.new(half, 0, 0, half), 0.000000001) to be yes
+end
+
+test "from_axis_angle negates the sine part for negative angles"
+    import quaternion to Q
+    set positive to Q.from_axis_angle([1, 2, 3], 0.9)
+    set negative to Q.from_axis_angle([1, 2, 3], -0.9)
+    expect math.abs(positive.w - negative.w) < 0.000000001 to be yes
+    expect math.abs(positive.x + negative.x) < 0.000000001 to be yes
+    expect math.abs(positive.y + negative.y) < 0.000000001 to be yes
+    expect math.abs(positive.z + negative.z) < 0.000000001 to be yes
+end
+
+test "from_axis_angle adds a full turn as a negated quaternion"
+    import quaternion to Q
+    set base to Q.from_axis_angle([0, 0, 1], 0.6)
+    set full to Q.from_axis_angle([0, 0, 1], 0.6 + 6.283185307179586)
+    expect Q.close(full, Q.scale(base, -1), 0.000000001) to be yes
+end
+
+test "from_axis_angle accepts an axis record and rejects a zero record"
+    import quaternion to Q
+    set q to Q.from_axis_angle({x: 0, y: 0, z: 2}, 1.5707963267948966)
+    expect math.abs(q.z - 0.7071067811865476) < 0.000000001 to be yes
+    set caught to no
+    try
+        Q.from_axis_angle({x: 0, y: 0, z: 0}, 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "rotate restores the vector after applying the inverse rotation"
+    import quaternion to Q
+    set q to Q.from_axis_angle([1, -2, 3], 0.7)
+    set rotated to Q.rotate([4, -5, 6], q)
+    set restored to Q.rotate(rotated, Q.inverse(q))
+    expect math.abs(restored.x - 4) < 0.000000001 to be yes
+    expect math.abs(restored.y + 5) < 0.000000001 to be yes
+    expect math.abs(restored.z - 6) < 0.000000001 to be yes
+end
+
+test "rotate accepts list and record vectors interchangeably"
+    import quaternion to Q
+    set q to Q.from_axis_angle([0, 0, 1], 1.234)
+    set from_list to Q.rotate([1, 2, 3], q)
+    set from_record to Q.rotate({x: 1, y: 2, z: 3}, q)
+    expect math.abs(from_list.x - from_record.x) < 0.000000001 to be yes
+    expect math.abs(from_list.y - from_record.y) < 0.000000001 to be yes
+    expect math.abs(from_list.z - from_record.z) < 0.000000001 to be yes
+end
+
+test "rotate normalizes a non-unit rotation"
+    import quaternion to Q
+    set q to Q.from_axis_angle([0, 0, 1], 1.5707963267948966)
+    set unit_rotation to Q.rotate([1, 0, 0], q)
+    set scaled_rotation to Q.rotate([1, 0, 0], Q.scale(q, 9))
+    expect math.abs(unit_rotation.x - scaled_rotation.x) < 0.000000001 to be yes
+    expect math.abs(unit_rotation.y - scaled_rotation.y) < 0.000000001 to be yes
+    expect math.abs(unit_rotation.z - scaled_rotation.z) < 0.000000001 to be yes
+end
+
+test "successive quarter turns about z compose"
+    import quaternion to Q
+    set eighth to Q.from_axis_angle([0, 0, 1], 0.7853981633974483)
+    set twice to Q.rotate(Q.rotate([1, 0, 0], eighth), eighth)
+    set once to Q.rotate([1, 0, 0], Q.from_axis_angle([0, 0, 1], 1.5707963267948966))
+    expect math.abs(twice.x - once.x) < 0.000000001 to be yes
+    expect math.abs(twice.y - once.y) < 0.000000001 to be yes
+    expect math.abs(twice.z - once.z) < 0.000000001 to be yes
+end
+
+test "combined rotations match multiplying quaternions in order"
+    import quaternion to Q
+    set qa to Q.from_axis_angle([1, 0, 0], 0.3)
+    set qb to Q.from_axis_angle([0, 1, 0], -0.7)
+    set sequential to Q.rotate(Q.rotate([1, 2, 3], qa), qb)
+    set combined to Q.rotate([1, 2, 3], Q.multiply(qb, qa))
+    expect math.abs(sequential.x - combined.x) < 0.000000001 to be yes
+    expect math.abs(sequential.y - combined.y) < 0.000000001 to be yes
+    expect math.abs(sequential.z - combined.z) < 0.000000001 to be yes
+end
+
+test "a full turn leaves a vector unchanged"
+    import quaternion to Q
+    set q to Q.from_axis_angle([1, 2, -3], 6.283185307179586)
+    set r to Q.rotate([7, -8, 9], q)
+    expect math.abs(r.x - 7) < 0.000000001 to be yes
+    expect math.abs(r.y + 8) < 0.000000001 to be yes
+    expect math.abs(r.z - 9) < 0.000000001 to be yes
+end
+
+test "rotate of the zero vector gives the zero vector"
+    import quaternion to Q
+    set q to Q.from_axis_angle([1, 1, 1], 1.1)
+    set r to Q.rotate([0, 0, 0], q)
+    expect math.abs(r.x) < 0.000000001 to be yes
+    expect math.abs(r.y) < 0.000000001 to be yes
+    expect math.abs(r.z) < 0.000000001 to be yes
+end
+
+test "close compares extreme opposite values without overflowing"
+    import quaternion to Q
+    expect Q.close(Q.new(1e308, 0, 0, 0), Q.new(-1e308, 0, 0, 0), 1) to be no
+    expect Q.close(Q.new(1e308, 0, 0, 0), Q.new(1e308, 0, 0, 0), 0) to be yes
+    expect Q.close(Q.new(1e308, 0, 0, 0), Q.new(-1e308, 0, 0, 0), 1e308) to be no
+    expect Q.close(Q.new(1e308, 0, 0, 0), Q.new(-1e307, 0, 0, 0), 1.2e308) to be yes
+end
+
+test "close is symmetric and exact at zero tolerance"
+    import quaternion to Q
+    set qa to Q.new(1.5, -2.5, 3.5, -4.5)
+    set qb to Q.new(1.5000000005, -2.5, 3.5, -4.5)
+    expect Q.close(qa, qb, 0.000000001) to be Q.close(qb, qa, 0.000000001)
+    expect Q.close(qa, qb, 0) to be no
+    expect Q.close(qa, qa, 0) to be yes
+end
+
+test "zero quaternion arithmetic is well behaved"
+    import quaternion to Q
+    set z to Q.new(0, 0, 0, 0)
+    expect Q.same(Q.add(z, Q.identity()), Q.identity()) to be yes
+    expect Q.same(Q.multiply(z, Q.identity()), z) to be yes
+    expect Q.same(Q.conjugate(z), z) to be yes
+    expect Q.norm(z) to be 0
+    expect Q.norm_squared(z) to be 0
+    set rejected to no
+    try
+        set result to Q.normalize(z)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+
+test "scale by zero yields the zero quaternion"
+    import quaternion to Q
+    expect Q.same(Q.scale(Q.new(1, -2, 3, -4), 0), Q.new(0, 0, 0, 0)) to be yes
+end
+
+test "same treats integer and float representations as equal"
+    import quaternion to Q
+    expect Q.same(Q.new(1, 2, 3, 4), Q.new(1.0, 2.0, 3.0, 4.0)) to be yes
+end
+
+test "records with extra fields are accepted as quaternions"
+    import quaternion to Q
+    set sum to Q.add({w: 1, x: 2, y: 3, z: 4, label: "a"}, {w: 1, x: 1, y: 1, z: 1, label: "b"})
+    expect sum.w to be 2
+    expect sum.x to be 3
+    expect sum.y to be 4
+    expect sum.z to be 5
+end
+
+test "new rejects nested and container parts"
+    import quaternion to Q
+    set invalid to [[1], {x: 1}, "1", yes, no]
+    set all_rejected to yes
+    for each value in invalid
+        set rejected to no
+        try
+            set q to Q.new(value, 2, 3, 4)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "entry points reject malformed list positions"
+    import quaternion to Q
+    set invalid to [[1, 2, 3, "4"], [1, 2, nothing, 4], [1, [2], 3, 4], [1, 2, 3, yes]]
+    set all_rejected to yes
+    for each value in invalid
+        set rejected to no
+        try
+            Q.conjugate(value)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+        set rejected to no
+        try
+            Q.norm(value)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+        set rejected to no
+        try
+            Q.normalize(value)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+        set rejected to no
+        try
+            Q.inverse(value)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "from_axis_angle rejects non-number angle types"
+    import quaternion to Q
+    set invalid to [[1], {value: 1}, "1", yes, no, nothing]
+    set all_rejected to yes
+    for each angle in invalid
+        set rejected to no
+        try
+            set q to Q.from_axis_angle([0, 0, 1], angle)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "rotate rejects vectors with malformed positions"
+    import quaternion to Q
+    set invalid to [[1, 2, "3"], [1, nothing, 3], [1, [2], 3], [1, 2, yes]]
+    set all_rejected to yes
+    for each vector in invalid
+        set rejected to no
+        try
+            set result to Q.rotate(vector, Q.identity())
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "two hundred quaternion inverse round trips stay within tolerance"
+    import quaternion to Q
+    set all_ok to yes
+    set index to 1
+    while index <= 200
+        set q to Q.new(index, index + 1, index + 2, index + 3)
+        set inverted to Q.inverse(q)
+        if not Q.close(Q.multiply(q, inverted), Q.identity(), 0.000000001) then
+            set all_ok to no
+        end
+        if not Q.close(Q.multiply(inverted, q), Q.identity(), 0.000000001) then
+            set all_ok to no
+        end
+        set index to index + 1
+    end
+    expect all_ok to be yes
+end
+
+test "one thousand unit multiplications keep a unit quaternion"
+    import quaternion to Q
+    set step to Q.from_axis_angle([1, 2, 3], 0.001)
+    set current to Q.identity()
+    set index to 0
+    while index < 1000
+        set current to Q.multiply(current, step)
+        set index to index + 1
+    end
+    expect math.abs(Q.norm(current) - 1) < 0.000001 to be yes
+    expect Q.close(Q.normalize(current), current, 0.000001) to be yes
+end
+
+test "rotate preserves length across a sweep of rotations and vectors"
+    import quaternion to Q
+    set all_ok to yes
+    set index to 1
+    while index <= 100
+        set q to Q.from_axis_angle([index, index + 1, index + 2], index * 0.1)
+        set v to [index, -2 * index, 0.5 * index]
+        set r to Q.rotate(v, q)
+        set before to math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        set after to math.sqrt(r.x * r.x + r.y * r.y + r.z * r.z)
+        if math.abs(before - after) > 0.000000001 then
+            set all_ok to no
+        end
+        set index to index + 1
+    end
+    expect all_ok to be yes
+end
+
+test "from_axis_angle unit norm holds across an angle sweep"
+    import quaternion to Q
+    set all_ok to yes
+    set index to 0
+    while index < 100
+        set q to Q.from_axis_angle([1, -2, 3], index * 0.1 - 5)
+        if math.abs(Q.norm(q) - 1) > 0.000000001 then
+            set all_ok to no
+        end
+        set index to index + 1
+    end
+    expect all_ok to be yes
+end
+
+test "norm and inverse handle values near the floating point ceiling"
+    import quaternion to Q
+    set diagonal to Q.new(1e308, 1e308, 0, 0)
+    expect Q.norm(diagonal) > 1e308 to be yes
+    expect Q.norm(diagonal) < 1.7e308 to be yes
+    set inverted to Q.inverse(diagonal)
+    expect math.abs(inverted.w - 5e-309) < 1e-315 to be yes
+    expect math.abs(inverted.x + 5e-309) < 1e-315 to be yes
+    expect Q.close(Q.multiply(diagonal, inverted), Q.identity(), 0.000000001) to be yes
+end
+
+test "dot cancels huge opposing components without overflowing"
+    import quaternion to Q
+    expect Q.dot(Q.new(1e200, 1e200, 0, 0), Q.new(1e200, -1e200, 0, 0)) to be 0
+    expect Q.dot([1e308, 1e308, 0, 0], [1e308, -1e308, 0, 0]) to be 0
+    expect Q.dot([1e154, 0, 0, 0], [1e154, 0, 0, 0]) > 0 to be yes
+    expect Q.dot([1e154, 0, 0, 0], [1e154, 0, 0, 0]) < 1.7e308 to be yes
+end
+
+test "multiply returns representable results for large components"
+    import quaternion to Q
+    set unit_scale to 1e154
+    set left to Q.new(0.5 * unit_scale, 0.5 * unit_scale, 0.5 * unit_scale, -0.5 * unit_scale)
+    set right to Q.new(0.5 * unit_scale, 0.5 * unit_scale, 0.5 * unit_scale, 0.5 * unit_scale)
+    set product to Q.multiply(left, right)
+    set expected to unit_scale * unit_scale
+    expect math.abs(product.w / expected) < 0.000000000001 to be yes
+    expect math.abs(product.x / expected - 1) < 0.000000000001 to be yes
+    expect math.abs(product.y / expected) < 0.000000000001 to be yes
+    expect math.abs(product.z / expected) < 0.000000000001 to be yes
+end
+
+test "rotate handles vectors near the floating point ceiling"
+    import quaternion to Q
+    set q to Q.from_axis_angle([0, 1, 1], 1.5707963267948966)
+    set r to Q.rotate([1e308, -1e308, 1e308], q)
+    expect math.abs(r.x / 1e308 - 1.4142135623730951) < 0.000000000001 to be yes
+    expect math.abs(r.y / 1e308 - 0.7071067811865476) < 0.000000000001 to be yes
+    expect math.abs(r.z / 1e308 + 0.7071067811865476) < 0.000000000001 to be yes
+end
+
+test "inverse handles multi-component subnormal inputs without intermediate overflow"
+    import quaternion to Q
+    set part to 1.4e-309
+    set value to Q.new(part, part, part, part)
+    set inverted to Q.inverse(value)
+    set expected to 1 / (4 * part)
+    expect math.abs(inverted.w / expected - 1) < 0.000000000001 to be yes
+    expect math.abs(inverted.x / expected + 1) < 0.000000000001 to be yes
+    expect math.abs(inverted.y / expected + 1) < 0.000000000001 to be yes
+    expect math.abs(inverted.z / expected + 1) < 0.000000000001 to be yes
+    expect Q.close(Q.multiply(value, inverted), Q.identity(), 0.000000001) to be yes
+end
+
+test "dot preserves a representable term after mixed-scale cancellation"
+    import quaternion to Q
+    expect Q.dot([1e308, 1, 1e308, 0], [1, 1, -1, 0]) to be 1
+    expect Q.dot([1e308, 1, 1e308, 0], [1, 2, -1, 0]) to be 2
+    expect Q.dot([1e308, 1e308, 0, 1], [1e308, -1e308, 0, 1]) to be 1
+    expect Q.dot([1e308, 1e308, 0, 1], [1e308, -1e308, 0, 2]) to be 2
+    expect Q.dot([1e308, 1e308, 0, 3], [1e308, -1e308, 0, 4]) to be 12
+    expect Q.dot([9007199254740992, 1, 9007199254740992, 0], [1, 1, -1, 0]) to be 1
+end
+
+test "multiply preserves low-order terms beside huge cancellation"
+    import quaternion to Q
+    set first to Q.multiply([1e150, 1e150, -1e150, 1e-300], [-1e154, 1e-150, 1e100, 1e154])
+    expect math.abs(first.w / (0 - 1e304) - 1) < 0.000000000001 to be yes
+    expect math.abs(first.x / (0 - 2e304) - 1) < 0.000000000001 to be yes
+    expect math.abs(first.y / 1e250 - 1) < 0.000000000001 to be yes
+    expect math.abs(first.z / 1e304 - 1) < 0.000000000001 to be yes
+    set second to Q.multiply([1e-100, 1e-100, 1, 1], [-1e154, 1e100, 1e154, 1e154])
+    expect math.abs(second.w / (0 - 2e154) - 1) < 0.000000000001 to be yes
+    expect math.abs(second.x / (0 - 1e54) - 1) < 0.000000000001 to be yes
+    expect math.abs(second.y / (0 - 1e154) - 1) < 0.000000000001 to be yes
+    expect math.abs(second.z / (0 - 1e154) - 1) < 0.000000000001 to be yes
+end
+
+test "multiply keeps representable partial sums finite"
+    import quaternion to Q
+    set product to Q.multiply([1e154, 1e154, 1e154, 1e154], [5e153, 5e153, 5e153, 1e154])
+    expect math.abs(product.w / (0 - 1.5e308) - 1) < 0.000000000001 to be yes
+    expect math.abs(product.x / 1.5e308 - 1) < 0.000000000001 to be yes
+    expect math.abs(product.y / 5e307 - 1) < 0.000000000001 to be yes
+    expect math.abs(product.z / 1.5e308 - 1) < 0.000000000001 to be yes
+end
+
+test "rotate keeps small components when huge terms cancel"
+    import quaternion to Q
+    set quarter to Q.from_axis_angle([0, 0, 1], 1.5707963267948966)
+    set turned to Q.rotate([1e308, 1, 1], quarter)
+    expect math.abs(turned.x + 1) < 0.000000001 to be yes
+    expect math.abs(turned.y / 1e308 - 1) < 0.000000000001 to be yes
+    expect math.abs(turned.z - 1) < 0.000000001 to be yes
+    set half to Q.from_axis_angle([0, 0, 1], 3.141592653589793)
+    set reversed to Q.rotate([1e308, 1, 1], half)
+    expect math.abs(reversed.x / (0 - 1e308) - 1) < 0.000000000001 to be yes
+    expect math.abs(reversed.y + 1) < 0.000000001 to be yes
+    expect math.abs(reversed.z - 1) < 0.000000001 to be yes
+end
+
+test "dot and norm_squared agree for mixed-magnitude values"
+    import quaternion to Q
+    set values to [[1e154, 1e150, -1e100, 1], [1e-150, 1, -1e-100, 1e-300], [1e154, 0, 0, 0]]
+    for each value in values
+        expect Q.dot(value, value) to be Q.norm_squared(value)
+    end
+end
