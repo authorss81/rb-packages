@@ -184,3 +184,44 @@ test "additional Unicode full-fold expansions keep original positions"
 
     expect M.fuzzy_match("B", "éB").boundary_bonus to be 3
 end
+
+test "byte offsets accumulate across multi-byte and astral prefixes"
+    import cli_fuzzy_match to M
+
+    expect M.match_positions("b", "é😀b") to be [6]
+    expect M.match_positions("😀b", "a😀b") to be [1, 5]
+    expect M.match_positions("é", "😀é") to be [4]
+    expect M.match_positions("z", "日本語z") to be [9]
+    expect M.fuzzy_match("b", "é😀b").char_positions to be [2]
+end
+
+test "camelCase and separator boundaries earn boundary bonuses"
+    import cli_fuzzy_match to M
+
+    set camel to M.fuzzy_match("fb", "fooBar")
+    expect camel.matched to be yes
+    expect camel.positions to be [0, 3]
+    expect camel.boundary_bonus to be 3
+
+    expect M.fuzzy_match("b", "a.b").boundary_bonus to be 3
+    expect M.fuzzy_match("b", "a b").boundary_bonus to be 3
+    expect M.fuzzy_match("b", "a_b").boundary_bonus to be 3
+    expect M.fuzzy_match("b", "a/b").boundary_bonus to be 3
+    expect M.fuzzy_match("b", "ab").boundary_bonus to be 0
+end
+
+test "case-fold expansions work in both pattern and candidate"
+    import cli_fuzzy_match to M
+
+    expect M.fuzzy_match("ss", "ß").matched to be yes
+    expect M.match_positions("ss", "ß") to be [0]
+    expect M.fuzzy_match("ſ", "S").matched to be yes
+    expect M.fuzzy_match("ς", "Σ").matched to be yes
+    expect M.fuzzy_match("STRASSE", "straße").boundary_bonus >= 0 to be yes
+
+    set ranked to M.fuzzy_filter("x", [{text: "ax"}, {text: "bx"}, {text: "cx"}], {limit: 2})
+    expect length(ranked) to be 2
+    expect ranked[0].index to be 0
+    expect ranked[1].index to be 1
+    expect ranked[0].value.text to be "ax"
+end
