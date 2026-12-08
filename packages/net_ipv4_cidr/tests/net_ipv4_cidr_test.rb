@@ -535,6 +535,22 @@ test "hardening: explicit prefix must agree with an embedded CIDR prefix"
     expect net_ipv4_cidr.cidr_to_text("192.168.1.10/24", 8) to be nothing
 end
 
+test "hardening: record inputs honor explicit prefix agreement"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_ip({ip: "192.168.1.10/24"}, 24) to be [192, 168, 1, 10]
+    expect net_ipv4_cidr.parse_ip({ip: "192.168.1.10/24"}, 16) to be nothing
+    expect net_ipv4_cidr.parse_ip({address: "192.168.1.10/255.255.255.0"}, 24) to be [192, 168, 1, 10]
+    expect net_ipv4_cidr.parse_ip({address: "192.168.1.10/255.255.255.0"}, 23) to be nothing
+    expect net_ipv4_cidr.parse_ip({ip: "192.168.1.10"}, 24) to be [192, 168, 1, 10]
+    expect net_ipv4_cidr.parse_ip({ip: "192.168.1.10"}, 33) to be nothing
+    expect net_ipv4_cidr.parse_ip({ip: {ip: "192.168.1.10/24"}}, 24) to be [192, 168, 1, 10]
+    expect net_ipv4_cidr.parse_ip({ip: {ip: "192.168.1.10/24"}}, 8) to be nothing
+    expect net_ipv4_cidr.parse_ip({octets: [192, 168, 1, 10]}, 24) to be [192, 168, 1, 10]
+    expect net_ipv4_cidr.parse_ip({ip: "192.168.1.10/24"}) to be [192, 168, 1, 10]
+    expect net_ipv4_cidr.parse_ip({}) to be nothing
+    expect net_ipv4_cidr.parse_ip({ip: "bad/24"}, 24) to be nothing
+end
+
 test "hardening: oversized text is rejected before scanning"
     import net_ipv4_cidr
     to ncid_test_repeat(unit, count)

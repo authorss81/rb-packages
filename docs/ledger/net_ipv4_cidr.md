@@ -34,6 +34,10 @@ symlink):
   field containing CIDR text and an explicit `prefix`, the value is now
   resolved with the same embedded-prefix agreement rule. Previously the CIDR
   text in the address field was rejected even when the prefixes matched.
+- `parse_ip` now unwraps record forms (including nested records) before applying
+  the explicit-prefix agreement rule. `parse_ip({ip: "1.2.3.4/24"}, 16)` returns
+  `nothing` instead of silently ignoring the mismatch, while matching prefixes,
+  netmask/hostmask suffixes, and plain records behave as before.
 
 No public signatures, return shapes, or documented valid inputs were removed.
 
@@ -42,9 +46,10 @@ No public signatures, return shapes, or documented valid inputs were removed.
 `tests/net_ipv4_cidr_test.rb`:
 
 - Existing 27 tests are unchanged and passing.
-- 10 new tests:
+- 11 new tests:
   - ASCII-only boundary trimming with Unicode whitespace rejection;
   - explicit prefix versus embedded CIDR/netmask/hostmask agreement;
+  - record forms (including nested records) honoring explicit-prefix agreement;
   - oversized raw, trimmed, and prefix text rejection with a padded in-budget
     acceptance case;
   - malformed dotted-quad, sign, exponent, hex, separator, repeated-slash,
@@ -66,7 +71,7 @@ No public signatures, return shapes, or documented valid inputs were removed.
 
 ## Verification
 
-- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_test.rb`: 37/37 passing,
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_test.rb`: 38/38 passing,
   exit 0.
 - `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
   `[PASS] Package 'net_ipv4_cidr' passed delta verification (1 test file(s)).`

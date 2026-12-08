@@ -491,6 +491,13 @@ module net_ipv4_cidr
     end
 
     to parse_ip(value, prefix)
+        while is_record(value)
+            set ncid_pi_record_ip to ncid_field_any(value, ["ip", "address", "octets", "addr", "host", "network", "network_addr"], nothing)
+            if ncid_pi_record_ip is nothing then
+                give back nothing
+            end
+            set value to ncid_pi_record_ip
+        end
         if not (prefix is nothing) then
             set ncid_pi_prefix to ncid_prefix_value(prefix)
             if ncid_pi_prefix is nothing then
