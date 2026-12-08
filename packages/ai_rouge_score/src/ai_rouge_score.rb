@@ -4,6 +4,9 @@ module ai_rouge_score
     constant ARS_MAX_REFERENCES to 64
     constant ARS_MAX_WORK_CELLS to 250000
     constant ARS_MAX_BETA to 1000000
+    constant ARS_MAX_INPUT_CHARS to 65536
+    constant ARS_MAX_TOKEN_CHARS to 4096
+    constant ARS_MAX_KEY_CHARS to 2000000
 
     to _ars_fail(reason)
         assert(no, "ai_rouge_score: " + reason)
@@ -25,7 +28,10 @@ module ai_rouge_score
         if is_record(options) then
             for each ars_o_name in names
                 if ars_o_name is in keys(options) then
-                    give back collections.field(options, ars_o_name)
+                    set ars_o_value to collections.field(options, ars_o_name)
+                    if ars_o_value is not nothing then
+                        give back ars_o_value
+                    end
                 end
             end
         end
@@ -72,6 +78,9 @@ module ai_rouge_score
         if value < 1 then
             _ars_fail(label + " must be at least 1")
         end
+        if value > ARS_MAX_WORK_CELLS then
+            _ars_fail(label + " must be at most " + to_text(ARS_MAX_WORK_CELLS))
+        end
         give back value
     end
 
@@ -100,11 +109,22 @@ module ai_rouge_score
         set ars_t_lower to _ars_lowercase(ars_t_opts)
         set ars_t_raw to []
         if is_text(value) then
+            if length(value) > ARS_MAX_INPUT_CHARS then
+                _ars_fail(label + " must contain at most " + to_text(ARS_MAX_INPUT_CHARS) + " characters")
+            end
             set ars_t_raw to regex.split(value, SPLIT_PATTERN)
         else if is_list(value) then
+            if length(value) > ARS_MAX_TOKENS then
+                _ars_fail(label + " must contain at most " + to_text(ARS_MAX_TOKENS) + " tokens")
+            end
+            set ars_t_raw_chars to 0
             for each ars_t_item in value
                 if not is_text(ars_t_item) then
                     _ars_fail(label + " must be text or a list of text tokens")
+                end
+                set ars_t_raw_chars to ars_t_raw_chars + length(ars_t_item)
+                if ars_t_raw_chars > ARS_MAX_INPUT_CHARS then
+                    _ars_fail(label + " must contain at most " + to_text(ARS_MAX_INPUT_CHARS) + " characters")
                 end
                 set ars_t_raw to push(ars_t_raw, ars_t_item)
             end
@@ -112,33 +132,92 @@ module ai_rouge_score
             _ars_fail(label + " must be text or a list of text tokens")
         end
         set ars_t_out to []
+        set ars_t_chars to 0
         for each ars_t_token in ars_t_raw
             set ars_t_trimmed to text.trim(ars_t_token)
             if ars_t_trimmed is not "" then
+                if length(ars_t_trimmed) > ARS_MAX_TOKEN_CHARS then
+                    _ars_fail(label + " tokens must contain at most " + to_text(ARS_MAX_TOKEN_CHARS) + " characters")
+                end
                 if ars_t_lower then
                     set ars_t_trimmed to lowercase(ars_t_trimmed)
+                    if length(ars_t_trimmed) > ARS_MAX_TOKEN_CHARS then
+                        _ars_fail(label + " tokens must contain at most " + to_text(ARS_MAX_TOKEN_CHARS) + " characters")
+                    end
+                end
+                set ars_t_chars to ars_t_chars + length(ars_t_trimmed)
+                if ars_t_chars > ARS_MAX_INPUT_CHARS then
+                    _ars_fail(label + " must contain at most " + to_text(ARS_MAX_INPUT_CHARS) + " characters")
                 end
                 set ars_t_out to push(ars_t_out, ars_t_trimmed)
+                if length(ars_t_out) > ARS_MAX_TOKENS then
+                    _ars_fail(label + " must contain at most " + to_text(ARS_MAX_TOKENS) + " tokens")
+                end
+            else if length(ars_t_token) > ARS_MAX_TOKEN_CHARS then
+                _ars_fail(label + " tokens must contain at most " + to_text(ARS_MAX_TOKEN_CHARS) + " characters")
             end
-        end
-        if length(ars_t_out) > ARS_MAX_TOKENS then
-            _ars_fail(label + " must contain at most " + to_text(ARS_MAX_TOKENS) + " tokens")
         end
         give back ars_t_out
     end
 
+    to _ars_ngram_key_chars(tokens, size)
+        set ars_kc_total_tokens to length(tokens)
+        if size < 1 or size > ars_kc_total_tokens then
+            give back 0
+        end
+        set ars_kc_count to ars_kc_total_tokens - size + 1
+        set ars_kc_window to 0
+        set ars_kc_index to 0
+        while ars_kc_index < size
+            set ars_kc_token to tokens[ars_kc_index]
+            set ars_kc_window to ars_kc_window + length(to_text(length(ars_kc_token))) + 1 + length(ars_kc_token)
+            set ars_kc_index to ars_kc_index + 1
+        end
+        set ars_kc_total to ars_kc_window
+        set ars_kc_start to 1
+        while ars_kc_start < ars_kc_count
+            set ars_kc_leaving to tokens[ars_kc_start - 1]
+            set ars_kc_entering to tokens[ars_kc_start + size - 1]
+            set ars_kc_window to ars_kc_window - (length(to_text(length(ars_kc_leaving))) + 1 + length(ars_kc_leaving)) + (length(to_text(length(ars_kc_entering))) + 1 + length(ars_kc_entering))
+            set ars_kc_total to ars_kc_total + ars_kc_window
+            set ars_kc_start to ars_kc_start + 1
+        end
+        give back ars_kc_total
+    end
+
     to _ars_guard_batch(candidate_tokens, reference_tokens_list, size, include_lcs)
         set ars_gb_work to 0
+        set ars_gb_key_chars to 0
         set ars_gb_candidate_length to length(candidate_tokens)
+        if size >= 1 then
+            set ars_gb_key_chars to _ars_ngram_key_chars(candidate_tokens, size) * length(reference_tokens_list)
+        end
         for each ars_gb_reference in reference_tokens_list
             set ars_gb_reference_length to length(ars_gb_reference)
-            set ars_gb_work to ars_gb_work + (ars_gb_candidate_length + ars_gb_reference_length) * size
+            if size >= 1 then
+                set ars_gb_pair to ars_gb_candidate_length + ars_gb_reference_length
+                if ars_gb_pair > 0 then
+                    if size > ARS_MAX_WORK_CELLS / ars_gb_pair then
+                        _ars_fail("input requires more than " + to_text(ARS_MAX_WORK_CELLS) + " comparison cells")
+                    end
+                end
+                set ars_gb_work to ars_gb_work + ars_gb_pair * size
+                set ars_gb_key_chars to ars_gb_key_chars + _ars_ngram_key_chars(ars_gb_reference, size)
+            end
             if include_lcs then
+                if ars_gb_candidate_length > 0 then
+                    if ars_gb_reference_length > ARS_MAX_WORK_CELLS / ars_gb_candidate_length then
+                        _ars_fail("input requires more than " + to_text(ARS_MAX_WORK_CELLS) + " comparison cells")
+                    end
+                end
                 set ars_gb_work to ars_gb_work + ars_gb_candidate_length * ars_gb_reference_length
             end
+            if ars_gb_work > ARS_MAX_WORK_CELLS then
+                _ars_fail("input requires more than " + to_text(ARS_MAX_WORK_CELLS) + " comparison cells")
+            end
         end
-        if ars_gb_work > ARS_MAX_WORK_CELLS then
-            _ars_fail("input requires more than " + to_text(ARS_MAX_WORK_CELLS) + " comparison cells")
+        if ars_gb_key_chars > ARS_MAX_KEY_CHARS then
+            _ars_fail("ngram key construction requires more than " + to_text(ARS_MAX_KEY_CHARS) + " characters")
         end
         give back nothing
     end
@@ -150,26 +229,60 @@ module ai_rouge_score
         if not is_list(value) then
             _ars_fail("references must be text, a token list, or a list of references")
         end
+        if length(value) > ARS_MAX_TOKENS then
+            _ars_fail("references must contain at most " + to_text(ARS_MAX_TOKENS) + " entries")
+        end
         set ars_rm_forced to _ars_multi(options)
+        if length(value) is 0 then
+            give back "multi"
+        end
         if ars_rm_forced is yes then
+            if length(value) > ARS_MAX_REFERENCES then
+                _ars_fail("references must contain at most " + to_text(ARS_MAX_REFERENCES) + " references")
+            end
+            set ars_rm_forced_has_list to no
+            set ars_rm_forced_has_text to no
+            for each ars_rm_forced_item in value
+                if is_list(ars_rm_forced_item) then
+                    set ars_rm_forced_has_list to yes
+                else if is_text(ars_rm_forced_item) then
+                    set ars_rm_forced_has_text to yes
+                else
+                    _ars_fail("references must contain text or token lists")
+                end
+            end
+            if ars_rm_forced_has_list and ars_rm_forced_has_text then
+                _ars_fail("references must not mix text and token lists")
+            end
             give back "multi"
         end
         if ars_rm_forced is no then
             give back "single"
         end
-        if length(value) is 0 then
-            give back "multi"
-        end
         set ars_rm_has_list to no
         set ars_rm_has_text to no
         set ars_rm_has_space to no
+        set ars_rm_raw_chars to 0
         for each ars_rm_item in value
             if is_list(ars_rm_item) then
                 set ars_rm_has_list to yes
+                if length(value) > ARS_MAX_REFERENCES then
+                    _ars_fail("references must contain at most " + to_text(ARS_MAX_REFERENCES) + " references")
+                end
             else if is_text(ars_rm_item) then
                 set ars_rm_has_text to yes
+                if length(ars_rm_item) > ARS_MAX_INPUT_CHARS then
+                    _ars_fail("references must contain at most " + to_text(ARS_MAX_INPUT_CHARS) + " characters")
+                end
+                set ars_rm_raw_chars to ars_rm_raw_chars + length(ars_rm_item)
+                if ars_rm_raw_chars > ARS_MAX_INPUT_CHARS * ARS_MAX_REFERENCES then
+                    _ars_fail("references must contain at most " + to_text(ARS_MAX_INPUT_CHARS * ARS_MAX_REFERENCES) + " characters")
+                end
                 if regex.is_match(ars_rm_item, "\\s") then
                     set ars_rm_has_space to yes
+                    if length(value) > ARS_MAX_REFERENCES then
+                        _ars_fail("references must contain at most " + to_text(ARS_MAX_REFERENCES) + " references")
+                    end
                 end
             else
                 _ars_fail("references must contain text or token lists")
@@ -195,22 +308,28 @@ module ai_rouge_score
         if is_text(value) then
             give back [_ars_tokens(value, options, "reference")]
         end
+        if length(value) > ARS_MAX_REFERENCES then
+            _ars_fail("references must contain at most " + to_text(ARS_MAX_REFERENCES) + " references")
+        end
         set ars_r_out to []
         for each ars_r_item in value
             set ars_r_out to push(ars_r_out, _ars_tokens(ars_r_item, options, "reference"))
-        end
-        if length(ars_r_out) > ARS_MAX_REFERENCES then
-            _ars_fail("references must contain at most " + to_text(ARS_MAX_REFERENCES) + " references")
         end
         give back ars_r_out
     end
 
     to _ars_ngram_key(parts)
-        set ars_key_out to ""
+        set ars_key_parts to []
+        set ars_key_chars to 0
         for each ars_key_part in parts
-            set ars_key_out to ars_key_out + to_text(length(ars_key_part)) + ":" + ars_key_part
+            set ars_key_piece to to_text(length(ars_key_part)) + ":" + ars_key_part
+            set ars_key_chars to ars_key_chars + length(ars_key_piece)
+            if ars_key_chars > ARS_MAX_KEY_CHARS then
+                _ars_fail("ngram key construction requires more than " + to_text(ARS_MAX_KEY_CHARS) + " characters")
+            end
+            set ars_key_parts to push(ars_key_parts, ars_key_piece)
         end
-        give back ars_key_out
+        give back join(ars_key_parts, "")
     end
 
     to _ars_ngrams(tokens, size)
@@ -222,8 +341,12 @@ module ai_rouge_score
         if size > ars_ng_total then
             give back ars_ng_out
         end
-        if (ars_ng_total - size + 1) * size > ARS_MAX_WORK_CELLS then
+        set ars_ng_count to ars_ng_total - size + 1
+        if ars_ng_count > ARS_MAX_WORK_CELLS / size then
             _ars_fail("ngram construction requires more than " + to_text(ARS_MAX_WORK_CELLS) + " comparison cells")
+        end
+        if _ars_ngram_key_chars(tokens, size) > ARS_MAX_KEY_CHARS then
+            _ars_fail("ngram key construction requires more than " + to_text(ARS_MAX_KEY_CHARS) + " characters")
         end
         set ars_ng_index to 0
         while ars_ng_index + size <= ars_ng_total
@@ -312,7 +435,7 @@ module ai_rouge_score
         if ars_lcs_candidate_length is 0 or ars_lcs_reference_length is 0 then
             give back 0
         end
-        if ars_lcs_candidate_length * ars_lcs_reference_length > ARS_MAX_WORK_CELLS then
+        if ars_lcs_candidate_length > 0 and ars_lcs_reference_length > ARS_MAX_WORK_CELLS / ars_lcs_candidate_length then
             _ars_fail("lcs requires more than " + to_text(ARS_MAX_WORK_CELLS) + " comparison cells")
         end
         set ars_lcs_previous to []
@@ -415,6 +538,15 @@ module ai_rouge_score
         set ars_s_mean_precision to _ars_mean_values(ars_s_precisions)
         set ars_s_mean_recall to _ars_mean_values(ars_s_recalls)
         set ars_s_mean_fmeasure to _ars_mean_values(ars_s_fmeasures)
+        set ars_s_best to _ars_best_record(records)
+        set ars_s_best_precision to 0
+        set ars_s_best_recall to 0
+        set ars_s_best_fmeasure to 0
+        if ars_s_best is not nothing then
+            set ars_s_best_precision to ars_s_best.precision
+            set ars_s_best_recall to ars_s_best.recall
+            set ars_s_best_fmeasure to ars_s_best.fmeasure
+        end
         set ars_s_max to {
             precision: ars_s_max_precision,
             recall: ars_s_max_recall,
@@ -432,12 +564,12 @@ module ai_rouge_score
             f: ars_s_mean_fmeasure
         }
         give back {
-            precision: ars_s_max_precision,
-            recall: ars_s_max_recall,
-            fmeasure: ars_s_max_fmeasure,
-            p: ars_s_max_precision,
-            r: ars_s_max_recall,
-            f: ars_s_max_fmeasure,
+            precision: ars_s_best_precision,
+            recall: ars_s_best_recall,
+            fmeasure: ars_s_best_fmeasure,
+            p: ars_s_best_precision,
+            r: ars_s_best_recall,
+            f: ars_s_best_fmeasure,
             max: ars_s_max,
             mean: ars_s_mean,
             per_reference: records,
@@ -533,6 +665,10 @@ module ai_rouge_score
 
     to lcs_length(candidate, reference, options)
         set ars_ll_opts to _ars_options(options)
+        _ars_n_size(nothing, ars_ll_opts)
+        _ars_beta(ars_ll_opts)
+        _ars_detail(ars_ll_opts)
+        _ars_multi(ars_ll_opts)
         set ars_ll_candidate to _ars_tokens(candidate, ars_ll_opts, "candidate")
         set ars_ll_reference to _ars_tokens(reference, ars_ll_opts, "reference")
         give back _ars_lcs_tokens(ars_ll_candidate, ars_ll_reference)
@@ -566,6 +702,7 @@ module ai_rouge_score
             set ars_l_opts to {beta: options}
         end
         set ars_l_opts to _ars_options(ars_l_opts)
+        _ars_n_size(nothing, ars_l_opts)
         set ars_l_beta to _ars_beta(ars_l_opts)
         set ars_l_candidate to _ars_tokens(candidate, ars_l_opts, "candidate")
         set ars_l_references to _ars_references(references, ars_l_opts)
@@ -580,6 +717,7 @@ module ai_rouge_score
         set ars_sc_opts to _ars_options(options)
         set ars_sc_size to _ars_n_size(nothing, ars_sc_opts)
         set ars_sc_beta to _ars_beta(ars_sc_opts)
+        _ars_detail(ars_sc_opts)
         set ars_sc_candidate to _ars_tokens(candidate, ars_sc_opts, "candidate")
         set ars_sc_references to _ars_references(references, ars_sc_opts)
         _ars_guard_batch(ars_sc_candidate, ars_sc_references, ars_sc_size, yes)
@@ -649,5 +787,5 @@ module ai_rouge_score
         give back rouge_l(candidate, references, options)
     end
 
-    export all
+    export tokenize, lcs_length, rouge_n, rouge_l, score, rouge, rouge_n_score, rouge_l_score
 end

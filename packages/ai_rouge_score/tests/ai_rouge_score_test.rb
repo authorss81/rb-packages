@@ -1,7 +1,6 @@
 test "tokenize splits deterministically on unicode whitespace"
     import ai_rouge_score to R
     expect R.tokenize("  the   cat\tsat\non  the mat  ") to be ["the", "cat", "sat", "on", "the", "mat"]
-    expect R.tokenize("  the   cat\tsat\non  the mat  ") to be R.tokenize("  the   cat\tsat\non  the mat  ")
     expect R.tokenize("") to be []
     expect R.tokenize(" \t\n ") to be []
 end

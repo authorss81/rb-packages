@@ -51,9 +51,12 @@ Options accepted by every metric function:
   of the F-measure. Aliases: `details`, `full`, `verbose`.
 
 To bound untrusted input, candidates and each reference are limited to `1024`
-tokens, a call accepts at most `64` references, and the estimated comparison
-work is limited to `250000` cells. Inputs that exceed these limits raise a
-catchable error before the quadratic LCS or n-gram work starts.
+tokens, `65536` characters in total, and `4096` characters per token. A call
+accepts at most `64` references, the n-gram order is limited to `250000`, and
+the estimated comparison work is limited to `250000` cells. Constructed
+n-gram keys are capped at `2000000` characters so long tokens cannot force
+unbounded key building. Inputs that exceed these limits raise a catchable
+error before the quadratic LCS or n-gram work starts.
 
 ## Reference forms
 
@@ -121,7 +124,9 @@ token sequences.
 
 In detail records, the raw `overlap`, `candidate_ngrams`, and
 `reference_ngrams` fields are taken from the reference with the highest
-F-measure. The `per_reference` records contain the raw fields for every
+F-measure. Top-level `precision`, `recall`, and `fmeasure` come from that same
+reference so they agree with the raw fields. The `max` aggregate remains
+component-wise maxima, and `per_reference` contains the raw fields for every
 reference, including multi-reference calls.
 
 ```redblue
@@ -156,9 +161,11 @@ F_beta    = (1 + beta^2) * precision * recall / (beta^2 * precision + recall)
 ```
 
 Identical token lists return `1`; disjoint lists and empty inputs return `0`.
-For detail records, top-level `lcs`, `candidate_length`, and
-`reference_length` come from the reference with the highest F-measure, while
-`per_reference` reports those raw fields for every reference.
+For detail records, top-level `precision`, `recall`, `fmeasure`, `lcs`,
+`candidate_length`, and `reference_length` all come from the reference with the
+highest F-measure, so they are internally consistent. The `max` aggregate
+remains component-wise maxima, while `per_reference` reports those raw fields
+for every reference.
 
 ```redblue
 expect R.rouge_l(["a", "b", "c"], ["a", "b", "c"]) to be 1
@@ -214,12 +221,16 @@ The following conditions raise a catchable Redblue runtime error:
 
 - a non-text candidate or reference item
 - an unsupported options value
-- a non-positive or fractional `n`
+- a non-positive, fractional, or greater-than-`250000` `n`
 - a negative, non-numeric, or greater-than-`1000000` `beta`
 - mixing text and token lists inside one reference list
-- more than `1024` tokens in a candidate or reference
+- more than `1024` tokens or raw token-list entries in a candidate or reference
+- more than `65536` characters in a candidate or reference
+- a token longer than `4096` characters
 - more than `64` references in one call
+- more than `1024` entries in a reference list
 - estimated LCS or n-gram work above `250000` comparison cells
+- constructed n-gram keys above `2000000` characters
 - passing options both as the `n` record and as the fourth argument to
   `rouge_n`
 
