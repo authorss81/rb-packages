@@ -25,10 +25,17 @@ expect header.crc_ok to be yes
 ```
 
 Every function accepts either a text value (encoded as UTF-8 bytes) or a list of
-byte values from `0` to `255`. Inputs are limited to `262,144` bytes (four times the maximum Ogg page size). Larger
-inputs are rejected before conversion; the parser returns a structured
-`too_large` record, `validate_crc` returns `no`, and builder or checksum
-functions raise a catchable `media_ogg_page:` error.
+byte values from `0` to `255`. Parsing and building accept at most `262,144`
+bytes. Larger inputs are rejected before their bytes are parsed or hashed; the
+parser returns a structured `too_large` record and builder functions raise a
+catchable `media_ogg_page:` error.
+
+The CRC helpers are deliberately tighter because interpreted CRC hashing is
+linear and relatively expensive. `compute_crc32` and `validate_crc` accept at
+most `65,307` bytes (one maximum-size Ogg page); larger input makes
+`validate_crc` return `no` and makes `compute_crc32` raise a
+`media_ogg_page:` error. Use `validate_crc_chunks` to validate a larger stream
+as a list of page-aligned buffers, each within that per-call cap.
 
 ## Page layout
 
@@ -78,8 +85,8 @@ expect bad.error_code to be "bad_capture"
 ```
 
 Error codes are `bad_type`, `too_large`, `truncated_header`, `bad_capture`,
-`bad_version`, `bad_header_type`, `segment_count`, `truncated_segment_table`,
-`truncated_body`, and `bad_checksum`.
+`bad_version`, `bad_header_type`, `truncated_segment_table`, `truncated_body`,
+and `bad_checksum`.
 
 The granule position is decoded as a signed 64-bit two's-complement value, so a
 continuation page with the conventional `-1` ("no packet finishes on this page")
@@ -94,26 +101,42 @@ When `verify_crc` is `no`, the CRC is not computed: `computed_crc` is `0`,
 
 Parses a page that begins at `offset` in a larger buffer. The returned `offset`,
 `next`, and `remaining_size` fields make it easy to walk a concatenated stream.
+`offset`, `next`, `end_offset`, and `body_offset` are absolute indexes into the
+supplied buffer; `header_size` and `page_size` are page-relative lengths.
 
 ### `compute_crc32(data, zero_checksum)`
 
-Computes the Ogg CRC-32. When `data` starts with `OggS`, is at least 26 bytes
-long, and `zero_checksum` is omitted, the four bytes at offset 22 are
-automatically zeroed before hashing, so `compute_crc32(page)` reproduces the
-stored page checksum. Pass `yes` or `no` to force the behaviour.
+Computes the Ogg CRC-32 over at most `65,307` bytes. When `data` starts with
+`OggS`, is at least 26 bytes long, and `zero_checksum` is omitted, the four bytes
+at offset 22 are automatically zeroed before hashing, so `compute_crc32(page)`
+reproduces the stored page checksum. Pass `yes` or `no` to force the behaviour.
+Larger inputs raise a catchable `media_ogg_page:` error instead of spending an
+unbounded amount of time hashing.
 
 The catalogue check value for the ASCII input `123456789` is `2309065087`
 (`0x89A1897F`).
 
 ### `validate_crc(page)`
 
-Returns `yes` only when every complete page in the input has a little-endian
-checksum at offset 22 matching the Ogg CRC-32 computed over that page with the
-checksum field zeroed. Concatenated pages are all validated, and trailing bytes
-that do not form a complete valid page make the function return `no`. Malformed,
-too-short, or over-cap input returns `no` without raising.
+Returns `yes` only when every complete page in the input has a valid version `0`
+header, no reserved header-type bits, and a little-endian checksum at offset 22
+matching the Ogg CRC-32 computed over that page with the checksum field zeroed.
+Concatenated pages are all validated, and trailing bytes that do not form a
+complete valid page make the function return `no`. Malformed, structurally
+invalid, too-short, or over-cap input returns `no` without raising. The input is
+capped at `65,307` bytes (one maximum-size page) per call.
 
-### `lacing_segments(segment_table)`
+### `validate_crc_chunks(chunks)`
+
+Validates a non-empty list of page-aligned byte buffers by applying
+`validate_crc` to each one and returning `yes` only when every chunk passes.
+This keeps each individual CRC computation within the one-page budget while
+allowing streams to be checked in caller-controlled slices. To bound total work,
+a list may contain at most `65,536` chunks and at most `16,777,216` bytes in
+total; an empty list or a list over either limit returns `no`. A non-list
+argument raises a catchable `media_ogg_page:` error.
+
+### `lacing_segments(segment_table, from_page)`
 
 Analyses a list of lacing values and returns `count`, `body_length`,
 `has_continuation`, `cont_count`, `continued_segments`, `packet_count`,
@@ -122,6 +145,14 @@ into the next segment; any value below `255` ends the current packet. Tables
 larger than 255 entries are rejected. By convention an empty lacing table reports
 `ends_packet: yes` because it leaves no packet open, even though it contains no
 packet itself.
+
+When the optional `from_page` argument is omitted, an input that is a complete,
+CRC-valid Ogg page is recognised as a page and analysed from its segment table,
+with `from_page: yes` added to the result. A list whose first four values happen
+to be `OggS` is not treated as a page unless its whole byte sequence is also a
+valid page. Pass `from_page: no` to force table interpretation, or
+`from_page: yes` (or call `page_lacing(page)`) to require a complete valid page;
+an invalid page raises a catchable `media_ogg_page:` error.
 
 ### `build_page(options)`
 
@@ -135,9 +166,22 @@ options record accepts:
   values and leaves the packet open rather than adding an impossible 256th value.
 - `header_type` (`0` to `7`), or the booleans `continued`, `bos`, and `eos`
 - `granule_position` (signed `-1` through `2^63-1`, or an unsigned
-  `0` through `2^64-1` bit pattern), `serial`, and `sequence`
-- `version` (default `0`) and `end_packet` (default `yes`)
+  `0` through `2^64-1` bit pattern), `serial`, and `sequence`. A bare Redblue
+  number outside the exact integer range `-2^53+1` through `2^53-1` is rejected;
+  pass a `decimal` or decimal text value for larger positions.
+- `version` (default `0`) and `end_packet` (default `yes`). Nonzero `version`
+  values are emitted only as a fixture-building escape hatch; the parser rejects
+  them with `bad_version`. `end_packet: no` asks for a page whose final lacing
+  value is `255`, so it is only representable when the body length is a positive
+  multiple of `255` (for example `255` or `510` bytes). An empty body or any
+  other length raises a catchable `media_ogg_page:` error instead of silently
+  emitting a page that ends the packet. When `segments` is supplied directly,
+  the caller controls the lacing table and `end_packet` is not consulted.
+
+Options explicitly set to `nothing` are treated as absent, so the next alias or
+the default value applies.
 
 Lacing tables with more than 255 entries, lacing sums that disagree with the
-body length, reserved header-type bits, and out-of-range field values raise a
-catchable `media_ogg_page:` `Runtime` error.
+body length, reserved header-type bits, unsafe bare-number granule positions,
+and out-of-range field values raise a catchable `media_ogg_page:` `Runtime`
+error.
