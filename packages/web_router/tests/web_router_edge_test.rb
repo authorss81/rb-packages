@@ -58,14 +58,18 @@ test "web_router edge: raw ASCII control characters are rejected"
     expect wr_e_reject_segments("a" + bytes.text([127]) + "b") to be yes
 end
 
-test "web_router edge: percent-encoded controls are allowed in captures"
+test "web_router edge: percent-encoded controls are sanitized in captures"
     import web_router as R
+    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/%09").params.v to be bytes.text([9])
-    expect R.match_route(router, "GET", "/f/%7F").params.v to be bytes.text([127])
-    expect R.match_route(router, "GET", "/f/%1F").params.v to be bytes.text([31])
+    expect R.match_route(router, "GET", "/f/%09").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%7F").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%1F").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%0D%0A").params.v to be replacement + replacement
+    expect text.contains(R.match_route(router, "GET", "/f/%0D%0A").params.v, bytes.text([13, 10])) to be no
+    expect text.contains(R.match_route(router, "GET", "/f/%00").params.v, bytes.text([0])) to be no
 end
 
 test "web_router edge: percent escapes decode at every boundary position"
@@ -285,7 +289,79 @@ test "web_router edge: long request segments, methods and escapes stay linear"
         set method to method + method
         set index to index + 1
     end
-    expect R.match_route(router, method, "/f/x").status to be 404
+    set long_method to R.match_route(router, method, "/f/x")
+    expect long_method.status to be 405
+    expect long_method.method_allowed to be no
+    expect long_method.allowed_methods to be ["GET", "HEAD"]
+end
+
+test "web_router edge: interleaved escapes decode per octet"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    set mixed to "%41x"
+    set index to 0
+    while index < 6
+        set mixed to mixed + mixed
+        set index to index + 1
+    end
+    set result to R.match_route(router, "GET", "/f/" + mixed)
+    expect result.matched to be yes
+    expect length(result.params.v) to be 128
+    expect text.slice(result.params.v, 0, 8) to be "AxAxAxAx"
+    expect text.slice(result.params.v, 120, 8) to be "AxAxAxAx"
+
+    expect R.match_route(router, "GET", "/f/%C3x%41").params.v to be "%C3xA"
+    expect R.match_route(router, "GET", "/f/%41x%C3%42").params.v to be "Ax%C3B"
+    expect R.match_route(router, "GET", "/f/%41%42x%43").params.v to be "ABxC"
+    expect R.match_route(router, "GET", "/f/%41%FF%42").params.v to be "A%FFB"
+    expect R.match_route(router, "GET", "/f/%41%C3").params.v to be "A%C3"
+    expect R.match_route(router, "GET", "/f/%C3%41").params.v to be "%C3A"
+    expect R.match_route(router, "GET", "/f/%FF%41").params.v to be "%FFA"
+    expect R.match_route(router, "GET", "/f/%c3%a9%41").params.v to be "éA"
+end
+
+test "web_router edge: escape decoding scales linearly, not quadratically"
+    import web_router as R
+    import time
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    to wr_e_encoded(copies)
+        set encoded to "%41x"
+        set index to 0
+        while index < copies
+            set encoded to encoded + encoded
+            set index to index + 1
+        end
+        give back encoded
+    end
+
+    to wr_e_best_time(encoded)
+        set best to 1000000000
+        set runs to 0
+        while runs < 3
+            set started to time.now()
+            set decoded to R.match_route(router, "GET", "/f/" + encoded)
+            set finished to time.now()
+            set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+            expect decoded.matched to be yes
+            if elapsed < best then
+                set best to elapsed
+            end
+            set runs to runs + 1
+        end
+        give back best
+    end
+
+    set small to wr_e_encoded(11)
+    set large to wr_e_encoded(14)
+    set small_time to wr_e_best_time(small)
+    set large_time to wr_e_best_time(large)
+    expect length(R.match_route(router, "GET", "/f/" + large).params.v) to be 65536
+    expect large_time < 5 to be yes
+    expect large_time < small_time * 20 to be yes
 end
 
 test "web_router edge: long parameter names and catch-all stars register linearly"

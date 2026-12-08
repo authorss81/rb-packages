@@ -266,6 +266,9 @@ module web_router
         if byte >= 65 and byte <= 90 then
             give back yes
         end
+        if byte >= 97 and byte <= 122 then
+            give back yes
+        end
         if byte >= 48 and byte <= 57 then
             give back yes
         end
@@ -277,14 +280,11 @@ module web_router
 
     to _wr_normalize_method(method)
         set wr_nm_text to _wr_require_text(method, "a route method")
-        set wr_nm_upper to uppercase(trim(wr_nm_text))
-        if wr_nm_upper is "" then
+        set wr_nm_text to trim(wr_nm_text)
+        if wr_nm_text is "" then
             _wr_fail("a route method must not be empty")
         end
-        if wr_nm_upper is "ANY" or wr_nm_upper is "ALL" or wr_nm_upper is "*" then
-            give back "*"
-        end
-        set wr_nm_bytes to bytes.from_text(wr_nm_upper)
+        set wr_nm_bytes to bytes.from_text(wr_nm_text)
         set wr_nm_total to length(wr_nm_bytes)
         set wr_nm_index to 0
         while wr_nm_index < wr_nm_total
@@ -292,6 +292,10 @@ module web_router
                 _wr_fail("a route method may only contain RFC 9110 token characters")
             end
             set wr_nm_index to wr_nm_index + 1
+        end
+        set wr_nm_upper to uppercase(wr_nm_text)
+        if wr_nm_upper is "ANY" or wr_nm_upper is "ALL" or wr_nm_upper is "*" then
+            give back "*"
         end
         give back wr_nm_upper
     end
@@ -451,102 +455,124 @@ module web_router
         end
     end
 
-    to _wr_chunk_starts_escape(chunk)
-        set wr_cse_bytes to bytes.from_text(chunk)
-        if length(wr_cse_bytes) < 2 then
-            give back no
+    to _wr_utf8_sequence_length(byte)
+        if byte < 128 then
+            give back 1
         end
-        if _wr_hex_byte(wr_cse_bytes[0]) is nothing then
-            give back no
+        if byte >= 194 and byte <= 223 then
+            give back 2
         end
-        if _wr_hex_byte(wr_cse_bytes[1]) is nothing then
-            give back no
+        if byte >= 224 and byte <= 239 then
+            give back 3
         end
-        give back yes
+        if byte >= 240 and byte <= 244 then
+            give back 4
+        end
+        give back nothing
     end
 
     to _wr_percent_decode_safe(value)
         if text.index_of(value, "%") is nothing then
             give back value
         end
-        set wr_pds_chunks to text.split(value, "%")
-        set wr_pds_count to length(wr_pds_chunks)
-        set wr_pds_parts to []
-        set wr_pds_first to wr_pds_chunks[0]
-        if wr_pds_first is not "" then
-            set wr_pds_parts to push(wr_pds_parts, wr_pds_first)
-        end
-        set wr_pds_index to 1
-        set wr_pds_cursor to length(wr_pds_first) + 1
-        while wr_pds_index < wr_pds_count
-            set wr_pds_chunk to wr_pds_chunks[wr_pds_index]
-            if _wr_chunk_starts_escape(wr_pds_chunk) then
-                set wr_pds_run_start to wr_pds_cursor - 1
-                if length(wr_pds_chunk) is 2 then
-                    set wr_pds_scan to wr_pds_index + 1
-                    set wr_pds_scan_cursor to wr_pds_cursor + 3
-                    while wr_pds_scan < wr_pds_count
-                        set wr_pds_next to wr_pds_chunks[wr_pds_scan]
-                        if length(wr_pds_next) is not 2 then
-                            break
-                        end
-                        if not _wr_chunk_starts_escape(wr_pds_next) then
-                            break
-                        end
-                        set wr_pds_scan to wr_pds_scan + 1
-                        set wr_pds_scan_cursor to wr_pds_scan_cursor + 3
-                    end
-                    if wr_pds_scan < wr_pds_count then
-                        set wr_pds_final to wr_pds_chunks[wr_pds_scan]
-                        if _wr_chunk_starts_escape(wr_pds_final) then
-                            set wr_pds_run_end to wr_pds_scan_cursor + 2
-                            set wr_pds_tail to text.slice(wr_pds_final, 2, length(wr_pds_final) - 2)
-                            set wr_pds_next_index to wr_pds_scan + 1
-                            set wr_pds_next_cursor to wr_pds_scan_cursor + length(wr_pds_final) + 1
-                        else
-                            set wr_pds_run_end to wr_pds_scan_cursor - 1
-                            set wr_pds_tail to nothing
-                            set wr_pds_next_index to wr_pds_scan
-                            set wr_pds_next_cursor to wr_pds_scan_cursor
-                        end
-                    else
-                        set wr_pds_run_end to wr_pds_scan_cursor - 1
-                        set wr_pds_tail to nothing
-                        set wr_pds_next_index to wr_pds_scan
-                        set wr_pds_next_cursor to wr_pds_scan_cursor
-                    end
-                else
-                    set wr_pds_run_end to wr_pds_cursor + 2
-                    set wr_pds_tail to text.slice(wr_pds_chunk, 2, length(wr_pds_chunk) - 2)
-                    set wr_pds_next_index to wr_pds_index + 1
-                    set wr_pds_next_cursor to wr_pds_cursor + length(wr_pds_chunk) + 1
-                end
-                set wr_pds_raw_run to text.slice(value, wr_pds_run_start, wr_pds_run_end - wr_pds_run_start)
-                set wr_pds_hex to text.replace(wr_pds_raw_run, "%", "")
-                set wr_pds_run_bytes to hex.decode(wr_pds_hex)
-                set wr_pds_text to _wr_bytes_to_text_or_nothing(wr_pds_run_bytes)
-                if wr_pds_text is nothing then
-                    set wr_pds_parts to push(wr_pds_parts, wr_pds_raw_run)
-                else
-                    set wr_pds_parts to push(wr_pds_parts, wr_pds_text)
-                end
-                if wr_pds_tail is not nothing and wr_pds_tail is not "" then
-                    set wr_pds_parts to push(wr_pds_parts, wr_pds_tail)
-                end
-                set wr_pds_index to wr_pds_next_index
-                set wr_pds_cursor to wr_pds_next_cursor
-            else
-                set wr_pds_parts to push(wr_pds_parts, "%" + wr_pds_chunk)
-                set wr_pds_cursor to wr_pds_cursor + length(wr_pds_chunk) + 1
+        set wr_pds_bytes to bytes.from_text(value)
+        set wr_pds_total to length(wr_pds_bytes)
+        set wr_pds_tokens to []
+        set wr_pds_index to 0
+        while wr_pds_index < wr_pds_total
+            set wr_pds_byte to wr_pds_bytes[wr_pds_index]
+            if wr_pds_byte is not 37 then
+                append("wr_pds_tokens", {esc: no, byte: wr_pds_byte, high: 0, low: 0})
                 set wr_pds_index to wr_pds_index + 1
+            else
+                set wr_pds_high to nothing
+                set wr_pds_low to nothing
+                if wr_pds_index + 2 < wr_pds_total then
+                    set wr_pds_high to _wr_hex_byte(wr_pds_bytes[wr_pds_index + 1])
+                    set wr_pds_low to _wr_hex_byte(wr_pds_bytes[wr_pds_index + 2])
+                end
+                if wr_pds_high is not nothing and wr_pds_low is not nothing then
+                    append("wr_pds_tokens", {esc: yes, byte: wr_pds_high * 16 + wr_pds_low, high: wr_pds_bytes[wr_pds_index + 1], low: wr_pds_bytes[wr_pds_index + 2]})
+                    set wr_pds_index to wr_pds_index + 3
+                else
+                    append("wr_pds_tokens", {esc: no, byte: 37, high: 0, low: 0})
+                    set wr_pds_index to wr_pds_index + 1
+                end
             end
         end
-        give back text.join(wr_pds_parts, "")
+
+        set wr_pds_output to []
+        set wr_pds_token_count to length(wr_pds_tokens)
+        set wr_pds_index to 0
+        while wr_pds_index < wr_pds_token_count
+            set wr_pds_token to wr_pds_tokens[wr_pds_index]
+            if wr_pds_token.esc is no then
+                append("wr_pds_output", wr_pds_token.byte)
+                set wr_pds_index to wr_pds_index + 1
+            else
+                set wr_pds_run_end to wr_pds_index
+                while wr_pds_run_end < wr_pds_token_count
+                    if wr_pds_tokens[wr_pds_run_end].esc is no then
+                        break
+                    end
+                    set wr_pds_run_end to wr_pds_run_end + 1
+                end
+                set wr_pds_cursor to wr_pds_index
+                while wr_pds_cursor < wr_pds_run_end
+                    set wr_pds_lead to wr_pds_tokens[wr_pds_cursor].byte
+                    set wr_pds_need to _wr_utf8_sequence_length(wr_pds_lead)
+                    set wr_pds_decoded to nothing
+                    if wr_pds_need is not nothing then
+                        if wr_pds_cursor + wr_pds_need <= wr_pds_run_end then
+                            set wr_pds_candidate to []
+                            set wr_pds_candidate_index to wr_pds_cursor
+                            while wr_pds_candidate_index < wr_pds_cursor + wr_pds_need
+                                append("wr_pds_candidate", wr_pds_tokens[wr_pds_candidate_index].byte)
+                                set wr_pds_candidate_index to wr_pds_candidate_index + 1
+                            end
+                            set wr_pds_decoded to _wr_bytes_to_text_or_nothing(wr_pds_candidate)
+                        end
+                    end
+                    if wr_pds_decoded is nothing then
+                        append("wr_pds_output", 37)
+                        append("wr_pds_output", wr_pds_tokens[wr_pds_cursor].high)
+                        append("wr_pds_output", wr_pds_tokens[wr_pds_cursor].low)
+                        set wr_pds_cursor to wr_pds_cursor + 1
+                    else
+                        for each wr_pds_decoded_byte in bytes.from_text(wr_pds_decoded)
+                            append("wr_pds_output", wr_pds_decoded_byte)
+                        end
+                        set wr_pds_cursor to wr_pds_cursor + wr_pds_need
+                    end
+                end
+                set wr_pds_index to wr_pds_run_end
+            end
+        end
+        give back bytes.text(wr_pds_output)
+    end
+
+    to _wr_sanitize_controls(value)
+        set wr_sc_bytes to bytes.from_text(value)
+        set wr_sc_output to []
+        set wr_sc_changed to no
+        for each wr_sc_byte in wr_sc_bytes
+            if wr_sc_byte < 32 or wr_sc_byte is 127 then
+                for each wr_sc_replacement_byte in bytes.from_text(WR_REPLACEMENT)
+                    append("wr_sc_output", wr_sc_replacement_byte)
+                end
+                set wr_sc_changed to yes
+            else
+                append("wr_sc_output", wr_sc_byte)
+            end
+        end
+        if wr_sc_changed is no then
+            give back value
+        end
+        give back bytes.text(wr_sc_output)
     end
 
     to _wr_percent_decode(value)
-        set wr_pd_text to _wr_percent_decode_safe(value)
-        give back text.replace(wr_pd_text, WR_NUL, WR_REPLACEMENT)
+        give back _wr_sanitize_controls(_wr_percent_decode_safe(value))
     end
 
     to _wr_path_only(path)
@@ -601,7 +627,19 @@ module web_router
         if not is_text(value) then
             give back no
         end
-        give back uppercase(trim(value)) is in WR_KNOWN_METHODS
+        set wr_ikm_text to trim(value)
+        if wr_ikm_text is "" then
+            give back no
+        end
+        set wr_ikm_bytes to bytes.from_text(wr_ikm_text)
+        set wr_ikm_index to 0
+        while wr_ikm_index < length(wr_ikm_bytes)
+            if not _wr_method_token_byte(wr_ikm_bytes[wr_ikm_index]) then
+                give back no
+            end
+            set wr_ikm_index to wr_ikm_index + 1
+        end
+        give back uppercase(wr_ikm_text) is in WR_KNOWN_METHODS
     end
 
     to _wr_first_static_key(route, case_sensitive)
@@ -805,19 +843,19 @@ module web_router
     end
 
     to _wr_add_allowed(allowed, route)
+        if "*" is in allowed then
+            give back allowed
+        end
+        if "*" is in route.methods then
+            give back ["*"]
+        end
         set wr_aa_result to allowed
         for each wr_aa_method in route.methods
-            if wr_aa_method is "*" then
-                if not ("*" is in wr_aa_result) then
-                    set wr_aa_result to push(wr_aa_result, "*")
-                end
-            else
-                if not (wr_aa_method is in wr_aa_result) then
-                    set wr_aa_result to push(wr_aa_result, wr_aa_method)
-                end
-                if wr_aa_method is "GET" and not ("HEAD" is in wr_aa_result) then
-                    set wr_aa_result to push(wr_aa_result, "HEAD")
-                end
+            if not (wr_aa_method is in wr_aa_result) then
+                set wr_aa_result to push(wr_aa_result, wr_aa_method)
+            end
+            if wr_aa_method is "GET" and not ("HEAD" is in wr_aa_result) then
+                set wr_aa_result to push(wr_aa_result, "HEAD")
             end
         end
         give back wr_aa_result

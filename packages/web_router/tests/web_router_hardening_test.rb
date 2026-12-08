@@ -57,8 +57,11 @@ test "web_router hardening: partial escapes keep valid runs and literal tails"
 
     expect R.match_route(router, "GET", "/f/%41%ZZ").params.v to be "A%ZZ"
     expect R.match_route(router, "GET", "/f/%41%").params.v to be "A%"
-    expect R.match_route(router, "GET", "/f/%C3%41").params.v to be "%C3%41"
-    expect R.match_route(router, "GET", "/f/%FF%41").params.v to be "%FF%41"
+    expect R.match_route(router, "GET", "/f/%C3%41").params.v to be "%C3A"
+    expect R.match_route(router, "GET", "/f/%FF%41").params.v to be "%FFA"
+    expect R.match_route(router, "GET", "/f/%41%FF%42").params.v to be "A%FFB"
+    expect R.match_route(router, "GET", "/f/%41%C3").params.v to be "A%C3"
+    expect R.match_route(router, "GET", "/f/%C3%FF%41").params.v to be "%C3%FFA"
     expect R.match_route(router, "GET", "/f/%E2%82").params.v to be "%E2%82"
     expect R.match_route(router, "GET", "/f/a%2").params.v to be "a%2"
     expect R.match_route(router, "GET", "/f/a%").params.v to be "a%"
@@ -163,6 +166,25 @@ test "web_router hardening: methods accept only RFC 9110 token characters"
     expect wr_h_reject_method("GET" + bytes.text([0])) to be yes
     expect wr_h_reject_method(["GET", ""]) to be yes
     expect wr_h_reject_method([["GET"]]) to be yes
+    expect wr_h_reject_method("poſt") to be yes
+    expect wr_h_reject_method("OPTIONſ") to be yes
+    expect wr_h_reject_method("ſ") to be yes
+    expect wr_h_reject_method("ﬀ") to be yes
+    expect wr_h_reject_method("ı") to be yes
+
+    to wr_h_reject_request_method(value)
+        try
+            R.match_route(router, value, "/symbols")
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_h_reject_request_method("poſt") to be yes
+    expect wr_h_reject_request_method("OPTIONſ") to be yes
+    expect wr_h_reject_request_method("ſ") to be yes
+    expect wr_h_reject_request_method("ﬀ") to be yes
+    expect wr_h_reject_request_method("ı") to be yes
 end
 
 test "web_router hardening: wildcard methods absorb duplicate method lists"
@@ -172,6 +194,27 @@ test "web_router hardening: wildcard methods absorb duplicate method lists"
     expect router.routes[0].methods to be ["*"]
     expect R.match_route(router, "BREW", "/any").method_allowed to be yes
     expect R.allowed_methods(router, "/any") to be ["*"]
+end
+
+test "web_router hardening: a wildcard route collapses allowed methods to just the sentinel"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/both", "get")
+    set router to R.add_route(router, "POST", "/both", "post")
+    set router to R.add_route(router, "*", "/both", "any")
+
+    expect R.allowed_methods(router, "/both") to be ["*"]
+    set blocked to R.match_route(router, "BREW", "/both")
+    expect blocked.allowed_methods to be ["*"]
+
+    set reversed to R.new_router()
+    set reversed to R.add_route(reversed, "*", "/both", "any")
+    set reversed to R.add_route(reversed, "GET", "/both", "get")
+    expect R.allowed_methods(reversed, "/both") to be ["*"]
+
+    set wild_only to R.new_router()
+    set wild_only to R.add_route(wild_only, "*", "/only", "any")
+    expect R.allowed_methods(wild_only, "/only") to be ["*"]
 end
 
 test "web_router hardening: optional segments accept zero or exactly one segment"

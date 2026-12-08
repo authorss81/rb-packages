@@ -41,7 +41,9 @@ Adds a route and returns the updated router. `method` is text or a list of
 methods; method names are trimmed and uppercased. `ANY`, `ALL` and `*` become a
 wildcard method. Method tokens may use the full RFC 9110 `tchar` set (letters,
 digits, and `!#$%&'*+-.^_`|~`), so custom methods such as `X+JSON` and `X.Y` are
-accepted. `pattern` is a slash separated path; a missing leading slash is
+accepted. Methods must be ASCII: non-ASCII code points are rejected before case
+folding, so Unicode look-alikes such as `poſt` cannot become `POST`. `pattern`
+is a slash separated path; a missing leading slash is
 added. `handler` may be any value. `name` is optional metadata.
 
 Two shorter forms are also accepted:
@@ -229,4 +231,5 @@ rb test packages/web_router/tests/web_router_test.rb
 rb test packages/web_router/tests/web_router_hardening_test.rb
 rb test packages/web_router/tests/web_router_edge_test.rb
 rb test packages/web_router/tests/web_router_stress_test.rb
+rb test packages/web_router/tests/web_router_slice3_test.rb
 ```
