@@ -8,6 +8,12 @@ module quaternion
         if value is not value then
             give back no
         end
+        if value > 1.7976931348623157e308 then
+            give back no
+        end
+        if value < 0 - 1.7976931348623157e308 then
+            give back no
+        end
         if value - value is not 0 then
             give back no
         end
