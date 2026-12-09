@@ -108,6 +108,9 @@ Run the package tests from this directory:
 ```bash
 rb test tests/math_fft_test.rb
 rb test tests/math_fft_hardening_test.rb
+rb test tests/math_fft_slice3_edge_test.rbl
+rb test tests/math_fft_slice3_spec_test.rbl
+rb test tests/math_fft_slice3_stress_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -116,3 +119,15 @@ every length from zero through seventeen, complex input, malformed samples,
 non-list inputs, immutability, DC/Nyquist bins, conjugate symmetry, Parseval
 energy, spectrum shifting edge cases, and deterministic stress round trips for
 1024 samples and a 97-sample prime length.
+
+The Slice 3 suites are additive and use canonical `.rbl` files. They add a
+larger malformed-sample matrix, non-list rejection across every public entry
+point, scalar/pair/record equivalence, signed-zero and fractional inputs,
+direct roll checks for `fft_shift` on lengths one through thirteen, arbitrary
+element shifting, complex-input immutability, literal DFT reference vectors for
+radix-2 and direct lengths, the impulse shift theorem, cosine/sine bin
+placement, circular convolution, complex Parseval and linearity identities,
+DC/Nyquist sums, single-bin inverse exponentials, odd-length conjugate
+symmetry, complex round trips for lengths eighteen through forty, selected
+lengths up to 512, a 120-signal deterministic Lehmer sweep, 1024-sample
+constant/impulse structure, and large even/odd spectrum shifts.
