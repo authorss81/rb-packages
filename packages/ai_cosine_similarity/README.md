@@ -140,6 +140,9 @@ Use `try` / `catch` when input is untrusted.
 ```bash
 rb test tests/ai_cosine_similarity_test.rbl
 rb test tests/ai_cosine_similarity_hardening_test.rbl
+rb test tests/ai_cosine_similarity_extra_hardening_test.rbl
+rb test tests/ai_cosine_similarity_edge_cases_test.rbl
+rb test tests/ai_cosine_similarity_spec_compliance_test.rbl
 rb test tests/ai_cosine_similarity_stress_test.rbl
 ```
 

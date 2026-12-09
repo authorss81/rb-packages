@@ -91,7 +91,7 @@ module ai_cosine_similarity
         set acs_p_first to _acs_vector(first)
         set acs_p_second to _acs_vector(second)
         if length(acs_p_first) is not length(acs_p_second) then
-            _acs_fail("vectors must have equal length")
+            give back _acs_fail("vectors must have equal length")
         end
         give back [acs_p_first, acs_p_second]
     end
@@ -156,8 +156,7 @@ module ai_cosine_similarity
             end
             give back _acs_limit_value(acs_l_value)
         end
-        _acs_fail("options must be a limit number or a record")
-        give back nothing
+        give back _acs_fail("options must be a limit number or a record")
     end
 
     to _acs_truncate(ranked, limit)
@@ -189,10 +188,9 @@ module ai_cosine_similarity
                     end
                 end
             end
-            _acs_fail("candidate record must contain a vector field")
+            give back _acs_fail("candidate record must contain a vector field")
         end
-        _acs_fail("candidate must be a vector or a record with a vector field")
-        give back []
+        give back _acs_fail("candidate must be a vector or a record with a vector field")
     end
 
     to _acs_score_candidate(candidate)
@@ -203,19 +201,18 @@ module ai_cosine_similarity
             if "score" is in keys(candidate) then
                 set acs_sc_value to collections.field(candidate, "score")
                 if not _acs_is_finite_number(acs_sc_value) then
-                    _acs_fail("candidate score must be a finite number")
+                    give back _acs_fail("candidate score must be a finite number")
                 end
                 give back {score: acs_sc_value, value: candidate}
             end
         end
-        _acs_fail("scored candidate must be a number or a record with a score field")
-        give back {}
+        give back _acs_fail("scored candidate must be a number or a record with a score field")
     end
 
     to _acs_rank_scores(candidates, options)
         set acs_rs_limit to _acs_limit(options)
         if not is_list(candidates) then
-            _acs_fail("candidates must be a list")
+            give back _acs_fail("candidates must be a list")
         end
         set acs_rs_candidates to []
         set acs_rs_index to 0
@@ -249,7 +246,7 @@ module ai_cosine_similarity
             set acs_dp_index to acs_dp_index + 1
         end
         if not _acs_is_finite_number(acs_dp_total) then
-            _acs_fail("dot product is outside the finite number range")
+            give back _acs_fail("dot product is outside the finite number range")
         end
         give back acs_dp_total
     end
@@ -272,7 +269,7 @@ module ai_cosine_similarity
         end
         set acs_vn_root to math.sqrt(acs_vn_total)
         if acs_vn_scale > ACS_MAX_FINITE / acs_vn_root then
-            _acs_fail("vector norm is outside the finite number range")
+            give back _acs_fail("vector norm is outside the finite number range")
         end
         give back acs_vn_scale * acs_vn_root
     end
@@ -281,7 +278,7 @@ module ai_cosine_similarity
         set acs_nv_vector to _acs_vector(vector)
         set acs_nv_scale to _acs_max_abs(acs_nv_vector)
         if acs_nv_scale is 0 then
-            _acs_fail("cannot normalize a zero vector")
+            give back _acs_fail("cannot normalize a zero vector")
         end
         set acs_nv_total to 0
         set acs_nv_adjust to 0
@@ -295,7 +292,7 @@ module ai_cosine_similarity
         end
         set acs_nv_root to math.sqrt(acs_nv_total)
         if acs_nv_root is 0 then
-            _acs_fail("cannot normalize a zero vector")
+            give back _acs_fail("cannot normalize a zero vector")
         end
         set acs_nv_out to []
         for each acs_nv_item in acs_nv_vector
@@ -316,10 +313,10 @@ module ai_cosine_similarity
         set acs_cs_first_scale to _acs_max_abs(acs_cs_first)
         set acs_cs_second_scale to _acs_max_abs(acs_cs_second)
         if acs_cs_first_scale is 0 then
-            _acs_fail("cosine similarity is undefined for a zero vector")
+            give back _acs_fail("cosine similarity is undefined for a zero vector")
         end
         if acs_cs_second_scale is 0 then
-            _acs_fail("cosine similarity is undefined for a zero vector")
+            give back _acs_fail("cosine similarity is undefined for a zero vector")
         end
         set acs_cs_dot to 0
         set acs_cs_dot_adjust to 0
@@ -350,11 +347,11 @@ module ai_cosine_similarity
         end
         set acs_cs_denominator to math.sqrt(acs_cs_first_total) * math.sqrt(acs_cs_second_total)
         if acs_cs_denominator is 0 then
-            _acs_fail("cosine similarity is undefined for a zero vector")
+            give back _acs_fail("cosine similarity is undefined for a zero vector")
         end
         set acs_cs_score to acs_cs_dot / acs_cs_denominator
         if not _acs_is_finite_number(acs_cs_score) then
-            _acs_fail("cosine similarity is outside the finite number range")
+            give back _acs_fail("cosine similarity is outside the finite number range")
         end
         give back _acs_clamp(acs_cs_score)
     end
@@ -364,12 +361,12 @@ module ai_cosine_similarity
             give back _acs_rank_scores(query, options)
         end
         if not is_list(candidates) then
-            _acs_fail("candidates must be a list")
+            give back _acs_fail("candidates must be a list")
         end
         set acs_rbs_limit to _acs_limit(options)
         set acs_rbs_query to _acs_vector(query)
         if _acs_max_abs(acs_rbs_query) is 0 then
-            _acs_fail("cosine similarity is undefined for a zero vector")
+            give back _acs_fail("cosine similarity is undefined for a zero vector")
         end
         if length(candidates) is 0 then
             give back []

@@ -61,6 +61,9 @@ the ranking path, ties keep input order, and every function is pure.
   rejects malformed candidate records and non-numeric scores.
 - Replaced the ambiguous `_acs_is_vector`-only error path with
   `_acs_check_vector`, which distinguishes over-limit from malformed input.
+- Every internal failure path now returns `_acs_fail(...)` directly instead of
+  falling through, so a caught assertion cannot continue with a malformed
+  vector, a mismatched pair, a zero scale, or a non-finite result.
 
 ## Tests
 
@@ -77,14 +80,34 @@ the ranking path, ties keep input order, and every function is pure.
   8,192-component primitives with expected norm/dot values, 2,000-candidate
   stable ranking with top-k, 300 deterministic repeated calls, mixed-magnitude
   stability, and 200 alternating success/failure calls.
+- `tests/ai_cosine_similarity_extra_hardening_test.rbl` — 7 additive tests:
+  cosine distance, alias ranking and limits, candidate alias precedence,
+  query validation before empty-corpus return, malformed second vectors,
+  unknown option fields, and invalid candidate/options types.
+- `tests/ai_cosine_similarity_edge_cases_test.rbl` — 13 additional boundary and
+  error-propagation tests: distance range/symmetry, single-component and
+  single-zero vectors, zero/equal-length/beyond-length limits, all-`nothing`
+  options, invalid earlier alias precedence, nested metadata preservation for
+  vector and pre-scored candidates, alias error propagation, non-vector
+  argument shapes for every primitive, integer-valued components, stable ties
+  under truncation and repetition, scaled/subnormal direction retention, and
+  argument immutability after failed ranking.
+- `tests/ai_cosine_similarity_spec_compliance_test.rbl` — 12 spec-compliance
+  and extreme-value tests: subnormal direction/unit length, mixed-scale dot
+  products, finite-maximum acceptance with overflow rejection, exact extreme
+  cosine values, normalization of extreme candidates with metadata retention,
+  non-vector query rejection, first-non-`nothing` limit precedence with a zero
+  limit, candidate alias fallback versus invalid-value rejection, pre-scored
+  record metadata, alias-surface immutability, empty/single-element corpus
+  limits, and a bounded 400-candidate extreme ranking determinism check.
 
 ## Verification
 
-- `rb test` for all three test files: 55/55 passing (38 main + 12 hardening +
-  5 stress), exit 0.
+- `rb test` for all six test files: 87/87 passing (38 main + 12 hardening +
+  7 extra hardening + 13 edge cases + 5 stress + 12 spec compliance), exit 0.
 - `rb lint` passes for the source and all test files.
 - `ops-core/verify.sh ai_cosine_similarity target-repo` from the ops root:
-  exit 0 (3 test files).
+  exit 0 (6 test files).
 
 ## Known limitations
 
