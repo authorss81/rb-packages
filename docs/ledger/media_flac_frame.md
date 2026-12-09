@@ -38,7 +38,7 @@ symlink for repository-level imports):
 
 ## Tests
 
-`tests/media_flac_frame_test.rb` — 18 tests covering:
+`tests/media_flac_frame_test.rb` — 23 tests covering:
 
 - CRC-8/CRC-16 known check vectors, empty input, and slice arguments.
 - Every UTF-8 number width, all boundary values, the 36-bit maximum, offset
@@ -61,13 +61,29 @@ symlink for repository-level imports):
   equality, and truncated frame sizes.
 - Malformed input types and CRC-16 frame-size errors.
 
+`tests/media_flac_frame_hardening_test.rbl` — 6 additional real-world tests
+covering:
+
+- Independently checksummed variable-blocking headers with 3-byte and 7-byte
+  UTF-8 sample numbers, optional 16-bit block-size, and 16-bit sample-rate
+  fields.
+- Every valid channel assignment (`0`–`10`) and rejection of reserved codes
+  (`11`–`15`), with CRC-valid synthetic headers.
+- Every sample-rate code (`0`–`14`) and rejection of reserved code `15`.
+- Every valid bit-depth code and rejection of reserved code `3`.
+- Every block-size code (`1`–`15`), including 8-bit/16-bit edge values, and
+  rejection of reserved code `0`.
+- Full-frame CRC-16 verification with a non-zero frame offset and a corrupted
+  body byte.
+
 ## Verification
 
 - `rb test tests/media_flac_frame_test.rb` from the package directory:
-  18/18 passing, exit 0.
-- `rb test packages/media_flac_frame/tests/media_flac_frame_test.rb` from the
-  repository root: 18/18 passing, exit 0 (root module symlink present).
-- `bash ops-core/verify.sh media_flac_frame` (run from `ops-core/`): exit 0.
+  23/23 passing, exit 0.
+- `rb test tests/media_flac_frame_hardening_test.rbl` from the package
+  directory: 6/6 passing, exit 0.
+- `bash ops-core/verify.sh media_flac_frame` (run from `ops-core/`): 2 test
+  files, 29 assertions-tests passing, exit 0.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
