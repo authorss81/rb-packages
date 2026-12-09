@@ -23,8 +23,10 @@ import ai_bm25_rank to B
 ### `tokenize(value, options)`
 
 Splits text into lowercase lexical terms on any run of characters that are not
-Unicode letters or numbers. A list of already-tokenized terms is also accepted.
-Empty and punctuation-only inputs return an empty list.
+Unicode letters, numbers, or combining marks. Combining marks stay attached to
+their base letters, so decomposed accents and Indic vowel signs are preserved;
+tokens made only of combining marks are discarded. A list of already-tokenized
+terms is also accepted. Empty and punctuation-only inputs return an empty list.
 
 ```redblue
 expect B.tokenize("The quick, brown FOX!") to be ["the", "quick", "brown", "fox"]
@@ -163,6 +165,11 @@ resource exhaustion:
 
 - Term frequencies are counted with a deterministic sort-and-group pass, so a
   document with many repeated or distinct terms stays near `O(n log n)`.
+- Unicode combining marks (`\pM`) are part of tokens rather than separators, so
+  decomposed accents such as `cafe` plus a combining acute stay intact and
+  Devanagari syllables are not split at vowel signs. Orphan mark-only runs are
+  dropped. Input is not NFC/NFD normalized, so composed and decomposed spellings
+  remain distinct terms.
 - Stopwords are parsed, trimmed, lowercased, validated, and deduplicated once
   per public call. Membership uses a record-backed set instead of rescanning
   the stopword list for every token or re-parsing it for every document.
@@ -207,10 +214,15 @@ expect caught to be yes
 
 ## Tests
 
-Run the package tests from this directory:
+Run the package tests from this directory. The original `.rb` suite is kept
+unchanged; the `.rbl` suites add the canonical nominal contract, Slice 3
+hardening, and bounded stress coverage.
 
 ```sh
 rb test tests/ai_bm25_rank_test.rb
+rb test tests/ai_bm25_rank_test.rbl
+rb test tests/ai_bm25_rank_hardening_test.rbl
+rb test tests/ai_bm25_rank_stress_test.rbl
 ```
 
 ## Attribution

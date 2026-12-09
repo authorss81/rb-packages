@@ -1,8 +1,9 @@
 module ai_bm25_rank
     constant DEFAULT_K1 to 1.5
     constant DEFAULT_B to 0.75
-    constant SPLIT_PATTERN to "[^\\pL\\pN]+"
+    constant SPLIT_PATTERN to "[^\\pL\\pN\\pM]+"
     constant NUMBER_PATTERN to "\\A\\pN+\\z"
+    constant MARK_ONLY_PATTERN to "\\A\\pM+\\z"
     constant BM25_MAX_INPUT_CHARS to 200000
     constant BM25_MAX_TOKEN_CHARS to 4096
     constant BM25_MAX_TOKENS to 20000
@@ -221,16 +222,18 @@ module ai_bm25_rank
             end
             if bm25_tp_token is not "" then
                 _bm25_guard_token_chars(bm25_tp_token, "text token")
-                if length(bm25_tp_token) >= prepared.min_length then
-                    set bm25_tp_keep to yes
-                    if prepared.keep_numbers is no then
-                        if regex.is_match(bm25_tp_token, NUMBER_PATTERN) then
-                            set bm25_tp_keep to no
+                if not regex.is_match(bm25_tp_token, MARK_ONLY_PATTERN) then
+                    if length(bm25_tp_token) >= prepared.min_length then
+                        set bm25_tp_keep to yes
+                        if prepared.keep_numbers is no then
+                            if regex.is_match(bm25_tp_token, NUMBER_PATTERN) then
+                                set bm25_tp_keep to no
+                            end
                         end
-                    end
-                    if bm25_tp_keep then
-                        if not _bm25_is_stopword(prepared, bm25_tp_token) then
-                            append("bm25_tp_out", bm25_tp_token)
+                        if bm25_tp_keep then
+                            if not _bm25_is_stopword(prepared, bm25_tp_token) then
+                                append("bm25_tp_out", bm25_tp_token)
+                            end
                         end
                     end
                 end
