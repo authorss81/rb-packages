@@ -101,6 +101,27 @@ aliases and `decode_hex_bytes` to the canonical implementations, including
 style/mode forwarding, empty input, control/NUL byte preservation, validators,
 and malformed-input failures.
 
+New `tests/crypto_base_codec_limits_test.rbl` (9 tests) closes the remaining
+limit and stability gaps:
+
+- Encoders reject a 1,000,001-byte text input and the same size supplied as a
+  byte list, across hexadecimal, Base64, Base64url, Base32, and Base32hex.
+- Decoders and validators reject decoded output larger than 1,000,000 bytes for
+  every codec even when the encoded input is still below the 3,000,000
+  character cap: 2,000,002 hex digits, 1,333,336 Base64/Base64url symbols, and
+  1,600,008 Base32/Base32hex symbols. The validator and decoder checks are split
+  across tests so the VM step budget is never exhausted by a single file block.
+- Every decoder rejects a 3,000,001-character input, extending the prior
+  Base64/hex-only decoder checks to Base64url, Base32, and Base32hex.
+- A deterministic length sweep from 0 through 80 bytes round-trips every codec
+  in padded and unpadded modes and asserts canonical re-encoding stability, so
+  accepted non-canonical input cannot silently change on re-encode.
+- Lowercase Base32 and Base32hex input re-encodes to the canonical uppercase
+  form, pinning case-insensitive decoding without altering output case.
+
+No existing source function, signature, manifest field, README contract, or
+test was removed or weakened; the new file is additive.
+
 ## Verification
 
 ```sh
@@ -111,12 +132,13 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_stress_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_edge_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_alignment_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_aliases_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_limits_test.rbl
 ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
 ```
 
-Result: 83 tests total (37 existing + 7 canonical `.rbl` + 23 hardening + 7
-stress + 1 edge + 6 alignment + 2 aliases), all passing; delta verification
-exits 0. No `[BLOCKED_BY_CORE]` items were encountered.
+Result: 92 tests total (37 existing + 7 canonical `.rbl` + 23 hardening + 7
+stress + 1 edge + 6 alignment + 2 aliases + 9 limits), all passing; delta
+verification exits 0. No `[BLOCKED_BY_CORE]` items were encountered.
 
 ## Attribution
 

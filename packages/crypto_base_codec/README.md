@@ -193,6 +193,7 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_stress_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_edge_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_alignment_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_aliases_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_limits_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -210,4 +211,9 @@ and exercises control/NUL byte preservation. The alignment file exhaustively
 checks unpadded length classes, exact and off-by-one padding counts, hexadecimal
 parity, option-length limits, and trimmed option spellings. The aliases file
 pins the Base16/hex aliases and `decode_hex_bytes` to the canonical
-implementations, including their malformed-input failures.
+implementations, including their malformed-input failures. The limits file
+checks the encoder byte ceiling for text and list input, the decoder
+decoded-size ceiling for every codec with encoded lengths still under the
+encoded-character cap, the encoded-character ceiling for every decoder, and a
+deterministic length sweep that verifies canonical re-encoding stability and
+case-folded Base32 canonicalization.
