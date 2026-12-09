@@ -447,3 +447,89 @@ Verification:
   warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 hardening: full block round-trips and mask-form parity
+
+The existing implementation already satisfied the acceptance gate, so this pass
+was verification-first: every original test file and public API was preserved
+and re-run, then additional edge and stress coverage was added to lock in the
+contract. No source behaviour was changed or removed.
+
+New canonical test file `tests/net_ipv4_cidr_slice3_hardening_test.rbl`
+(7 tests):
+
+- every field of a returned block round-trips through `parse_cidr`,
+  `parse_ip`, `format_ip`, `ip_to_u32`, the network/broadcast text and
+  integer/octet helpers, `cidr_to_text`, `is_valid_cidr`, `prefix_to_mask`,
+  `mask_to_prefix`, and `contains`, including `/0`, `/32`, and non-canonical
+  host addresses;
+- record address aliases (`ip`, `address`, `octets`, `addr`, `host`,
+  `network`, `network_addr`), prefix aliases (`prefix`, `prefix_len`,
+  `prefix_length`, `bits`), octet-list auto-`/32`, and list arity rejection;
+- netmask and hostmask parity for prefixes `1` through `31` across CIDR text,
+  two-element lists, record `cidr` fields, and `parse_ip`, plus the documented
+  `/0` and `/32` endpoint ambiguity (netmask interpretation wins);
+- containment over both halves of every block for all prefixes `0` through
+  `32`, including nested low/high halves, disjoint sibling halves, outside
+  boundary probes, and explicit-prefix rejection;
+- a malformed-text matrix that exercises every public helper plus
+  non-contiguous, truncated, overlong, and out-of-range mask rejection;
+- conflicting record `cidr`, record prefix, embedded suffix, and list prefixes
+  rejected across `parse_cidr` and `parse_ip`;
+- a 300-iteration deterministic stress loop combining generated addresses,
+  prefixes, netmask/hostmask text, list forms, record forms, mask round trips,
+  and boundary containment.
+
+Verification:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_slice3_hardening_test.rbl`:
+  7/7 passing, exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (9 test file(s)).`
+- `rb lint src/net_ipv4_cidr.rb` and `rb lint` on every test file: exit 0 with
+  no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 hardening: universal boundaries, mask endpoints, and cross-form stress
+
+This pass preserved every existing source path, test, and documented valid
+input. The acceptance gate already passed on entry; additional edge and stress
+coverage was added to lock in specification boundaries that were not exercised
+together.
+
+Source change in `src/net_ipv4_cidr.rb`:
+
+- `ncid_build_cidr` now validates that the resolved address is an integer in
+  `0..4294967295` and that the prefix resolves through `ncid_prefix_value`
+  before computing hosts, masks, or text. Public callers already validated
+  these values, so all documented valid inputs and return shapes are unchanged;
+  this is a defensive guard against internal misuse returning malformed blocks.
+
+New canonical test file `tests/net_ipv4_cidr_slice3_stress_test.rbl`
+(5 tests):
+
+- universal `/0` and host `/32` blocks across every field and helper, including
+  text, integer, and four-octet containment at both ends of the address space;
+- record `cidr` endpoint masks and hostmasks (`0.0.0.0`, `255.255.255.255`,
+  `128.0.0.0`, `127.255.255.255`), explicit-prefix agreement, and the
+  documented netmask-first endpoint ambiguity;
+- four-octet lists, octet records, integral float prefixes, and two-element
+  list blocks in `parse_ip`, `parse_cidr`, and containment;
+- malformed explicit-prefix arguments (booleans, out-of-range numbers, signed,
+  leading-zero, padded, fractional, list, and record forms) failing closed
+  across every prefix-taking helper while valid padded and integral forms pass;
+- a 400-iteration deterministic stress loop over text, record, list, netmask,
+  hostmask, and canonical block forms, including lower/higher prefix conflict
+  rejection and block arithmetic invariants.
+
+Verification:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_slice3_stress_test.rbl`:
+  5/5 passing, exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (10 test file(s)).`
+- `rb lint src/net_ipv4_cidr.rb` and
+  `rb lint tests/net_ipv4_cidr_slice3_stress_test.rbl`: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.

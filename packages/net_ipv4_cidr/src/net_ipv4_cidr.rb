@@ -323,6 +323,17 @@ module net_ipv4_cidr
     end
 
     to ncid_build_cidr(ip_value, prefix)
+        if not ncid_is_integer(ip_value) then
+            give back nothing
+        end
+        if ip_value < 0 or ip_value > 4294967295 then
+            give back nothing
+        end
+        set ncid_build_prefix to ncid_prefix_value(prefix)
+        if ncid_build_prefix is nothing then
+            give back nothing
+        end
+        set prefix to ncid_build_prefix
         set ncid_build_hosts to ncid_host_count(prefix)
         set ncid_build_network to ip_value - (ip_value % ncid_build_hosts)
         set ncid_build_broadcast to ncid_build_network + ncid_build_hosts - 1
