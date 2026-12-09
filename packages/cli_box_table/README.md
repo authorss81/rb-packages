@@ -51,8 +51,9 @@ Cells may be text, numbers, `yes`/`no` or `nothing`. Numbers use `to_text`,
 booleans render as `true`/`false`, and `nothing` renders as an empty cell.
 Lists and records are rejected as cells.
 
-Widths are measured in terminal columns, not UTF-8 bytes. Combining marks and
-zero-width controls count as zero columns, and East Asian wide/fullwidth
+Widths are measured in terminal columns, not UTF-8 bytes. Combining marks,
+Unicode format controls such as the Arabic letter mark and zero-width controls
+count as zero columns, and East Asian wide/fullwidth
 characters count as two. This keeps columns aligned for text such as `café`,
 `世界` and emoji.
 
@@ -227,6 +228,8 @@ rb test tests/cli_box_table_more_hardening_test.rbl
 rb test tests/cli_box_table_stress_test.rbl
 rb test tests/cli_box_table_edge_spec_test.rbl
 rb test tests/cli_box_table_slice3_hardening_test.rbl
+rb test tests/cli_box_table_slice3_edge_test.rbl
+rb test tests/cli_box_table_slice3_paths_test.rbl
 ```
 
 The suites cover padding, alignment, dividers, every built-in border style,
@@ -236,6 +239,7 @@ emoji display width, padding precedence, escape-sequence rejection, the
 failure paths above, bidi-control rejection, option aliases, option-container
 shapes, table record field precedence, zero-width columns, numeric divider
 position validation, ANSI/OSC-8 measurement, scalar box content, titles and
-headers, combining/joiner/keycap/flag/fullwidth widths, control-free fills and
-border glyphs, degenerate structures, long dividers and boxes, 200-row tables
-and 64-column layouts.
+headers, combining/joiner/keycap/flag/fullwidth widths, zero-width format
+marks, line-separator normalization, control-free fills and border glyphs,
+degenerate structures, long dividers and boxes, 200-row tables and 64-column
+layouts.

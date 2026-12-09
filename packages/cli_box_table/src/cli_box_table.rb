@@ -148,6 +148,18 @@ module cli_box_table
         if code >= 8288 and code <= 8297 then
             give back 0
         end
+        if code is 1564 then
+            give back 0
+        end
+        if code >= 65529 and code <= 65531 then
+            give back 0
+        end
+        if code >= 113824 and code <= 113827 then
+            give back 0
+        end
+        if code >= 119155 and code <= 119162 then
+            give back 0
+        end
         if code is 65279 then
             give back 0
         end

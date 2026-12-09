@@ -37,6 +37,11 @@ backwards-compatible ways:
   fixed box widths no longer pay quadratic concatenation for ordinary sizes.
   This is what makes the 4 KiB dividers, 1 KiB boxes and 64-column layouts in
   the stress suite practical.
+- Unicode default-ignorable format marks that carry no terminal width
+  (U+061C Arabic letter mark, U+FFF9-U+FFFB interlinear annotations,
+  U+1BCA0-U+1BCA3 shorthand format controls and U+1D173-U+1D17A musical
+  format controls) are now measured as zero columns. Cells containing them stay
+  aligned instead of being over-padded, and LRM/RLM style marks remain allowed.
 - All previous renderers, aliases, option names, border styles, width rules and
   error paths are unchanged.
 
@@ -85,6 +90,43 @@ New canonical `tests/cli_box_table_stress_test.rbl` (7 tests):
 - A 200-character centered title inside a 400-column padded box.
 - 100 repeated renders of a wide table that must stay byte-identical.
 
+New canonical `tests/cli_box_table_more_hardening_test.rbl` (5 tests) and
+`tests/cli_box_table_slice3_hardening_test.rbl` (3 tests) extend the same
+themes: scalar overflow/zero-width `pad_cell` behaviour, divider option shapes,
+box content/title/width/padding rejection, table structure and strict width,
+control/escape rejection, fills and custom border glyphs rejecting separators
+and multi-column characters, and deterministic scalar box content.
+
+New canonical `tests/cli_box_table_slice3_edge_test.rbl` (5 tests):
+
+- Every `title_align` variant on a titled box, including case/space
+  normalization.
+- Hidden explicit headers (via `show_header`/`include_header`) leaving data
+  rows intact and strict width checking the visible columns.
+- `row_separators` alias precedence (`row_lines`, `separators`) and divider
+  `position` overriding `where`, with unknown `where` values rejected.
+- `header_align` lists rendering against widened data columns and `aligns`
+  taking precedence over `align`.
+- Record tables (`rows` and `data`) consuming the first row only when
+  `has_header` is on, and treating all rows as data by default.
+
+New canonical `tests/cli_box_table_slice3_paths_test.rbl` (7 tests):
+
+- Zero-width format marks (U+061C, U+FFF9-U+FFFB) in cells, boxes and tables
+  plus right alignment stay measured by visible columns.
+- CR, LF, CRLF, U+2028 and U+2029 line separators are normalized in box
+  content, including trailing separators and separators inside list items.
+- Header-only tables keep explicit padding and row-separator options
+  predictable, and hidden headers produce an empty frame.
+- Divider `position` aliases accept case and surrounding whitespace; numeric
+  dividers combine style, fill and partial style records.
+- Alignment lists shorter than the column count fall back per column, while
+  non-list/non-text alignment options raise.
+- Style-name, `charset` alias, partial style records and unknown style keys
+  resolve consistently across boxes, tables and dividers.
+- Hidden headers do not constrain strict row widths, while visible ragged rows
+  still fail strict width validation.
+
 New canonical `tests/cli_box_table_edge_spec_test.rbl` (13 tests):
 
 - `pad_cell`/`align_right` reject C0/DEL/C1 controls, U+2028/U+2029, bidi
@@ -116,11 +158,11 @@ New canonical `tests/cli_box_table_edge_spec_test.rbl` (13 tests):
 ## Verification
 
 - `bash ops-core/verify.sh cli_box_table target-repo` (run from the ops root):
-  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (4 test
-  file(s))` with 74/74 tests passing (40 original + 14 hardening + 7 stress +
-  13 edge/spec).
-  This `rb` build takes a test file path rather than a tests directory, so the
-  gate invokes every suite file individually.
+  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (8 test
+  file(s))` with 94/94 tests passing (40 original + 14 hardening + 5 more
+  hardening + 7 stress + 13 edge/spec + 3 slice3 hardening + 5 slice3 edge +
+  7 slice3 paths). This `rb` build takes a test file path rather than a tests
+  directory, so the gate invokes every suite file individually.
 - `rb lint packages/cli_box_table/src/cli_box_table.rb` exits 0.
 - `rb lint` exits 0 for all three canonical `.rbl` test files.
 
