@@ -179,4 +179,5 @@ rb test tests/media_pcm_wave_stress_test.rb
 rb test tests/media_pcm_wave_edge_test.rbl
 rb test tests/media_pcm_wave_extra_test.rbl
 rb test tests/media_pcm_wave_subulp_test.rbl
+rb test tests/media_pcm_wave_test.rbl
 ```

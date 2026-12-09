@@ -198,6 +198,9 @@ module media_pcm_wave
             end
             set mpw_w_wrapped to 0
         end
+        if mpw_w_wrapped is 0 and mpw_w_value < 0 and mpw_w_value is not math.floor(mpw_w_value) then
+            give back MPW_NEXT_BELOW_ONE
+        end
         give back mpw_w_wrapped
     end
 

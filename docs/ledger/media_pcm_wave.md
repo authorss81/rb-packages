@@ -279,7 +279,16 @@ remainder-based increment.
   compensated cycle multiple (2000 turns plus 1e-9, 1e-11, and 2e-12 radian
   deltas), confirming the compensated `_mpw_reduce_phase` path keeps the
   just-below-one cycle and negative sine/square/triangle sign.
-- Total suite is now 125 tests (25 + 49 + 3 + 9 + 18 + 7 + 14).
+- Added `tests/media_pcm_wave_test.rbl`, the canonical `.rbl` nominal plus
+  edge/failure suite requested by the package layout. It exercises nominal
+  generation for all three waveforms, clamp/mix/RMS analysis, negative
+  sub-ULP sine/triangle signs and square duty boundaries, direct quotient
+  underflow wrapping, exact negative multiples and signed zero, positive
+  sub-ULP leading-edge behavior, negative phases just below a small cycle
+  multiple, acceptance of a huge quotient with a finite remainder increment,
+  and representative package-prefixed failure paths. No source changes were
+  needed; the existing Slice 4 guards pass every case.
+- Total suite is now 135 tests (25 + 49 + 3 + 9 + 18 + 7 + 14 + 10).
 
 ## Tests
 
@@ -325,13 +334,16 @@ remainder-based increment.
 - `tests/media_pcm_wave_subulp_test.rbl` — 14 Slice 4 regressions described in
   the Slice 4 and Slice 4 review extension sections above (canonical `.rbl` for
   new files).
+- `tests/media_pcm_wave_test.rbl` — 10 canonical Slice 4 regressions described
+  in the Slice 4 review extension section above (canonical `.rbl` for new
+  files).
 
 ## Verification
 
-- `rb test` for all seven files: 125/125 passing
-  (25 + 49 + 3 + 9 + 18 + 7 + 14).
+- `rb test` for all eight files: 135/135 passing
+  (25 + 49 + 3 + 9 + 18 + 7 + 14 + 10).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (7 test file(s))`.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (8 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 
