@@ -74,6 +74,7 @@ or `"bytes"` to require one exact output kind.
 expect C.decode_hex("616263") to be "abc"
 expect C.decode_hex("DEADBEEF") to be [222, 173, 190, 239]
 expect C.decode_hex("616263", "bytes") to be [97, 98, 99]
+expect C.decode_hex_bytes("616263") to be [97, 98, 99]
 ```
 
 ### `is_valid_hex(value)`
@@ -126,12 +127,16 @@ expect C.decode_b32hex("cpnmuoj1e8") to be "foobar"
 
 ### Validators
 
-`is_valid_b64url`, `is_valid_b64`, `is_valid_b32`, and `is_valid_b32hex`
-answer `yes` or `no` without raising for bad input. The aliases
-`is_valid_base64url`, `is_valid_base64`, `is_valid_base32`, and
-`is_valid_base32hex` behave identically.
+`is_valid_hex`, `is_valid_b64url`, `is_valid_b64`, `is_valid_b32`, and
+`is_valid_b32hex` answer `yes` or `no` without raising for bad input. The
+aliases `is_valid_base16`, `is_valid_base64url`, `is_valid_base64`,
+`is_valid_base32`, and `is_valid_base32hex` behave identically.
 
 ## Aliases
+
+`encode_b16`, `decode_b16`, `decode_b16_bytes`, and `is_valid_b16` are the
+RFC 4648 Base 16 spellings of the hexadecimal functions. `encode_base16`,
+`decode_base16`, and `is_valid_base16` are the long-form aliases.
 
 `encode_base64url`, `decode_base64url`, `encode_base64`, `decode_base64`,
 `encode_base32`, `decode_base32`, `encode_base32hex`, and `decode_base32hex`
@@ -185,6 +190,9 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_test.rb
 rb test packages/crypto_base_codec/tests/crypto_base_codec_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_hardening_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_stress_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_edge_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_alignment_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_aliases_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -196,4 +204,10 @@ byte lists, output-mode contracts, UTF-8 classification, validator totality, and
 per-byte round trips. The stress file exercises an 8 KiB payload, a 32 KiB
 round trip, 200,000-character canonical runs, long zero runs, canonical
 repeated-byte encodings, explicit encoded/decoded size limits, and rejection of
-long malformed inputs.
+long malformed inputs. The edge file cross-checks every codec against
+independently generated Python `base64` reference vectors at length boundaries
+and exercises control/NUL byte preservation. The alignment file exhaustively
+checks unpadded length classes, exact and off-by-one padding counts, hexadecimal
+parity, option-length limits, and trimmed option spellings. The aliases file
+pins the Base16/hex aliases and `decode_hex_bytes` to the canonical
+implementations, including their malformed-input failures.

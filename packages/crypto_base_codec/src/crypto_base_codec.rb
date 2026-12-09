@@ -461,6 +461,9 @@ module crypto_base_codec
         end
         give back _cbc_output(cbc_dh_output, mode)
     end
+    to decode_hex_bytes(value)
+        give back decode_hex(value, "bytes")
+    end
     to is_valid_hex(value)
         if not is_text(value) then
             give back no
@@ -600,6 +603,27 @@ module crypto_base_codec
     end
     to decode_base32hex(value, mode)
         give back decode_b32hex(value, mode)
+    end
+    to encode_b16(data, style)
+        give back encode_hex(data, style)
+    end
+    to decode_b16(value, mode)
+        give back decode_hex(value, mode)
+    end
+    to decode_b16_bytes(value)
+        give back decode_hex(value, "bytes")
+    end
+    to is_valid_b16(value)
+        give back is_valid_hex(value)
+    end
+    to encode_base16(data, style)
+        give back encode_hex(data, style)
+    end
+    to decode_base16(value, mode)
+        give back decode_hex(value, mode)
+    end
+    to is_valid_base16(value)
+        give back is_valid_hex(value)
     end
     export all
 end

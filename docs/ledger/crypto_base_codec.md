@@ -29,6 +29,11 @@ Source (`src/crypto_base_codec.rb`, mirrored through the existing
   `is_valid_base32hex` aliases for the existing short validators. No existing
   function names, signatures, return shapes, alphabets, or valid-input
   behavior were changed.
+- Added the RFC 4648 Base 16 spellings `encode_b16`, `decode_b16`,
+  `decode_b16_bytes`, `is_valid_b16`, `encode_base16`, `decode_base16`, and
+  `is_valid_base16`, plus `decode_hex_bytes`, all delegating to the existing
+  hexadecimal implementation. These are additive aliases; the original hex
+  functions are unchanged.
 
 ## Tests
 
@@ -39,7 +44,7 @@ New canonical `tests/crypto_base_codec_test.rbl` (7 tests) gives the nominal
 RFC 4648 surface plus compact empty-input, malformed-padding, foreign-alphabet,
 non-text, malformed-byte-list, output-mode, alias, and validator assertions.
 
-New `tests/crypto_base_codec_hardening_test.rbl` (22 tests):
+New `tests/crypto_base_codec_hardening_test.rbl` (23 tests):
 
 - Full RFC 4648 Base64, Base64url, Base32, and Base32hex vectors, with both
   padded and unpadded output, and padded/unpadded decoding.
@@ -62,7 +67,7 @@ New `tests/crypto_base_codec_hardening_test.rbl` (22 tests):
 - Empty input across every codec and output mode.
 - Base64 and Base64url distinct-alphabet checks (`+`/`/` versus `-`/`_`).
 
-New `tests/crypto_base_codec_stress_test.rbl` (4 tests):
+New `tests/crypto_base_codec_stress_test.rbl` (7 tests):
 
 - An 8 KiB deterministic payload through hex, Base64, Base64url, Base32, and
   Base32hex in padded and unpadded modes, including validator checks and
@@ -74,6 +79,27 @@ New `tests/crypto_base_codec_stress_test.rbl` (4 tests):
 - Long malformed inputs (extra padding, extra data, foreign characters,
   leading whitespace, trailing newline) rejected by both decoders and
   validators.
+- A 32 KiB deterministic payload round-tripping every codec.
+- Explicit encoded (3,000,000-character) and decoded (1,000,000-byte) size
+  limits enforced by decoders and validators.
+- Large canonical runs (100,000-byte hex, 200,000-symbol Base64, 160,000-symbol
+  Base32) validating and decoding to the expected sizes.
+
+New `tests/crypto_base_codec_edge_test.rbl` (1 test) holds independently
+generated Python `base64` reference vectors for every codec at the length
+boundaries 0-10, 15-17, 31-33, 47-49, 63-65, and 100, for both padded and
+unpadded output and for decoding.
+
+New `tests/crypto_base_codec_alignment_test.rbl` (6 tests) exhaustively checks
+unpadded length classes and exact versus off-by-one padding counts for Base64,
+Base64url, Base32, and Base32hex; hexadecimal parity and digit strictness;
+option-length limits and trimmed option spellings; and control/NUL byte
+preservation through every byte-preserving codec.
+
+New `tests/crypto_base_codec_aliases_test.rbl` (2 tests) pins the Base16/hex
+aliases and `decode_hex_bytes` to the canonical implementations, including
+style/mode forwarding, empty input, control/NUL byte preservation, validators,
+and malformed-input failures.
 
 ## Verification
 
@@ -82,12 +108,15 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_test.rb
 rb test packages/crypto_base_codec/tests/crypto_base_codec_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_hardening_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_stress_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_edge_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_alignment_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_aliases_test.rbl
 ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
 ```
 
-Result: 70 tests total (37 existing + 7 canonical `.rbl` + 22 hardening + 4
-stress), all passing; delta verification exits 0. No `[BLOCKED_BY_CORE]` items
-were encountered.
+Result: 83 tests total (37 existing + 7 canonical `.rbl` + 23 hardening + 7
+stress + 1 edge + 6 alignment + 2 aliases), all passing; delta verification
+exits 0. No `[BLOCKED_BY_CORE]` items were encountered.
 
 ## Attribution
 
