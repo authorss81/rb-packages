@@ -26,15 +26,22 @@ raise through Redblue's normal `try` / `catch` path.
 | `quantiles(values, probabilities)` | List of quantiles for a list of probabilities. |
 | `summary(values)` | Record with `count`, `sum`, `mean`, `variance`, `stddev`, `median`, `min`, `max`, and `range`. |
 
-Sums use Neumaier compensated summation with a magnitude-partitioned residual,
-so thin low-order terms survive cancellation next to huge operands. The mean,
-median, and quantile interpolation normalize operands by their largest
-magnitude before combining them, and variance scales deviations before
-squaring, so valid finite inputs with finite results neither overflow nor
-underflow merely because an intermediate value would. A genuinely
-unrepresentable result still raises; for example `value_range([-1e308, 1e308])`
-asks for a difference larger than the finite number range, and a `summary` whose
-`sum` or `range` field would be unrepresentable raises for the same reason.
+Sums use an exact expansion (Shewchuk partials, the algorithm behind Python's
+`math.fsum`) with power-of-two scaling and magnitude partitioning, so thin
+low-order terms survive cancellation next to huge operands in any order. The
+mean divides that expanded sum by the count, scaling only when the raw sum would
+overflow; median and quantile interpolation normalize operands before combining
+them. Variance and standard deviation both scale deviations before squaring or
+rooting: standard deviation takes the square root before rescaling, so it stays
+finite and subnormal-correct even when the variance itself would overflow or
+underflow. A genuinely unrepresentable result still raises; for example
+`variance([0, 3e154])` asks for a squared result larger than the finite number
+range, while `stddev([0, 3e154])` remains representable. `value_range([-1e308,
+1e308])` raises for the same reason, and a `summary` whose `sum` would be
+unrepresentable raises as well. Because a summary is useful even when one
+derived field cannot be represented, an unrepresentable `variance` or `range`
+field is set to `nothing` while the other fields, including the directly
+computed `stddev`, remain available.
 
 ## Example
 
@@ -53,7 +60,30 @@ say S.quantile(sample, 0.75) // 5.5
 
 The two-pass variance formula and the `p*(n-1)` linear-interpolation quantile
 definition follow the battle-proven semantics of NumPy statistics
-(BSD-3-Clause) and Python's `statistics` module (PSF-2.0). Neumaier compensated
-summation and the finite-input scaling strategy are original additions. The
-implementation is original pure Redblue with no C/Rust FFI, vendored source, or
-shims.
+(BSD-3-Clause) and Python's `statistics` module (PSF-2.0). The expansion sum
+follows Shewchuk's algorithm as used by Python's `math.fsum`; the
+power-of-two magnitude partitioning and the direct scaled standard deviation
+are original additions. The implementation is original pure Redblue with no
+C/Rust FFI, vendored source, or shims.
+
+## Validation
+
+Every sample member, probability, and percentile is checked with the same finiteness
+rule used elsewhere in this repository: it must be a number, not NaN, and
+`value - value` must be zero. Malformed containers, foreign members, and
+out-of-range probabilities fail through the package-prefixed `try` / `catch`
+path. `minimum`, `maximum`, and `value_range` name themselves in their own
+error messages, and `quantiles` sorts the sample once before evaluating all
+probabilities.
+
+## Testing
+
+The original `tests/stats_descriptive_test.rb` suite is preserved. Canonical
+`.rbl` coverage adds `tests/stats_descriptive_test.rbl` (nominal contract),
+`tests/stats_descriptive_hardening_test.rbl` (edge cases, malformed inputs,
+alias agreement, non-mutation, extreme magnitudes),
+`tests/stats_descriptive_stress_test.rbl` (large sequences, cancellation
+chains, subnormal runs, reversal invariance, and batched quantiles), and
+`tests/stats_descriptive_precision_test.rbl` (independent-oracle permutation
+stability for lost low-order terms plus standard deviations whose variance
+would overflow or underflow).
