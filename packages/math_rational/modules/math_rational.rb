@@ -23,9 +23,21 @@ module math_rational
         end
         give back value
     end
+    to _mr_is_finite(value)
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
     to _mr_require_whole(value, label)
         if not is_number(value) then
             give back _mr_fail(label + " must be a number")
+        end
+        if not _mr_is_finite(value) then
+            give back _mr_fail(label + " must be a finite number")
         end
         if value is not math.floor(value) then
             give back _mr_fail(label + " must be a whole number")
@@ -250,7 +262,8 @@ module math_rational
     end
     to _mr_udigits_divmod_by_number(dividend, divisor)
         set mr_dn_digits to _mr_udigits_trim(dividend)
-        set mr_dn_divisor to _mr_abs(divisor)
+        set mr_dn_divisor to _mr_require_whole(divisor, "divisor")
+        set mr_dn_divisor to _mr_abs(mr_dn_divisor)
         if mr_dn_divisor is 0 then
             give back _mr_fail("division by zero")
         end

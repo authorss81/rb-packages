@@ -5,12 +5,14 @@ description = "Pure Redblue rational arithmetic with exact reduction, addition, 
 license = "MIT"
 concept_id = 'math_math_rational'
 authors = ["authorss81"]
-entry = "src/math_rational.rb"
+main = "src/math_rational.rbl"
+entry = "src/math_rational.rbl"
+attribution = "Canonical reduction, sign normalisation, and comparison semantics follow the num-rational crate (MIT OR Apache-2.0) and Python's fractions module (PSF-2.0); original pure Redblue implementation with no copied upstream source or FFI."
 
 [package.metadata]
 domain = "math"
 category = "rational_numbers"
-entrypoint = "src/math_rational.rb"
+entrypoint = "src/math_rational.rbl"
 
 [package.metadata.upstream]
 source = "https://github.com/rust-num/num-rational"

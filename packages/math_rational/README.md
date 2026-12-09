@@ -9,8 +9,9 @@ Concept id: `math_math_rational`
 
 ## Install and import
 
-The package exposes the module `math_rational` from `src/math_rational.rb`
-(with the importable copy under `modules/math_rational.rb`).
+The canonical entry point is `src/math_rational.rbl`; a byte-for-byte `.rb`
+mirror remains at `src/math_rational.rb` for existing callers. Importable
+mirrors live under `modules/math_rational.rbl` and `modules/math_rational.rb`.
 
 ```redblue
 import math_rational to R
@@ -159,12 +160,14 @@ expect R.rational_to_text([6, -8]) to be "-3/4"
 
 ## Error behavior
 
-A zero denominator, a fractional numerator or denominator, a number outside
-the safe integer range, a list whose length is not two, a record missing either
-field, text input, `nothing`, division by zero, the reciprocal of zero, zero
-raised to a negative power, a fractional or unsafe exponent, or an arithmetic
-result that would exceed the safe integer range all raise a Redblue runtime
-error. Tests exercise these cases with `try` / `catch`.
+A zero denominator, a non-finite value, a fractional numerator or denominator,
+a number outside the safe integer range, a list whose length is not two, a
+record missing either field, text input, `nothing`, division by zero, the
+reciprocal of zero, zero raised to a negative power, a fractional or unsafe
+exponent, or an arithmetic result that would exceed the safe integer range all
+raise a Redblue runtime error. Tests exercise these cases with `try` / `catch`.
+Internal limb helpers validate their divisor before use, so a direct call with
+a fractional, unsafe, text, or zero divisor also fails cleanly.
 
 ## Attribution
 
@@ -179,6 +182,15 @@ and contains no upstream source code.
 Run the package tests from this directory:
 
 ```bash
-rb test tests/math_rational_test.rb
-rb test tests/math_rational_hardening_test.rb
+rb test tests/math_rational_test.rbl
+rb test tests/math_rational_hardening_test.rbl
+rb test tests/math_rational_edge_cases_test.rbl
+rb test tests/math_rational_spec_compliance_test.rbl
+rb test tests/math_rational_stress_test.rbl
 ```
+
+The original `.rb` suites remain runnable and unchanged. The Slice 3 suites
+add canonical-form tables, specification vectors cross-checked against Python's
+`fractions` module, malformed-input matrices for every public entry point,
+safe-boundary cancellation cases, slow-path limb-fallback vectors, and
+deterministic arithmetic/identity sweeps.

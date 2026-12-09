@@ -4,6 +4,14 @@
   "description": "Pure Redblue rational arithmetic with exact reduction, addition, subtraction, multiplication, division, comparison, gcd, and lcm.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/math_rational.rb",
-  "concept_id": "math_math_rational"
+  "main": "src/math_rational.rbl",
+  "concept_id": "math_math_rational",
+  "keywords": [
+    "redblue",
+    "math",
+    "rational",
+    "fraction",
+    "arithmetic",
+    "exact"
+  ]
 }
