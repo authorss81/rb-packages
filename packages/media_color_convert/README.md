@@ -156,14 +156,19 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/media_color_convert_test.rb
+rb test tests/media_color_convert_hardening_test.rbl
+rb test tests/media_color_convert_stress_test.rbl
 ```
 
-The suite covers nominal conversions, shorthand and prefixed hex parsing,
-hue wrapping, HSL round trips, WCAG luminance values, known contrast pairs,
-symmetry, and failure paths for every public function. Hardening cases
-additionally cover every shorthand hex digit, whitespace and prefix variants,
-a broad malformed-hex and malformed-component corpus, sector-boundary hues
-within one channel step, sRGB linearization thresholds, zero-saturation and
-extreme-lightness sweeps, trillion-turn hue wrapping, validator behavior on
-arbitrary values, and stress sweeps over all 256 grayscale values, every
-integer hue, and a 4096-color RGB/HSL/hex round-trip grid.
+The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
+wrapping, HSL round trips, WCAG luminance values, known contrast pairs,
+symmetry, and failure paths for every public function. The 14 hardening tests
+add uppercase/bare/zero-padded hex forms, an extended malformed-hex and
+malformed-component corpus, negative trillion-turn hue wrapping, whole-float
+RGB channels, huge and slightly out-of-range percentages, RGB-over-HSL record
+precedence, validator no-throw guarantees, extended WCAG reference pairs,
+alias forms, missing-argument rejection, and a strictly increasing luminance
+ramp over all 256 grays. The 5 stress tests cover all 4096 shorthand hex
+expansions, offset 5832-color hex and 13824-color HSL round-trip grids,
+contrast symmetry and monotonicity over every gray, and a 1452-point HSL
+saturation/lightness grid.
