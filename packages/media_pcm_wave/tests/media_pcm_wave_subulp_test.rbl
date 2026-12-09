@@ -135,3 +135,62 @@ test "sub-ULP phase sign survives a non-zero frequency buffer"
         expect sine[0] < 0 to be yes
     end
 end
+test "wrap01 clamps negative cycles one ulp below an integer"
+    import media_pcm_wave to W
+    set cycles to [0 - 1.0000000000000002, 0 - 2.0000000000000004, 0 - 10.000000000000002]
+    for each cycle in cycles
+        set wrapped to W._mpw_wrap01(cycle)
+        expect wrapped < 1 to be yes
+        expect wrapped > 0.99 to be yes
+    end
+    expect W._mpw_wrap01(0 - 1.0000000000000002) to be 0.9999999999999998
+end
+test "negative phases around the half-ulp quotient threshold keep their sign"
+    import media_pcm_wave to W
+    set phases to [0 - 4.440892098500626e-16, 0 - 5.551115123125783e-17, 0 - 1.1102230246251565e-16, 0 - 2.220446049250313e-16]
+    set nb to 0.9999999999999999
+    for each phase in phases
+        set cycle to W._mpw_reduce_phase(phase)
+        expect cycle < 1 to be yes
+        expect cycle > 0.99 to be yes
+        expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [0 - 1]
+        expect W.square_wave(0, 1, 1, 1, 0.75, phase) to be [0 - 1]
+        expect W.square_wave(0, 1, 1, 1, nb, phase) to be [0 - 1]
+        expect W.square_wave(0, 1, 1, 1, 1, phase) to be [1]
+        expect W.sine_wave(0, 1, 1, 1, phase)[0] < 0 to be yes
+        expect W.triangle_wave(0, 1, 1, 1, phase)[0] < 0 to be yes
+    end
+end
+test "retired quotient cap accepts a huge integer quotient with a finite remainder"
+    import media_pcm_wave to W
+    set frequency to 1000000000
+    set rate to 0.000000001
+    set accepted to no
+    try
+        W._mpw_check_cycle_precision(frequency, rate, 1000000, 0)
+        set accepted to yes
+    catch error
+        set accepted to no
+    end
+    expect accepted to be yes
+    set increment to (frequency mod rate) / rate
+    expect W._mpw_is_finite(increment) to be yes
+    expect increment >= 0 to be yes
+    expect increment < 1 to be yes
+    expect W._mpw_wrap01(increment) to be increment
+end
+test "large negative phases just below a cycle multiple keep their sign"
+    import media_pcm_wave to W
+    set two_pi to 6.283185307179586
+    set deltas to [0.000000001, 0.00000000001, 0.000000000002]
+    for each delta in deltas
+        set phase to 0 - (2000 * two_pi + delta)
+        set cycle to W._mpw_reduce_phase(phase)
+        expect cycle < 1 to be yes
+        expect cycle > 0.99 to be yes
+        expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [0 - 1]
+        expect W.square_wave(0, 1, 1, 1, 0.75, phase) to be [0 - 1]
+        expect W.sine_wave(0, 1, 1, 1, phase)[0] < 0 to be yes
+        expect W.triangle_wave(0, 1, 1, 1, phase)[0] < 0 to be yes
+    end
+end

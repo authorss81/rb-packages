@@ -247,15 +247,39 @@ remainder-based increment.
   `(frequency mod sample_rate) / sample_rate` for finiteness. Quotients far
   above `2^52` are accepted because the wrapped remainder still carries the
   fractional cycle.
-- Added `tests/media_pcm_wave_subulp_test.rbl` with 10 regressions covering
+- Added `tests/media_pcm_wave_subulp_test.rbl` with 14 regressions covering
   direct `_mpw_wrap01` on negative subnormal cycles (including interior
   subnormals and signed zero), phase reduction across the subnormal radian
   range and the quotient-underflow boundary, square duty boundaries,
   sine/triangle signs, exact-multiple and signed-zero non-regression, positive
   sub-ULP leading-edge behavior, acceptance of a quotient far above the
-  retired `2^52` cap with independently computed sine/triangle references, and
-  sub-ULP sign preservation in a non-zero-frequency buffer.
+  retired `2^52` cap with independently computed sine/triangle references,
+  sub-ULP sign preservation in a non-zero-frequency buffer, negative cycles one
+  ULP below an integer, negative phases around the half-ULP quotient threshold,
+  a huge integer quotient paired with a finite remainder increment, and
+  large negative phases just below a compensated cycle multiple.
 - No public API, defaults, caps, or existing passing behavior was removed.
+
+## Slice 4 review extension
+
+- Re-audited the `_mpw_wrap01` / `_mpw_reduce_phase` sign guards against
+  adversarial doubles. The quotient-underflow guard, the direct-path guard,
+  and the compensated large-phase guard all agree that negative phases whose
+  fractional cycle cannot be represented (sub-ULP below zero) reduce to
+  `MPW_NEXT_BELOW_ONE`, while exact negative multiples of `2*pi` and signed
+  zero still reduce to `0`.
+- Added three extra sub-ULP regressions to lock in direct `_mpw_wrap01`
+  behavior for negative cycles one ULP below an integer (the `wrapped >= 1`
+  branch), the half-ULP quotient threshold (`2^-51`, `2^-52`, `2^-53`, `2^-54`
+  radians) across square duty, sine, and triangle, and the retired `2^52`
+  quotient cap accepting a huge integer quotient whose remainder-derived
+  increment is finite and already wrapped into `[0, 1)`. No source changes
+  were needed; the existing guards pass every new case.
+- Added a fourth review regression for large negative phases just below a
+  compensated cycle multiple (2000 turns plus 1e-9, 1e-11, and 2e-12 radian
+  deltas), confirming the compensated `_mpw_reduce_phase` path keeps the
+  just-below-one cycle and negative sine/square/triangle sign.
+- Total suite is now 125 tests (25 + 49 + 3 + 9 + 18 + 7 + 14).
 
 ## Tests
 
@@ -298,13 +322,14 @@ remainder-based increment.
   Rounds 3 and 5 above (canonical `.rbl` for new files).
 - `tests/media_pcm_wave_extra_test.rbl` — 7 added edge-compliance tests
   described in Round 6 above (canonical `.rbl` for new files).
-- `tests/media_pcm_wave_subulp_test.rbl` — 10 Slice 4 regressions described in
-  the Slice 4 section above (canonical `.rbl` for new files).
+- `tests/media_pcm_wave_subulp_test.rbl` — 14 Slice 4 regressions described in
+  the Slice 4 and Slice 4 review extension sections above (canonical `.rbl` for
+  new files).
 
 ## Verification
 
-- `rb test` for all seven files: 121/121 passing
-  (25 + 49 + 3 + 9 + 18 + 7 + 10).
+- `rb test` for all seven files: 125/125 passing
+  (25 + 49 + 3 + 9 + 18 + 7 + 14).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
   `[PASS] Package 'media_pcm_wave' passed delta verification (7 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
