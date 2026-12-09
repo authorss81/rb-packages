@@ -4,6 +4,7 @@ module ai_edit_distance
     constant AED_MAX_WORK_CELLS to 250000
     constant AED_MAX_HAMMING_LENGTH to 4096
     constant AED_MAX_DISPLAY_LENGTH to 40
+    constant AED_MAX_METRIC_LENGTH to 64
     constant AED_CONTROL_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f"
 
     to _aed_fail(reason)
@@ -362,6 +363,9 @@ module ai_edit_distance
         end
         if not is_text(metric) then
             _aed_fail("metric must be text")
+        end
+        if length(metric) > AED_MAX_METRIC_LENGTH then
+            _aed_fail("unknown distance metric: " + _aed_display(metric))
         end
         set aed_m_name to lowercase(metric)
         if aed_m_name is "levenshtein" or aed_m_name is "edit" then

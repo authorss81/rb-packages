@@ -28,6 +28,11 @@ Source (`src/ai_edit_distance.rb`):
   `_aed_guard_hamming_length`. Hamming is linear but still bounded so a hostile
   equal-length pair cannot exhaust the fixed VM step budget. Identical inputs
   are exempt; the unequal-length error keeps precedence over the size cap.
+- Added `AED_MAX_METRIC_LENGTH` (64) fast-fail in `_aed_metric`. Oversized
+  metric names are now rejected with the same safe truncated error message
+  before any `lowercase` allocation, so an untrusted multi-megabyte metric name
+  cannot force an unbounded case-folding pass. Valid aliases are all far below
+  the threshold, so no accepted metric changes behavior.
 - No public function names, signatures, result formulas, or finite-input
   results changed. The new documented limits are reflected in the README.
 
@@ -57,6 +62,15 @@ New `tests/ai_edit_distance_slice3_malformed_test.rbl` (8 tests):
   Hamming lengths above the Hamming cap, explicit `nothing` defaults, and
   repeated recovery after rejected calls.
 
+New `tests/ai_edit_distance_slice3_hardening_test.rbl` (10 tests):
+
+- Exact length boundaries for every metric (1024 for Levenshtein, Damerau,
+  Jaro-Winkler and normalized distance; 4096 for Hamming), including the
+  one-over rejection side.
+- Error-precedence checks (unequal Hamming length before the size cap),
+  case-insensitive and separator-insensitive aliases, rejection of padded
+  aliases, and module recovery after a mixture of rejected calls.
+
 New `tests/ai_edit_distance_slice3_stress_test.rbl` (5 tests):
 
 - Exactly 250000 comparison cells accepted symmetrically for Levenshtein and
@@ -66,12 +80,24 @@ New `tests/ai_edit_distance_slice3_stress_test.rbl` (5 tests):
   complement checks, Hamming at 4096, and a 10000-code-point identity
   short-circuit across every metric.
 
+New `tests/ai_edit_distance_slice3_additional_test.rbl` (6 tests):
+
+- Empty and whitespace-only metric names rejected with safe, escaped messages;
+  arbitrary-casing resolution for every documented alias.
+- Equal-length Hamming one code point above the 4096 ceiling rejected for both
+  `hamming` and normalized Hamming while a 10000-code-point identity still
+  short-circuits.
+- Normalized Damerau-Levenshtein work-cell boundary checked in both argument
+  orders (250500 rejected, 250000 accepted), a 50000-code-point metric name
+  rejected via the fast-fail path with a truncated message, and unit-interval
+  bounds for every metric over Unicode and empty text.
+
 ## Verification
 
-- `rb test` per file: original 65/65, spec 10/10, malformed 8/8, stress 5/5 —
-  all passing (88 total).
+- `rb test` per file: original 65/65, spec 10/10, malformed 8/8, hardening
+  10/10, stress 5/5, additional 6/6 — all passing (104 total).
 - `bash ops-core/verify.sh ai_edit_distance target-repo` (run from the ops
-  root): exit 0, 4 test files.
+  root): exit 0, 6 test files.
 - `rb lint` passes for the source and all new test files.
 
 ## Known limitation
