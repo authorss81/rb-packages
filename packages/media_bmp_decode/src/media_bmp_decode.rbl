@@ -579,6 +579,9 @@ module media_bmp_decode
             _mbd_fail("BMP pixel data is truncated; need " + to_text(mbd_vds_required) + " bytes but have " + to_text(length(data)))
         end
         if header.image_size is not 0 then
+            if header.image_size < header.pixel_data_size then
+                _mbd_fail("BMP image size field " + to_text(header.image_size) + " is smaller than the padded pixel data " + to_text(header.pixel_data_size))
+            end
             if header.image_size > length(data) - header.data_offset then
                 _mbd_fail("BMP image size field " + to_text(header.image_size) + " exceeds available pixel data")
             end

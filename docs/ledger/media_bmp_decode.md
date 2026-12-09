@@ -26,18 +26,20 @@ Exports:
 
 Every malformed signature, header, size, compression, bit depth, offset, or
 truncated pixel region raises a catchable `Runtime` error prefixed with
-`media_bmp_decode:` before any partial image is returned.
+`media_bmp_decode:` before any partial image is returned. A nonzero
+`biSizeImage` that is smaller than the padded `row_stride * height` payload is
+rejected instead of silently decoding less data than the header describes.
 
 ## Tests
 
-- `tests/media_bmp_decode_test.rbl` — canonical suite (25 tests).
+- `tests/media_bmp_decode_test.rbl` — canonical suite (27 tests).
 - `tests/media_bmp_decode_test.rb` — preserved original suite (21 tests).
 - `tests/media_bmp_decode_hardening_test.rb` — preserved hardening suite
   (18 tests).
 - `tests/media_bmp_decode_edge_cases_test.rbl` — preserved edge suite
   (4 tests).
 
-All 68 tests pass with `rb test`. `ops-core/verify.sh media_bmp_decode`
+All 70 tests pass with `rb test`. `ops-core/verify.sh media_bmp_decode`
 iterates the `.rbl` and `.rb` suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

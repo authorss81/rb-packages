@@ -179,7 +179,8 @@ dimension or pixel count above the documented safety cap (`1,000,000`), a plane
 count other than one, an unsupported bit depth or compression method, a
 palette-bearing 24/32-bit image, an overlapping or misaligned pixel offset, a
 declared file size that is too small or larger than the supplied bytes, an image
-size field that claims more bytes than are present, an unsupported `row_stride`
+size field that is smaller than the padded pixel data or claims more bytes than
+are present, an unsupported `row_stride`
 bit depth or an excessive stride, a malformed `to_rgba`/`read_pixel` channel or
 image record, and truncated pixel data. Errors are raised before any partial
 image is returned.
@@ -214,7 +215,8 @@ The main suite covers row-stride alignment for many widths and its dimension bou
 header parsing and rejection paths, truncated file sizes, the dimension and
 pixel caps, 24-bit bottom-up BGR ordering with padding, top-down negative
 heights, 32-bit BGRA alpha preservation, core headers, text input, truncated and
-inconsistent files, decoded/raw/offset pixel reads including rows 24 and 32,
+inconsistent files, image-size fields that are smaller than or larger than the
+padded pixel payload, decoded/raw/offset pixel reads including rows 24 and 32,
 nested pixel reads and malformed nested pixels, flat BGR/BGRA conversion with
 explicit ambiguous-buffer handling, BMP-versus-BGR disambiguation, and signature
 checks.
