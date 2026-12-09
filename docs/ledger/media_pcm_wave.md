@@ -288,7 +288,7 @@ remainder-based increment.
   multiple, acceptance of a huge quotient with a finite remainder increment,
   and representative package-prefixed failure paths. No source changes were
   needed; the existing Slice 4 guards pass every case.
-- Total suite is now 135 tests (25 + 49 + 3 + 9 + 18 + 7 + 14 + 10).
+- Total suite is now 137 tests (25 + 49 + 3 + 9 + 20 + 7 + 14 + 10).
 
 ## Tests
 
@@ -327,8 +327,9 @@ remainder-based increment.
   length and values, the 256-track/100,000-sample long-track work-cap case is
   rejected with a package-prefixed error, and `rms_level` validates a full
   1,000,000-sample list without copying it.
-- `tests/media_pcm_wave_edge_test.rbl` — 18 added edge tests described in
-  Rounds 3 and 5 above (canonical `.rbl` for new files).
+- `tests/media_pcm_wave_edge_test.rbl` — 20 added edge tests described in
+  Rounds 3 and 5 and the Slice 4 hardening above (canonical `.rbl` for new
+  files).
 - `tests/media_pcm_wave_extra_test.rbl` — 7 added edge-compliance tests
   described in Round 6 above (canonical `.rbl` for new files).
 - `tests/media_pcm_wave_subulp_test.rbl` — 14 Slice 4 regressions described in
@@ -340,8 +341,8 @@ remainder-based increment.
 
 ## Verification
 
-- `rb test` for all eight files: 135/135 passing
-  (25 + 49 + 3 + 9 + 18 + 7 + 14 + 10).
+- `rb test` for all eight files: 137/137 passing
+  (25 + 49 + 3 + 9 + 20 + 7 + 14 + 10).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
   `[PASS] Package 'media_pcm_wave' passed delta verification (8 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
