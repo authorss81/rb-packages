@@ -44,9 +44,25 @@ module cli_progress_bar
         give back contains(keys(cpb_hf_record), cpb_hf_key)
     end
 
+    to _is_finite_number(cpb_fn_value)
+        if not is_number(cpb_fn_value) then
+            give back no
+        end
+        if cpb_fn_value is not cpb_fn_value then
+            give back no
+        end
+        if cpb_fn_value - cpb_fn_value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
     to _require_number(cpb_rn_value, cpb_rn_label)
         if not is_number(cpb_rn_value) then
             _fail(cpb_rn_label + " must be a number")
+        end
+        if not _is_finite_number(cpb_rn_value) then
+            _fail(cpb_rn_label + " must be a finite number")
         end
         give back cpb_rn_value
     end

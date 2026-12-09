@@ -36,6 +36,7 @@ set line to P.format_progress(42, 100, {width: 20, label: "Build"})
 - Pure Redblue, no FFI/dependencies.
 - Deterministic: no clock reads; callers provide progress/time inputs.
 - Invalid inputs fail with `cli_progress_bar:` assertions.
+- Numeric inputs are required to be finite; NaN and infinity are rejected.
 - Bar glyphs, spinner frames, and progress labels reject line breaks and
   control characters; ANSI escape sequences (ESC) are allowed for colour.
 - Custom spinner frame lists are capped at 10,000 entries.

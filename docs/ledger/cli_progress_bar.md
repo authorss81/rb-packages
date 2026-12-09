@@ -16,6 +16,10 @@ bounded stress coverage has been added.
 
 - Added `_char_code`, `_has_forbidden_control`, `_is_format_control`,
   `_reject_controls`, and `_reject_decoration` helpers.
+- Added `_is_finite_number` and required finite numeric inputs in
+  `_require_number`. Redblue already rejects NaN/infinity at the runtime layer,
+  so well-typed inputs are unaffected; the guard keeps the package's own error
+  path package-prefixed if a future runtime starts producing non-finite values.
 - Defined an explicit terminal trust boundary: ANSI `ESC` sequences are allowed
   only in the developer-supplied bar edge decorations (`left`/`right`). Labels,
   spinner frames, spinner styles, and bar glyphs (`fill`/`empty`/`head`) reject
@@ -71,6 +75,21 @@ documented successful-output behaviour were removed or renamed.
   classification, ANSI confinement while composing lines, `nothing` options
   plus raw count preservation when bars are clamped, malformed spinner option
   containers, and negative-zero/fractional ETA boundaries.
+- `tests/cli_progress_bar_slice3_test.rbl` — 6 canonical `.rbl` tests covering
+  a direct spinner frame list (positive, wrap-around and negative indexes),
+  wide empty/head glyph column accounting, head placement at 0/partial/complete
+  progress, `eta_label` zero/one/many pluralisation, tiny and whole-magnitude
+  percentages, and package-prefixed validation messages for every public entry
+  point (`clamp_ratio`, `format_percent`, `render_bar`, `spinner_frame`,
+  `eta_label`, `format_progress`).
+- `tests/cli_progress_bar_test.rbl` — 11 canonical `.rbl` spec tests providing
+  nominal coverage for every public function and mirroring the edge/failure
+  contract: malformed option containers and field types, control/bidi/zero-width
+  rejection across labels, frames, glyphs and styles, ANSI confinement to edge
+  decorations, exact/inclusive width and decimal limits, magnitude-overflow
+  errors, malformed spinner sources and indexes, malformed progress totals,
+  wide-glyph column accounting, direct frame-list immutability, 250-call
+  determinism checks and package-prefixed error messages.
 
 ## Verification
 
@@ -78,8 +97,10 @@ documented successful-output behaviour were removed or renamed.
 - `rb test tests/cli_progress_bar_hardening_test.rb`: 23/23 passing.
 - `rb test tests/cli_progress_bar_stress_test.rb`: 6/6 passing.
 - `rb test tests/cli_progress_bar_edge_test.rb`: 6/6 passing.
+- `rb test tests/cli_progress_bar_slice3_test.rbl`: 6/6 passing.
+- `rb test tests/cli_progress_bar_test.rbl`: 11/11 passing.
 - `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
-  `[PASS] Package 'cli_progress_bar' passed delta verification (4 test file(s))`.
+  `[PASS] Package 'cli_progress_bar' passed delta verification (6 test file(s))`.
 - `rb lint` on the source and all test files: clean (no warnings).
 - The hardened source is synced to both the package-local `modules/` copy and
   the repository-root `modules/cli_progress_bar.rb` copy.
