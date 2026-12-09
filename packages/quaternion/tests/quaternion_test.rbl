@@ -703,3 +703,116 @@ test "rotate normalizes a non-unit rotation supplied as a list"
     expect math.abs(unit.y - scaled.y) < 0.000000001 to be yes
     expect math.abs(unit.z - scaled.z) < 0.000000001 to be yes
 end
+
+test "norm and norm_squared overflow at the ceiling raise catchable errors"
+    import quaternion to Q
+    set caught to 0
+    try
+        Q.norm(Q.new(1.7e308, 1.7e308, 0, 0))
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        Q.norm_squared(Q.new(1e308, 1e308, 0, 0))
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 2
+end
+
+test "dot and multiply overflow at the ceiling raise catchable errors"
+    import quaternion to Q
+    set caught to 0
+    try
+        Q.dot(Q.new(1e308, 0, 0, 0), Q.new(1e308, 0, 0, 0))
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        Q.multiply(Q.new(1.7e308, 0, 0, 0), Q.new(1.7e308, 0, 0, 0))
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 2
+end
+
+test "inverse of the smallest subnormal raises a catchable error"
+    import quaternion to Q
+    set caught to no
+    try
+        set result to Q.inverse(Q.new(5e-324, 0, 0, 0))
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect Q.norm(Q.new(0, 3, 4, 0)) to be 5
+end
+
+test "rotate accepts a vector record with extra fields"
+    import quaternion to Q
+    set vector to {x: 1, y: 2, z: 3, label: "v"}
+    set result to Q.rotate(vector, Q.identity())
+    expect result.x to be 1
+    expect result.y to be 2
+    expect result.z to be 3
+end
+
+test "scale by zero cancels huge components without overflowing"
+    import quaternion to Q
+    set huge to Q.new(1.7e308, -1.7e308, 1.7e308, -1.7e308)
+    expect Q.same(Q.scale(huge, 0), Q.new(0, 0, 0, 0)) to be yes
+    expect Q.same(Q.scale(huge, -0.0), Q.new(0, 0, 0, 0)) to be yes
+end
+
+test "add and subtract cancel largest finite components exactly"
+    import quaternion to Q
+    set huge to Q.new(1.7e308, -1.7e308, 1.7e308, -1.7e308)
+    set opposite to Q.new(-1.7e308, 1.7e308, -1.7e308, 1.7e308)
+    expect Q.same(Q.add(huge, opposite), Q.new(0, 0, 0, 0)) to be yes
+    expect Q.same(Q.subtract(huge, huge), Q.new(0, 0, 0, 0)) to be yes
+end
+
+test "close compares at the smallest subnormal tolerance"
+    import quaternion to Q
+    expect Q.close(Q.new(0, 0, 0, 0), Q.new(5e-324, 0, 0, 0), 5e-324) to be yes
+    expect Q.close(Q.new(0, 0, 0, 0), Q.new(1e-323, 0, 0, 0), 5e-324) to be no
+end
+
+test "from_axis_angle accepts a huge uniform axis record with extra fields"
+    import quaternion to Q
+    set axis to {x: 1.7e308, y: 1.7e308, z: 1.7e308, tag: "diagonal"}
+    set rotation to Q.from_axis_angle(axis, 0.5)
+    expect math.abs(Q.norm(rotation) - 1) < 0.000000001 to be yes
+end
+
+test "from_axis_angle with a huge finite angle remains a unit quaternion"
+    import quaternion to Q
+    set rotation to Q.from_axis_angle([1, 0, 0], 1e308)
+    expect math.abs(Q.norm(rotation) - 1) < 0.000000001 to be yes
+end
+
+test "normalize of subnormal components keeps the diagonal direction"
+    import quaternion to Q
+    set normalized to Q.normalize(Q.new(-5e-324, -5e-324, 0, 0))
+    set component to math.sqrt(0.5)
+    expect math.abs(normalized.w + component) < 0.000000001 to be yes
+    expect math.abs(normalized.x + component) < 0.000000001 to be yes
+    expect math.abs(normalized.y) < 0.000000001 to be yes
+    expect math.abs(normalized.z) < 0.000000001 to be yes
+end
+
+test "inverse of the largest finite component stays representable"
+    import quaternion to Q
+    set inverted to Q.inverse(Q.new(1.7e308, 0, 0, 0))
+    expect inverted.w > 0 to be yes
+    expect inverted.w < 1e-307 to be yes
+end
+
+test "conjugate of largest finite components is exact"
+    import quaternion to Q
+    set conjugated to Q.conjugate(Q.new(1.7e308, -1.7e308, 1.7e308, -1.7e308))
+    expect conjugated.w to be 1.7e308
+    expect conjugated.x to be 1.7e308
+    expect conjugated.y to be -1.7e308
+    expect conjugated.z to be 1.7e308
+end

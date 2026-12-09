@@ -163,3 +163,36 @@ changing the source or removing any prior test. Coverage added:
   (2 test file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Ceiling and Subnormal Extension (current delivery)
+
+Added twelve further boundary tests to the canonical `.rbl` suite without
+touching the source or removing any prior test (61 total). Coverage added:
+
+- `norm` and `norm_squared` overflow just past the floating-point ceiling raise
+  catchable errors, as do `dot` and `multiply` of `1e308`/`1.7e308` factors.
+- `inverse` of the smallest subnormal `5e-324` raises a catchable error, and
+  the module remains usable afterwards.
+- `rotate` accepts a vector record carrying extra fields beyond `x`, `y`, `z`.
+- `scale` by `0` and `-0.0` cancels the largest finite components exactly
+  without overflowing, and `add`/`subtract` cancel `±1.7e308` exactly to zero.
+- `close` compares correctly at the smallest subnormal tolerance `5e-324`.
+- `from_axis_angle` accepts a huge uniform axis record with extra fields and
+  remains unit length, and a huge finite angle `1e308` still yields a unit
+  quaternion.
+- `normalize` of negative subnormal components keeps the diagonal direction,
+  `inverse` of a largest-finite component stays a positive representable
+  subnormal, and `conjugate` of `±1.7e308` components is exact.
+
+### Verification (current delivery)
+
+- `rb test packages/quaternion/tests/quaternion_test.rb`: 130/130 passing,
+  exit 0.
+- `rb test packages/quaternion/tests/quaternion_test.rbl`: 61/61 passing,
+  exit 0.
+- `rb lint packages/quaternion/tests/quaternion_test.rbl`: exit 0.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (2 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
