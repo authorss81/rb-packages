@@ -252,3 +252,72 @@ touching the source or removing any prior test (61 total). Coverage added:
   (2 test file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Auto-Remediation Verification (current pass)
+
+Verified the existing package against `ops-core/verify.sh` before changing
+anything; all five test files already passed. No source blocker was found, so
+`src/quaternion.rb` was left untouched and every prior test was preserved. The
+pre-existing `tests/quaternion_edge_matrix_test.rbl` suite was extended in place
+from 20 to 25 tests with additional edge coverage:
+
+- Finite-range mixed huge components: `norm` of `[1e308, 1e308, 0, 0]` and
+  `[0, 3e307, 4e307, 0]` stays finite and `normalize` yields the expected unit
+  direction without overflow.
+- `inverse` of a huge pure imaginary component (`1e308` and `-1e308`) returns
+  the correct negative (or positive) subnormal reciprocal.
+- `from_axis_angle` rejects `nothing`, booleans, strings, lists, and records in
+  the angle slot.
+- `close` handles signed zero across zero tolerance, rejects exact opposite
+  signs at zero tolerance, and compares at the smallest subnormal tolerance.
+- Full turns and half turns about canonical axes preserve huge vector
+  components (`1e100`, `2e100`) within floating-point tolerance.
+
+`README.md` now lists the edge-matrix suite among the test entry points.
+
+### Verification (current pass)
+
+- `rb test packages/quaternion/tests/quaternion_test.rb`: 130/130 passing,
+  exit 0.
+- `rb test packages/quaternion/tests/quaternion_test.rbl`: 61/61 passing,
+  exit 0.
+- `rb test packages/quaternion/tests/quaternion_hardening_test.rbl`: 34/34
+  passing, exit 0.
+- `rb test packages/quaternion/tests/quaternion_spec_stress_test.rbl`: 19/19
+  passing, exit 0.
+- `rb test packages/quaternion/tests/quaternion_edge_matrix_test.rbl`: 25/25
+  passing, exit 0.
+- `rb lint` clean for the source and every test file.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (5 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Completion Pass
+
+Re-ran the full delta gate before editing; every existing test already passed.
+No source blocker was found, so `src/quaternion.rb` was left untouched and no
+prior test was removed. `tests/quaternion_edge_matrix_test.rbl` was extended in
+place from 25 to 30 tests with five additional spec/edge assertions:
+
+- Extended records with unrelated extra fields are accepted by `conjugate`,
+  `scale`, `dot`, `norm_squared`, `normalize`, and `inverse`.
+- `multiply` preserves a tagged quaternion on both sides of the identity and
+  returns the scalar `norm_squared` when multiplied by its own conjugate.
+- `from_axis_angle` matches the half-angle construction
+  `(cos(θ/2), axis*sin(θ/2))` for a mixed-sign axis.
+- A 40-step deterministic sweep checks `rotate` against the Rodrigues formula
+  `v cosθ + (u×v) sinθ + u(u·v)(1-cosθ)`.
+- `close` accepts tolerances just above the sum of opposite-sign magnitudes and
+  rejects tolerances just below them without overflow.
+
+### Verification (completion pass)
+
+- `rb test packages/quaternion/tests/quaternion_edge_matrix_test.rbl`: 30/30
+  passing, exit 0.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (5 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
