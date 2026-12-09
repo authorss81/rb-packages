@@ -72,7 +72,63 @@ source and the test file.
 - `rb lint packages/quaternion/tests/quaternion_test.rb`: exit 0.
 - `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
   root): exit 0, `[PASS] Package 'quaternion' passed delta verification
-  (1 test file(s))`.
+  (2 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Spec Compliance and Stress Extension (current pass)
+
+Added a third canonical `.rbl` suite, `tests/quaternion_spec_stress_test.rbl`
+(19 tests), without changing the source or removing any prior test. The
+existing `.rb` source already contained the required validation and
+mixed-scale hardening, so this pass concentrates on independently exercising
+specification identities and additional boundary/error coverage.
+
+Specification identities:
+
+- Full cyclic imaginary-unit table (`j*k=i`, `k*j=-i`, `k*i=j`, `i*k=-j`) plus
+  `(i*j)*k = i*(j*k) = -1`.
+- Pure-quaternion Hamilton product equals `(-dot, cross)` for a non-orthogonal
+  pair of vectors.
+- A `2*pi` rotation about four different axes is the negative identity.
+- A half-turn quaternion is pure (`w` near zero) and squares to minus one.
+- Normalization reverses sign under a negative scale, inverse of a product
+  reverses factor order, and norm is multiplicative across `1e100`/`1e50`
+  scale factors.
+- Rotation by the inverse restores the original vector; a quarter turn about
+  `z` maps each basis vector to the expected axis.
+
+Boundary and error coverage:
+
+- A mixed-magnitude huge axis (`1.7e308`, `1e308`, `5e-324`) still yields a
+  unit quaternion; normalization keeps the dominant direction.
+- `norm_squared` and `dot` agree for subnormal quaternions, and a subnormal
+  times a huge component stays finite with zero vector parts.
+- Zero-norm normalization, inversion, axis construction, and rotation reject
+  both list and record forms, and the module remains usable afterwards.
+- `new` rejects malformed parts in every position; binary entry points reject
+  booleans, nested containers, and mixed-validity records; unary entry points
+  reject wrong-length lists and records with a non-number part.
+
+Stress:
+
+- A deterministic LCG generates 300 moderate quaternions and checks inverse
+  round trips, unit normalization, and rotation length preservation.
+
+### Verification (current pass)
+
+- `rb test packages/quaternion/tests/quaternion_test.rb`: 130/130 passing,
+  exit 0.
+- `rb test packages/quaternion/tests/quaternion_test.rbl`: 61/61 passing,
+  exit 0.
+- `rb test packages/quaternion/tests/quaternion_hardening_test.rbl`: 34/34
+  passing, exit 0.
+- `rb test packages/quaternion/tests/quaternion_spec_stress_test.rbl`: 19/19
+  passing, exit 0.
+- `rb lint packages/quaternion/tests/quaternion_spec_stress_test.rbl`: exit 0.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (4 test file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
 

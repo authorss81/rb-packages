@@ -217,6 +217,8 @@ Run the package tests from this directory:
 ```bash
 rb test tests/quaternion_test.rb
 rb test tests/quaternion_test.rbl
+rb test tests/quaternion_hardening_test.rbl
+rb test tests/quaternion_spec_stress_test.rbl
 ```
 
 Or from the repository root:
@@ -224,4 +226,6 @@ Or from the repository root:
 ```bash
 rb test packages/quaternion/tests/quaternion_test.rb
 rb test packages/quaternion/tests/quaternion_test.rbl
+rb test packages/quaternion/tests/quaternion_hardening_test.rbl
+rb test packages/quaternion/tests/quaternion_spec_stress_test.rbl
 ```
