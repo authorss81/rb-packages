@@ -145,6 +145,13 @@ expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "release") to be "1
   into the next representable component, or are omitted when no larger major
   version can exist, so valid ceiling versions remain satisfiable.
 - An empty range, `*`, `x`, or `X` matches every non-pre-release version.
+- A `>=0.0.0` comparator, including partial forms such as `>=0`, `>=0.0`, and
+  hyphen lower bounds that reduce to `>=0.0.0`, is unconstrained inside a
+  comparator set, matching npm. It therefore does not exclude pre-release
+  versions that another comparator in the same set admits.
+- If any union branch is an any-version branch (`*`, `x`, `X`, `>=0.0.0`, or an
+  empty branch), the whole union collapses to that any-version range. As
+  elsewhere, an any-version range still matches only non-pre-release versions.
 - `>` and `<` with an entirely wildcard operand match nothing.
 - Range operators must be well formed. Doubled or stacked operators such as
   `<==1.2.3`, `>==1.2.3`, `===1.2.3`, `<<1.2.3`, and `~~1.2.3` raise an error
@@ -171,6 +178,7 @@ Run from the package directory:
 
 ```bash
 rb test tests/sys_semver_parse_test.rb
+rb test tests/sys_semver_parse_hardening_test.rbl
 ```
 
 ## Attribution

@@ -1204,3 +1204,34 @@ test "semver_satisfies returns no for contradictory comparator sets"
     expect S.semver_satisfies("3.0.0", ">=1.0.0 <2.0.0 >2.5.0") to be no
     expect S.semver_satisfies("1.5.0", "1.2.3 - 2.0.0 || 3.0.0 - 4.0.0") to be yes
 end
+test "semver_satisfies treats >=0.0.0 as unconstrained inside a set"
+    import sys_semver_parse to S
+    expect S.semver_satisfies("0.0.0", ">=0.0.0") to be yes
+    expect S.semver_satisfies("1.2.3", ">=0.0.0") to be yes
+    expect S.semver_satisfies("0.0.0-rc.1", ">=0.0.0") to be no
+    expect S.semver_satisfies("0.0.0-rc.1", ">=0") to be no
+    expect S.semver_satisfies("0.0.0-rc.1", ">=0.0") to be no
+    expect S.semver_satisfies("0.0.0-4.beta.12", "^ 0 >= 0.x <= 0.0.0-x.rc.12") to be yes
+    expect S.semver_satisfies("0.0.0-8", "~ 0.0.0-0  0 = *") to be yes
+    expect S.semver_satisfies("0.0.0-12", "0.x - 0.0.0-rc.beta.0") to be yes
+    expect S.semver_satisfies("0.0.0-4.beta.12", "^ * < 0.0.0-beta.beta.0 = 0.0") to be yes
+    expect S.semver_satisfies("0.0.0-8", ">=0.0.0-0 >=0.0") to be yes
+    expect S.semver_satisfies("0.0.0-8", ">=0.0.0-0 <1.0.0") to be yes
+end
+test "semver_satisfies collapses unions containing an any-version branch"
+    import sys_semver_parse to S
+    expect S.semver_satisfies("0.0.0-beta.0", "~> 0.0 || >= 0.0.0-16.0.8 || >= 0.0.X") to be no
+    expect S.semver_satisfies("0.0.2-16.a-b", "<= * || < 0.0.2-beta.24.12 || ~> 0.0.*") to be no
+    expect S.semver_satisfies("0.0.4-01a+meta-", "< 0.0.4-0a+sha.abc || >= 0.0.x || <= 0.0.0-8.16.0") to be no
+    expect S.semver_satisfies("0.0.2-12.8.alpha", "<= * || 0.0.X || < 0.0.2-alpha.0") to be no
+    expect S.semver_satisfies("0.0.2-01a", "^ 0.X || <= 0.0.2-beta.a-b || <= *") to be no
+    expect S.semver_satisfies("0.0.0-rc.1", ">=0.0.0 || <2.0.0-alpha") to be no
+    expect S.semver_satisfies("1.2.3", "<= * || < 0.0.2-beta.24.12") to be yes
+    expect S.semver_satisfies("1.2.3", ">=0.0.0 || >5.0.0") to be yes
+end
+test "semver_satisfies keeps prerelease admission for non-any union branches"
+    import sys_semver_parse to S
+    expect S.semver_satisfies("0.0.2-16.a-b", "< 0.0.2-beta.24.12 || ~> 0.0.*") to be yes
+    expect S.semver_satisfies("0.0.0-8", "<0.0.0-alpha || >=0.0.0-0") to be yes
+    expect S.semver_satisfies("0.0.0-alpha", "<0.0.0-alpha || >=0.0.0") to be no
+end

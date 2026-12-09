@@ -88,3 +88,68 @@ behaviour.
 - `bash ops-core/verify.sh sys_semver_parse target-repo`: exit 0,
   `[PASS] Package 'sys_semver_parse' passed delta verification (1 test file(s))`.
 - `rb lint` and `rb format --check` on the source and test file: clean.
+
+## Slice 2 follow-up: npm union and zero-bound parity
+
+Additional hardening found by differential testing against `node-semver` 7
+(ISC). No existing API, test, or documented valid input was removed.
+
+- Added `_ssp_is_gte_zero` and `_ssp_drop_gte_zero`. A comparator that reduces
+  to `>=0.0.0` (for example `>=0`, `>=0.0`, `>=0.0.x`, or a hyphen lower bound
+  such as `0.x`) is now unconstrained inside a comparator set, exactly as
+  npm's `replaceGTE0` step. This lets another comparator in the same set admit
+  pre-release versions from the matching `major.minor.patch` tuple instead of
+  the zero lower bound silently rejecting them.
+- `_ssp_parse_range` now collapses a union to an any-version range when any
+  branch is an any-version branch, matching npm's `Range` constructor. The any
+  range still matches only non-pre-release versions unless a comparator admits
+  a matching pre-release tuple.
+- The two changes align the package with npm for ranges such as
+  `^ 0 >= 0.x <= 0.0.0-x.rc.12`, `0.x - 0.0.0-rc.beta.0`,
+  `~ 0.0.0-0  0 = *`, and unions containing `<= *` or `>= 0.0.x`.
+- Added 3 regression tests covering zero-bound behaviour, any-branch union
+  collapse, and preservation of pre-release admission for non-any branches.
+- README and `rb.toml` port notes now describe the zero-bound and union rules.
+
+### Follow-up verification
+
+- `rb test tests/sys_semver_parse_test.rb`: 52/52 passing.
+- `bash ops-core/verify.sh sys_semver_parse target-repo`: exit 0.
+- Differential checks against `node-semver` 7: over 2,500 generated
+  version/range cases matched, excluding documented intentional differences
+  (`==` acceptance, build metadata preservation, and rejection of numeric
+  pre-release identifiers above the safe integer ceiling).
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 2 follow-up: boundary and specification regression tests
+
+Added `tests/sys_semver_parse_hardening_test.rbl` (canonical `.rbl` for new
+files; the existing `.rb` source and test file are preserved unchanged). Six
+additional tests cover:
+
+- exact 4096/4097-character version boundaries for pre-release and build text;
+- exact 1024/1025 identifier boundaries for pre-release and build lists and for
+  joined text metadata;
+- exact 1024/1025 expanded-comparator boundaries;
+- every SemVer 2.0.0 specification example version, hyphen-only and numeric
+  zero identifiers, build leading zeros, and ASCII lexical precedence;
+- malformed versions with internal whitespace, misplaced separators, doubled
+  plus signs, and leading-zero numeric identifiers, plus empty operator and
+  hyphen-range bodies;
+- npm wildcard-operator parity (`<= *`, `>= *`, `> *`, `< *`, `<=x`, `>=x`,
+  `<x`, `>x`) and caret/hyphen pre-release admission.
+
+Additional differential verification: 4,838 generated version/range satisfaction
+cases and 2,000 comparison pairs matched `node-semver` 7 with zero differences.
+A 3,027-case version parse sweep differed only for the existing intentional
+cases (`v`/`V` convenience prefixes and rejection of numeric pre-release
+identifiers above the safe integer ceiling).
+
+### Boundary regression verification
+
+- `rb test tests/sys_semver_parse_test.rb`: 52/52 passing.
+- `rb test tests/sys_semver_parse_hardening_test.rbl`: 6/6 passing.
+- `bash ops-core/verify.sh sys_semver_parse target-repo`: exit 0,
+  `[PASS] Package 'sys_semver_parse' passed delta verification (2 test file(s))`.
+- `rb lint` and `rb format --check`: clean for all source and test files.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

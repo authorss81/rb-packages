@@ -450,6 +450,36 @@ module sys_semver_parse
         end
         give back push(result, comparator)
     end
+    to _ssp_is_gte_zero(comparator)
+        if comparator is nothing then
+            give back no
+        end
+        if comparator.op is not ">=" then
+            give back no
+        end
+        if comparator.version.major is not 0 then
+            give back no
+        end
+        if comparator.version.minor is not 0 then
+            give back no
+        end
+        if comparator.version.patch is not 0 then
+            give back no
+        end
+        if length(comparator.version.prerelease_ids) > 0 then
+            give back no
+        end
+        give back yes
+    end
+    to _ssp_drop_gte_zero(comparators)
+        set ssp_dgz_result to []
+        for each ssp_dgz_comparator in comparators
+            if not _ssp_is_gte_zero(ssp_dgz_comparator) then
+                set ssp_dgz_result to push(ssp_dgz_result, ssp_dgz_comparator)
+            end
+        end
+        give back ssp_dgz_result
+    end
     to _ssp_bound_prerelease(op)
         if op is "<" then
             give back "0"
@@ -667,7 +697,8 @@ module sys_semver_parse
             if length(ssp_set_hyphen_parts) is not 2 then
                 _ssp_fail("range may contain only one hyphen range")
             end
-            give back _ssp_expand_hyphen(ssp_set_hyphen_parts[0], ssp_set_hyphen_parts[1])
+            set ssp_set_hyphen_result to _ssp_expand_hyphen(ssp_set_hyphen_parts[0], ssp_set_hyphen_parts[1])
+            give back _ssp_drop_gte_zero(ssp_set_hyphen_result)
         end
         set ssp_set_tokens to []
         for each ssp_set_raw_token in text.split(ssp_set_trimmed, " ")
@@ -695,7 +726,7 @@ module sys_semver_parse
             end
             set ssp_set_index to ssp_set_index + 1
         end
-        give back ssp_set_result
+        give back _ssp_drop_gte_zero(ssp_set_result)
     end
     to _ssp_parse_range(range)
         set ssp_range_text to _ssp_require_text(range, "range")
@@ -715,6 +746,13 @@ module sys_semver_parse
                 _ssp_fail("range must not contain more than 1024 comparators")
             end
             set ssp_range_sets to push(ssp_range_sets, ssp_range_set)
+        end
+        if length(ssp_range_sets) > 1 then
+            for each ssp_range_any_set in ssp_range_sets
+                if length(ssp_range_any_set) is 0 then
+                    give back [[]]
+                end
+            end
         end
         give back ssp_range_sets
     end
