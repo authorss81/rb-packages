@@ -15,6 +15,7 @@
 
 module net_mac_addr
     constant NMA_HEX to "0123456789abcdef"
+    constant NMA_HEX_UPPER to "0123456789ABCDEF"
     constant NMA_WHITESPACE to " \t\n\r"
     constant NMA_MAX_RAW_TEXT to 256
     constant NMA_MAX_TEXT to 64
@@ -54,7 +55,11 @@ module net_mac_addr
         if length(nma_hv_character) is not 1 then
             give back nothing
         end
-        give back text.index_of(NMA_HEX, lowercase(nma_hv_character))
+        set nma_hv_lower to text.index_of(NMA_HEX, nma_hv_character)
+        if nma_hv_lower is not nothing then
+            give back nma_hv_lower
+        end
+        give back text.index_of(NMA_HEX_UPPER, nma_hv_character)
     end
 
     to _nma_hex_text(nma_ht_value)
@@ -64,21 +69,21 @@ module net_mac_addr
         if length(nma_ht_value) > NMA_MAX_RAW_TEXT then
             give back nothing
         end
-        set nma_ht_lower to lowercase(_nma_trim_ascii(nma_ht_value))
-        if length(nma_ht_lower) is 0 then
+        set nma_ht_trimmed to _nma_trim_ascii(nma_ht_value)
+        if length(nma_ht_trimmed) is 0 then
             give back nothing
         end
-        if length(nma_ht_lower) > NMA_MAX_TEXT then
+        if length(nma_ht_trimmed) > NMA_MAX_TEXT then
             give back nothing
         end
         set nma_ht_index to 0
-        while nma_ht_index < length(nma_ht_lower)
-            if _nma_hex_value(text.slice(nma_ht_lower, nma_ht_index, 1)) is nothing then
+        while nma_ht_index < length(nma_ht_trimmed)
+            if _nma_hex_value(text.slice(nma_ht_trimmed, nma_ht_index, 1)) is nothing then
                 give back nothing
             end
             set nma_ht_index to nma_ht_index + 1
         end
-        give back nma_ht_lower
+        give back lowercase(nma_ht_trimmed)
     end
 
     to _nma_octets_from_hex(nma_of_hex)
@@ -162,32 +167,32 @@ module net_mac_addr
         if length(nma_pt_value) > NMA_MAX_RAW_TEXT then
             give back nothing
         end
-        set nma_pt_lower to lowercase(_nma_trim_ascii(nma_pt_value))
-        if length(nma_pt_lower) is 0 then
+        set nma_pt_trimmed to _nma_trim_ascii(nma_pt_value)
+        if length(nma_pt_trimmed) is 0 then
             give back nothing
         end
-        if length(nma_pt_lower) > NMA_MAX_TEXT then
+        if length(nma_pt_trimmed) > NMA_MAX_TEXT then
             give back nothing
         end
-        if contains(nma_pt_lower, ":") then
-            if contains(nma_pt_lower, "-") or contains(nma_pt_lower, ".") then
+        if contains(nma_pt_trimmed, ":") then
+            if contains(nma_pt_trimmed, "-") or contains(nma_pt_trimmed, ".") then
                 give back nothing
             end
-            give back _nma_parse_separated(nma_pt_lower, ":", 2)
+            give back _nma_parse_separated(nma_pt_trimmed, ":", 2)
         end
-        if contains(nma_pt_lower, "-") then
-            if contains(nma_pt_lower, ":") or contains(nma_pt_lower, ".") then
+        if contains(nma_pt_trimmed, "-") then
+            if contains(nma_pt_trimmed, ":") or contains(nma_pt_trimmed, ".") then
                 give back nothing
             end
-            give back _nma_parse_separated(nma_pt_lower, "-", 2)
+            give back _nma_parse_separated(nma_pt_trimmed, "-", 2)
         end
-        if contains(nma_pt_lower, ".") then
-            if contains(nma_pt_lower, ":") or contains(nma_pt_lower, "-") then
+        if contains(nma_pt_trimmed, ".") then
+            if contains(nma_pt_trimmed, ":") or contains(nma_pt_trimmed, "-") then
                 give back nothing
             end
-            give back _nma_parse_dotted(nma_pt_lower)
+            give back _nma_parse_dotted(nma_pt_trimmed)
         end
-        set nma_pt_compact to _nma_hex_text(nma_pt_lower)
+        set nma_pt_compact to _nma_hex_text(nma_pt_trimmed)
         if nma_pt_compact is nothing then
             give back nothing
         end

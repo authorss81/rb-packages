@@ -158,6 +158,9 @@ rb test tests/net_mac_addr_test.rb
 rb test tests/net_mac_addr_edge_test.rbl
 rb test tests/net_mac_addr_hardening_test.rbl
 rb test tests/net_mac_addr_slice3_test.rbl
+rb test tests/net_mac_addr_slice3_spec_test.rbl
+rb test tests/net_mac_addr_slice4_test.rbl
+rb test tests/net_mac_addr_slice5_test.rbl
 ```
 
 The original suite covers nominal parsing and formatting, EUI-64 conversion,
@@ -171,7 +174,18 @@ RFC 7042 canonical examples, exact raw-length boundaries, ASCII padding through
 every public helper, rejected decorated and protocol-prefixed inputs,
 exhaustive EUI-64 marker-position validation, extreme numeric octet values,
 400-case deterministic hostile-text fuzzing, and generated EUI-64 round-trip
-and formatter-idempotence checks.
+and formatter-idempotence checks. The additional Slice 3 spec suite adds
+Unicode digit and separator look-alike rejection, control and whitespace
+characters outside the ASCII trim set, canonical RFC 7042 case/separator
+agreement, decorated and quoted input rejection, numeric and non-octet object
+boundaries, exact OUI and classification edges, mixed-case EUI-64 marker
+validation, and deterministic padded-address stress. The Slice 4 suite adds
+EUI-64 predicate semantics, modified-EUI-64 text round-trips, list-input float
+normalization, and broadcast position sensitivity. The Slice 5 suite exercises
+every octet value in every MAC-48 position, exact 256-character raw-length
+boundaries for each separator form, separator group-count boundaries, embedded control
+characters between every text position, text/list classification equivalence,
+and boundary octets in every EUI-64 position through modified round-trips.
 
 ## Attribution
 
