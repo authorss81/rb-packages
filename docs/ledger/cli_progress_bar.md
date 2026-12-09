@@ -259,3 +259,85 @@ new canonical precision/edge suite.
 - `rb lint` on the edited source and the new test file: clean.
 
 No `[BLOCKED_BY_CORE]` findings were encountered.
+
+## Slice 3 hardening extension (remediation verification and contract edges)
+
+The auto-remediated `needs_human` pass re-ran the delta gate against the
+existing hardened source. No source or behaviour changes were required: the
+current implementation already satisfies every edge case exercised below. All
+earlier source files, public APIs, defaults and tests remain byte-for-byte
+unchanged and passing.
+
+### Tests
+
+- `tests/cli_progress_bar_slice3_contract_edges_test.rbl` — 7 canonical tests
+  added by this pass:
+  - 560 ASCII `render_bar` renders across widths `1..40`, seven ratios and two
+    head states, asserting the exact column budget and zero/full boundary
+    glyph/head invariants.
+  - ratio-mode percentage carry and half-boundary rounding
+    (`0.09995 → 10.00%`, `0.9999999 → 100.0000%`, `0.000005 → 0.001%`,
+    negative halves, twenty-decimal precision).
+  - tiny-magnitude underflow (`1e-300`, `5e-324`) and huge-magnitude exactness
+    (`1e20`, `1e300`) without binary tails or overflow.
+  - ETA whitespace/case style normalisation plus `0.5`, `59.5`, `3599.5`,
+    `86399.5` and `359999.5` rounding boundaries across short, compact and long
+    forms.
+  - extreme positive/negative spinner indexes for every named style, using a
+    multiple of the least common period, with alias normalisation.
+  - ANSI confinement to `left`/`right` decorations plus ten malformed public
+    calls (bad option containers, escape in style names, tab in ETA style, DEL
+    and newline in decorations) that stay package-prefixed.
+  - custom-head progress composition, overrun count clamping and width-one
+    toggle boundaries.
+
+### Verification
+
+- `rb test tests/cli_progress_bar_slice3_contract_edges_test.rbl`: 7/7 passing.
+- All prior test files still pass unchanged.
+- `bash ops-core/verify.sh cli_progress_bar .`: exit 0,
+  `[PASS] Package 'cli_progress_bar' passed delta verification (14 test file(s))`.
+- `rb lint` on the new test file and the unchanged source: clean.
+
+No `[BLOCKED_BY_CORE]` findings were encountered.
+
+## Slice 3 hardening extension (edge-case stress parity in canonical `.rbl`)
+
+The prior slice-3 deliveries remain intact. This pass re-ran the delta gate
+against the existing hardened source and extended the canonical `.rbl` suite
+with additional boundary and stress coverage. No source or behaviour changes
+were required: the current implementation already satisfies every assertion
+below.
+
+### Tests
+
+- `tests/cli_progress_bar_slice3_edge_stress_test.rbl` — 7 canonical tests:
+  - percentage-mode `render_bar` clamping and quantisation at `-25`, `0`,
+    `25`, `50`, `75`, `99.9`, `100`, `125`, `1000`, with exact strings for the
+    main boundaries and an eight-column budget across ten mixed values.
+  - ETA rounding at the second/minute/hour edges (`59.4`, `59.5`, `3599.4`,
+    `3599.5`, `0.49`, `0.5`), compact zero-padding (`0:05`, `1:05`,
+    `1:00:05`) and `long` unit pluralisation for `0`/`1`/`2` units.
+  - direct-percentage half-away-from-zero rounding including negative halves,
+    carry to `100.0%`/`101%`, and negative values that round to zero.
+  - narrow ASCII head placement at zero, near-zero, half, near-complete and
+    complete progress, plus a widths `2..20` sweep asserting the exact column
+    budget and head presence while partial.
+  - spinner periodicity at negative/positive period boundaries for every named
+    style, alias equivalence (`classic`/`ascii`, `dots`/`braille`,
+    `line`/`slash`, `arrows`/`arrow`) and caller-owned frame-list immutability.
+  - 400 deterministic mixed renders/calls across `render_bar`,
+    `format_percent`, `spinner_frame` and `format_progress`, checking exact
+    column budgets, repeated-call equality and count suffixes.
+  - a 10,001-entry custom frame list rejected at the documented 10,000 cap
+    with a package-prefixed message that does not mutate the caller list.
+
+### Verification
+
+- `rb test tests/cli_progress_bar_slice3_edge_stress_test.rbl`: 7/7 passing.
+- All prior test files still pass unchanged.
+- `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
+  `[PASS] Package 'cli_progress_bar' passed delta verification (15 test file(s))`.
+- `rb lint` on the new test file and the unchanged source: clean.
+
+No `[BLOCKED_BY_CORE]` findings were encountered.
