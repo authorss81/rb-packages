@@ -11,7 +11,6 @@
 // prefix because Redblue assignment reuses any live caller binding with the
 // same name.
 module web_html_escape
-    constant WHE_ENTITY_INITIALS to "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
     constant WHE_ENTITY_GROUPS to [
         [
             ["AElig", "Æ"],
@@ -2351,9 +2350,18 @@ module web_html_escape
     ]
 
     constant WHE_REPLACEMENT to "\uFFFD"
+    constant WHE_MAX_TEXT to 200000
+    constant WHE_MAX_UNESCAPE_TEXT to 1600000
+    constant WHE_MAX_ENTITY_NAME to 32
+    constant WHE_MAX_ATTRS to 1024
+    constant WHE_MAX_ATTR_NAME to 256
     constant WHE_VOID_TAGS to ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
     constant WHE_OPTION_KEYS to ["self_closing", "self_close", "selfclosing", "void", "escape_content", "escape", "escaped", "raw", "content", "body", "text", "quote", "decode_entities", "decode", "unescape"]
     constant WHE_CP1252 to ["€", nothing, "‚", "ƒ", "„", "…", "†", "‡", "ˆ", "‰", "Š", "‹", "Œ", nothing, "Ž", nothing, nothing, "‘", "’", "“", "”", "•", "–", "—", "˜", "™", "š", "›", "œ", nothing, "ž", "Ÿ"]
+
+    set _whe_entity_lookup to collections.defaultdict(nothing)
+    set _whe_entity_lengths to []
+    set _whe_entity_lookup_ready to no
 
     to _whe_slice(source, start, count)
         set whe_slice_total to length(source)
@@ -2372,11 +2380,14 @@ module web_html_escape
         give back nothing
     end
 
-    to _whe_text(value, label)
+    to _whe_text_bounded(value, label, limit)
         if value is nothing then
             give back ""
         end
         if is_text(value) then
+            if length(value) > limit then
+                _whe_fail(label + " exceeds the maximum text length of " + to_text(limit))
+            end
             give back value
         end
         if is_number(value) or type_of(value) is "yes/no" then
@@ -2384,6 +2395,10 @@ module web_html_escape
         end
         _whe_fail(label + " must be text, a number, or a boolean")
         give back ""
+    end
+
+    to _whe_text(value, label)
+        give back _whe_text_bounded(value, label, WHE_MAX_TEXT)
     end
 
     to _whe_has_field(record, key)
@@ -2434,94 +2449,137 @@ module web_html_escape
         give back no
     end
 
-    to _whe_escape_char(character, attribute_mode)
-        if character is "&" then
-            give back "&amp;"
+    to _whe_hex_digit_byte(value)
+        if value < 10 then
+            give back 48 + value
         end
-        if character is "<" then
-            give back "&lt;"
-        end
-        if character is ">" then
-            give back "&gt;"
-        end
-        if character is "\"" then
-            give back "&quot;"
-        end
-        if character is "'" then
-            give back "&#x27;"
-        end
-        if attribute_mode then
-            set whe_char_bytes to bytes.from_text(character)
-            if length(whe_char_bytes) is 1 then
-                set whe_byte to whe_char_bytes[0]
-                if whe_byte is 0 then
-                    give back "&#xFFFD;"
-                end
-                if whe_byte < 32 or whe_byte is 127 then
-                    give back "&#x" + uppercase(hex.encode([whe_byte])) + ";"
-                end
-            end
-        end
-        give back character
+        give back 55 + value
     end
 
-    to _whe_escape(value, attribute_mode)
+    to _whe_escape(value, attribute_mode, quote_mode)
         set whe_escape_text to _whe_text(value, "escape input")
-        set whe_escape_output to ""
+        set whe_escape_output to []
+        set whe_escape_quotes to yes
+        if quote_mode is no then
+            set whe_escape_quotes to no
+        end
+        set whe_escape_bytes to bytes.from_text(whe_escape_text)
+        set whe_escape_total to length(whe_escape_bytes)
         set whe_escape_index to 0
-        while whe_escape_index < length(whe_escape_text)
-            set whe_escape_character to text.slice(whe_escape_text, whe_escape_index, 1)
-            set whe_escape_output to whe_escape_output + _whe_escape_char(whe_escape_character, attribute_mode)
+        while whe_escape_index < whe_escape_total
+            set whe_escape_byte to whe_escape_bytes[whe_escape_index]
+            if whe_escape_byte is 38 then
+                append("whe_escape_output", 38)
+                append("whe_escape_output", 97)
+                append("whe_escape_output", 109)
+                append("whe_escape_output", 112)
+                append("whe_escape_output", 59)
+            else if whe_escape_byte is 60 then
+                append("whe_escape_output", 38)
+                append("whe_escape_output", 108)
+                append("whe_escape_output", 116)
+                append("whe_escape_output", 59)
+            else if whe_escape_byte is 62 then
+                append("whe_escape_output", 38)
+                append("whe_escape_output", 103)
+                append("whe_escape_output", 116)
+                append("whe_escape_output", 59)
+            else if whe_escape_byte is 34 and whe_escape_quotes then
+                append("whe_escape_output", 38)
+                append("whe_escape_output", 113)
+                append("whe_escape_output", 117)
+                append("whe_escape_output", 111)
+                append("whe_escape_output", 116)
+                append("whe_escape_output", 59)
+            else if whe_escape_byte is 39 and whe_escape_quotes then
+                append("whe_escape_output", 38)
+                append("whe_escape_output", 35)
+                append("whe_escape_output", 120)
+                append("whe_escape_output", 50)
+                append("whe_escape_output", 55)
+                append("whe_escape_output", 59)
+            else if attribute_mode then
+                if whe_escape_byte is 0 then
+                    append("whe_escape_output", 38)
+                    append("whe_escape_output", 35)
+                    append("whe_escape_output", 120)
+                    append("whe_escape_output", 70)
+                    append("whe_escape_output", 70)
+                    append("whe_escape_output", 70)
+                    append("whe_escape_output", 68)
+                    append("whe_escape_output", 59)
+                else if whe_escape_byte < 32 or whe_escape_byte is 127 then
+                    append("whe_escape_output", 38)
+                    append("whe_escape_output", 35)
+                    append("whe_escape_output", 120)
+                    append("whe_escape_output", _whe_hex_digit_byte(math.floor(whe_escape_byte / 16)))
+                    append("whe_escape_output", _whe_hex_digit_byte(whe_escape_byte % 16))
+                    append("whe_escape_output", 59)
+                else
+                    append("whe_escape_output", whe_escape_byte)
+                end
+            else
+                append("whe_escape_output", whe_escape_byte)
+            end
             set whe_escape_index to whe_escape_index + 1
         end
-        give back whe_escape_output
+        give back bytes.text(whe_escape_output)
     end
 
     to escape_html(value, options)
         if _whe_has_field(options, "quote") then
             if not _whe_is_yes(collections.field(options, "quote")) then
-                set whe_html_text to _whe_text(value, "escape input")
-                set whe_html_output to ""
-                set whe_html_index to 0
-                while whe_html_index < length(whe_html_text)
-                    set whe_html_character to text.slice(whe_html_text, whe_html_index, 1)
-                    if whe_html_character is "&" then
-                        set whe_html_output to whe_html_output + "&amp;"
-                    else if whe_html_character is "<" then
-                        set whe_html_output to whe_html_output + "&lt;"
-                    else if whe_html_character is ">" then
-                        set whe_html_output to whe_html_output + "&gt;"
-                    else
-                        set whe_html_output to whe_html_output + whe_html_character
-                    end
-                    set whe_html_index to whe_html_index + 1
-                end
-                give back whe_html_output
+                give back _whe_escape(value, no, no)
             end
         end
-        give back _whe_escape(value, no)
+        give back _whe_escape(value, no, yes)
     end
 
     to escape_attr(value, options)
-        give back _whe_escape(value, yes)
+        give back _whe_escape(value, yes, yes)
     end
 
-    to _whe_is_hex_digit(character)
-        if text.index_of("0123456789abcdef", lowercase(character)) is nothing then
-            give back no
+    to _whe_is_hex_byte(byte)
+        if byte >= 48 and byte <= 57 then
+            give back yes
         end
-        give back yes
-    end
-
-    to _whe_hex_value(character)
-        give back text.index_of("0123456789abcdef", lowercase(character))
-    end
-
-    to _whe_is_digit(character)
-        if text.index_of("0123456789", character) is nothing then
-            give back no
+        if byte >= 65 and byte <= 70 then
+            give back yes
         end
-        give back yes
+        if byte >= 97 and byte <= 102 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _whe_hex_byte_value(byte)
+        if byte <= 57 then
+            give back byte - 48
+        end
+        if byte <= 70 then
+            give back byte - 55
+        end
+        give back byte - 87
+    end
+
+    to _whe_is_digit_byte(byte)
+        if byte >= 48 and byte <= 57 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _whe_is_entity_name_byte(byte)
+        if byte >= 48 and byte <= 57 then
+            give back yes
+        end
+        if byte >= 65 and byte <= 90 then
+            give back yes
+        end
+        if byte >= 97 and byte <= 122 then
+            give back yes
+        end
+        give back no
     end
 
     to _whe_is_noncharacter(codepoint)
@@ -2596,20 +2654,20 @@ module web_html_escape
         give back _whe_utf8_text(codepoint)
     end
 
-    to _whe_numeric_entity(source, amp_index)
-        set whe_num_total to length(source)
+    to _whe_numeric_entity(source_bytes, amp_index)
+        set whe_num_total to length(source_bytes)
         set whe_num_index to amp_index + 1
         if whe_num_index >= whe_num_total then
             give back nothing
         end
-        if text.slice(source, whe_num_index, 1) is not "#" then
+        if source_bytes[whe_num_index] is not 35 then
             give back nothing
         end
         set whe_num_index to whe_num_index + 1
         set whe_num_hex to no
         if whe_num_index < whe_num_total then
-            set whe_num_marker to text.slice(source, whe_num_index, 1)
-            if whe_num_marker is "x" or whe_num_marker is "X" then
+            set whe_num_marker to source_bytes[whe_num_index]
+            if whe_num_marker is 120 or whe_num_marker is 88 then
                 set whe_num_hex to yes
                 set whe_num_index to whe_num_index + 1
             end
@@ -2622,17 +2680,17 @@ module web_html_escape
         set whe_num_value to 0
         set whe_num_overflow to no
         while whe_num_index < whe_num_total
-            set whe_num_character to text.slice(source, whe_num_index, 1)
+            set whe_num_byte to source_bytes[whe_num_index]
             if whe_num_hex then
-                if not _whe_is_hex_digit(whe_num_character) then
+                if not _whe_is_hex_byte(whe_num_byte) then
                     break
                 end
-                set whe_num_digit to _whe_hex_value(whe_num_character)
+                set whe_num_digit to _whe_hex_byte_value(whe_num_byte)
             else
-                if not _whe_is_digit(whe_num_character) then
+                if not _whe_is_digit_byte(whe_num_byte) then
                     break
                 end
-                set whe_num_digit to text.index_of("0123456789", whe_num_character)
+                set whe_num_digit to whe_num_byte - 48
             end
             if not whe_num_overflow then
                 set whe_num_value to whe_num_value * whe_num_base + whe_num_digit
@@ -2646,7 +2704,7 @@ module web_html_escape
             give back nothing
         end
         if whe_num_index < whe_num_total then
-            if text.slice(source, whe_num_index, 1) is ";" then
+            if source_bytes[whe_num_index] is 59 then
                 set whe_num_index to whe_num_index + 1
             end
         end
@@ -2656,53 +2714,74 @@ module web_html_escape
         give back {value: _whe_codepoint_text(whe_num_value), stop: whe_num_index}
     end
 
-    to _whe_is_entity_name_character(character)
-        if character is "" then
-            give back no
+    to _whe_entity_lookup_map()
+        if _whe_entity_lookup_ready then
+            give back _whe_entity_lookup
         end
-        if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", character) is nothing then
-            give back no
+        set whe_lookup_length_flags to collections.defaultdict(no)
+        for each whe_lookup_group in WHE_ENTITY_GROUPS
+            for each whe_lookup_pair in whe_lookup_group
+                set _whe_entity_lookup to collections.put(_whe_entity_lookup, whe_lookup_pair[0], whe_lookup_pair[1])
+                set whe_lookup_length_flags to collections.put(whe_lookup_length_flags, length(whe_lookup_pair[0]), yes)
+            end
         end
-        give back yes
+        set whe_lookup_lengths to []
+        set whe_lookup_length_cursor to WHE_MAX_ENTITY_NAME + 1
+        while whe_lookup_length_cursor >= 1
+            if collections.get(whe_lookup_length_flags, whe_lookup_length_cursor).value then
+                append("whe_lookup_lengths", whe_lookup_length_cursor)
+            end
+            set whe_lookup_length_cursor to whe_lookup_length_cursor - 1
+        end
+        set _whe_entity_lengths to whe_lookup_lengths
+        set _whe_entity_lookup_ready to yes
+        give back _whe_entity_lookup
     end
 
-    to _whe_named_entity(source, amp_index)
-        set whe_name_total to length(source)
+    to _whe_named_entity(source_bytes, amp_index, lookup)
+        set whe_name_total to length(source_bytes)
         set whe_name_after to amp_index + 1
         set whe_name_run to 0
-        while whe_name_after + whe_name_run < whe_name_total and whe_name_run < 32
-            set whe_name_character to text.slice(source, whe_name_after + whe_name_run, 1)
-            if not _whe_is_entity_name_character(whe_name_character) then
+        while whe_name_after + whe_name_run < whe_name_total and whe_name_run < WHE_MAX_ENTITY_NAME
+            set whe_name_byte to source_bytes[whe_name_after + whe_name_run]
+            if not _whe_is_entity_name_byte(whe_name_byte) then
                 break
             end
             set whe_name_run to whe_name_run + 1
         end
         set whe_name_available to whe_name_run
         if whe_name_after + whe_name_available < whe_name_total then
-            if text.slice(source, whe_name_after + whe_name_available, 1) is ";" then
+            if source_bytes[whe_name_after + whe_name_available] is 59 then
                 set whe_name_available to whe_name_available + 1
             end
         end
         if whe_name_available is 0 then
             give back nothing
         end
-        set whe_name_first to text.slice(source, whe_name_after, 1)
-        set whe_name_group_index to text.index_of(WHE_ENTITY_INITIALS, whe_name_first)
-        if whe_name_group_index is nothing then
+        set whe_name_parts to []
+        set whe_name_index to 0
+        while whe_name_index < whe_name_available
+            append("whe_name_parts", source_bytes[whe_name_after + whe_name_index])
+            set whe_name_index to whe_name_index + 1
+        end
+        set whe_name_candidate to bytes.text(whe_name_parts)
+        set whe_name_exact to collections.get(lookup, whe_name_candidate)
+        if whe_name_exact.value is not nothing then
+            give back {value: whe_name_exact.value, stop: whe_name_after + length(whe_name_candidate)}
+        end
+        if whe_name_available < 2 then
             give back nothing
         end
-        set whe_name_group to WHE_ENTITY_GROUPS[whe_name_group_index]
         set whe_name_best_length to 0
         set whe_name_best_value to nothing
-        for each whe_name_pair in whe_name_group
-            set whe_name_key to whe_name_pair[0]
-            set whe_name_length to length(whe_name_key)
+        for each whe_name_length in _whe_entity_lengths
             if whe_name_length <= whe_name_available then
-                if whe_name_length > whe_name_best_length then
-                    if text.slice(source, whe_name_after, whe_name_length) is whe_name_key then
-                        set whe_name_best_length to whe_name_length
-                        set whe_name_best_value to whe_name_pair[1]
-                    end
+                set whe_name_prefix to text.slice(whe_name_candidate, 0, whe_name_length)
+                set whe_name_prefix_entry to collections.get(lookup, whe_name_prefix)
+                if whe_name_prefix_entry.value is not nothing then
+                    set whe_name_best_length to whe_name_length
+                    set whe_name_best_value to whe_name_prefix_entry.value
+                    break
                 end
             end
         end
@@ -2713,33 +2792,38 @@ module web_html_escape
     end
 
     to unescape_html(value, options)
-        set whe_unescape_text to _whe_text(value, "unescape input")
-        set whe_unescape_output to ""
+        set whe_unescape_text to _whe_text_bounded(value, "unescape input", WHE_MAX_UNESCAPE_TEXT)
+        set whe_unescape_bytes to bytes.from_text(whe_unescape_text)
+        set whe_unescape_total to length(whe_unescape_bytes)
+        set whe_unescape_output to []
+        set whe_unescape_entity_map to _whe_entity_lookup_map()
         set whe_unescape_index to 0
-        while whe_unescape_index < length(whe_unescape_text)
-            set whe_unescape_character to text.slice(whe_unescape_text, whe_unescape_index, 1)
-            if whe_unescape_character is not "&" then
-                set whe_unescape_output to whe_unescape_output + whe_unescape_character
+        while whe_unescape_index < whe_unescape_total
+            set whe_unescape_byte to whe_unescape_bytes[whe_unescape_index]
+            if whe_unescape_byte is not 38 then
+                append("whe_unescape_output", whe_unescape_byte)
                 set whe_unescape_index to whe_unescape_index + 1
             else
                 set whe_unescape_entity to nothing
-                if whe_unescape_index + 1 < length(whe_unescape_text) then
-                    if text.slice(whe_unescape_text, whe_unescape_index + 1, 1) is "#" then
-                        set whe_unescape_entity to _whe_numeric_entity(whe_unescape_text, whe_unescape_index)
+                if whe_unescape_index + 1 < whe_unescape_total then
+                    if whe_unescape_bytes[whe_unescape_index + 1] is 35 then
+                        set whe_unescape_entity to _whe_numeric_entity(whe_unescape_bytes, whe_unescape_index)
                     else
-                        set whe_unescape_entity to _whe_named_entity(whe_unescape_text, whe_unescape_index)
+                        set whe_unescape_entity to _whe_named_entity(whe_unescape_bytes, whe_unescape_index, whe_unescape_entity_map)
                     end
                 end
                 if whe_unescape_entity is nothing then
-                    set whe_unescape_output to whe_unescape_output + "&"
+                    append("whe_unescape_output", 38)
                     set whe_unescape_index to whe_unescape_index + 1
                 else
-                    set whe_unescape_output to whe_unescape_output + whe_unescape_entity.value
+                    for each whe_unescape_value_byte in bytes.from_text(whe_unescape_entity.value)
+                        append("whe_unescape_output", whe_unescape_value_byte)
+                    end
                     set whe_unescape_index to whe_unescape_entity.stop
                 end
             end
         end
-        give back whe_unescape_output
+        give back bytes.text(whe_unescape_output)
     end
 
     to _whe_valid_tag_name(name)
@@ -2790,17 +2874,25 @@ module web_html_escape
         give back no
     end
 
+    to _whe_attr_add(items, entry)
+        if length(items) >= WHE_MAX_ATTRS then
+            _whe_fail("attribute count exceeds the maximum of " + to_text(WHE_MAX_ATTRS))
+        end
+        append("items", entry)
+        give back items
+    end
+
     to _whe_attr_entries(attrs)
         set whe_attrs_result to []
         if attrs is nothing then
             give back whe_attrs_result
         end
         if is_text(attrs) then
-            give back push(whe_attrs_result, {name: attrs, value: yes})
+            give back _whe_attr_add(whe_attrs_result, {name: attrs, value: yes})
         end
         if is_record(attrs) then
             for each whe_attrs_key in keys(attrs)
-                set whe_attrs_result to push(whe_attrs_result, {name: whe_attrs_key, value: collections.field(attrs, whe_attrs_key)})
+                set whe_attrs_result to _whe_attr_add(whe_attrs_result, {name: whe_attrs_key, value: collections.field(attrs, whe_attrs_key)})
             end
             give back whe_attrs_result
         end
@@ -2808,16 +2900,16 @@ module web_html_escape
             for each whe_attrs_item in attrs
                 if is_record(whe_attrs_item) then
                     if _whe_has_field(whe_attrs_item, "key") then
-                        set whe_attrs_result to push(whe_attrs_result, {name: collections.field(whe_attrs_item, "key"), value: _whe_field(whe_attrs_item, "value", yes)})
+                        set whe_attrs_result to _whe_attr_add(whe_attrs_result, {name: collections.field(whe_attrs_item, "key"), value: _whe_field(whe_attrs_item, "value", yes)})
                     else if _whe_has_field(whe_attrs_item, "name") then
-                        set whe_attrs_result to push(whe_attrs_result, {name: collections.field(whe_attrs_item, "name"), value: _whe_field(whe_attrs_item, "value", yes)})
+                        set whe_attrs_result to _whe_attr_add(whe_attrs_result, {name: collections.field(whe_attrs_item, "name"), value: _whe_field(whe_attrs_item, "value", yes)})
                     end
                 else if is_list(whe_attrs_item) then
                     if length(whe_attrs_item) >= 2 then
-                        set whe_attrs_result to push(whe_attrs_result, {name: whe_attrs_item[0], value: whe_attrs_item[1]})
+                        set whe_attrs_result to _whe_attr_add(whe_attrs_result, {name: whe_attrs_item[0], value: whe_attrs_item[1]})
                     end
                 else if is_text(whe_attrs_item) then
-                    set whe_attrs_result to push(whe_attrs_result, {name: whe_attrs_item, value: yes})
+                    set whe_attrs_result to _whe_attr_add(whe_attrs_result, {name: whe_attrs_item, value: yes})
                 end
             end
             give back whe_attrs_result
@@ -2832,6 +2924,9 @@ module web_html_escape
         else
             set whe_attr_key_name to trim(name)
         end
+        if length(whe_attr_key_name) > WHE_MAX_ATTR_NAME then
+            give back nothing
+        end
         set whe_attr_key_name to text.replace(whe_attr_key_name, "_", "-")
         if not _whe_valid_attr_name(whe_attr_key_name) then
             give back nothing
@@ -2844,6 +2939,9 @@ module web_html_escape
             set whe_attr_name to to_text(name)
         else
             set whe_attr_name to trim(name)
+        end
+        if length(whe_attr_name) > WHE_MAX_ATTR_NAME then
+            give back ""
         end
         set whe_attr_name to text.replace(whe_attr_name, "_", "-")
         if not _whe_valid_attr_name(whe_attr_name) then
@@ -2864,7 +2962,7 @@ module web_html_escape
         else
             set whe_attr_value to _whe_text(value, "attribute value")
         end
-        give back " " + whe_attr_name + "=\"" + _whe_escape(whe_attr_value, yes) + "\""
+        give back " " + whe_attr_name + "=\"" + _whe_escape(whe_attr_value, yes, yes) + "\""
     end
 
     to _whe_looks_like_options(value)
@@ -2881,19 +2979,98 @@ module web_html_escape
         give back no
     end
 
-    to _whe_starts_tag(source, index)
-        set whe_starts_total to length(source)
+    to _whe_is_ascii_letter_byte(byte)
+        if byte >= 65 and byte <= 90 then
+            give back yes
+        end
+        if byte >= 97 and byte <= 122 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _whe_is_tag_name_byte(byte)
+        if _whe_is_ascii_letter_byte(byte) then
+            give back yes
+        end
+        if byte >= 48 and byte <= 57 then
+            give back yes
+        end
+        if byte is 58 or byte is 95 or byte is 45 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _whe_is_space_byte(byte)
+        if byte is 32 or byte is 9 or byte is 10 or byte is 13 or byte is 12 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _whe_lower_ascii_byte(byte)
+        if byte >= 65 and byte <= 90 then
+            give back byte + 32
+        end
+        give back byte
+    end
+
+    to _whe_matches_at(source_bytes, index, needle)
+        set whe_matches_needle to bytes.from_text(needle)
+        set whe_matches_total to length(source_bytes)
+        set whe_matches_length to length(whe_matches_needle)
+        if index < 0 or index + whe_matches_length > whe_matches_total then
+            give back no
+        end
+        set whe_matches_index to 0
+        while whe_matches_index < whe_matches_length
+            if source_bytes[index + whe_matches_index] is not whe_matches_needle[whe_matches_index] then
+                give back no
+            end
+            set whe_matches_index to whe_matches_index + 1
+        end
+        give back yes
+    end
+
+    to _whe_find_sequence(source_bytes, start, needle)
+        set whe_seq_needle to bytes.from_text(needle)
+        set whe_seq_length to length(whe_seq_needle)
+        set whe_seq_total to length(source_bytes)
+        if whe_seq_length is 0 then
+            give back start
+        end
+        set whe_seq_index to start
+        while whe_seq_index + whe_seq_length <= whe_seq_total
+            set whe_seq_matched to yes
+            set whe_seq_offset to 0
+            while whe_seq_offset < whe_seq_length and whe_seq_matched
+                if source_bytes[whe_seq_index + whe_seq_offset] is not whe_seq_needle[whe_seq_offset] then
+                    set whe_seq_matched to no
+                else
+                    set whe_seq_offset to whe_seq_offset + 1
+                end
+            end
+            if whe_seq_matched then
+                give back whe_seq_index
+            end
+            set whe_seq_index to whe_seq_index + 1
+        end
+        give back nothing
+    end
+
+    to _whe_starts_tag(source_bytes, index)
+        set whe_starts_total to length(source_bytes)
         if index + 1 >= whe_starts_total then
             give back no
         end
-        set whe_starts_next to text.slice(source, index + 1, 1)
-        if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", whe_starts_next) is not nothing then
+        set whe_starts_next to source_bytes[index + 1]
+        if _whe_is_ascii_letter_byte(whe_starts_next) then
             give back yes
         end
-        if whe_starts_next is "/" then
+        if whe_starts_next is 47 then
             if index + 2 < whe_starts_total then
-                set whe_starts_after_slash to text.slice(source, index + 2, 1)
-                if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", whe_starts_after_slash) is not nothing then
+                if _whe_is_ascii_letter_byte(source_bytes[index + 2]) then
                     give back yes
                 end
             end
@@ -2901,67 +3078,159 @@ module web_html_escape
         give back no
     end
 
-    to _whe_find_tag_end(source, index)
-        set whe_end_total to length(source)
+    to _whe_find_tag_end(source_bytes, index)
+        set whe_end_total to length(source_bytes)
         set whe_end_index to index + 1
-        set whe_end_quote to nothing
+        set whe_end_state to 8
+        if whe_end_index < whe_end_total then
+            if source_bytes[whe_end_index] is 47 then
+                set whe_end_index to whe_end_index + 1
+            end
+        end
         while whe_end_index < whe_end_total
-            set whe_end_character to text.slice(source, whe_end_index, 1)
-            if whe_end_quote is not nothing then
-                if whe_end_character is whe_end_quote then
-                    set whe_end_quote to nothing
+            set whe_end_byte to source_bytes[whe_end_index]
+            if whe_end_state is 8 then
+                if _whe_is_space_byte(whe_end_byte) then
+                    set whe_end_state to 0
+                else if whe_end_byte is 47 then
+                    set whe_end_state to 7
+                else if whe_end_byte is 62 then
+                    give back whe_end_index
                 end
-            else if whe_end_character is "\"" or whe_end_character is "'" then
-                set whe_end_quote to whe_end_character
-            else if whe_end_character is ">" then
-                give back whe_end_index
+            else if whe_end_state is 7 then
+                if whe_end_byte is 62 then
+                    give back whe_end_index
+                else
+                    set whe_end_state to 0
+                    set whe_end_index to whe_end_index - 1
+                end
+            else if whe_end_state is 0 then
+                if whe_end_byte is 62 then
+                    give back whe_end_index
+                else if whe_end_byte is 47 then
+                    set whe_end_state to 7
+                else if not _whe_is_space_byte(whe_end_byte) then
+                    set whe_end_state to 1
+                end
+            else if whe_end_state is 1 then
+                if whe_end_byte is 62 then
+                    give back whe_end_index
+                else if whe_end_byte is 47 then
+                    set whe_end_state to 7
+                else if whe_end_byte is 61 then
+                    set whe_end_state to 3
+                else if _whe_is_space_byte(whe_end_byte) then
+                    set whe_end_state to 2
+                end
+            else if whe_end_state is 2 then
+                if whe_end_byte is 62 then
+                    give back whe_end_index
+                else if whe_end_byte is 47 then
+                    set whe_end_state to 7
+                else if whe_end_byte is 61 then
+                    set whe_end_state to 3
+                else if not _whe_is_space_byte(whe_end_byte) then
+                    set whe_end_state to 1
+                end
+            else if whe_end_state is 3 then
+                if whe_end_byte is 62 then
+                    give back whe_end_index
+                else if whe_end_byte is 34 then
+                    set whe_end_state to 4
+                else if whe_end_byte is 39 then
+                    set whe_end_state to 5
+                else if not _whe_is_space_byte(whe_end_byte) then
+                    set whe_end_state to 6
+                end
+            else if whe_end_state is 4 then
+                if whe_end_byte is 34 then
+                    set whe_end_state to 0
+                end
+            else if whe_end_state is 5 then
+                if whe_end_byte is 39 then
+                    set whe_end_state to 0
+                end
+            else if whe_end_state is 6 then
+                if whe_end_byte is 62 then
+                    give back whe_end_index
+                else if _whe_is_space_byte(whe_end_byte) then
+                    set whe_end_state to 0
+                end
             end
             set whe_end_index to whe_end_index + 1
         end
         give back nothing
     end
 
-    to _whe_tag_name(source, index)
-        set whe_tag_total to length(source)
+    to _whe_find_declaration_end(source_bytes, index)
+        set whe_decl_total to length(source_bytes)
+        set whe_decl_index to index + 1
+        set whe_decl_quote to nothing
+        while whe_decl_index < whe_decl_total
+            set whe_decl_byte to source_bytes[whe_decl_index]
+            if whe_decl_quote is not nothing then
+                if whe_decl_byte is whe_decl_quote then
+                    set whe_decl_quote to nothing
+                end
+            else if whe_decl_byte is 34 or whe_decl_byte is 39 then
+                set whe_decl_quote to whe_decl_byte
+            else if whe_decl_byte is 62 then
+                give back whe_decl_index
+            end
+            set whe_decl_index to whe_decl_index + 1
+        end
+        give back nothing
+    end
+
+    to _whe_tag_name(source_bytes, index)
+        set whe_tag_total to length(source_bytes)
         set whe_tag_index to index + 1
         if whe_tag_index < whe_tag_total then
-            if text.slice(source, whe_tag_index, 1) is "/" then
+            if source_bytes[whe_tag_index] is 47 then
                 set whe_tag_index to whe_tag_index + 1
             end
         end
-        set whe_tag_result to ""
+        set whe_tag_parts to []
         while whe_tag_index < whe_tag_total
-            set whe_tag_character to text.slice(source, whe_tag_index, 1)
-            if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_-", whe_tag_character) is nothing then
+            set whe_tag_byte to source_bytes[whe_tag_index]
+            if not _whe_is_tag_name_byte(whe_tag_byte) then
                 break
             end
-            set whe_tag_result to whe_tag_result + whe_tag_character
+            append("whe_tag_parts", whe_tag_byte)
             set whe_tag_index to whe_tag_index + 1
         end
-        give back whe_tag_result
+        give back bytes.text(whe_tag_parts)
     end
 
-    to _whe_is_raw_close_boundary(character)
-        if character is ">" or character is "/" then
+    to _whe_is_raw_close_boundary_byte(byte)
+        if byte is 62 or byte is 47 then
             give back yes
         end
-        if character is " " or character is "\t" or character is "\n" or character is "\r" or character is "\u000C" then
+        if _whe_is_space_byte(byte) then
             give back yes
         end
         give back no
     end
 
-    to _whe_find_raw_close_start(source, start, tag_name)
-        set whe_rcs_needle to "</" + lowercase(tag_name)
-        set whe_rcs_needle_length to length(whe_rcs_needle)
-        set whe_rcs_total to length(source)
+    to _whe_find_raw_close_start(source_bytes, start, tag_name)
+        set whe_rcs_needle to bytes.from_text("</" + lowercase(tag_name))
+        set whe_rcs_length to length(whe_rcs_needle)
+        set whe_rcs_total to length(source_bytes)
         set whe_rcs_index to start
-        while whe_rcs_index < whe_rcs_total
-            if lowercase(_whe_slice(source, whe_rcs_index, whe_rcs_needle_length)) is whe_rcs_needle then
-                set whe_rcs_after to whe_rcs_index + whe_rcs_needle_length
+        while whe_rcs_index + whe_rcs_length <= whe_rcs_total
+            set whe_rcs_matched to yes
+            set whe_rcs_offset to 0
+            while whe_rcs_offset < whe_rcs_length and whe_rcs_matched
+                if _whe_lower_ascii_byte(source_bytes[whe_rcs_index + whe_rcs_offset]) is not whe_rcs_needle[whe_rcs_offset] then
+                    set whe_rcs_matched to no
+                else
+                    set whe_rcs_offset to whe_rcs_offset + 1
+                end
+            end
+            if whe_rcs_matched then
+                set whe_rcs_after to whe_rcs_index + whe_rcs_length
                 if whe_rcs_after < whe_rcs_total then
-                    set whe_rcs_character to text.slice(source, whe_rcs_after, 1)
-                    if _whe_is_raw_close_boundary(whe_rcs_character) then
+                    if _whe_is_raw_close_boundary_byte(source_bytes[whe_rcs_after]) then
                         give back whe_rcs_index
                     end
                 end
@@ -2971,14 +3240,14 @@ module web_html_escape
         give back nothing
     end
 
-    to _whe_find_raw_close(source, start, tag_name)
-        set whe_raw_close_start to _whe_find_raw_close_start(source, start, tag_name)
+    to _whe_find_raw_close(source_bytes, start, tag_name)
+        set whe_raw_close_start to _whe_find_raw_close_start(source_bytes, start, tag_name)
         if whe_raw_close_start is nothing then
             give back nothing
         end
-        set whe_raw_end to _whe_find_tag_end(source, whe_raw_close_start)
+        set whe_raw_end to _whe_find_tag_end(source_bytes, whe_raw_close_start)
         if whe_raw_end is nothing then
-            give back length(source)
+            give back length(source_bytes)
         end
         give back whe_raw_end + 1
     end
@@ -2999,12 +3268,15 @@ module web_html_escape
             set content to _whe_option(whe_render_options, ["content", "body", "text"], nothing)
         end
         set whe_render_attrs to ""
-        set whe_render_seen_attrs to []
+        set whe_render_seen_attrs to collections.defaultdict(no)
         for each whe_render_entry in _whe_attr_entries(attrs)
             set whe_render_attr_key to _whe_attr_key(whe_render_entry.name)
-            if whe_render_attr_key is not nothing and not (whe_render_attr_key is in whe_render_seen_attrs) then
-                set whe_render_seen_attrs to push(whe_render_seen_attrs, whe_render_attr_key)
-                set whe_render_attrs to whe_render_attrs + _whe_attr_text(whe_render_entry.name, whe_render_entry.value)
+            if whe_render_attr_key is not nothing then
+                set whe_render_seen_entry to collections.get(whe_render_seen_attrs, whe_render_attr_key)
+                if not whe_render_seen_entry.value then
+                    set whe_render_seen_attrs to collections.put(whe_render_seen_attrs, whe_render_attr_key, yes)
+                    set whe_render_attrs to whe_render_attrs + _whe_attr_text(whe_render_entry.name, whe_render_entry.value)
+                end
             end
         end
         set whe_render_self_close to _whe_is_yes(_whe_option(whe_render_options, ["self_closing", "self_close", "selfclosing", "void"], no))
@@ -3029,34 +3301,48 @@ module web_html_escape
             end
         end
         if _whe_is_yes(whe_render_escape) then
-            set whe_render_body to _whe_escape(content, no)
+            set whe_render_body to _whe_escape(content, no, yes)
         else
             set whe_render_body to _whe_text(content, "tag content")
         end
         give back "<" + whe_render_name + whe_render_attrs + ">" + whe_render_body + "</" + whe_render_name + ">"
     end
 
+    to _whe_strip_segment_text(parts, decode)
+        set whe_strip_segment_value to bytes.text(parts)
+        if decode then
+            give back unescape_html(whe_strip_segment_value, nothing)
+        end
+        give back whe_strip_segment_value
+    end
+
     to strip_tags(value, options)
-        set whe_strip_source to _whe_text(value, "strip_tags input")
+        set whe_strip_text to _whe_text(value, "strip_tags input")
+        set whe_strip_source to bytes.from_text(whe_strip_text)
         set whe_strip_total to length(whe_strip_source)
-        set whe_strip_output to ""
+        set whe_strip_outputs to []
+        set whe_strip_segment to []
+        set whe_strip_decode to _whe_is_yes(_whe_option(options, ["decode_entities", "decode", "unescape"], yes))
         set whe_strip_index to 0
         while whe_strip_index < whe_strip_total
-            set whe_strip_character to text.slice(whe_strip_source, whe_strip_index, 1)
-            if whe_strip_character is not "<" then
-                set whe_strip_output to whe_strip_output + whe_strip_character
+            set whe_strip_byte to whe_strip_source[whe_strip_index]
+            if whe_strip_byte is not 60 then
+                append("whe_strip_segment", whe_strip_byte)
                 set whe_strip_index to whe_strip_index + 1
             else
-                if _whe_slice(whe_strip_source, whe_strip_index, 4) is "<!--" then
+                if length(whe_strip_segment) > 0 then
+                    set whe_strip_outputs to push(whe_strip_outputs, _whe_strip_segment_text(whe_strip_segment, whe_strip_decode))
+                    set whe_strip_segment to []
+                end
+                if _whe_matches_at(whe_strip_source, whe_strip_index, "<!--") then
                     set whe_strip_after_open to whe_strip_index + 4
-                    if _whe_slice(whe_strip_source, whe_strip_after_open, 1) is ">" then
+                    if _whe_matches_at(whe_strip_source, whe_strip_after_open, ">") then
                         set whe_strip_index to whe_strip_after_open + 1
-                    else if _whe_slice(whe_strip_source, whe_strip_after_open, 2) is "->" then
+                    else if _whe_matches_at(whe_strip_source, whe_strip_after_open, "->") then
                         set whe_strip_index to whe_strip_after_open + 2
                     else
-                        set whe_strip_comment_tail to _whe_slice(whe_strip_source, whe_strip_after_open, whe_strip_total - whe_strip_after_open)
-                        set whe_strip_close to text.index_of(whe_strip_comment_tail, "-->")
-                        set whe_strip_bang_close to text.index_of(whe_strip_comment_tail, "--!>")
+                        set whe_strip_close to _whe_find_sequence(whe_strip_source, whe_strip_after_open, "-->")
+                        set whe_strip_bang_close to _whe_find_sequence(whe_strip_source, whe_strip_after_open, "--!>")
                         set whe_strip_close_length to 3
                         if whe_strip_bang_close is not nothing then
                             if whe_strip_close is nothing then
@@ -3070,18 +3356,18 @@ module web_html_escape
                         if whe_strip_close is nothing then
                             set whe_strip_index to whe_strip_total
                         else
-                            set whe_strip_index to whe_strip_after_open + whe_strip_close + whe_strip_close_length
+                            set whe_strip_index to whe_strip_close + whe_strip_close_length
                         end
                     end
-                else if _whe_slice(whe_strip_source, whe_strip_index, 9) is "<![CDATA[" then
-                    set whe_strip_close to text.index_of(_whe_slice(whe_strip_source, whe_strip_index + 9, whe_strip_total - whe_strip_index - 9), "]]>")
+                else if _whe_matches_at(whe_strip_source, whe_strip_index, "<![CDATA[") then
+                    set whe_strip_close to _whe_find_sequence(whe_strip_source, whe_strip_index + 9, "]]>")
                     if whe_strip_close is nothing then
                         set whe_strip_index to whe_strip_total
                     else
-                        set whe_strip_index to whe_strip_index + 9 + whe_strip_close + 3
+                        set whe_strip_index to whe_strip_close + 3
                     end
-                else if _whe_slice(whe_strip_source, whe_strip_index, 2) is "<!" or _whe_slice(whe_strip_source, whe_strip_index, 2) is "<?" then
-                    set whe_strip_close to _whe_find_tag_end(whe_strip_source, whe_strip_index)
+                else if _whe_matches_at(whe_strip_source, whe_strip_index, "<!") or _whe_matches_at(whe_strip_source, whe_strip_index, "<?") then
+                    set whe_strip_close to _whe_find_declaration_end(whe_strip_source, whe_strip_index)
                     if whe_strip_close is nothing then
                         set whe_strip_index to whe_strip_total
                     else
@@ -3089,7 +3375,7 @@ module web_html_escape
                     end
                 else if _whe_starts_tag(whe_strip_source, whe_strip_index) then
                     set whe_strip_tag_name to _whe_tag_name(whe_strip_source, whe_strip_index)
-                    set whe_strip_is_closing to _whe_slice(whe_strip_source, whe_strip_index, 2) is "</"
+                    set whe_strip_is_closing to _whe_matches_at(whe_strip_source, whe_strip_index, "</")
                     set whe_strip_close to _whe_find_tag_end(whe_strip_source, whe_strip_index)
                     if whe_strip_close is nothing then
                         set whe_strip_index to whe_strip_total
@@ -3107,10 +3393,22 @@ module web_html_escape
                             else if whe_strip_lower_name is "textarea" or whe_strip_lower_name is "title" then
                                 set whe_strip_raw_start to _whe_find_raw_close_start(whe_strip_source, whe_strip_index, whe_strip_tag_name)
                                 if whe_strip_raw_start is nothing then
-                                    set whe_strip_output to whe_strip_output + _whe_slice(whe_strip_source, whe_strip_index, whe_strip_total - whe_strip_index)
+                                    set whe_strip_copy_index to whe_strip_index
+                                    while whe_strip_copy_index < whe_strip_total
+                                        append("whe_strip_segment", whe_strip_source[whe_strip_copy_index])
+                                        set whe_strip_copy_index to whe_strip_copy_index + 1
+                                    end
                                     set whe_strip_index to whe_strip_total
                                 else
-                                    set whe_strip_output to whe_strip_output + _whe_slice(whe_strip_source, whe_strip_index, whe_strip_raw_start - whe_strip_index)
+                                    set whe_strip_copy_index to whe_strip_index
+                                    while whe_strip_copy_index < whe_strip_raw_start
+                                        append("whe_strip_segment", whe_strip_source[whe_strip_copy_index])
+                                        set whe_strip_copy_index to whe_strip_copy_index + 1
+                                    end
+                                    if length(whe_strip_segment) > 0 then
+                                        set whe_strip_outputs to push(whe_strip_outputs, _whe_strip_segment_text(whe_strip_segment, whe_strip_decode))
+                                        set whe_strip_segment to []
+                                    end
                                     set whe_strip_raw_end to _whe_find_tag_end(whe_strip_source, whe_strip_raw_start)
                                     if whe_strip_raw_end is nothing then
                                         set whe_strip_index to whe_strip_total
@@ -3122,16 +3420,15 @@ module web_html_escape
                         end
                     end
                 else
-                    set whe_strip_output to whe_strip_output + "<"
+                    append("whe_strip_segment", 60)
                     set whe_strip_index to whe_strip_index + 1
                 end
             end
         end
-        set whe_strip_decode to _whe_option(options, ["decode_entities", "decode", "unescape"], yes)
-        if _whe_is_yes(whe_strip_decode) then
-            give back unescape_html(whe_strip_output, nothing)
+        if length(whe_strip_segment) > 0 then
+            set whe_strip_outputs to push(whe_strip_outputs, _whe_strip_segment_text(whe_strip_segment, whe_strip_decode))
         end
-        give back whe_strip_output
+        give back text.join(whe_strip_outputs, "")
     end
 
     export escape_html, unescape_html, escape_attr, render_tag, strip_tags

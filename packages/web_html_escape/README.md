@@ -91,8 +91,9 @@ keys.
 
 Attribute names are trusted input: `render_tag` does not treat them as a
 sanitizer and does not restrict event-handler names. Names that are not valid
-attribute names are dropped. When duplicate names appear in a list, the first
-one wins, matching browser parsing.
+attribute names, or that exceed 256 characters, are dropped. At most 1,024
+attributes may be supplied; extra entries raise a catchable error. When
+duplicate names appear in a list, the first one wins, matching browser parsing.
 
 ```redblue
 web_html_escape.render_tag("a", {href: "/x?a=1&b=2", class: ["a", "b"]}, "1 < 2")
@@ -108,13 +109,18 @@ web_html_escape.render_tag("div", {id: "x"}, {content: "<b>raw</b>", raw: yes})
 Removes tags, comments (`<!-- ... -->`), CDATA sections, declarations
 (`<!DOCTYPE ...>`), and processing instructions (`<? ... ?>`). HTML5 abrupt
 comment forms (`<!-->` and `<!--->`) and `--!>` comment closes are recognized,
-and unclosed comments still run to the end of the input. Quoted `>` bytes
-inside tags do not end the tag. Raw text inside `script` and `style` elements is
-removed together with the closing tag. The RCDATA elements `textarea` and
-`title` keep their contents as literal text, so tags inside them are not
-stripped. A `<` that does not begin a plausible tag is kept as literal text, so
-expressions such as `a < b` survive. Character references in the remaining text
-are decoded by default; pass `{decode_entities: no}` to keep them encoded.
+and unclosed comments still run to the end of the input. Tags are tokenized with
+HTML attribute rules: a quote starts an attribute value only after `=`
+(optionally followed by whitespace), so quotes inside unquoted values do not
+hide the rest of the document, while quoted `>` bytes in attribute values do
+not end the tag. Raw text inside `script` and `style` elements is removed
+together with the closing tag. The RCDATA elements `textarea` and `title` keep
+their contents as literal text, so tags inside them are not stripped. A `<`
+that does not begin a plausible tag is kept as literal text, so expressions
+such as `a < b` survive. Character references are decoded within each remaining
+text segment by default, so removing markup cannot join text into a reference
+that never existed in the source; pass `{decode_entities: no}` to keep them
+encoded.
 
 `strip_tags` is a text-extraction helper, not an HTML sanitizer. Because it
 decodes character references by default and does not validate or re-encode the
@@ -135,6 +141,14 @@ Invalid tag names, invalid attribute containers, and unescapable values raise a
 catchable Redblue runtime error. Untrusted attribute names that contain spaces,
 quotes, or other unsafe punctuation are dropped rather than emitted.
 
+Text inputs longer than 200,000 characters are rejected by `escape_html`,
+`escape_attr`, `render_tag`, and `strip_tags` with a catchable error.
+`unescape_html` accepts up to 1,600,000 characters so that the escaped output of
+any accepted value can always be decoded; the worst-case escape expansion is
+8×. Inputs beyond that limit are also rejected. These caps keep every scan
+bounded and linear, including inputs made mostly of entity references,
+comments, tags, or malformed markup.
+
 ## Attribution
 
 The named character reference table and numeric reference rules follow the
@@ -150,7 +164,14 @@ Run from the package directory so the module search path finds
 
 ```sh
 rb test tests/web_html_escape_test.rb
+rb test tests/web_html_escape_hardening_test.rbl
 ```
+
+The nominal suite and the canonical `.rbl` hardening suite both pass. The
+hardening suite covers entity longest-match boundaries, malformed references,
+code-point and control/noncharacter boundaries, attribute control encoding,
+malformed tag and attribute containers, abrupt comments, raw-text closing
+boundaries, input limits, and larger stress payloads.
 
 ## License
 
