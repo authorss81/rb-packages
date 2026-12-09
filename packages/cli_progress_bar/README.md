@@ -54,3 +54,7 @@ set line to P.format_progress(42, 100, {width: 20, label: "Build"})
 - Custom spinner frame lists are capped at 10,000 entries.
 - Percentages and ETA seconds round half away from zero and tolerate common
   binary floating-point representation boundaries.
+- Ratio-mode percentages scale the supplied decimal text exactly before
+  rounding, so decimal half-way inputs such as `0.0055` with one decimal place
+  format as `0.6%` rather than drifting to `0.5%` through binary
+  multiplication. Percentage-mode input is unchanged.

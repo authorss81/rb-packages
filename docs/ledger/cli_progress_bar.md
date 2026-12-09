@@ -216,3 +216,46 @@ invisible-format-control gaps in the terminal trust boundary.
 - `rb lint` on the edited source and new test file: clean.
 
 No `[BLOCKED_BY_CORE]` findings were encountered.
+
+## Slice 3 hardening extension (exact decimal ratio scaling and precision edges)
+
+The prior slice-3 deliveries remain intact. This follow-up closes a
+binary-floating-point boundary in ratio-mode percentage formatting and adds a
+new canonical precision/edge suite.
+
+### Source changes
+
+- Refactored fixed-point rendering into text-based helpers
+  (`_format_decimal_text`, `_fixed_text_is_zero`, `_strip_leading_zeros`,
+  `_scale_decimal_text`). `_format_fixed` keeps its existing signature,
+  overflow guard, half-away-from-zero rule and negative-zero suppression.
+- Ratio-mode `format_percent` now scales the caller's decimal text by two
+  places exactly instead of multiplying the binary float by `100`. Decimal
+  half-way inputs such as `0.0055` at one decimal place now produce `0.6%`
+  (and `-0.6%` when negative) instead of the previous `0.5%` drift. The
+  existing overflow guard, clamping to `0%`/`100%`, negative-zero suppression
+  and twenty-decimal output are preserved; percentage-mode input is unchanged.
+- All public function names, signatures, defaults, return shapes, constants and
+  documented successful-output behaviour are unchanged.
+- Source remains byte-for-byte synced across `src/`, the package-local
+  `modules/` copy, and the repository-root `modules/cli_progress_bar.rb` copy.
+
+### Tests
+
+- `tests/cli_progress_bar_slice3_precision_test.rbl` — 9 canonical tests
+  covering exact ratio half-boundary scaling, twenty-decimal ratio output
+  without binary tails, direct percentage half-away-from-zero boundaries,
+  fully clamped out-of-range ratios, malformed width/decimals/style options,
+  spinner aliases and empty/malformed frame records, ETA compact/short/long
+  boundary rounding, 423 wide-glyph/head renders across widths `2..48` with
+  column-budget assertions, and ratio-mode overflow rejection.
+
+### Verification
+
+- `rb test tests/cli_progress_bar_slice3_precision_test.rbl`: 9/9 passing.
+- All prior test files still pass unchanged.
+- `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
+  `[PASS] Package 'cli_progress_bar' passed delta verification (11 test file(s))`.
+- `rb lint` on the edited source and the new test file: clean.
+
+No `[BLOCKED_BY_CORE]` findings were encountered.

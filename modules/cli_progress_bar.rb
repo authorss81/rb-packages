@@ -359,6 +359,124 @@ module cli_progress_bar
         give back to_number(_format_fixed(cpb_rh_n, 0))
     end
 
+    to _strip_leading_zeros(cpb_slz_text)
+        set cpb_slz_safe to _require_text(cpb_slz_text, "text")
+        if length(cpb_slz_safe) < 1 then
+            give back "0"
+        end
+        set cpb_slz_index to 0
+        while cpb_slz_index < length(cpb_slz_safe) - 1 and text.slice(cpb_slz_safe, cpb_slz_index, 1) is "0"
+            set cpb_slz_index to cpb_slz_index + 1
+        end
+        give back text.slice(cpb_slz_safe, cpb_slz_index, length(cpb_slz_safe) - cpb_slz_index)
+    end
+
+    to _scale_decimal_text(cpb_sdt_text, cpb_sdt_places)
+        set cpb_sdt_safe to _require_text(cpb_sdt_text, "text")
+        set cpb_sdt_shift to _require_int(cpb_sdt_places, "places")
+        if cpb_sdt_shift < 0 then
+            _fail("places must not be negative")
+        end
+        if cpb_sdt_shift is 0 then
+            give back cpb_sdt_safe
+        end
+
+        set cpb_sdt_dot to text.index_of(cpb_sdt_safe, ".")
+        set cpb_sdt_int to cpb_sdt_safe
+        set cpb_sdt_frac to ""
+        if cpb_sdt_dot is not nothing then
+            set cpb_sdt_int to text.slice(cpb_sdt_safe, 0, cpb_sdt_dot)
+            set cpb_sdt_frac to text.slice(cpb_sdt_safe, cpb_sdt_dot + 1, length(cpb_sdt_safe) - cpb_sdt_dot - 1)
+        end
+
+        set cpb_sdt_combined to cpb_sdt_int + cpb_sdt_frac
+        set cpb_sdt_pos to length(cpb_sdt_int) + cpb_sdt_shift
+        set cpb_sdt_out_int to cpb_sdt_combined
+        set cpb_sdt_out_frac to ""
+        if cpb_sdt_pos <= 0 then
+            set cpb_sdt_out_frac to _repeat_text("0", 0 - cpb_sdt_pos) + cpb_sdt_combined
+            set cpb_sdt_out_int to "0"
+        else if cpb_sdt_pos >= length(cpb_sdt_combined) then
+            set cpb_sdt_out_int to cpb_sdt_combined + _repeat_text("0", cpb_sdt_pos - length(cpb_sdt_combined))
+        else
+            set cpb_sdt_out_int to text.slice(cpb_sdt_combined, 0, cpb_sdt_pos)
+            set cpb_sdt_out_frac to text.slice(cpb_sdt_combined, cpb_sdt_pos, length(cpb_sdt_combined) - cpb_sdt_pos)
+        end
+
+        set cpb_sdt_out_int to _strip_leading_zeros(cpb_sdt_out_int)
+        if cpb_sdt_out_frac is "" then
+            give back cpb_sdt_out_int
+        end
+        give back cpb_sdt_out_int + "." + cpb_sdt_out_frac
+    end
+
+    to _fixed_text_is_zero(cpb_ftz_text)
+        set cpb_ftz_safe to _require_text(cpb_ftz_text, "text")
+        set cpb_ftz_index to 0
+        while cpb_ftz_index < length(cpb_ftz_safe)
+            set cpb_ftz_char to text.slice(cpb_ftz_safe, cpb_ftz_index, 1)
+            if cpb_ftz_char is not "0" and cpb_ftz_char is not "." then
+                give back no
+            end
+            set cpb_ftz_index to cpb_ftz_index + 1
+        end
+        give back yes
+    end
+
+    to _format_decimal_text(cpb_fdt_text, cpb_fdt_decimals)
+        set cpb_fdt_safe to _require_text(cpb_fdt_text, "text")
+        set cpb_fdt_places to _require_int(cpb_fdt_decimals, "decimals")
+        if cpb_fdt_places < 0 then
+            _fail("decimals must not be negative")
+        end
+
+        set cpb_fdt_dot to text.index_of(cpb_fdt_safe, ".")
+        set cpb_fdt_int to cpb_fdt_safe
+        set cpb_fdt_frac to ""
+        if cpb_fdt_dot is not nothing then
+            set cpb_fdt_int to text.slice(cpb_fdt_safe, 0, cpb_fdt_dot)
+            set cpb_fdt_frac to text.slice(cpb_fdt_safe, cpb_fdt_dot + 1, length(cpb_fdt_safe) - cpb_fdt_dot - 1)
+        end
+
+        set cpb_fdt_kept to ""
+        set cpb_fdt_index to 0
+        while cpb_fdt_index < cpb_fdt_places
+            if cpb_fdt_index < length(cpb_fdt_frac) then
+                set cpb_fdt_kept to cpb_fdt_kept + text.slice(cpb_fdt_frac, cpb_fdt_index, 1)
+            else
+                set cpb_fdt_kept to cpb_fdt_kept + "0"
+            end
+            set cpb_fdt_index to cpb_fdt_index + 1
+        end
+
+        set cpb_fdt_round_digit to 0
+        if cpb_fdt_places < length(cpb_fdt_frac) then
+            set cpb_fdt_round_digit to _char_code(text.slice(cpb_fdt_frac, cpb_fdt_places, 1)) - 48
+        end
+
+        set cpb_fdt_combined to cpb_fdt_int + cpb_fdt_kept
+        if cpb_fdt_round_digit >= 5 then
+            set cpb_fdt_combined to _increment_digits(cpb_fdt_combined)
+        end
+
+        set cpb_fdt_out_int to cpb_fdt_combined
+        set cpb_fdt_out_frac to ""
+        if cpb_fdt_places > 0 then
+            if length(cpb_fdt_combined) <= cpb_fdt_places then
+                set cpb_fdt_out_frac to _pad_left(cpb_fdt_combined, cpb_fdt_places, "0")
+                set cpb_fdt_out_int to "0"
+            else
+                set cpb_fdt_out_int to text.slice(cpb_fdt_combined, 0, length(cpb_fdt_combined) - cpb_fdt_places)
+                set cpb_fdt_out_frac to text.slice(cpb_fdt_combined, length(cpb_fdt_combined) - cpb_fdt_places, cpb_fdt_places)
+            end
+        end
+
+        if cpb_fdt_places is 0 then
+            give back cpb_fdt_out_int
+        end
+        give back cpb_fdt_out_int + "." + cpb_fdt_out_frac
+    end
+
     to _format_fixed(cpb_ff_value, cpb_ff_decimals)
         set cpb_ff_n to _require_number(cpb_ff_value, "value")
         set cpb_ff_places to _require_decimals(cpb_ff_decimals, "decimals")
@@ -373,56 +491,11 @@ module cli_progress_bar
             _fail("value is too large to format")
         end
 
-        set cpb_ff_text to to_text(cpb_ff_abs)
-        set cpb_ff_dot to text.index_of(cpb_ff_text, ".")
-        set cpb_ff_int to cpb_ff_text
-        set cpb_ff_frac to ""
-        if cpb_ff_dot is not nothing then
-            set cpb_ff_int to text.slice(cpb_ff_text, 0, cpb_ff_dot)
-            set cpb_ff_frac to text.slice(cpb_ff_text, cpb_ff_dot + 1, length(cpb_ff_text) - cpb_ff_dot - 1)
-        end
-
-        set cpb_ff_kept to ""
-        set cpb_ff_index to 0
-        while cpb_ff_index < cpb_ff_places
-            if cpb_ff_index < length(cpb_ff_frac) then
-                set cpb_ff_kept to cpb_ff_kept + text.slice(cpb_ff_frac, cpb_ff_index, 1)
-            else
-                set cpb_ff_kept to cpb_ff_kept + "0"
-            end
-            set cpb_ff_index to cpb_ff_index + 1
-        end
-
-        set cpb_ff_round_digit to 0
-        if cpb_ff_places < length(cpb_ff_frac) then
-            set cpb_ff_round_digit to _char_code(text.slice(cpb_ff_frac, cpb_ff_places, 1)) - 48
-        end
-
-        set cpb_ff_combined to cpb_ff_int + cpb_ff_kept
-        if cpb_ff_round_digit >= 5 then
-            set cpb_ff_combined to _increment_digits(cpb_ff_combined)
-        end
-
-        set cpb_ff_out_int to cpb_ff_combined
-        set cpb_ff_out_frac to ""
-        if cpb_ff_places > 0 then
-            if length(cpb_ff_combined) <= cpb_ff_places then
-                set cpb_ff_out_frac to _pad_left(cpb_ff_combined, cpb_ff_places, "0")
-                set cpb_ff_out_int to "0"
-            else
-                set cpb_ff_out_int to text.slice(cpb_ff_combined, 0, length(cpb_ff_combined) - cpb_ff_places)
-                set cpb_ff_out_frac to text.slice(cpb_ff_combined, length(cpb_ff_combined) - cpb_ff_places, cpb_ff_places)
-            end
-        end
-
-        if cpb_ff_sign is "-" and _digits_are_zero(cpb_ff_out_int) and _digits_are_zero(cpb_ff_out_frac) then
+        set cpb_ff_out to _format_decimal_text(to_text(cpb_ff_abs), cpb_ff_places)
+        if cpb_ff_sign is "-" and _fixed_text_is_zero(cpb_ff_out) then
             set cpb_ff_sign to ""
         end
-
-        if cpb_ff_places is 0 then
-            give back cpb_ff_sign + cpb_ff_out_int
-        end
-        give back cpb_ff_sign + cpb_ff_out_int + "." + cpb_ff_out_frac
+        give back cpb_ff_sign + cpb_ff_out
     end
 
     to version()
@@ -447,25 +520,47 @@ module cli_progress_bar
         set cpb_fp_clamp to _option_bool(cpb_fp_options, "clamp", no)
         set cpb_fp_ratio_mode to _option_bool(cpb_fp_options, "ratio", no)
         set cpb_fp_percent to cpb_fp_n
-        if cpb_fp_ratio_mode then
-            set cpb_fp_abs to cpb_fp_n
-            if cpb_fp_abs < 0 then
-                set cpb_fp_abs to 0 - cpb_fp_abs
+        if not cpb_fp_ratio_mode then
+            if cpb_fp_clamp then
+                if cpb_fp_percent < 0 then
+                    set cpb_fp_percent to 0
+                end
+                if cpb_fp_percent > 100 then
+                    set cpb_fp_percent to 100
+                end
             end
-            if cpb_fp_abs > MAX_FORMAT_VALUE / 100 then
+            give back _format_fixed(cpb_fp_percent, cpb_fp_decimals) + "%"
+        end
+
+        set cpb_fp_abs to cpb_fp_n
+        if cpb_fp_abs < 0 then
+            set cpb_fp_abs to 0 - cpb_fp_abs
+        end
+        if cpb_fp_abs > MAX_FORMAT_VALUE / 100 then
+            _fail("value is too large to format")
+        end
+
+        set cpb_fp_negative to cpb_fp_n < 0
+        set cpb_fp_scaled_text to ""
+        if cpb_fp_clamp and cpb_fp_n < 0 then
+            set cpb_fp_scaled_text to "0"
+            set cpb_fp_negative to no
+        else if cpb_fp_clamp and cpb_fp_n > 1 then
+            set cpb_fp_scaled_text to "100"
+        else
+            set cpb_fp_scaled_abs to cpb_fp_abs * 100
+            set cpb_fp_factor to _pow10(cpb_fp_decimals)
+            if cpb_fp_scaled_abs > MAX_FORMAT_VALUE / cpb_fp_factor then
                 _fail("value is too large to format")
             end
-            set cpb_fp_percent to cpb_fp_n * 100
+            set cpb_fp_scaled_text to _scale_decimal_text(to_text(cpb_fp_abs), 2)
         end
-        if cpb_fp_clamp then
-            if cpb_fp_percent < 0 then
-                set cpb_fp_percent to 0
-            end
-            if cpb_fp_percent > 100 then
-                set cpb_fp_percent to 100
-            end
+
+        set cpb_fp_out to _format_decimal_text(cpb_fp_scaled_text, cpb_fp_decimals)
+        if cpb_fp_negative and not _fixed_text_is_zero(cpb_fp_out) then
+            set cpb_fp_out to "-" + cpb_fp_out
         end
-        give back _format_fixed(cpb_fp_percent, cpb_fp_decimals) + "%"
+        give back cpb_fp_out + "%"
     end
 
     to _is_zero_width_code(cpb_zw_code)
@@ -852,10 +947,14 @@ module cli_progress_bar
         end
         set cpb_sp_validate_index to 0
         while cpb_sp_validate_index < cpb_sp_total
-            if not is_text(cpb_sp_frames[cpb_sp_validate_index]) then
+            set cpb_sp_frame_value to cpb_sp_frames[cpb_sp_validate_index]
+            if not is_text(cpb_sp_frame_value) then
                 _fail("spinner frame must be text")
             end
-            _reject_controls(cpb_sp_frames[cpb_sp_validate_index], "spinner frame")
+            if length(cpb_sp_frame_value) < 1 then
+                _fail("spinner frame must not be empty")
+            end
+            _reject_controls(cpb_sp_frame_value, "spinner frame")
             set cpb_sp_validate_index to cpb_sp_validate_index + 1
         end
 
