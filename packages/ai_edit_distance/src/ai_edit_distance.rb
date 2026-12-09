@@ -2,6 +2,7 @@
 module ai_edit_distance
     constant AED_MAX_TEXT_LENGTH to 1024
     constant AED_MAX_WORK_CELLS to 250000
+    constant AED_MAX_HAMMING_LENGTH to 4096
     constant AED_MAX_DISPLAY_LENGTH to 40
     constant AED_CONTROL_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f"
 
@@ -18,7 +19,11 @@ module ai_edit_distance
     end
 
     to _aed_display(value)
-        set aed_display_text to text.slice(value, 0, AED_MAX_DISPLAY_LENGTH)
+        set aed_display_size to length(value)
+        if aed_display_size > AED_MAX_DISPLAY_LENGTH then
+            set aed_display_size to AED_MAX_DISPLAY_LENGTH
+        end
+        set aed_display_text to text.slice(value, 0, aed_display_size)
         if length(value) > AED_MAX_DISPLAY_LENGTH then
             set aed_display_text to aed_display_text + "..."
         end
@@ -61,6 +66,17 @@ module ai_edit_distance
         give back nothing
     end
 
+    to _aed_guard_hamming_length(first, second)
+        set aed_ghl_span to length(first)
+        if length(second) > aed_ghl_span then
+            set aed_ghl_span to length(second)
+        end
+        if aed_ghl_span > AED_MAX_HAMMING_LENGTH then
+            _aed_fail("hamming input must be at most " + to_text(AED_MAX_HAMMING_LENGTH) + " codepoints")
+        end
+        give back nothing
+    end
+
     to _aed_min2(first, second)
         if first < second then
             give back first
@@ -81,16 +97,16 @@ module ai_edit_distance
         set aed_lev_b to _aed_text(second, "second")
         set aed_lev_la to length(aed_lev_a)
         set aed_lev_lb to length(aed_lev_b)
+        if aed_lev_a is aed_lev_b then
+            give back 0
+        end
+        _aed_guard_work(aed_lev_a, aed_lev_b, "levenshtein")
         if aed_lev_la is 0 then
             give back aed_lev_lb
         end
         if aed_lev_lb is 0 then
             give back aed_lev_la
         end
-        if aed_lev_a is aed_lev_b then
-            give back 0
-        end
-        _aed_guard_work(aed_lev_a, aed_lev_b, "levenshtein")
 
         if aed_lev_la > aed_lev_lb then
             set aed_lev_swap to aed_lev_a
@@ -137,16 +153,16 @@ module ai_edit_distance
         set aed_dl_b to _aed_text(second, "second")
         set aed_dl_la to length(aed_dl_a)
         set aed_dl_lb to length(aed_dl_b)
+        if aed_dl_a is aed_dl_b then
+            give back 0
+        end
+        _aed_guard_work(aed_dl_a, aed_dl_b, "damerau_levenshtein")
         if aed_dl_la is 0 then
             give back aed_dl_lb
         end
         if aed_dl_lb is 0 then
             give back aed_dl_la
         end
-        if aed_dl_a is aed_dl_b then
-            give back 0
-        end
-        _aed_guard_work(aed_dl_a, aed_dl_b, "damerau_levenshtein")
 
         set aed_dl_maxdist to aed_dl_la + aed_dl_lb
 
@@ -201,16 +217,13 @@ module ai_edit_distance
     to _aed_jaro(first, second)
         set aed_j_la to length(first)
         set aed_j_lb to length(second)
-        if aed_j_la is 0 and aed_j_lb is 0 then
-            give back 1.0
-        end
-        if aed_j_la is 0 or aed_j_lb is 0 then
-            give back 0.0
-        end
         if first is second then
             give back 1.0
         end
         _aed_guard_length(first, second, "jaro_winkler")
+        if aed_j_la is 0 or aed_j_lb is 0 then
+            give back 0.0
+        end
 
         set aed_j_span to aed_j_la
         if aed_j_lb > aed_j_span then
@@ -325,12 +338,13 @@ module ai_edit_distance
     to hamming(first, second)
         set aed_h_a to _aed_text(first, "first")
         set aed_h_b to _aed_text(second, "second")
-        if length(aed_h_a) is not length(aed_h_b) then
-            _aed_fail("hamming distance requires equal-length text")
-        end
         if aed_h_a is aed_h_b then
             give back 0
         end
+        if length(aed_h_a) is not length(aed_h_b) then
+            _aed_fail("hamming distance requires equal-length text")
+        end
+        _aed_guard_hamming_length(aed_h_a, aed_h_b)
         set aed_h_total to 0
         set aed_h_index to 0
         while aed_h_index < length(aed_h_a)

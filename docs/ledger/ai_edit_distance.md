@@ -1,0 +1,81 @@
+# ai_edit_distance — Slice 3 Hardening Ledger
+
+Package: `packages/ai_edit_distance` (pkg-ai-159)
+Concept: `ai_ai_edit_distance`
+Scope: edge cases, malformed inputs, spec compliance, exact guard boundaries,
+and bounded stress. The existing public API, manifests, README contract, and all
+65 original tests in `tests/ai_edit_distance_test.rb` are preserved unchanged.
+New tests use the canonical `.rbl` extension; the existing `.rb` source and test
+remain supported.
+
+## Changes
+
+Source (`src/ai_edit_distance.rb`):
+
+- Fixed `_aed_display`, the metric-name renderer used by unknown-metric errors.
+  It previously called `text.slice(value, 0, 40)` unconditionally, which raises
+  when the value is shorter than the slice length. As a result, rejecting a
+  short unknown metric such as `"soundex"` produced a generic slicing error
+  instead of the intended package error. The renderer now clamps the slice
+  length first, then truncates over-long names and escapes NUL, CR, LF, TAB,
+  DEL, and other control characters.
+- Reordered the size guard in `levenshtein`, `damerau_levenshtein`, and
+  `_aed_jaro` to run after the identical-input fast path but before the
+  one-empty-side shortcuts. Non-identical empty-versus-over-limit pairs now
+  raise the documented catchable length error instead of bypassing the guard;
+  identical inputs of any length remain constant-space.
+- Added `AED_MAX_HAMMING_LENGTH` (4096 code points) and
+  `_aed_guard_hamming_length`. Hamming is linear but still bounded so a hostile
+  equal-length pair cannot exhaust the fixed VM step budget. Identical inputs
+  are exempt; the unequal-length error keeps precedence over the size cap.
+- No public function names, signatures, result formulas, or finite-input
+  results changed. The new documented limits are reflected in the README.
+
+## Tests
+
+Existing `tests/ai_edit_distance_test.rb` (65 tests) is untouched and passes.
+
+New `tests/ai_edit_distance_slice3_spec_test.rbl` (10 tests):
+
+- Default-metric and alias equivalence, Jaro-Winkler distance as the
+  similarity complement, normalized Hamming ratio, Damerau/Levenshtein
+  ordering and symmetry, and the Levenshtein triangle inequality over Unicode
+  and empty text.
+- Identical inputs above every cap, exact 1024-code-point one-sided acceptance,
+  over-limit one-sided rejection for every affected metric, and the exact
+  Hamming 4096-code-point ceiling.
+- Error-message contracts: package prefix, safe escaping of newline/NUL,
+  truncation of long metric names, and precise non-text/equal-length/limit/
+  comparison-cell messages.
+
+New `tests/ai_edit_distance_slice3_malformed_test.rbl` (8 tests):
+
+- Validation order (text arguments before metric, metric before size guards)
+  and hostile metric text including NUL, ESC, CRLF, tabs, emoji, CJK, and a
+  5000-code-point name.
+- Foreign scalar and container arguments for every public metric, unequal
+  Hamming lengths above the Hamming cap, explicit `nothing` defaults, and
+  repeated recovery after rejected calls.
+
+New `tests/ai_edit_distance_slice3_stress_test.rbl` (5 tests):
+
+- Exactly 250000 comparison cells accepted symmetrically for Levenshtein and
+  Damerau-Levenshtein; 250500 cells rejected immediately in both argument
+  orders and through `normalized_distance`.
+- Jaro-Winkler at the full 1024-code-point length boundary with symmetry and
+  complement checks, Hamming at 4096, and a 10000-code-point identity
+  short-circuit across every metric.
+
+## Verification
+
+- `rb test` per file: original 65/65, spec 10/10, malformed 8/8, stress 5/5 —
+  all passing (88 total).
+- `bash ops-core/verify.sh ai_edit_distance target-repo` (run from the ops
+  root): exit 0, 4 test files.
+- `rb lint` passes for the source and all new test files.
+
+## Known limitation
+
+The package intentionally does not normalize Unicode (NFC/NFD), so composed and
+decomposed spellings remain distinct. No `[BLOCKED_BY_CORE]` condition was hit;
+all required runtime primitives are available in Redblue v0.16.1.
