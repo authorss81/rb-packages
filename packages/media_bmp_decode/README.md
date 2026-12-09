@@ -186,9 +186,15 @@ image is returned.
 
 ## Tests
 
+The canonical implementation lives in `src/media_bmp_decode.rbl`. The legacy
+`src/media_bmp_decode.rb` file is preserved for compatibility, and both are
+loaded through the package-local and repository-root `modules/` symlinks.
+
 ```bash
+rb test tests/media_bmp_decode_test.rbl
 rb test tests/media_bmp_decode_test.rb
 rb test tests/media_bmp_decode_hardening_test.rb
+rb test tests/media_bmp_decode_edge_cases_test.rbl
 ```
 
 The companion hardening suite covers every row width from 1 through 64, large

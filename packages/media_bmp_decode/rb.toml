@@ -5,8 +5,8 @@ description = "Pure Redblue Windows BMP header parsing and RGBA decoding for unc
 license = "MIT"
 concept_id = 'media_media_bmp_decode'
 authors = ["authorss81"]
-entry = "src/media_bmp_decode.rb"
-main = "src/media_bmp_decode.rb"
+entry = "src/media_bmp_decode.rbl"
+main = "src/media_bmp_decode.rbl"
 attribution = "BMP header layout follows the Microsoft BITMAPFILEHEADER, BITMAPCOREHEADER, and BITMAPINFOHEADER structures. Validation and decode semantics are modelled on golang.org/x/image/bmp (BSD-3-Clause, https://pkg.go.dev/golang.org/x/image/bmp), the Rust image crate (MIT OR Apache-2.0, https://github.com/image-rs/image), and the public-domain BMP specification; this is an original pure Redblue implementation with no upstream source code, FFI, or native shims."
 
 [package.metadata.upstream]
@@ -19,5 +19,5 @@ port_notes = "Supports BI_RGB 24-bit and 32-bit BMP files with file-header, DIB-
 [package.metadata]
 domain = "media"
 category = "image"
-entrypoint = "src/media_bmp_decode.rb"
+entrypoint = "src/media_bmp_decode.rbl"
 specification = "Microsoft Windows BMP BITMAPFILEHEADER, BITMAPCOREHEADER, and BITMAPINFOHEADER"
