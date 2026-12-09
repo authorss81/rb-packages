@@ -136,12 +136,17 @@ aliases `is_valid_base16`, `is_valid_base64url`, `is_valid_base64`,
 
 `encode_b16`, `decode_b16`, `decode_b16_bytes`, and `is_valid_b16` are the
 RFC 4648 Base 16 spellings of the hexadecimal functions. `encode_base16`,
-`decode_base16`, and `is_valid_base16` are the long-form aliases.
+`decode_base16`, `decode_base16_bytes`, and `is_valid_base16` are the long-form
+aliases.
 
 `encode_base64url`, `decode_base64url`, `encode_base64`, `decode_base64`,
 `encode_base32`, `decode_base32`, `encode_base32hex`, and `decode_base32hex`
 are aliases for the matching short names. The matching `is_valid_base*`
-validators are aliases too.
+validators are aliases too. The always-padded `encode_base64url_padded`,
+`encode_base64_padded`, `encode_base32_padded`, and
+`encode_base32hex_padded` helpers alias the short padded encoders, and
+`decode_base64url_bytes`, `decode_base64_bytes`, `decode_base32_bytes`, and
+`decode_base32hex_bytes` always return byte lists.
 
 ## Padding and style options
 
@@ -193,6 +198,7 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_stress_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_edge_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_alignment_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_aliases_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_longform_aliases_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_limits_test.rbl
 ```
 
@@ -216,4 +222,7 @@ checks the encoder byte ceiling for text and list input, the decoder
 decoded-size ceiling for every codec with encoded lengths still under the
 encoded-character cap, the encoded-character ceiling for every decoder, and a
 deterministic length sweep that verifies canonical re-encoding stability and
-case-folded Base32 canonicalization.
+case-folded Base32 canonicalization. The long-form alias file pins the padded
+encoders, byte decoders, and Base16 byte decoder to the canonical short-name
+implementations across empty, binary, UTF-8, and malformed inputs, and checks
+canonical re-encoding across representative lengths.

@@ -515,6 +515,9 @@ module crypto_base_codec
     to encode_b64(data, pad)
         give back _cbc_encode_bits(data, _cbc_b64_alphabet, 6, 4, _cbc_pad_flag(pad, yes))
     end
+    to encode_b64_padded(data)
+        give back _cbc_encode_bits(data, _cbc_b64_alphabet, 6, 4, yes)
+    end
     to decode_b64(value, mode)
         give back _cbc_decode_bits(value, _cbc_b64_table, 6, 4, mode, "base64 text")
     end
@@ -524,6 +527,9 @@ module crypto_base_codec
     to encode_b32(data, pad)
         give back _cbc_encode_bits(data, _cbc_b32_alphabet, 5, 8, _cbc_pad_flag(pad, yes))
     end
+    to encode_b32_padded(data)
+        give back _cbc_encode_bits(data, _cbc_b32_alphabet, 5, 8, yes)
+    end
     to decode_b32(value, mode)
         give back _cbc_decode_bits(value, _cbc_b32_table, 5, 8, mode, "base32 text")
     end
@@ -532,6 +538,9 @@ module crypto_base_codec
     end
     to encode_b32hex(data, pad)
         give back _cbc_encode_bits(data, _cbc_b32hex_alphabet, 5, 8, _cbc_pad_flag(pad, yes))
+    end
+    to encode_b32hex_padded(data)
+        give back _cbc_encode_bits(data, _cbc_b32hex_alphabet, 5, 8, yes)
     end
     to decode_b32hex(value, mode)
         give back _cbc_decode_bits(value, _cbc_b32hex_table, 5, 8, mode, "base32hex text")
@@ -583,26 +592,50 @@ module crypto_base_codec
     to encode_base64url(data, pad)
         give back encode_b64url(data, pad)
     end
+    to encode_base64url_padded(data)
+        give back encode_b64url_padded(data)
+    end
     to decode_base64url(value, mode)
         give back decode_b64url(value, mode)
+    end
+    to decode_base64url_bytes(value)
+        give back decode_b64url_bytes(value)
     end
     to encode_base64(data, pad)
         give back encode_b64(data, pad)
     end
+    to encode_base64_padded(data)
+        give back encode_b64_padded(data)
+    end
     to decode_base64(value, mode)
         give back decode_b64(value, mode)
+    end
+    to decode_base64_bytes(value)
+        give back decode_b64_bytes(value)
     end
     to encode_base32(data, pad)
         give back encode_b32(data, pad)
     end
+    to encode_base32_padded(data)
+        give back encode_b32_padded(data)
+    end
     to decode_base32(value, mode)
         give back decode_b32(value, mode)
+    end
+    to decode_base32_bytes(value)
+        give back decode_b32_bytes(value)
     end
     to encode_base32hex(data, pad)
         give back encode_b32hex(data, pad)
     end
+    to encode_base32hex_padded(data)
+        give back encode_b32hex_padded(data)
+    end
     to decode_base32hex(value, mode)
         give back decode_b32hex(value, mode)
+    end
+    to decode_base32hex_bytes(value)
+        give back decode_b32hex_bytes(value)
     end
     to encode_b16(data, style)
         give back encode_hex(data, style)
@@ -621,6 +654,9 @@ module crypto_base_codec
     end
     to decode_base16(value, mode)
         give back decode_hex(value, mode)
+    end
+    to decode_base16_bytes(value)
+        give back decode_hex(value, "bytes")
     end
     to is_valid_base16(value)
         give back is_valid_hex(value)

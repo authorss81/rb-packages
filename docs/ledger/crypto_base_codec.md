@@ -140,6 +140,33 @@ Result: 92 tests total (37 existing + 7 canonical `.rbl` + 23 hardening + 7
 stress + 1 edge + 6 alignment + 2 aliases + 9 limits), all passing; delta
 verification exits 0. No `[BLOCKED_BY_CORE]` items were encountered.
 
+## Slice 3 long-form alias follow-up
+
+Added the short always-padded encoders `encode_b64_padded`,
+`encode_b32_padded`, and `encode_b32hex_padded` (joining the existing
+`encode_b64url_padded`) and their long-form aliases
+`encode_base64url_padded`, `encode_base64_padded`, `encode_base32_padded`, and
+`encode_base32hex_padded`. Added the long-form always-byte decoders
+`decode_base64url_bytes`, `decode_base64_bytes`, `decode_base32_bytes`, and
+`decode_base32hex_bytes`, plus `decode_base16_bytes` for the Base 16 spelling
+of `decode_hex_bytes`. Every addition delegates to an existing implementation;
+no function, signature, default, or tested behavior changed.
+
+New `tests/crypto_base_codec_longform_aliases_test.rbl` (4 tests) pins these
+helpers to the canonical short-name output for empty, ASCII, binary, and UTF-8
+input, checks padded output equals `encode_*(data, yes)`, verifies byte-list
+return shapes, exercises malformed-input rejection, and confirms canonical
+round-trip re-encoding across representative lengths.
+
+```sh
+rb test packages/crypto_base_codec/tests/crypto_base_codec_longform_aliases_test.rbl
+ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
+```
+
+Result: 96 tests total (the prior 92 plus 4 long-form alias tests), all
+passing; delta verification exits 0. No `[BLOCKED_BY_CORE]` items were
+encountered.
+
 ## Attribution
 
 RFC 4648 alphabets, padding rules, and vectors remain the specification source.
