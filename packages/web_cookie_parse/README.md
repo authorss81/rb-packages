@@ -178,14 +178,19 @@ Specific behaviours:
   values are omitted. `SameSite` and `Priority` accept only their documented
   values, are canonicalised, and are omitted when invalid.
 - Empty `Path`, `Domain`, `Expires`, `Max-Age`, `SameSite`, and `Priority`
-  attributes are dropped on parse. Unknown empty attributes are retained.
+  attributes are dropped on parse. A bare `Path`, `Domain`, or `Expires`
+  attribute name with no `=` is likewise ignored instead of raising. Unknown
+  empty attributes are retained.
 - `serialize_cookie` trims the name and textual `Path`/`Domain`/`Expires`,
   omits whitespace-only values, validates textual extra attributes, and stops
   textual extras from duplicating an explicitly emitted option. Repeated extras
   keep the first valid value for a key, and explicit options take precedence.
 
 The test suite exercises large Cookie headers, thousands of duplicate names,
-20 KB values, hundreds of attributes, and large Set-Cookie lists.
+20 KB values, hundreds of attributes, and large Set-Cookie lists. Slice 3 adds
+canonical `.rbl` suites for malformed attribute forms, quote and escape
+boundaries, control-byte injection, RFC 6265 attribute validation, exact size
+caps, attribute-count caps, and repeated round-trip stability.
 
 ## Tests
 
@@ -194,6 +199,9 @@ Run from the package directory so the module search path finds
 
 ```sh
 rb test tests/web_cookie_parse_test.rb
+rb test tests/web_cookie_parse_hardening_test.rb
+rb test tests/web_cookie_parse_slice3_test.rbl
+rb test tests/web_cookie_parse_slice3_stress_test.rbl
 ```
 
 ## License

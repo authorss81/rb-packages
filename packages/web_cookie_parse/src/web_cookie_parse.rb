@@ -706,7 +706,9 @@ module web_cookie_parse
                             set wcp_attr_keep to no
                         end
                     else if wcp_attr_key is "path" or wcp_attr_key is "domain" or wcp_attr_key is "expires" then
-                        if not is_text(wcp_attr_value) or trim(wcp_attr_value) is "" then
+                        if not is_text(wcp_attr_value) then
+                            set wcp_attr_keep to no
+                        else if trim(wcp_attr_value) is "" then
                             set wcp_attr_keep to no
                         end
                     end
