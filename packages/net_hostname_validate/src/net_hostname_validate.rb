@@ -906,6 +906,9 @@ module net_hostname_validate
                 end
             end
         end
+        if nhv_all_ascii_codepoints(lta_mapped_codes) then
+            give back nothing
+        end
         if starts_with(lta_mapped, "xn--") then
             give back nothing
         end

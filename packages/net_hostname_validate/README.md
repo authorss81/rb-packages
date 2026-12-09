@@ -123,7 +123,14 @@ Run from the package directory:
 ```bash
 rb test tests/net_hostname_validate_test.rb
 rb test tests/net_hostname_validate_hardening_test.rbl
+rb test tests/net_hostname_validate_edge_test.rbl
 ```
+
+The edge suite additionally covers a broad international script corpus (Greek,
+Cyrillic, CJK, Hangul, Vietnamese, Thai), bidi first-strong and
+digit-context rules, Unicode dash/punctuation/symbol and control/format
+rejection, trailing-dot handling for IDNs, normalization idempotence, and
+multi-label Unicode stress against the 253-octet total-name limit.
 
 
 ## License
