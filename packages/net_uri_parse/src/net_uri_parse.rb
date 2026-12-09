@@ -33,6 +33,34 @@ module net_uri_parse
         give back yes
     end
 
+    to is_ascii_trim_space(character)
+        if character is "" then
+            give back no
+        end
+        if text.index_of(" \t\n\r", character) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to trim_ascii(value)
+        set nup_trim_start to 0
+        set nup_trim_end to length(value)
+        while nup_trim_start is less than nup_trim_end
+            if not is_ascii_trim_space(text.slice(value, nup_trim_start, 1)) then
+                break
+            end
+            set nup_trim_start to nup_trim_start + 1
+        end
+        while nup_trim_end is greater than nup_trim_start
+            if not is_ascii_trim_space(text.slice(value, nup_trim_end - 1, 1)) then
+                break
+            end
+            set nup_trim_end to nup_trim_end - 1
+        end
+        give back text.slice(value, nup_trim_start, nup_trim_end - nup_trim_start)
+    end
+
     to hex_value(character)
         set nup_hexv_at to text.index_of("0123456789abcdef", lowercase(character))
         if nup_hexv_at is nothing then
@@ -169,6 +197,12 @@ module net_uri_parse
             give back yes
         end
         if code_point is greater than or equal to 128 and code_point is less than or equal to 159 then
+            give back yes
+        end
+        if code_point is 160 or code_point is 5760 or code_point is 8239 or code_point is 8287 or code_point is 12288 then
+            give back yes
+        end
+        if code_point is greater than or equal to 8192 and code_point is less than or equal to 8202 then
             give back yes
         end
         if code_point is 173 or code_point is 1564 or code_point is 1757 or code_point is 1807 or code_point is 2274 or code_point is 6158 then
@@ -1165,7 +1199,7 @@ module net_uri_parse
             refuse("parse_uri expects a text URI")
         end
 
-        set nup_parse_text to trim(raw)
+        set nup_parse_text to trim_ascii(raw)
 
         set nup_parse_fragment to nothing
         set nup_parse_hash_at to text.index_of(nup_parse_text, "#")
