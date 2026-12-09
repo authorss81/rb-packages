@@ -187,10 +187,12 @@ rb test tests/math_rational_hardening_test.rbl
 rb test tests/math_rational_edge_cases_test.rbl
 rb test tests/math_rational_spec_compliance_test.rbl
 rb test tests/math_rational_stress_test.rbl
+rb test tests/math_rational_slice3_hardening_test.rbl
 ```
 
 The original `.rb` suites remain runnable and unchanged. The Slice 3 suites
 add canonical-form tables, specification vectors cross-checked against Python's
 `fractions` module, malformed-input matrices for every public entry point,
-safe-boundary cancellation cases, slow-path limb-fallback vectors, and
-deterministic arithmetic/identity sweeps.
+safe-boundary cancellation cases, slow-path limb-fallback vectors,
+deterministic arithmetic/identity sweeps, extended gcd/lcm and rounding
+vectors, power vectors, and additional malformed-operation error paths.
