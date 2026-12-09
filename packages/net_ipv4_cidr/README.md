@@ -131,9 +131,11 @@ instead of exhausting the interpreter step budget. Prefix text is capped at 64
 raw characters. Only the four ASCII whitespace characters are trimmed at text
 boundaries; non-breaking, line-separator, ideographic, and other Unicode spaces
 are not treated as surrounding whitespace. Records whose `ip`/`address` field
-contains CIDR text are validated against an explicit record prefix using the
-same agreement rule, and also against an explicit `parse_cidr`/`parse_ip`
-prefix argument (including nested record forms and netmask/hostmask suffixes).
+contains CIDR text are validated against an explicit record prefix, a record
+`cidr` field, or an explicit `parse_cidr`/`parse_ip` prefix argument using the
+same agreement rule (including nested record forms and netmask/hostmask
+suffixes). `parse_ip({ip: "1.2.3.4/24", cidr: "1.2.3.0/16"})` therefore returns
+`nothing`, while a matching record `cidr` field returns the four octets.
 Record prefix fields, nested records, and two-element `[address, prefix]` list
 forms must also agree with an explicit prefix. `parse_ip` applies the same
 record-prefix agreement even when no explicit prefix argument is supplied, so
@@ -155,6 +157,9 @@ Run from the package directory:
 rb test tests/net_ipv4_cidr_test.rb
 rb test tests/net_ipv4_cidr_edge_test.rbl
 rb test tests/net_ipv4_cidr_consistency_test.rbl
+rb test tests/net_ipv4_cidr_hardening_test.rbl
+rb test tests/net_ipv4_cidr_slice3_test.rbl
+rb test tests/net_ipv4_cidr_slice3_extra_test.rbl
 ```
 
 ## Attribution

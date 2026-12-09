@@ -492,6 +492,16 @@ module net_ipv4_cidr
                     if ncid_rc_record_cidr is nothing then
                         give back nothing
                     end
+                    set ncid_rc_only_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
+                    if not (ncid_rc_only_prefix is nothing) then
+                        set ncid_rc_only_prefix_value to ncid_prefix_value(ncid_rc_only_prefix)
+                        if ncid_rc_only_prefix_value is nothing then
+                            give back nothing
+                        end
+                        if ncid_rc_only_prefix_value is not ncid_rc_prefix then
+                            give back nothing
+                        end
+                    end
                     give back ncid_resolve_cidr(ncid_rc_record_cidr, ncid_rc_prefix)
                 end
                 set ncid_rc_record_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
@@ -667,6 +677,22 @@ module net_ipv4_cidr
         end
         if ncid_pi_effective_prefix is nothing then
             set ncid_pi_effective_prefix to ncid_pi_record_prefix_value
+        end
+        if ncid_pi_effective_prefix is nothing then
+            if is_text(value) then
+                if length(value) <= NCID_MAX_RAW_TEXT then
+                    set ncid_pi_embedded_text to ncid_trim_ascii(value)
+                    if length(ncid_pi_embedded_text) <= NCID_MAX_TEXT then
+                        if text.index_of(ncid_pi_embedded_text, "/") is not nothing then
+                            set ncid_pi_embedded_cidr to ncid_parse_cidr_value(ncid_pi_embedded_text)
+                            if ncid_pi_embedded_cidr is nothing then
+                                give back nothing
+                            end
+                            set ncid_pi_effective_prefix to ncid_pi_embedded_cidr.prefix
+                        end
+                    end
+                end
+            end
         end
         if not (ncid_pi_effective_prefix is nothing) then
             for each ncid_pi_record_cidr_value in ncid_pi_record_cidr_values

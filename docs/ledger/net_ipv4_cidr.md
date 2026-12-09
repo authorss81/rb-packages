@@ -251,3 +251,86 @@ Verification:
 - `rb lint` on the source and all three test files: exit 0 with no warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 final edge hardening (cidr-only record prefixes)
+
+A remaining consistency gap was found while probing `cidr`-only records with
+both an explicit prefix argument and a separate record `prefix` field. The
+`ncid_resolve_cidr` record branch returned early for records without an
+`ip`/`address` field, so the record's own prefix was ignored when an explicit
+prefix was supplied. For example, `parse_cidr({cidr: "1.2.3.4", prefix: 16},
+24)` returned a `/24` block instead of rejecting the conflict, and the derived
+helpers inherited the same behaviour.
+
+Source change in `src/net_ipv4_cidr.rb`:
+
+- The record branch of `ncid_resolve_cidr` now validates a `cidr`-only record's
+  `prefix`/`prefix_len`/`prefix_length`/`bits` field against the explicit prefix
+  argument before resolving the `cidr` value. A malformed or conflicting record
+  prefix returns `nothing`, matching the rule already applied to records that
+  carry an `ip`/`address` field and to `parse_ip`.
+- Bare `cidr` text with an explicit prefix continues to work
+  (`{cidr: "1.2.3.4"}` with `/24`), as do embedded CIDR, netmask, and hostmask
+  suffixes with matching prefixes. No public API, return shape, or documented
+  valid input was removed.
+
+New canonical test file `tests/net_ipv4_cidr_slice3_test.rbl` (8 tests):
+
+- `cidr`-only record prefix agreement against explicit prefixes, including
+  embedded CIDR suffixes and the `/0`/`/32` boundaries;
+- netmask and hostmask suffix agreement and conflict rejection;
+- propagation of the fix through `network_addr`, `broadcast_addr`, the u32 and
+  octet variants, `cidr_to_text`, `is_valid_cidr`, and `contains`;
+- malformed record prefixes (`"x"`, empty, out of range, non-integer, boolean)
+  and malformed `cidr` values;
+- control, NUL, and separator characters rejected everywhere;
+- explicit-prefix behaviour for outer list, octet-list, and integer forms;
+- a 250-iteration deterministic stress loop over generated `cidr`-only records
+  and conflicting lower/higher prefixes.
+
+Verification:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_slice3_test.rbl`: 8/8
+  passing, exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (5 test file(s)).`
+- `rb lint src/net_ipv4_cidr.rb` and
+  `rb lint tests/net_ipv4_cidr_slice3_test.rbl`: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 extra: parse_ip record cidr versus embedded address suffix
+
+A final consistency gap was found in `parse_ip`: when a record carried an
+`ip`/`address` field with an embedded CIDR suffix and a separate `cidr` field,
+but no record prefix and no explicit prefix argument, the two prefixes were not
+compared. For example, `parse_ip({ip: "1.2.3.4/24", cidr: "1.2.3.0/16"})`
+returned the four octets instead of `nothing`.
+
+Source change in `src/net_ipv4_cidr.rb`:
+
+- When no explicit or record prefix is available, `parse_ip` now derives the
+  effective prefix from an embedded CIDR suffix in text inputs before applying
+  the record `cidr`-field agreement check. Matching suffixes and matching
+  numeric, netmask, or hostmask `cidr` values still return the octets; a
+  conflict now returns `nothing`. Plain addresses and malformed `cidr` fields
+  retain their previous lenient behaviour, and no public API was removed.
+
+New canonical test file `tests/net_ipv4_cidr_slice3_extra_test.rbl` (4 tests):
+
+- direct and nested record `ip` plus `cidr` agreement without an explicit
+  prefix, covering text, numeric, netmask, and hostmask forms;
+- `/0` and `/32` boundary agreement and rejection;
+- a 250-iteration deterministic stress loop over generated embedded suffixes
+  and matching or conflicting `cidr` values.
+
+Verification:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_slice3_extra_test.rbl`:
+  4/4 passing, exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (6 test file(s)).`
+- `rb lint src/net_ipv4_cidr.rb` and
+  `rb lint tests/net_ipv4_cidr_slice3_extra_test.rbl`: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
