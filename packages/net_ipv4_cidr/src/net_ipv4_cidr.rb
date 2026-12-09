@@ -331,11 +331,37 @@ module net_ipv4_cidr
                 if ncid_cv_cidr_only is nothing then
                     give back nothing
                 end
-                give back ncid_parse_cidr_value(ncid_cv_cidr_only)
+                set ncid_cv_only_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
+                if ncid_cv_only_prefix is nothing then
+                    give back ncid_parse_cidr_value(ncid_cv_cidr_only)
+                end
+                set ncid_cv_only_prefix_value to ncid_prefix_value(ncid_cv_only_prefix)
+                if ncid_cv_only_prefix_value is nothing then
+                    give back nothing
+                end
+                give back ncid_resolve_cidr(ncid_cv_cidr_only, ncid_cv_only_prefix_value)
             end
-            set ncid_cv_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "cidr", "bits"], nothing)
+            set ncid_cv_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
             if ncid_cv_prefix is nothing then
-                give back ncid_parse_cidr_value(ncid_cv_ip)
+                set ncid_cv_cidr_field to ncid_field_any(value, ["cidr"], nothing)
+                if ncid_cv_cidr_field is nothing then
+                    give back ncid_parse_cidr_value(ncid_cv_ip)
+                end
+                set ncid_cv_cidr_has_slash to no
+                if is_text(ncid_cv_cidr_field) then
+                    if text.index_of(ncid_cv_cidr_field, "/") is not nothing then
+                        set ncid_cv_cidr_has_slash to yes
+                    end
+                end
+                if ncid_cv_cidr_has_slash then
+                    set ncid_cv_cidr_block to ncid_parse_cidr_value(ncid_cv_cidr_field)
+                    if ncid_cv_cidr_block is nothing then
+                        give back nothing
+                    end
+                    set ncid_cv_prefix to ncid_cv_cidr_block.prefix
+                else
+                    set ncid_cv_prefix to ncid_cv_cidr_field
+                end
             end
             set ncid_cv_prefix_value to ncid_prefix_value(ncid_cv_prefix)
             if ncid_cv_prefix_value is nothing then
@@ -356,12 +382,11 @@ module net_ipv4_cidr
                 give back ncid_build_cidr(ncid_cv_list_u32, 32)
             end
             if length(value) is 2 then
-                set ncid_cv_list_ip to ncid_ip_to_u32(value[0])
                 set ncid_cv_list_prefix to ncid_prefix_value(value[1])
-                if ncid_cv_list_ip is nothing or ncid_cv_list_prefix is nothing then
+                if ncid_cv_list_prefix is nothing then
                     give back nothing
                 end
-                give back ncid_build_cidr(ncid_cv_list_ip, ncid_cv_list_prefix)
+                give back ncid_resolve_cidr(value[0], ncid_cv_list_prefix)
             end
             give back nothing
         end
@@ -440,6 +465,26 @@ module net_ipv4_cidr
                     give back ncid_resolve_cidr(ncid_rc_record_cidr, ncid_rc_prefix)
                 end
                 set ncid_rc_record_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
+                if ncid_rc_record_prefix is nothing then
+                    set ncid_rc_record_cidr_field to ncid_field_any(value, ["cidr"], nothing)
+                    if not (ncid_rc_record_cidr_field is nothing) then
+                        set ncid_rc_record_cidr_has_slash to no
+                        if is_text(ncid_rc_record_cidr_field) then
+                            if text.index_of(ncid_rc_record_cidr_field, "/") is not nothing then
+                                set ncid_rc_record_cidr_has_slash to yes
+                            end
+                        end
+                        if ncid_rc_record_cidr_has_slash then
+                            set ncid_rc_record_cidr_block to ncid_parse_cidr_value(ncid_rc_record_cidr_field)
+                            if ncid_rc_record_cidr_block is nothing then
+                                give back nothing
+                            end
+                            set ncid_rc_record_prefix to ncid_rc_record_cidr_block.prefix
+                        else
+                            set ncid_rc_record_prefix to ncid_rc_record_cidr_field
+                        end
+                    end
+                end
                 if not (ncid_rc_record_prefix is nothing) then
                     set ncid_rc_record_prefix_value to ncid_prefix_value(ncid_rc_record_prefix)
                     if ncid_rc_record_prefix_value is nothing then
@@ -502,6 +547,15 @@ module net_ipv4_cidr
             end
             give back ncid_parse_ip_value(ncid_pip_record)
         end
+        if is_list(value) then
+            if length(value) is 2 then
+                set ncid_pip_block to ncid_parse_cidr_value(value)
+                if ncid_pip_block is nothing then
+                    give back nothing
+                end
+                give back ncid_pip_block.ip
+            end
+        end
         if not is_text(value) then
             set ncid_pip_u32 to ncid_ip_to_u32(value)
             if ncid_pip_u32 is nothing then
@@ -555,6 +609,7 @@ module net_ipv4_cidr
             end
             set value to ncid_pi_record_ip
         end
+        set ncid_pi_effective_prefix to nothing
         if not (prefix is nothing) then
             set ncid_pi_prefix to ncid_prefix_value(prefix)
             if ncid_pi_prefix is nothing then
@@ -565,6 +620,12 @@ module net_ipv4_cidr
                     give back nothing
                 end
             end
+            set ncid_pi_effective_prefix to ncid_pi_prefix
+        end
+        if ncid_pi_effective_prefix is nothing then
+            set ncid_pi_effective_prefix to ncid_pi_record_prefix_value
+        end
+        if not (ncid_pi_effective_prefix is nothing) then
             if is_text(value) then
                 if length(value) > NCID_MAX_RAW_TEXT then
                     give back nothing
@@ -578,10 +639,21 @@ module net_ipv4_cidr
                     if ncid_pi_cidr is nothing then
                         give back nothing
                     end
-                    if ncid_pi_cidr.prefix is not ncid_pi_prefix then
+                    if ncid_pi_cidr.prefix is not ncid_pi_effective_prefix then
                         give back nothing
                     end
                     give back ncid_pi_cidr.ip
+                end
+            end
+            if is_list(value) then
+                if length(value) is 2 then
+                    set ncid_pi_list_prefix to ncid_prefix_value(value[1])
+                    if ncid_pi_list_prefix is nothing then
+                        give back nothing
+                    end
+                    if ncid_pi_list_prefix is not ncid_pi_effective_prefix then
+                        give back nothing
+                    end
                 end
             end
         end

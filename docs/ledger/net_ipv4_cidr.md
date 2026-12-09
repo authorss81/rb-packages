@@ -117,3 +117,88 @@ netmask and the `/32` hostmask. Netmask interpretation wins: the former returns
 `32` and the latter returns `0`. Hostmask round trips therefore hold for
 prefixes `1` through `31`; the `/0` and `/32` endpoints are covered explicitly
 in the new tests.
+
+## Follow-up hardening (worker-11)
+
+Additional consistency and coverage was added on top of the Slice 3 work above.
+No existing API, test, or documented valid input was removed.
+
+- Two-element list blocks now resolve their address element through the same
+  explicit-prefix agreement path as records and text. As a result,
+  `parse_cidr(["1.2.3.4/24", 24])` agrees and returns the `/24` block while
+  `parse_cidr(["1.2.3.4/24", 16])` returns `nothing`. Plain lists such as
+  `parse_cidr([10, 20, 30, 40], 12)` continue to build the expected block.
+- Records that carry both an `ip`/`address` field and a `cidr` field now derive
+  the block prefix from either a bare prefix value or a complete CIDR text. An
+  explicit prefix argument must agree with that derived prefix. A record whose
+  `ip` text already contains a conflicting CIDR suffix still returns `nothing`.
+- `parse_ip` now accepts two-element list blocks, including embedded CIDR,
+  netmask, and hostmask text, and applies the same explicit-prefix agreement
+  rule as `parse_cidr`.
+- Added four hardening tests covering list blocks, records carrying both `ip`
+  and `cidr`, list-form `parse_ip` inputs, strict prefix spellings, and a
+  200-iteration deterministic consistency stress loop. The suite now has 45
+  tests.
+
+Verification after the follow-up:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_test.rb`: 45/45 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr .`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (1 test file(s)).`
+- `rb lint` on the source and test files: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Additional edge hardening (edge suite)
+
+Further consistency fixes and coverage were added without removing any existing
+API, test, or documented valid input.
+
+Source changes in `src/net_ipv4_cidr.rb`:
+
+- `parse_ip` now validates a record's own `prefix`/`prefix_len`/`prefix_length`/
+  `bits` field against any CIDR suffix embedded in the record address, even when
+  no explicit prefix argument is passed. For example,
+  `parse_ip({ip: "1.2.3.4/24", prefix: 16})` and
+  `parse_ip({cidr: "1.2.3.4/24", prefix: 16})` now return `nothing`, while
+  matching prefixes still return the four octets.
+- Records that expose only a `cidr` field are now resolved with any separate
+  prefix field. `parse_cidr({cidr: "1.2.3.4", prefix: 24})` builds the expected
+  `1.2.3.0/24` block, and a conflicting embedded suffix such as
+  `{cidr: "1.2.3.0/24", prefix: 16}` returns `nothing` instead of silently
+  ignoring the prefix field.
+- The `parse_ip` prefix-resolution path was consolidated so explicit prefixes,
+  record prefix fields, embedded text suffixes, and two-element list blocks all
+  pass through one agreement check. Plain addresses with an explicit prefix
+  still build normally, and all previously documented shapes are unchanged.
+
+New canonical test file `tests/net_ipv4_cidr_edge_test.rbl`:
+
+- record-prefix versus embedded-CIDR agreement for `parse_ip`, including
+  netmask and hostmask suffixes, nested records, and octet lists;
+- `cidr`-only records honoring separate prefix fields across `parse_cidr` and
+  the derived helpers;
+- rejection of control characters, vertical tab/form feed, non-breaking and
+  Unicode spaces, full-width and Arabic-Indic digits, and boolean scalars;
+- RFC 1918, loopback, link-local, multicast, TEST-NET, and `/32` host-range
+  membership across boundaries;
+- RFC 3021 `/31` point-to-point and `/32` host semantics, sizes, and masks;
+- netmask and hostmask round trips for every prefix, with the documented
+  endpoint ambiguity (`/0` and `/32`) asserted explicitly;
+- oversized record, `cidr`, list, and prefix fields rejected before scanning;
+- a 300-iteration deterministic stress loop checking records, lists, embedded
+  text, and every mismatch shape, plus a hostile-text sweep over malformed,
+  Unicode, and IPv6-like inputs.
+
+Verification:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_edge_test.rbl`: 10/10
+  passing, exit 0.
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_test.rb`: 45/45 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (2 test file(s)).`
+- `rb lint` on the source and both test files: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.

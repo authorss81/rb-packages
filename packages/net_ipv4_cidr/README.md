@@ -42,6 +42,12 @@ The slash part may also be a contiguous netmask such as `255.255.255.0` or a
 hostmask such as `0.0.0.255`. Host bits in the address are preserved in `ip`
 and masked out in `network`.
 
+List forms and records are accepted as blocks too. `parse_cidr([10, 20, 30, 40],
+12)`, `parse_cidr(["10.20.30.40/12", 12])`, and
+`parse_cidr({ip: "10.20.30.40", cidr: "10.16.0.0/12"})` all build the same
+`10.16.0.0/12` block. Whenever a prefix is embedded in the value and supplied
+again explicitly, the two must agree.
+
 The returned record contains these fields:
 
 | Field | Meaning |
@@ -129,9 +135,14 @@ contains CIDR text are validated against an explicit record prefix using the
 same agreement rule, and also against an explicit `parse_cidr`/`parse_ip`
 prefix argument (including nested record forms and netmask/hostmask suffixes).
 Record prefix fields, nested records, and two-element `[address, prefix]` list
-forms must also agree with an explicit prefix. A record with a plain address and
-an explicit prefix argument is still built using that argument. Records that
-carry only a `cidr` text field are accepted as complete blocks.
+forms must also agree with an explicit prefix. `parse_ip` applies the same
+record-prefix agreement even when no explicit prefix argument is supplied, so
+`parse_ip({ip: "1.2.3.4/24", prefix: 16})` returns `nothing`. A record with a
+plain address and an explicit prefix argument is still built using that
+argument. Records that carry only a `cidr` text field are accepted as complete
+blocks, and a separate prefix field is honored for `cidr`-only records such as
+`{cidr: "1.2.3.4", prefix: 24}`. Control characters and non-ASCII digits are
+rejected rather than interpreted as separators or numbers.
 
 ## Tests
 
@@ -139,6 +150,7 @@ Run from the package directory:
 
 ```bash
 rb test tests/net_ipv4_cidr_test.rb
+rb test tests/net_ipv4_cidr_edge_test.rbl
 ```
 
 ## Attribution

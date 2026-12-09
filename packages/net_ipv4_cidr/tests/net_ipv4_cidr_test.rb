@@ -952,3 +952,130 @@ test "hardening: record and list prefixes must agree with an explicit prefix"
     expect net_ipv4_cidr.contains({ip: "10.0.0.0", prefix: 8}, "10.1.2.3", 8) to be yes
     expect net_ipv4_cidr.contains({ip: "10.0.0.0", prefix: 8}, "10.1.2.3", 16) to be no
 end
+
+test "hardening: list block forms honor explicit and embedded prefixes"
+    import net_ipv4_cidr
+    set plain_list to net_ipv4_cidr.parse_cidr([10, 0, 0, 0])
+    expect plain_list.prefix to be 32
+    expect plain_list.cidr to be "10.0.0.0/32"
+    set list_prefix to net_ipv4_cidr.parse_cidr([10, 20, 30, 40], 12)
+    expect list_prefix.network to be "10.16.0.0"
+    expect list_prefix.broadcast to be "10.31.255.255"
+    set text_list to net_ipv4_cidr.parse_cidr(["1.2.3.4/24", 24])
+    expect text_list.prefix to be 24
+    expect text_list.network to be "1.2.3.0"
+    expect net_ipv4_cidr.parse_cidr(["1.2.3.4/24", 16]) to be nothing
+    set mask_list to net_ipv4_cidr.parse_cidr(["1.2.3.4/255.255.255.0", 24])
+    expect mask_list.prefix to be 24
+    expect mask_list.broadcast to be "1.2.3.255"
+    set hostmask_list to net_ipv4_cidr.parse_cidr(["1.2.3.4/0.0.0.255", 24])
+    expect hostmask_list.network to be "1.2.3.0"
+    set plain_text_list to net_ipv4_cidr.parse_cidr(["1.2.3.4", 24])
+    expect plain_text_list.network to be "1.2.3.0"
+    set record_list to net_ipv4_cidr.parse_cidr([{ip: "1.2.3.4", prefix: 24}, 24])
+    expect record_list.prefix to be 24
+    expect record_list.broadcast to be "1.2.3.255"
+    expect net_ipv4_cidr.parse_cidr([{ip: "1.2.3.4", prefix: 24}, 16]) to be nothing
+    expect net_ipv4_cidr.parse_cidr(["bad", 24]) to be nothing
+    expect net_ipv4_cidr.parse_cidr(["1.2.3.4/24", 24, 9]) to be nothing
+    expect net_ipv4_cidr.parse_cidr(["1.2.3.4/33", 24]) to be nothing
+end
+
+test "hardening: records carrying both ip and cidr text agree"
+    import net_ipv4_cidr
+    set record to net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "1.2.3.0/24"})
+    expect record.prefix to be 24
+    expect record.network to be "1.2.3.0"
+    expect record.broadcast to be "1.2.3.255"
+    set agreed to net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, 24)
+    expect agreed.cidr to be "1.2.3.0/24"
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, 16) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, 33) to be nothing
+    set prefix_text_record to net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "24"})
+    expect prefix_text_record.prefix to be 24
+    set prefix_number_record to net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: 30})
+    expect prefix_number_record.broadcast to be "1.2.3.7"
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "garbage"}) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "garbage"}, 24) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4/16", cidr: "1.2.3.0/24"}) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4/24", cidr: "1.2.3.0/24"}).cidr to be "1.2.3.0/24"
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", cidr: "1.2.3.0/24"}) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.network_addr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}) to be "1.2.3.0"
+    expect net_ipv4_cidr.cidr_to_text({ip: "1.2.3.4", cidr: "1.2.3.0/24"}) to be "1.2.3.0/24"
+end
+
+test "hardening: parse_ip accepts list-form blocks with prefix agreement"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_ip([[1, 2, 3, 4], 24]) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip([[1, 2, 3, 4], 24], 24) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip([[1, 2, 3, 4], 8], 8) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip(["1.2.3.4/24", 24]) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip(["1.2.3.4", 24]) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip(["1.2.3.4/255.255.255.0", 24]) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip([[1, 2, 3, 4], 24], 16) to be nothing
+    expect net_ipv4_cidr.parse_ip(["1.2.3.4/24", 24], 16) to be nothing
+    expect net_ipv4_cidr.parse_ip([[1, 2, 3], 24]) to be nothing
+    expect net_ipv4_cidr.parse_ip([[1, 2, 3, 256], 24]) to be nothing
+    expect net_ipv4_cidr.parse_ip([[1, 2, 3, 4], 33]) to be nothing
+    expect net_ipv4_cidr.parse_ip([[1, 2, 3, 4], "x"]) to be nothing
+    expect net_ipv4_cidr.parse_ip([[], 24]) to be nothing
+end
+
+test "hardening: prefix spellings and boundary text are strict"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.prefix_to_mask("0") to be "0.0.0.0"
+    expect net_ipv4_cidr.prefix_to_mask(" 0 ") to be "0.0.0.0"
+    expect net_ipv4_cidr.prefix_to_mask("\t32\r\n") to be "255.255.255.255"
+    expect net_ipv4_cidr.prefix_to_mask("") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("   ") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("00") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("01") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("033") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("+24") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("-0") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("24.0") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("2 4") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("\u00a024") to be nothing
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/\t0\r\n").prefix to be 0
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/ 24 ").prefix to be 24
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/  ") to be nothing
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/00") to be nothing
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/01") to be nothing
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/\u00a024") to be nothing
+    expect net_ipv4_cidr.mask_to_prefix("255.255.255.252") to be 30
+    expect net_ipv4_cidr.mask_to_prefix("0.0.0.3") to be 30
+    expect net_ipv4_cidr.mask_to_prefix("255.255.255.253") to be nothing
+    expect net_ipv4_cidr.mask_to_prefix("0.0.0.254") to be nothing
+end
+
+test "hardening stress: generated list and record forms stay consistent"
+    import net_ipv4_cidr
+    set index to 0
+    set state to 135791357
+    while index < 200
+        set state to (state * 48271) % 2147483647
+        set value to (state * 104729 + index * 8191) % 4294967296
+        set text to net_ipv4_cidr.u32_to_ip(value)
+        set prefix to value % 33
+        set block to net_ipv4_cidr.parse_cidr(text + "/" + to_text(prefix))
+        set list_block to net_ipv4_cidr.parse_cidr([block.ip, prefix])
+        expect list_block.cidr to be block.cidr
+        expect list_block.network_u32 to be block.network_u32
+        expect list_block.broadcast_u32 to be block.broadcast_u32
+        set network_list to net_ipv4_cidr.parse_cidr([block.network_octets, prefix])
+        expect network_list.cidr to be block.cidr
+        expect net_ipv4_cidr.parse_ip([block.ip, prefix]) to be block.ip
+        expect net_ipv4_cidr.parse_ip([block.ip, prefix], prefix) to be block.ip
+        if prefix is not 0 then
+            set wrong_prefix to prefix - 1
+            expect net_ipv4_cidr.parse_ip([block.ip, prefix], wrong_prefix) to be nothing
+        end
+        set record_block to net_ipv4_cidr.parse_cidr({ip: text, cidr: block.cidr})
+        expect record_block.cidr to be block.cidr
+        expect record_block.network_u32 to be block.network_u32
+        expect net_ipv4_cidr.parse_cidr({ip: text, cidr: block.cidr}, prefix).cidr to be block.cidr
+        expect net_ipv4_cidr.contains(list_block, text) to be yes
+        set index to index + 1
+    end
+end
+
