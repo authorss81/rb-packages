@@ -1170,3 +1170,257 @@ test "corpus token boundary at exactly 20000 tokens is accepted"
     expect length(ranked) to be 1
     expect ranked[0].score > 0 to be yes
 end
+
+test "idf rejects a multi-token term"
+    import ai_bm25_rank to B
+    set caught to no
+    try
+        B.idf("two words", ["two words here"])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set list_caught to no
+    try
+        B.idf(["two", "words"], ["two words here"])
+    catch problem
+        set list_caught to yes
+    end
+    expect list_caught to be yes
+end
+
+test "term_freq respects stopwords min_length and keep_numbers options"
+    import ai_bm25_rank to B
+    set counts to B.term_freq("the cat and 123 dogs", {stopwords: ["the", "and"], min_length: 3, keep_numbers: no})
+    expect keys(counts) to be ["cat", "dogs"]
+    expect collections.field(counts, "cat") to be 1
+    expect collections.field(counts, "dogs") to be 1
+end
+
+test "score_doc returns zero when query is fully filtered by stopwords"
+    import ai_bm25_rank to B
+    set corpus to ["cat dog", "dog bird"]
+    expect B.score_doc("the and", "cat dog", corpus, {stopwords: ["the", "and"]}) to be 0
+    expect B.score_doc(["the"], "cat dog", corpus, {stopwords: ["the"]}) to be 0
+end
+
+test "rank_corpus returns zero scores in corpus order when query is fully filtered"
+    import ai_bm25_rank to B
+    set corpus to ["alpha", "beta", "gamma"]
+    set ranked to B.rank_corpus("the", corpus, {stopwords: ["the"]})
+    expect length(ranked) to be 3
+    expect ranked[0].index to be 0
+    expect ranked[1].index to be 1
+    expect ranked[2].index to be 2
+    expect ranked[0].score to be 0
+    expect ranked[1].score to be 0
+    expect ranked[2].score to be 0
+end
+
+test "score_doc and rank_corpus handle empty token-list documents in corpus"
+    import ai_bm25_rank to B
+    set corpus to [[], ["cat"], []]
+    expect B.score_doc("cat", [], corpus) to be 0
+    expect B.score_doc("cat", ["cat"], corpus) > 0 to be yes
+    set ranked to B.rank_corpus("cat", corpus)
+    expect length(ranked) to be 3
+    expect ranked[0].index to be 1
+    expect ranked[1].score to be 0
+    expect ranked[2].score to be 0
+    expect ranked[1].index to be 0
+    expect ranked[2].index to be 2
+end
+
+test "rank_corpus handles mixed text and token-list documents"
+    import ai_bm25_rank to B
+    set corpus to ["dog runs", ["cat", "runs"], "bird flies"]
+    set ranked to B.rank_corpus("cat", corpus)
+    expect ranked[0].index to be 1
+    expect ranked[0].document to be ["cat", "runs"]
+    expect ranked[0].score > 0 to be yes
+end
+
+test "tokenize min_length zero keeps empty-string-free tokens and boundary is inclusive"
+    import ai_bm25_rank to B
+    expect B.tokenize("a bb ccc", {min_length: 0}) to be ["a", "bb", "ccc"]
+    expect B.tokenize("a bb ccc", {min_length: 1}) to be ["a", "bb", "ccc"]
+    expect B.tokenize("a bb ccc", {min_length: 3}) to be ["ccc"]
+end
+
+test "tokenize rejects non-boolean keep_numbers and malformed numeric options"
+    import ai_bm25_rank to B
+    set keep_caught to no
+    set min_text_caught to no
+    try
+        B.tokenize("abc 123", {keep_numbers: 1})
+    catch problem
+        set keep_caught to yes
+    end
+    try
+        B.tokenize("abc 123", {min_length: "1"})
+    catch problem
+        set min_text_caught to yes
+    end
+    expect keep_caught to be yes
+    expect min_text_caught to be yes
+end
+
+test "score_doc rejects malformed corpus elements and token items"
+    import ai_bm25_rank to B
+    set corpus_item_caught to no
+    set doc_token_caught to no
+    set query_token_caught to no
+    try
+        B.score_doc("cat", "cat", ["ok", 5])
+    catch problem
+        set corpus_item_caught to yes
+    end
+    try
+        B.score_doc("cat", ["ok", 5], ["ok"])
+    catch problem
+        set doc_token_caught to yes
+    end
+    try
+        B.score_doc(["ok", 5], "ok", ["ok"])
+    catch problem
+        set query_token_caught to yes
+    end
+    expect corpus_item_caught to be yes
+    expect doc_token_caught to be yes
+    expect query_token_caught to be yes
+end
+
+test "rank_corpus rejects malformed query token items"
+    import ai_bm25_rank to B
+    set caught to no
+    try
+        B.rank_corpus(["cat", 5], ["cat"])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "idf handles a corpus of only empty documents"
+    import ai_bm25_rank to B
+    set expected to B.idf_from_counts(0, 3)
+    expect math.abs(B.idf("cat", ["", "", ""]) - expected) < 0.000000001 to be yes
+    expect math.abs(B.idf("cat", [[], []]) - B.idf_from_counts(0, 2)) < 0.000000001 to be yes
+end
+
+test "score_doc with all-zero-length corpus documents stays finite"
+    import ai_bm25_rank to B
+    set corpus to ["", "", ""]
+    expect B.score_doc("cat", "", corpus) to be 0
+    expect B.score_doc("cat", "cat", corpus) > 0 to be yes
+end
+
+test "aliases accept options and preserve behavior"
+    import ai_bm25_rank to B
+    expect B.tokenise("The CAT", {lowercase: no}) to be ["The", "CAT"]
+    set counts to B.term_frequencies("the the cat", {stopwords: ["the"]})
+    expect keys(counts) to be ["cat"]
+    expect math.abs(B.inverse_document_frequency("CAT", ["cat", "dog"], {lowercase: yes}) - B.idf("CAT", ["cat", "dog"], {lowercase: yes})) < 0.000000001 to be yes
+    expect math.abs(B.bm25_score("cat", "cat cat dog", ["cat cat dog", "cat dog dog", "bird bird bird"], {k1: 0, b: 0}) - B.score_doc("cat", "cat cat dog", ["cat cat dog", "cat dog dog", "bird bird bird"], {k1: 0, b: 0})) < 0.000000001 to be yes
+    set ranked to B.rank("cat", ["dog", "cat", "cat"], {limit: 1})
+    expect length(ranked) to be 1
+    expect ranked[0].index to be 1
+end
+
+test "numeric idf rejects non-integer and negative document_frequency"
+    import ai_bm25_rank to B
+    set frac_caught to no
+    set neg_caught to no
+    try
+        B.idf_from_counts(1.2, 3)
+    catch problem
+        set frac_caught to yes
+    end
+    try
+        B.idf(-1, 3)
+    catch problem
+        set neg_caught to yes
+    end
+    expect frac_caught to be yes
+    expect neg_caught to be yes
+end
+
+test "score_doc rejects non-number k1 and non-number b types distinctly"
+    import ai_bm25_rank to B
+    set k1_text_caught to no
+    set b_text_caught to no
+    try
+        B.score_doc("cat", "cat", ["cat"], {k1: "1.5"})
+    catch problem
+        set k1_text_caught to yes
+    end
+    try
+        B.score_doc("cat", "cat", ["cat"], {b: "0.75"})
+    catch problem
+        set b_text_caught to yes
+    end
+    expect k1_text_caught to be yes
+    expect b_text_caught to be yes
+end
+
+test "tokenize handles empty stopwords string and whitespace-only stopwords"
+    import ai_bm25_rank to B
+    expect B.tokenize("the cat", {stopwords: ""}) to be ["the", "cat"]
+    expect B.tokenize("the cat", {stopwords: "  ,  , the "}) to be ["cat"]
+    expect B.tokenize("the cat", {stopwords: ["", "  ", "the"]}) to be ["cat"]
+end
+
+test "idf returns zero when single-token list term is filtered by stopwords"
+    import ai_bm25_rank to B
+    expect B.idf(["the"], ["the cat", "dog"], {stopwords: ["the"]}) to be 0
+    expect B.idf("the", ["the cat", "dog"], {stopwords: ["the"]}) to be 0
+end
+
+test "term_freq on a list with only empty or whitespace tokens returns empty record"
+    import ai_bm25_rank to B
+    set counts to B.term_freq(["", "  ", "\t"])
+    expect length(keys(counts)) to be 0
+end
+
+test "score_doc with k1 zero treats any presence as full term saturation"
+    import ai_bm25_rank to B
+    set corpus to ["cat", "cat cat cat", "dog"]
+    set one to B.score_doc("cat", "cat", corpus, {k1: 0, b: 0})
+    set many to B.score_doc("cat", "cat cat cat", corpus, {k1: 0, b: 0})
+    expect math.abs(one - many) < 0.000000001 to be yes
+    expect one > 0 to be yes
+end
+
+test "rank_corpus with limit larger than corpus returns full ranking"
+    import ai_bm25_rank to B
+    set ranked to B.rank_corpus("cat", ["dog", "cat"], {limit: 100})
+    expect length(ranked) to be 2
+    expect ranked[0].index to be 1
+end
+
+test "score_doc handles corpus with mixed empty and non-empty docs for avg length"
+    import ai_bm25_rank to B
+    set corpus to ["", "cat", ""]
+    set score to B.score_doc("cat", "cat", corpus)
+    expect score > 0 to be yes
+    expect is_number(score) to be yes
+end
+
+test "tokenize accepts numeric-only text when keep_numbers defaults to yes"
+    import ai_bm25_rank to B
+    expect B.tokenize("123 456") to be ["123", "456"]
+    set counts to B.term_freq("123 123")
+    expect collections.field(counts, "123") to be 2
+end
+
+test "rank_corpus does not mutate query or corpus token lists"
+    import ai_bm25_rank to B
+    set query to ["Cat", "DOG"]
+    set query_copy to ["Cat", "DOG"]
+    set doc to ["Cat", "sat"]
+    set doc_copy to ["Cat", "sat"]
+    set corpus to [doc, ["dog", "ran"]]
+    B.rank_corpus(query, corpus)
+    expect query to be query_copy
+    expect doc to be doc_copy
+end
