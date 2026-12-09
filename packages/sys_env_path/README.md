@@ -179,17 +179,27 @@ enforces explicit, catchable limits:
 
 | Limit | Value | Applies to |
 | :--- | :--- | :--- |
-| `MAX_TEXT_LENGTH` | 8,388,608 characters | Path lists, paths, separators, path entries, environment keys and values |
-| `MAX_ENVIRONMENT_ENTRIES` | 100,000 | Record and `NAME=VALUE` list environments |
-| `MAX_PATH_ENTRIES` | 1,000,000 | Split results, joined entry lists, slash-separated normalization segments, and normalized components |
-| `MAX_EXPANSION_OPERATIONS` | 100,000 | Expansion syntax events, variable substitutions, escapes, brace opens, and nested expansion frames |
+| `SEP_MAX_TEXT_LENGTH` | 8,388,608 characters | Path lists, paths, separators, path entries, environment keys and values |
+| `SEP_MAX_ENVIRONMENT_ENTRIES` | 100,000 | Record and `NAME=VALUE` list environments |
+| `SEP_MAX_PATH_ENTRIES` | 1,000,000 | Split results, joined entry lists, slash-separated normalization segments, and normalized components |
+| `SEP_MAX_EXPANSION_OPERATIONS` | 100,000 | Expansion syntax events, variable substitutions, escapes, brace opens, and nested expansion frames |
+| `SEP_MAX_ASSIGNMENT_COPY_CHARS` | 100,000 | Assignment-value characters materialized beyond the expanded output length |
+| `SEP_MAX_ERROR_FRAGMENT` | 256 characters | Expansion and environment fragments embedded in error messages, after control-character escaping |
+
+All constants use the `SEP_` package namespace so importing `sys_env_path` cannot
+collide with generic host or consumer constants.
 
 Inputs below the limits keep their complete POSIX behavior. Inputs above a
 limit raise a package-prefixed runtime error instead of returning or continuing
 with an unbounded result. Path normalization and variable expansion use linear
 token and segment scans rather than per-character source slicing, so large
 accepted inputs stay bounded. Expansion syntax is counted before tokenization,
-and unmatched brace depth is bounded before stack state is allocated.
+and unmatched brace depth is bounded before stack state is allocated. Nested
+assignment values are materialized against a bounded copy budget, so deeply
+nested `${A:=${B:=...}}` forms cannot trigger quadratic string copying. Error
+messages truncate and escape embedded input fragments to prevent log injection
+and oversized exceptions. When expansion text contains no `$` or `\`, the
+environment is validated without being deduplicated or sorted.
 
 ## Tests
 
@@ -198,6 +208,7 @@ Run the package tests from this directory:
 ```bash
 rb test tests/sys_env_path_test.rb
 rb test tests/sys_env_path_hardening_test.rbl
+rb test tests/sys_env_path_spec_test.rbl
 ```
 
 The suite covers nominal PATH splitting and joining, round-trip invariants,
@@ -217,8 +228,23 @@ chains, 2,000 substitutions, 100 nested defaults, 500-entry environments,
 
 The canonical `.rbl` hardening file also exercises the exact and over-limit
 boundaries for text length, split entries, joined output, and environment
-entries; accepted near-limit normalization and substitution scans with bounded
-wall-clock checks; early rejection of excessive expansion syntax; assignment-
-overlay folding at the 256-entry fold boundary; deterministic last-wins
-duplicate environment records; underscore-prefixed and digit-bearing variable
-names; and an end-to-end expand/split/normalize/join PATH workflow.
+entries; accepted near-limit normalization and substitution scans with
+deterministic outcome checks instead of wall-clock thresholds; early rejection
+of excessive expansion syntax; assignment-overlay folding at the 256-entry fold
+boundary; deterministic last-wins duplicate environment records;
+underscore-prefixed and digit-bearing variable names; an end-to-end
+expand/split/normalize/join PATH workflow; package-namespaced constant
+composition; bounded materialization of deeply nested assignments; and
+control-safe, length-bounded error fragments. It also verifies that the no-op
+fast path still validates malformed environments.
+
+The canonical `.rbl` specification file adds overlapping-separator scans,
+literal insertion of environment values without re-expansion, escaped-special
+and nested assignment chains, query-operator error paths, rejection of
+unsupported shell substring and pattern operators, whitespace/Unicode/`=` list
+values, reserved-word and underscore environment names, malformed record keys
+and values, dot-only and non-breaking-space normalization cases, 20,001 empty
+PATH fields, 5,000 duplicate list entries, separator and environment-value
+resource limits, expanded-output limits, 300-deep nested defaults and
+assignment folds, and exact suffix materialization across 200 nested
+assignments.

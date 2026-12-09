@@ -1,13 +1,32 @@
 module sys_env_path
-    constant DEFAULT_SEPARATOR to ":"
-    constant MAX_TEXT_LENGTH to 8388608
-    constant MAX_ENVIRONMENT_ENTRIES to 100000
-    constant MAX_PATH_ENTRIES to 1000000
-    constant MAX_EXPANSION_OPERATIONS to 100000
-    constant ENVIRONMENT_OVERLAY_LIMIT to 256
+    constant SEP_DEFAULT_SEPARATOR to ":"
+    constant SEP_MAX_TEXT_LENGTH to 8388608
+    constant SEP_MAX_ENVIRONMENT_ENTRIES to 100000
+    constant SEP_MAX_PATH_ENTRIES to 1000000
+    constant SEP_MAX_EXPANSION_OPERATIONS to 100000
+    constant SEP_MAX_ASSIGNMENT_COPY_CHARS to 100000
+    constant SEP_MAX_ERROR_FRAGMENT to 256
+    constant SEP_ENVIRONMENT_OVERLAY_LIMIT to 256
+
+    to _safe_error_text(sep_set_message)
+        set sep_set_safe to sep_set_message
+        if length(sep_set_safe) > SEP_MAX_ERROR_FRAGMENT then
+            set sep_set_safe to text.slice(sep_set_safe, 0, SEP_MAX_ERROR_FRAGMENT)
+        end
+        set sep_set_safe to text.replace(sep_set_safe, "\n", "\\n")
+        set sep_set_safe to text.replace(sep_set_safe, "\r", "\\r")
+        set sep_set_safe to text.replace(sep_set_safe, "\t", "\\t")
+        set sep_set_controls to ["\u0000", "\u0001", "\u0002", "\u0003", "\u0004", "\u0005", "\u0006", "\u0007", "\u0008", "\u000b", "\u000c", "\u000e", "\u000f", "\u0010", "\u0011", "\u0012", "\u0013", "\u0014", "\u0015", "\u0016", "\u0017", "\u0018", "\u0019", "\u001a", "\u001b", "\u001c", "\u001d", "\u001e", "\u001f", "\u007f"]
+        set sep_set_index to 0
+        while sep_set_index < length(sep_set_controls)
+            set sep_set_safe to text.replace(sep_set_safe, sep_set_controls[sep_set_index], "?")
+            set sep_set_index to sep_set_index + 1
+        end
+        give back sep_set_safe
+    end
 
     to _sep_fail(sep_fail_reason)
-        assert(no, "sys_env_path: " + sep_fail_reason)
+        assert(no, "sys_env_path: " + _safe_error_text(sep_fail_reason))
         give back nothing
     end
 
@@ -15,8 +34,8 @@ module sys_env_path
         if not is_text(sep_rt_value) then
             _sep_fail(sep_rt_label + " must be text")
         end
-        if length(sep_rt_value) > MAX_TEXT_LENGTH then
-            _sep_fail(sep_rt_label + " must be at most " + to_text(MAX_TEXT_LENGTH) + " characters")
+        if length(sep_rt_value) > SEP_MAX_TEXT_LENGTH then
+            _sep_fail(sep_rt_label + " must be at most " + to_text(SEP_MAX_TEXT_LENGTH) + " characters")
         end
         if text.index_of(sep_rt_value, "\u0000") is not nothing then
             _sep_fail(sep_rt_label + " must not contain NUL")
@@ -31,8 +50,8 @@ module sys_env_path
         if length(sep_rs_separator) is 0 then
             _sep_fail("separator must not be empty")
         end
-        if length(sep_rs_separator) > MAX_TEXT_LENGTH then
-            _sep_fail("separator must be at most " + to_text(MAX_TEXT_LENGTH) + " characters")
+        if length(sep_rs_separator) > SEP_MAX_TEXT_LENGTH then
+            _sep_fail("separator must be at most " + to_text(SEP_MAX_TEXT_LENGTH) + " characters")
         end
         if text.index_of(sep_rs_separator, "\u0000") is not nothing then
             _sep_fail("separator must not contain NUL")
@@ -41,8 +60,8 @@ module sys_env_path
     end
 
     to _require_text_length(sep_rtl_value, sep_rtl_label)
-        if length(sep_rtl_value) > MAX_TEXT_LENGTH then
-            _sep_fail(sep_rtl_label + " must be at most " + to_text(MAX_TEXT_LENGTH) + " characters")
+        if length(sep_rtl_value) > SEP_MAX_TEXT_LENGTH then
+            _sep_fail(sep_rtl_label + " must be at most " + to_text(SEP_MAX_TEXT_LENGTH) + " characters")
         end
         give back sep_rtl_value
     end
@@ -159,8 +178,8 @@ module sys_env_path
         end
         if is_record(sep_nenv_environment) then
             set sep_nenv_names to keys(sep_nenv_environment)
-            if length(sep_nenv_names) > MAX_ENVIRONMENT_ENTRIES then
-                _sep_fail("environment must have at most " + to_text(MAX_ENVIRONMENT_ENTRIES) + " entries")
+            if length(sep_nenv_names) > SEP_MAX_ENVIRONMENT_ENTRIES then
+                _sep_fail("environment must have at most " + to_text(SEP_MAX_ENVIRONMENT_ENTRIES) + " entries")
             end
             set sep_nenv_values to []
             for each sep_nenv_name in sep_nenv_names
@@ -190,8 +209,8 @@ module sys_env_path
             give back _environment_from_parts(sep_nenv_names, sep_nenv_values)
         end
         if is_list(sep_nenv_environment) then
-            if length(sep_nenv_environment) > MAX_ENVIRONMENT_ENTRIES then
-                _sep_fail("environment must have at most " + to_text(MAX_ENVIRONMENT_ENTRIES) + " entries")
+            if length(sep_nenv_environment) > SEP_MAX_ENVIRONMENT_ENTRIES then
+                _sep_fail("environment must have at most " + to_text(SEP_MAX_ENVIRONMENT_ENTRIES) + " entries")
             end
             set sep_nenv_names to []
             set sep_nenv_values to []
@@ -223,6 +242,69 @@ module sys_env_path
         end
         _sep_fail("environment must be a record or a list")
         give back _environment_from_parts([], [])
+    end
+
+    to _validate_environment(sep_ve_environment)
+        if sep_ve_environment is nothing then
+            give back nothing
+        end
+        if is_record(sep_ve_environment) then
+            set sep_ve_names to keys(sep_ve_environment)
+            if length(sep_ve_names) > SEP_MAX_ENVIRONMENT_ENTRIES then
+                _sep_fail("environment must have at most " + to_text(SEP_MAX_ENVIRONMENT_ENTRIES) + " entries")
+            end
+            for each sep_ve_name in sep_ve_names
+                if not is_text(sep_ve_name) then
+                    _sep_fail("environment keys must be text")
+                end
+                _require_text_length(sep_ve_name, "environment key")
+                if text.index_of(sep_ve_name, "\u0000") is not nothing then
+                    _sep_fail("environment keys must not contain NUL")
+                end
+                if not _is_valid_name(sep_ve_name) then
+                    _sep_fail("invalid environment variable name '" + sep_ve_name + "'")
+                end
+                set sep_ve_raw to collections.field(sep_ve_environment, sep_ve_name)
+                if is_text(sep_ve_raw) then
+                    _require_text_length(sep_ve_raw, "environment value for '" + sep_ve_name + "'")
+                    if text.index_of(sep_ve_raw, "\u0000") is not nothing then
+                        _sep_fail("environment value for '" + sep_ve_name + "' must not contain NUL")
+                    end
+                else if not is_number(sep_ve_raw) then
+                    _sep_fail("environment value for '" + sep_ve_name + "' must be text or a number")
+                end
+            end
+            give back nothing
+        end
+        if is_list(sep_ve_environment) then
+            if length(sep_ve_environment) > SEP_MAX_ENVIRONMENT_ENTRIES then
+                _sep_fail("environment must have at most " + to_text(SEP_MAX_ENVIRONMENT_ENTRIES) + " entries")
+            end
+            for each sep_ve_item in sep_ve_environment
+                if not is_text(sep_ve_item) then
+                    _sep_fail("environment list entries must be text")
+                end
+                _require_text_length(sep_ve_item, "environment list entry")
+                set sep_ve_equals_at to text.index_of(sep_ve_item, "=")
+                if sep_ve_equals_at is nothing then
+                    _sep_fail("environment entry must contain '='")
+                end
+                if sep_ve_equals_at is 0 then
+                    _sep_fail("environment entry must have a non-empty name")
+                end
+                set sep_ve_name to text.slice(sep_ve_item, 0, sep_ve_equals_at)
+                if not _is_valid_name(sep_ve_name) then
+                    _sep_fail("invalid environment variable name '" + sep_ve_name + "'")
+                end
+                set sep_ve_raw to text.slice(sep_ve_item, sep_ve_equals_at + 1, length(sep_ve_item) - sep_ve_equals_at - 1)
+                if text.index_of(sep_ve_raw, "\u0000") is not nothing then
+                    _sep_fail("environment value for '" + sep_ve_name + "' must not contain NUL")
+                end
+            end
+            give back nothing
+        end
+        _sep_fail("environment must be a record or a list")
+        give back nothing
     end
 
     to _environment_lookup(sep_el_base, sep_el_overlay_names, sep_el_overlay_values, sep_el_name)
@@ -284,6 +366,8 @@ module sys_env_path
 
     to _tokens_range_text(sep_trt_tokens, sep_trt_start, sep_trt_offset, sep_trt_stop)
         set sep_trt_parts to []
+        set sep_trt_used to 0
+        set sep_trt_truncated to no
         set sep_trt_index to sep_trt_start
         while sep_trt_index < sep_trt_stop
             set sep_trt_token to sep_trt_tokens[sep_trt_index]
@@ -292,11 +376,29 @@ module sys_env_path
                 set sep_trt_from to sep_trt_offset
             end
             if sep_trt_from < length(sep_trt_token) then
-                append("sep_trt_parts", text.slice(sep_trt_token, sep_trt_from, length(sep_trt_token) - sep_trt_from))
+                set sep_trt_available to length(sep_trt_token) - sep_trt_from
+                set sep_trt_remaining to SEP_MAX_ERROR_FRAGMENT - sep_trt_used
+                set sep_trt_take to sep_trt_available
+                if sep_trt_take > sep_trt_remaining then
+                    set sep_trt_take to sep_trt_remaining
+                    set sep_trt_truncated to yes
+                end
+                if sep_trt_take > 0 then
+                    append("sep_trt_parts", text.slice(sep_trt_token, sep_trt_from, sep_trt_take))
+                    set sep_trt_used to sep_trt_used + sep_trt_take
+                end
+            end
+            if sep_trt_used >= SEP_MAX_ERROR_FRAGMENT then
+                set sep_trt_truncated to yes
+                break
             end
             set sep_trt_index to sep_trt_index + 1
         end
-        give back text.join(sep_trt_parts, "")
+        set sep_trt_result to text.join(sep_trt_parts, "")
+        if sep_trt_truncated then
+            set sep_trt_result to sep_trt_result + "..."
+        end
+        give back sep_trt_result
     end
 
     to _brace_close_map(sep_bcm_tokens)
@@ -337,10 +439,10 @@ module sys_env_path
                         skip
                     else if sep_bcm_next_first is "{" then
                         set sep_bcm_opens to sep_bcm_opens + 1
-                        if sep_bcm_opens > MAX_EXPANSION_OPERATIONS then
+                        if sep_bcm_opens > SEP_MAX_EXPANSION_OPERATIONS then
                             _sep_fail("variable expansion is too complex")
                         end
-                        if length(sep_bcm_stack) >= MAX_EXPANSION_OPERATIONS then
+                        if length(sep_bcm_stack) >= SEP_MAX_EXPANSION_OPERATIONS then
                             _sep_fail("variable expansion is too complex")
                         end
                         set sep_bcm_stack to collections.push_right(sep_bcm_stack, sep_bcm_index + 1)
@@ -489,8 +591,8 @@ module sys_env_path
 
     to _checked_output_length(sep_col_current, sep_col_addition)
         set sep_col_total to sep_col_current + length(sep_col_addition)
-        if sep_col_total > MAX_TEXT_LENGTH then
-            _sep_fail("expanded text must be at most " + to_text(MAX_TEXT_LENGTH) + " characters")
+        if sep_col_total > SEP_MAX_TEXT_LENGTH then
+            _sep_fail("expanded text must be at most " + to_text(SEP_MAX_TEXT_LENGTH) + " characters")
         end
         give back sep_col_total
     end
@@ -523,7 +625,7 @@ module sys_env_path
             give back sep_et_source
         end
         set sep_et_specials to text.count(sep_et_source, "$") + text.count(sep_et_source, "\\") + text.count(sep_et_source, "{") + text.count(sep_et_source, "}")
-        if sep_et_specials > MAX_EXPANSION_OPERATIONS then
+        if sep_et_specials > SEP_MAX_EXPANSION_OPERATIONS then
             _sep_fail("variable expansion is too complex")
         end
         set sep_et_tokens to _expansion_tokens(sep_et_source)
@@ -537,16 +639,25 @@ module sys_env_path
         set sep_et_overlay_names to []
         set sep_et_overlay_values to []
         set sep_et_operations to 0
+        set sep_et_assignment_copies to 0
         set sep_et_open_cursor to 0
         while length(sep_et_pending) > 0
             set sep_et_popped to collections.pop_right(sep_et_pending)
             set sep_et_pending to sep_et_popped.deque
             set sep_et_frame to sep_et_popped.value
             if sep_et_frame.kind is "assign" then
+                set sep_et_copy_length to sep_et_length - sep_et_frame.start_length
+                if sep_et_copy_length < 0 then
+                    set sep_et_copy_length to 0
+                end
+                set sep_et_assignment_copies to sep_et_assignment_copies + sep_et_copy_length
+                if sep_et_assignment_copies > sep_et_length + SEP_MAX_ASSIGNMENT_COPY_CHARS then
+                    _sep_fail("variable expansion assignment work is too complex")
+                end
                 set sep_et_assigned to _join_chunks_from(sep_et_chunks, sep_et_frame.start_chunk)
                 append("sep_et_overlay_names", sep_et_frame.name)
                 append("sep_et_overlay_values", sep_et_assigned)
-                if length(sep_et_overlay_names) >= ENVIRONMENT_OVERLAY_LIMIT then
+                if length(sep_et_overlay_names) >= SEP_ENVIRONMENT_OVERLAY_LIMIT then
                     set sep_et_folded to _environment_fold(sep_et_base, sep_et_base_names, sep_et_base_values, sep_et_overlay_names, sep_et_overlay_values)
                     set sep_et_base to sep_et_folded.base
                     set sep_et_base_names to sep_et_folded.names
@@ -560,7 +671,7 @@ module sys_env_path
                 while sep_et_token_index < sep_et_frame.stop_token
                     if sep_et_token_index > 0 then
                         set sep_et_operations to sep_et_operations + 1
-                        if sep_et_operations > MAX_EXPANSION_OPERATIONS then
+                        if sep_et_operations > SEP_MAX_EXPANSION_OPERATIONS then
                             _sep_fail("variable expansion is too complex")
                         end
                     end
@@ -633,7 +744,9 @@ module sys_env_path
                                     set sep_et_name to text.slice(sep_et_rest, 0, sep_et_name_end)
                                     set sep_et_entry to _environment_lookup(sep_et_base, sep_et_overlay_names, sep_et_overlay_values, sep_et_name)
                                     set sep_et_length to _checked_output_length(sep_et_length, sep_et_entry.value)
-                                    append("sep_et_chunks", sep_et_entry.value)
+                                    if sep_et_entry.value is not "" then
+                                        append("sep_et_chunks", sep_et_entry.value)
+                                    end
                                     set sep_et_remainder to text.slice(sep_et_rest, sep_et_name_end, length(sep_et_rest) - sep_et_name_end)
                                     if sep_et_remainder is not "" then
                                         set sep_et_length to _checked_output_length(sep_et_length, sep_et_remainder)
@@ -686,14 +799,16 @@ module sys_env_path
                                             break
                                         else if sep_et_outcome.kind is "assign" then
                                             set sep_et_pending to _push_text_frame(sep_et_pending, sep_et_tokens, sep_et_close, 1, sep_et_frame.stop_token)
-                                            set sep_et_pending to collections.push_right(sep_et_pending, {kind: "assign", name: sep_et_outcome.name, start_chunk: length(sep_et_chunks)})
+                                            set sep_et_pending to collections.push_right(sep_et_pending, {kind: "assign", name: sep_et_outcome.name, start_chunk: length(sep_et_chunks), start_length: sep_et_length})
                                             set sep_et_pending to _push_text_frame(sep_et_pending, sep_et_tokens, sep_et_outcome.start_token, sep_et_outcome.start_offset, sep_et_outcome.stop_token)
                                             set sep_et_token_index to sep_et_frame.stop_token
                                             set sep_et_offset to 0
                                             break
                                         else
                                             set sep_et_length to _checked_output_length(sep_et_length, sep_et_outcome.text)
-                                            append("sep_et_chunks", sep_et_outcome.text)
+                                            if sep_et_outcome.text is not "" then
+                                                append("sep_et_chunks", sep_et_outcome.text)
+                                            end
                                             set sep_et_token_index to sep_et_close
                                             set sep_et_offset to 1
                                         end
@@ -726,12 +841,12 @@ module sys_env_path
 
     to _checked_split(sep_cs_source, sep_cs_separator)
         set sep_cs_entries to text.count(sep_cs_source, sep_cs_separator) + 1
-        if sep_cs_entries > MAX_PATH_ENTRIES then
-            _sep_fail("path list must have at most " + to_text(MAX_PATH_ENTRIES) + " entries")
+        if sep_cs_entries > SEP_MAX_PATH_ENTRIES then
+            _sep_fail("path list must have at most " + to_text(SEP_MAX_PATH_ENTRIES) + " entries")
         end
         set sep_cs_result to text.split(sep_cs_source, sep_cs_separator)
-        if length(sep_cs_result) > MAX_PATH_ENTRIES then
-            _sep_fail("path list must have at most " + to_text(MAX_PATH_ENTRIES) + " entries")
+        if length(sep_cs_result) > SEP_MAX_PATH_ENTRIES then
+            _sep_fail("path list must have at most " + to_text(SEP_MAX_PATH_ENTRIES) + " entries")
         end
         give back sep_cs_result
     end
@@ -744,15 +859,15 @@ module sys_env_path
 
     to split_path(sep_sp_value)
         set sep_sp_source to _require_text(sep_sp_value, "path list")
-        give back _checked_split(sep_sp_source, DEFAULT_SEPARATOR)
+        give back _checked_split(sep_sp_source, SEP_DEFAULT_SEPARATOR)
     end
 
     to join_path_with(sep_jpw_entries, sep_jpw_separator)
         if not is_list(sep_jpw_entries) then
             _sep_fail("path entries must be a list")
         end
-        if length(sep_jpw_entries) > MAX_PATH_ENTRIES then
-            _sep_fail("path entries must have at most " + to_text(MAX_PATH_ENTRIES) + " entries")
+        if length(sep_jpw_entries) > SEP_MAX_PATH_ENTRIES then
+            _sep_fail("path entries must have at most " + to_text(SEP_MAX_PATH_ENTRIES) + " entries")
         end
         set sep_jpw_chosen to _require_separator(sep_jpw_separator)
         set sep_jpw_checked to []
@@ -770,8 +885,8 @@ module sys_env_path
                 set sep_jpw_total to sep_jpw_total + length(sep_jpw_chosen)
             end
             set sep_jpw_total to sep_jpw_total + length(sep_jpw_entry)
-            if sep_jpw_total > MAX_TEXT_LENGTH then
-                _sep_fail("joined path must be at most " + to_text(MAX_TEXT_LENGTH) + " characters")
+            if sep_jpw_total > SEP_MAX_TEXT_LENGTH then
+                _sep_fail("joined path must be at most " + to_text(SEP_MAX_TEXT_LENGTH) + " characters")
             end
             append("sep_jpw_checked", sep_jpw_entry)
             set sep_jpw_position to sep_jpw_position + 1
@@ -780,7 +895,7 @@ module sys_env_path
     end
 
     to join_path(sep_jp_entries)
-        give back join_path_with(sep_jp_entries, DEFAULT_SEPARATOR)
+        give back join_path_with(sep_jp_entries, SEP_DEFAULT_SEPARATOR)
     end
 
     to normalize(sep_n_path)
@@ -813,8 +928,8 @@ module sys_env_path
                 end
             end
             if sep_n_segment is not "" then
-                if length(sep_n_stack) >= MAX_PATH_ENTRIES then
-                    _sep_fail("path must have at most " + to_text(MAX_PATH_ENTRIES) + " components")
+                if length(sep_n_stack) >= SEP_MAX_PATH_ENTRIES then
+                    _sep_fail("path must have at most " + to_text(SEP_MAX_PATH_ENTRIES) + " components")
                 end
                 set sep_n_stack to collections.push_right(sep_n_stack, sep_n_segment)
             end
@@ -842,6 +957,10 @@ module sys_env_path
 
     to expand_vars(sep_ev_value, sep_ev_environment)
         set sep_ev_source to _require_text(sep_ev_value, "path")
+        if not text.contains(sep_ev_source, "$") and not text.contains(sep_ev_source, "\\") then
+            _validate_environment(sep_ev_environment)
+            give back sep_ev_source
+        end
         set sep_ev_state to _normalize_environment(sep_ev_environment)
         give back _expand_text(sep_ev_source, sep_ev_state.base, sep_ev_state.names, sep_ev_state.values)
     end
