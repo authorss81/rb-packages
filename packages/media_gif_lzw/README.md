@@ -5,6 +5,10 @@ data. The bit stream is packed least-significant-bit first, starts with a clear
 code, ends with an end-of-information code, grows codes up to twelve bits, and
 resets the dictionary whenever the table fills.
 
+The canonical source is `src/media_gif_lzw.rbl`; the original
+`src/media_gif_lzw.rb` is preserved unchanged for compatibility, and both are
+exposed through the `modules/` trees.
+
 ## Installation
 
 ```text

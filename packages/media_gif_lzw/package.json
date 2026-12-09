@@ -4,7 +4,7 @@
   "description": "Pure Redblue GIF variable-width LZW encoder and decoder with clear/EOI handling and dictionary reset.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/media_gif_lzw.rb",
+  "main": "src/media_gif_lzw.rbl",
   "keywords": ["redblue", "gif", "lzw", "compression", "codec", "media"],
   "concept_id": "media_media_gif_lzw"
 }

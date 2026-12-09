@@ -5,7 +5,8 @@ description = "Pure Redblue GIF variable-width LZW encoder and decoder with clea
 license = "MIT"
 concept_id = 'media_media_gif_lzw'
 authors = ["authorss81"]
-entry = "src/media_gif_lzw.rb"
+entry = "src/media_gif_lzw.rbl"
+main = "src/media_gif_lzw.rbl"
 
 [package.metadata]
 domain = "media"
