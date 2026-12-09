@@ -137,8 +137,9 @@ when the much larger `frequency / sample_rate` quotient is rounded to a double:
 for example, a quotient in `[2^51, 2^52)` rounds to a multiple of `0.5` cycles,
 which can erase a true drift such as `0.0409` and collapse a waveform to a
 constant. Because every increment is derived from the remainder and wrapped
-into `[0, 1)`, a huge integer quotient is harmless and no per-sample increment
-cap is needed. Large initial phases use a compensated multi-part decomposition
+into `[0, 1)`, a huge integer quotient is harmless: the old `2^52` quotient cap
+is retired, and validation now checks only that the remainder-based increment is
+finite. Large initial phases use a compensated multi-part decomposition
 of `2*pi`, so accepted phases up to the maximum magnitude retain their
 fractional-cycle position instead of collapsing to an integer or the wrong side
 of a duty/segment boundary. The direct division path is used only for
@@ -150,8 +151,11 @@ cycles cannot cause large-angle error or a degenerate constant waveform even
 when the rounded quotient has a very large integer part. Negative phases whose
 wrapped fractional part rounds up to exactly `1.0` are reduced to the largest
 double below one (`0.9999999999999999`), so a phase just below zero keeps the
-correct just-below-one cycle position and the square-wave duty sign. The phase
-argument itself remains capped by the maximum phase magnitude above.
+correct just-below-one cycle position and the square-wave duty sign. The same
+guard covers negative sub-ULP phases whose division by `2*pi` underflows to
+negative zero: they reduce to `0.9999999999999999` instead of `0`, preserving
+the negative sign for sine, square, and triangle output. The phase argument
+itself remains capped by the maximum phase magnitude above.
 
 ## Attribution
 
@@ -174,4 +178,5 @@ rb test tests/media_pcm_wave_limits_test.rb
 rb test tests/media_pcm_wave_stress_test.rb
 rb test tests/media_pcm_wave_edge_test.rbl
 rb test tests/media_pcm_wave_extra_test.rbl
+rb test tests/media_pcm_wave_subulp_test.rbl
 ```

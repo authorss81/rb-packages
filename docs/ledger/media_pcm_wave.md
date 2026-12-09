@@ -1,10 +1,12 @@
-# media_pcm_wave — Slice 3 Hardening Ledger
+# media_pcm_wave — Slice 3/4 Hardening Ledger
 
-Package: `packages/media_pcm_wave` (pkg-media.graphics.pcm-145)
+Package: `packages/media_pcm_wave` (pkg-media.graphics.pcm-145 and
+pkg-media.graphics.pcm-155)
 Concept id: `media.graphics.pcm_wave`
-Scope: Slice 3 hardening. Existing public API and all 25 original tests are
-preserved unchanged. New edge-case, malformed-input, spec-compliance, and
-bounded stress coverage was added.
+Scope: Slice 3 and Slice 4 hardening. Existing public API and every existing
+test are preserved unchanged. New edge-case, malformed-input, spec-compliance,
+subnormal-phase, and bounded stress coverage is added without removing any
+working behavior.
 
 ## Changes
 
@@ -221,6 +223,40 @@ README now documents non-finite rejection and the inclusive resource limits.
   expected instead of returning constant `1` values.
 - Verified `ops-core/verify.sh media_pcm_wave` exits 0 for all six test files.
 
+## Slice 4 hardening (pkg-media.graphics.pcm-155)
+
+Goal: harden `_mpw_wrap01` / phase reduction so negative sub-ULP phases keep
+the correct square-wave duty sign, add regressions across all three waveforms,
+and reconcile or retire the obsolete `2^52` quotient cap against the
+remainder-based increment.
+
+- Found and fixed the remaining sign-loss path. A negative radian phase small
+  enough that `phase / (2*pi)` underflows to negative zero used to reduce to
+  cycle `0`, flipping the square wave high and giving sine/triangle a zero
+  instead of a negative value. `_mpw_reduce_phase` now detects the underflow
+  quotient (`quotient is 0` with a negative phase or remainder) and returns
+  `MPW_NEXT_BELOW_ONE` (`0.9999999999999999`), so the just-below-zero sign is
+  preserved for sine, square, and triangle samples.
+- The same guard is applied on both the direct small-phase path and the
+  compensated large-phase path, and it deliberately does not trigger for exact
+  negative multiples of `2*pi` (for example `-2*pi` and `-4*pi`) or signed
+  zero, which continue to reduce to `0`.
+- Retired the obsolete `2^52` quotient cap from `_mpw_check_cycle_precision`.
+  It no longer computes or limits the `frequency / sample_rate` quotient; it
+  now validates the actual remainder-based increment
+  `(frequency mod sample_rate) / sample_rate` for finiteness. Quotients far
+  above `2^52` are accepted because the wrapped remainder still carries the
+  fractional cycle.
+- Added `tests/media_pcm_wave_subulp_test.rbl` with 10 regressions covering
+  direct `_mpw_wrap01` on negative subnormal cycles (including interior
+  subnormals and signed zero), phase reduction across the subnormal radian
+  range and the quotient-underflow boundary, square duty boundaries,
+  sine/triangle signs, exact-multiple and signed-zero non-regression, positive
+  sub-ULP leading-edge behavior, acceptance of a quotient far above the
+  retired `2^52` cap with independently computed sine/triangle references, and
+  sub-ULP sign preservation in a non-zero-frequency buffer.
+- No public API, defaults, caps, or existing passing behavior was removed.
+
 ## Tests
 
 - `tests/media_pcm_wave_test.rb` — existing 25 tests (unchanged, passing).
@@ -262,12 +298,15 @@ README now documents non-finite rejection and the inclusive resource limits.
   Rounds 3 and 5 above (canonical `.rbl` for new files).
 - `tests/media_pcm_wave_extra_test.rbl` — 7 added edge-compliance tests
   described in Round 6 above (canonical `.rbl` for new files).
+- `tests/media_pcm_wave_subulp_test.rbl` — 10 Slice 4 regressions described in
+  the Slice 4 section above (canonical `.rbl` for new files).
 
 ## Verification
 
-- `rb test` for all six files: 111/111 passing (25 + 49 + 3 + 9 + 18 + 7).
+- `rb test` for all seven files: 121/121 passing
+  (25 + 49 + 3 + 9 + 18 + 7 + 10).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (6 test file(s))`.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (7 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 

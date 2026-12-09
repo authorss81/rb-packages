@@ -131,9 +131,9 @@ module media_pcm_wave
         if mpw_cp_count <= 1 then
             give back nothing
         end
-        set mpw_cp_increment to mpw_cp_frequency / mpw_cp_rate
+        set mpw_cp_increment to (mpw_cp_frequency mod mpw_cp_rate) / mpw_cp_rate
         if not _mpw_is_finite(mpw_cp_increment) then
-            _mpw_fail("frequency / sample_rate must be finite")
+            _mpw_fail("phase increment must be finite")
         end
         give back nothing
     end
@@ -204,7 +204,12 @@ module media_pcm_wave
     to _mpw_reduce_phase(phase)
         set mpw_rp_phase to _mpw_phase(phase, "phase")
         if math.abs(mpw_rp_phase) <= MPW_DIRECT_PHASE_LIMIT then
-            give back _mpw_wrap01(mpw_rp_phase / MPW_TWO_PI)
+            set mpw_rp_quotient to mpw_rp_phase / MPW_TWO_PI
+            set mpw_rp_cycle to _mpw_wrap01(mpw_rp_quotient)
+            if mpw_rp_cycle is 0 and mpw_rp_phase < 0 and mpw_rp_quotient is 0 then
+                give back MPW_NEXT_BELOW_ONE
+            end
+            give back mpw_rp_cycle
         end
         set mpw_rp_turns to math.round(mpw_rp_phase / MPW_TWO_PI)
         set mpw_rp_remainder to mpw_rp_phase - mpw_rp_turns * MPW_TWO_PI_0
@@ -212,7 +217,12 @@ module media_pcm_wave
         set mpw_rp_remainder to mpw_rp_remainder - mpw_rp_turns * MPW_TWO_PI_2
         set mpw_rp_remainder to mpw_rp_remainder - mpw_rp_turns * MPW_TWO_PI_3
         set mpw_rp_remainder to mpw_rp_remainder - mpw_rp_turns * MPW_TWO_PI_4
-        give back _mpw_wrap01(mpw_rp_remainder / MPW_TWO_PI)
+        set mpw_rp_quotient to mpw_rp_remainder / MPW_TWO_PI
+        set mpw_rp_cycle to _mpw_wrap01(mpw_rp_quotient)
+        if mpw_rp_cycle is 0 and mpw_rp_remainder < 0 and mpw_rp_quotient is 0 then
+            give back MPW_NEXT_BELOW_ONE
+        end
+        give back mpw_rp_cycle
     end
 
     to sine_wave(frequency, sample_rate, duration, amplitude, phase)
