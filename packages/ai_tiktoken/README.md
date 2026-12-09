@@ -163,7 +163,9 @@ wrong:
 - Pair keys are length-prefixed, so tokens that themselves contain NUL bytes
   cannot collide with a different token pair.
 - Byte-level detection recognizes a complete 256-token alphabet in list, pair,
-  and record vocabulary shapes.
+  and record vocabulary shapes. For a record, the alphabet must be complete on
+  one side (all token keys or all token values); a set of sentinels split across
+  keys and values is not treated as byte level.
 - `split_pattern`, `encode_bpe`, and text input to `count_tokens` accept at most
   1,000,000 characters; larger inputs raise a catchable error.
 - A list passed to `count_tokens` still validates the vocabulary, merges, and
@@ -173,7 +175,13 @@ wrong:
 - Invalid, overlong, surrogate, out-of-range, and truncated UTF-8 byte
   sequences decode to `U+FFFD` without raising.
 - Stress tests cover long text round trips, large invalid-byte runs, and
-  iterative merge chains of 1,000 merges without quadratic map copies.
+  iterative merge chains of 2,000 merges without quadratic map copies.
+- Option aliases are case-insensitive, `mode` takes precedence over `by`, and an
+  explicit pattern argument takes precedence over an option pattern. Text
+  patterns and pattern lists are accepted by `encode_bpe` alongside records.
+- Tokens that contain NUL bytes can be merged safely because pair keys are
+  length-prefixed; numeric-key records and list-of-record vocabularies round
+  trip through encode and decode.
 
 ## Error behavior
 
@@ -197,5 +205,8 @@ expect caught to be yes
 Run the package tests from this directory:
 
 ```sh
-rb test tests/ai_tiktoken_test.rb
+rb test tests/
 ```
+
+The suite includes the original `.rb` contract tests plus canonical `.rbl`
+pre-tokenization, hardening, stress, and edge-case tests (74 tests total).

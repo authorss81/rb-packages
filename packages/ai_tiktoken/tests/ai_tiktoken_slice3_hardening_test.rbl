@@ -445,3 +445,67 @@ test "the one million character boundary is enforced without processing"
     set at_limit to join(allowed, "")
     expect T.split_pattern(at_limit) to be [at_limit]
 end
+
+test "byte level detection needs one complete record orientation"
+    import ai_tiktoken to T
+    set sentinels to []
+    set b to 0
+    while b < 256
+        append("sentinels", T.decode_bpe([b], nothing, {byte_level: no}))
+        set b to b + 1
+    end
+    set forward_names to []
+    set forward_values to []
+    set reverse_names to []
+    set reverse_values to []
+    set i to 0
+    while i < 256
+        append("forward_names", sentinels[i])
+        append("forward_values", i)
+        append("reverse_names", to_text(i))
+        append("reverse_values", sentinels[i])
+        set i to i + 1
+    end
+    set forward to collections.namedtuple(forward_names, forward_values)
+    set reverse to collections.namedtuple(reverse_names, reverse_values)
+    expect T._tk_looks_byte_level(forward) to be yes
+    expect T._tk_looks_byte_level(reverse) to be yes
+    set mixed_names to []
+    set mixed_values to []
+    set i to 0
+    while i < 128
+        append("mixed_names", sentinels[i])
+        append("mixed_values", sentinels[i + 128])
+        set i to i + 1
+    end
+    set i to 0
+    while i < 128
+        append("mixed_names", "k" + to_text(i))
+        append("mixed_values", "v" + to_text(i))
+        set i to i + 1
+    end
+    set mixed to collections.namedtuple(mixed_names, mixed_values)
+    expect T._tk_looks_byte_level(mixed) to be no
+end
+
+test "empty patterns split multibyte text by code point"
+    import ai_tiktoken to T
+    expect T.split_pattern("😀") to be ["😀"]
+    expect T.split_pattern("héllo", "") to be ["h", "é", "l", "l", "o"]
+    expect T.split_pattern("日本", "") to be ["日", "本"]
+    expect T.split_pattern("a😀b", {pattern: ""}) to be ["a", "😀", "b"]
+    expect T.split_pattern("a😀b", {pattern: []}) to be ["a", "😀", "b"]
+end
+
+test "escaped literal delimiters cover the remaining regex metacharacters"
+    import ai_tiktoken to T
+    expect T.split_pattern("a$b$c", "\\$") to be ["a", "b", "c"]
+    expect T.split_pattern("a^b^c", "\\^") to be ["a", "b", "c"]
+    expect T.split_pattern("a|b|c", "\\|") to be ["a", "b", "c"]
+    expect T.split_pattern("a[b[c", "\\[") to be ["a", "b", "c"]
+    expect T.split_pattern("a]b]c", "\\]") to be ["a", "b", "c"]
+    expect T.split_pattern("a{b{c", "\\{") to be ["a", "b", "c"]
+    expect T.split_pattern("a}b}c", "\\}") to be ["a", "b", "c"]
+    expect T.split_pattern("a(b(c", "\\(") to be ["a", "b", "c"]
+    expect T.split_pattern("a)b)c", "\\)") to be ["a", "b", "c"]
+end

@@ -243,15 +243,23 @@ module ai_tiktoken
         if is_record(vocab) then
             set tk_lb_keys to keys(vocab)
             set tk_lb_values to values(vocab)
-            if length(tk_lb_keys) + length(tk_lb_values) < 256 then
+            if length(tk_lb_keys) < 256 and length(tk_lb_values) < 256 then
                 give back no
             end
+            set tk_lb_keys_complete to yes
+            set tk_lb_values_complete to yes
             for each tk_lb_sentinel in tk_lb_sentinels
-                if not _tk_contains_value(tk_lb_keys, tk_lb_sentinel) and not _tk_contains_value(tk_lb_values, tk_lb_sentinel) then
-                    give back no
+                if not _tk_contains_value(tk_lb_keys, tk_lb_sentinel) then
+                    set tk_lb_keys_complete to no
+                end
+                if not _tk_contains_value(tk_lb_values, tk_lb_sentinel) then
+                    set tk_lb_values_complete to no
                 end
             end
-            give back yes
+            if tk_lb_keys_complete is yes or tk_lb_values_complete is yes then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

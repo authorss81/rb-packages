@@ -42,6 +42,11 @@ decode lossiness are unchanged.
   path operates on the UTF-8 byte list and converts byte runs back to text, so
   ASCII splitting is linear. Non-ASCII input retains the existing Unicode
   regex path.
+- Record-shaped byte-level detection now requires one complete 256-sentinel
+  orientation. Previously the record branch accepted a vocab whose keys and
+  values together covered all sentinels even when neither side alone formed the
+  full alphabet, contradicting the documented "complete 256-token alphabet"
+  rule. A union-only record is now correctly rejected as non-byte-level.
 - All existing validation for vocabularies, merges, token lists, options, merge
   keys, byte-level alphabets, malformed UTF-8, and the input cap is unchanged.
 
@@ -71,16 +76,26 @@ Added canonical `.rbl` suites:
   cases for contractions, all Unicode whitespace families, combining marks, NUL,
   escaped literal delimiters, auto/default modes, `pattern: nothing`, vocabulary
   and option aliases, byte-level round trips, and token-list counting.
-- `tests/ai_tiktoken_slice3_hardening_test.rbl` (11 tests) — unknown mode and
+- `tests/ai_tiktoken_slice3_hardening_test.rbl` (14 tests) — unknown mode and
   option rejection; malformed patterns, vocabularies, merges, merge ranks, and
   token lists; numeric-text id acceptance; record and pair merge forms; full vs
-  partial byte-level alphabet detection; invalid UTF-8 recovery; exact
-  one-million-character cap plus over-cap rejection; and post-failure reuse.
+  partial and mixed-orientation byte-level alphabet detection; multibyte empty
+  pattern splitting; all escaped regex metacharacters as literal delimiters;
+  invalid UTF-8 recovery; exact one-million-character cap plus over-cap
+  rejection; and post-failure reuse.
 - `tests/ai_tiktoken_slice3_stress_test.rbl` (5 tests) — 100k ASCII default
   split, 20k ASCII BPE encode/decode/count round trip, 100k invalid-byte
   recovery, 500 repeated failure/success cycles, and a 2000-step merge chain.
+- `tests/ai_tiktoken_slice3_edgecases_test.rbl` (10 tests) — case-insensitive
+  mode/by aliases with `mode` precedence, explicit-pattern precedence over an
+  option pattern, text/empty/list encode patterns, NUL-bearing merged tokens
+  resolved through length-prefixed pair keys, numeric-key and list-of-record
+  vocabulary orientations, list-input validation in `count_tokens`, maximal
+  subpart lossy UTF-8 recovery at boundary code points, missing-token errors
+  after a merge, text-options rejection in `split_pattern`, and reordered or
+  duplicated sentinels in byte-level detection.
 
-Total: 61 tests across the original and new suites.
+Total: 74 tests across the original and new suites.
 
 ## Known limitation
 
