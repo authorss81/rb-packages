@@ -9,6 +9,37 @@
 // binding.
 
 module net_hostname_validate
+    constant NHV_MAX_INPUT_TEXT to 1024
+    constant NHV_ASCII_WHITESPACE to " \t\n\r"
+
+    to nhv_is_ascii_whitespace(iw_character)
+        if iw_character is "" then
+            give back no
+        end
+        if text.index_of(NHV_ASCII_WHITESPACE, iw_character) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to nhv_trim_ascii(ta_value)
+        set ta_start to 0
+        set ta_end to length(ta_value)
+        while ta_start < ta_end
+            if not nhv_is_ascii_whitespace(text.slice(ta_value, ta_start, 1)) then
+                break
+            end
+            set ta_start to ta_start + 1
+        end
+        while ta_end > ta_start
+            if not nhv_is_ascii_whitespace(text.slice(ta_value, ta_end - 1, 1)) then
+                break
+            end
+            set ta_end to ta_end - 1
+        end
+        give back text.slice(ta_value, ta_start, ta_end - ta_start)
+    end
+
     to nhv_char_code(cc_character)
         set cc_bytes to bytes_from_text(cc_character)
         if length(cc_bytes) is 1 then
@@ -171,7 +202,68 @@ module net_hostname_validate
         give back no
     end
 
+    to nhv_is_noncharacter(nc_code)
+        if nc_code >= 64976 and nc_code <= 65007 then
+            give back yes
+        end
+        if nc_code >= 65534 and nc_code <= 65535 then
+            give back yes
+        end
+        if nc_code >= 131070 and nc_code <= 131071 then
+            give back yes
+        end
+        if nc_code >= 196606 and nc_code <= 196607 then
+            give back yes
+        end
+        if nc_code >= 262142 and nc_code <= 262143 then
+            give back yes
+        end
+        if nc_code >= 327678 and nc_code <= 327679 then
+            give back yes
+        end
+        if nc_code >= 393214 and nc_code <= 393215 then
+            give back yes
+        end
+        if nc_code >= 458750 and nc_code <= 458751 then
+            give back yes
+        end
+        if nc_code >= 524286 and nc_code <= 524287 then
+            give back yes
+        end
+        if nc_code >= 589822 and nc_code <= 589823 then
+            give back yes
+        end
+        if nc_code >= 655358 and nc_code <= 655359 then
+            give back yes
+        end
+        if nc_code >= 720894 and nc_code <= 720895 then
+            give back yes
+        end
+        if nc_code >= 786430 and nc_code <= 786431 then
+            give back yes
+        end
+        if nc_code >= 851966 and nc_code <= 851967 then
+            give back yes
+        end
+        if nc_code >= 917502 and nc_code <= 917503 then
+            give back yes
+        end
+        if nc_code >= 983038 and nc_code <= 983039 then
+            give back yes
+        end
+        if nc_code >= 1048574 and nc_code <= 1048575 then
+            give back yes
+        end
+        if nc_code >= 1114110 and nc_code <= 1114111 then
+            give back yes
+        end
+        give back no
+    end
+
     to nhv_is_forbidden_code(fbd_code)
+        if fbd_code < 0 then
+            give back yes
+        end
         if nhv_is_control_code(fbd_code) then
             give back yes
         end
@@ -187,10 +279,7 @@ module net_hostname_validate
         if fbd_code is 12290 then
             give back yes
         end
-        if fbd_code >= 64976 and fbd_code <= 65007 then
-            give back yes
-        end
-        if fbd_code >= 65534 and fbd_code <= 65535 then
+        if nhv_is_noncharacter(fbd_code) then
             give back yes
         end
         give back no
@@ -841,6 +930,9 @@ module net_hostname_validate
         if not is_text(sh_name) then
             give back {ok: no, body: "", trailing: no, labels: []}
         end
+        if length(sh_name) > NHV_MAX_INPUT_TEXT then
+            give back {ok: no, body: "", trailing: no, labels: []}
+        end
         if length(sh_name) is 0 then
             give back {ok: no, body: "", trailing: no, labels: []}
         end
@@ -898,7 +990,10 @@ module net_hostname_validate
         if not is_text(name) then
             give back nothing
         end
-        set hn_trimmed to text.trim(name)
+        if length(name) > NHV_MAX_INPUT_TEXT then
+            give back nothing
+        end
+        set hn_trimmed to nhv_trim_ascii(name)
         set hn_ascii to hostname_to_ascii(hn_trimmed)
         if hn_ascii is nothing then
             give back nothing

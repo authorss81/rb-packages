@@ -50,9 +50,11 @@ net_hostname_validate.hostname_to_ascii("bad..example")   // nothing
 ### `hostname_normalize(name)`
 
 Returns a canonical lowercase ASCII hostname for comparisons and cache keys:
-surrounding whitespace is trimmed, the name is converted with
-`hostname_to_ascii`, and one trailing dot is removed. The root name normalizes
-to `"."`. Invalid names return `nothing`.
+surrounding ASCII space, tab, carriage return, and line feed are trimmed, the
+name is converted with `hostname_to_ascii`, and one trailing dot is removed.
+The root name normalizes to `"."`. Other Unicode whitespace and ASCII vertical
+tab/form feed are not trimmed and cause the input to be rejected. Invalid names
+return `nothing`.
 
 ```redblue
 net_hostname_validate.hostname_normalize("  Example.COM.  ") // "example.com"
@@ -107,6 +109,12 @@ net_hostname_validate.hostname_is_valid(" bad.example")      // no
   decomposed sequences are rejected instead of being normalized.
 - `hostname_split_labels` applies the same per-label and 253-octet total-name
   limits as `hostname_to_ascii`, including after Unicode labels are encoded.
+- Inputs longer than 1024 characters are rejected before label scanning. This
+  is far above the largest valid hostname and bounds work on pathological
+  input.
+- Raw C0, DEL, C1, format, private-use, noncharacter, and bidi control code
+  points are rejected inside labels. Unicode dot and slash look-alikes are not
+  treated as separators.
 
 ## Tests
 
@@ -114,7 +122,9 @@ Run from the package directory:
 
 ```bash
 rb test tests/net_hostname_validate_test.rb
+rb test tests/net_hostname_validate_hardening_test.rbl
 ```
+
 
 ## License
 

@@ -1,6 +1,6 @@
 {
   "name": "net_hostname_validate",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pure Redblue hostname validation, normalization, label splitting, and IDNA to-ASCII conversion.",
   "author": "authorss81",
   "license": "MIT",
