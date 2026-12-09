@@ -864,3 +864,91 @@ test "hardening stress: adversarial text never crashes public helpers"
         set index to index + 1
     end
 end
+
+test "hardening: parse_cidr record inputs honor explicit prefix agreement"
+    import net_ipv4_cidr
+    set text_record to net_ipv4_cidr.parse_cidr({ip: "192.168.1.10/24"}, 24)
+    expect text_record.prefix to be 24
+    expect text_record.network to be "192.168.1.0"
+    expect text_record.broadcast to be "192.168.1.255"
+    expect text_record.ip to be [192, 168, 1, 10]
+    expect net_ipv4_cidr.parse_cidr({ip: "192.168.1.10/24"}, 16) to be nothing
+    set masked to net_ipv4_cidr.parse_cidr({ip: "192.168.1.10/255.255.255.0"}, 24)
+    expect masked.cidr to be "192.168.1.0/24"
+    expect net_ipv4_cidr.parse_cidr({ip: "192.168.1.10/255.255.255.0"}, 23) to be nothing
+    set hostmasked to net_ipv4_cidr.parse_cidr({address: "192.168.1.10/0.0.0.255"}, 24)
+    expect hostmasked.network to be "192.168.1.0"
+    expect hostmasked.broadcast to be "192.168.1.255"
+    expect net_ipv4_cidr.parse_cidr({address: "192.168.1.10/0.0.0.255"}, 16) to be nothing
+    set nested to net_ipv4_cidr.parse_cidr({ip: {ip: "10.20.30.40/12"}}, 12)
+    expect nested.network to be "10.16.0.0"
+    expect nested.broadcast to be "10.31.255.255"
+    expect net_ipv4_cidr.parse_cidr({ip: {ip: "10.20.30.40/12"}}, 8) to be nothing
+    set plain to net_ipv4_cidr.parse_cidr({ip: "192.168.1.10"}, 24)
+    expect plain.network to be "192.168.1.0"
+    set octets to net_ipv4_cidr.parse_cidr({octets: [192, 0, 2, 5]}, 30)
+    expect octets.network to be "192.0.2.4"
+    expect octets.broadcast to be "192.0.2.7"
+    expect net_ipv4_cidr.parse_cidr({ip: "192.168.1.10/24"}, 33) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "192.168.1.10/24"}, -1) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "192.168.1.10/24"}, "x") to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "192.168.1.10/33"}, 33) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "bad/24"}, 24) to be nothing
+    expect net_ipv4_cidr.parse_cidr({dir: "x"}, 24) to be nothing
+    expect net_ipv4_cidr.cidr_to_text({ip: "192.168.1.10/24"}, 24) to be "192.168.1.0/24"
+    expect net_ipv4_cidr.cidr_to_text({ip: "192.168.1.10/24"}, 8) to be nothing
+    expect net_ipv4_cidr.network_addr({ip: "10.20.30.40/12"}, 12) to be "10.16.0.0"
+    expect net_ipv4_cidr.broadcast_addr({ip: "10.20.30.40/12"}, 12) to be "10.31.255.255"
+    expect net_ipv4_cidr.network_addr({ip: "10.20.30.40/12"}, 16) to be nothing
+    expect net_ipv4_cidr.is_valid_cidr({ip: "10.20.30.40/12"}, 12) to be yes
+    expect net_ipv4_cidr.is_valid_cidr({ip: "10.20.30.40/12"}, 16) to be no
+    expect net_ipv4_cidr.contains({ip: "10.0.0.0/8"}, "10.1.2.3", 8) to be yes
+    expect net_ipv4_cidr.contains({ip: "10.0.0.0/8"}, "10.1.2.3", 16) to be no
+end
+
+test "hardening: record and list prefixes must agree with an explicit prefix"
+    import net_ipv4_cidr
+    set record_prefix to net_ipv4_cidr.parse_cidr({ip: "192.168.1.10", prefix: 24}, 24)
+    expect record_prefix.prefix to be 24
+    expect record_prefix.network to be "192.168.1.0"
+    expect record_prefix.broadcast to be "192.168.1.255"
+    expect net_ipv4_cidr.parse_cidr({ip: "192.168.1.10", prefix: 24}, 16) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "192.168.1.10", prefix: "x"}, 24) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "192.168.1.10", prefix: 24}, 33) to be nothing
+    set alias_record to net_ipv4_cidr.parse_cidr({ip: "10.20.30.40", prefix_len: 12}, "12")
+    expect alias_record.network to be "10.16.0.0"
+    expect net_ipv4_cidr.parse_cidr({ip: "10.20.30.40", prefix_len: 12}, 8) to be nothing
+    set bits_record to net_ipv4_cidr.parse_cidr({address: "172.16.5.4", bits: 12}, 12)
+    expect bits_record.broadcast to be "172.31.255.255"
+    expect net_ipv4_cidr.parse_cidr({address: "172.16.5.4", bits: 12}, 16) to be nothing
+    set nested to net_ipv4_cidr.parse_cidr({ip: {ip: "1.2.3.4", prefix: 24}}, 24)
+    expect nested.network to be "1.2.3.0"
+    expect net_ipv4_cidr.parse_cidr({ip: {ip: "1.2.3.4", prefix: 24}}, 16) to be nothing
+    set list_block to net_ipv4_cidr.parse_cidr([[10, 0, 0, 0], 8], 8)
+    expect list_block.network to be "10.0.0.0"
+    expect list_block.broadcast to be "10.255.255.255"
+    expect net_ipv4_cidr.parse_cidr([[10, 0, 0, 0], 8], 16) to be nothing
+    expect net_ipv4_cidr.parse_cidr([[10, 0, 0, 0], 33], 8) to be nothing
+    expect net_ipv4_cidr.parse_cidr([[10, 0, 0, 0], 8], 33) to be nothing
+    set list_nested to net_ipv4_cidr.parse_cidr([[10, 20, 30, 40], 12], 12)
+    expect list_nested.network to be "10.16.0.0"
+    expect list_nested.broadcast to be "10.31.255.255"
+    expect net_ipv4_cidr.parse_cidr([[10, 20, 30, 40], 12], 8) to be nothing
+    set cidr_only to net_ipv4_cidr.parse_cidr({cidr: "192.0.2.5/30"})
+    expect cidr_only.prefix to be 30
+    expect cidr_only.network to be "192.0.2.4"
+    expect net_ipv4_cidr.parse_cidr({cidr: "192.0.2.5/30"}, 30).broadcast to be "192.0.2.7"
+    expect net_ipv4_cidr.parse_cidr({cidr: "192.0.2.5/30"}, 24) to be nothing
+    expect net_ipv4_cidr.parse_ip({cidr: "192.0.2.5/30"}) to be [192, 0, 2, 5]
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", prefix: 24}, 24) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", prefix: 24}, 16) to be nothing
+    expect net_ipv4_cidr.parse_ip({ip: {ip: "1.2.3.4", prefix: 24}}, 16) to be nothing
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", prefix: 24}) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", prefix: "x"}, 24) to be nothing
+    expect net_ipv4_cidr.network_addr({ip: "192.168.1.10", prefix: 24}, 24) to be "192.168.1.0"
+    expect net_ipv4_cidr.network_addr({ip: "192.168.1.10", prefix: 24}, 16) to be nothing
+    expect net_ipv4_cidr.cidr_to_text({cidr: "10.20.30.40/12"}, 12) to be "10.16.0.0/12"
+    expect net_ipv4_cidr.cidr_to_text({cidr: "10.20.30.40/12"}, 8) to be nothing
+    expect net_ipv4_cidr.contains({ip: "10.0.0.0", prefix: 8}, "10.1.2.3", 8) to be yes
+    expect net_ipv4_cidr.contains({ip: "10.0.0.0", prefix: 8}, "10.1.2.3", 16) to be no
+end

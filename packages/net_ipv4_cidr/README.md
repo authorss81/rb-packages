@@ -126,7 +126,12 @@ raw characters. Only the four ASCII whitespace characters are trimmed at text
 boundaries; non-breaking, line-separator, ideographic, and other Unicode spaces
 are not treated as surrounding whitespace. Records whose `ip`/`address` field
 contains CIDR text are validated against an explicit record prefix using the
-same agreement rule.
+same agreement rule, and also against an explicit `parse_cidr`/`parse_ip`
+prefix argument (including nested record forms and netmask/hostmask suffixes).
+Record prefix fields, nested records, and two-element `[address, prefix]` list
+forms must also agree with an explicit prefix. A record with a plain address and
+an explicit prefix argument is still built using that argument. Records that
+carry only a `cidr` text field are accepted as complete blocks.
 
 ## Tests
 

@@ -38,6 +38,24 @@ symlink):
   the explicit-prefix agreement rule. `parse_ip({ip: "1.2.3.4/24"}, 16)` returns
   `nothing` instead of silently ignoring the mismatch, while matching prefixes,
   netmask/hostmask suffixes, and plain records behave as before.
+- `parse_cidr` (through `ncid_resolve_cidr`) now applies the same rule when a
+  record and a separate explicit prefix argument are supplied. A record whose
+  `ip`/`address` field carries CIDR text, including nested record forms and
+  netmask/hostmask suffixes, must agree with the argument. For example,
+  `parse_cidr({ip: "1.2.3.4/24"}, 24)` returns a `/24` block while
+  `parse_cidr({ip: "1.2.3.4/24"}, 16)` returns `nothing`. Records with a plain
+  address and an explicit argument still build using that argument, so the
+  `network_addr`, `broadcast_addr`, `cidr_to_text`, `is_valid_cidr`, and
+  `contains` helpers gain the same consistency without changing their shapes.
+- Extended the explicit-prefix agreement rule to every prefix-carrying input
+  shape: record `prefix`/`prefix_len`/`prefix_length`/`bits` fields, nested
+  records, and two-element `[address, prefix]` list forms. A mismatched or
+  malformed embedded prefix now returns `nothing` instead of being silently
+  overridden by the argument. `parse_ip` applies the same record-prefix check.
+- Records that expose only a `cidr` text field (for example
+  `{cidr: "192.0.2.5/30"}`) are now accepted by `parse_cidr`, `parse_ip`, and
+  the helpers derived from them, so block records without a separate `ip`
+  field round-trip cleanly.
 
 No public signatures, return shapes, or documented valid inputs were removed.
 
@@ -45,8 +63,8 @@ No public signatures, return shapes, or documented valid inputs were removed.
 
 `tests/net_ipv4_cidr_test.rb`:
 
-- Existing 27 tests are unchanged and passing.
-- 11 new tests:
+- Existing tests are unchanged and passing.
+- 13 new tests:
   - ASCII-only boundary trimming with Unicode whitespace rejection;
   - explicit prefix versus embedded CIDR/netmask/hostmask agreement;
   - record forms (including nested records) honoring explicit-prefix agreement;
@@ -67,11 +85,18 @@ No public signatures, return shapes, or documented valid inputs were removed.
     invariants;
   - 400 deterministic adversarial-text fuzz cases over digits, dots, slashes,
     signs, spaces, letters, and colons, asserting that helpers return
-    `nothing`/`no` or well-formed results without raising.
+    `nothing`/`no` or well-formed results without raising;
+  - record plus explicit-prefix agreement for `parse_cidr` and its derived
+    helpers, covering matching and mismatched CIDR/netmask/hostmask suffixes,
+    nested records, plain addresses, octet lists, invalid prefixes, and
+    missing address fields;
+  - explicit-prefix agreement for record prefix fields, nested records,
+    two-element list forms, `cidr`-only records, and the derived `parse_ip`,
+    `network_addr`, `cidr_to_text`, and `contains` helpers.
 
 ## Verification
 
-- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_test.rb`: 38/38 passing,
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_test.rb`: 40/40 passing,
   exit 0.
 - `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
   `[PASS] Package 'net_ipv4_cidr' passed delta verification (1 test file(s)).`
