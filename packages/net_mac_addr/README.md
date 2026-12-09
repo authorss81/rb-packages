@@ -13,8 +13,10 @@ with every octet in the range `0` to `255`.
 
 ### `parse_mac(value)`
 
-Parses text into a MAC-48 or EUI-64 octet list. Surrounding whitespace and
-letter case are ignored. The accepted forms are:
+Parses text into a MAC-48 or EUI-64 octet list. Surrounding ASCII whitespace
+(space, tab, carriage return, and line feed) and letter case are ignored.
+Unicode whitespace, control characters, and embedded whitespace are rejected.
+The accepted forms are:
 
 - Colon-separated octets: `00:1a:2b:3c:4d:5e`
 - Hyphen-separated octets: `00-1A-2B-3C-4D-5E`
@@ -135,6 +137,16 @@ say net_mac_addr.eui64_from_mac_modified("00:1a:2b:3c:4d:5e")
   exactly 12 or 16 hex digits.
 - Leading zeros inside octets are required in separated forms and preserved in
   output. Compact and dotted input is accepted in either case.
+- Only ASCII space, tab, carriage return, and line feed are trimmed at the
+  edges of text input. Unicode whitespace such as NBSP, U+2028, and U+3000,
+  zero-width characters, byte-order marks, and control characters are rejected.
+- Text input is bounded to 256 raw characters and 64 characters after trimming.
+  Oversized input is rejected before splitting or per-character scanning, so
+  hostile strings cannot cause unbounded work.
+- Octet lists must contain exactly six or eight integer values in the range
+  `0` to `255`; booleans, strings, nested lists, records, fractional values,
+  and out-of-range values are rejected. Integral floating-point values such as
+  `1.0` are accepted as octet values.
 - No filesystem, network, host-language, or FFI access is required.
 
 ## Tests
@@ -143,11 +155,16 @@ Run from the package directory:
 
 ```bash
 rb test tests/net_mac_addr_test.rb
+rb test tests/net_mac_addr_edge_test.rbl
 ```
 
-The suite covers nominal parsing and formatting, EUI-64 conversion, all
-presentation styles, malformed input, boundary octets, bit classification, and
-stress round-trips over every first-octet value.
+The original suite covers nominal parsing and formatting, EUI-64 conversion,
+all presentation styles, malformed input, boundary octets, bit classification,
+and stress round-trips over every first-octet value. The hardening suite adds
+ASCII-only whitespace handling, raw/trimmed length bounds, control and Unicode
+whitespace rejection, separator and group-width edge cases, exhaustive I/G and
+U/L classification, broadcast and OUI boundaries, EUI-64 marker placement, and
+deterministic generated-address stress round-trips.
 
 ## Attribution
 

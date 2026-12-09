@@ -15,6 +15,37 @@
 
 module net_mac_addr
     constant NMA_HEX to "0123456789abcdef"
+    constant NMA_WHITESPACE to " \t\n\r"
+    constant NMA_MAX_RAW_TEXT to 256
+    constant NMA_MAX_TEXT to 64
+
+    to _nma_is_whitespace(nma_iw_character)
+        if nma_iw_character is "" then
+            give back no
+        end
+        if text.index_of(NMA_WHITESPACE, nma_iw_character) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to _nma_trim_ascii(nma_ta_value)
+        set nma_ta_start to 0
+        set nma_ta_end to length(nma_ta_value)
+        while nma_ta_start < nma_ta_end
+            if not _nma_is_whitespace(text.slice(nma_ta_value, nma_ta_start, 1)) then
+                break
+            end
+            set nma_ta_start to nma_ta_start + 1
+        end
+        while nma_ta_end > nma_ta_start
+            if not _nma_is_whitespace(text.slice(nma_ta_value, nma_ta_end - 1, 1)) then
+                break
+            end
+            set nma_ta_end to nma_ta_end - 1
+        end
+        give back text.slice(nma_ta_value, nma_ta_start, nma_ta_end - nma_ta_start)
+    end
 
     to _nma_hex_value(nma_hv_character)
         if not is_text(nma_hv_character) then
@@ -30,8 +61,14 @@ module net_mac_addr
         if not is_text(nma_ht_value) then
             give back nothing
         end
-        set nma_ht_lower to lowercase(text.trim(nma_ht_value))
+        if length(nma_ht_value) > NMA_MAX_RAW_TEXT then
+            give back nothing
+        end
+        set nma_ht_lower to lowercase(_nma_trim_ascii(nma_ht_value))
         if length(nma_ht_lower) is 0 then
+            give back nothing
+        end
+        if length(nma_ht_lower) > NMA_MAX_TEXT then
             give back nothing
         end
         set nma_ht_index to 0
@@ -122,8 +159,14 @@ module net_mac_addr
         if not is_text(nma_pt_value) then
             give back nothing
         end
-        set nma_pt_lower to lowercase(text.trim(nma_pt_value))
+        if length(nma_pt_value) > NMA_MAX_RAW_TEXT then
+            give back nothing
+        end
+        set nma_pt_lower to lowercase(_nma_trim_ascii(nma_pt_value))
         if length(nma_pt_lower) is 0 then
+            give back nothing
+        end
+        if length(nma_pt_lower) > NMA_MAX_TEXT then
             give back nothing
         end
         if contains(nma_pt_lower, ":") then
