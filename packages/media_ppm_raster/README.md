@@ -32,8 +32,9 @@ each individual width or height may be at most 1,000,000. Dimensions are
 validated before they are multiplied, so huge finite values such as `1e300`
 are rejected instead of overflowing or triggering an allocation. At most 4,096
 live buffers may be registered at once, a single `set_pixels` batch may
-contain at most 1,000,000 entries, and internal repetition counts are capped at
-1,000,000. Larger values raise a Redblue runtime error.
+contain at most 1,000,000 entries, internal repetition counts are capped at
+1,000,000, and any single repetition may produce at most 3,000,000 values.
+Larger values raise a Redblue runtime error.
 
 Coordinates, rectangle origins, and rectangle extents are capped at
 16,777,216 (`2^24`) in absolute value. This keeps `2 * dy * step`, the Bresenham
@@ -173,6 +174,7 @@ rb test tests/media_ppm_raster_test.rb
 rb test tests/media_ppm_raster_hardening_test.rbl
 rb test tests/media_ppm_raster_slice4_test.rbl
 rb test tests/media_ppm_raster_slice4_edge_test.rbl
+rb test tests/media_ppm_raster_slice4_exactness_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 ```
 

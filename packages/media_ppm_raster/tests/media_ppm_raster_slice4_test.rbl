@@ -144,4 +144,15 @@ test "slice4: internal repeat helper rejects malformed or unbounded counts"
     end
     expect M._mpr_repeat_values([1, 2, 3], 0) to be []
     expect M._mpr_repeat_values([1, 2, 3], 2) to be [1, 2, 3, 1, 2, 3]
+    set rejected to no
+    set message to ""
+    try
+        M._mpr_repeat_values([1, 2, 3, 4], 1000000)
+    catch error of Runtime
+        set rejected to yes
+        set message to to_text(error)
+    end
+    expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
+    expect length(M._mpr_repeat_values([1, 2, 3], 1000000)) to be 3000000
 end

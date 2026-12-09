@@ -6,6 +6,7 @@ module media_ppm_raster
     constant MAX_BUFFERS to 4096
     constant MAX_BATCH_ENTRIES to 1000000
     constant MAX_REPEAT_COUNT to 1000000
+    constant MAX_REPEAT_ELEMENTS to 3000000
     constant MAX_HANDLE_ATTEMPTS to 16
     set _mpr_buffers to []
     set _mpr_next_id to 1
@@ -233,6 +234,12 @@ module media_ppm_raster
         end
         if count > MAX_REPEAT_COUNT then
             _mpr_fail("repeat count must be at most " + to_text(MAX_REPEAT_COUNT))
+        end
+        set mpr_values_length to length(values)
+        if mpr_values_length > 0 then
+            if count > math.floor(MAX_REPEAT_ELEMENTS / mpr_values_length) then
+                _mpr_fail("repeated result must contain at most " + to_text(MAX_REPEAT_ELEMENTS) + " values")
+            end
         end
         set mpr_repeated to []
         set mpr_block to values
