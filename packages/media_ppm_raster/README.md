@@ -29,6 +29,12 @@ A canvas may contain at most 1,000,000 pixels, for example 1000 by 1000. This
 keeps allocations and whole-canvas operations within the VM's practical memory
 and step limits; larger sizes raise a Redblue runtime error.
 
+Coordinates, rectangle origins, and rectangle extents are capped at
+1,000,000,000 in absolute value. Values outside that inclusive range raise a
+package-prefixed error before any arithmetic, so huge inputs cannot overflow
+the integer Bresenham span calculation. Clipping still accepts values well
+outside a small canvas, such as `-1000000` or `1000000`.
+
 Buffers are live objects identified by `id`. Mutating functions update the
 canvas and return the same buffer, so both styles work:
 
@@ -151,12 +157,28 @@ runtime error through `assert(no, ...)`. Tests exercise these cases with
 
 ```bash
 rb test tests/media_ppm_raster_test.rb
+rb test tests/media_ppm_raster_hardening_test.rbl
+rb test tests/media_ppm_raster_stress_test.rbl
 ```
 
-The suite covers default and colored buffers, every color form, single and
-batch pixel writes, duplicate batch entries, overlapping and clipped
+The original suite covers default and colored buffers, every color form, single
+and batch pixel writes, duplicate batch entries, overlapping and clipped
 rectangles, Bresenham lines in all directions, inside-to-outside and
 outside-to-inside clipping, corner touches, mirrored anti-diagonal crossings,
 huge-coordinate line clipping, wrapped PPM output, every channel boundary,
 1000 by 1000 canvases, the pixel-count limit, buffer isolation and release, and
 failure paths.
+
+The hardening suite adds finite/whole predicate checks, inclusive coordinate
+and extent caps, atomic rejection of overflow-prone arguments, extreme
+in-cap clipping, exact pixel-count boundaries, malformed hex text at every
+length and digit position, all documented color shapes, mixed duplicate batch
+entries, single-row and single-column rectangles, one-point-per-step Bresenham
+coverage across all octants, fully-outside clipping, canonical PPM whitespace,
+width sweeps up to 100 columns, row-major sample order, integer token ranges,
+buffer lifecycle and registry clearing, and direct internal-helper checks.
+
+The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
+canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all
+256 gray levels, 200 live buffers, repeated clipped line sweeps, and 99 nested
+overlapping rectangles, all within the 1,000,000-pixel cap.

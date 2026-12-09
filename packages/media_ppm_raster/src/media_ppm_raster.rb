@@ -1,14 +1,27 @@
 module media_ppm_raster
     constant HEX_DIGITS to "0123456789abcdef"
     constant MAX_PIXELS to 1000000
+    constant MAX_COORDINATE to 1000000000
     set _mpr_buffers to []
     set _mpr_next_id to 1
     to _mpr_fail(reason)
         assert(no, "media_ppm_raster: " + reason)
         give back nothing
     end
-    to _mpr_is_whole(value)
+    to _mpr_is_finite(value)
         if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+    to _mpr_is_whole(value)
+        if not _mpr_is_finite(value) then
             give back no
         end
         give back value is math.floor(value)
@@ -33,6 +46,20 @@ module media_ppm_raster
         set mpr_value to _mpr_int(value, label)
         if mpr_value < 0 then
             _mpr_fail(label + " must not be negative")
+        end
+        give back mpr_value
+    end
+    to _mpr_coord(value, label)
+        set mpr_value to _mpr_int(value, label)
+        if mpr_value < 0 - MAX_COORDINATE or mpr_value > MAX_COORDINATE then
+            _mpr_fail(label + " must be between -" + to_text(MAX_COORDINATE) + " and " + to_text(MAX_COORDINATE))
+        end
+        give back mpr_value
+    end
+    to _mpr_extent(value, label)
+        set mpr_value to _mpr_nonnegative_int(value, label)
+        if mpr_value > MAX_COORDINATE then
+            _mpr_fail(label + " must be at most " + to_text(MAX_COORDINATE))
         end
         give back mpr_value
     end
@@ -326,8 +353,8 @@ module media_ppm_raster
     end
     to set_pixel(buffer, x, y, color)
         set mpr_buffer to _mpr_find(buffer)
-        set mpr_x to _mpr_int(x, "pixel x")
-        set mpr_y to _mpr_int(y, "pixel y")
+        set mpr_x to _mpr_coord(x, "pixel x")
+        set mpr_y to _mpr_coord(y, "pixel y")
         set mpr_color_value to _mpr_color(color, "pixel color")
         if not _mpr_inside(mpr_buffer, mpr_x, mpr_y) then
             _mpr_fail("pixel coordinate is outside the buffer")
@@ -342,8 +369,8 @@ module media_ppm_raster
         set mpr_updates to []
         for each mpr_entry in entries
             set mpr_parsed to _mpr_pixel_entry(mpr_entry)
-            set mpr_x to _mpr_int(mpr_parsed.x, "pixel x")
-            set mpr_y to _mpr_int(mpr_parsed.y, "pixel y")
+            set mpr_x to _mpr_coord(mpr_parsed.x, "pixel x")
+            set mpr_y to _mpr_coord(mpr_parsed.y, "pixel y")
             set mpr_color_value to _mpr_color(mpr_parsed.color, "pixel color")
             if not _mpr_inside(mpr_buffer, mpr_x, mpr_y) then
                 _mpr_fail("pixel coordinate is outside the buffer")
@@ -354,10 +381,10 @@ module media_ppm_raster
     end
     to fill_rect(buffer, x, y, width, height, color)
         set mpr_buffer to _mpr_find(buffer)
-        set mpr_x to _mpr_int(x, "rect x")
-        set mpr_y to _mpr_int(y, "rect y")
-        set mpr_width to _mpr_nonnegative_int(width, "rect width")
-        set mpr_height to _mpr_nonnegative_int(height, "rect height")
+        set mpr_x to _mpr_coord(x, "rect x")
+        set mpr_y to _mpr_coord(y, "rect y")
+        set mpr_width to _mpr_extent(width, "rect width")
+        set mpr_height to _mpr_extent(height, "rect height")
         set mpr_color_value to _mpr_color(color, "fill color")
         if mpr_width is 0 or mpr_height is 0 then
             give back mpr_buffer
@@ -485,10 +512,10 @@ module media_ppm_raster
     end
     to draw_line(buffer, x0, y0, x1, y1, color)
         set mpr_buffer to _mpr_find(buffer)
-        set mpr_start_x to _mpr_int(x0, "line x0")
-        set mpr_start_y to _mpr_int(y0, "line y0")
-        set mpr_end_x to _mpr_int(x1, "line x1")
-        set mpr_end_y to _mpr_int(y1, "line y1")
+        set mpr_start_x to _mpr_coord(x0, "line x0")
+        set mpr_start_y to _mpr_coord(y0, "line y0")
+        set mpr_end_x to _mpr_coord(x1, "line x1")
+        set mpr_end_y to _mpr_coord(y1, "line y1")
         set mpr_color_value to _mpr_color(color, "line color")
         set mpr_dx to math.abs(mpr_end_x - mpr_start_x)
         set mpr_dy to math.abs(mpr_end_y - mpr_start_y)
@@ -532,8 +559,8 @@ module media_ppm_raster
     end
     to get_pixel(buffer, x, y)
         set mpr_buffer to _mpr_find(buffer)
-        set mpr_x to _mpr_int(x, "pixel x")
-        set mpr_y to _mpr_int(y, "pixel y")
+        set mpr_x to _mpr_coord(x, "pixel x")
+        set mpr_y to _mpr_coord(y, "pixel y")
         if not _mpr_inside(mpr_buffer, mpr_x, mpr_y) then
             _mpr_fail("pixel coordinate is outside the buffer")
         end
