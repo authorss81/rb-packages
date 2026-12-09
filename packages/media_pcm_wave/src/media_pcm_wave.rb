@@ -10,8 +10,8 @@ module media_pcm_wave
     constant MPW_MAX_TRACKS to 256
     constant MPW_MAX_MIX_SAMPLES to 1000000
     constant MPW_MAX_MIX_WORK to 2000000
-    constant MPW_MAX_CYCLE_MAGNITUDE to 4503599627370496
-    constant MPW_DIRECT_PHASE_LIMIT to 1000000
+    constant MPW_NEXT_BELOW_ONE to 0.9999999999999999
+    constant MPW_DIRECT_PHASE_LIMIT to 10000
     constant MPW_TWO_PI_0 to 6.283203125
     constant MPW_TWO_PI_1 to -0.000017817820413523076
     constant MPW_TWO_PI_2 to 1.3128014171494002e-21
@@ -135,9 +135,6 @@ module media_pcm_wave
         if not _mpw_is_finite(mpw_cp_increment) then
             _mpw_fail("frequency / sample_rate must be finite")
         end
-        if mpw_cp_increment >= MPW_MAX_CYCLE_MAGNITUDE then
-            _mpw_fail("frequency / sample_rate reaches " + to_text(MPW_MAX_CYCLE_MAGNITUDE) + " cycles per sample and cannot preserve phase precision")
-        end
         give back nothing
     end
 
@@ -196,6 +193,9 @@ module media_pcm_wave
             set mpw_w_wrapped to mpw_w_wrapped + 1
         end
         if mpw_w_wrapped >= 1 then
+            if mpw_w_value < 0 then
+                give back MPW_NEXT_BELOW_ONE
+            end
             set mpw_w_wrapped to 0
         end
         give back mpw_w_wrapped
@@ -207,9 +207,6 @@ module media_pcm_wave
             give back _mpw_wrap01(mpw_rp_phase / MPW_TWO_PI)
         end
         set mpw_rp_turns to math.round(mpw_rp_phase / MPW_TWO_PI)
-        if mpw_rp_phase is mpw_rp_turns * MPW_TWO_PI then
-            give back 0
-        end
         set mpw_rp_remainder to mpw_rp_phase - mpw_rp_turns * MPW_TWO_PI_0
         set mpw_rp_remainder to mpw_rp_remainder - mpw_rp_turns * MPW_TWO_PI_1
         set mpw_rp_remainder to mpw_rp_remainder - mpw_rp_turns * MPW_TWO_PI_2
@@ -227,7 +224,7 @@ module media_pcm_wave
         set mpw_sn_count to _mpw_sample_count(mpw_sn_rate, mpw_sn_duration)
         _mpw_check_cycle_precision(mpw_sn_frequency, mpw_sn_rate, mpw_sn_count, mpw_sn_phase)
         set mpw_sn_cycle to _mpw_reduce_phase(mpw_sn_phase)
-        set mpw_sn_step to _mpw_wrap01(mpw_sn_frequency / mpw_sn_rate)
+        set mpw_sn_step to _mpw_wrap01((mpw_sn_frequency mod mpw_sn_rate) / mpw_sn_rate)
         set mpw_sn_out to []
         set mpw_sn_index to 0
         while mpw_sn_index < mpw_sn_count
@@ -254,7 +251,7 @@ module media_pcm_wave
         set mpw_sq_count to _mpw_sample_count(mpw_sq_rate, mpw_sq_duration)
         _mpw_check_cycle_precision(mpw_sq_frequency, mpw_sq_rate, mpw_sq_count, mpw_sq_phase)
         set mpw_sq_cycle to _mpw_reduce_phase(mpw_sq_phase)
-        set mpw_sq_step to _mpw_wrap01(mpw_sq_frequency / mpw_sq_rate)
+        set mpw_sq_step to _mpw_wrap01((mpw_sq_frequency mod mpw_sq_rate) / mpw_sq_rate)
         set mpw_sq_out to []
         set mpw_sq_index to 0
         while mpw_sq_index < mpw_sq_count
@@ -278,7 +275,7 @@ module media_pcm_wave
         set mpw_tw_count to _mpw_sample_count(mpw_tw_rate, mpw_tw_duration)
         _mpw_check_cycle_precision(mpw_tw_frequency, mpw_tw_rate, mpw_tw_count, mpw_tw_phase)
         set mpw_tw_cycle to _mpw_reduce_phase(mpw_tw_phase)
-        set mpw_tw_step to _mpw_wrap01(mpw_tw_frequency / mpw_tw_rate)
+        set mpw_tw_step to _mpw_wrap01((mpw_tw_frequency mod mpw_tw_rate) / mpw_tw_rate)
         set mpw_tw_out to []
         set mpw_tw_index to 0
         while mpw_tw_index < mpw_tw_count

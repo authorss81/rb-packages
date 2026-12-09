@@ -130,8 +130,9 @@ README now documents non-finite rejection and the inclusive resource limits.
 
 - Added `_mpw_reduce_phase`, which reduces large initial phases with a
   compensated multi-part decomposition of `2*pi` (`MPW_TWO_PI_0` through
-  `MPW_TWO_PI_4`). Phases within `MPW_DIRECT_PHASE_LIMIT` (`1e6`) keep the
-  direct division path so exact small multiples of `2*pi` and half-cycle
+  `MPW_TWO_PI_4`). Phases within `MPW_DIRECT_PHASE_LIMIT` (`1e6` at the time;
+  lowered to `1e4` in Round 7) keep the direct division path so exact small
+  multiples of `2*pi` and half-cycle
   boundaries retain their previous behavior. Larger phases now preserve
   fractional-cycle position instead of collapsing to an integer or the wrong
   side of a duty/segment boundary. For example,
@@ -155,10 +156,75 @@ README now documents non-finite rejection and the inclusive resource limits.
   `import media_pcm_wave` works from the repository root like the other
   packages.
 
+## Round 6 additional edge-compliance extension
+
+- Added `tests/media_pcm_wave_extra_test.rbl` (canonical `.rbl`, no source or
+  existing test changes). It covers zero-amplitude silence for all three
+  waveforms (including a non-zero phase), signed-zero and `1e-150` RMS levels,
+  phase applied to single-sample buffers, mixing with interior empty tracks,
+  exact mix-limit equality in both directions, stable reduction of large
+  positive and negative phases, and bounded finite output at the amplitude cap.
+- No source changes were required: all new assertions pass against the existing
+  Slice 3 validation, caps, and wrapped-phase implementation.
+- Note: Redblue 0.16.0 itself rejects a non-finite numeric literal (for example
+  `1e309`) before it reaches a package call, and `0 / 0` raises a division-by-
+  zero error at evaluation time. The package-level finite-number guards remain
+  in place as defense in depth but cannot be exercised through a public call
+  with a literal non-finite argument; no core support is missing for the
+  documented API.
+
+## Round 7 delta-verification review fixes
+
+- Removed the rounded integer-turn shortcut in `_mpw_reduce_phase` that
+  returned `0` whenever a double phase exactly equalled
+  `round(phase / 2*pi) * 2*pi`. That equality only proves the double rounded to
+  the product; it does not prove the true residual is zero. The compensated
+  decomposition now always supplies the residual for accepted large phases.
+  For example, `996808064889.3071` now reduces to `0.999989230702...` instead of
+  `0`, so `square_wave(0, 1, 1, 1, 0.5, 996808064889.3071)` correctly returns
+  `[-1]` and the sine/triangle values match high-precision references.
+- Lowered `MPW_DIRECT_PHASE_LIMIT` from `1e6` to `1e4`. The old threshold let
+  direct division round `999997.2159715134 / (2*pi)` to exactly `0.5`, placing
+  a true sub-half-cycle phase on the wrong side of the duty boundary. Phases
+  through the new threshold still use the direct path, preserving exact small
+  multiples of `2*pi` and exact half-cycle boundaries; larger phases use the
+  compensated path.
+- Added `media_pcm_wave_hardening_test.rb` regressions for the integer-turn
+  family on both signs, the former threshold boundary on both signs, a
+  high-precision table spanning `1e6`–`1e12` radians, positive and negative
+  half-cycle/duty boundaries at multiple scales, a fractional per-sample
+  increment at an extreme long span, and a deterministic `1e6`–`1e12`
+  consistency sweep comparing sine to `math.sin` and default-duty square to the
+  sine sign.
+- No public API, defaults, caps, or existing passing behavior was removed.
+
+## Round 8 delta-verification review fixes
+
+- Fixed the per-sample phase increment to use the exact fractional remainder
+  `(frequency mod sample_rate) / sample_rate` instead of the rounded
+  `frequency / sample_rate` quotient. Below the documented `2^52` cap, IEEE-754
+  spacing is already `0.5` in `[2^51, 2^52)`, so the old quotient rounded away
+  true fractional drift (for example `0.040978...` became `0`) and could
+  collapse a long waveform to a constant. The remainder form preserves the
+  fraction for every accepted increment while leaving the exclusive `2^52` cap,
+  phase reduction, defaults, and public API unchanged.
+- Corrected previously lossy test expectations that encoded the rounded
+  quotient. `sine_wave(4500000, 1e-9, 2e9)` now checks the true
+  `sin(2*pi*0.719732...)` value instead of `0`, and the extreme-span tests use
+  independent high-precision references for sine, square, and triangle.
+- Added 10,000-sample long-buffer regressions for
+  `frequency = 2251799.813935248` (the reported degenerate case) and
+  `frequency = 4000000.000000001`, both at a `1e-9` sample rate. They compare
+  selected sample indices plus square duty run counts against independently
+  computed high-precision phase references, so a `0` or `0.5` step can no
+  longer pass. The former case now crosses the duty boundary at sample 13 as
+  expected instead of returning constant `1` values.
+- Verified `ops-core/verify.sh media_pcm_wave` exits 0 for all six test files.
+
 ## Tests
 
 - `tests/media_pcm_wave_test.rb` — existing 25 tests (unchanged, passing).
-- `tests/media_pcm_wave_hardening_test.rb` — 42 tests: omitted and
+- `tests/media_pcm_wave_hardening_test.rb` — 49 tests: omitted and
   explicit-`nothing` defaults, zero-duration empty output, rounded sample
   counts, sine/triangle reference samples, quarter-cycle phase shifts,
   multiple cycles per duration, zero-frequency DC behavior, exact square duty
@@ -176,7 +242,11 @@ README now documents non-finite rejection and the inclusive resource limits.
   acceptance, inclusive boundary acceptance below `2^52`, at/above-cap
   rejection, phase-offset wrapping without a spurious cap rejection,
   non-divisible-rate sample-count boundaries, unknown-module-member rejection,
-  and direct internal-helper validation.
+  direct internal-helper validation, large integer-turn/threshold regressions
+  with high-precision references, positive and negative duty-boundary tables,
+  corrected high-precision extreme-span expectations, 10,000-sample
+  fractional phase-drift regressions for the rounded-quotient family, and a
+  deterministic `1e6`–`1e12` sine/square consistency sweep.
 - `tests/media_pcm_wave_stress_test.rb` — 9 tests: 4096-sample sine bounds and
   RMS, 4096-sample square level/duty balance, 4096-sample triangle bounds and
   RMS, 16-track mixing with a custom limit, analytic constant/alternating RMS,
@@ -190,13 +260,15 @@ README now documents non-finite rejection and the inclusive resource limits.
   1,000,000-sample list without copying it.
 - `tests/media_pcm_wave_edge_test.rbl` — 18 added edge tests described in
   Rounds 3 and 5 above (canonical `.rbl` for new files).
+- `tests/media_pcm_wave_extra_test.rbl` — 7 added edge-compliance tests
+  described in Round 6 above (canonical `.rbl` for new files).
 
 ## Verification
 
-- `rb test` for all five files: 97/97 passing (25 + 42 + 3 + 9 + 18).
+- `rb test` for all six files: 111/111 passing (25 + 49 + 3 + 9 + 18 + 7).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (5 test file(s))`.
-- `rb lint` passes for the source and all five test files.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (6 test file(s))`.
+- `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution

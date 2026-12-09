@@ -107,8 +107,7 @@ exercise these paths with `try` / `catch`.
 ## Resource limits
 
 To keep malformed or hostile input from triggering unbounded allocation or
-raw VM step-budget failures, the public API enforces these caps (all are
-inclusive except the phase-increment cap, which is exclusive):
+raw VM step-budget failures, the public API enforces these inclusive caps:
 
 | Limit | Value |
 | --- | --- |
@@ -122,33 +121,37 @@ inclusive except the phase-increment cap, which is exclusive):
 | Maximum tracks per mix | `256` |
 | Maximum total samples across mixed tracks | `1000000` |
 | Maximum mix work (`max track length * track count`) | `2000000` sample operations |
-| Maximum phase increment per sample (`frequency / sample_rate`, exclusive) | `4503599627370496` (`2^52`) cycles |
 
-Inputs exactly at an inclusive cap are accepted; values above a cap raise a
-package-prefixed runtime error before the VM step budget is exhausted. The
-phase-increment cap is exclusive: a per-sample increment at or above `2^52`
-cycles is rejected because IEEE-754 double precision loses the fractional cycle
-position. Generated samples and mixed output are built with linear-time list
+Inputs exactly at a cap are accepted; values above a cap raise a
+package-prefixed runtime error before the VM step budget is exhausted.
+Generated samples and mixed output are built with linear-time list
 construction, and input sample lists are validated in place without copying.
 Extreme finite values such as `1.7e308` are rejected by these caps before any
 arithmetic can overflow.
 
 All three generators accumulate phase incrementally. The initial phase is
-reduced into one cycle, then each sample advances by
-`frequency / sample_rate` wrapped modulo one cycle. Large initial phases use a
-compensated multi-part decomposition of `2*pi`, so accepted phases up to the
-maximum magnitude retain their fractional-cycle position instead of collapsing
-to an integer or the wrong side of a duty/segment boundary. Small phases use
-the direct division path, preserving exact small multiples of `2*pi` and
-half-cycle boundaries. Wrapping each increment modulo one before accumulation
-keeps `cycle + step` below `2`, so an accepted increment cannot cross the
-`2^52` precision cliff during accumulation. This keeps the sine argument and
-square/triangle cycle position bounded, so a long duration with many total
-cycles cannot cause large-angle error or a degenerate constant waveform. The
-remaining precision bound is the per-sample increment: at `2^52` cycles per
-sample and above, adjacent representable doubles are `1.0` apart, so the
-fractional cycle position can no longer be represented. The phase argument
-itself remains capped by the maximum phase magnitude above.
+reduced into one cycle, then each sample advances by the exact fractional
+remainder `(frequency mod sample_rate) / sample_rate` wrapped modulo one cycle.
+Computing the remainder first avoids the loss of fractional cycles that occurs
+when the much larger `frequency / sample_rate` quotient is rounded to a double:
+for example, a quotient in `[2^51, 2^52)` rounds to a multiple of `0.5` cycles,
+which can erase a true drift such as `0.0409` and collapse a waveform to a
+constant. Because every increment is derived from the remainder and wrapped
+into `[0, 1)`, a huge integer quotient is harmless and no per-sample increment
+cap is needed. Large initial phases use a compensated multi-part decomposition
+of `2*pi`, so accepted phases up to the maximum magnitude retain their
+fractional-cycle position instead of collapsing to an integer or the wrong side
+of a duty/segment boundary. The direct division path is used only for
+`|phase| <= 10000`, preserving exact small multiples of `2*pi` and half-cycle
+boundaries there; larger phases always use the compensated path, and no rounded
+integer-turn shortcut is applied. Wrapping each increment modulo one before
+accumulation keeps `cycle + step` below `2`, so a long duration with many total
+cycles cannot cause large-angle error or a degenerate constant waveform even
+when the rounded quotient has a very large integer part. Negative phases whose
+wrapped fractional part rounds up to exactly `1.0` are reduced to the largest
+double below one (`0.9999999999999999`), so a phase just below zero keeps the
+correct just-below-one cycle position and the square-wave duty sign. The phase
+argument itself remains capped by the maximum phase magnitude above.
 
 ## Attribution
 
@@ -170,4 +173,5 @@ rb test tests/media_pcm_wave_hardening_test.rb
 rb test tests/media_pcm_wave_limits_test.rb
 rb test tests/media_pcm_wave_stress_test.rb
 rb test tests/media_pcm_wave_edge_test.rbl
+rb test tests/media_pcm_wave_extra_test.rbl
 ```

@@ -173,29 +173,21 @@ test "phase bounds change generated sample values"
     expect math.abs(W.triangle_wave(0, 1, 1, 1, negative_phase)[0] - 0.4186569244649465) < 0.000000001 to be yes
     expect math.abs(W.sine_wave(0, 1, 1, 1, negative_phase)[0] - math.sin(negative_phase)) < 0.000000001 to be yes
 end
-test "generators reject phase increments that cannot preserve precision"
+test "huge integer quotient with a representable remainder is accepted"
     import media_pcm_wave to W
-    set kinds to ["sine", "square", "triangle"]
-    for each kind in kinds
-        set caught to no
-        set message to ""
-        try
-            if kind is "sine" then
-                W.sine_wave(1000000000, 0.000000001, 2000000000)
-            else if kind is "square" then
-                W.square_wave(1000000000, 0.000000001, 2000000000)
-            else
-                W.triangle_wave(1000000000, 0.000000001, 2000000000)
-            end
-        catch error of Runtime
-            set caught to yes
-            set message to to_text(error)
-        end
-        expect caught to be yes
-        expect text.contains(message, "media_pcm_wave:") to be yes
-        expect text.contains(message, "phase precision") to be yes
-    end
-    expect length(W.sine_wave(1000000000, 1, 1)) to be 1
+    set frequency to 1000000000
+    set tiny_rate to 0.000000001
+    set long_duration to 2000000000
+    set sine to W.sine_wave(frequency, tiny_rate, long_duration)
+    expect length(sine) to be 2
+    expect math.abs(sine[0]) < 0.000000001 to be yes
+    expect math.abs(sine[1] + 0.9803644684161191) < 0.000000001 to be yes
+    expect W.square_wave(frequency, tiny_rate, long_duration) to be [1, 0 - 1]
+    set ramp to W.triangle_wave(frequency, tiny_rate, long_duration)
+    expect length(ramp) to be 2
+    expect math.abs(ramp[0]) < 0.000000001 to be yes
+    expect math.abs(ramp[1] + 0.87363416888059) < 0.000000001 to be yes
+    expect length(W.sine_wave(frequency, 1, 1)) to be 1
 end
 test "formerly degenerate long spans now use wrapped phase increments"
     import media_pcm_wave to W
@@ -222,53 +214,42 @@ test "incremental phase accumulation removes large-angle error at extreme spans"
     set long_duration to 2000000000
     set pulse to W.square_wave(1000000, tiny_rate, long_duration)
     expect length(pulse) to be 2
-    expect pulse[0] to be 1
-    expect pulse[1] to be 1
+    expect pulse to be [1, 0 - 1]
     set sine to W.sine_wave(4000000, tiny_rate, long_duration)
     expect length(sine) to be 2
     expect math.abs(sine[0]) < 0.000000001 to be yes
-    expect math.abs(sine[1]) < 0.000000001 to be yes
+    expect math.abs(sine[1] + 0.9999849343500115) < 0.000000001 to be yes
     set high_pulse to W.square_wave(4000000, tiny_rate, long_duration)
     expect length(high_pulse) to be 2
-    expect high_pulse[0] to be 1
-    expect high_pulse[1] to be 1
+    expect high_pulse to be [1, 0 - 1]
     set ramp to W.triangle_wave(4000000, tiny_rate, long_duration)
     expect length(ramp) to be 2
     expect math.abs(ramp[0]) < 0.000000001 to be yes
-    expect math.abs(ramp[1]) < 0.000000001 to be yes
+    expect math.abs(ramp[1] + 0.9965054633244774) < 0.000000001 to be yes
 end
-test "phase increment boundary accepts values below 2^52 and rejects at or above"
+test "phase increments below and above the former 2^52 boundary keep remainder precision"
     import media_pcm_wave to W
     set tiny_rate to 0.000000001
     set long_duration to 2000000000
     set sine_at_cap to W.sine_wave(4500000, tiny_rate, long_duration)
     expect length(sine_at_cap) to be 2
     expect math.abs(sine_at_cap[0]) < 0.000000001 to be yes
-    expect math.abs(sine_at_cap[1]) < 0.000000001 to be yes
+    expect math.abs(sine_at_cap[1] + 0.9819713238706799) < 0.000000001 to be yes
     expect W.square_wave(4500000, tiny_rate, long_duration) to be [1, 0 - 1]
-    expect W.triangle_wave(4500000, tiny_rate, long_duration) to be [0, 0]
-    set kinds to ["sine", "square", "triangle"]
-    for each kind in kinds
-        set caught to no
-        set message to ""
-        try
-            if kind is "sine" then
-                W.sine_wave(4510000, tiny_rate, long_duration)
-            else if kind is "square" then
-                W.square_wave(4510000, tiny_rate, long_duration)
-            else
-                W.triangle_wave(4510000, tiny_rate, long_duration)
-            end
-        catch error of Runtime
-            set caught to yes
-            set message to to_text(error)
-        end
-        expect caught to be yes
-        expect text.contains(message, "media_pcm_wave:") to be yes
-        expect text.contains(message, "phase precision") to be yes
-    end
+    set triangle_at_cap to W.triangle_wave(4500000, tiny_rate, long_duration)
+    expect math.abs(triangle_at_cap[0]) < 0.000000001 to be yes
+    expect math.abs(triangle_at_cap[1] + 0.8789313537599628) < 0.000000001 to be yes
+    set sine_above to W.sine_wave(4510000, tiny_rate, long_duration)
+    expect length(sine_above) to be 2
+    expect math.abs(sine_above[0]) < 0.000000001 to be yes
+    expect math.abs(sine_above[1] + 0.981224082191147) < 0.000000001 to be yes
+    expect W.square_wave(4510000, tiny_rate, long_duration) to be [1, 0 - 1]
+    set triangle_above to W.triangle_wave(4510000, tiny_rate, long_duration)
+    expect length(triangle_above) to be 2
+    expect math.abs(triangle_above[0]) < 0.000000001 to be yes
+    expect math.abs(triangle_above[1] + 0.8764400901016516) < 0.000000001 to be yes
 end
-test "phase offset is wrapped without affecting the per-sample increment cap"
+test "phase offset is wrapped without affecting the per-sample increment"
     import media_pcm_wave to W
     set tiny_rate to 0.000000001
     set long_duration to 2000000000
@@ -331,16 +312,12 @@ test "internal validation helpers remain callable but validate their inputs"
     expect cycle_caught to be yes
     expect text.contains(cycle_message, "media_pcm_wave:") to be yes
     set increment_caught to no
-    set increment_message to ""
     try
         W._mpw_check_cycle_precision(1000000000, 0.000000001, 2, 0)
-    catch error of Runtime
+    catch error
         set increment_caught to yes
-        set increment_message to to_text(error)
     end
-    expect increment_caught to be yes
-    expect text.contains(increment_message, "media_pcm_wave:") to be yes
-    expect text.contains(increment_message, "phase precision") to be yes
+    expect increment_caught to be no
 end
 test "sample rate bounds accept the inclusive minimum and maximum"
     import media_pcm_wave to W
@@ -721,5 +698,188 @@ test "square_wave rejects malformed duty cycles"
             set caught to yes
         end
         expect caught to be yes
+    end
+end
+test "large integer-turn phases keep their true fractional residual"
+    import media_pcm_wave to W
+    set phase to 996808064889.3071
+    set cycle to W._mpw_reduce_phase(phase)
+    expect math.abs(cycle - 0.9999892307020239) < 0.00000001 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [0 - 1]
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, phase)[0] + 0.00004307719190434143) < 0.00000001 to be yes
+    expect math.abs(W.sine_wave(0, 1, 1, 1, phase)[0] + 0.00006766549476034262) < 0.00000001 to be yes
+    set negative_phase to 0 - phase
+    set negative_cycle to W._mpw_reduce_phase(negative_phase)
+    expect math.abs(negative_cycle - 0.000010769297976085358) < 0.00000001 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.5, negative_phase) to be [1]
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, negative_phase)[0] - 0.00004307719190434143) < 0.00000001 to be yes
+    expect math.abs(W.sine_wave(0, 1, 1, 1, negative_phase)[0] - 0.00006766549476034262) < 0.00000001 to be yes
+end
+test "large phases just below the former direct threshold keep sub-cycle precision"
+    import media_pcm_wave to W
+    set phase to 999997.2159715134
+    set cycle to W._mpw_reduce_phase(phase)
+    expect math.abs(cycle - 0.4999999999876717) < 0.00000001 to be yes
+    expect cycle < 0.5 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [1]
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, phase)[0] - 0.00000000004931323707136605) < 0.00000001 to be yes
+    expect math.abs(W.sine_wave(0, 1, 1, 1, phase)[0] - 0.00000000007746105165406771) < 0.00000001 to be yes
+    set negative_phase to 0 - phase
+    set negative_cycle to W._mpw_reduce_phase(negative_phase)
+    expect math.abs(negative_cycle - 0.5000000000123283) < 0.00000001 to be yes
+    expect negative_cycle > 0.5 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.5, negative_phase) to be [0 - 1]
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, negative_phase)[0] + 0.00000000004931323707136605) < 0.00000001 to be yes
+    expect math.abs(W.sine_wave(0, 1, 1, 1, negative_phase)[0] + 0.00000000007746105165406771) < 0.00000001 to be yes
+end
+test "large phases across the accepted range match high-precision references"
+    import media_pcm_wave to W
+    set cases to [
+        [6283185.307179586, 0.999999999928956, 0 - 1, 0 - 0.00000000028417588496847795],
+        [775701882.7163703, 0.9999999922607676, 0 - 1, 0 - 0.00000003095692952862719],
+        [628318530.7179586, 0.9999999875595176, 0 - 1, 0 - 0.00000004976192965313764],
+        [999999999994.3744, 0.9999920735236564, 0 - 1, 0 - 0.00003170590537451234],
+        [999999999997.516, 0.4999934914207533, 1, 0.000026034316986640588],
+        [1000000000000, 0.8953357688837634, 0 - 1, 0 - 0.4186569244649465],
+        [0 - 1000000000000, 0.10466423111623663, 1, 0.4186569244649465]
+    ]
+    for each item in cases
+        set phase to item[0]
+        set cycle to W._mpw_reduce_phase(phase)
+        expect math.abs(cycle - item[1]) < 0.00000001 to be yes
+        expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [item[2]]
+        expect math.abs(W.triangle_wave(0, 1, 1, 1, phase)[0] - item[3]) < 0.00000001 to be yes
+        expect math.abs(W.sine_wave(0, 1, 1, 1, phase)[0] - math.sin(phase)) < 0.00000001 to be yes
+    end
+end
+test "duty-cycle boundaries stay accurate across large phase spans"
+    import media_pcm_wave to W
+    set cases to [
+        [6283188.4487722395, 0.5, 1, 0.00000000036155193179061566],
+        [0 - 6283188.4487722395, 0.5, 0 - 1, 0 - 0.00000000036155193179061566],
+        [6283186.877975913, 0.25, 1, 0.9999999996771361],
+        [0 - 6283186.877975913, 0.25, 0 - 1, 0 - 0.9999999996771361],
+        [6283190.019568566, 0.75, 1, 0 - 0.99999999959976],
+        [6283190.019568566, 0.5, 0 - 1, 0 - 0.99999999959976],
+        [6283185310.321179, 0.5, 0 - 1, 0 - 0.00000016516369999769167],
+        [6283185310.321179, 0.75, 1, 0 - 0.00000016516369999769167],
+        [628318530721.1002, 0.5, 1, 0.000013126817027874752454],
+        [628318530721.1002, 0.25, 0 - 1, 0.000013126817027874752454],
+        [0 - 628318530721.1002, 0.5, 0 - 1, 0 - 0.000013126817027874752454]
+    ]
+    for each item in cases
+        set phase to item[0]
+        expect W.square_wave(0, 1, 1, 1, item[1], phase) to be [item[2]]
+        expect math.abs(W.triangle_wave(0, 1, 1, 1, phase)[0] - item[3]) < 0.00000001 to be yes
+    end
+end
+test "fractional per-sample increments survive extreme long spans"
+    import media_pcm_wave to W
+    set tiny_rate to 0.000000001
+    set long_duration to 10000000000000
+    set frequency to 4000000.000000001
+    set sine to W.sine_wave(frequency, tiny_rate, long_duration)
+    set pulse to W.square_wave(frequency, tiny_rate, long_duration)
+    set ramp to W.triangle_wave(frequency, tiny_rate, long_duration)
+    expect length(sine) to be 10000
+    expect length(pulse) to be 10000
+    expect length(ramp) to be 10000
+    set cases to [
+        [1, 0 - 0.9106161278587652, 0 - 0.7287848351374362, 0 - 1],
+        [13, 0 - 0.7351718936526764, 0 - 0.5257971432133295, 0 - 1],
+        [30, 0.212705438220014, 0.1364549458769142, 1],
+        [100, 0.9818381048767587, 0.878483513743619, 1],
+        [257, 0.8926390344265626, 0.7022973696788992, 1],
+        [1000, 0.9434263273065558, 0.7848351374361898, 1],
+        [5000, 0 - 0.11882315096362477, 0 - 0.075824312819051, 0 - 1],
+        [9999, 0.9824146069528081, 0.8804334607755377, 1]
+    ]
+    for each item in cases
+        set index to item[0]
+        expect math.abs(sine[index] - item[1]) < 0.000000001 to be yes
+        expect math.abs(ramp[index] - item[2]) < 0.000000001 to be yes
+        expect pulse[index] to be item[3]
+    end
+    set high to 0
+    set low to 0
+    set index to 0
+    while index < length(pulse)
+        if pulse[index] > 0 then
+            set high to high + 1
+        else
+            set low to low + 1
+        end
+        set index to index + 1
+    end
+    expect high to be 4999
+    expect low to be 5001
+end
+test "sub-cap quotient rounding preserves fractional phase across long buffers"
+    import media_pcm_wave to W
+    set tiny_rate to 0.000000001
+    set long_duration to 10000000000000
+    set frequency to 2251799.813935248
+    set sine to W.sine_wave(frequency, tiny_rate, long_duration)
+    set pulse to W.square_wave(frequency, tiny_rate, long_duration)
+    set ramp to W.triangle_wave(frequency, tiny_rate, long_duration)
+    expect length(sine) to be 10000
+    expect length(pulse) to be 10000
+    expect length(ramp) to be 10000
+    expect pulse[12] to be 1
+    expect pulse[13] to be 0 - 1
+    set cases to [
+        [1, 0.25463822886678866, 0.16391277307004262, 1],
+        [13, 0 - 0.20411923027977497, 0 - 0.13086604991055406, 0 - 1],
+        [30, 0.9915911426242345, 0.9173831921012785, 1],
+        [100, 0.5766456202889951, 0.3912773070042617, 1],
+        [257, 0 - 0.1959879235526718, 0 - 0.12558267900095244, 0 - 1],
+        [1000, 0 - 0.13658743683360924, 0 - 0.0872269299573829, 0 - 1],
+        [5000, 0 - 0.6327339608841143, 0 - 0.4361346497869145, 0 - 1],
+        [9999, 0 - 0.9983853450302276, 0 - 0.963817927356128, 0 - 1]
+    ]
+    for each item in cases
+        set index to item[0]
+        expect math.abs(sine[index] - item[1]) < 0.000000001 to be yes
+        expect math.abs(ramp[index] - item[2]) < 0.000000001 to be yes
+        expect pulse[index] to be item[3]
+    end
+    set high to 0
+    set low to 0
+    set index to 0
+    while index < length(pulse)
+        if pulse[index] > 0 then
+            set high to high + 1
+        else
+            set low to low + 1
+        end
+        set index to index + 1
+    end
+    expect high to be 5007
+    expect low to be 4993
+end
+test "large-phase reduction and sine/square stay consistent across the range"
+    import media_pcm_wave to W
+    set index to 0
+    while index < 24
+        set phase to 1000000 + index * 41666666666.0 + index * index * 12345.678
+        if index % 2 is 1 then
+            set phase to 0 - phase
+        end
+        set cycle to W._mpw_reduce_phase(phase)
+        expect cycle >= 0 to be yes
+        expect cycle < 1 to be yes
+        set sine_value to W.sine_wave(0, 1, 1, 1, phase)[0]
+        expect math.abs(sine_value - math.sin(phase)) < 0.00000001 to be yes
+        set sine_reference to math.sin(phase)
+        if math.abs(sine_reference) > 0.00001 then
+            set expected_square to 1
+            if sine_reference < 0 then
+                set expected_square to 0 - 1
+            end
+            expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [expected_square]
+        end
+        set triangle_value to W.triangle_wave(0, 1, 1, 1, phase)[0]
+        expect math.abs(triangle_value) <= 1.000000001 to be yes
+        set index to index + 1
     end
 end
