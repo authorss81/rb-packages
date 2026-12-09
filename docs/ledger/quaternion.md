@@ -360,3 +360,49 @@ Added one canonical `.rbl` suite, `tests/quaternion_slice3_edge_test.rbl`
   (6 test file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Contract and Rotation-Group Extension (current delivery)
+
+Re-ran `ops-core/verify.sh quaternion target-repo` before editing; the existing
+source and all six prior test files already passed (284 tests total), so no
+source blocker was found and `src/quaternion.rb` was left untouched. No prior
+test was removed, renamed, or weakened.
+
+Added one canonical `.rbl` suite,
+`tests/quaternion_slice3_contract_test.rbl` (16 tests), covering algebra and
+rotation-group contracts that were not yet asserted directly:
+
+- The full ordered imaginary-unit multiplication table (`i*i = j*j = k*k =
+  -1`, all six cross products with both signs) holds exactly.
+- The Hamilton product distributes over addition on the left and right, and a
+  real quaternion multiplies exactly like a scalar on both sides.
+- Conjugation reverses a product, conjugation commutes with inversion, double
+  inversion restores the original quaternion, and negating a quaternion
+  negates its inverse.
+- `norm` equals `sqrt(norm_squared)` for moderate, huge, subnormal, and
+  mixed-magnitude finite values.
+- Same-axis axis-angle rotations compose by adding their angles.
+- Rotation preserves the dot product of two vectors, and maps an orthonormal
+  basis to a unit, mutually orthogonal, right-handed basis (the basis cross
+  products equal the rotated basis vectors).
+- `from_axis_angle` stays unit for negative angles including `-1e308` and
+  negative zero, and accepts axes with signed-zero components.
+- `close` requires every component to be inside the tolerance, and `same`
+  implies `close` at zero tolerance across zero, extreme, subnormal, and
+  signed-zero values.
+- `rotate` rejects zero rotations in list, record, and signed-zero record
+  forms while remaining usable afterwards.
+- A deterministic 100-rotation stress sweep rechecks lengths, pairwise
+  orthogonality, and right-handedness of the rotated basis.
+
+### Verification (current delivery)
+
+- `rb test packages/quaternion/tests/quaternion_slice3_contract_test.rbl`:
+  16/16 passing, exit 0.
+- `rb lint packages/quaternion/tests/quaternion_slice3_contract_test.rbl`:
+  exit 0.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (7 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
