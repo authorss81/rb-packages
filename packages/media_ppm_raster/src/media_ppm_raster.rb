@@ -1,7 +1,12 @@
 module media_ppm_raster
     constant HEX_DIGITS to "0123456789abcdef"
     constant MAX_PIXELS to 1000000
-    constant MAX_COORDINATE to 1000000000
+    constant MAX_COORDINATE to 16777216
+    constant MAX_DIMENSION to 1000000
+    constant MAX_BUFFERS to 4096
+    constant MAX_BATCH_ENTRIES to 1000000
+    constant MAX_REPEAT_COUNT to 1000000
+    constant MAX_HANDLE_ATTEMPTS to 16
     set _mpr_buffers to []
     set _mpr_next_id to 1
     to _mpr_fail(reason)
@@ -60,6 +65,13 @@ module media_ppm_raster
         set mpr_value to _mpr_nonnegative_int(value, label)
         if mpr_value > MAX_COORDINATE then
             _mpr_fail(label + " must be at most " + to_text(MAX_COORDINATE))
+        end
+        give back mpr_value
+    end
+    to _mpr_dimension(value, label)
+        set mpr_value to _mpr_positive_int(value, label)
+        if mpr_value > MAX_DIMENSION then
+            _mpr_fail(label + " must be at most " + to_text(MAX_DIMENSION))
         end
         give back mpr_value
     end
@@ -145,15 +157,41 @@ module media_ppm_raster
         _mpr_fail(label + " must be a number, an RGB list, an RGB record, or hex text")
         give back [0, 0, 0]
     end
+    to _mpr_handle_in_use(candidate)
+        for each item in _mpr_buffers
+            if item.handle is candidate then
+                give back yes
+            end
+        end
+        give back no
+    end
+    to _mpr_new_handle()
+        set mpr_attempt to 0
+        while mpr_attempt < MAX_HANDLE_ATTEMPTS
+            set mpr_candidate to uuid.generate()
+            if not _mpr_handle_in_use(mpr_candidate) then
+                give back mpr_candidate
+            end
+            set mpr_attempt to mpr_attempt + 1
+        end
+        _mpr_fail("could not allocate a unique buffer handle")
+        give back ""
+    end
     to _mpr_find(buffer)
         if not is_record(buffer) then
             _mpr_fail("buffer must be created with new_buffer")
         end
-        if not ("id" is in keys(buffer)) then
+        if not ("handle" is in keys(buffer)) then
+            _mpr_fail("buffer must be created with new_buffer")
+        end
+        if not is_text(buffer.handle) then
+            _mpr_fail("buffer must be created with new_buffer")
+        end
+        if length(buffer.handle) is 0 then
             _mpr_fail("buffer must be created with new_buffer")
         end
         for each item in _mpr_buffers
-            if item.id is buffer.id then
+            if item.handle is buffer.handle then
                 give back item
             end
         end
@@ -164,7 +202,7 @@ module media_ppm_raster
         set mpr_kept to []
         set mpr_replaced to no
         for each item in _mpr_buffers
-            if item.id is buffer.id then
+            if item.handle is buffer.handle then
                 append("mpr_kept", buffer)
                 set mpr_replaced to yes
             else
@@ -187,6 +225,15 @@ module media_ppm_raster
         give back yes
     end
     to _mpr_repeat_values(values, count)
+        if not _mpr_is_whole(count) then
+            _mpr_fail("repeat count must be a non-negative whole number")
+        end
+        if count < 0 then
+            _mpr_fail("repeat count must be a non-negative whole number")
+        end
+        if count > MAX_REPEAT_COUNT then
+            _mpr_fail("repeat count must be at most " + to_text(MAX_REPEAT_COUNT))
+        end
         set mpr_repeated to []
         set mpr_block to values
         set mpr_remaining to count
@@ -336,17 +383,21 @@ module media_ppm_raster
         give back {x: 0, y: 0, color: [0, 0, 0]}
     end
     to new_buffer(width, height, background)
-        set mpr_width to _mpr_positive_int(width, "buffer width")
-        set mpr_height to _mpr_positive_int(height, "buffer height")
+        set mpr_width to _mpr_dimension(width, "buffer width")
+        set mpr_height to _mpr_dimension(height, "buffer height")
         if mpr_width * mpr_height > MAX_PIXELS then
             _mpr_fail("buffer may contain at most " + to_text(MAX_PIXELS) + " pixels")
+        end
+        if length(_mpr_buffers) >= MAX_BUFFERS then
+            _mpr_fail("at most " + to_text(MAX_BUFFERS) + " live buffers are allowed")
         end
         set mpr_fill to [0, 0, 0]
         if background is not nothing then
             set mpr_fill to _mpr_color(background, "background color")
         end
         set mpr_pixels to _mpr_repeat_values(mpr_fill, mpr_width * mpr_height)
-        set mpr_buffer to {id: _mpr_next_id, width: mpr_width, height: mpr_height, pixels: mpr_pixels, background: mpr_fill}
+        set mpr_handle to _mpr_new_handle()
+        set mpr_buffer to {id: _mpr_next_id, handle: mpr_handle, width: mpr_width, height: mpr_height, pixels: mpr_pixels, background: mpr_fill}
         set _mpr_next_id to _mpr_next_id + 1
         append("_mpr_buffers", mpr_buffer)
         give back mpr_buffer
@@ -365,6 +416,9 @@ module media_ppm_raster
         set mpr_buffer to _mpr_find(buffer)
         if not is_list(entries) then
             _mpr_fail("pixels must be a list of [x, y, color] entries")
+        end
+        if length(entries) > MAX_BATCH_ENTRIES then
+            _mpr_fail("pixels may contain at most " + to_text(MAX_BATCH_ENTRIES) + " entries")
         end
         set mpr_updates to []
         for each mpr_entry in entries
@@ -612,7 +666,7 @@ module media_ppm_raster
         set mpr_buffer to _mpr_find(buffer)
         set mpr_kept to []
         for each item in _mpr_buffers
-            if item.id is not mpr_buffer.id then
+            if item.handle is not mpr_buffer.handle then
                 append("mpr_kept", item)
             end
         end

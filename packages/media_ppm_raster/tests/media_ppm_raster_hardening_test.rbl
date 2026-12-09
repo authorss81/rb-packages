@@ -27,9 +27,9 @@ end
 test "hardening: coordinate helper enforces the inclusive magnitude cap"
     import media_ppm_raster to M
     expect M._mpr_coord(0, "coordinate") to be 0
-    expect M._mpr_coord(0 - 1000000000, "coordinate") to be 0 - 1000000000
-    expect M._mpr_coord(1000000000, "coordinate") to be 1000000000
-    set bad_values to [0 - 1000000001, 1000000001, 1.5, "1", nothing, yes]
+    expect M._mpr_coord(0 - 16777216, "coordinate") to be 0 - 16777216
+    expect M._mpr_coord(16777216, "coordinate") to be 16777216
+    set bad_values to [0 - 16777217, 16777217, 1.5, "1", nothing, yes]
     for each value in bad_values
         set rejected to no
         set message to ""
@@ -47,8 +47,8 @@ test "hardening: extent helper accepts zero and the inclusive cap"
     import media_ppm_raster to M
     expect M._mpr_extent(0, "extent") to be 0
     expect M._mpr_extent(1, "extent") to be 1
-    expect M._mpr_extent(1000000000, "extent") to be 1000000000
-    set bad_values to [0 - 1, 1000000001, 1.5, "1", nothing, yes]
+    expect M._mpr_extent(16777216, "extent") to be 16777216
+    set bad_values to [0 - 1, 16777217, 1.5, "1", nothing, yes]
     for each value in bad_values
         set rejected to no
         set message to ""
@@ -66,7 +66,7 @@ test "hardening: public coordinate limits reject overflow-prone values atomicall
     import media_ppm_raster to M
     set canvas to M.new_buffer(3, 3)
     set before to M.to_ppm(canvas)
-    set bad_points to [[0 - 1000000001, 0], [1000000001, 0], [0, 0 - 1000000001], [0, 1000000001]]
+    set bad_points to [[0 - 16777217, 0], [16777217, 0], [0, 0 - 16777217], [0, 16777217]]
     for each point in bad_points
         set rejected to no
         try
@@ -83,7 +83,7 @@ test "hardening: public coordinate limits reject overflow-prone values atomicall
         end
         expect rejected to be yes
     end
-    set bad_rects to [[0 - 1000000001, 0, 1, 1], [0, 0, 1000000001, 1], [0, 0, 1, 1000000001]]
+    set bad_rects to [[0 - 16777217, 0, 1, 1], [0, 0, 16777217, 1], [0, 0, 1, 16777217]]
     for each rect in bad_rects
         set rejected to no
         try
@@ -93,7 +93,7 @@ test "hardening: public coordinate limits reject overflow-prone values atomicall
         end
         expect rejected to be yes
     end
-    set bad_lines to [[0 - 1000000001, 0, 0, 0], [0, 0, 1000000001, 0], [0, 0 - 1000000001, 0, 0], [0, 0, 0, 1000000001]]
+    set bad_lines to [[0 - 16777217, 0, 0, 0], [0, 0, 16777217, 0], [0, 0 - 16777217, 0, 0], [0, 0, 0, 16777217]]
     for each line in bad_lines
         set rejected to no
         try
@@ -108,23 +108,23 @@ end
 test "hardening: extreme permitted coordinates clip without arithmetic overflow"
     import media_ppm_raster to M
     set horizontal to M.new_buffer(3, 3)
-    M.draw_line(horizontal, 0 - 1000000000, 0, 1000000000, 0, [255, 0, 0])
+    M.draw_line(horizontal, 0 - 16777216, 0, 16777216, 0, [255, 0, 0])
     expect M.get_pixel(horizontal, 0, 0).r to be 255
     expect M.get_pixel(horizontal, 1, 0).r to be 255
     expect M.get_pixel(horizontal, 2, 0).r to be 255
     expect M.get_pixel(horizontal, 0, 1).r to be 0
     set diagonal to M.new_buffer(3, 3)
-    M.draw_line(diagonal, 0 - 1000000000, 0 - 1000000000, 1000000000, 1000000000, [1, 2, 3])
+    M.draw_line(diagonal, 0 - 16777216, 0 - 16777216, 16777216, 16777216, [1, 2, 3])
     expect M.get_pixel(diagonal, 0, 0).r to be 1
     expect M.get_pixel(diagonal, 1, 1).g to be 2
     expect M.get_pixel(diagonal, 2, 2).b to be 3
     set filled to M.new_buffer(4, 4)
-    M.fill_rect(filled, 0, 0, 1000000000, 1000000000, [4, 5, 6])
+    M.fill_rect(filled, 0, 0, 16777216, 16777216, [4, 5, 6])
     expect M.get_pixel(filled, 0, 0).r to be 4
     expect M.get_pixel(filled, 3, 3).b to be 6
     set untouched to M.new_buffer(4, 4)
     set before to M.to_ppm(untouched)
-    M.fill_rect(untouched, 0 - 1000000000, 0 - 1000000000, 1000000000, 1000000000, [1, 2, 3])
+    M.fill_rect(untouched, 0 - 16777216, 0 - 16777216, 16777216, 16777216, [1, 2, 3])
     expect M.to_ppm(untouched) to be before
 end
 test "hardening: buffer dimension limits and the pixel cap are exact"
@@ -228,7 +228,7 @@ test "hardening: set_pixels rejects malformed batches without changing the canva
     import media_ppm_raster to M
     set canvas to M.new_buffer(3, 2, [7, 8, 9])
     set before to M.to_ppm(canvas)
-    set bad_batches to ["nope", 5, nothing, [5], [[0, 0]], [{x: 0, y: 0}], [{x: 0, y: 0, color: "ggg"}], [[0.5, 0, [1, 2, 3]]], [[0, "0", [1, 2, 3]]], [[3, 0, [1, 2, 3]]], [[0, 2, [1, 2, 3]]], [[0, 0, [300, 0, 0]]], [[0, 0, [1, 2, 3]], "bad"], [[1000000001, 0, [1, 2, 3]]]]
+    set bad_batches to ["nope", 5, nothing, [5], [[0, 0]], [{x: 0, y: 0}], [{x: 0, y: 0, color: "ggg"}], [[0.5, 0, [1, 2, 3]]], [[0, "0", [1, 2, 3]]], [[3, 0, [1, 2, 3]]], [[0, 2, [1, 2, 3]]], [[0, 0, [300, 0, 0]]], [[0, 0, [1, 2, 3]], "bad"], [[16777217, 0, [1, 2, 3]]]]
     for each bad in bad_batches
         set rejected to no
         set message to ""
@@ -264,19 +264,19 @@ end
 test "hardening: fill_rect rejects over-cap extents and clips huge in-cap ones"
     import media_ppm_raster to M
     set canvas to M.new_buffer(4, 4)
-    M.fill_rect(canvas, 0, 0, 1000000000, 1000000000, [5, 6, 7])
+    M.fill_rect(canvas, 0, 0, 16777216, 16777216, [5, 6, 7])
     expect M.get_pixel(canvas, 0, 0).r to be 5
     expect M.get_pixel(canvas, 3, 3).b to be 7
     set rejected to no
     try
-        M.fill_rect(canvas, 0, 0, 1000000001, 1, [1, 2, 3])
+        M.fill_rect(canvas, 0, 0, 16777217, 1, [1, 2, 3])
     catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        M.fill_rect(canvas, 0, 0, 1, 1000000001, [1, 2, 3])
+        M.fill_rect(canvas, 0, 0, 1, 16777217, [1, 2, 3])
     catch error of Runtime
         set rejected to yes
     end

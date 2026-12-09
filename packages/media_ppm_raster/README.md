@@ -19,24 +19,36 @@ import media_ppm_raster to M
 
 ## Buffer representation
 
-`new_buffer` returns a record with `id`, `width`, `height`, `pixels`, and
-`background`. `pixels` is a flat row-major list of RGB channel values, so the
-first pixel is `[pixels[0], pixels[1], pixels[2]]` and there are
+`new_buffer` returns a record with `id`, `handle`, `width`, `height`, `pixels`,
+and `background`. `pixels` is a flat row-major list of RGB channel values, so
+the first pixel is `[pixels[0], pixels[1], pixels[2]]` and there are
 `width * height * 3` numbers in total. Each channel is a whole number from `0`
-to `255`.
+to `255`. `id` is a monotonically increasing number for diagnostics; `handle`
+is an opaque, randomly generated bearer capability used to resolve the live
+buffer.
 
-A canvas may contain at most 1,000,000 pixels, for example 1000 by 1000. This
-keeps allocations and whole-canvas operations within the VM's practical memory
-and step limits; larger sizes raise a Redblue runtime error.
+A canvas may contain at most 1,000,000 pixels, for example 1000 by 1000, and
+each individual width or height may be at most 1,000,000. Dimensions are
+validated before they are multiplied, so huge finite values such as `1e300`
+are rejected instead of overflowing or triggering an allocation. At most 4,096
+live buffers may be registered at once, a single `set_pixels` batch may
+contain at most 1,000,000 entries, and internal repetition counts are capped at
+1,000,000. Larger values raise a Redblue runtime error.
 
 Coordinates, rectangle origins, and rectangle extents are capped at
-1,000,000,000 in absolute value. Values outside that inclusive range raise a
-package-prefixed error before any arithmetic, so huge inputs cannot overflow
-the integer Bresenham span calculation. Clipping still accepts values well
+16,777,216 (`2^24`) in absolute value. This keeps `2 * dy * step`, the Bresenham
+span arithmetic, below `2^53`, so every permitted line is interpolated exactly
+by the VM's finite-number arithmetic. Values outside the inclusive cap raise a
+package-prefixed error before any arithmetic. Clipping still accepts values well
 outside a small canvas, such as `-1000000` or `1000000`.
 
-Buffers are live objects identified by `id`. Mutating functions update the
-canvas and return the same buffer, so both styles work:
+Buffers are live objects resolved by `handle`. The handle is unguessable, so a
+buffer record cannot be forged from another buffer's numeric `id`. A handle is
+a bearer capability: any code that can read a buffer record can pass its handle
+back to the API and reach that buffer, so do not expose buffer records or
+handles to untrusted callers. There is no per-caller authorization layer.
+Mutating functions update the canvas and return the same buffer, so both styles
+work:
 
 ```redblue
 set canvas to M.new_buffer(4, 3)
@@ -65,8 +77,9 @@ malformed values raise a Redblue runtime error.
 ### `new_buffer(width, height, background)`
 
 Creates a `width` by `height` canvas. `width` and `height` must be positive
-whole numbers and their product may not exceed 1,000,000 pixels. `background`
-is optional and defaults to black (`[0, 0, 0]`).
+whole numbers, each may be at most 1,000,000, and their product may not exceed
+1,000,000 pixels. Both dimensions are validated before multiplication.
+`background` is optional and defaults to black (`[0, 0, 0]`).
 
 ```redblue
 set canvas to M.new_buffer(2, 2)
@@ -158,6 +171,7 @@ runtime error through `assert(no, ...)`. Tests exercise these cases with
 ```bash
 rb test tests/media_ppm_raster_test.rb
 rb test tests/media_ppm_raster_hardening_test.rbl
+rb test tests/media_ppm_raster_slice4_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 ```
 
@@ -177,6 +191,12 @@ entries, single-row and single-column rectangles, one-point-per-step Bresenham
 coverage across all octants, fully-outside clipping, canonical PPM whitespace,
 width sweeps up to 100 columns, row-major sample order, integer token ranges,
 buffer lifecycle and registry clearing, and direct internal-helper checks.
+
+The Slice 4 suite adds exact `2 * dy * step` interpolation at the lowered
+`2^24` coordinate cap, extreme in-cap line clipping, rejection of huge finite
+dimensions before multiplication, opaque handle uniqueness and forgery
+rejection, the bearer-capability trust boundary, the live-buffer registry cap,
+and malformed or unbounded repeat-count rejection.
 
 The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all
