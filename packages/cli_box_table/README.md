@@ -196,16 +196,20 @@ the `single` style.
 
 Invalid shapes and options raise a Redblue runtime error. This includes
 non-list tables, non-list rows, list/record cells, fractional or negative
-widths and padding, unknown alignment or style names, invalid divider positions,
+widths and padding, unknown alignment or style names, invalid or non-text divider positions,
 fills that are not one terminal column, explicit widths smaller than the
 content, titles wider than the box, titles containing line breaks, and
 `strict_width` row mismatches.
 
 Cells and titles reject C0/C1 control characters, U+2028/U+2029 line and
-paragraph separators, lone or truncated escape sequences, and all escape
-sequences except SGR colour/style sequences and OSC-8 hyperlinks. This prevents
-cursor, screen and operating-system commands from being injected into frames.
-Tests exercise these paths with `try`/`catch`.
+paragraph separators, Unicode bidi embeddings, overrides and isolates
+(U+202A-U+202E and U+2066-U+2069), lone or truncated escape sequences, and all
+escape sequences except SGR colour/style sequences and OSC-8 hyperlinks. Bidi
+controls are rejected both as literal text and inside OSC-8 parameters, so a
+cell cannot change the visual order of the frame around it. Emoji joiners,
+variation selectors and combining marks remain allowed. Invalid `title_align`
+values are rejected even when no title is drawn. Tests exercise these paths
+with `try`/`catch`.
 
 ## Tests
 
@@ -213,10 +217,13 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/cli_box_table_test.rb
+rb test tests/cli_box_table_hardening_test.rbl
+rb test tests/cli_box_table_stress_test.rbl
 ```
 
-The suite covers padding, alignment, dividers, every built-in border style,
+The suites cover padding, alignment, dividers, every built-in border style,
 box titles, multiline and Unicode content, header/data rendering, ragged rows,
 per-column alignment, explicit widths, row separators, empty tables, CJK and
-emoji display width, padding precedence, escape-sequence rejection and the
-failure paths above.
+emoji display width, padding precedence, escape-sequence rejection, the
+failure paths above, bidi-control rejection, option aliases, degenerate
+structures, long dividers and boxes, 200-row tables and 64-column layouts.

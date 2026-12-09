@@ -99,10 +99,17 @@ module cli_box_table
     end
     to _repeat(character, count)
         set cbt_rep_text to ""
-        set cbt_rep_index to 0
-        while cbt_rep_index < count
-            set cbt_rep_text to cbt_rep_text + character
-            set cbt_rep_index to cbt_rep_index + 1
+        set cbt_rep_piece to character
+        set cbt_rep_remaining to count
+        while cbt_rep_remaining > 0
+            set cbt_rep_half to math.floor(cbt_rep_remaining / 2)
+            if cbt_rep_half * 2 < cbt_rep_remaining then
+                set cbt_rep_text to cbt_rep_text + cbt_rep_piece
+            end
+            set cbt_rep_remaining to cbt_rep_half
+            if cbt_rep_remaining > 0 then
+                set cbt_rep_piece to cbt_rep_piece + cbt_rep_piece
+            end
         end
         give back cbt_rep_text
     end
@@ -685,6 +692,15 @@ module cli_box_table
         end
         give back -1
     end
+    to _is_bidi_control(code)
+        if code >= 8234 and code <= 8238 then
+            give back yes
+        end
+        if code >= 8294 and code <= 8297 then
+            give back yes
+        end
+        give back no
+    end
     to _ansi_valid_osc8(value, start)
         if start + 2 > length(value) then
             give back -1
@@ -707,7 +723,7 @@ module cli_box_table
                 give back -1
             end
             set cbt_vo_code to _char_code(cbt_vo_char)
-            if cbt_vo_code < 32 or cbt_vo_code >= 127 and cbt_vo_code < 160 or cbt_vo_code is 8232 or cbt_vo_code is 8233 then
+            if cbt_vo_code < 32 or cbt_vo_code >= 127 and cbt_vo_code < 160 or cbt_vo_code is 8232 or cbt_vo_code is 8233 or _is_bidi_control(cbt_vo_code) then
                 give back -1
             end
             set cbt_vo_index to cbt_vo_index + 1
@@ -751,7 +767,7 @@ module cli_box_table
                 set cbt_hc_index to cbt_hc_end
             else
                 set cbt_hc_code to _char_code(cbt_hc_char)
-                if cbt_hc_code < 32 or cbt_hc_code >= 127 and cbt_hc_code < 160 or cbt_hc_code is 8232 or cbt_hc_code is 8233 then
+                if cbt_hc_code < 32 or cbt_hc_code >= 127 and cbt_hc_code < 160 or cbt_hc_code is 8232 or cbt_hc_code is 8233 or _is_bidi_control(cbt_hc_code) then
                     give back yes
                 end
                 set cbt_hc_index to cbt_hc_index + 1
@@ -1090,7 +1106,10 @@ module cli_box_table
     end
     to _rule(widths, style, position)
         set cbt_rule_pos to "middle"
-        if is_text(position) then
+        if position is not nothing then
+            if not is_text(position) then
+                _fail("divider position must be text")
+            end
             set cbt_rule_pos to text.lowercase(text.trim(position))
         end
         set cbt_rule_left to style.ml
@@ -1190,12 +1209,15 @@ module cli_box_table
         end
         set cbt_box_total to cbt_box_inner + cbt_box_padding.left + cbt_box_padding.right
         set cbt_box_top to cbt_box_style.tl + _repeat(cbt_box_style.h, cbt_box_total) + cbt_box_style.tr
+        set cbt_box_title_align to "left"
+        if _has(cbt_box_options, "title_align") then
+            set cbt_box_title_align to _align_name(_field(cbt_box_options, "title_align", "left"))
+        end
         if length(cbt_box_title) > 0 then
             set cbt_box_label to " " + cbt_box_title + " "
             if _display_width(cbt_box_label) > cbt_box_total then
                 _fail("title is wider than the box")
             end
-            set cbt_box_title_align to _align_name(_field(cbt_box_options, "title_align", "left"))
             set cbt_box_top to cbt_box_style.tl + _pad(cbt_box_label, cbt_box_total, cbt_box_title_align, cbt_box_style.h) + cbt_box_style.tr
         end
         set cbt_box_out to []
