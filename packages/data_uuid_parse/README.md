@@ -71,17 +71,91 @@ say data_uuid_parse.uuid_is_nil("550e8400-e29b-41d4-a716-446655440000") // no
 say data_uuid_parse.uuid_is_nil("not-a-uuid") // no
 ```
 
+### `uuid_is_max(value)`
+
+Returns `yes` only for the RFC 9562 Max UUID, where all 128 bits are one.
+
+```redblue
+say data_uuid_parse.uuid_is_max("ffffffff-ffff-ffff-ffff-ffffffffffff") // yes
+say data_uuid_parse.uuid_is_max("00000000-0000-0000-0000-000000000000") // no
+```
+
+### `uuid_is_valid(value)`
+
+Returns `yes` for any text form accepted by `uuid_parse` or any valid
+sixteen-byte list, and `no` for every other value.
+
+```redblue
+say data_uuid_parse.uuid_is_valid("550e8400-e29b-41d4-a716-446655440000") // yes
+say data_uuid_parse.uuid_is_valid("550e8400e29b41d4a716446655440000") // yes
+say data_uuid_parse.uuid_is_valid("550e8400-e29b-41d4-a716-44665544000G") // no
+```
+
+### `uuid_variant(value)`
+
+Classifies the variant bits in byte 8 as `ncs`, `rfc9562`, `microsoft`, or
+`future`. Invalid input returns `nothing`.
+
+```redblue
+say data_uuid_parse.uuid_variant("550e8400-e29b-41d4-a716-446655440000") // rfc9562
+say data_uuid_parse.uuid_variant("00112233-4455-6677-c899-aabbccddeeff") // microsoft
+say data_uuid_parse.uuid_variant("00000000-0000-0000-0000-000000000000") // ncs
+say data_uuid_parse.uuid_variant("ffffffff-ffff-ffff-ffff-ffffffffffff") // future
+```
+
+### `uuid_hex(value)`
+
+Returns the compact 32-digit lowercase hexadecimal form, or `nothing` for
+invalid input. `uuid_format_compact` is an alias.
+
+```redblue
+say data_uuid_parse.uuid_hex("00112233-4455-6677-8899-AABBCCDDEEFF")
+// 00112233445566778899aabbccddeeff
+```
+
+### `uuid_format_upper(value)`
+
+Returns uppercase canonical 8-4-4-4-12 text, or `nothing` for invalid input.
+
+```redblue
+say data_uuid_parse.uuid_format_upper("00112233-4455-6677-8899-aabbccddeeff")
+// 00112233-4455-6677-8899-AABBCCDDEEFF
+```
+
+### `uuid_format_braced(value)` and `uuid_format_urn(value)`
+
+Render lowercase canonical text inside braces or with the RFC 8141
+`urn:uuid:` prefix. Both return `nothing` for invalid input.
+
+```redblue
+say data_uuid_parse.uuid_format_braced("00112233-4455-6677-8899-aabbccddeeff")
+// {00112233-4455-6677-8899-aabbccddeeff}
+
+say data_uuid_parse.uuid_format_urn("00112233-4455-6677-8899-aabbccddeeff")
+// urn:uuid:00112233-4455-6677-8899-aabbccddeeff
+```
+
 ## Behaviour and edge cases
 
 - Exactly sixteen bytes are required; short and long lists are rejected.
-- Byte values must be whole numbers from `0` to `255`.
+- Byte values must be whole numbers from `0` to `255`. Whole decimal values
+  such as `255.0` are normalized, while fractional, non-number, negative, and
+  over-range values are rejected.
 - Hyphens are allowed only at positions 8, 13, 18, and 23 of canonical text.
 - Compact text must contain exactly 32 hex digits.
-- Unmatched braces, unknown prefixes, embedded spaces, and stray separators are
-  rejected.
+- Braced compact text and `urn:uuid:` combinations of braced or compact text
+  are accepted, matching Python's `uuid` module. Nested, unmatched, or padded
+  braces and duplicate URN prefixes are rejected.
+- Uppercase hex digits and an uppercase `URN:UUID:` prefix are accepted.
+- Unmatched braces, unknown prefixes, embedded spaces, NUL bytes, non-ASCII
+  characters, and stray separators are rejected.
+- Trailing or leading whitespace is trimmed before validation. Text longer than
+  64 characters after trimming is rejected before hex scanning; valid text is
+  at most 47 characters including the URN prefix and braces.
 - An empty value, `nothing`, or a non-text/non-list value is rejected.
-- `uuid_parse` and `uuid_version` return `nothing` for invalid input, while
-  `uuid_is_nil` returns `no`.
+- `uuid_parse`, `uuid_format`, the format helpers, `uuid_hex`, `uuid_version`,
+  and `uuid_variant` return `nothing` for invalid input. `uuid_is_valid`,
+  `uuid_is_nil`, and `uuid_is_max` return `no` for invalid input.
 
 ## Tests
 
@@ -89,6 +163,8 @@ Run from the package directory:
 
 ```bash
 rb test tests/data_uuid_parse_test.rb
+rb test tests/data_uuid_parse_hardening_test.rbl
+rb test tests/data_uuid_parse_stress_test.rbl
 ```
 
 ## Attribution
