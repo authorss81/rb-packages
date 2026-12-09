@@ -137,6 +137,26 @@ test "base32 rejects malformed alphabets, lengths, padding, and trailing bits"
     end
 end
 
+test "otpauth_uri rejects non-canonical base32 trailing bits"
+    import crypto_otp_frame to O
+    set caught to no
+    try
+        O.otpauth_uri("AB", "alice@example.com", "ACME")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.base32_decode("AB")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set canonical_uri to O.otpauth_uri("MY", "alice@example.com", "ACME")
+    expect (text.index_of(canonical_uri, "secret=MY") is not nothing) to be yes
+end
+
 test "codes and secrets tolerate spaces, hyphens, tabs, and line breaks"
     import crypto_otp_frame to O
     set secret to bytes.from_text("12345678901234567890")
@@ -518,4 +538,233 @@ test "malformed argument types and empty values raise catchable failures"
         set caught to yes
     end
     expect caught to be yes
+end
+
+test "all-digit secrets verify plain and separated codes without ambiguity"
+    import crypto_otp_frame to O
+    set raw_secret to "123456"
+    set raw_code to O.hotp(raw_secret, 1)
+    set raw_separated to text.slice(raw_code, 0, 3) + "-" + text.slice(raw_code, 3, 3)
+    expect O.verify_window(raw_secret, raw_code, 1, 0) to be yes
+    expect O.verify_window(raw_secret, raw_separated, 1, 0) to be yes
+    expect O.verify_window_detail(raw_secret, raw_separated, 1, 0).valid to be yes
+    set base32_secret to "23456723"
+    set base32_code to O.hotp(base32_secret, 5)
+    set base32_separated to text.slice(base32_code, 0, 3) + " " + text.slice(base32_code, 3, 3)
+    expect O.verify_window(base32_secret, base32_code, 5, 0) to be yes
+    expect O.verify_window(base32_secret, base32_separated, 5, 0) to be yes
+    expect O.verify_window_detail(base32_secret, base32_separated, 5, 0).valid to be yes
+    expect O.verify_window("123456", "234-567", 1, 0) to be no
+end
+
+test "numeric window helpers reject unsafe and negative counters"
+    import crypto_otp_frame to O
+    set maximum to 9007199254740991
+    expect O.counter_within_window(maximum, maximum, 0) to be yes
+    expect O.counter_within_window(maximum - 1, maximum, 1) to be yes
+    expect O.verify_window(maximum, maximum, 0) to be yes
+    set overflow to maximum + 1
+    set caught to no
+    try
+        O.counter_within_window(overflow, maximum, 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.counter_within_window(-5, -7, 2)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.verify_window(overflow, maximum, 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.verify_window(-1, 0, 1)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.verify_window(5, 7, 2, 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.verify_window(5, 7, 2, {window: 0})
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "oversized codes and period strings are rejected before normalization"
+    import crypto_otp_frame to O
+    set oversized to ""
+    set index to 0
+    while index < 4096
+        set oversized to oversized + "1"
+        set index to index + 1
+    end
+    set caught to no
+    try
+        O.verify_window("123456", oversized, 1, 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.format_code(oversized, 6)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.verify_window(oversized, ["123456"], 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.parse_period("otpauth://totp/a?period=" + oversized)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.parse_period(oversized)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set whitespace to ""
+    set index to 0
+    while index < 300
+        set whitespace to whitespace + " "
+        set index to index + 1
+    end
+    set caught to no
+    try
+        O.format_code(whitespace + "1" + whitespace, 6)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "oversized base32 secrets and URI labels are rejected before encoding"
+    import crypto_otp_frame to O
+    set oversized_secret to ""
+    set index to 0
+    while index < 8192
+        set oversized_secret to oversized_secret + "A"
+        set index to index + 1
+    end
+    set caught to no
+    try
+        O.base32_decode(oversized_secret)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.hotp(oversized_secret, 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.otpauth_uri(oversized_secret, "alice@example.com", "ACME")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set oversized_label to ""
+    set index to 0
+    while index < 2048
+        set oversized_label to oversized_label + "a"
+        set index to index + 1
+    end
+    set caught to no
+    try
+        O.otpauth_uri("JBSWY3DPEHPK3PXP", oversized_label, "ACME")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "base32 decoding rejects non-ASCII case-folding lookalikes"
+    import crypto_otp_frame to O
+    expect O.base32_decode("IY") to be [70]
+    set caught to no
+    try
+        O.base32_decode("ıY")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    expect (O.hotp("ıY", 0) is not O.hotp("IY", 0)) to be yes
+end
+
+test "batch code verification honors digits and rejects policy options"
+    import crypto_otp_frame to O
+    expect O.verify_window("12345678", ["12345678"], 0, {digits: 8}) to be yes
+    expect O.verify_window("123456", ["123456"], 0, {digits: 8}) to be no
+    expect O.verify_window("12345678", ["12345678"], 0, nothing, 8) to be yes
+    set caught to no
+    try
+        O.verify_window("12345678", ["12345678"], 0, {digits: 8, algorithm: "SHA256"})
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.verify_window("12345678", ["12345678"], 0, {window: 1})
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "numeric batch code lists are not mistaken for reversed byte secrets"
+    import crypto_otp_frame to O
+    expect O.verify_window("1", [13], 0, {digits: 1}) to be no
+    expect O.verify_window("13", [13], 0, {digits: 2}) to be yes
+    expect O.verify_window("13", [13, 14], 0, {digits: 2}) to be yes
+    expect O.verify_window("15", [13, 14], 0, {digits: 2}) to be no
+    set secret to bytes.from_text("12345678901234567890")
+    expect O.verify_window("287082", secret, 1, 0) to be yes
+    expect O.verify_window("287082", {secret: secret}, 1, 0) to be yes
+    set short_secret to [1, 2, 3, 4, 5, 6]
+    set short_code to O.hotp(short_secret, 0)
+    expect O.verify_window(short_code, {secret: short_secret}, 0, 0) to be yes
+    expect O.verify_window("13", {codes: [13]}, 0, {digits: 2}) to be yes
+    expect O.verify_window("15", {expected: [13, 14]}, 0, {digits: 2}) to be no
+end
+
+test "parse_period treats queryless URIs as absent and skips invalid UTF-8 keys"
+    import crypto_otp_frame to O
+    expect O.parse_period("otpauth://totp/ACME:alice") to be 30
+    expect O.parse_period("otpauth://totp/ACME:alice?secret=JBSWY3DPEHPK3PXP") to be 30
+    expect O.parse_period("?%FF=1&period=45") to be 45
+    expect O.parse_period("otpauth://totp/a?%FF=1&period=45") to be 45
+    expect O.parse_period("otpauth://totp/a#frag") to be 30
 end
