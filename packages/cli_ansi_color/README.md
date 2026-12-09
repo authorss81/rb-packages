@@ -199,3 +199,15 @@ The Slice 3 files extend the package further without modifying earlier tests:
   of valid, malformed, truncated and C0/C1 input, then asserts idempotence,
   `visible_len` consistency, no ESC/C1 leaks in the plain result, and exact
   stripping of large styled log streams.
+- `tests/cli_ansi_color_slice3_hardening_extra_test.rbl` adds truncated and
+  malformed ESC handling, CSI private/intermediate/final forms, OSC/DCS/SOS/
+  PM/APC termination, CAN/SUB cancellation, SS3 and charset escapes, malformed
+  palette/RGB/hex/option records, mixed Unicode and C0/C1 measurement, and
+  repeated idempotent stripping.
+- `tests/cli_ansi_color_slice3_spec_test.rbl` checks documented spec vectors
+  from the upstream projects: canonical SGR/truecolor, cursor/erase/mode
+  controls, OSC hyperlinks and titles, DCS/SOS/PM/APC, C1 equivalents, legacy
+  double-bracket CSI, C0 and Unicode preservation, CAN/SUB cancellation,
+  250000-byte boundary sweeps, the complete named-colour table, palette/hex/
+  RGB/record equivalence across entry points, `hex_to_ansi` switch handling,
+  and non-text/malformed failure paths for every textual entry point.

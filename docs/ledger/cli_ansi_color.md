@@ -57,6 +57,19 @@ New canonical `.rbl` tests:
   C0/C1 controls; large styled log streams; repeated C1/OSC payloads, each
   asserting idempotence, `visible_len` consistency, no ESC/C1 leaks and exact
   plain-text output.
+- `tests/cli_ansi_color_slice3_hardening_extra_test.rbl` (12 tests): truncated
+  and malformed ESC handling, CSI private/intermediate/final forms, OSC/DCS/
+  SOS/PM/APC termination, CAN/SUB cancellation, SS3 and charset escapes,
+  malformed palette/RGB/hex/option records, mixed Unicode and C0/C1
+  measurement, and repeated idempotent stripping.
+- `tests/cli_ansi_color_slice3_spec_test.rbl` (14 tests): documented spec
+  vectors from the upstream projects, covering canonical SGR/truecolor,
+  cursor/erase/mode controls, OSC hyperlinks and titles, DCS/SOS/PM/APC, C1
+  equivalents, legacy double-bracket CSI, C0 and Unicode preservation, CAN/SUB
+  cancellation, 250000-byte boundary sweeps, the complete named-colour table,
+  palette/hex/RGB/record equivalence across entry points, `hex_to_ansi`
+  switch handling and non-text/malformed failure paths for every textual
+  entry point.
 
 ## Verification
 
