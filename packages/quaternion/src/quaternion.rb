@@ -37,6 +37,15 @@ module quaternion
         give back value
     end
 
+    to _q_result(w, x, y, z)
+        give back {
+            w: _q_number(w),
+            x: _q_number(x),
+            y: _q_number(y),
+            z: _q_number(z)
+        }
+    end
+
     to _q_is_list(value)
         if not is_list(value) then
             give back no
@@ -339,29 +348,27 @@ module quaternion
 
     to conjugate(value)
         set q_a to _q_quaternion(value)
-        give back {w: q_a.w, x: 0 - q_a.x, y: 0 - q_a.y, z: 0 - q_a.z}
+        give back _q_result(q_a.w, 0 - q_a.x, 0 - q_a.y, 0 - q_a.z)
     end
 
     to add(first, second)
         set q_a to _q_quaternion(first)
         set q_b to _q_quaternion(second)
-        give back {
-            w: q_a.w + q_b.w,
-            x: q_a.x + q_b.x,
-            y: q_a.y + q_b.y,
-            z: q_a.z + q_b.z
-        }
+        set q_w to q_a.w + q_b.w
+        set q_x to q_a.x + q_b.x
+        set q_y to q_a.y + q_b.y
+        set q_z to q_a.z + q_b.z
+        give back _q_result(q_w, q_x, q_y, q_z)
     end
 
     to subtract(first, second)
         set q_a to _q_quaternion(first)
         set q_b to _q_quaternion(second)
-        give back {
-            w: q_a.w - q_b.w,
-            x: q_a.x - q_b.x,
-            y: q_a.y - q_b.y,
-            z: q_a.z - q_b.z
-        }
+        set q_w to q_a.w - q_b.w
+        set q_x to q_a.x - q_b.x
+        set q_y to q_a.y - q_b.y
+        set q_z to q_a.z - q_b.z
+        give back _q_result(q_w, q_x, q_y, q_z)
     end
 
     to multiply(first, second)
@@ -387,23 +394,21 @@ module quaternion
         set q_z_terms to push(q_z_terms, _q_product_term([q_a.x, q_b.y], 0))
         set q_z_terms to push(q_z_terms, _q_product_term([0 - 1, q_a.y, q_b.x], 0))
         set q_z_terms to push(q_z_terms, _q_product_term([q_a.z, q_b.w], 0))
-        give back {
-            w: _q_sum_terms(q_w_terms),
-            x: _q_sum_terms(q_x_terms),
-            y: _q_sum_terms(q_y_terms),
-            z: _q_sum_terms(q_z_terms)
-        }
+        set q_w to _q_sum_terms(q_w_terms)
+        set q_x to _q_sum_terms(q_x_terms)
+        set q_y to _q_sum_terms(q_y_terms)
+        set q_z to _q_sum_terms(q_z_terms)
+        give back _q_result(q_w, q_x, q_y, q_z)
     end
 
     to scale(value, factor)
         set q_a to _q_quaternion(value)
         set q_factor to _q_number(factor)
-        give back {
-            w: q_a.w * q_factor,
-            x: q_a.x * q_factor,
-            y: q_a.y * q_factor,
-            z: q_a.z * q_factor
-        }
+        set q_w to q_a.w * q_factor
+        set q_x to q_a.x * q_factor
+        set q_y to q_a.y * q_factor
+        set q_z to q_a.z * q_factor
+        give back _q_result(q_w, q_x, q_y, q_z)
     end
 
     to dot(first, second)
@@ -414,7 +419,7 @@ module quaternion
         set q_terms to push(q_terms, _q_product_term([q_a.x, q_b.x], 0))
         set q_terms to push(q_terms, _q_product_term([q_a.y, q_b.y], 0))
         set q_terms to push(q_terms, _q_product_term([q_a.z, q_b.z], 0))
-        give back _q_sum_terms(q_terms)
+        give back _q_number(_q_sum_terms(q_terms))
     end
 
     to norm_squared(value)
@@ -424,11 +429,11 @@ module quaternion
         set q_terms to push(q_terms, _q_product_term([q_a.x, q_a.x], 0))
         set q_terms to push(q_terms, _q_product_term([q_a.y, q_a.y], 0))
         set q_terms to push(q_terms, _q_product_term([q_a.z, q_a.z], 0))
-        give back _q_sum_terms(q_terms)
+        give back _q_number(_q_sum_terms(q_terms))
     end
 
     to norm(value)
-        give back _q_magnitude(value)
+        give back _q_number(_q_magnitude(value))
     end
 
     to normalize(value)
@@ -437,12 +442,11 @@ module quaternion
             give back _q_fail()
         end
         set q_length to _q_scaled_length(q_a)
-        give back {
-            w: q_a.w / q_length,
-            x: q_a.x / q_length,
-            y: q_a.y / q_length,
-            z: q_a.z / q_length
-        }
+        set q_w to q_a.w / q_length
+        set q_x to q_a.x / q_length
+        set q_y to q_a.y / q_length
+        set q_z to q_a.z / q_length
+        give back _q_result(q_w, q_x, q_y, q_z)
     end
 
     to inverse(value)
@@ -452,12 +456,11 @@ module quaternion
         end
         set q_length to _q_scaled_length(q_a)
         set q_norm_squared to q_length * q_length
-        give back {
-            w: q_a.w / q_norm_squared / q_a.scale,
-            x: (0 - q_a.x) / q_norm_squared / q_a.scale,
-            y: (0 - q_a.y) / q_norm_squared / q_a.scale,
-            z: (0 - q_a.z) / q_norm_squared / q_a.scale
-        }
+        set q_w to q_a.w / q_norm_squared / q_a.scale
+        set q_x to (0 - q_a.x) / q_norm_squared / q_a.scale
+        set q_y to (0 - q_a.y) / q_norm_squared / q_a.scale
+        set q_z to (0 - q_a.z) / q_norm_squared / q_a.scale
+        give back _q_result(q_w, q_x, q_y, q_z)
     end
 
     to from_axis_angle(axis, angle)
@@ -470,12 +473,11 @@ module quaternion
         set q_half to q_angle / 2
         set q_sine to math.sin(q_half)
         set q_cosine to math.cos(q_half)
-        give back {
-            w: q_cosine,
-            x: (q_axis.x / q_length) * q_sine,
-            y: (q_axis.y / q_length) * q_sine,
-            z: (q_axis.z / q_length) * q_sine
-        }
+        set q_w to q_cosine
+        set q_x to (q_axis.x / q_length) * q_sine
+        set q_y to (q_axis.y / q_length) * q_sine
+        set q_z to (q_axis.z / q_length) * q_sine
+        give back _q_result(q_w, q_x, q_y, q_z)
     end
 
     to rotate(vector, rotation)
@@ -521,21 +523,21 @@ module quaternion
         set q_r21 to _q_snap_rotation(_q_sum_terms(q_r21_terms))
         set q_r22 to _q_snap_rotation(_q_sum_terms(q_r22_terms))
         give back {
-            x: _q_sum_terms([
+            x: _q_number(_q_sum_terms([
                 _q_product_term([q_r00, q_v.x], 0),
                 _q_product_term([q_r01, q_v.y], 0),
                 _q_product_term([q_r02, q_v.z], 0)
-            ]),
-            y: _q_sum_terms([
+            ])),
+            y: _q_number(_q_sum_terms([
                 _q_product_term([q_r10, q_v.x], 0),
                 _q_product_term([q_r11, q_v.y], 0),
                 _q_product_term([q_r12, q_v.z], 0)
-            ]),
-            z: _q_sum_terms([
+            ])),
+            z: _q_number(_q_sum_terms([
                 _q_product_term([q_r20, q_v.x], 0),
                 _q_product_term([q_r21, q_v.y], 0),
                 _q_product_term([q_r22, q_v.z], 0)
-            ])
+            ]))
         }
     end
 

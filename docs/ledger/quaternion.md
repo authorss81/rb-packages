@@ -406,3 +406,120 @@ rotation-group contracts that were not yet asserted directly:
   (7 test file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Hardening Extension (current delivery)
+
+Re-ran `ops-core/verify.sh quaternion target-repo` before editing; the existing
+source and all seven prior test files already passed (300 tests total), so no
+source blocker was found and `src/quaternion.rb` was left untouched. No prior
+test was removed, renamed, or weakened.
+
+Added one canonical `.rbl` suite,
+`tests/quaternion_slice3_hardening_test.rbl` (30 tests), covering algebra,
+rotation-group, representation, error-path, and stress properties that were not
+yet asserted directly:
+
+- Identity is the exact multiplicative unit on both sides for finite values,
+  including zero, negative, and fractional parts; conjugation and inversion
+  leave identity unchanged and its norm is exactly one.
+- The zero quaternion is closed under conjugate, add, subtract, multiply in
+  either order with huge operands, scale, dot, norm_squared, and norm without
+  overflow.
+- Add and subtract are mutual inverses in both directions, and subtraction of
+  a sum recovers the negated operand.
+- `dot` is linear in each argument, and `norm_squared` scales quadratically
+  while `norm` scales linearly under a negative real factor.
+- `multiply`, `dot`, `add`, `subtract`, `conjugate`, `normalize`, `inverse`,
+  `norm`, `norm_squared`, `same`, and `close` agree across list and extended
+  record representations.
+- Multiplying by the negative identity negates exactly, and a quaternion and
+  its negation produce the same rotation for moderate, zero, and huge vectors.
+- `rotate` is linear over vector addition, homogeneous under real scaling
+  (including `1e100`), restores arbitrary vectors when composed with its
+  inverse, and four quarter turns return the original vector.
+- `from_axis_angle` is invariant under positive axis scaling, agrees across
+  list and record axes, and pure imaginary rotations act as half turns.
+- `close` is symmetric at the opposite-sign tolerance boundary (including the
+  smallest subnormal tolerance) and monotone in the tolerance; `same` and
+  `close` agree across list/record extreme forms with extra fields.
+- Unary entry points reject nested containers in every part, `rotate` rejects
+  malformed vector positions with a valid rotation, and zero axes and zero
+  quaternions are rejected in every representation while the module remains
+  usable after a sequence of mixed failures.
+- Deterministic stress runs check multiplicative norm and conjugate involution
+  (250 products), conjugate product reversal (200 products), rotation
+  composition consistency (150 pairs), list/record conversion equality (150
+  values), an exponent sweep from `1e-300` to `1e300` for normalize and
+  inverse stability, and pairwise distance preservation under rotation.
+
+### Verification (current delivery)
+
+- `rb test packages/quaternion/tests/quaternion_slice3_hardening_test.rbl`:
+  30/30 passing, exit 0.
+- `rb lint packages/quaternion/tests/quaternion_slice3_hardening_test.rbl`:
+  exit 0.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (8 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Additional Hardening Pass
+
+Kept every existing API, test, and documentation section above. No prior test
+was removed, renamed, or weakened. Re-ran all eight suites before editing and
+confirmed they already passed, then extended the implementation and coverage.
+
+### Source hardening
+
+`src/quaternion.rb` now routes quaternion-returning results through a private
+`_q_result(w, x, y, z)` helper that re-applies the finite-number guard to every
+output component. `conjugate`, `add`, `subtract`, `multiply`, `scale`,
+`normalize`, `inverse`, and `from_axis_angle` use it directly. `rotate`
+validates each output component, and `dot`, `norm_squared`, and `norm` validate
+their scalar results. This is defense in depth: Redblue already raises when
+arithmetic would produce `inf` or `NaN`, but the guard keeps the package's
+error contract explicit and uniform if a host ever returns a non-finite value
+silently. Finite inputs, signed zeros, and subnormal values keep their exact
+behavior.
+
+### Additional coverage
+
+Added `tests/quaternion_slice3_extra_hardening_test.rbl` (17 tests):
+
+- Every quaternion-returning entry point yields a record with four finite
+  numeric fields for identity, extreme mixed finite, and subnormal inputs.
+- `inverse(normalize(v))` equals `conjugate(normalize(v))` across exponents
+  `-300` through `150`, and `norm_squared(v)` equals `dot(v, v)` across the
+  same sweep.
+- Add and subtract cancel opposite huge components exactly while preserving
+  the remaining small components.
+- `from_axis_angle` treats subnormal and huge axes by direction, in both list
+  and record form, and a zero angle on a subnormal axis is exactly identity.
+- Rotation preserves pairwise dot products of large vectors, rotation composed
+  with its inverse restores huge, subnormal, and moderate vectors, and four
+  quarter turns restore those same vectors.
+- `close` respects exact and subnormal tolerance boundaries and rejects
+  non-number tolerances of every container type.
+- Records missing any single `w`, `x`, `y`, or `z` field are rejected by all
+  eleven quaternion entry points tested; `rotate` rejects incomplete rotations
+  and malformed vectors; `scale` rejects non-number factors of every container
+  type.
+- Normalize is idempotent and unit-norm for subnormal and huge values, inverse
+  of the normalized value equals its conjugate, conjugate is an involution on
+  subnormal components over 200 deterministic values, and identity
+  multiplication preserves subnormal, huge, and extended-record values.
+- Nine ceiling overflow cases across add, subtract, scale, multiply, dot,
+  norm_squared, norm, inverse, and rotate remain catchable, and the module is
+  usable immediately afterward.
+
+### Verification (additional pass)
+
+- `rb test packages/quaternion/tests/quaternion_slice3_extra_hardening_test.rbl`:
+  17/17 passing, exit 0.
+- All eight prior suites: 330/330 passing, exit 0.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (9 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.

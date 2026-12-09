@@ -184,8 +184,11 @@ mixed-scale summation. Inverse divides by the squared norm before applying the
 component scale, keeping the `1.4e-309` multi-component band representable.
 `close` compares opposite-sign components without subtracting them directly,
 so extreme values such as `1e308` and `-1e308` return `no` for a small
-tolerance instead of raising. The package exports only the documented public
-functions; internal validation helpers remain private.
+tolerance instead of raising. Every quaternion-returning entry point also
+re-validates all four output components with the same finite-number guard used
+for inputs, so any host arithmetic that produced `inf` or `NaN` would still
+surface as a catchable Redblue runtime error. The package exports only the
+documented public functions; internal validation helpers remain private.
 
 The test suite includes Hamilton algebra identities, malformed-input and error
 paths across every public entry point, axis-angle and rotation spec checks,
@@ -222,6 +225,8 @@ rb test tests/quaternion_spec_stress_test.rbl
 rb test tests/quaternion_edge_matrix_test.rbl
 rb test tests/quaternion_slice3_edge_test.rbl
 rb test tests/quaternion_slice3_contract_test.rbl
+rb test tests/quaternion_slice3_hardening_test.rbl
+rb test tests/quaternion_slice3_extra_hardening_test.rbl
 ```
 
 Or from the repository root:
@@ -234,4 +239,6 @@ rb test packages/quaternion/tests/quaternion_spec_stress_test.rbl
 rb test packages/quaternion/tests/quaternion_edge_matrix_test.rbl
 rb test packages/quaternion/tests/quaternion_slice3_edge_test.rbl
 rb test packages/quaternion/tests/quaternion_slice3_contract_test.rbl
+rb test packages/quaternion/tests/quaternion_slice3_hardening_test.rbl
+rb test packages/quaternion/tests/quaternion_slice3_extra_hardening_test.rbl
 ```
