@@ -172,6 +172,25 @@ module media_mp4_box
         give back _mmb_hex_range(uuid, 0, 4) + "-" + _mmb_hex_range(uuid, 4, 6) + "-" + _mmb_hex_range(uuid, 6, 8) + "-" + _mmb_hex_range(uuid, 8, 10) + "-" + _mmb_hex_range(uuid, 10, 16)
     end
 
+    // ISO BMFF four-character codes are arbitrary bytes, not necessarily valid
+    // UTF-8 (for example QuickTime uses 0xA9 for the copyright sign in types
+    // such as "(c)nam"). Prefer the decoded text, then fall back to a stable
+    // "0x"-prefixed hex spelling so a non-UTF-8 type never aborts parsing.
+    to _mmb_type_text(type_bytes)
+        set mmb_tt_text to nothing
+        set mmb_tt_decoded to no
+        try
+            set mmb_tt_text to bytes.text(type_bytes)
+            set mmb_tt_decoded to yes
+        catch mmb_tt_problem
+            set mmb_tt_decoded to no
+        end
+        if mmb_tt_decoded is yes then
+            give back mmb_tt_text
+        end
+        give back "0x" + _mmb_hex_range(type_bytes, 0, length(type_bytes))
+    end
+
     to _mmb_field(record, name, fallback)
         if name is in keys(record) then
             give back collections.field(record, name)
@@ -226,7 +245,8 @@ module media_mp4_box
         end
         set mmb_ph_size32 to _mmb_u32be(data, start, "box size")
         set mmb_ph_type_bytes to _mmb_slice(data, start + 4, start + 8)
-        set mmb_ph_type to bytes.text(mmb_ph_type_bytes)
+        set mmb_ph_type to _mmb_type_text(mmb_ph_type_bytes)
+        set mmb_ph_type_hex to _mmb_hex_range(mmb_ph_type_bytes, 0, 4)
         set mmb_ph_header_size to 8
         set mmb_ph_is_large to no
         set mmb_ph_is_zero to no
@@ -284,7 +304,7 @@ module media_mp4_box
         if mmb_ph_large is not nothing then
             set mmb_ph_large_output to _mmb_output(mmb_ph_large)
         end
-        give back {ok: yes, valid: yes, offset: start, start: start, size: _mmb_output(mmb_ph_size), box_size: _mmb_output(mmb_ph_size), declared_size: mmb_ph_size32, raw_size: mmb_ph_size32, largesize: mmb_ph_large_output, large_size: mmb_ph_large_output, uses_largesize: mmb_ph_is_large, is_largesize: mmb_ph_is_large, large: mmb_ph_is_large, extends_to_end: mmb_ph_is_zero, size_zero: mmb_ph_is_zero, to_end: mmb_ph_is_zero, type: mmb_ph_type, box_type: mmb_ph_type, type_text: mmb_ph_type, fourcc: mmb_ph_type, type_bytes: mmb_ph_type_bytes, uuid: mmb_ph_uuid, uuid_bytes: mmb_ph_uuid, user_type: mmb_ph_uuid, usertype: mmb_ph_uuid, user_type_bytes: mmb_ph_uuid, extended_type: mmb_ph_uuid, extended_type_bytes: mmb_ph_uuid, uuid_text: mmb_ph_uuid_text, has_uuid: mmb_ph_has_uuid, header_offset: start, header_size: mmb_ph_header_size, header_length: mmb_ph_header_size, header_end: mmb_ph_payload_offset, payload_offset: mmb_ph_payload_offset, data_offset: mmb_ph_payload_offset, payload_size: mmb_ph_payload_size, data_length: mmb_ph_payload_size, payload: mmb_ph_payload, data: mmb_ph_payload, end_offset: mmb_ph_end, next: mmb_ph_end, total_size: mmb_ph_end - start}
+        give back {ok: yes, valid: yes, offset: start, start: start, size: _mmb_output(mmb_ph_size), box_size: _mmb_output(mmb_ph_size), declared_size: mmb_ph_size32, raw_size: mmb_ph_size32, largesize: mmb_ph_large_output, large_size: mmb_ph_large_output, uses_largesize: mmb_ph_is_large, is_largesize: mmb_ph_is_large, large: mmb_ph_is_large, extends_to_end: mmb_ph_is_zero, size_zero: mmb_ph_is_zero, to_end: mmb_ph_is_zero, type: mmb_ph_type, box_type: mmb_ph_type, type_text: mmb_ph_type, fourcc: mmb_ph_type, type_hex: mmb_ph_type_hex, type_bytes: mmb_ph_type_bytes, uuid: mmb_ph_uuid, uuid_bytes: mmb_ph_uuid, user_type: mmb_ph_uuid, usertype: mmb_ph_uuid, user_type_bytes: mmb_ph_uuid, extended_type: mmb_ph_uuid, extended_type_bytes: mmb_ph_uuid, uuid_text: mmb_ph_uuid_text, has_uuid: mmb_ph_has_uuid, header_offset: start, header_size: mmb_ph_header_size, header_length: mmb_ph_header_size, header_end: mmb_ph_payload_offset, payload_offset: mmb_ph_payload_offset, data_offset: mmb_ph_payload_offset, payload_size: mmb_ph_payload_size, data_length: mmb_ph_payload_size, payload: mmb_ph_payload, data: mmb_ph_payload, end_offset: mmb_ph_end, next: mmb_ph_end, total_size: mmb_ph_end - start}
     end
 
     to parse_box_header(value, offset, finish)

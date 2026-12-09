@@ -13,7 +13,8 @@ other ISO BMFF containers:
 
 All reads are bounds checked against the supplied byte buffer and against an
 optional parent limit. Malformed input is rejected instead of being read past
-the end of the buffer.
+the end of the buffer. Four-character codes are treated as opaque bytes so
+real-world non-UTF-8 types never abort parsing.
 
 ## API
 
@@ -29,8 +30,12 @@ set box to M.parse_box_header(data, offset, parent_end)
 `header_end`, `payload_offset`, `payload_size`, `end_offset`, `next`,
 `declared_size`, `largesize`, `uses_largesize`, `extends_to_end`, `uuid`,
 `uuid_text`, `has_uuid`, `payload`, and aliases such as `box_type`,
-`data_offset`, and `data`. Invalid input raises a `Runtime` error prefixed with
-`media_mp4_box:`. `try_parse_box_header` returns `{ok: no, ...}` instead.
+`data_offset`, and `data`. The four-character `type` is decoded as text when it
+is valid UTF-8; non-UTF-8 four-character codes (for example the QuickTime
+copyright sign `0xA9` in `©nam`) fall back to a stable `0x`-prefixed hex
+spelling and are also available as `type_hex` and the raw `type_bytes`. Invalid
+input raises a `Runtime` error prefixed with `media_mp4_box:`.
+`try_parse_box_header` returns `{ok: no, ...}` instead.
 
 `read_full_box(data, offset, parent_end)` parses the envelope and then reads
 the full-box header. Its record adds `version`, `flags`, `full_box`,

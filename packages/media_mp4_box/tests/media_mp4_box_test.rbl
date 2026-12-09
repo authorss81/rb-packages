@@ -421,3 +421,135 @@ test "parse_box_header rejects malformed offsets and input values"
     end
     expect caught to be yes
 end
+
+test "parse_box_header accepts a non-UTF-8 QuickTime four-character type"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 16, 169, 110, 97, 109, 1, 2, 3, 4, 5, 6, 7, 8]
+    set box to M.parse_box_header(data)
+    expect box.ok to be yes
+    expect box.type to be "0xa96e616d"
+    expect box.type_hex to be "a96e616d"
+    expect box.type_bytes to be [169, 110, 97, 109]
+    expect box.size to be 16
+    expect box.payload_size to be 8
+    expect box.payload[0] to be 1
+end
+
+test "parse_box_header combines a 64-bit largesize with a uuid extended type"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 1, 117, 117, 105, 100, 0, 0, 0, 0, 0, 0, 0, 36, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 65, 66, 67, 68]
+    set box to M.parse_box_header(data)
+    expect box.type to be "uuid"
+    expect box.uses_largesize to be yes
+    expect box.largesize to be 36
+    expect box.size to be 36
+    expect box.header_size to be 32
+    expect box.payload_offset to be 32
+    expect box.payload_size to be 4
+    expect box.end_offset to be 36
+    expect box.uuid_text to be "00010203-0405-0607-0809-0a0b0c0d0e0f"
+    expect box.payload to be [65, 66, 67, 68]
+end
+
+test "parse_box_header resolves a size-zero uuid box to an explicit parent end"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 0, 117, 117, 105, 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 65, 66, 67, 68]
+    set box to M.parse_box_header(data, 0, 28)
+    expect box.extends_to_end to be yes
+    expect box.size to be 28
+    expect box.header_size to be 24
+    expect box.payload_offset to be 24
+    expect box.payload_size to be 4
+    expect box.end_offset to be 28
+    expect box.payload to be [65, 66, 67, 68]
+end
+
+test "iter_boxes can be applied to a child box record for nested traversal"
+    import media_mp4_box to M
+    set grandchild to [0, 0, 0, 8, 102, 114, 101, 101]
+    set child to [0, 0, 0, 16, 116, 114, 97, 107]
+    for each value in grandchild
+        set child to push(child, value)
+    end
+    set parent to [0, 0, 0, 24, 109, 111, 111, 118]
+    for each value in child
+        set parent to push(parent, value)
+    end
+    set top to M.parse_box_header(parent)
+    set level_one to M.iter_boxes(parent, top)
+    expect length(level_one) to be 1
+    expect level_one[0].type to be "trak"
+    expect level_one[0].end_offset to be 24
+    set level_two to M.iter_boxes(parent, level_one[0])
+    expect length(level_two) to be 1
+    expect level_two[0].type to be "free"
+    expect level_two[0].end_offset to be 24
+end
+
+test "iter_boxes defaults to the whole buffer and honours a trailing size-zero box"
+    import media_mp4_box to M
+    set siblings to [0, 0, 0, 8, 102, 114, 101, 101, 0, 0, 0, 8, 115, 107, 105, 112]
+    set all to M.iter_boxes(siblings)
+    expect length(all) to be 2
+    expect all[0].type to be "free"
+    expect all[1].type to be "skip"
+    set parent_data to [0, 0, 0, 24, 109, 111, 111, 118, 0, 0, 0, 8, 102, 114, 101, 101, 0, 0, 0, 0, 109, 100, 97, 116]
+    set top to M.parse_box_header(parent_data)
+    set children to M.iter_boxes(parent_data, top)
+    expect length(children) to be 2
+    expect children[0].type to be "free"
+    expect children[1].type to be "mdat"
+    expect children[1].extends_to_end to be yes
+    expect children[1].end_offset to be 24
+end
+
+test "read_full_box works after a uuid extended type"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 30, 117, 117, 105, 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 0, 5, 65, 66]
+    set box to M.read_full_box(data)
+    expect box.type to be "uuid"
+    expect box.header_size to be 24
+    expect box.payload_offset to be 24
+    expect box.payload_size to be 6
+    expect box.version to be 1
+    expect box.flags to be 5
+    expect box.body_offset to be 28
+    expect box.body_size to be 2
+    expect box.body to be [65, 66]
+    expect box.end_offset to be 30
+end
+
+test "validate_box_size enforces the unsigned 64-bit end offset boundary exactly"
+    import media_mp4_box to M
+    set max to decimal.from_text("18446744073709551615")
+    set last_start to decimal.from_text("18446744073709551607")
+    set overflow_start to decimal.from_text("18446744073709551608")
+    expect M.validate_box_size(8, 8, nothing, last_start) to be yes
+    expect M.validate_box_size(8, 8, nothing, overflow_start) to be no
+    expect M.validate_box_size(0, 8, max, last_start) to be yes
+    expect M.validate_box_size(decimal.from_text("16"), 8, max, decimal.from_text("18446744073709551600")) to be no
+end
+
+test "parse_box_header rejects a uuid largesize header that is larger than the box"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 1, 117, 117, 105, 100, 0, 0, 0, 0, 0, 0, 0, 24, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    set caught to no
+    try
+        M.parse_box_header(data)
+    catch mmb_problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set result to M.try_parse_box_header(data)
+    expect result.ok to be no
+end
+
+test "parse_box_header reads an empty standard box with no payload"
+    import media_mp4_box to M
+    set box to M.parse_box_header([0, 0, 0, 8, 102, 114, 101, 101])
+    expect box.type to be "free"
+    expect box.header_size to be 8
+    expect box.payload_size to be 0
+    expect box.payload to be []
+    expect box.end_offset to be 8
+end

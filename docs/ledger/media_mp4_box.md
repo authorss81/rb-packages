@@ -18,8 +18,12 @@ Source (`src/media_mp4_box.rbl`, exposed through the package
   type consumes a 16-byte extended type after the size/type/largesize fields.
   The returned record reports `size`, `declared_size`, `largesize`,
   `header_size`, `header_end`, `payload_offset`, `payload_size`,
-  `end_offset`/`next`, `total_size`, `type`, `uuid`, `uuid_text`,
-  `uses_largesize`, `extends_to_end`, and the payload bytes.
+  `end_offset`/`next`, `total_size`, `type`, `type_hex`, `uuid`,
+  `uuid_text`, `uses_largesize`, `extends_to_end`, and the payload bytes.
+  Four-character codes are decoded as UTF-8 when possible and otherwise
+  exposed as a stable `0x`-prefixed hex spelling (for example the QuickTime
+  copyright type `0xA9 6E 61 6D` becomes `0xa96e616d`), so non-UTF-8 types do
+  not abort parsing.
 - `try_parse_box_header` returns a structured `ok: no` record instead of
   raising.
 - `read_full_box(data, offset, parent_end)` parses the envelope and then reads
@@ -46,7 +50,7 @@ never read past the buffer.
 
 ## Tests
 
-`tests/media_mp4_box_test.rbl` — 22 tests covering:
+`tests/media_mp4_box_test.rbl` — 31 tests covering:
 
 - Standard 32-bit size box with exact header, payload, and end offsets.
 - 64-bit largesize box with the 16-byte header.
@@ -70,10 +74,16 @@ never read past the buffer.
 - Record form, strict mode, and `try_validate_box_size`.
 - Malformed offsets, out-of-range offsets, non-byte inputs, and non-integer
   byte values.
+- Non-UTF-8 QuickTime four-character types decoded through the `0x` hex
+  fallback with `type_hex` and `type_bytes` preserved.
+- Combined 64-bit largesize plus uuid header, size-zero uuid boxes, uuid
+  full boxes, nested iteration from a child record, whole-buffer iteration,
+  trailing size-zero siblings, empty payload boxes, and exact unsigned 64-bit
+  end-offset boundaries.
 
 ## Verification
 
-- `rb test tests/media_mp4_box_test.rbl` from the package directory: 22/22
+- `rb test tests/media_mp4_box_test.rbl` from the package directory: 31/31
   passing, exit 0.
 - `bash ops-core/verify.sh media_mp4_box target-repo` from the ops repository
   root: `[PASS]`, exit 0.
