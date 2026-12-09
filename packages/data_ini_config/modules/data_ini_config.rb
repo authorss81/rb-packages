@@ -176,10 +176,32 @@ module data_ini_config
         if not is_record(config) then
             give back no
         end
-        if not ("kind" is in keys(config)) then
+        set names to keys(config)
+        if not ("kind" is in names) then
             give back no
         end
-        give back collections.field(config, "kind") is INI_KIND
+        if collections.field(config, "kind") is not INI_KIND then
+            give back no
+        end
+        if not ("order" is in names) then
+            give back no
+        end
+        if not ("root" is in names) then
+            give back no
+        end
+        if not ("sections" is in names) then
+            give back no
+        end
+        if not is_list(collections.field(config, "order")) then
+            give back no
+        end
+        if not is_record(collections.field(config, "root")) then
+            give back no
+        end
+        if not is_record(collections.field(config, "sections")) then
+            give back no
+        end
+        give back yes
     end
     to _ini_from_plain_record(_ini_fpr_config)
         set _ini_fpr_root to _ini_empty_record()
@@ -194,7 +216,7 @@ module data_ini_config
                 set _ini_fpr_root to _ini_record_set(_ini_fpr_root, _ini_fpr_name, _ini_fpr_value)
             end
         end
-        give back {kind: INI_KIND, version: INI_VERSION, order: _ini_fpr_order, root: _ini_fpr_root, sections: _ini_fpr_sections, options: _ini_config_options(_ini_fpr_config)}
+        give back {kind: INI_KIND, version: INI_VERSION, order: _ini_fpr_order, root: _ini_fpr_root, sections: _ini_fpr_sections, options: _ini_normalize_options(nothing)}
     end
     to _ini_as_config(config)
         if _ini_is_config(config) then
