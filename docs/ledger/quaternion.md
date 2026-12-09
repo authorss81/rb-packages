@@ -321,3 +321,42 @@ place from 25 to 30 tests with five additional spec/edge assertions:
   (5 test file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Auto-Remediation Edge Confirmation (current pass)
+
+Re-ran `ops-core/verify.sh quaternion` before editing; the existing source and
+all five prior test files already passed (274 tests total), so no source
+blocker was found and `src/quaternion.rb` was left untouched. No prior test was
+removed or renamed.
+
+Added one canonical `.rbl` suite, `tests/quaternion_slice3_edge_test.rbl`
+(10 tests), carrying the review-regression cases that had only existed in the
+`.rb` suite into the canonical suite plus additional spec/error coverage:
+
+- `dot` retains a representable unit term after `1e308`/`-1e308` and `2^53`
+  mixed-scale cancellation, for several low-order values.
+- `multiply` retains the `1e250`/`-1e54` low-order terms from both review
+  repros and keeps representable `1e304`-scale partial sums finite.
+- `rotate` retains the small `-1` component for quarter and half turns of
+  `[1e308, 1, 1]` while preserving the huge components.
+- `inverse` handles multi-component `1.4e-309` subnormal inputs without an
+  intermediate overflow and round trips to the identity.
+- `dot(value, value)` and `norm_squared(value)` agree for mixed-magnitude and
+  subnormal finite values.
+- Inverse of a unit quaternion equals its conjugate and round trips.
+- Two sequential rotations agree with rotating by the composed Hamilton
+  product.
+- `from_axis_angle` normalizes a mixed-magnitude huge axis and leaves a vector
+  parallel to that axis unchanged at a quarter turn.
+- `same` and `close` distinguish opposite `1e308` values without overflowing.
+
+### Verification (current pass)
+
+- `rb test packages/quaternion/tests/quaternion_slice3_edge_test.rbl`: 10/10
+  passing, exit 0.
+- `rb lint packages/quaternion/tests/quaternion_slice3_edge_test.rbl`: exit 0.
+- `bash ops-core/verify.sh quaternion target-repo` (run from the ops workspace
+  root): exit 0, `[PASS] Package 'quaternion' passed delta verification
+  (6 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
