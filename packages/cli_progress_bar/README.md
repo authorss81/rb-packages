@@ -37,8 +37,17 @@ set line to P.format_progress(42, 100, {width: 20, label: "Build"})
 - Deterministic: no clock reads; callers provide progress/time inputs.
 - Invalid inputs fail with `cli_progress_bar:` assertions.
 - Numeric inputs are required to be finite; NaN and infinity are rejected.
-- Bar glyphs, spinner frames, and progress labels reject line breaks and
-  control characters; ANSI escape sequences (ESC) are allowed for colour.
+- Bar glyphs, spinner frames, and progress labels reject line breaks, C0/C1
+  controls, bidi formatting controls (including deprecated U+206A..U+206F) and
+  other invisible format controls; ANSI escape sequences (ESC) are allowed only
+  in the developer-supplied `left`/`right` bar decorations.
+- Bar glyphs must occupy at least one terminal column and the fill glyph must
+  fit within the requested width. Combining marks, Hangul medial/final jamo,
+  variation selectors and emoji skin-tone modifiers are treated as zero width
+  and rejected as bar glyphs; they remain legal inside labels, spinner frames
+  and edge decorations.
+- A head glyph wider than the bar is ignored so partial progress still renders
+  a fill glyph instead of blanking the bar.
 - Custom spinner frame lists are capped at 10,000 entries.
 - Percentages and ETA seconds round half away from zero and tolerate common
   binary floating-point representation boundaries.

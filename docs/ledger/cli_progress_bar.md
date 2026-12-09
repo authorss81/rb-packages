@@ -106,3 +106,70 @@ documented successful-output behaviour were removed or renamed.
   the repository-root `modules/cli_progress_bar.rb` copy.
 
 No `[BLOCKED_BY_CORE]` findings were encountered.
+
+## Slice 3 hardening extension (malformed inputs and deprecated bidi controls)
+
+- `_is_format_control` now also rejects the deprecated symmetric-swapping and
+  Arabic-form-shaping controls `U+206A`–`U+206F`, closing a trust-boundary gap
+  where labels, spinner frames and edge decorations could still carry invisible
+  bidi formatting characters. Bar glyphs already rejected them as zero width.
+- Added `tests/cli_progress_bar_slice3_malformed_test.rbl` (4 tests) covering
+  all deprecated `U+206A`–`U+206F` controls across labels, frames, decorations
+  and glyphs, caller-owned spinner list immutability with malformed frame
+  sources, narrow wide-glyph bars at widths 2..10, and ratio-mode percentage
+  clamp/rounding boundaries.
+- All earlier source files, public APIs, defaults and tests remain unchanged
+  and passing; the source stays byte-for-byte synced across the package
+  `modules/` copy and the repository-root `modules/` copy.
+
+## Slice 3 hardening extension (Unicode width and narrow-bar follow-up)
+
+The original slice-3 delivery above remains intact. This follow-up hardens two
+real-world column-accounting gaps and preserves every existing API, default and
+test.
+
+### Source changes
+
+- Added `ZERO_WIDTH_RANGES` (Unicode zero/combining ranges, matching the
+  `cli_unicode_width` tables) and a binary-search helper `_in_ranges`.
+  `_is_zero_width_code` now unions the pre-existing explicit zero/format
+  checks with this table, so script combining marks (for example Thai
+  `U+0E31` and Devanagari `U+093C`), Hangul medial/final jamo
+  (`U+1160`–`U+11FF`) and emoji skin-tone modifiers (`U+1F3FB`–`U+1F3FF`)
+  are no longer mistaken for one-column glyphs. Such glyphs are now rejected
+  by the existing zero-width guard, preventing bars that collapse to zero
+  columns. The same marks remain legal inside labels, spinner frames and edge
+  decorations because those paths do not measure glyph width.
+- `render_bar` now rejects a fill glyph wider than the requested width with a
+  package-prefixed `cli_progress_bar: fill must fit within width` assertion.
+  Previously a width-one bar with a wide fill glyph could render two columns.
+- `render_bar` now ignores an optional head glyph wider than the bar instead of
+  consuming the fill slot and blanking progress. A bar such as
+  `{width: 1, head: "界"}` at any partial ratio still returns the fill glyph.
+
+No public function names, signatures, defaults, return shapes, constants or
+documented successful-output behaviour were removed or renamed.
+
+### Tests
+
+- `tests/cli_progress_bar_slice3_hardening_test.rbl` — 4 canonical tests
+  covering zero-width script marks/modifiers in every bar-glyph slot, the same
+  marks staying legal in labels/frames/decorations, fill glyphs that fit versus
+  overflow the width, and oversized-head fallback at zero/partial/complete
+  progress.
+- `tests/cli_progress_bar_width_stress_test.rbl` — 2 canonical stress tests
+  performing 448 narrow ASCII renders across widths `1..64` and 126 wide-glyph
+  renders across widths `2..64`, asserting column counts and non-empty output.
+
+### Verification
+
+- `rb test tests/cli_progress_bar_slice3_hardening_test.rbl`: 4/4 passing.
+- `rb test tests/cli_progress_bar_width_stress_test.rbl`: 2/2 passing.
+- All prior test files still pass unchanged.
+- `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
+  `[PASS] Package 'cli_progress_bar' passed delta verification (8 test file(s))`.
+- `rb lint` on the edited source and both new test files: clean.
+- The hardened source remains byte-for-byte synced to both the package-local
+  `modules/` copy and the repository-root `modules/cli_progress_bar.rb` copy.
+
+No `[BLOCKED_BY_CORE]` findings were encountered.
