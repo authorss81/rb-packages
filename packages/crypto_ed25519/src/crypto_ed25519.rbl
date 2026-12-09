@@ -1,0 +1,645 @@
+// Pure Redblue Ed25519 signatures (RFC 8032).
+//
+// Field and scalar arithmetic use unsigned little-endian limbs in base 2^24.
+// Every product stays below 2^53, so Redblue's exact integer arithmetic is
+// sufficient. The field modulus p = 2^255 - 19 is reduced with the identity
+// 2^264 = 9728 (mod p); the group order L is reduced with binary long
+// division. Point operations use extended twisted Edwards coordinates.
+//
+// The design and formulas follow RFC 8032, the public-domain SUPERCOP ref10
+// implementation, and Go crypto/ed25519 (BSD-3-Clause). The code is original
+// pure Redblue and uses the standard library only for SHA-512 and hex.
+
+module crypto_ed25519
+    set _ce_base to 16777216
+    set _ce_limbs to 11
+    set _ce_pow2 to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608]
+    set _ce_pow256 to [1, 256, 65536]
+    set _ce_max_message_bytes to 1048576
+
+    set _ce_p to [16777197, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 32767]
+    set _ce_l to [16110573, 6494812, 14047250, 10680220, 14612958, 20, 0, 0, 0, 0, 4096]
+    set _ce_d to [5863587, 5098003, 11236843, 4276696, 7342669, 15243264, 7960441, 9226048, 7339635, 7138859, 20995]
+    set _ce_d2 to [11727193, 10196006, 5696470, 8553393, 14685338, 13709312, 15920883, 1674880, 14679271, 14277718, 9222]
+    set _ce_sqrt_m1 to [958640, 1779530, 7914734, 11349988, 4397062, 14133039, 10042875, 2837760, 12705547, 2392143, 11139]
+    set _ce_inv_exp to [16777195, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 32767]
+    set _ce_sqrt_exp to [16777214, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 4095]
+    set _ce_sqrt5_exp to [16777213, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 4095]
+    set _ce_base_x to [2479386, 2973839, 11716950, 9774503, 2934624, 14441577, 3276246, 12625122, 7230462, 3593165, 8553]
+    set _ce_base_y to [6710872, 6710886, 6710886, 6710886, 6710886, 6710886, 6710886, 6710886, 6710886, 6710886, 26214]
+    set _ce_base_t to [12049827, 9089957, 16084446, 7819602, 15769472, 14908704, 9331883, 6744654, 9139813, 6229975, 26503]
+    set _ce_zero to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set _ce_one to [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set _ce_base_powers to []
+
+    to _ce_fail(reason)
+        assert(no, "crypto_ed25519: " + reason)
+    end
+
+    to _ce_is_byte(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not math.floor(value) then
+            give back no
+        end
+        if value < 0 or value > 255 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _ce_list_copy(items)
+        set ce_lc_out to []
+        set ce_lc_i to 0
+        while ce_lc_i < length(items)
+            set ce_lc_out to push(ce_lc_out, items[ce_lc_i])
+            set ce_lc_i to ce_lc_i + 1
+        end
+        give back ce_lc_out
+    end
+
+    to _ce_list_slice(items, start, count)
+        set ce_ls_out to []
+        set ce_ls_i to 0
+        while ce_ls_i < count
+            set ce_ls_pos to start + ce_ls_i
+            if ce_ls_pos >= 0 and ce_ls_pos < length(items) then
+                set ce_ls_out to push(ce_ls_out, items[ce_ls_pos])
+            end
+            set ce_ls_i to ce_ls_i + 1
+        end
+        give back ce_ls_out
+    end
+
+    to _ce_list_replace(items, index, value)
+        set ce_lr_out to []
+        set ce_lr_i to 0
+        while ce_lr_i < length(items)
+            if ce_lr_i is index then
+                set ce_lr_out to push(ce_lr_out, value)
+            else
+                set ce_lr_out to push(ce_lr_out, items[ce_lr_i])
+            end
+            set ce_lr_i to ce_lr_i + 1
+        end
+        give back ce_lr_out
+    end
+
+    to _ce_list_concat(left, right)
+        set ce_lcc_out to []
+        set ce_lcc_i to 0
+        while ce_lcc_i < length(left)
+            set ce_lcc_out to push(ce_lcc_out, left[ce_lcc_i])
+            set ce_lcc_i to ce_lcc_i + 1
+        end
+        set ce_lcc_i to 0
+        while ce_lcc_i < length(right)
+            set ce_lcc_out to push(ce_lcc_out, right[ce_lcc_i])
+            set ce_lcc_i to ce_lcc_i + 1
+        end
+        give back ce_lcc_out
+    end
+
+    to _ce_list_take(items, count)
+        set ce_lt_out to []
+        set ce_lt_i to 0
+        while ce_lt_i < count and ce_lt_i < length(items)
+            set ce_lt_out to push(ce_lt_out, items[ce_lt_i])
+            set ce_lt_i to ce_lt_i + 1
+        end
+        give back ce_lt_out
+    end
+
+    to _ce_lists_equal(left, right)
+        if length(left) is not length(right) then
+            give back no
+        end
+        set ce_le_i to 0
+        while ce_le_i < length(left)
+            if left[ce_le_i] is not right[ce_le_i] then
+                give back no
+            end
+            set ce_le_i to ce_le_i + 1
+        end
+        give back yes
+    end
+
+    to _ce_is_hex_text(value)
+        if not is_text(value) then
+            give back no
+        end
+        set ce_hx_i to 0
+        while ce_hx_i < length(value)
+            set ce_hx_c to text.slice(value, ce_hx_i, 1)
+            set ce_hx_ok to no
+            set ce_hx_j to 0
+            while ce_hx_j < 10
+                if ce_hx_c is to_text(ce_hx_j) then
+                    set ce_hx_ok to yes
+                end
+                set ce_hx_j to ce_hx_j + 1
+            end
+            set ce_hx_j to 0
+            while ce_hx_j < 6
+                if ce_hx_c is text.slice("abcdef", ce_hx_j, 1) then
+                    set ce_hx_ok to yes
+                end
+                if ce_hx_c is text.slice("ABCDEF", ce_hx_j, 1) then
+                    set ce_hx_ok to yes
+                end
+                set ce_hx_j to ce_hx_j + 1
+            end
+            if not ce_hx_ok then
+                give back no
+            end
+            set ce_hx_i to ce_hx_i + 1
+        end
+        give back yes
+    end
+
+    to _ce_material_bytes(value, label)
+        if is_list(value) then
+            set ce_mb_out to []
+            set ce_mb_i to 0
+            while ce_mb_i < length(value)
+                set ce_mb_b to value[ce_mb_i]
+                if not _ce_is_byte(ce_mb_b) then
+                    _ce_fail(label + " byte at index " + to_text(ce_mb_i) + " must be a whole number between 0 and 255")
+                end
+                set ce_mb_out to push(ce_mb_out, ce_mb_b)
+                set ce_mb_i to ce_mb_i + 1
+            end
+            give back ce_mb_out
+        end
+        if is_text(value) then
+            give back bytes.from_text(value)
+        end
+        _ce_fail(label + " must be text or a list of byte values")
+    end
+
+    to _ce_seed_bytes(seed)
+        set ce_sd_data to _ce_material_bytes(seed, "seed")
+        if length(ce_sd_data) is 64 and is_text(seed) and _ce_is_hex_text(seed) then
+            set ce_sd_data to hex.decode(seed)
+        end
+        if length(ce_sd_data) is not 32 then
+            _ce_fail("seed must be exactly 32 bytes")
+        end
+        give back ce_sd_data
+    end
+
+    to _ce_key_bytes(value, expected, label)
+        if is_text(value) and length(value) is expected * 2 and _ce_is_hex_text(value) then
+            give back hex.decode(value)
+        end
+        set ce_kb_data to _ce_material_bytes(value, label)
+        if length(ce_kb_data) is not expected then
+            _ce_fail(label + " must be exactly " + to_text(expected) + " bytes")
+        end
+        give back ce_kb_data
+    end
+
+    to _ce_message_bytes(value)
+        set ce_msg_data to _ce_material_bytes(value, "message")
+        if length(ce_msg_data) > _ce_max_message_bytes then
+            _ce_fail("message must be at most " + to_text(_ce_max_message_bytes) + " bytes")
+        end
+        give back ce_msg_data
+    end
+
+    to _ce_guess_material_len(value)
+        if is_list(value) then
+            give back length(value)
+        end
+        if is_text(value) then
+            if length(value) is 128 and _ce_is_hex_text(value) then
+                give back 64
+            end
+            if length(value) is 64 and _ce_is_hex_text(value) then
+                give back 32
+            end
+            give back length(value)
+        end
+        give back -1
+    end
+
+    to _ce_secret_seed(secret)
+        if is_record(secret) then
+            give back _ce_seed_bytes(secret.seed)
+        end
+        set ce_ss_data to _ce_material_bytes(secret, "secret key")
+        if length(ce_ss_data) is 64 and is_text(secret) and _ce_is_hex_text(secret) then
+            set ce_ss_data to hex.decode(secret)
+        end
+        if length(ce_ss_data) is 32 then
+            give back ce_ss_data
+        end
+        if length(ce_ss_data) is 64 then
+            give back _ce_list_take(ce_ss_data, 32)
+        end
+        _ce_fail("secret key must be a 32-byte seed or a 64-byte private key")
+    end
+
+    to _ce_sha512_bytes(data)
+        give back hex.decode(hash.sha512(data))
+    end
+
+    set _ce_p_big to 57896044618658097711785492504343953926634992332820282019728792003956564819949
+    set _ce_l_big to 7237005577332262213973186563042994240857116359379907606001950938285454250989
+    set _ce_d_big to 37095705934669439343138083508754565189542113879843219016388785533085940283555
+    set _ce_d2_big to 16295367250680780974490674513165176452449235426866156013048779062215315747161
+    set _ce_sqrt_m1_big to 19681161376707505956807079304988542015446066515923890162744021073123829784752
+    set _ce_base_x_big to 15112221349535400772501151409588531511454012693041857206046113283949847762202
+    set _ce_base_y_big to 46316835694926478169428394003475163141307993866256225615783033603165251855960
+
+    to _ce_f_mod(value)
+        set ce_fm_v to value % _ce_p_big
+        if ce_fm_v < 0 then
+            set ce_fm_v to ce_fm_v + _ce_p_big
+        end
+        give back ce_fm_v
+    end
+
+    to _ce_f_add(left, right)
+        give back _ce_f_mod(left + right)
+    end
+
+    to _ce_f_sub(left, right)
+        give back _ce_f_mod(left - right)
+    end
+
+    to _ce_f_neg(value)
+        if value is 0 then
+            give back 0
+        end
+        give back _ce_p_big - (value % _ce_p_big)
+    end
+
+    to _ce_f_mul(left, right)
+        give back (left * right) % _ce_p_big
+    end
+
+    to _ce_f_sq(value)
+        give back (value * value) % _ce_p_big
+    end
+
+    to _ce_f_pow(base, exp)
+        set ce_fp_result to 1
+        set ce_fp_base to base % _ce_p_big
+        set ce_fp_exp to exp
+        while ce_fp_exp > 0
+            if ce_fp_exp % 2 is 1 then
+                set ce_fp_result to (ce_fp_result * ce_fp_base) % _ce_p_big
+            end
+            set ce_fp_base to (ce_fp_base * ce_fp_base) % _ce_p_big
+            set ce_fp_exp to math.floor(ce_fp_exp / 2)
+        end
+        give back ce_fp_result
+    end
+
+    to _ce_f_inv(value)
+        give back _ce_f_pow(value, _ce_p_big - 2)
+    end
+
+    to _ce_point_identity()
+        give back [0, 1, 1, 0]
+    end
+
+    to _ce_basepoint()
+        set ce_bp_x to _ce_base_x_big
+        set ce_bp_y to _ce_base_y_big
+        give back [ce_bp_x, ce_bp_y, 1, (ce_bp_x * ce_bp_y) % _ce_p_big]
+    end
+
+    to _ce_point_add(left, right)
+        set ce_pa_x1 to left[0]
+        set ce_pa_y1 to left[1]
+        set ce_pa_z1 to left[2]
+        set ce_pa_t1 to left[3]
+        set ce_pa_x2 to right[0]
+        set ce_pa_y2 to right[1]
+        set ce_pa_z2 to right[2]
+        set ce_pa_t2 to right[3]
+        set ce_pa_a to _ce_f_mul(_ce_f_sub(ce_pa_y1, ce_pa_x1), _ce_f_sub(ce_pa_y2, ce_pa_x2))
+        set ce_pa_b to _ce_f_mul(_ce_f_add(ce_pa_y1, ce_pa_x1), _ce_f_add(ce_pa_y2, ce_pa_x2))
+        set ce_pa_c to _ce_f_mul(_ce_f_mul(ce_pa_t1, ce_pa_t2), _ce_d2_big)
+        set ce_pa_d to _ce_f_mul(_ce_f_add(ce_pa_z1, ce_pa_z1), ce_pa_z2)
+        set ce_pa_e to _ce_f_sub(ce_pa_b, ce_pa_a)
+        set ce_pa_f to _ce_f_sub(ce_pa_d, ce_pa_c)
+        set ce_pa_g to _ce_f_add(ce_pa_d, ce_pa_c)
+        set ce_pa_h to _ce_f_add(ce_pa_b, ce_pa_a)
+        give back [_ce_f_mul(ce_pa_e, ce_pa_f), _ce_f_mul(ce_pa_g, ce_pa_h), _ce_f_mul(ce_pa_f, ce_pa_g), _ce_f_mul(ce_pa_e, ce_pa_h)]
+    end
+
+    to _ce_point_double(value)
+        set ce_pd2_x to value[0]
+        set ce_pd2_y to value[1]
+        set ce_pd2_z to value[2]
+        set ce_pd2_a to _ce_f_sq(ce_pd2_x)
+        set ce_pd2_b to _ce_f_sq(ce_pd2_y)
+        set ce_pd2_c to _ce_f_add(_ce_f_sq(ce_pd2_z), _ce_f_sq(ce_pd2_z))
+        set ce_pd2_d to _ce_f_neg(ce_pd2_a)
+        set ce_pd2_e to _ce_f_sub(_ce_f_sub(_ce_f_sq(_ce_f_add(ce_pd2_x, ce_pd2_y)), ce_pd2_a), ce_pd2_b)
+        set ce_pd2_g to _ce_f_add(ce_pd2_d, ce_pd2_b)
+        set ce_pd2_f to _ce_f_sub(ce_pd2_g, ce_pd2_c)
+        set ce_pd2_h to _ce_f_sub(ce_pd2_d, ce_pd2_b)
+        give back [_ce_f_mul(ce_pd2_e, ce_pd2_f), _ce_f_mul(ce_pd2_g, ce_pd2_h), _ce_f_mul(ce_pd2_f, ce_pd2_g), _ce_f_mul(ce_pd2_e, ce_pd2_h)]
+    end
+
+    to _ce_point_neg(value)
+        give back [_ce_f_neg(value[0]), value[1], value[2], _ce_f_neg(value[3])]
+    end
+
+    to _ce_point_is_identity(value)
+        if value[0] is not 0 then
+            give back no
+        end
+        give back _ce_f_mod(value[1] - value[2]) is 0
+    end
+
+    to _ce_point_is_small_order(value)
+        set ce_pso_q to value
+        set ce_pso_i to 0
+        while ce_pso_i < 3
+            set ce_pso_q to _ce_point_double(ce_pso_q)
+            set ce_pso_i to ce_pso_i + 1
+        end
+        give back _ce_point_is_identity(ce_pso_q)
+    end
+
+    to _ce_scalarmult_base(scalar)
+        if length(_ce_base_powers) is 0 then
+            set ce_smb_table to []
+            set ce_smb_current to _ce_basepoint()
+            set ce_smb_i to 0
+            while ce_smb_i < 256
+                set ce_smb_table to push(ce_smb_table, ce_smb_current)
+                set ce_smb_current to _ce_point_double(ce_smb_current)
+                set ce_smb_i to ce_smb_i + 1
+            end
+            set _ce_base_powers to ce_smb_table
+        end
+        set ce_smb_result to _ce_point_identity()
+        set ce_smb_i to 0
+        set ce_smb_s to scalar
+        while ce_smb_s > 0 and ce_smb_i < 256
+            if ce_smb_s % 2 is 1 then
+                set ce_smb_result to _ce_point_add(ce_smb_result, _ce_base_powers[ce_smb_i])
+            end
+            set ce_smb_s to math.floor(ce_smb_s / 2)
+            set ce_smb_i to ce_smb_i + 1
+        end
+        give back ce_smb_result
+    end
+
+    to _ce_pow2_big(exp)
+        set ce_p2_out to 1
+        set ce_p2_i to 0
+        while ce_p2_i < exp
+            set ce_p2_out to ce_p2_out * 2
+            set ce_p2_i to ce_p2_i + 1
+        end
+        give back ce_p2_out
+    end
+
+    to _ce_scalarmult(scalar, point)
+        set ce_sm_result to _ce_point_identity()
+        set ce_sm_s to scalar
+        set ce_sm_i to 252
+        while ce_sm_i >= 0
+            set ce_sm_result to _ce_point_double(ce_sm_result)
+            set ce_sm_bit to math.floor(ce_sm_s / _ce_pow2_big(ce_sm_i)) % 2
+            if ce_sm_bit is 1 then
+                set ce_sm_result to _ce_point_add(ce_sm_result, point)
+            end
+            set ce_sm_i to ce_sm_i - 1
+        end
+        give back ce_sm_result
+    end
+
+    to _ce_point_encode(value)
+        set ce_pe_zi to _ce_f_inv(value[2])
+        set ce_pe_x to _ce_f_mul(value[0], ce_pe_zi)
+        set ce_pe_y to _ce_f_mul(value[1], ce_pe_zi)
+        set ce_pe_out to []
+        set ce_pe_v to ce_pe_y
+        set ce_pe_i to 0
+        while ce_pe_i < 32
+            set ce_pe_out to push(ce_pe_out, ce_pe_v % 256)
+            set ce_pe_v to math.floor(ce_pe_v / 256)
+            set ce_pe_i to ce_pe_i + 1
+        end
+        if ce_pe_x % 2 is 1 then
+            set ce_pe_out to _ce_list_replace(ce_pe_out, 31, ce_pe_out[31] + 128)
+        end
+        give back ce_pe_out
+    end
+
+    to _ce_point_decode(data)
+        set ce_pd_y to 0
+        set ce_pd_i to 31
+        while ce_pd_i >= 0
+            set ce_pd_byte to data[ce_pd_i]
+            if ce_pd_i is 31 then
+                set ce_pd_byte to ce_pd_byte % 128
+            end
+            set ce_pd_y to ce_pd_y * 256 + ce_pd_byte
+            set ce_pd_i to ce_pd_i - 1
+        end
+        set ce_pd_sign to math.floor(data[31] / 128) % 2
+        if ce_pd_y >= _ce_p_big then
+            give back {ok: no, point: nothing}
+        end
+        set ce_pd_y2 to _ce_f_sq(ce_pd_y)
+        set ce_pd_u to _ce_f_sub(ce_pd_y2, 1)
+        set ce_pd_v to _ce_f_add(_ce_f_mul(ce_pd_y2, _ce_d_big), 1)
+        if ce_pd_v is 0 then
+            give back {ok: no, point: nothing}
+        end
+        set ce_pd_v2 to _ce_f_sq(ce_pd_v)
+        set ce_pd_v3 to _ce_f_mul(ce_pd_v2, ce_pd_v)
+        set ce_pd_v7 to _ce_f_mul(_ce_f_sq(ce_pd_v3), ce_pd_v)
+        set ce_pd_pow to _ce_f_pow(_ce_f_mul(ce_pd_u, ce_pd_v7), math.floor((_ce_p_big - 5) / 8))
+        set ce_pd_x to _ce_f_mul(_ce_f_mul(ce_pd_u, ce_pd_v3), ce_pd_pow)
+        if _ce_f_mul(_ce_f_sq(ce_pd_x), ce_pd_v) is not ce_pd_u then
+            set ce_pd_x to _ce_f_mul(ce_pd_x, _ce_sqrt_m1_big)
+        end
+        if _ce_f_mul(_ce_f_sq(ce_pd_x), ce_pd_v) is not ce_pd_u then
+            give back {ok: no, point: nothing}
+        end
+        if ce_pd_x % 2 is not ce_pd_sign then
+            set ce_pd_x to _ce_f_neg(ce_pd_x)
+        end
+        if ce_pd_x % 2 is not ce_pd_sign then
+            give back {ok: no, point: nothing}
+        end
+        give back {ok: yes, point: [ce_pd_x, ce_pd_y, 1, _ce_f_mul(ce_pd_x, ce_pd_y)]}
+    end
+
+    to _ce_trim(value)
+        set ce_tm_end to length(value)
+        while ce_tm_end > 1 and value[ce_tm_end - 1] is 0
+            set ce_tm_end to ce_tm_end - 1
+        end
+        if ce_tm_end is 0 then
+            give back [0]
+        end
+        set ce_tm_out to []
+        set ce_tm_i to 0
+        while ce_tm_i < ce_tm_end
+            set ce_tm_out to push(ce_tm_out, value[ce_tm_i])
+            set ce_tm_i to ce_tm_i + 1
+        end
+        give back ce_tm_out
+    end
+
+    to _ce_bi_cmp(left, right)
+        if left > right then
+            give back 1
+        end
+        if left < right then
+            give back -1
+        end
+        give back 0
+    end
+
+    to _ce_bi_sub(left, right)
+        give back left - right
+    end
+
+    to _ce_bi_add(left, right)
+        give back left + right
+    end
+
+    to _ce_bi_mul(left, right)
+        give back left * right
+    end
+
+    to _ce_bi_mod_bits(number, modulus)
+        give back number % modulus
+    end
+
+    to _ce_bytes_to_bi(data)
+        set ce_btb_out to 0
+        set ce_btb_i to length(data) - 1
+        while ce_btb_i >= 0
+            set ce_btb_out to ce_btb_out * 256 + data[ce_btb_i]
+            set ce_btb_i to ce_btb_i - 1
+        end
+        give back ce_btb_out
+    end
+
+    to _ce_bi_to_bytes(value, size)
+        set ce_btv_v to value
+        set ce_btv_out to []
+        set ce_btv_i to 0
+        while ce_btv_i < size
+            set ce_btv_out to push(ce_btv_out, ce_btv_v % 256)
+            set ce_btv_v to math.floor(ce_btv_v / 256)
+            set ce_btv_i to ce_btv_i + 1
+        end
+        give back ce_btv_out
+    end
+
+    to _ce_mod_l(value)
+        set ce_ml to value % _ce_l_big
+        if ce_ml < 0 then
+            set ce_ml to ce_ml + _ce_l_big
+        end
+        give back ce_ml
+    end
+
+    to _ce_clamp_bytes(hash_bytes)
+        set ce_cb_out to []
+        set ce_cb_i to 0
+        while ce_cb_i < 32
+            set ce_cb_v to hash_bytes[ce_cb_i]
+            if ce_cb_i is 0 then
+                set ce_cb_v to ce_cb_v - (ce_cb_v % 8)
+            end
+            if ce_cb_i is 31 then
+                set ce_cb_v to (ce_cb_v % 64) + 64
+            end
+            set ce_cb_out to push(ce_cb_out, ce_cb_v)
+            set ce_cb_i to ce_cb_i + 1
+        end
+        give back ce_cb_out
+    end
+
+    to _ce_derive_public(seed_bytes)
+        set ce_dp_hash to _ce_sha512_bytes(seed_bytes)
+        set ce_dp_scalar_bytes to _ce_clamp_bytes(ce_dp_hash)
+        set ce_dp_scalar to _ce_bytes_to_bi(ce_dp_scalar_bytes)
+        give back _ce_point_encode(_ce_scalarmult_base(ce_dp_scalar))
+    end
+
+    to ed25519_keypair_from_seed(seed)
+        set ce_kp_seed to _ce_seed_bytes(seed)
+        set ce_kp_hash to _ce_sha512_bytes(ce_kp_seed)
+        set ce_kp_scalar_bytes to _ce_clamp_bytes(ce_kp_hash)
+        set ce_kp_scalar to _ce_bytes_to_bi(ce_kp_scalar_bytes)
+        set ce_kp_public to _ce_point_encode(_ce_scalarmult_base(ce_kp_scalar))
+        set ce_kp_secret to _ce_list_concat(ce_kp_seed, ce_kp_public)
+        give back {seed: ce_kp_seed, public_key: ce_kp_public, secret_key: ce_kp_secret, private_key: ce_kp_secret, expanded_secret_key: ce_kp_hash}
+    end
+
+    to ed25519_public_key(seed)
+        give back _ce_derive_public(_ce_seed_bytes(seed))
+    end
+
+    to ed25519_sign(secret, message)
+        set ce_sg_seed to _ce_secret_seed(secret)
+        set ce_sg_hash to _ce_sha512_bytes(ce_sg_seed)
+        set ce_sg_scalar_bytes to _ce_clamp_bytes(ce_sg_hash)
+        set ce_sg_scalar to _ce_bytes_to_bi(ce_sg_scalar_bytes)
+        set ce_sg_prefix to _ce_list_slice(ce_sg_hash, 32, 32)
+        set ce_sg_public to _ce_point_encode(_ce_scalarmult_base(ce_sg_scalar))
+        set ce_sg_message to _ce_message_bytes(message)
+        set ce_sg_nonce to _ce_mod_l(_ce_bytes_to_bi(_ce_sha512_bytes(_ce_list_concat(ce_sg_prefix, ce_sg_message))))
+        set ce_sg_r_point to _ce_scalarmult_base(ce_sg_nonce)
+        set ce_sg_r to _ce_point_encode(ce_sg_r_point)
+        set ce_sg_challenge to _ce_mod_l(_ce_bytes_to_bi(_ce_sha512_bytes(_ce_list_concat(_ce_list_concat(ce_sg_r, ce_sg_public), ce_sg_message))))
+        set ce_sg_s to _ce_mod_l(_ce_bi_add(ce_sg_nonce, _ce_bi_mul(ce_sg_challenge, ce_sg_scalar)))
+        give back _ce_list_concat(ce_sg_r, _ce_bi_to_bytes(ce_sg_s, 32))
+    end
+
+    to _ce_verify(public_key, message, signature, strict)
+        set ce_vf_pk_source to public_key
+        set ce_vf_sig_source to signature
+        if _ce_guess_material_len(ce_vf_pk_source) is 64 and _ce_guess_material_len(ce_vf_sig_source) is 32 then
+            set ce_vf_pk_source to signature
+            set ce_vf_sig_source to public_key
+        end
+        set ce_vf_public to _ce_key_bytes(ce_vf_pk_source, 32, "public key")
+        set ce_vf_signature to _ce_key_bytes(ce_vf_sig_source, 64, "signature")
+        set ce_vf_message to _ce_message_bytes(message)
+        set ce_vf_s to _ce_bytes_to_bi(_ce_list_slice(ce_vf_signature, 32, 32))
+        if _ce_bi_cmp(ce_vf_s, _ce_l) >= 0 then
+            give back no
+        end
+        set ce_vf_r_bytes to _ce_list_slice(ce_vf_signature, 0, 32)
+        set ce_vf_a_decoded to _ce_point_decode(ce_vf_public)
+        if not ce_vf_a_decoded.ok then
+            give back no
+        end
+        set ce_vf_challenge to _ce_mod_l(_ce_bytes_to_bi(_ce_sha512_bytes(_ce_list_concat(_ce_list_concat(ce_vf_r_bytes, ce_vf_public), ce_vf_message))))
+        set ce_vf_left to _ce_point_add(_ce_scalarmult_base(ce_vf_s), _ce_scalarmult(ce_vf_challenge, _ce_point_neg(ce_vf_a_decoded.point)))
+        if strict then
+            if _ce_point_is_small_order(ce_vf_a_decoded.point) or _ce_point_is_small_order(ce_vf_left) then
+                give back no
+            end
+        end
+        give back _ce_lists_equal(_ce_point_encode(ce_vf_left), ce_vf_r_bytes)
+    end
+
+    to ed25519_verify(public_key, message, signature)
+        give back _ce_verify(public_key, message, signature, yes)
+    end
+
+    to ed25519_verify_strict(public_key, message, signature)
+        give back _ce_verify(public_key, message, signature, yes)
+    end
+
+    export all
+end
