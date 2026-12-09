@@ -894,6 +894,7 @@ module cli_box_table
         if not is_text(value) then
             _fail("fill must be text")
         end
+        _reject_controls(value, "fill")
         if length(value) is not 1 then
             _fail("fill must be exactly one character")
         end
@@ -907,6 +908,7 @@ module cli_box_table
         if not is_text(cbt_sc_value) then
             _fail("style character '" + key + "' must be text")
         end
+        _reject_controls(cbt_sc_value, "style character '" + key + "'")
         if length(cbt_sc_value) is not 1 then
             _fail("style character '" + key + "' must be exactly one character")
         end

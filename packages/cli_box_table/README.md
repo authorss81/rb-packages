@@ -104,9 +104,10 @@ expect B.divider([3, 2]) to be "├───┼──┤"
 
 ### `render_box(content, options?)`
 
-Draws a frame around text, a list of lines, or lines containing embedded
-newlines. `\r\n`, `\r`, U+2028 and U+2029 are normalised to `\n`. An empty
-content value renders an empty frame unless padding or a width is supplied.
+Draws a frame around text, a list of lines, a number, `yes`/`no`, `nothing`, or
+lines containing embedded newlines. `\r\n`, `\r`, U+2028 and U+2029 are
+normalised to `\n`. An empty content value renders an empty frame unless padding
+or a width is supplied.
 When a title is supplied without an explicit `width`, the title label becomes
 the minimum inner width so titled empty boxes render without extra options.
 
@@ -209,9 +210,11 @@ paragraph separators, Unicode bidi embeddings, overrides and isolates
 escape sequences except SGR colour/style sequences and OSC-8 hyperlinks. Bidi
 controls are rejected both as literal text and inside OSC-8 parameters, so a
 cell cannot change the visual order of the frame around it. Emoji joiners,
-variation selectors and combining marks remain allowed. Invalid `title_align`
-values are rejected even when no title is drawn. Tests exercise these paths
-with `try`/`catch`.
+variation selectors and combining marks remain allowed. Fill characters and
+custom style glyphs reject the same controls and separators, so a fill or border
+cannot inject extra lines or escape sequences into a frame. Invalid
+`title_align` values are rejected even when no title is drawn. Tests exercise
+these paths with `try`/`catch`.
 
 ## Tests
 
@@ -220,8 +223,10 @@ Run the package tests from this directory:
 ```bash
 rb test tests/cli_box_table_test.rb
 rb test tests/cli_box_table_hardening_test.rbl
+rb test tests/cli_box_table_more_hardening_test.rbl
 rb test tests/cli_box_table_stress_test.rbl
 rb test tests/cli_box_table_edge_spec_test.rbl
+rb test tests/cli_box_table_slice3_hardening_test.rbl
 ```
 
 The suites cover padding, alignment, dividers, every built-in border style,
@@ -230,6 +235,7 @@ per-column alignment, explicit widths, row separators, empty tables, CJK and
 emoji display width, padding precedence, escape-sequence rejection, the
 failure paths above, bidi-control rejection, option aliases, option-container
 shapes, table record field precedence, zero-width columns, numeric divider
-position validation, ANSI/OSC-8 measurement, scalar titles and headers,
-combining/joiner/keycap/flag/fullwidth widths, degenerate structures, long
-dividers and boxes, 200-row tables and 64-column layouts.
+position validation, ANSI/OSC-8 measurement, scalar box content, titles and
+headers, combining/joiner/keycap/flag/fullwidth widths, control-free fills and
+border glyphs, degenerate structures, long dividers and boxes, 200-row tables
+and 64-column layouts.

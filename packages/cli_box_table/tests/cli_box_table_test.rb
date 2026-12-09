@@ -289,13 +289,7 @@ end
 
 test "render_box rejects invalid content and options"
     import cli_box_table as B
-    set caught to no
-    try
-        B.render_box(42)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
+    expect B.render_box(42) to be "┌──┐\n│42│\n└──┘"
 
     set caught to no
     try
