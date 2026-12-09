@@ -2,11 +2,11 @@
 
 Package: `packages/crypto_crc32_checksum` (pkg-crypto-129)
 Concept: `crypto_crypto_crc32_checksum`
-Scope: create the pure-Redblue CRC-32 checksum package and harden it with
-edge-case handling, malformed-input rejection, spec vectors, and bounded stress
-tests. No pre-existing package source or tests were present to preserve; the
-dangling `modules/crypto_crc32_checksum.rb` symlink now resolves to the new
-source file.
+Scope: Slice 2 hardening of the pure-Redblue CRC-32 checksum package. All
+existing public APIs and test files are preserved; the source extends
+algorithm-alias matching, and this slice adds a new canonical `.rbl`
+edge/failure/stress suite on top of the nominal and hardening coverage. No FFI
+shims, placeholders, or external processes are used.
 
 ## Public API
 
@@ -49,7 +49,12 @@ Source: `src/crypto_crc32_checksum.rb` (mirrored through
 - Streaming state `length` values are capped at `9007199254740991` (2^53 - 1).
 - An algorithm override that changes the algorithm on a non-empty state is
   rejected, preventing finalized values from being relabelled or mixed.
-- CRC parameters and catalogue aliases are matched case-insensitively.
+- CRC parameters and catalogue aliases are matched case-insensitively. Slice 2
+  broadened the accepted spellings for IEEE (`crc-32/ieee`, `ieee-8023`,
+  `ieee802.3`, `hdlc`, `crc-32-iso-hdlc`, `crc32_iso_hdlc`, ...), Castagnoli
+  (`crc_32_c`, `castagnoli32`, `crc-32c-castagnoli`, `crc32c-iscsi`, ...),
+  Adler-32 (`adler-32`, `adler_32`), and FNV-1a 64 (`fnv-1a-64`, `fnv_1a_64`,
+  `fnv1a-64`, `fnv-1a`, `fnv_1a`, `fnv64`).
 - All arithmetic stays in exact integer range below 2^32; XOR is implemented
   arithmetically because Redblue exposes no bitwise operators.
 
@@ -60,22 +65,37 @@ Source: `src/crypto_crc32_checksum.rb` (mirrored through
   boundary, explicit state, verification forms, Adler-32, FNV-1a 64, RFC 3720
   and standard 32-byte block vectors, catalogue aliases, malformed data, and
   unsigned-range boundaries.
-- `tests/crypto_crc32_checksum_hardening_test.rb` — 16 tests: ambiguous
+- `tests/crypto_crc32_checksum_hardening_test.rb` — 21 tests: ambiguous
   expected-text parsing, explicit `0x` hexadecimal, leading-zero widths,
   malformed expected values, malformed state records and lengths, decimal byte
   values, state algorithm overrides, safe-integer length cap, `crc32_hex`
   argument order, sanitized errors, over-long algorithm names, and malformed
   FNV expectations.
-- `tests/crypto_crc32_checksum_stress_test.rb` — 5 tests: in-limit list and
+- `tests/crypto_crc32_checksum_stress_test.rb` — 7 tests: in-limit list and
   text inputs within the step budget plus catchable over-limit list, text,
   multibyte-after-conversion, Adler-32, and FNV rejections.
+- `tests/crypto_crc32_checksum_slice2_hardening_test.rbl` — 20 tests (Slice 2
+  delta): broader zlib/Python, RFC 1950 Adler-32, and FNV-1a vectors including
+  NUL and UTF-8 bytes; Adler-32 modulus boundary over 5,552 `0xff` bytes;
+  `crc32_hex` running-checksum composition with style and algorithm in either
+  position; decimal and whitespace/case-normalized verification; malformed
+  expectations across every dispatch algorithm; exact-decimal state metadata
+  and damaged-record rejection; 64-character algorithm-name boundary; and a
+  streamed 32,769-byte payload that crosses the one-shot input cap. Additional
+  hardening covers expanded algorithm aliases, all 256 table entries exercised
+  through every byte value, per-character UTF-8 streaming, cache independence
+  across interleaved algorithms, optional-argument type/position permutations,
+  value-only and length-only state overrides, extra/missing advisory state
+  fields, catchable `crc32_final` value validation, malformed expected text
+  (internal spaces, signs, binary/octal prefixes, underscores, non-ASCII
+  digits), and over-long expectation text that returns `no` without raising.
 
 ## Verification
 
-- `rb test` for each test file: 33 + 16 + 5 = 54/54 passing, exit 0.
+- `rb test` for each test file: 33 + 21 + 7 + 20 = 81/81 passing, exit 0.
 - `rb lint` passes for the source and all test files.
-- `ops-core/verify.sh crypto_crc32_checksum` is not present in this checkout;
-  the equivalent `rb test` invocation for every package test file exits 0.
+- `bash ops-core/verify.sh crypto_crc32_checksum ./target-repo` (run from the
+  ops root) exits 0 for all four test files.
 
 ## Known limitation (non-blocking)
 

@@ -168,22 +168,22 @@ module crypto_crc32_checksum
         if ccc_a_name is "ieee" or ccc_a_name is "crc32" or ccc_a_name is "crc-32" or ccc_a_name is "crc_32" then
             give back "ieee"
         end
-        if ccc_a_name is "crc32_ieee" or ccc_a_name is "crc-32-ieee" or ccc_a_name is "crc32ieee" or ccc_a_name is "crc32/ieee" then
+        if ccc_a_name is "crc32_ieee" or ccc_a_name is "crc-32-ieee" or ccc_a_name is "crc32-ieee" or ccc_a_name is "crc_32_ieee" or ccc_a_name is "crc32ieee" or ccc_a_name is "crc32/ieee" or ccc_a_name is "crc-32/ieee" then
             give back "ieee"
         end
-        if ccc_a_name is "ieee8023" or ccc_a_name is "ieee-802.3" or ccc_a_name is "ieee_802_3" or ccc_a_name is "802.3" or ccc_a_name is "8023" then
+        if ccc_a_name is "ieee8023" or ccc_a_name is "ieee802.3" or ccc_a_name is "ieee-802.3" or ccc_a_name is "ieee_802_3" or ccc_a_name is "ieee-8023" or ccc_a_name is "ieee_8023" or ccc_a_name is "802.3" or ccc_a_name is "802-3" or ccc_a_name is "8023" then
             give back "ieee"
         end
-        if ccc_a_name is "iso-hdlc" or ccc_a_name is "iso_hdlc" or ccc_a_name is "isohdlc" or ccc_a_name is "crc-32/iso-hdlc" or ccc_a_name is "crc32/iso-hdlc" then
+        if ccc_a_name is "iso-hdlc" or ccc_a_name is "iso_hdlc" or ccc_a_name is "isohdlc" or ccc_a_name is "hdlc" or ccc_a_name is "crc-32/iso-hdlc" or ccc_a_name is "crc32/iso-hdlc" or ccc_a_name is "crc-32-iso-hdlc" or ccc_a_name is "crc32-iso-hdlc" or ccc_a_name is "crc_32_iso_hdlc" or ccc_a_name is "crc32_iso_hdlc" or ccc_a_name is "crc-32/iso_hdlc" then
             give back "ieee"
         end
-        if ccc_a_name is "castagnoli" or ccc_a_name is "crc32c" or ccc_a_name is "crc-32c" or ccc_a_name is "crc_32c" or ccc_a_name is "crc32-c" then
+        if ccc_a_name is "castagnoli" or ccc_a_name is "castagnoli32" or ccc_a_name is "crc32c" or ccc_a_name is "crc-32c" or ccc_a_name is "crc_32c" or ccc_a_name is "crc_32_c" or ccc_a_name is "crc32-c" or ccc_a_name is "crc32_c" then
             give back "castagnoli"
         end
-        if ccc_a_name is "crc32_castagnoli" or ccc_a_name is "crc32-castagnoli" or ccc_a_name is "iscsi" then
+        if ccc_a_name is "crc32_castagnoli" or ccc_a_name is "crc32-castagnoli" or ccc_a_name is "crc_32_castagnoli" or ccc_a_name is "crc32c_castagnoli" or ccc_a_name is "crc32c-castagnoli" or ccc_a_name is "crc-32-castagnoli" or ccc_a_name is "crc-32c-castagnoli" or ccc_a_name is "iscsi" then
             give back "castagnoli"
         end
-        if ccc_a_name is "crc-32/iscsi" or ccc_a_name is "crc32/iscsi" or ccc_a_name is "crc-32c/iscsi" or ccc_a_name is "crc32c/iscsi" then
+        if ccc_a_name is "crc-32/iscsi" or ccc_a_name is "crc32/iscsi" or ccc_a_name is "crc-32c/iscsi" or ccc_a_name is "crc32c/iscsi" or ccc_a_name is "crc-32c-iscsi" or ccc_a_name is "crc32c-iscsi" or ccc_a_name is "crc-32-c/iscsi" or ccc_a_name is "crc32-c/iscsi" or ccc_a_name is "crc32c_iscsi" or ccc_a_name is "crc-32c_iscsi" then
             give back "castagnoli"
         end
         _ccc_fail("unknown CRC algorithm")
@@ -768,7 +768,7 @@ module crypto_crc32_checksum
             end
             set ccc_vc_algorithm to text.lowercase(text.trim(algorithm))
         end
-        if ccc_vc_algorithm is "adler32" or ccc_vc_algorithm is "adler" then
+        if ccc_vc_algorithm is "adler32" or ccc_vc_algorithm is "adler-32" or ccc_vc_algorithm is "adler_32" or ccc_vc_algorithm is "adler" then
             set ccc_vc_actual to adler32(data)
             set ccc_vc_wanted to _ccc_parse_expected(expected)
             set ccc_vc_index to 0
@@ -780,7 +780,7 @@ module crypto_crc32_checksum
             end
             give back no
         end
-        if ccc_vc_algorithm is "fnv1a_64" or ccc_vc_algorithm is "fnv1a" or ccc_vc_algorithm is "fnv" then
+        if ccc_vc_algorithm is "fnv1a_64" or ccc_vc_algorithm is "fnv1a" or ccc_vc_algorithm is "fnv" or ccc_vc_algorithm is "fnv-1a-64" or ccc_vc_algorithm is "fnv_1a_64" or ccc_vc_algorithm is "fnv1a-64" or ccc_vc_algorithm is "fnv-1a" or ccc_vc_algorithm is "fnv_1a" or ccc_vc_algorithm is "fnv64" then
             set ccc_vc_actual64 to fnv1a_64(data)
             set ccc_vc_wanted64 to _ccc_parse_expected64(expected)
             if ccc_vc_wanted64 is nothing then
