@@ -171,44 +171,6 @@ module ai_tiktoken
         give back no
     end
 
-    to _tk_looks_byte_level(vocab)
-        set tk_lb_sentinels to []
-        set tk_lb_b to 0
-        while tk_lb_b < 256
-            append("tk_lb_sentinels", text.slice(BYTE_UNICODE, tk_lb_b, 1))
-            set tk_lb_b to tk_lb_b + 1
-        end
-        if is_list(vocab) then
-            if length(vocab) < 256 then
-                give back no
-            end
-            set tk_lb_tokens to []
-            for each tk_lb_item in vocab
-                append("tk_lb_tokens", _tk_vocab_item_token(tk_lb_item))
-            end
-            for each tk_lb_sentinel in tk_lb_sentinels
-                if not _tk_contains_value(tk_lb_tokens, tk_lb_sentinel) then
-                    give back no
-                end
-            end
-            give back yes
-        end
-        if is_record(vocab) then
-            set tk_lb_keys to keys(vocab)
-            set tk_lb_values to values(vocab)
-            if length(tk_lb_keys) + length(tk_lb_values) < 256 then
-                give back no
-            end
-            for each tk_lb_sentinel in tk_lb_sentinels
-                if not _tk_contains_value(tk_lb_keys, tk_lb_sentinel) and not _tk_contains_value(tk_lb_values, tk_lb_sentinel) then
-                    give back no
-                end
-            end
-            give back yes
-        end
-        give back no
-    end
-
     to _tk_record_field_any(record, names, label)
         if is_record(record) then
             for each tk_rf_name in names
@@ -254,6 +216,44 @@ module ai_tiktoken
             end
         end
         give back _tk_non_negative(fallback, "vocabulary entry id")
+    end
+
+    to _tk_looks_byte_level(vocab)
+        set tk_lb_sentinels to []
+        set tk_lb_b to 0
+        while tk_lb_b < 256
+            append("tk_lb_sentinels", text.slice(BYTE_UNICODE, tk_lb_b, 1))
+            set tk_lb_b to tk_lb_b + 1
+        end
+        if is_list(vocab) then
+            if length(vocab) < 256 then
+                give back no
+            end
+            set tk_lb_tokens to []
+            for each tk_lb_item in vocab
+                append("tk_lb_tokens", _tk_vocab_item_token(tk_lb_item))
+            end
+            for each tk_lb_sentinel in tk_lb_sentinels
+                if not _tk_contains_value(tk_lb_tokens, tk_lb_sentinel) then
+                    give back no
+                end
+            end
+            give back yes
+        end
+        if is_record(vocab) then
+            set tk_lb_keys to keys(vocab)
+            set tk_lb_values to values(vocab)
+            if length(tk_lb_keys) + length(tk_lb_values) < 256 then
+                give back no
+            end
+            for each tk_lb_sentinel in tk_lb_sentinels
+                if not _tk_contains_value(tk_lb_keys, tk_lb_sentinel) and not _tk_contains_value(tk_lb_values, tk_lb_sentinel) then
+                    give back no
+                end
+            end
+            give back yes
+        end
+        give back no
     end
 
     to _tk_all_numbers(items)
@@ -499,6 +499,20 @@ module ai_tiktoken
 
     to _tk_chars(value)
         set tk_ch_out to []
+        set tk_ch_data to bytes.from_text(value)
+        set tk_ch_is_ascii to yes
+        for each tk_ch_byte in tk_ch_data
+            if tk_ch_byte >= 128 then
+                set tk_ch_is_ascii to no
+                break
+            end
+        end
+        if tk_ch_is_ascii then
+            for each tk_ch_ascii in tk_ch_data
+                append("tk_ch_out", bytes.text([tk_ch_ascii]))
+            end
+            give back tk_ch_out
+        end
         set tk_ch_i to 0
         while tk_ch_i < length(value)
             append("tk_ch_out", text.slice(value, tk_ch_i, 1))
@@ -551,6 +565,34 @@ module ai_tiktoken
         give back yes
     end
 
+    to _tk_is_literal_pattern(pattern)
+        if pattern is "" then
+            give back no
+        end
+        set tk_lp_meta to "\\^$.*+?()[]{}|"
+        set tk_lp_i to 0
+        set tk_lp_len to length(pattern)
+        while tk_lp_i < tk_lp_len
+            set tk_lp_ch to text.slice(pattern, tk_lp_i, 1)
+            if tk_lp_ch is "\\" then
+                set tk_lp_i to tk_lp_i + 1
+                if tk_lp_i >= tk_lp_len then
+                    give back no
+                end
+                set tk_lp_esc to text.slice(pattern, tk_lp_i, 1)
+                if regex.is_match(tk_lp_esc, "\\pL") or regex.is_match(tk_lp_esc, "\\pN") then
+                    give back no
+                end
+            else
+                if text.index_of(tk_lp_meta, tk_lp_ch) is not nothing then
+                    give back no
+                end
+            end
+            set tk_lp_i to tk_lp_i + 1
+        end
+        give back yes
+    end
+
     to _tk_is_delimiter_pattern(pattern)
         if pattern is "" then
             give back yes
@@ -562,16 +604,10 @@ module ai_tiktoken
         if _tk_is_whitespace_pattern(pattern) then
             give back yes
         end
-        set tk_dp_meta to "\\^$.*+?()[]{}|"
-        set tk_dp_i to 0
-        while tk_dp_i < length(pattern)
-            set tk_dp_ch to text.slice(pattern, tk_dp_i, 1)
-            if text.index_of(tk_dp_meta, tk_dp_ch) is not nothing then
-                give back no
-            end
-            set tk_dp_i to tk_dp_i + 1
+        if _tk_is_literal_pattern(pattern) then
+            give back yes
         end
-        give back yes
+        give back no
     end
 
     to _tk_mode(options, pattern)
@@ -588,6 +624,9 @@ module ai_tiktoken
         end
         if tk_md is "match" or tk_md is "matches" or tk_md is "findall" or tk_md is "token" or tk_md is "tokens" then
             give back "match"
+        end
+        if tk_md is not "auto" and tk_md is not "default" and tk_md is not "automatic" then
+            _tk_fail("unknown split mode: " + tk_md)
         end
         if pattern is DEFAULT_PATTERN or pattern is BASE_PATTERN then
             give back "match"
@@ -671,7 +710,129 @@ module ai_tiktoken
         give back {kind: tk_ck_kind, cache: tk_ck_cache}
     end
 
+    to _tk_ascii_kind(code)
+        if code is 9 or code is 10 or code is 11 or code is 12 or code is 13 or code is 32 then
+            give back "space"
+        end
+        if code >= 65 and code <= 90 then
+            give back "letter"
+        end
+        if code >= 97 and code <= 122 then
+            give back "letter"
+        end
+        if code >= 48 and code <= 57 then
+            give back "number"
+        end
+        give back "other"
+    end
+
+    to _tk_byte_chunk(data, start, count)
+        set tk_bc_out to []
+        set tk_bc_i to start
+        while tk_bc_i < start + count
+            append("tk_bc_out", data[tk_bc_i])
+            set tk_bc_i to tk_bc_i + 1
+        end
+        give back bytes.text(tk_bc_out)
+    end
+
+    to _tk_ascii_base_matches(data)
+        set tk_ab_out to []
+        set tk_ab_len to length(data)
+        set tk_ab_i to 0
+        while tk_ab_i < tk_ab_len
+            set tk_ab_ch to data[tk_ab_i]
+            set tk_ab_advance to 0
+            if tk_ab_ch is 39 then
+                set tk_ab_second to -1
+                if tk_ab_i + 1 < tk_ab_len then
+                    set tk_ab_second to data[tk_ab_i + 1]
+                end
+                if tk_ab_second is 115 or tk_ab_second is 116 or tk_ab_second is 109 or tk_ab_second is 100 then
+                    set tk_ab_advance to 2
+                else if tk_ab_second is 114 or tk_ab_second is 118 or tk_ab_second is 108 then
+                    if tk_ab_i + 2 < tk_ab_len then
+                        set tk_ab_third to data[tk_ab_i + 2]
+                        if tk_ab_second is 108 then
+                            if tk_ab_third is 108 then
+                                set tk_ab_advance to 3
+                            end
+                        else
+                            if tk_ab_third is 101 then
+                                set tk_ab_advance to 3
+                            end
+                        end
+                    end
+                end
+            end
+            if tk_ab_advance is 0 then
+                set tk_ab_j to tk_ab_i
+                if tk_ab_ch is 32 then
+                    set tk_ab_j to tk_ab_i + 1
+                end
+                set tk_ab_kind to ""
+                if tk_ab_j < tk_ab_len then
+                    set tk_ab_kind to _tk_ascii_kind(data[tk_ab_j])
+                end
+                if tk_ab_kind is "letter" then
+                    set tk_ab_end to tk_ab_j
+                    while tk_ab_end < tk_ab_len
+                        if _tk_ascii_kind(data[tk_ab_end]) is not "letter" then
+                            break
+                        end
+                        set tk_ab_end to tk_ab_end + 1
+                    end
+                    set tk_ab_advance to tk_ab_end - tk_ab_i
+                else if tk_ab_kind is "number" then
+                    set tk_ab_end to tk_ab_j
+                    while tk_ab_end < tk_ab_len
+                        if _tk_ascii_kind(data[tk_ab_end]) is not "number" then
+                            break
+                        end
+                        set tk_ab_end to tk_ab_end + 1
+                    end
+                    set tk_ab_advance to tk_ab_end - tk_ab_i
+                else if tk_ab_kind is "other" then
+                    set tk_ab_end to tk_ab_j
+                    while tk_ab_end < tk_ab_len
+                        if _tk_ascii_kind(data[tk_ab_end]) is not "other" then
+                            break
+                        end
+                        set tk_ab_end to tk_ab_end + 1
+                    end
+                    set tk_ab_advance to tk_ab_end - tk_ab_i
+                else
+                    set tk_ab_end to tk_ab_i
+                    while tk_ab_end < tk_ab_len
+                        if _tk_ascii_kind(data[tk_ab_end]) is not "space" then
+                            break
+                        end
+                        set tk_ab_end to tk_ab_end + 1
+                    end
+                    set tk_ab_advance to tk_ab_end - tk_ab_i
+                end
+            end
+            if tk_ab_advance is 0 then
+                set tk_ab_advance to 1
+            end
+            append("tk_ab_out", _tk_byte_chunk(data, tk_ab_i, tk_ab_advance))
+            set tk_ab_i to tk_ab_i + tk_ab_advance
+        end
+        give back tk_ab_out
+    end
+
     to _tk_base_matches(value)
+        set tk_bm_data to bytes.from_text(value)
+        set tk_bm_is_ascii to yes
+        for each tk_bm_byte in tk_bm_data
+            if tk_bm_byte >= 128 then
+                set tk_bm_is_ascii to no
+                break
+            end
+        end
+        if tk_bm_is_ascii then
+            give back _tk_ascii_base_matches(tk_bm_data)
+        end
         set tk_bm_out to []
         set tk_bm_len to length(value)
         set tk_bm_i to 0
@@ -821,14 +982,14 @@ module ai_tiktoken
         _tk_options_check(options, "split_pattern options", no)
         set tk_sp_pattern to pattern
         if tk_sp_pattern is nothing then
+            set tk_sp_pattern to DEFAULT_PATTERN
             if is_record(options) then
                 if "pattern" is in keys(options) then
-                    set tk_sp_pattern to collections.field(options, "pattern")
-                else
-                    set tk_sp_pattern to DEFAULT_PATTERN
+                    set tk_sp_option_pattern to collections.field(options, "pattern")
+                    if tk_sp_option_pattern is not nothing then
+                        set tk_sp_pattern to tk_sp_option_pattern
+                    end
                 end
-            else
-                set tk_sp_pattern to DEFAULT_PATTERN
             end
         end
         if is_list(tk_sp_pattern) then
@@ -947,10 +1108,24 @@ module ai_tiktoken
                 set tk_ps_i to tk_ps_i + 1
             end
         else
-            set tk_ps_i to 0
-            while tk_ps_i < length(piece)
-                append("tk_ps_out", text.slice(piece, tk_ps_i, 1))
-                set tk_ps_i to tk_ps_i + 1
+            set tk_ps_data to bytes.from_text(piece)
+            set tk_ps_is_ascii to yes
+            for each tk_ps_byte in tk_ps_data
+                if tk_ps_byte >= 128 then
+                    set tk_ps_is_ascii to no
+                    break
+                end
+            end
+            if tk_ps_is_ascii then
+                for each tk_ps_ascii in tk_ps_data
+                    append("tk_ps_out", bytes.text([tk_ps_ascii]))
+                end
+            else
+                set tk_ps_i to 0
+                while tk_ps_i < length(piece)
+                    append("tk_ps_out", text.slice(piece, tk_ps_i, 1))
+                    set tk_ps_i to tk_ps_i + 1
+                end
             end
         end
         give back tk_ps_out
