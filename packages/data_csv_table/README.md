@@ -153,17 +153,39 @@ Run from the package directory:
 
 ```sh
 rb test tests/data_csv_table_test.rb
+rb test tests/data_csv_table_hardening_test.rbl
+rb test tests/data_csv_table_stress_test.rbl
+rb test tests/data_csv_table_slice3_extra_test.rbl
 ```
 
-The suite covers nominal parsing and serialization, BOM and mixed line endings,
-quoted delimiters and embedded newlines, custom delimiters and escapes,
-malformed input, duplicate headers, ragged rows, empty tables, Unicode,
-immutable mutations, record conversion, and large stress tables. Hardening
-cases additionally cover explicit and generated headers, strict width checks,
-multi-character comment markers, BOM placement, whitespace and multibyte
-delimiters, quote-disabled failures, lenient recovery, unusual record keys,
-unknown option preservation, 50k-character field and 1200-row round-trip
-stress, multi-thousand-column tables, and 10k-key group counts.
+The original suite covers nominal parsing and serialization, BOM and mixed line
+endings, quoted delimiters and embedded newlines, custom delimiters and
+escapes, malformed input, duplicate headers, ragged rows, empty tables,
+Unicode, immutable mutations, record conversion, and large stress tables.
+Slice 2 hardening cases additionally cover explicit and generated headers,
+strict width checks, multi-character comment markers, BOM placement,
+whitespace and multibyte delimiters, quote-disabled failures, lenient
+recovery, unusual record keys, unknown option preservation, 50k-character
+field and 1200-row round-trip stress, multi-thousand-column tables, and 10k-key
+group counts.
+
+Slice 3 hardening adds:
+
+- Structural-character rejection for the UTF-8 BOM, so the BOM can never be
+  confused with a delimiter, quote, escape, or comment prefix.
+- Defensive table-shape validation, whole-number index validation, and
+  deterministic handling of malformed table records.
+- Empty, delimiter-only, CR-only, mixed-line-ending, comment-at-EOF,
+  multibyte-quote, control-character, combining-mark, and embedded-BOM cases.
+- Strict and lenient malformed-quote matrices, quote-disabled unsafe-field
+  matrices, invalid option/type combinations across every entry point, and
+  mutation payload validation.
+- Bounded stress coverage for 5,000 mixed rows, a 120k-character quoted field,
+  thousands of columns and group keys, six repeated custom-option round-trips,
+  and adversarial quote/escape runs that must fail without hanging.
+- Extra API misuse/edge-path checks for bad source/option types, selector/index
+  validation, empty/header-only behavior, mutation immutability, and record
+  normalization/ordering.
 
 ## Attribution
 

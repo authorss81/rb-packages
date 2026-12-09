@@ -109,6 +109,21 @@ module data_csv_table
         end
         give back fallback
     end
+    to _dct_is_whole_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        if value is not math.floor(value) then
+            give back no
+        end
+        give back yes
+    end
     to _dct_optional_char(value, label)
         if value is nothing then
             give back nothing
@@ -124,6 +139,9 @@ module data_csv_table
         end
         if value is "\r" or value is "\n" then
             _dct_fail(label + " must not be a line break")
+        end
+        if value is DCT_BOM then
+            _dct_fail(label + " must not be the UTF-8 BOM")
         end
         give back value
     end
@@ -144,6 +162,9 @@ module data_csv_table
         end
         if dct_settings_delimiter is "\r" or dct_settings_delimiter is "\n" then
             _dct_fail("delimiter must not be a line break")
+        end
+        if dct_settings_delimiter is DCT_BOM then
+            _dct_fail("delimiter must not be the UTF-8 BOM")
         end
         set dct_settings_quote to _dct_optional_char(_dct_option(dct_settings_source, "quote", _dct_option(dct_settings_source, "quote_char", "\"")), "quote")
         if dct_settings_quote is dct_settings_delimiter then
@@ -168,6 +189,9 @@ module data_csv_table
             end
         end
         if dct_settings_comment is not nothing then
+            if starts_with(dct_settings_comment, DCT_BOM) then
+                _dct_fail("comment must not begin with the UTF-8 BOM")
+            end
             if dct_settings_comment is dct_settings_delimiter then
                 _dct_fail("comment and delimiter must differ")
             end
@@ -587,6 +611,24 @@ module data_csv_table
         if collections.field(value, "kind") is not DCT_KIND then
             give back no
         end
+        if not ("header" is in keys(value)) then
+            give back no
+        end
+        if not is_list(collections.field(value, "header")) then
+            give back no
+        end
+        if not ("rows" is in keys(value)) then
+            give back no
+        end
+        if not is_list(collections.field(value, "rows")) then
+            give back no
+        end
+        if not ("options" is in keys(value)) then
+            give back no
+        end
+        if not is_record(collections.field(value, "options")) then
+            give back no
+        end
         give back yes
     end
     to _dct_header_of(table)
@@ -662,7 +704,7 @@ module data_csv_table
     to _dct_column_index(table, column)
         set dct_col_header to _dct_header_of(table)
         if is_number(column) then
-            if column is not math.floor(column) then
+            if not _dct_is_whole_number(column) then
                 _dct_fail("column index must be a whole number")
             end
             if column < 0 then
@@ -675,10 +717,13 @@ module data_csv_table
         end
         if is_text(column) then
             if _dct_is_table(table) then
-                if column is in keys(table.index) then
-                    give back collections.field(table.index, column)
+                if "index" is in keys(table) then
+                    if is_record(table.index) then
+                        if column is in keys(table.index) then
+                            give back collections.field(table.index, column)
+                        end
+                    end
                 end
-                _dct_fail("unknown column '" + column + "'")
             end
             set dct_col_pos to _dct_index_of(dct_col_header, column)
             if dct_col_pos is nothing then
@@ -803,7 +848,7 @@ module data_csv_table
         end
         if not is_text(column) then
             if is_number(column) then
-                if column is not math.floor(column) then
+                if not _dct_is_whole_number(column) then
                     give back no
                 end
                 if column < 0 then
@@ -930,7 +975,7 @@ module data_csv_table
         if not is_number(row_index) then
             _dct_fail("row index must be a number")
         end
-        if row_index is not math.floor(row_index) then
+        if not _dct_is_whole_number(row_index) then
             _dct_fail("row index must be a whole number")
         end
         if row_index < 0 then
@@ -950,7 +995,7 @@ module data_csv_table
         if not is_number(row_index) then
             _dct_fail("row index must be a number")
         end
-        if row_index is not math.floor(row_index) then
+        if not _dct_is_whole_number(row_index) then
             _dct_fail("row index must be a whole number")
         end
         if row_index < 0 then
