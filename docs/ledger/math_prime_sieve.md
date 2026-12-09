@@ -5,6 +5,16 @@ Scope: Slice 2 hardening plus review follow-up. The existing public API and all
 40 original tests are preserved unchanged. New edge-case, malformed-input,
 spec-compliance, bounded factorization, and stress coverage has been added.
 
+## Canonical `.rbl` entry
+
+Slice 2 now publishes `src/math_prime_sieve.rbl` as the canonical package
+entry, and `package.json`/`rb.toml` point at it. `modules/math_prime_sieve.rbl`
+in both the package and the repository root resolve to the canonical source.
+The original `src/math_prime_sieve.rb`, the original `.rb` tests, and the
+existing `.rb` module symlink are preserved unchanged for backward
+compatibility. The `.rbl` source is a byte-for-byte mirror of the hardened
+`.rb` source, so both entry points expose the same API and behavior.
+
 ## Source changes
 
 `src/math_prime_sieve.rb` (mirrored by the package and repository `modules/`
@@ -72,6 +82,17 @@ suites.
   - `count_primes`, `sieve_primes`, `is_composite`,
     `largest_prime_factor`, and `is_twin_prime` edge and boundary behavior,
     including large twin primes near `10^12`.
+- `tests/math_prime_sieve_edge_cases_test.rbl` — 8 additive tests:
+  - `next_prime` predecessor behavior from the negative safe floor through the
+    first primes;
+  - the exact `1,000,000` sieve cap, its 78,498-prime count and last values,
+    plus the package-prefixed cap rejection;
+  - a three-prime product above the trial-division boundary and large prime
+    squares including `94,906,001^2`;
+  - prime powers `5^17` and `7^15` above the trial boundary;
+  - malformed inputs for `count_primes` and `largest_prime_factor`;
+  - package-prefixed diagnostics for all ten public entry points;
+  - list-shape and factor-ordering/product reconstruction invariants.
 - `tests/math_prime_sieve_stress_test.rb` — 11 tests:
   - the full `1,000,000` sieve with 78,498 primes, last value `999,983`, and a
     strict ascending-order scan;
@@ -91,14 +112,16 @@ suites.
 
 ## Verification
 
-- `rb test tests/math_prime_sieve_hardening_test.rb`: 17/17 passing.
-- `rb test tests/math_prime_sieve_stress_test.rb`: 11/11 passing.
-- `rb test tests/math_prime_sieve_test.rb`: 40/40 passing.
+- Canonical `.rbl` suites: `math_prime_sieve_test.rbl` 40/40,
+  `math_prime_sieve_hardening_test.rbl` 17/17,
+  `math_prime_sieve_stress_test.rbl` 11/11, and
+  `math_prime_sieve_edge_cases_test.rbl` 8/8 passing.
+- Backward-compatible `.rb` suites: 40/40, 17/17, and 11/11 passing.
 - `bash ops-core/verify.sh math_prime_sieve target-repo` (run from the ops
   workspace root): exit 0, `[PASS] Package 'math_prime_sieve' passed delta
-  verification (3 test file(s))`.
-- `rb lint src/math_prime_sieve.rb`: exit 0.
-- `rb format --check src/math_prime_sieve.rb`: exit 0.
+  verification (7 test file(s))`.
+- `rb lint src/math_prime_sieve.rbl`: exit 0.
+- `rb format --check src/math_prime_sieve.rbl`: exit 0.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution

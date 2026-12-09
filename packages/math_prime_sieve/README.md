@@ -9,7 +9,9 @@ Concept id: `math_math_prime_sieve`
 
 ## Install and import
 
-The package publishes its module from `src/math_prime_sieve.rb`.
+The package publishes its canonical module from `src/math_prime_sieve.rbl`.
+The original `src/math_prime_sieve.rb` entry remains in place for backward
+compatibility and is kept in sync with the `.rbl` source.
 
 ```redblue
 import math_prime_sieve to P
@@ -114,19 +116,25 @@ and contains no upstream source code.
 Run the package tests from this directory:
 
 ```bash
-rb test tests/math_prime_sieve_test.rb
-rb test tests/math_prime_sieve_hardening_test.rb
-rb test tests/math_prime_sieve_stress_test.rb
+rb test tests/math_prime_sieve_test.rbl
+rb test tests/math_prime_sieve_hardening_test.rbl
+rb test tests/math_prime_sieve_stress_test.rbl
+rb test tests/math_prime_sieve_edge_cases_test.rbl
 ```
 
-The nominal suite covers the documented API, the hardening suite covers
-malformed inputs, package-prefixed error identities, Carmichael numbers, strong
-pseudoprimes, safe-integer boundaries, and large factorizations, and the stress
-suite exercises the documented sieve and nth-prime limits plus dense
-factorization invariants. Regression coverage includes the exact large prime
-square `94,381,613^2`, the close near-ceiling semiprime
-`94,063,843 * 94,689,703`, a portfolio of safe-range semiprimes, the 50,000th
-prime, and rejection-message checks for every documented cap.
+The canonical `.rbl` suites mirror the original `.rb` suites, which remain
+runnable for backward compatibility. The nominal suite covers the documented
+API, the hardening suite covers malformed inputs, package-prefixed error
+identities, Carmichael numbers, strong pseudoprimes, safe-integer boundaries,
+and large factorizations, and the stress suite exercises the documented sieve
+and nth-prime limits plus dense factorization invariants. The additional
+edge-case suite covers predecessor behavior for `next_prime`, multi-prime and
+prime-power factorization above the trial-division boundary, malformed
+diagnostics for every entry point, and list-shape/product invariants.
+Regression coverage includes the exact large prime square `94,381,613^2`, the
+close near-ceiling semiprime `94,063,843 * 94,689,703`, a portfolio of
+safe-range semiprimes, the 50,000th prime, and rejection-message checks for every
+documented cap.
 
 ## License
 

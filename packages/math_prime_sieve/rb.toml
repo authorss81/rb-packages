@@ -5,7 +5,8 @@ description = "Pure Redblue prime number sieve with primality testing, nth-prime
 license = "MIT"
 concept_id = 'math_math_prime_sieve'
 authors = ["authorss81"]
-entry = "src/math_prime_sieve.rb"
+main = "src/math_prime_sieve.rbl"
+entry = "src/math_prime_sieve.rbl"
 attribution = "Sieve of Eratosthenes and trial-division factorization follow SymPy sympy.ntheory (BSD-3-Clause) and CPython mathematical reference implementations; original pure Redblue implementation."
 
 [package.metadata]
