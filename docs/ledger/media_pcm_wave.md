@@ -288,7 +288,14 @@ remainder-based increment.
   multiple, acceptance of a huge quotient with a finite remainder increment,
   and representative package-prefixed failure paths. No source changes were
   needed; the existing Slice 4 guards pass every case.
-- Total suite is now 137 tests (25 + 49 + 3 + 9 + 20 + 7 + 14 + 10).
+- Added `tests/media_pcm_wave_slice4_regression_test.rbl`, a compact Slice 4
+  regression pass that exercises negative sub-ULP phase sign preservation for
+  sine, square (multiple duty boundaries), and triangle, maps direct
+  `_mpw_reduce_phase`/`_mpw_wrap01` to the just-below-one cycle, keeps negative
+  non-sub-ULP and exact-multiple/signed-zero phases on the correct side, and
+  confirms the retired `2^52` quotient cap accepts a huge finite
+  remainder-based increment with correct two-sample output.
+- Total suite is now 142 tests (25 + 49 + 3 + 9 + 20 + 7 + 14 + 10 + 5).
 
 ## Tests
 
@@ -338,13 +345,19 @@ remainder-based increment.
 - `tests/media_pcm_wave_test.rbl` — 10 canonical Slice 4 regressions described
   in the Slice 4 review extension section above (canonical `.rbl` for new
   files).
+- `tests/media_pcm_wave_slice4_regression_test.rbl` — 5 compact Slice 4
+  regressions covering negative sub-ULP sign preservation across all three
+  waveforms, direct wrap/reduction to just below one, negative non-sub-ULP and
+  exact-multiple/signed-zero behavior, and acceptance of a finite
+  remainder-based increment far above the retired `2^52` quotient cap
+  (canonical `.rbl` for new files).
 
 ## Verification
 
-- `rb test` for all eight files: 137/137 passing
-  (25 + 49 + 3 + 9 + 20 + 7 + 14 + 10).
+- `rb test` for all nine files: 142/142 passing
+  (25 + 49 + 3 + 9 + 20 + 7 + 14 + 10 + 5).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (8 test file(s))`.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (9 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 
