@@ -172,6 +172,7 @@ runtime error through `assert(no, ...)`. Tests exercise these cases with
 rb test tests/media_ppm_raster_test.rb
 rb test tests/media_ppm_raster_hardening_test.rbl
 rb test tests/media_ppm_raster_slice4_test.rbl
+rb test tests/media_ppm_raster_slice4_edge_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 ```
 
@@ -196,7 +197,11 @@ The Slice 4 suite adds exact `2 * dy * step` interpolation at the lowered
 `2^24` coordinate cap, extreme in-cap line clipping, rejection of huge finite
 dimensions before multiplication, opaque handle uniqueness and forgery
 rejection, the bearer-capability trust boundary, the live-buffer registry cap,
-and malformed or unbounded repeat-count rejection.
+and malformed or unbounded repeat-count rejection. The Slice 4 edge suite adds
+huge finite whole values (`2^53`, `1e300`, and their negatives) rejected
+atomically at every coordinate, extent, dimension, pixel, line, and rectangle
+entry point, plus exact Bresenham endpoints in all eight directions at the
+coordinate cap and handle stability across mutation and deletion.
 
 The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all

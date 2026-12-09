@@ -75,6 +75,13 @@ port notes record the Slice 4 changes.
   before multiplication, opaque handle uniqueness and id-forgery rejection,
   bearer-handle behavior, live-buffer registry bounds and recovery, and
   malformed or over-cap repeat-count rejection.
+- `tests/media_ppm_raster_slice4_edge_test.rbl` — 4 additional edge tests:
+  huge finite whole values (`2^53`, `1e300`, and their negatives) rejected at
+  the coordinate, extent, and dimension helpers; atomic rejection of the same
+  values through `set_pixel`, `draw_line`, `fill_rect`, and `new_buffer`;
+  exact Bresenham endpoints in all eight directions at the `2^24` cap; and
+  handle stability through mutation plus unknown-buffer rejection after
+  deletion.
 - `tests/media_ppm_raster_stress_test.rbl` — 8 tests: a 512x512 fill and border
   export, 2000-pixel-wide and tall canvases, a 10,000-pixel batch write, long
   diagonals and anti-diagonals, all 256 gray levels, 200 live buffers with
@@ -83,9 +90,9 @@ port notes record the Slice 4 changes.
 
 ## Verification
 
-- `rb test` for all four files: 80/80 passing (40 + 26 + 6 + 8).
+- `rb test` for all five files: 84/84 passing (40 + 26 + 6 + 4 + 8).
 - `bash ops-core/verify.sh media_ppm_raster <target-repo>`: exit 0,
-  `[PASS] Package 'media_ppm_raster' passed delta verification (4 test file(s))`.
+  `[PASS] Package 'media_ppm_raster' passed delta verification (5 test file(s))`.
 - `rb lint` passes for the source and all test files.
 - No `[BLOCKED_BY_CORE]` items.
 
