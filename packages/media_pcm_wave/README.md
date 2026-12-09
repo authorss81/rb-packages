@@ -180,4 +180,6 @@ rb test tests/media_pcm_wave_edge_test.rbl
 rb test tests/media_pcm_wave_extra_test.rbl
 rb test tests/media_pcm_wave_subulp_test.rbl
 rb test tests/media_pcm_wave_test.rbl
+rb test tests/media_pcm_wave_slice4_regression_test.rbl
+rb test tests/media_pcm_wave_slice4_edge_test.rbl
 ```

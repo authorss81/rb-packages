@@ -295,7 +295,25 @@ remainder-based increment.
   non-sub-ULP and exact-multiple/signed-zero phases on the correct side, and
   confirms the retired `2^52` quotient cap accepts a huge finite
   remainder-based increment with correct two-sample output.
-- Total suite is now 142 tests (25 + 49 + 3 + 9 + 20 + 7 + 14 + 10 + 5).
+- Suite total at that point was 142 tests
+  (25 + 49 + 3 + 9 + 20 + 7 + 14 + 10 + 5).
+
+## Slice 4 additive edge extension
+
+- Added `tests/media_pcm_wave_slice4_edge_test.rbl` (canonical `.rbl`, no
+  source or existing test changes) to lock in five gaps not covered by the
+  earlier suites: the square duty-zero boundary for negative sub-ULP phases,
+  `_mpw_wrap01` on negative proper fractions and integer boundaries
+  (`-0.25`, `-0.5`, `-1.5`, `-1`, `-2`, signed zero), large negative phases
+  near the maximum accepted magnitude with sine/square/triangle sign agreement,
+  retired `2^52` quotient-cap acceptance across several
+  frequency/sample-rate pairs whose remainder-derived increments stay finite
+  and inside `[0, 1)`, and a non-zero-frequency buffer proving a negative
+  sub-ULP phase keeps its just-below-zero sign on the first sample before the
+  remainder-based step advances to a positive second sample.
+- No source changes were required: every new assertion passes against the
+  existing `_mpw_wrap01`/`_mpw_reduce_phase` guards and remainder-based
+  increment, confirming the Slice 4 contracts. Suite total is now 147 tests.
 
 ## Tests
 
@@ -351,13 +369,20 @@ remainder-based increment.
   exact-multiple/signed-zero behavior, and acceptance of a finite
   remainder-based increment far above the retired `2^52` quotient cap
   (canonical `.rbl` for new files).
+- `tests/media_pcm_wave_slice4_edge_test.rbl` — 5 additive Slice 4 edge
+  regressions covering the duty-zero boundary for negative sub-ULP phases,
+  negative fractional and integer `_mpw_wrap01` boundaries, large negative
+  phase sign agreement across all three waveforms, finite remainder increments
+  above the retired `2^52` quotient cap across multiple rates, and a
+  non-zero-frequency buffer that preserves the first-sample sub-ULP sign before
+  advancing (canonical `.rbl` for new files).
 
 ## Verification
 
-- `rb test` for all nine files: 142/142 passing
-  (25 + 49 + 3 + 9 + 20 + 7 + 14 + 10 + 5).
+- `rb test` for all ten files: 147/147 passing
+  (25 + 49 + 3 + 9 + 20 + 7 + 5 + 14 + 10 + 5).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (9 test file(s))`.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (10 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 
