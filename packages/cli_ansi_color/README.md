@@ -32,9 +32,12 @@ Wraps text in a foreground colour and ends with a reset. Colours may be:
 - An `[r, g, b]` list, or a record with `r`/`g`/`b`, `red`/`green`/`blue`, or
   `hex` fields.
 
-Names are case-insensitive; spaces, tabs, hyphens and underscores are treated as
-separators and repeated separators collapse, so `"BRIGHT-RED"`, `"bright_red"`,
-`"bright---red"` and `"bright \t red"` are the same colour.
+Names are case-insensitive; ASCII and Unicode whitespace, hyphens and
+underscores are treated as separators, repeated separators collapse, and
+leading or trailing separators are ignored, so `"BRIGHT-RED"`, `"bright_red"`,
+`"bright---red"`, `"-bright red-"` and `"bright \t red"` are the same colour.
+The same separator handling applies to the optional prefix around hexadecimal
+text such as `"--#0f0--"` or `"\u00a0#fff\u00a0"`.
 
 ```redblue
 expect A.colorize("ok", "green") to be "\u001b[32mok\u001b[0m"
@@ -179,3 +182,20 @@ CSI sequences, all string controls, scanner state carried across scan-chunk
 boundaries, multi-chunk OSC payloads, idempotent stripping, exhaustive
 force/disable precedence, malformed environment list entries, and additional
 failure paths. The original tests remain unchanged.
+
+The Slice 3 files extend the package further without modifying earlier tests:
+
+- `tests/cli_ansi_color_slice3_edge_test.rbl` covers leading/trailing and
+  Unicode separators, separator-padded hexadecimal text, nested background
+  switches, overlapping RGB record fields, fractional/textual tty switches,
+  malformed environment list names, C0/C1 interleaving, UTF-8 preservation
+  around removed C1 controls, reset stability and three-digit hexadecimal
+  words such as `"bad"` for the prefix and `fg_rgb` APIs.
+- `tests/cli_ansi_color_slice3_boundary_esc_test.rbl` and
+  `tests/cli_ansi_color_slice3_boundary_c1_test.rbl` slide compound CSI, OSC,
+  DCS, SS3, C1 and legacy double-bracket sequences across a 250000-byte scan
+  boundary at many offsets.
+- `tests/cli_ansi_color_slice3_stress_test.rbl` builds deterministic mixtures
+  of valid, malformed, truncated and C0/C1 input, then asserts idempotence,
+  `visible_len` consistency, no ESC/C1 leaks in the plain result, and exact
+  stripping of large styled log streams.

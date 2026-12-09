@@ -9,6 +9,7 @@ module cli_ansi_color
     constant ESC to "\u001b"
     constant RESET to "\u001b[0m"
     constant HEX_DIGITS to "0123456789abcdef"
+    constant COLOR_SEPARATORS to [" ", "-", "\t", "\n", "\r", "\u000b", "\u000c", "\u0085", "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000"]
     constant ESC_BYTE to 27
     constant BEL_BYTE to 7
     constant CAN_BYTE to 24
@@ -181,9 +182,22 @@ module cli_ansi_color
         give back cfc_rt_value
     end
 
+    to _is_finite_number(cfc_fn_value)
+        if not is_number(cfc_fn_value) then
+            give back no
+        end
+        if cfc_fn_value is not cfc_fn_value then
+            give back no
+        end
+        if cfc_fn_value - cfc_fn_value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
     to _channel(cfc_ch_value, cfc_ch_label)
-        if not is_number(cfc_ch_value) then
-            _fail(cfc_ch_label + " must be a number")
+        if not _is_finite_number(cfc_ch_value) then
+            _fail(cfc_ch_label + " must be a finite number")
         end
         if cfc_ch_value is not math.floor(cfc_ch_value) then
             _fail(cfc_ch_label + " must be a whole number")
@@ -196,15 +210,19 @@ module cli_ansi_color
 
     to _normalize_color(cfc_nc_value)
         set cfc_nc_name to text.lowercase(text.trim(cfc_nc_value))
-        set cfc_nc_name to text.replace(cfc_nc_name, " ", "_")
-        set cfc_nc_name to text.replace(cfc_nc_name, "-", "_")
-        set cfc_nc_name to text.replace(cfc_nc_name, "\t", "_")
-        set cfc_nc_name to text.replace(cfc_nc_name, "\n", "_")
-        set cfc_nc_name to text.replace(cfc_nc_name, "\r", "_")
+        for each cfc_nc_separator in COLOR_SEPARATORS
+            set cfc_nc_name to text.replace(cfc_nc_name, cfc_nc_separator, "_")
+        end
         set cfc_nc_previous to ""
         while cfc_nc_previous is not cfc_nc_name
             set cfc_nc_previous to cfc_nc_name
             set cfc_nc_name to text.replace(cfc_nc_name, "__", "_")
+        end
+        while starts_with(cfc_nc_name, "_")
+            set cfc_nc_name to text.slice(cfc_nc_name, 1, length(cfc_nc_name) - 1)
+        end
+        while ends_with(cfc_nc_name, "_")
+            set cfc_nc_name to text.slice(cfc_nc_name, 0, length(cfc_nc_name) - 1)
         end
         give back cfc_nc_name
     end
