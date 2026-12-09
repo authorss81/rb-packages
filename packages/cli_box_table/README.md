@@ -196,10 +196,12 @@ the `single` style.
 
 Invalid shapes and options raise a Redblue runtime error. This includes
 non-list tables, non-list rows, list/record cells, fractional or negative
-widths and padding, unknown alignment or style names, invalid or non-text divider positions,
-fills that are not one terminal column, explicit widths smaller than the
-content, titles wider than the box, titles containing line breaks, and
-`strict_width` row mismatches.
+widths and padding, unknown alignment or style names, invalid or non-text
+divider positions (for both numeric and column-list dividers), fills that are
+not one terminal column, explicit widths smaller than the content, titles wider
+than the box, titles containing line breaks, and `strict_width` row mismatches.
+`pad_cell` and `align_right` reject raw controls and malformed escape sequences
+in the same way as table cells and box titles.
 
 Cells and titles reject C0/C1 control characters, U+2028/U+2029 line and
 paragraph separators, Unicode bidi embeddings, overrides and isolates
@@ -219,11 +221,15 @@ Run the package tests from this directory:
 rb test tests/cli_box_table_test.rb
 rb test tests/cli_box_table_hardening_test.rbl
 rb test tests/cli_box_table_stress_test.rbl
+rb test tests/cli_box_table_edge_spec_test.rbl
 ```
 
 The suites cover padding, alignment, dividers, every built-in border style,
 box titles, multiline and Unicode content, header/data rendering, ragged rows,
 per-column alignment, explicit widths, row separators, empty tables, CJK and
 emoji display width, padding precedence, escape-sequence rejection, the
-failure paths above, bidi-control rejection, option aliases, degenerate
-structures, long dividers and boxes, 200-row tables and 64-column layouts.
+failure paths above, bidi-control rejection, option aliases, option-container
+shapes, table record field precedence, zero-width columns, numeric divider
+position validation, ANSI/OSC-8 measurement, scalar titles and headers,
+combining/joiner/keycap/flag/fullwidth widths, degenerate structures, long
+dividers and boxes, 200-row tables and 64-column layouts.

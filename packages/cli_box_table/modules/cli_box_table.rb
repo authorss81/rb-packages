@@ -1101,34 +1101,49 @@ module cli_box_table
             end
             give back cbt_lines_out
         end
-        _fail("box content must be text or a list of lines")
+        if is_number(value) or value is yes or value is no then
+            set cbt_lines_text to _cell_text(value, "box content")
+            for each cbt_lines_part in text.split(_newlines(cbt_lines_text), "\n")
+                set cbt_lines_out to push(cbt_lines_out, _reject_controls(cbt_lines_part, "box line"))
+            end
+            give back cbt_lines_out
+        end
+        _fail("box content must be text, a number, yes/no, nothing, or a list of lines")
         give back []
     end
-    to _rule(widths, style, position)
-        set cbt_rule_pos to "middle"
-        if position is not nothing then
-            if not is_text(position) then
-                _fail("divider position must be text")
-            end
-            set cbt_rule_pos to text.lowercase(text.trim(position))
+    to _rule_position(position)
+        if position is nothing then
+            give back "middle"
         end
+        if not is_text(position) then
+            _fail("divider position must be text")
+        end
+        set cbt_rp_pos to text.lowercase(text.trim(position))
+        if cbt_rp_pos is "top" or cbt_rp_pos is "header" or cbt_rp_pos is "head" then
+            give back "top"
+        end
+        if cbt_rp_pos is "bottom" or cbt_rp_pos is "foot" or cbt_rp_pos is "footer" then
+            give back "bottom"
+        end
+        if cbt_rp_pos is "middle" or cbt_rp_pos is "row" or cbt_rp_pos is "inner" then
+            give back "middle"
+        end
+        _fail("unknown divider position '" + position + "'")
+        give back "middle"
+    end
+    to _rule(widths, style, position)
+        set cbt_rule_pos to _rule_position(position)
         set cbt_rule_left to style.ml
         set cbt_rule_mid to style.mm
         set cbt_rule_right to style.mr
-        if cbt_rule_pos is "top" or cbt_rule_pos is "header" or cbt_rule_pos is "head" then
+        if cbt_rule_pos is "top" then
             set cbt_rule_left to style.tl
             set cbt_rule_mid to style.tm
             set cbt_rule_right to style.tr
-        else if cbt_rule_pos is "bottom" or cbt_rule_pos is "foot" or cbt_rule_pos is "footer" then
+        else if cbt_rule_pos is "bottom" then
             set cbt_rule_left to style.bl
             set cbt_rule_mid to style.bm
             set cbt_rule_right to style.br
-        else if cbt_rule_pos is "middle" or cbt_rule_pos is "row" or cbt_rule_pos is "inner" then
-            set cbt_rule_left to style.ml
-            set cbt_rule_mid to style.mm
-            set cbt_rule_right to style.mr
-        else
-            _fail("unknown divider position '" + position + "'")
         end
         if length(widths) is 0 then
             give back ""
@@ -1145,7 +1160,7 @@ module cli_box_table
         give back cbt_rule_text + cbt_rule_right
     end
     to pad_cell(value, width, alignment, fill)
-        set cbt_pc_text to _cell_text(value, "cell")
+        set cbt_pc_text to _reject_controls(_cell_text(value, "cell"), "cell")
         set cbt_pc_width to _index(width, "width")
         set cbt_pc_align to _align_name(alignment)
         set cbt_pc_fill to _fill(fill)
@@ -1160,6 +1175,8 @@ module cli_box_table
         if is_number(width) then
             set cbt_div_width to _index(width, "divider width")
             set cbt_div_fill to _fill(_field(cbt_div_options, "fill", cbt_div_style.h))
+            set cbt_div_position to _field(cbt_div_options, "position", _field(cbt_div_options, "where", "middle"))
+            set cbt_div_position to _rule_position(cbt_div_position)
             give back _repeat(cbt_div_fill, cbt_div_width)
         end
         if is_list(width) then

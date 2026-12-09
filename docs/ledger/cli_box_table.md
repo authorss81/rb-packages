@@ -23,6 +23,15 @@ backwards-compatible ways:
 - Divider `position` values must be text (or absent). Non-text values such as
   numbers, lists and records are now rejected instead of silently falling back
   to the middle junction; absent or `nothing` still defaults to `middle`.
+- Numeric-width dividers (`divider(3, {position: ...})`) now validate the same
+  `position`/`where` option instead of silently ignoring it. The canonical
+  position parser is shared by the numeric and column-list forms, so unknown
+  positions such as `"diagonal"` and empty strings fail for both while
+  `nothing` still means `middle`.
+- `pad_cell`/`align_right` now reject raw C0/C1 controls, U+2028/U+2029,
+  bidi overrides and truncated/malformed escape sequences, matching the
+  validation already applied to table cells and box titles. Valid SGR and
+  OSC-8 hyperlinks remain accepted and are measured by visible width only.
 - `_repeat` now uses bounded binary doubling instead of one append per column.
   Output is identical for every existing input, but long dividers, padding and
   fixed box widths no longer pay quadratic concatenation for ordinary sizes.
@@ -76,15 +85,44 @@ New canonical `tests/cli_box_table_stress_test.rbl` (7 tests):
 - A 200-character centered title inside a 400-column padded box.
 - 100 repeated renders of a wide table that must stay byte-identical.
 
+New canonical `tests/cli_box_table_edge_spec_test.rbl` (13 tests):
+
+- `pad_cell`/`align_right` reject C0/DEL/C1 controls, U+2028/U+2029, bidi
+  overrides and truncated escapes, while SGR and OSC-8 hyperlinks still pad by
+  visible width.
+- Numeric dividers validate `position`/`where`, including non-text, empty and
+  unknown values, and honour `nothing` as the middle default.
+- Option containers accept `nothing`, style-name strings and records; numbers,
+  lists, booleans and other shapes raise for boxes, tables and dividers.
+- Table record precedence: `rows` beats `data`, `headers` beats `header`, and
+  option-level headers override record headers; malformed `data`/`rows` raise.
+- Hidden and empty header lists keep column counts and row separators stable.
+- Zero-width columns produce valid top/middle/bottom junctions, including with
+  `padding: 0` and `row_separators`.
+- Padding alias precedence (`x` then `horizontal` then explicit sides; `y` then
+  `vertical` then explicit top/bottom), unknown keys ignored and empty lists.
+- Explicit column widths and header/data alignment lists validate every entry
+  while ignoring unused trailing entries.
+- ANSI SGR and OSC-8 links are measured by visible width in box content, box
+  titles and table headers; malformed escapes and C1 DCS/CSI still raise.
+- Scalar titles, headers and cells convert deterministically, including empty
+  titles and rejection of list/record titles.
+- Combining marks, ZWJ sequences, skin tones, keycaps, flags, halfwidth and
+  fullwidth forms and Hangul syllables keep columns aligned.
+- Boolean options reject numbers, lists and records.
+- A 64-column zero-width table and a 32-column empty row-separator table keep
+  every line and junction aligned at scale.
+
 ## Verification
 
 - `bash ops-core/verify.sh cli_box_table target-repo` (run from the ops root):
-  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (3 test
-  file(s))` with 61/61 tests passing (40 original + 14 hardening + 7 stress).
+  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (4 test
+  file(s))` with 74/74 tests passing (40 original + 14 hardening + 7 stress +
+  13 edge/spec).
   This `rb` build takes a test file path rather than a tests directory, so the
   gate invokes every suite file individually.
 - `rb lint packages/cli_box_table/src/cli_box_table.rb` exits 0.
-- `rb lint` exits 0 for both new `.rbl` test files.
+- `rb lint` exits 0 for all three canonical `.rbl` test files.
 
 No `[BLOCKED_BY_CORE]` items.
 
