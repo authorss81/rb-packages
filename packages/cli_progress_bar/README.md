@@ -38,8 +38,11 @@ set line to P.format_progress(42, 100, {width: 20, label: "Build"})
 - Invalid inputs fail with `cli_progress_bar:` assertions.
 - Numeric inputs are required to be finite; NaN and infinity are rejected.
 - Bar glyphs, spinner frames, and progress labels reject line breaks, C0/C1
-  controls, bidi formatting controls (including deprecated U+206A..U+206F) and
-  other invisible format controls; ANSI escape sequences (ESC) are allowed only
+  controls, bidi formatting controls (including deprecated U+206A..U+206F),
+  and the complete Unicode `Cf` format-control set (Arabic signs, Syriac
+  abbreviation mark, Mongolian vowel separator U+180E, interlinear annotation,
+  Kaithi number signs, Egyptian format controls, shorthand/musical format
+  controls, and tag characters); ANSI escape sequences (ESC) are allowed only
   in the developer-supplied `left`/`right` bar decorations.
 - Bar glyphs must occupy at least one terminal column and the fill glyph must
   fit within the requested width. Combining marks, Hangul medial/final jamo,

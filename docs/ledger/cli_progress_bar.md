@@ -173,3 +173,46 @@ documented successful-output behaviour were removed or renamed.
   `modules/` copy and the repository-root `modules/cli_progress_bar.rb` copy.
 
 No `[BLOCKED_BY_CORE]` findings were encountered.
+
+## Slice 3 hardening extension (complete Unicode Cf format-control coverage)
+
+The prior slice-3 deliveries remain intact. This follow-up closes the remaining
+invisible-format-control gaps in the terminal trust boundary.
+
+### Source changes
+
+- Expanded `_is_format_control` to reject the full Unicode `Cf` set that was
+  still accepted inside labels, spinner frames, spinner/ETA style names and bar
+  edge decorations:
+  `U+0600`–`U+0605`, `U+06DD`, `U+070F`, `U+0890`–`U+0891`, `U+08E2`,
+  `U+180E`, `U+FFF9`–`U+FFFB`, `U+110BD`, `U+110CD`, `U+13430`–`U+13440`,
+  `U+1BCA0`–`U+1BCA3`, `U+1D173`–`U+1D17A`, `U+E0001`, and
+  `U+E0020`–`U+E007F`. Existing checks for soft hyphen, combining grapheme
+  joiner, Hangul filler, bidi embeddings/isolates/overrides, zero-width and
+  deprecated `U+206A`–`U+206F` controls are unchanged.
+- No public function names, signatures, defaults, return shapes, constants or
+  documented successful-output behaviour were removed or renamed. Legitimate
+  combining marks, variation selectors and emoji presentation sequences remain
+  legal in labels, spinner frames and edge decorations.
+- Source remains byte-for-byte synced across `src/`, the package-local
+  `modules/` copy, and the repository-root `modules/cli_progress_bar.rb` copy.
+
+### Tests
+
+- `tests/cli_progress_bar_slice3_controls_test.rbl` — 5 canonical tests:
+  every listed format control rejected on labels, spinner frames, both edge
+  decorations, spinner styles, ETA unit styles, and all three bar glyph slots;
+  package-prefixed errors that do not echo the offending control; legitimate
+  combining marks/variation selectors staying legal; extreme positive and
+  negative spinner indexes staying in range without mutating caller frames; and
+  a 441-render wide-head/wide-fill narrow-bar stress sweep.
+
+### Verification
+
+- `rb test tests/cli_progress_bar_slice3_controls_test.rbl`: 5/5 passing.
+- All prior test files still pass unchanged.
+- `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
+  `[PASS] Package 'cli_progress_bar' passed delta verification (10 test file(s))`.
+- `rb lint` on the edited source and new test file: clean.
+
+No `[BLOCKED_BY_CORE]` findings were encountered.

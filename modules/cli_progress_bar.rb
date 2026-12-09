@@ -226,6 +226,18 @@ module cli_progress_bar
         if cpb_fc_code is 4447 then
             give back yes
         end
+        if cpb_fc_code >= 1536 and cpb_fc_code <= 1541 then
+            give back yes
+        end
+        if cpb_fc_code is 1757 or cpb_fc_code is 1807 or cpb_fc_code is 6158 then
+            give back yes
+        end
+        if cpb_fc_code >= 2192 and cpb_fc_code <= 2193 then
+            give back yes
+        end
+        if cpb_fc_code is 2274 then
+            give back yes
+        end
         if cpb_fc_code >= 8203 and cpb_fc_code <= 8207 then
             give back yes
         end
@@ -242,6 +254,27 @@ module cli_progress_bar
             give back yes
         end
         if cpb_fc_code is 65279 then
+            give back yes
+        end
+        if cpb_fc_code >= 65529 and cpb_fc_code <= 65531 then
+            give back yes
+        end
+        if cpb_fc_code is 69821 or cpb_fc_code is 69837 then
+            give back yes
+        end
+        if cpb_fc_code >= 78896 and cpb_fc_code <= 78912 then
+            give back yes
+        end
+        if cpb_fc_code >= 113824 and cpb_fc_code <= 113827 then
+            give back yes
+        end
+        if cpb_fc_code >= 119155 and cpb_fc_code <= 119162 then
+            give back yes
+        end
+        if cpb_fc_code is 917505 then
+            give back yes
+        end
+        if cpb_fc_code >= 917536 and cpb_fc_code <= 917631 then
             give back yes
         end
         give back no
