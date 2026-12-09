@@ -156,6 +156,8 @@ Run from the package directory:
 ```bash
 rb test tests/net_mac_addr_test.rb
 rb test tests/net_mac_addr_edge_test.rbl
+rb test tests/net_mac_addr_hardening_test.rbl
+rb test tests/net_mac_addr_slice3_test.rbl
 ```
 
 The original suite covers nominal parsing and formatting, EUI-64 conversion,
@@ -164,7 +166,12 @@ and stress round-trips over every first-octet value. The hardening suite adds
 ASCII-only whitespace handling, raw/trimmed length bounds, control and Unicode
 whitespace rejection, separator and group-width edge cases, exhaustive I/G and
 U/L classification, broadcast and OUI boundaries, EUI-64 marker placement, and
-deterministic generated-address stress round-trips.
+deterministic generated-address stress round-trips. The Slice 3 suite adds
+RFC 7042 canonical examples, exact raw-length boundaries, ASCII padding through
+every public helper, rejected decorated and protocol-prefixed inputs,
+exhaustive EUI-64 marker-position validation, extreme numeric octet values,
+400-case deterministic hostile-text fuzzing, and generated EUI-64 round-trip
+and formatter-idempotence checks.
 
 ## Attribution
 

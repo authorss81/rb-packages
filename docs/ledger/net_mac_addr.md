@@ -78,3 +78,62 @@ symlink):
 - `rb lint` on the source and both test files: exit 0 with no warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 addendum
+
+Additional coverage was added on top of the existing source and test files.
+No public API, existing test, or documented valid input was removed or
+weakened, and `src/net_mac_addr.rb` required no further changes: the existing
+ASCII-only trimming, raw/trimmed length bounds, strict separator handling, and
+EUI-64 marker checks already covered the blockers found by exploration.
+
+New canonical test file `tests/net_mac_addr_slice3_test.rbl` (8 tests, all
+passing):
+
+- RFC 7042 canonical MAC-48 examples in hyphen, colon, Cisco dotted, and
+  compact form, plus lowercase rendering and OUI extraction.
+- Exact raw-text boundaries: 255 and 256 characters accepted (including a
+  valid address padded with spaces), 257 characters and whitespace-only
+  overlong input rejected, and the same boundary enforced through formatters
+  and EUI-64 conversion.
+- ASCII space/tab/CR/LF padding accepted by every public helper, including
+  both EUI-64 conversion directions and the modified-EUI-64 helpers.
+- Rejection of URL prefixes, zone IDs, CIDR suffixes, brackets, underscore,
+  pipe, comma, semicolon, space-separated, `0x`, IPv6, dotted-quad, trailing
+  dot, leading dot, NUL, and backspace decorations across every helper.
+- Exhaustive EUI-64 marker validation: all 256 values in marker octet 3 and
+  all 256 values in marker octet 4, accepting only the `ff:fe` pair at
+  positions 3 and 4, with swapped and shifted markers rejected.
+- Extreme numeric octet values: integral floats at the full 0–255 range,
+  negative zero, large integers and floats, and non-integral values near the
+  upper bound, with predicates, OUI, and EUI-64 conversion checked.
+- A 400-case deterministic hostile-text fuzz loop over hex digits, separators,
+  ASCII whitespace, control characters, Unicode whitespace, zero-width space,
+  and invalid letters, asserting every helper is total and that successful
+  parses round-trip through all four formatters and both EUI-64 directions.
+- A 250-case generated EUI-64 stress loop checking `ff:fe` insertion,
+  MAC-48 round trips, OUI preservation, modified-EUI-64 U/L inversion with
+  multicast preservation, and idempotence of all formatters.
+
+`tests/net_mac_addr_hardening_test.rbl` (8 tests) is also part of the current
+suite and remains passing. It covers non-text and record inputs, mixed-case
+dotted/compact forms, modified-EUI-64 bit semantics, marker and length
+rejection, mixed-separator and malformed dotted rejection, OUI length checks,
+boundary octet preservation, and a malformed-list matrix across every
+list-accepting helper.
+
+Verification after the Slice 3 addendum:
+
+- `rb test packages/net_mac_addr/tests/net_mac_addr_test.rb`: 19/19 passing,
+  exit 0.
+- `rb test packages/net_mac_addr/tests/net_mac_addr_edge_test.rbl`: 12/12
+  passing, exit 0.
+- `rb test packages/net_mac_addr/tests/net_mac_addr_hardening_test.rbl`: 8/8
+  passing, exit 0.
+- `rb test packages/net_mac_addr/tests/net_mac_addr_slice3_test.rbl`: 8/8
+  passing, exit 0.
+- `bash ops-core/verify.sh net_mac_addr target-repo`: exit 0,
+  `[PASS] Package 'net_mac_addr' passed delta verification (4 test file(s)).`
+- `rb lint` on the new test file: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
