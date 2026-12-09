@@ -334,3 +334,116 @@ Verification:
   `rb lint tests/net_ipv4_cidr_slice3_extra_test.rbl`: exit 0 with no warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 final: two-element list masks and parse_ip list agreement
+
+A final gap was found around two-element `[address, prefix]` list blocks: the
+second element only accepted numeric prefix text, and `parse_ip` did not derive
+an effective prefix from a list block. As a result, a record whose `ip` field
+was a list block could carry a conflicting `cidr` field without being rejected,
+for example `parse_ip({ip: ["1.2.3.4", 16], cidr: "1.2.3.0/24"})` returned the
+four octets instead of `nothing`. List blocks also rejected contiguous netmask
+and hostmask prefixes that the equivalent CIDR text already accepted.
+
+Source changes in `src/net_ipv4_cidr.rb`:
+
+- Added `ncid_prefix_or_mask_value`, which resolves a numeric prefix, a
+  contiguous netmask, or a hostmask using the same netmask-first endpoint rule
+  as CIDR text parsing. Invalid, non-contiguous, and malformed values return
+  `nothing`.
+- Two-element list blocks in `ncid_parse_cidr_value` and the explicit-prefix
+  branch of `ncid_resolve_cidr` now use this helper, so
+  `parse_cidr(["10.20.30.40", "255.240.0.0"])`,
+  `parse_cidr(["10.20.30.40", "0.0.15.255"])`, and the explicit-prefix forms all
+  build the same `/12` block as `parse_cidr("10.20.30.40/12")`.
+- `parse_ip` now derives the effective prefix from a two-element list block when
+  no explicit or record prefix is present, and validates both the list prefix
+  and any record `cidr` fields against it. Matching list/`cidr` combinations
+  still return the four octets, conflicting ones now return `nothing`, and
+  malformed `cidr` fields beside a valid list prefix retain their previous
+  lenient behaviour.
+- No public signature, return shape, or previously documented valid input was
+  removed.
+
+New canonical test file `tests/net_ipv4_cidr_slice3_final_test.rbl` (3 tests):
+
+- netmask and hostmask list prefixes across `parse_cidr`, `parse_ip`,
+  `cidr_to_text`, `network_addr`, `broadcast_addr`, `is_valid_cidr`, and
+  `contains`, including `/0`/`/32` endpoint behaviour, invalid non-contiguous
+  masks, bare addresses, leading-zero prefixes, and explicit-prefix agreement;
+- `parse_ip` record `cidr` agreement for direct and nested list blocks, numeric,
+  netmask, and hostmask prefixes, record prefix fields, and malformed `cidr`
+  leniency;
+- a 200-iteration deterministic stress loop over generated address/prefix pairs
+  checking netmask list round trips, hostmask list round trips for prefixes
+  `1` through `31`, derived `parse_ip` prefixes, containment, and lower/higher
+  mismatch rejection.
+
+Verification:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_slice3_final_test.rbl`:
+  3/3 passing, exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (7 test file(s)).`
+- `rb lint src/net_ipv4_cidr.rb` and `rb lint` on every test file: exit 0 with
+  no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 hardening: bare netmask/hostmask record `cidr` fields
+
+A remaining inconsistency was found between text/list CIDR parsing and record
+`cidr` fields: text accepted `/255.255.255.0` and `/0.0.0.255`, and list blocks
+accepted bare netmask/hostmask prefixes, but a record `cidr` field only accepted
+a numeric prefix or complete CIDR text. For example,
+`parse_cidr({ip: "192.168.1.10", cidr: "255.255.255.0"})` returned `nothing`
+instead of the `/24` block.
+
+Source changes in `src/net_ipv4_cidr.rb`:
+
+- `ncid_cidr_field_prefix` now resolves a bare record `cidr` field through
+  `ncid_prefix_or_mask_value`, so numeric prefixes, bare netmasks, and bare
+  hostmasks all derive the same prefix and take part in the existing agreement
+  checks.
+- The no-slash record `cidr` path in `ncid_parse_cidr_value` and the explicit
+  prefix record path in `ncid_resolve_cidr` now use the same netmask-first
+  prefix/mask resolver. Matching record prefixes, explicit prefixes, embedded
+  address suffixes, and derived helpers behave consistently; conflicting or
+  non-contiguous masks still return `nothing`.
+- No public signature, return shape, or previously documented valid input was
+  removed. Malformed `cidr` fields beside an already-valid record prefix remain
+  ignored as documented.
+
+New canonical test file `tests/net_ipv4_cidr_slice3_cidr_fields_test.rbl`
+(7 tests):
+
+- bare netmask and hostmask record `cidr` fields across `parse_cidr` and the
+  derived network/broadcast/CIDR/containment helpers, including `/0` and `/32`
+  endpoint ambiguity (`255.255.255.255` netmask wins, `0.0.0.0` is `/0`);
+- record, explicit, and embedded-prefix agreement plus non-contiguous mask
+  rejection;
+- `parse_ip` agreement for bare mask `cidr` fields, nested records, and embedded
+  address suffixes;
+- list arity (`0`, `1`, `3`, `5` elements), five-element and three-element
+  rejection, four-octet auto-`/32`, aliases (`network`, `network_addr`, `addr`,
+  `host`), prefix aliases, and conflicting alias/`cidr` fields;
+- exact 64-character prefix text acceptance, 65-character prefix rejection,
+  padded address acceptance below the raw cap, and 257-character raw rejection;
+- every prefix `0` through `32` asserted for size, network alignment, broadcast
+  span, canonical CIDR idempotence, mask text, mask/hostmask round trips, and
+  endpoint sizes;
+- a 160-iteration deterministic stress loop over generated addresses and
+  prefixes checking bare netmask/hostmask `cidr` agreement, `parse_ip`,
+  network/broadcast, containment, and lower/higher conflict rejection.
+
+Verification:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_slice3_cidr_fields_test.rbl`:
+  7/7 passing, exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (8 test file(s)).`
+- `rb lint src/net_ipv4_cidr.rb` and
+  `rb lint tests/net_ipv4_cidr_slice3_cidr_fields_test.rbl`: exit 0 with no
+  warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.

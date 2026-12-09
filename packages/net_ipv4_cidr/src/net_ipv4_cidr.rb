@@ -252,7 +252,7 @@ module net_ipv4_cidr
                 give back ncid_cfp_block.prefix
             end
         end
-        give back ncid_prefix_value(cidr_field)
+        give back ncid_prefix_or_mask_value(cidr_field)
     end
 
     to ncid_cidr_field_agrees(cidr_field, prefix)
@@ -296,6 +296,30 @@ module net_ipv4_cidr
             set ncid_pfm_index to ncid_pfm_index + 1
         end
         give back nothing
+    end
+
+    to ncid_prefix_or_mask_value(value)
+        set ncid_pom_prefix to ncid_prefix_value(value)
+        if not (ncid_pom_prefix is nothing) then
+            give back ncid_pom_prefix
+        end
+        if not is_text(value) then
+            give back nothing
+        end
+        set ncid_pom_mask_octets to ncid_parse_ipv4_text(value)
+        if ncid_pom_mask_octets is nothing then
+            give back nothing
+        end
+        set ncid_pom_mask_u32 to ncid_octets_to_u32(ncid_pom_mask_octets)
+        if ncid_pom_mask_u32 is nothing then
+            give back nothing
+        end
+        set ncid_pom_prefix_from_mask to ncid_prefix_from_mask(ncid_pom_mask_u32)
+        if ncid_pom_prefix_from_mask is nothing then
+            set ncid_pom_inverse_u32 to 4294967295 - ncid_pom_mask_u32
+            set ncid_pom_prefix_from_mask to ncid_prefix_from_mask(ncid_pom_inverse_u32)
+        end
+        give back ncid_pom_prefix_from_mask
     end
 
     to ncid_build_cidr(ip_value, prefix)
@@ -384,7 +408,10 @@ module net_ipv4_cidr
                     end
                     set ncid_cv_prefix to ncid_cv_cidr_block.prefix
                 else
-                    set ncid_cv_prefix to ncid_cv_cidr_field
+                    set ncid_cv_prefix to ncid_prefix_or_mask_value(ncid_cv_cidr_field)
+                    if ncid_cv_prefix is nothing then
+                        give back nothing
+                    end
                 end
             end
             set ncid_cv_prefix_value to ncid_prefix_value(ncid_cv_prefix)
@@ -412,7 +439,7 @@ module net_ipv4_cidr
                 give back ncid_build_cidr(ncid_cv_list_u32, 32)
             end
             if length(value) is 2 then
-                set ncid_cv_list_prefix to ncid_prefix_value(value[1])
+                set ncid_cv_list_prefix to ncid_prefix_or_mask_value(value[1])
                 if ncid_cv_list_prefix is nothing then
                     give back nothing
                 end
@@ -521,7 +548,10 @@ module net_ipv4_cidr
                             end
                             set ncid_rc_record_prefix to ncid_rc_record_cidr_block.prefix
                         else
-                            set ncid_rc_record_prefix to ncid_rc_record_cidr_field
+                            set ncid_rc_record_prefix to ncid_prefix_or_mask_value(ncid_rc_record_cidr_field)
+                            if ncid_rc_record_prefix is nothing then
+                                give back nothing
+                            end
                         end
                     end
                 end
@@ -544,7 +574,7 @@ module net_ipv4_cidr
             end
             if is_list(value) then
                 if length(value) is 2 then
-                    set ncid_rc_list_prefix to ncid_prefix_value(value[1])
+                    set ncid_rc_list_prefix to ncid_prefix_or_mask_value(value[1])
                     if ncid_rc_list_prefix is nothing then
                         give back nothing
                     end
@@ -694,6 +724,13 @@ module net_ipv4_cidr
                 end
             end
         end
+        if ncid_pi_effective_prefix is nothing then
+            if is_list(value) then
+                if length(value) is 2 then
+                    set ncid_pi_effective_prefix to ncid_prefix_or_mask_value(value[1])
+                end
+            end
+        end
         if not (ncid_pi_effective_prefix is nothing) then
             for each ncid_pi_record_cidr_value in ncid_pi_record_cidr_values
                 if not ncid_cidr_field_agrees(ncid_pi_record_cidr_value, ncid_pi_effective_prefix) then
@@ -721,7 +758,7 @@ module net_ipv4_cidr
             end
             if is_list(value) then
                 if length(value) is 2 then
-                    set ncid_pi_list_prefix to ncid_prefix_value(value[1])
+                    set ncid_pi_list_prefix to ncid_prefix_or_mask_value(value[1])
                     if ncid_pi_list_prefix is nothing then
                         give back nothing
                     end

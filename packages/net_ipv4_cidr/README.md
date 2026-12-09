@@ -45,8 +45,16 @@ and masked out in `network`.
 List forms and records are accepted as blocks too. `parse_cidr([10, 20, 30, 40],
 12)`, `parse_cidr(["10.20.30.40/12", 12])`, and
 `parse_cidr({ip: "10.20.30.40", cidr: "10.16.0.0/12"})` all build the same
-`10.16.0.0/12` block. Whenever a prefix is embedded in the value and supplied
-again explicitly, the two must agree.
+`10.16.0.0/12` block. The second element of a two-element list may be a numeric
+prefix, a contiguous netmask, or a hostmask, so
+`parse_cidr(["10.20.30.40", "255.240.0.0"])` and
+`parse_cidr(["10.20.30.40", "0.0.15.255"])` also build the `/12` block.
+A record `cidr` field may likewise be a bare numeric prefix, a complete CIDR
+text, or a bare netmask or hostmask, so
+`parse_cidr({ip: "10.20.30.40", cidr: "255.240.0.0"})` and
+`parse_cidr({ip: "10.20.30.40", cidr: "0.0.15.255"})` build the same `/12`
+block. Whenever a prefix is embedded in the value and supplied again
+explicitly, the two must agree.
 
 The returned record contains these fields:
 
@@ -137,8 +145,11 @@ same agreement rule (including nested record forms and netmask/hostmask
 suffixes). `parse_ip({ip: "1.2.3.4/24", cidr: "1.2.3.0/16"})` therefore returns
 `nothing`, while a matching record `cidr` field returns the four octets.
 Record prefix fields, nested records, and two-element `[address, prefix]` list
-forms must also agree with an explicit prefix. `parse_ip` applies the same
-record-prefix agreement even when no explicit prefix argument is supplied, so
+forms must also agree with an explicit prefix. Two-element list prefixes may be
+written as numeric prefixes, netmasks, or hostmasks, and `parse_ip` derives the
+effective prefix from a list block so that a conflicting record `cidr` field is
+rejected. `parse_ip` applies the same record-prefix agreement even when no
+explicit prefix argument is supplied, so
 `parse_ip({ip: "1.2.3.4/24", prefix: 16})` returns `nothing`. A record with a
 plain address and an explicit prefix argument is still built using that
 argument. Records that carry only a `cidr` text field are accepted as complete
@@ -160,6 +171,8 @@ rb test tests/net_ipv4_cidr_consistency_test.rbl
 rb test tests/net_ipv4_cidr_hardening_test.rbl
 rb test tests/net_ipv4_cidr_slice3_test.rbl
 rb test tests/net_ipv4_cidr_slice3_extra_test.rbl
+rb test tests/net_ipv4_cidr_slice3_final_test.rbl
+rb test tests/net_ipv4_cidr_slice3_cidr_fields_test.rbl
 ```
 
 ## Attribution
