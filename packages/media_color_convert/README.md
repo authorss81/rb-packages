@@ -158,6 +158,7 @@ Run the package tests from this directory:
 rb test tests/media_color_convert_test.rb
 rb test tests/media_color_convert_hardening_test.rbl
 rb test tests/media_color_convert_stress_test.rbl
+rb test tests/media_color_convert_slice3_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -171,4 +172,9 @@ alias forms, missing-argument rejection, and a strictly increasing luminance
 ramp over all 256 grays. The 5 stress tests cover all 4096 shorthand hex
 expansions, offset 5832-color hex and 13824-color HSL round-trip grids,
 contrast symmetry and monotonicity over every gray, and a 1452-point HSL
-saturation/lightness grid.
+saturation/lightness grid. The 8 Slice 3 tests add prefix/case round trips over
+a 512-color grid, exact three-or-six-digit parser boundary checks for every
+prefix form, positional/list/record HSL equivalence, fractional percentage
+rounding anchors, multi-turn and negative hue normalization, additional WCAG
+reference pairs and threshold bands, strict fractional channel/percentage
+boundaries, and a hostile nested-value corpus for the validation predicates.
