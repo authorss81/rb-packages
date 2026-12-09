@@ -242,6 +242,30 @@ module net_ipv4_cidr
         give back ncid_prefix_number
     end
 
+    to ncid_cidr_field_prefix(cidr_field)
+        if is_text(cidr_field) then
+            if text.index_of(cidr_field, "/") is not nothing then
+                set ncid_cfp_block to ncid_parse_cidr_value(cidr_field)
+                if ncid_cfp_block is nothing then
+                    give back nothing
+                end
+                give back ncid_cfp_block.prefix
+            end
+        end
+        give back ncid_prefix_value(cidr_field)
+    end
+
+    to ncid_cidr_field_agrees(cidr_field, prefix)
+        set ncid_cfa_derived to ncid_cidr_field_prefix(cidr_field)
+        if ncid_cfa_derived is nothing then
+            give back yes
+        end
+        if ncid_cfa_derived is prefix then
+            give back yes
+        end
+        give back no
+    end
+
     to ncid_host_count(prefix)
         set ncid_host_result to 1
         set ncid_host_index to prefix
@@ -366,6 +390,12 @@ module net_ipv4_cidr
             set ncid_cv_prefix_value to ncid_prefix_value(ncid_cv_prefix)
             if ncid_cv_prefix_value is nothing then
                 give back nothing
+            end
+            set ncid_cv_record_cidr to ncid_field_any(value, ["cidr"], nothing)
+            if not (ncid_cv_record_cidr is nothing) then
+                if not ncid_cidr_field_agrees(ncid_cv_record_cidr, ncid_cv_prefix_value) then
+                    give back nothing
+                end
             end
             set ncid_cv_resolved to ncid_resolve_cidr(ncid_cv_ip, ncid_cv_prefix_value)
             if ncid_cv_resolved is nothing then
@@ -494,6 +524,12 @@ module net_ipv4_cidr
                         give back nothing
                     end
                 end
+                set ncid_rc_record_cidr_value to ncid_field_any(value, ["cidr"], nothing)
+                if not (ncid_rc_record_cidr_value is nothing) then
+                    if not ncid_cidr_field_agrees(ncid_rc_record_cidr_value, ncid_rc_prefix) then
+                        give back nothing
+                    end
+                end
                 give back ncid_resolve_cidr(ncid_rc_record_ip, ncid_rc_prefix)
             end
             if is_list(value) then
@@ -586,12 +622,19 @@ module net_ipv4_cidr
 
     to parse_ip(value, prefix)
         set ncid_pi_record_prefix_value to nothing
+        set ncid_pi_record_cidr_values to []
         while is_record(value)
             set ncid_pi_record_ip to ncid_field_any(value, ["ip", "address", "octets", "addr", "host", "network", "network_addr"], nothing)
             if ncid_pi_record_ip is nothing then
                 set ncid_pi_record_ip to ncid_field_any(value, ["cidr"], nothing)
                 if ncid_pi_record_ip is nothing then
                     give back nothing
+                end
+            end
+            set ncid_pi_record_cidr_field to ncid_field_any(value, ["cidr"], nothing)
+            if not (ncid_pi_record_cidr_field is nothing) then
+                if ncid_pi_record_cidr_field is not ncid_pi_record_ip then
+                    set ncid_pi_record_cidr_values to push(ncid_pi_record_cidr_values, ncid_pi_record_cidr_field)
                 end
             end
             set ncid_pi_record_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
@@ -626,6 +669,11 @@ module net_ipv4_cidr
             set ncid_pi_effective_prefix to ncid_pi_record_prefix_value
         end
         if not (ncid_pi_effective_prefix is nothing) then
+            for each ncid_pi_record_cidr_value in ncid_pi_record_cidr_values
+                if not ncid_cidr_field_agrees(ncid_pi_record_cidr_value, ncid_pi_effective_prefix) then
+                    give back nothing
+                end
+            end
             if is_text(value) then
                 if length(value) > NCID_MAX_RAW_TEXT then
                     give back nothing

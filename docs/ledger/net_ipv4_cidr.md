@@ -202,3 +202,52 @@ Verification:
 - `rb lint` on the source and both test files: exit 0 with no warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Record `cidr`-field agreement
+
+A further consistency gap was found and closed: when a record supplied both an
+`ip`/`address` field and a valid `cidr` field, a separate record `prefix` field
+or explicit prefix argument could silently override the CIDR prefix. For
+example, `parse_cidr({ip: "1.2.3.4", cidr: "1.2.3.0/24", prefix: 16})` returned
+a `/16` block instead of rejecting the conflict, and `parse_ip` ignored a
+record's `cidr` field entirely when an explicit prefix was supplied.
+
+Source changes in `src/net_ipv4_cidr.rb`:
+
+- Added `ncid_cidr_field_prefix` and `ncid_cidr_field_agrees` helpers. A `cidr`
+  field may be a bare prefix, a full CIDR text, or a netmask/hostmask suffix.
+- `parse_cidr` (through both `ncid_parse_cidr_value` and
+  `ncid_resolve_cidr`), `parse_ip`, and every derived helper now reject a record
+  whose valid `cidr`-derived prefix conflicts with a record prefix or explicit
+  prefix argument.
+- Malformed `cidr` fields remain ignored when a separate valid prefix is
+  supplied, preserving the documented behaviour that
+  `parse_cidr({ip: "1.2.3.4", prefix: 24, cidr: "garbage"}).prefix` is `24`.
+  No existing API, test, or documented valid input was removed.
+
+New canonical test file `tests/net_ipv4_cidr_consistency_test.rbl`:
+
+- record-prefix versus valid `cidr`-field agreement for text, numeric, netmask,
+  and hostmask forms, including embedded address suffixes;
+- derived helpers (`network_addr`, `broadcast_addr`, `cidr_to_text`,
+  `is_valid_cidr`, `contains`, integer/octet variants) rejecting conflicting
+  explicit prefixes;
+- `parse_ip` agreement for direct, nested, text, and numeric `cidr` fields;
+- preserved leniency for malformed `cidr` fields beside a valid prefix;
+- a 250-iteration deterministic stress loop over generated address/prefix/cidr
+  combinations, asserting agreement succeeds and both lower/higher mismatches
+  fail.
+
+Verification:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_consistency_test.rbl`:
+  5/5 passing, exit 0.
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_test.rb`: 45/45 passing,
+  exit 0.
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_edge_test.rbl`: 10/10
+  passing, exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (3 test file(s)).`
+- `rb lint` on the source and all three test files: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.

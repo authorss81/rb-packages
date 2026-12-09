@@ -141,8 +141,11 @@ record-prefix agreement even when no explicit prefix argument is supplied, so
 plain address and an explicit prefix argument is still built using that
 argument. Records that carry only a `cidr` text field are accepted as complete
 blocks, and a separate prefix field is honored for `cidr`-only records such as
-`{cidr: "1.2.3.4", prefix: 24}`. Control characters and non-ASCII digits are
-rejected rather than interpreted as separators or numbers.
+`{cidr: "1.2.3.4", prefix: 24}`. A record that carries both an `ip`/`address`
+field and a valid `cidr` field must have the CIDR prefix agree with any record
+prefix or explicit prefix argument; a conflict returns `nothing`. Control
+characters and non-ASCII digits are rejected rather than interpreted as
+separators or numbers.
 
 ## Tests
 
@@ -151,6 +154,7 @@ Run from the package directory:
 ```bash
 rb test tests/net_ipv4_cidr_test.rb
 rb test tests/net_ipv4_cidr_edge_test.rbl
+rb test tests/net_ipv4_cidr_consistency_test.rbl
 ```
 
 ## Attribution
