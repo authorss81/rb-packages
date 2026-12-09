@@ -50,3 +50,69 @@ precision (e.g. TOML `9223372036854775807`) are stored lossily as numbers.
 `toml_stringify` preserves the original raw text, so round-tripping such values
 is still correct. The raw-value preservation is unaffected by this slice and the
 package is not blocked on it.
+
+# data_toml_parse — Slice 3 Hardening Ledger
+
+Package: `packages/data_toml_parse` (pkg-data-164)
+Scope: Slice 3 hardening. Existing public API, source, and tests preserved;
+additional edge-case, malformed-input, spec-compliance, and stress coverage
+added using canonical `.rbl` test files.
+
+## Changes
+
+Source (`src/data_toml_parse.rb`, mirrored to `modules/data_toml_parse.rb`):
+
+- `_dtp_parse_value` now enforces `DTP_MAX_DEPTH` on nested arrays and inline
+  tables, matching the existing dotted-key/header depth limit. Runaway nesting
+  fails through the normal catchable `_dtp_fail` error path instead of consuming
+  the VM step budget.
+- `_dtp_parse_scalar_token` now keeps the original spelling (`+inf`, `+nan`,
+  `-nan`, `inf`) as the special-float raw text, so `toml_stringify` preserves
+  the optional TOML sign instead of normalizing it away. Parsed values are
+  unchanged.
+- No public signatures, return shapes, or existing behavior were changed.
+
+## Tests
+
+- Existing suites preserved untouched:
+  `data_toml_parse_test.rb` (36), `data_toml_parse_roundtrip_test.rb` (4),
+  `data_toml_parse_hardening_test.rb` (14),
+  `data_toml_parse_stress_test.rb` (6).
+- `tests/data_toml_parse_slice3_test.rbl` — 16 new canonical-Redblue tests:
+  every token class, quoted/unicode keys and escapes, TOML 1.0 vs 1.1 rejects,
+  inline-table newline rules, header whitespace/comments, implicit table and
+  array-table ordering, numeric grammar, datetime fractions/offsets, conflicting
+  declarations, BOM placement, control characters, line/column errors, parser
+  state reset, adversarial public-API paths, stable stringify round-trips, and
+  null rejection in nested containers.
+- `tests/data_toml_parse_slice3_stress_test.rbl` — 7 new canonical-Redblue
+  tests: 500 scalar keys, 200 array tables with subtables, a 120-line CRLF
+  multiline string, 200-deep arrays plus runaway-nesting rejection, 250 unicode
+  quoted keys, a 1000-element mixed array, and a 100-level dotted table path.
+- `tests/data_toml_parse_slice3_extra_test.rbl` — 10 new canonical-Redblue
+  tests: signed special-float round-trips, signed zero/exponent/float-string
+  stability, underscore placement across every numeric base and float form,
+  multiline trimming with embedded quote runs, CRLF normalization in arrays,
+  headers and inline-table values, whitespace/quoted dotted keys, scattered
+  structural conflicts, mixed scalar/table/array path lookups, stringify
+  escaping of C0/DEL/Unicode, and 100-deep inline tables plus runaway rejection.
+
+## Verification
+
+- `rb test` for all seven files: 93/93 passing.
+- `bash ops-core/verify.sh data_toml_parse`: exit 0,
+  `[PASS] Package 'data_toml_parse' passed delta verification (7 test file(s))`.
+- Differential run over the current `toml-test` corpus (776 UTF-8 cases):
+  all TOML 1.0 valid cases accepted, all invalid cases rejected. The only 11
+  rejected valid cases are TOML 1.1 additions (`\e`, `\xHH`, datetime without
+  seconds, newlines in inline tables), which this TOML 1.0 target intentionally
+  does not accept.
+- Round-trip probe over all 255 Python-`tomllib`-valid corpus documents:
+  parse → stringify → parse → stringify produced identical output for every
+  case (0 failures).
+
+## Known limitation (unchanged)
+
+Redblue numbers are 64-bit floats. Integers requiring more than 53 bits of
+precision are stored lossily as numbers; `toml_stringify` preserves the original
+raw text, so round-tripping such values remains correct.

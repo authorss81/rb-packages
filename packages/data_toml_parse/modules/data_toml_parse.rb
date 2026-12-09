@@ -1531,13 +1531,13 @@ module data_toml_parse
             give back no
         end
         if token is "inf" or token is "+inf" then
-            give back _dtp_wrap("special_float", "inf", "inf")
+            give back _dtp_wrap("special_float", "inf", token)
         end
         if token is "-inf" then
             give back _dtp_wrap("special_float", "-inf", "-inf")
         end
         if token is "nan" or token is "+nan" or token is "-nan" then
-            give back _dtp_wrap("special_float", "nan", "nan")
+            give back _dtp_wrap("special_float", "nan", token)
         end
         if _dtp_valid_datetime(token) then
             give back _dtp_wrap("datetime", token, token)
@@ -1648,9 +1648,15 @@ module data_toml_parse
                         _dtp_fail("expected a TOML value")
                     end
                     if vp_character is "[" then
+                        if length(vp_stack) is greater than or equal to DTP_MAX_DEPTH then
+                            _dtp_fail("maximum TOML nesting depth exceeded")
+                        end
                         _dtp_advance(1)
                         set vp_stack to collections.push_right(vp_stack, {kind: "array", items: [], table: _dtp_new_builder(), path: []})
                     else if vp_character is "{" then
+                        if length(vp_stack) is greater than or equal to DTP_MAX_DEPTH then
+                            _dtp_fail("maximum TOML nesting depth exceeded")
+                        end
                         _dtp_advance(1)
                         set vp_stack to collections.push_right(vp_stack, {kind: "inline", items: [], table: _dtp_new_builder(), path: [], immutable: []})
                         set vp_mode to "inline_key"
