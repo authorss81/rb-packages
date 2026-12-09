@@ -315,6 +315,29 @@ remainder-based increment.
   existing `_mpw_wrap01`/`_mpw_reduce_phase` guards and remainder-based
   increment, confirming the Slice 4 contracts. Suite total is now 147 tests.
 
+## Slice 4 independent-oracle extension (pcm-155 re-verification)
+
+- Re-ran `bash ops-core/verify.sh media_pcm_wave target-repo`; it already
+  exited 0 against the existing source and ten test files, so no working code
+  or tests were removed.
+- Added `tests/media_pcm_wave_slice4_sign_test.rbl` (canonical `.rbl`, no
+  source or existing test changes) as an independent-oracle check: negative
+  sub-ULP sine values are compared to `math.sin(phase)` and square outputs to
+  the correct duty sign across five duties, large negative phases up to just
+  below the `1e12` magnitude cap are compared to `math.sin(phase)` and the
+  square sign it implies, triangle stays negative just below compensated
+  cycle multiples, and a quotient of `1e18` (far above the retired `2^52`
+  quotient cap) is accepted with a finite remainder-based increment.
+- The same canonical suite also locks in non-regression around the sign guard:
+  negative subnormal `_mpw_wrap01` cycles map to the largest double below one,
+  exact negative multiples of `2*pi` and signed zero still reduce to zero, and
+  the square duty-zero/one extremes keep their correct levels for negative
+  sub-ULP phases.
+- No source changes were required; the existing `_mpw_wrap01` quotient
+  underflow guard, `_mpw_reduce_phase` direct/compensated guards, and
+  remainder-derived increment pass every independent reference. Suite total is
+  now 152 tests.
+
 ## Tests
 
 - `tests/media_pcm_wave_test.rb` — existing 25 tests (unchanged, passing).
@@ -376,13 +399,20 @@ remainder-based increment.
   above the retired `2^52` quotient cap across multiple rates, and a
   non-zero-frequency buffer that preserves the first-sample sub-ULP sign before
   advancing (canonical `.rbl` for new files).
+- `tests/media_pcm_wave_slice4_sign_test.rbl` — 5 independent-oracle Slice 4
+  regressions covering negative sub-ULP sign preservation for sine, square
+  duties, and triangle, large negative phase agreement with `math.sin`, triangle
+  negativity just below compensated cycle multiples, finite
+  remainder-increment acceptance far above the retired `2^52` quotient cap, and
+  exact-negative-multiple/signed-zero plus duty-zero/one non-regression
+  (canonical `.rbl` for new files).
 
 ## Verification
 
-- `rb test` for all ten files: 147/147 passing
-  (25 + 49 + 3 + 9 + 20 + 7 + 5 + 14 + 10 + 5).
+- `rb test` for all eleven files: 152/152 passing
+  (25 + 49 + 3 + 9 + 20 + 7 + 5 + 14 + 10 + 5 + 5).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (10 test file(s))`.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (11 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 
