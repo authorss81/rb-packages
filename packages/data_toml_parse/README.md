@@ -16,6 +16,14 @@ Tables, array tables, dotted keys, basic and literal strings, multiline
 strings, integer bases and underscores, floats, booleans, arrays, inline
 tables, comments, and local/offset dates and times (preserved as text).
 
+## Errors and limits
+
+`parse_toml` accepts UTF-8 text and raises a catchable `Runtime failure` with
+line and column coordinates for malformed input. Documents may nest up to 1024
+levels of dotted keys, tables, arrays, or inline tables; deeper input is
+rejected through the same catchable error path. TOML has no null value, so
+`toml_stringify` rejects records or arrays that contain `nothing`.
+
 ## Example
 
 ```redblue

@@ -96,12 +96,32 @@ Source (`src/data_toml_parse.rb`, mirrored to `modules/data_toml_parse.rb`):
   headers and inline-table values, whitespace/quoted dotted keys, scattered
   structural conflicts, mixed scalar/table/array path lookups, stringify
   escaping of C0/DEL/Unicode, and 100-deep inline tables plus runaway rejection.
+- `tests/data_toml_parse_slice3_edge_test.rbl` — 15 additional canonical-Redblue
+  tests locking in official TOML 1.0 structural documents, empty quoted keys in
+  every container shape, structural-conflict rejection, numeric/datetime/string
+  boundary rejection, BOM+CRLF/empty-document combinations, stable stringify of
+  tricky keys and empty containers, parser recovery after depth/token failures,
+  wrapper-safe public API paths, and the exact `DTP_MAX_DEPTH` boundary
+  (1024 nested arrays accepted, one more rejected). Also covers duplicate keys
+  across scalar/dotted/inline scopes, array vs inline-table separator rules
+  (trailing comma allowed in arrays, rejected in inline tables), whitespace and
+  comment-only documents with BOM/CRLF, implicit supertables declared after a
+  subtable, numeric spelling stability through stringify (`0e0`, `-0e0`, `1E+2`,
+  based literals with underscores), and nested inline tables behaving as regular
+  tables for lookup, table-key listing, and round-trips.
+
+## Module mirror
+
+The per-package `modules/data_toml_parse.rb` mirror and the repository-level
+`modules/data_toml_parse.rb` entry now use relative symlinks to the canonical
+`src/data_toml_parse.rb`, matching the rest of the package set. This removes the
+stale root-level copy that had missed the Slice 2/3 source changes.
 
 ## Verification
 
-- `rb test` for all seven files: 93/93 passing.
+- `rb test` for all eight files: 108/108 passing.
 - `bash ops-core/verify.sh data_toml_parse`: exit 0,
-  `[PASS] Package 'data_toml_parse' passed delta verification (7 test file(s))`.
+  `[PASS] Package 'data_toml_parse' passed delta verification (8 test file(s))`.
 - Differential run over the current `toml-test` corpus (776 UTF-8 cases):
   all TOML 1.0 valid cases accepted, all invalid cases rejected. The only 11
   rejected valid cases are TOML 1.1 additions (`\e`, `\xHH`, datetime without
@@ -110,6 +130,9 @@ Source (`src/data_toml_parse.rb`, mirrored to `modules/data_toml_parse.rb`):
 - Round-trip probe over all 255 Python-`tomllib`-valid corpus documents:
   parse → stringify → parse → stringify produced identical output for every
   case (0 failures).
+- Additional differential fuzzing against CPython `tomllib` (14,320 generated
+  corpus mutations, random scalar tokens, random structural documents, and
+  random string/escape bodies): 0 acceptance/rejection mismatches.
 
 ## Known limitation (unchanged)
 
