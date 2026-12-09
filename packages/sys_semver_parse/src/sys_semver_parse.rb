@@ -410,8 +410,8 @@ module sys_semver_parse
     end
     to _ssp_version_text(major, minor, patch, prerelease_text)
         set ssp_version_text_value to to_text(major) + "." + to_text(minor) + "." + to_text(patch)
-        if prerelease_text is not "" then
-            set ssp_version_text_value to ssp_version_text_value + "-" + prerelease_text
+        if prerelease_text is not nothing and prerelease_text is not "" then
+            set ssp_version_text_value to ssp_version_text_value + "-" + to_text(prerelease_text)
         end
         give back ssp_version_text_value
     end
@@ -434,7 +434,7 @@ module sys_semver_parse
             set ssp_lower_patch to 0
         end
         set ssp_lower_prerelease to prerelease_override
-        if ssp_lower_prerelease is "" then
+        if ssp_lower_prerelease is nothing or ssp_lower_prerelease is "" then
             if _ssp_partial_is_full(partial) then
                 set ssp_lower_prerelease to partial.prerelease_text
             end
