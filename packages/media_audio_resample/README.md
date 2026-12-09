@@ -8,8 +8,9 @@ Concept id: `media_media_audio_resample`
 
 ## Install and import
 
-The package exposes the module `media_audio_resample` from
-`src/media_audio_resample.rb`.
+The canonical package entry is `src/media_audio_resample.rbl`; the legacy
+`src/media_audio_resample.rb` path is preserved as a byte-for-byte mirror for
+existing callers. Both expose the module `media_audio_resample`.
 
 ```redblue
 import media_audio_resample to A
@@ -109,6 +110,16 @@ large allocation or kernel loop:
 
 Inputs at or below the caps are unaffected.
 
+Malformed frame lists are rejected before their samples are traversed: frames
+must be non-empty lists of equal width, and every frame must contain exactly
+the declared channel count. The exported low-level helpers
+(`_mar_resample_linear_mono`, `_mar_resample_sinc_mono`, and
+`_mar_convert_frame`, reachable because Redblue `export all` is declarative
+only) apply the same finite-number, rate, channel, radius, and non-empty frame
+validation as the public functions. Empty frames, zero or fractional channel
+counts, and over-cap radii fail with package-prefixed runtime errors instead of
+reaching arithmetic or indexing.
+
 ## Attribution
 
 The resampling semantics follow the widely used approaches in librosa
@@ -121,5 +132,22 @@ pure Redblue implementation and contains no copied upstream source code.
 Run the package tests from this directory:
 
 ```bash
-rb test tests/media_audio_resample_test.rb
+rb test tests/media_audio_resample_test.rbl
 ```
+
+The original `.rb` suites are preserved unchanged and mirrored into canonical
+`.rbl` suites:
+
+- `media_audio_resample_test.rbl` — nominal resampling, conversion, and
+  duration behavior plus original error paths.
+- `media_audio_resample_hardening_test.rbl` — rate/channel/radius/output caps,
+  malformed containers, non-finite and extreme values, and guard regressions.
+- `media_audio_resample_stress_test.rbl` — larger signal sweeps and rate pairs.
+- `media_audio_resample_edge_cases_test.rbl` — boundary rates, signed and
+  fractional samples, output-length rounding, frame/mono agreement, uneven
+  channel grouping, immutability, and direct-helper validation.
+- `media_audio_resample_spec_compliance_test.rbl` — documented interpolation,
+  output-length, duration, constant-preservation, anti-aliasing, channel, and
+  shape rules.
+- `media_audio_resample_slice3_stress_test.rbl` — bounded long-signal,
+  multi-channel, and repeated-conversion stress coverage.

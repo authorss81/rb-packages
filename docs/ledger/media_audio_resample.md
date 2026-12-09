@@ -93,3 +93,99 @@ Resampling semantics continue to follow librosa (ISC) and SciPy
 signal processing (BSD-3-Clause) as recorded in `rb.toml`. This package
 remains an original pure Redblue implementation with no copied upstream source
 and no FFI shims.
+
+---
+
+# media_audio_resample — Slice 3 Hardening Ledger
+
+Package: `packages/media_audio_resample` (pkg-media-172)
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress testing. All existing public APIs and all
+existing tests from the Slice 2 delivery are preserved. The package remains
+pure Redblue with no FFI, native shims, external processes, placeholders, or
+TODOs.
+
+## Canonical `.rbl` entry
+
+- `src/media_audio_resample.rbl` is now the canonical package entry;
+  `package.json` and `rb.toml` point `main`/`entry`/`entrypoint` at it.
+- `src/media_audio_resample.rb` is preserved as a byte-for-byte mirror for
+  existing callers.
+- `modules/media_audio_resample.rbl` resolves to the canonical source and
+  `modules/media_audio_resample.rb` is refreshed from the same source.
+- The original `.rb` test suites remain unchanged; `.rbl` mirrors were added so
+  the canonical toolchain runs the same nominal, hardening, and stress suites.
+
+## Source changes
+
+`src/media_audio_resample.rbl` (mirrored to `src/media_audio_resample.rb` and
+the modules copies):
+
+- Split the mono resamplers into validated public helpers and internal `_raw`
+  kernels. `_mar_resample_linear_mono` and `_mar_resample_sinc_mono` are
+  exported by `export all`, so direct calls now validate samples, sample rates,
+  and the optional sinc radius before entering interpolation loops. The public
+  functions call the `_raw` kernels after their existing validation, so valid
+  public behavior and performance are unchanged.
+- Added the same defensive split for `_mar_convert_frame`. Direct calls now
+  validate the frame as a finite numeric list, reject an empty frame before any
+  channel arithmetic, and bound `target_channels` by `MAR_MAX_CHANNELS`. This
+  closes the empty-frame modulo path that could otherwise divide by zero when
+  the helper was called directly.
+- `_mar_frame_width` now performs the cheap equal-width check across all frames
+  before validating and copying sample values, and `_mar_frame_count` performs
+  the cheap channel-width check first. Oversized or ragged frames therefore
+  fail before their contents are traversed.
+- `convert_channels` frame input performs the `from_channels` width check before
+  calling `_mar_samples`, so malformed wide frames are rejected without copying
+  their values.
+- No public function names, signatures, return shapes, output-length rules,
+  caps, or results for previously valid inputs were removed or changed.
+
+## Tests
+
+Existing suites (preserved unchanged):
+
+- `tests/media_audio_resample_test.rb` — 31 tests, all passing.
+- `tests/media_audio_resample_hardening_test.rb` — 44 tests, all passing.
+- `tests/media_audio_resample_stress_test.rb` — 7 tests, all passing.
+- Canonical `.rbl` mirrors of all three suites — 82 tests, all passing.
+
+New Slice 3 suites:
+
+- `tests/media_audio_resample_edge_cases_test.rbl` — 15 tests:
+  documented minimum/maximum rate boundaries, signed and fractional samples,
+  output-length rounding and one-sample clamping, default versus explicit
+  `nothing`/eight sinc radius, mono-frame versus flat agreement, mono through
+  three-channel round trips, uneven downmix grouping tables, duration at rate
+  boundaries and wide frames, immutability of every public function, malformed
+  frame-shape matrices, malformed sample-value matrices, direct-helper argument
+  validation, integer/float equal-rate copies, empty shapes, and single-sample
+  sinc ratios.
+- `tests/media_audio_resample_spec_compliance_test.rbl` — 8 tests:
+  fractional-position linear interpolation vectors, identical rounded output
+  lengths for both resamplers, duration within half an output sample, windowed
+  sinc constant preservation across radii and ratios, above-Nyquist rejection
+  plus passband-tone reconstruction, channel duplication/averaging/grouping/
+  cycling rules, non-integer sinc tone reconstruction up and down, and flat
+  versus frame shape preservation with input immutability.
+- `tests/media_audio_resample_slice3_stress_test.rbl` — 6 tests:
+  linear identity for lengths through 64, 8192-sample linear resampling across
+  four rate pairs with duration checks, 2048-sample sinc constant preservation
+  over six ratios and two radii, 2048-sample tone reconstruction at 2x and 0.5x,
+  600-frame four-channel constant preservation for linear and sinc, and 2000
+  sample channel round trips plus 25 repeated conversion cycles.
+
+## Verification
+
+- All existing and mirrored suites: 164 passing.
+- New Slice 3 suites: 29 passing (193 total across all files).
+- `bash ops-core/verify.sh media_audio_resample target-repo`: exit 0, all
+  nine test files passing.
+- No `[BLOCKED_BY_CORE]` items.
+
+## Attribution
+
+Resampling semantics continue to follow librosa (ISC) and SciPy signal
+processing (BSD-3-Clause) as recorded in `rb.toml`. This package remains an
+original pure Redblue implementation with no copied upstream source and no FFI.

@@ -5,13 +5,14 @@ description = "Pure Redblue audio resampling with linear and windowed-sinc inter
 license = "MIT"
 concept_id = 'media_media_audio_resample'
 authors = ["authorss81"]
-entry = "src/media_audio_resample.rb"
+main = "src/media_audio_resample.rbl"
+entry = "src/media_audio_resample.rbl"
 attribution = "Windowed-sinc and linear resampling semantics inspired by librosa (ISC) and SciPy signal processing (BSD-3-Clause); original pure Redblue implementation with no upstream source code or FFI."
 
 [package.metadata]
 domain = "media"
 category = "audio"
-entrypoint = "src/media_audio_resample.rb"
+entrypoint = "src/media_audio_resample.rbl"
 
 [package.metadata.upstream]
 source = "https://github.com/librosa/librosa"
