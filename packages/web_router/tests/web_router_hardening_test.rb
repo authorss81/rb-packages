@@ -276,6 +276,18 @@ test "web_router hardening: path-only method_allowed treats text as a path"
     expect R.method_allowed(router, "/missing") to be no
 end
 
+test "web_router hardening: swapping requires a path-like first argument"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/GET", "get-get")
+    set router to R.add_route(router, "BREW", "/GET", "brew-get")
+
+    expect R.method_allowed(router, "BREW", "GET") to be yes
+    expect R.method_allowed(router, "/GET", "GET") to be yes
+    expect R.method_allowed(router, "GET", "BREW") to be no
+    expect R.match_route(router, "BREW", "GET").handler to be "brew-get"
+end
+
 test "web_router hardening: 405 reports sorted custom and standard methods"
     import web_router as R
     set router to R.new_router()

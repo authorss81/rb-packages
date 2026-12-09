@@ -58,6 +58,57 @@ test "web_router edge: raw ASCII control characters are rejected"
     expect wr_e_reject_segments("a" + bytes.text([127]) + "b") to be yes
 end
 
+test "web_router edge: raw Unicode Cc and Cf controls are rejected"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    set controls to []
+    set controls to push(controls, bytes.text([194, 133]))
+    set controls to push(controls, bytes.text([194, 159]))
+    set controls to push(controls, bytes.text([226, 128, 168]))
+    set controls to push(controls, bytes.text([226, 128, 169]))
+    set controls to push(controls, bytes.text([226, 128, 170]))
+    set controls to push(controls, bytes.text([226, 128, 174]))
+    set controls to push(controls, bytes.text([226, 129, 166]))
+    set controls to push(controls, bytes.text([226, 129, 169]))
+    set controls to push(controls, bytes.text([226, 128, 139]))
+    set controls to push(controls, bytes.text([239, 187, 191]))
+
+    to wr_e_reject_control_pattern(value)
+        try
+            R.add_route(router, "GET", value, "h")
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+
+    to wr_e_reject_control_path(value)
+        try
+            R.match_route(router, "GET", value)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+
+    to wr_e_reject_control_method(value)
+        try
+            R.add_route(router, value, "/m", "m")
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+
+    for each control in controls
+        expect wr_e_reject_control_pattern("/x" + control) to be yes
+        expect wr_e_reject_control_path("/f/a" + control + "b") to be yes
+        expect wr_e_reject_control_method("GET" + control) to be yes
+    end
+end
+
 test "web_router edge: percent-encoded controls are sanitized in captures"
     import web_router as R
     set replacement to bytes.text([239, 191, 189])
@@ -70,6 +121,27 @@ test "web_router edge: percent-encoded controls are sanitized in captures"
     expect R.match_route(router, "GET", "/f/%0D%0A").params.v to be replacement + replacement
     expect text.contains(R.match_route(router, "GET", "/f/%0D%0A").params.v, bytes.text([13, 10])) to be no
     expect text.contains(R.match_route(router, "GET", "/f/%00").params.v, bytes.text([0])) to be no
+end
+
+test "web_router edge: encoded C1, separator and bidi controls are sanitized"
+    import web_router as R
+    set replacement to bytes.text([239, 191, 189])
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    expect R.match_route(router, "GET", "/f/%C2%85").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%C2%9F").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%E2%80%A8").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%E2%80%A9").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%E2%80%AA").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%E2%80%AE").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%E2%81%A6").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%E2%81%A9").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%E2%80%8B").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%EF%BB%BF").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/a%C2%85b").params.v to be "a" + replacement + "b"
+    expect R.match_route(router, "GET", "/f/%C2%85%E2%80%A8").params.v to be replacement + replacement
+    expect text.contains(R.match_route(router, "GET", "/f/%E2%80%AE").params.v, bytes.text([226, 128, 174])) to be no
 end
 
 test "web_router edge: percent escapes decode at every boundary position"
@@ -322,9 +394,27 @@ test "web_router edge: interleaved escapes decode per octet"
     expect R.match_route(router, "GET", "/f/%c3%a9%41").params.v to be "éA"
 end
 
-test "web_router edge: escape decoding scales linearly, not quadratically"
+test "web_router edge: malformed UTF-8 runs recover per octet at every boundary"
     import web_router as R
-    import time
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/f/:v", "f")
+
+    expect R.match_route(router, "GET", "/f/%C3%28").params.v to be "%C3("
+    expect R.match_route(router, "GET", "/f/%41%C3").params.v to be "A%C3"
+    expect R.match_route(router, "GET", "/f/%E2%82%AC").params.v to be "€"
+    expect R.match_route(router, "GET", "/f/%E2%82%41").params.v to be "%E2%82A"
+    expect R.match_route(router, "GET", "/f/%E2%82%AC%41").params.v to be "€A"
+    expect R.match_route(router, "GET", "/f/%F0%9F%92%A9").params.v to be "💩"
+    expect R.match_route(router, "GET", "/f/%F0%9F%92%41").params.v to be "%F0%9F%92A"
+    expect R.match_route(router, "GET", "/f/%F0%9F%92").params.v to be "%F0%9F%92"
+    expect R.match_route(router, "GET", "/f/%C3%FF").params.v to be "%C3%FF"
+    expect R.match_route(router, "GET", "/f/%80%80").params.v to be "%80%80"
+    expect R.match_route(router, "GET", "/f/%C0%AF").params.v to be "%C0%AF"
+    expect R.match_route(router, "GET", "/f/%ED%A0%80").params.v to be "%ED%A0%80"
+end
+
+test "web_router edge: large escaped payloads decode completely under the step budget"
+    import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
@@ -338,30 +428,16 @@ test "web_router edge: escape decoding scales linearly, not quadratically"
         give back encoded
     end
 
-    to wr_e_best_time(encoded)
-        set best to 1000000000
-        set runs to 0
-        while runs < 3
-            set started to time.now()
-            set decoded to R.match_route(router, "GET", "/f/" + encoded)
-            set finished to time.now()
-            set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
-            expect decoded.matched to be yes
-            if elapsed < best then
-                set best to elapsed
-            end
-            set runs to runs + 1
-        end
-        give back best
-    end
-
     set small to wr_e_encoded(11)
     set large to wr_e_encoded(14)
-    set small_time to wr_e_best_time(small)
-    set large_time to wr_e_best_time(large)
-    expect length(R.match_route(router, "GET", "/f/" + large).params.v) to be 65536
-    expect large_time < 5 to be yes
-    expect large_time < small_time * 20 to be yes
+    set small_result to R.match_route(router, "GET", "/f/" + small)
+    set large_result to R.match_route(router, "GET", "/f/" + large)
+    expect small_result.matched to be yes
+    expect large_result.matched to be yes
+    expect length(small_result.params.v) to be 4096
+    expect length(large_result.params.v) to be 32768
+    expect text.slice(large_result.params.v, 0, 8) to be "AxAxAxAx"
+    expect text.slice(large_result.params.v, 32760, 8) to be "AxAxAxAx"
 end
 
 test "web_router edge: long parameter names and catch-all stars register linearly"

@@ -46,6 +46,16 @@ test "web_router slice3: encoded controls match encoded static routes"
     expect R.match_route(router, "GET", "/a%00b").handler to be "nul"
     expect R.match_route(router, "GET", "/a" + replacement + "b").handler to be "nul"
 
+    set router to R.add_route(router, "GET", "/c1/%C2%85", "nel")
+    set router to R.add_route(router, "GET", "/sep/%E2%80%A8", "ls")
+    set router to R.add_route(router, "GET", "/bidi/%E2%80%AE", "rlo")
+    set router to R.add_route(router, "GET", "/%C2%85/:id", "nel-first")
+    expect R.match_route(router, "GET", "/c1/%C2%85").handler to be "nel"
+    expect R.match_route(router, "GET", "/sep/%E2%80%A8").handler to be "ls"
+    expect R.match_route(router, "GET", "/bidi/%E2%80%AE").handler to be "rlo"
+    expect R.match_route(router, "GET", "/%C2%85/7").handler to be "nel-first"
+    expect R.match_route(router, "GET", "/%C2%85/7").params.id to be "7"
+
     to wr_s3_reject_raw(value)
         try
             R.match_route(router, "GET", value)
@@ -56,6 +66,9 @@ test "web_router slice3: encoded controls match encoded static routes"
     end
     expect wr_s3_reject_raw("/" + bytes.text([9])) to be yes
     expect wr_s3_reject_raw("/a" + bytes.text([0]) + "b") to be yes
+    expect wr_s3_reject_raw("/p/" + bytes.text([194, 133])) to be yes
+    expect wr_s3_reject_raw("/p/" + bytes.text([226, 128, 168])) to be yes
+    expect wr_s3_reject_raw("/p/" + bytes.text([226, 128, 174])) to be yes
 end
 
 test "web_router slice3: encoded separators stay within optional and catch-all captures"
@@ -80,7 +93,7 @@ test "web_router slice3: malformed escape runs keep valid boundaries"
     expect R.match_route(router, "GET", "/f/%41%4%42").params.v to be "A%4B"
     expect R.match_route(router, "GET", "/f/%41%42%").params.v to be "AB%"
     expect R.match_route(router, "GET", "/f/%25%34%31").params.v to be "%41"
-    expect R.match_route(router, "GET", "/f/%41%C3").params.v to be "%41%C3"
+    expect R.match_route(router, "GET", "/f/%41%C3").params.v to be "A%C3"
     expect R.match_route(router, "GET", "/f/%00%41").params.v to be replacement + "A"
 end
 

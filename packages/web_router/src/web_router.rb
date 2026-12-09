@@ -32,14 +32,152 @@ module web_router
         give back nothing
     end
 
+    to _wr_control_sequence_length(byte_list, index)
+        set wr_csl_total to length(byte_list)
+        set wr_csl_first to byte_list[index]
+        if wr_csl_first >= 194 and wr_csl_first <= 223 then
+            if index + 1 < wr_csl_total then
+                set wr_csl_second to byte_list[index + 1]
+                if wr_csl_first is 194 then
+                    if wr_csl_second >= 128 and wr_csl_second <= 159 then
+                        give back 2
+                    end
+                    if wr_csl_second is 173 then
+                        give back 2
+                    end
+                else if wr_csl_first is 216 then
+                    if wr_csl_second >= 128 and wr_csl_second <= 133 then
+                        give back 2
+                    end
+                    if wr_csl_second is 156 then
+                        give back 2
+                    end
+                else if wr_csl_first is 219 then
+                    if wr_csl_second is 157 then
+                        give back 2
+                    end
+                else if wr_csl_first is 220 then
+                    if wr_csl_second is 143 then
+                        give back 2
+                    end
+                end
+            end
+            give back 0
+        end
+        if wr_csl_first >= 224 and wr_csl_first <= 239 then
+            if index + 2 < wr_csl_total then
+                set wr_csl_second to byte_list[index + 1]
+                set wr_csl_third to byte_list[index + 2]
+                if wr_csl_first is 224 then
+                    if wr_csl_second is 162 then
+                        if wr_csl_third is 144 or wr_csl_third is 145 then
+                            give back 3
+                        end
+                    end
+                    if wr_csl_second is 163 and wr_csl_third is 162 then
+                        give back 3
+                    end
+                else if wr_csl_first is 225 then
+                    if wr_csl_second is 160 and wr_csl_third is 142 then
+                        give back 3
+                    end
+                else if wr_csl_first is 226 then
+                    if wr_csl_second is 128 then
+                        if wr_csl_third >= 139 and wr_csl_third <= 143 then
+                            give back 3
+                        end
+                        if wr_csl_third >= 168 and wr_csl_third <= 174 then
+                            give back 3
+                        end
+                    end
+                    if wr_csl_second is 129 then
+                        if wr_csl_third >= 160 and wr_csl_third <= 175 then
+                            give back 3
+                        end
+                    end
+                else if wr_csl_first is 239 then
+                    if wr_csl_second is 187 and wr_csl_third is 191 then
+                        give back 3
+                    end
+                    if wr_csl_second is 191 then
+                        if wr_csl_third >= 185 and wr_csl_third <= 187 then
+                            give back 3
+                        end
+                    end
+                end
+            end
+            give back 0
+        end
+        if wr_csl_first >= 240 and wr_csl_first <= 244 then
+            if index + 3 < wr_csl_total then
+                set wr_csl_second to byte_list[index + 1]
+                set wr_csl_third to byte_list[index + 2]
+                set wr_csl_fourth to byte_list[index + 3]
+                if wr_csl_first is 240 then
+                    if wr_csl_second is 145 then
+                        if wr_csl_third is 130 and wr_csl_fourth is 189 then
+                            give back 4
+                        end
+                        if wr_csl_third is 131 and wr_csl_fourth is 141 then
+                            give back 4
+                        end
+                    end
+                    if wr_csl_second is 147 and wr_csl_third is 144 then
+                        if wr_csl_fourth >= 176 and wr_csl_fourth <= 191 then
+                            give back 4
+                        end
+                    end
+                    if wr_csl_second is 155 and wr_csl_third is 178 then
+                        if wr_csl_fourth >= 160 and wr_csl_fourth <= 163 then
+                            give back 4
+                        end
+                    end
+                    if wr_csl_second is 157 and wr_csl_third is 133 then
+                        if wr_csl_fourth >= 179 and wr_csl_fourth <= 186 then
+                            give back 4
+                        end
+                    end
+                else if wr_csl_first is 243 then
+                    if wr_csl_second is 160 then
+                        if wr_csl_third is 128 then
+                            if wr_csl_fourth is 129 then
+                                give back 4
+                            end
+                            if wr_csl_fourth >= 160 and wr_csl_fourth <= 191 then
+                                give back 4
+                            end
+                        end
+                        if wr_csl_third is 129 then
+                            if wr_csl_fourth >= 128 and wr_csl_fourth <= 191 then
+                                give back 4
+                            end
+                        end
+                    end
+                end
+            end
+            give back 0
+        end
+        give back 0
+    end
+
     to _wr_has_control_byte(value)
-        for each wr_hcb_byte in bytes.from_text(value)
+        set wr_hcb_bytes to bytes.from_text(value)
+        set wr_hcb_total to length(wr_hcb_bytes)
+        set wr_hcb_index to 0
+        while wr_hcb_index < wr_hcb_total
+            set wr_hcb_byte to wr_hcb_bytes[wr_hcb_index]
             if wr_hcb_byte < 32 then
                 give back yes
             end
             if wr_hcb_byte is 127 then
                 give back yes
             end
+            if wr_hcb_byte >= 194 then
+                if _wr_control_sequence_length(wr_hcb_bytes, wr_hcb_index) > 0 then
+                    give back yes
+                end
+            end
+            set wr_hcb_index to wr_hcb_index + 1
         end
         give back no
     end
@@ -55,6 +193,107 @@ module web_router
             _wr_fail(label + " must not contain ASCII control characters")
         end
         give back value
+    end
+
+    to _wr_trim_ascii_sp(value)
+        set wr_tas_bytes to bytes.from_text(value)
+        set wr_tas_total to length(wr_tas_bytes)
+        set wr_tas_start to 0
+        while wr_tas_start < wr_tas_total
+            if wr_tas_bytes[wr_tas_start] is not 32 then
+                break
+            end
+            set wr_tas_start to wr_tas_start + 1
+        end
+        set wr_tas_end to wr_tas_total
+        while wr_tas_end > wr_tas_start
+            if wr_tas_bytes[wr_tas_end - 1] is not 32 then
+                break
+            end
+            set wr_tas_end to wr_tas_end - 1
+        end
+        if wr_tas_start is 0 and wr_tas_end is wr_tas_total then
+            give back value
+        end
+        set wr_tas_output to []
+        set wr_tas_index to wr_tas_start
+        while wr_tas_index < wr_tas_end
+            append("wr_tas_output", wr_tas_bytes[wr_tas_index])
+            set wr_tas_index to wr_tas_index + 1
+        end
+        give back bytes.text(wr_tas_output)
+    end
+
+    to _wr_unicode_space_sequence_length(byte_list, index)
+        set wr_uss_total to length(byte_list)
+        set wr_uss_first to byte_list[index]
+        if wr_uss_first is 194 then
+            if index + 1 < wr_uss_total then
+                if byte_list[index + 1] is 160 then
+                    give back 2
+                end
+            end
+            give back 0
+        end
+        if wr_uss_first is 225 then
+            if index + 2 < wr_uss_total then
+                if byte_list[index + 1] is 154 and byte_list[index + 2] is 128 then
+                    give back 3
+                end
+            end
+            give back 0
+        end
+        if wr_uss_first is 226 then
+            if index + 2 < wr_uss_total then
+                set wr_uss_second to byte_list[index + 1]
+                set wr_uss_third to byte_list[index + 2]
+                if wr_uss_second is 128 then
+                    if wr_uss_third >= 128 and wr_uss_third <= 138 then
+                        give back 3
+                    end
+                    if wr_uss_third is 175 then
+                        give back 3
+                    end
+                end
+                if wr_uss_second is 129 then
+                    if wr_uss_third is 159 then
+                        give back 3
+                    end
+                end
+            end
+            give back 0
+        end
+        if wr_uss_first is 227 then
+            if index + 2 < wr_uss_total then
+                if byte_list[index + 1] is 128 and byte_list[index + 2] is 128 then
+                    give back 3
+                end
+            end
+            give back 0
+        end
+        give back 0
+    end
+
+    to _wr_has_unicode_edge_space(value)
+        set wr_hues_bytes to bytes.from_text(value)
+        set wr_hues_total to length(wr_hues_bytes)
+        if wr_hues_total is 0 then
+            give back no
+        end
+        if _wr_unicode_space_sequence_length(wr_hues_bytes, 0) > 0 then
+            give back yes
+        end
+        if wr_hues_total >= 2 then
+            if _wr_unicode_space_sequence_length(wr_hues_bytes, wr_hues_total - 2) is 2 then
+                give back yes
+            end
+        end
+        if wr_hues_total >= 3 then
+            if _wr_unicode_space_sequence_length(wr_hues_bytes, wr_hues_total - 3) is 3 then
+                give back yes
+            end
+        end
+        give back no
     end
 
     to _wr_require_router(router)
@@ -278,9 +517,28 @@ module web_router
         give back no
     end
 
+    to _wr_is_method_token(value)
+        if not is_text(value) then
+            give back no
+        end
+        set wr_imt_text to _wr_trim_ascii_sp(value)
+        if wr_imt_text is "" then
+            give back no
+        end
+        set wr_imt_bytes to bytes.from_text(wr_imt_text)
+        set wr_imt_index to 0
+        while wr_imt_index < length(wr_imt_bytes)
+            if not _wr_method_token_byte(wr_imt_bytes[wr_imt_index]) then
+                give back no
+            end
+            set wr_imt_index to wr_imt_index + 1
+        end
+        give back yes
+    end
+
     to _wr_normalize_method(method)
         set wr_nm_text to _wr_require_text(method, "a route method")
-        set wr_nm_text to trim(wr_nm_text)
+        set wr_nm_text to _wr_trim_ascii_sp(wr_nm_text)
         if wr_nm_text is "" then
             _wr_fail("a route method must not be empty")
         end
@@ -334,7 +592,10 @@ module web_router
 
     to _wr_parse_pattern(pattern)
         set wr_pp_text to _wr_require_text(pattern, "a route pattern")
-        set wr_pp_text to trim(wr_pp_text)
+        set wr_pp_text to _wr_trim_ascii_sp(wr_pp_text)
+        if _wr_has_unicode_edge_space(wr_pp_text) then
+            _wr_fail("a route pattern must not start or end with Unicode whitespace")
+        end
         if wr_pp_text is "" then
             set wr_pp_text to "/"
         end
@@ -553,16 +814,33 @@ module web_router
 
     to _wr_sanitize_controls(value)
         set wr_sc_bytes to bytes.from_text(value)
+        set wr_sc_total to length(wr_sc_bytes)
         set wr_sc_output to []
         set wr_sc_changed to no
-        for each wr_sc_byte in wr_sc_bytes
+        set wr_sc_index to 0
+        while wr_sc_index < wr_sc_total
+            set wr_sc_byte to wr_sc_bytes[wr_sc_index]
             if wr_sc_byte < 32 or wr_sc_byte is 127 then
                 for each wr_sc_replacement_byte in bytes.from_text(WR_REPLACEMENT)
                     append("wr_sc_output", wr_sc_replacement_byte)
                 end
                 set wr_sc_changed to yes
+                set wr_sc_index to wr_sc_index + 1
             else
-                append("wr_sc_output", wr_sc_byte)
+                set wr_sc_sequence to 0
+                if wr_sc_byte >= 194 then
+                    set wr_sc_sequence to _wr_control_sequence_length(wr_sc_bytes, wr_sc_index)
+                end
+                if wr_sc_sequence > 0 then
+                    for each wr_sc_replacement_byte in bytes.from_text(WR_REPLACEMENT)
+                        append("wr_sc_output", wr_sc_replacement_byte)
+                    end
+                    set wr_sc_changed to yes
+                    set wr_sc_index to wr_sc_index + wr_sc_sequence
+                else
+                    append("wr_sc_output", wr_sc_byte)
+                    set wr_sc_index to wr_sc_index + 1
+                end
             end
         end
         if wr_sc_changed is no then
@@ -577,7 +855,7 @@ module web_router
 
     to _wr_path_only(path)
         set wr_po_text to _wr_require_text(path, "a request path")
-        set wr_po_text to trim(wr_po_text)
+        set wr_po_text to _wr_trim_ascii_sp(wr_po_text)
         set wr_po_cut to nothing
         set wr_po_question to text.index_of(wr_po_text, "?")
         if wr_po_question is not nothing then
@@ -593,6 +871,9 @@ module web_router
         end
         if wr_po_cut is not nothing then
             set wr_po_text to text.slice(wr_po_text, 0, wr_po_cut)
+        end
+        if _wr_has_unicode_edge_space(wr_po_text) then
+            _wr_fail("a request path must not start or end with Unicode whitespace")
         end
         if wr_po_text is "" then
             set wr_po_text to "/"
@@ -611,6 +892,9 @@ module web_router
         if not is_text(value) then
             give back no
         end
+        if _wr_is_method_token(value) then
+            give back no
+        end
         if value is "" then
             give back yes
         end
@@ -624,22 +908,10 @@ module web_router
     end
 
     to _wr_is_known_method(value)
-        if not is_text(value) then
+        if not _wr_is_method_token(value) then
             give back no
         end
-        set wr_ikm_text to trim(value)
-        if wr_ikm_text is "" then
-            give back no
-        end
-        set wr_ikm_bytes to bytes.from_text(wr_ikm_text)
-        set wr_ikm_index to 0
-        while wr_ikm_index < length(wr_ikm_bytes)
-            if not _wr_method_token_byte(wr_ikm_bytes[wr_ikm_index]) then
-                give back no
-            end
-            set wr_ikm_index to wr_ikm_index + 1
-        end
-        give back uppercase(wr_ikm_text) is in WR_KNOWN_METHODS
+        give back uppercase(_wr_trim_ascii_sp(value)) is in WR_KNOWN_METHODS
     end
 
     to _wr_first_static_key(route, case_sensitive)
@@ -993,7 +1265,7 @@ module web_router
             end
         end
         if is_text(method) and is_text(path) then
-            if _wr_is_known_method(path) and not _wr_is_known_method(method) then
+            if _wr_is_method_token(path) and _wr_looks_like_path(method) and not _wr_is_method_token(method) then
                 set wr_mr_swap to method
                 set method to path
                 set path to wr_mr_swap
@@ -1144,13 +1416,7 @@ module web_router
                 set wr_ma_path to first
                 set wr_ma_method to "GET"
             end
-        else if _wr_is_known_method(first) and not _wr_is_known_method(second) then
-            set wr_ma_method to first
-            set wr_ma_path to second
-        else if _wr_is_known_method(second) and not _wr_is_known_method(first) then
-            set wr_ma_method to second
-            set wr_ma_path to first
-        else if _wr_looks_like_path(first) and not _wr_looks_like_path(second) then
+        else if _wr_looks_like_path(first) and _wr_is_method_token(second) and not _wr_is_method_token(first) then
             set wr_ma_path to first
             set wr_ma_method to second
         else

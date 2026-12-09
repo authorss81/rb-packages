@@ -38,11 +38,15 @@ set router to R.new_router({case_sensitive: no})
 ### `add_route(router, method, pattern, handler, name)`
 
 Adds a route and returns the updated router. `method` is text or a list of
-methods; method names are trimmed and uppercased. `ANY`, `ALL` and `*` become a
-wildcard method. Method tokens may use the full RFC 9110 `tchar` set (letters,
-digits, and `!#$%&'*+-.^_`|~`), so custom methods such as `X+JSON` and `X.Y` are
-accepted. Methods must be ASCII: non-ASCII code points are rejected before case
-folding, so Unicode look-alikes such as `poſt` cannot become `POST`. `pattern`
+methods; only surrounding ASCII spaces (U+0020) are trimmed, then method names
+are uppercased. `ANY`, `ALL` and `*` become a wildcard method. Method tokens may
+use the full RFC 9110 `tchar` set (letters, digits, and `!#$%&'*+-.^_`|~`), so
+custom methods such as `X+JSON`, `X.Y` and `X#Y` are accepted. Methods must be
+ASCII: non-ASCII code points are rejected before case folding, so Unicode
+look-alikes such as `poſt` cannot become `POST`. Non-ASCII whitespace such as
+U+00A0, U+2003 or U+3000 is not trimmed away; raw Unicode whitespace at the
+edges of a method, pattern or request target is rejected rather than silently
+canonicalized. `pattern`
 is a slash separated path; a missing leading slash is
 added. `handler` may be any value. `name` is optional metadata.
 
@@ -99,7 +103,9 @@ precedence over a `HEAD`-to-`GET` fallback.
 
 Splits a path into its non-empty segments. Leading, trailing, and repeated
 slashes are dropped; dot segments are preserved as ordinary text. The function
-does not percent-decode and does not remove a query string or fragment.
+does not percent-decode and does not remove a query string or fragment. Unlike
+`match_route`, it does not trim surrounding ASCII spaces; callers that need the
+same normalization should trim ASCII spaces before splitting.
 
 ```redblue
 R.split_segments("/users//42/")   // ["users", "42"]
@@ -115,7 +121,7 @@ Matches a request and returns a result record:
 | `matched` | `yes` when a route matched the method and path. |
 | `status` | `200` on a match, `405` when the path exists for another method, `404` otherwise. |
 | `method_allowed` | `yes` when the request method is allowed for the path. |
-| `path` | The normalized request path used for matching. |
+| `path` | The slash-normalized request path used for matching. Percent escapes are retained (decoding happens per segment), so `path` may differ textually from decoded captures. |
 | `method` | The normalized request method. |
 | `route_method` | The method of the winning route (`GET` for a HEAD fallback). |
 | `head_fallback` | `yes` when a `HEAD` request used a `GET` route. |
@@ -125,13 +131,23 @@ Matches a request and returns a result record:
 | `allowed_methods` | Sorted methods allowed for the path; includes `HEAD` when `GET` exists. |
 
 Query strings and fragments are ignored. Captured parameter values are
-percent-decoded; malformed escapes and byte sequences that do not form valid
-UTF-8 are kept literally, and decoded NUL bytes are replaced with U+FFFD. Static
-pattern segments are also percent-decoded for comparison, as is the request
-target, so `/café` matches `/caf%C3%A9` and encoded pattern segments such as
-`/a%3Fb`, `/a%23b`, and `/a%2Fb` can be registered and matched. An encoded slash
-such as `%2F` stays within one segment, so `/a%2Fb` does not match `/a/b`. A
-path without a leading slash is accepted.
+percent-decoded with a byte-oriented, per-octet recovery contract: every valid
+escape is decoded, and when a run of escaped bytes does not form valid UTF-8 the
+offending escape is kept literally in its original `%XX` form while the next
+octet is still examined. Thus `%41%C3` becomes `A%C3` and `%C3%28` becomes
+`%C3(`, so valid neighbours are never lost. Malformed escapes (for example `%G1`
+or a trailing `%`) are likewise kept literally. Decoded NUL bytes and decoded
+Unicode `Cc`/`Cf` control characters are replaced with U+FFFD. This includes C1
+controls U+0080–U+009F, the line/paragraph separators U+2028/U+2029, and the
+complete Unicode `Cf` format set: U+00AD, U+0600–U+0605, U+061C, U+06DD, U+070F,
+U+0890–U+0891, U+08E2, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+206F,
+U+FFF9–U+FFFB, U+110BD, U+110CD, U+13430–U+1343F, U+1BCA0–U+1BCA3,
+U+1D173–U+1D17A, U+E0001, U+E0020–U+E007F and U+FEFF. Static pattern segments are also
+percent-decoded for comparison, as is the request target, so `/café` matches
+`/caf%C3%A9` and encoded pattern segments such as `/a%3Fb`, `/a%23b`, and
+`/a%2Fb` can be registered and matched. An encoded slash such as `%2F` stays
+within one segment, so `/a%2Fb` does not match `/a/b`. A path without a leading
+slash is accepted.
 
 ```redblue
 set router to R.new_router()
@@ -161,14 +177,23 @@ set blocked to R.match_route(router, "POST", "/users/42")
 ```
 
 `match_route` also accepts the path-only form `match_route(router, path)`, which
-assumes `GET`, and tolerates a swapped method/path pair when one argument is a
-recognized HTTP method.
+assumes `GET`. A swapped method/path pair is tolerated only when the first
+argument looks like a path and is not itself a valid method token, and the
+second argument is a valid RFC 9110 method token; otherwise the arguments keep
+their positional `(method, path)` meaning. A path-like value starts with `/` or
+contains `/`, `?` or `#`. Because a valid method token is never treated as a
+path, methods containing `#` such as `X#Y` keep their method meaning while
+request targets such as `/a#frag` still lose their fragment. This prevents a
+custom method token from being promoted into a standard method.
 
 ### `method_allowed(router, method, path)`
 
 Returns `yes` or `no` for a method and path. Both `method_allowed(router,
-method, path)` and `method_allowed(router, path, method)` are accepted. A
-path-only call assumes `GET`.
+method, path)` and `method_allowed(router, path, method)` are accepted when the
+first argument looks like a path but is not itself a valid method token and the
+second argument is a valid method token; otherwise the arguments are read as
+`(method, path)`. A path-only call assumes `GET`. This also covers custom
+methods containing `#`, such as `method_allowed(router, "/x", "X#Y")`.
 
 ```redblue
 R.method_allowed(router, "GET", "/users/42")  // yes
@@ -205,12 +230,19 @@ R.release_router(router)
 
 Malformed input raises a catchable Redblue runtime error. This includes
 non-text routers, paths, methods or patterns; NUL and other raw ASCII control
-characters; invalid method characters; a missing handler in the two-argument
-short form; empty or duplicate parameter names; misplaced optional or catch-all
-segments; and patterns containing `#`. Percent-encoded control bytes such as
-`%09` or `%7F` are still decoded normally inside captures; only raw control
-characters in the method, pattern or request target are rejected. Use
-`try`/`catch` when input is untrusted.
+characters; raw Unicode `Cc`/`Cf` controls (C1 U+0080–U+009F, U+2028/U+2029 and
+the complete `Cf` set listed under `match_route`, including U+0600, U+061C,
+U+180E, tag characters and a leading BOM); invalid method characters; a missing
+handler in the two-argument short form;
+empty or duplicate parameter names; misplaced optional or catch-all segments;
+and patterns containing `#`. Percent-encoded controls such as `%09`, `%7F`,
+`%C2%85` or `%E2%80%AE` are decoded and sanitized to U+FFFD inside captures;
+only raw control characters in the method, pattern or request target are
+rejected. Only surrounding ASCII spaces are trimmed from methods, patterns and
+request targets; other Unicode whitespace is neither trimmed nor treated as a
+separator, and leading or trailing Unicode whitespace is rejected, so `GET`
+followed by U+00A0 is rejected and `/admin` followed by U+00A0 does not silently
+match `/admin`. Use `try`/`catch` when input is untrusted.
 
 ## Scope
 
@@ -230,6 +262,8 @@ Semantics. The implementation is original pure Redblue.
 rb test packages/web_router/tests/web_router_test.rb
 rb test packages/web_router/tests/web_router_hardening_test.rb
 rb test packages/web_router/tests/web_router_edge_test.rb
+rb test packages/web_router/tests/web_router_review_fixes_test.rb
 rb test packages/web_router/tests/web_router_stress_test.rb
 rb test packages/web_router/tests/web_router_slice3_test.rb
+rb test packages/web_router/tests/web_router_slice3_rbl_test.rbl
 ```

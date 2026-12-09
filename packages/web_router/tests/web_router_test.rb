@@ -592,6 +592,41 @@ test "web_router: match_route accepts the path-only and swapped forms"
     expect R.match_route(router, "/only", "GET").handler to be "only"
 end
 
+test "web_router: custom methods are not promoted by method-looking paths"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/BREW", "get-brew")
+    set router to R.add_route(router, "BREW", "/GET", "brew-get")
+
+    set positional to R.match_route(router, "BREW", "GET")
+    expect positional.matched to be yes
+    expect positional.handler to be "brew-get"
+    expect positional.method to be "BREW"
+    expect positional.path to be "/GET"
+    expect positional.route_method to be "BREW"
+
+    set swapped to R.match_route(router, "/BREW", "GET")
+    expect swapped.matched to be yes
+    expect swapped.handler to be "get-brew"
+    expect swapped.method to be "GET"
+    expect swapped.path to be "/BREW"
+
+    expect R.match_route(router, "GET", "/BREW").handler to be "get-brew"
+    expect R.method_allowed(router, "BREW", "GET") to be yes
+end
+
+test "web_router: a custom method token cannot borrow a GET route"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/BREW", "get-brew")
+
+    set result to R.match_route(router, "BREW", "GET")
+    expect result.matched to be no
+    expect result.status to be 404
+    expect R.method_allowed(router, "BREW", "GET") to be no
+    expect R.method_allowed(router, "GET", "/BREW") to be yes
+end
+
 test "web_router: match_route rejects malformed arguments"
     import web_router as R
     set router to R.new_router()
@@ -798,7 +833,7 @@ test "web_router: invalid percent-encoded UTF-8 stays literal instead of raising
     expect R.match_route(router, "GET", "/f/%FF").params.value to be "%FF"
     expect R.match_route(router, "GET", "/f/%C3").params.value to be "%C3"
     expect R.match_route(router, "GET", "/f/%80").params.value to be "%80"
-    expect R.match_route(router, "GET", "/f/%C3%28").params.value to be "%C3%28"
+    expect R.match_route(router, "GET", "/f/%C3%28").params.value to be "%C3("
     expect R.match_route(router, "GET", "/f/%F0%9F%92%A9").params.value to be "💩"
 end
 
