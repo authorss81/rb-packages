@@ -29,6 +29,15 @@ correct for every expansion, and still protected by the existing expansion
 budgets. No public API, manifest, module symlink or existing test was removed or
 rewritten. No `[BLOCKED_BY_CORE]` issue was found.
 
+A follow-up audit added `_sgm_has_brace()` and an early return in
+`_sgm_expand_braces()` when a pattern has no unescaped `{`. Previously any
+pattern that fell into the brace-expanding fallback without containing a brace,
+such as a long malformed bracket run or a long literal ending in an escape,
+rebuilt its literal text one character at a time. The new fast path keeps that
+case linear and cannot change the returned pattern because brace expansion is
+the identity when no brace group exists. The fallback's existing budgets still
+guard every real brace case.
+
 New canonical test suite: `tests/sys_glob_match_slice3_test.rbl` — 15 tests:
 
 - Property fuzz over 2500 deterministic pseudo-random patterns built from
@@ -85,6 +94,14 @@ New canonical test suite: `tests/sys_glob_match_slice3_test.rbl` — 15 tests:
 - Globstar-before-brace regression: `a**{,x}/b`, `a**{}/b`, `a**{b,c}` and
   `src/**{,lib}/**/*.rb` verify zero-directory `**/` semantics, recorded
   alternatives, `glob_to_regex` agreement and direct-versus-union agreement.
+
+The follow-up canonical suite `tests/sys_glob_match_slice3_extra_test.rbl`
+adds four more tests: linear handling of 20000 unmatched brackets and a
+10000-character literal ending in an escape, literal anchoring around LF/CR
+(including wildcard and globstar cases), the full POSIX named-class matrix with
+representative matching and non-matching characters, and zero-directory
+globstar semantics for brace alternatives compiled through the fallback path
+with direct-versus-union agreement.
 
 No public API, manifest, module symlink or existing test was removed or
 rewritten.
@@ -194,10 +211,12 @@ Tests:
 
 ## Tests
 
-`tests/sys_glob_match_test.rb` — 67 total, all passing. `tests/sys_glob_match_slice3_test.rbl`
-adds 15 canonical-Redblue Slice 3 tests, so the package now runs 82 tests across
-both suites. The original suite includes the original coverage plus 32
-hardening/stress tests added across Slice 2 and review rounds 2-4:
+`tests/sys_glob_match_test.rb` — 67 total, all passing.
+`tests/sys_glob_match_slice3_test.rbl` adds 15 canonical-Redblue Slice 3 tests
+and `tests/sys_glob_match_slice3_extra_test.rbl` adds 4 follow-up tests, so the
+package now runs 86 tests across all suites. The original suite includes the
+original coverage plus 32 hardening/stress tests added across Slice 2 and review
+rounds 2-4:
 
 - POSIX named sets: alpha, alnum, digit, lower, upper, xdigit, word, ascii.
 - POSIX whitespace/punctuation/control precision: space, blank, cntrl, punct,

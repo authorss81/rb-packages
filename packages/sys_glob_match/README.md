@@ -176,6 +176,7 @@ Run the package tests from this directory:
 ```bash
 rb test tests/sys_glob_match_test.rb
 rb test tests/sys_glob_match_slice3_test.rbl
+rb test tests/sys_glob_match_slice3_extra_test.rbl
 ```
 
 The original suite covers wildcards, embedded newlines, path separators,
@@ -193,4 +194,7 @@ character-class matrix, exact 10000-alternative and 2048-sequence-node budget
 boundaries, astral/combining Unicode, control-character patterns, path-mode
 separator boundaries, malformed argument and record matrices, list-shape
 semantics, pattern-detection consistency, large pattern-list stress, and stable
-anchored regex vectors.
+anchored regex vectors. The follow-up `.rbl` suite additionally pins literal
+anchoring around LF/CR, the complete POSIX named-class matrix, linear handling
+of long malformed no-brace patterns, and globstar zero-directory semantics for
+fallback brace alternatives.

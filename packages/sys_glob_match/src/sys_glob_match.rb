@@ -437,9 +437,26 @@ module sys_glob_match
         set sgm_ap_flushed to _sgm_ast_flush(nodes, combos, total_bytes, pending_text)
         give back _sgm_ast_sequence(sgm_ap_flushed.nodes, sgm_ap_flushed.combos, sgm_ap_flushed.bytes)
     end
+    to _sgm_has_brace(data, total)
+        set sgm_hb_index to 0
+        while sgm_hb_index < total
+            set sgm_hb_byte to data[sgm_hb_index]
+            if sgm_hb_byte is 92 then
+                set sgm_hb_index to _sgm_char_stop(data, sgm_hb_index + 1, total)
+            else if sgm_hb_byte is 123 then
+                give back yes
+            else
+                set sgm_hb_index to _sgm_char_stop(data, sgm_hb_index, total)
+            end
+        end
+        give back no
+    end
     to _sgm_expand_braces(pattern)
         set sgm_eb_data to bytes.from_text(pattern)
         set sgm_eb_total to length(sgm_eb_data)
+        if _sgm_has_brace(sgm_eb_data, sgm_eb_total) is no then
+            give back [pattern]
+        end
         if _sgm_has_unclosed_brace(sgm_eb_data, sgm_eb_total) then
             give back [pattern]
         end
