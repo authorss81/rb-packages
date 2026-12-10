@@ -425,3 +425,47 @@ unchanged and passing, and the source stays synced across `src/`, the package
 - `rb lint` on the new test file and the unchanged source: clean.
 
 No `[BLOCKED_BY_CORE]` findings were encountered.
+
+## Slice 3 hardening extension (contract matrix and message stability)
+
+The auto-remediated pass re-ran the delta gate against the existing hardened
+source. No source or behaviour changes were required: the implementation
+already satisfies every assertion below. All earlier source files, public APIs,
+defaults and tests remain byte-for-byte unchanged and passing, and the source
+stays synced across `src/`, the package `modules/` copy and the
+repository-root `modules/cli_progress_bar.rb` copy.
+
+### Tests
+
+- `tests/cli_progress_bar_slice3_contract_matrix_test.rbl` — 7 canonical tests:
+  - stable package-prefixed validation labels for every public entry point
+    (`ratio`, `decimals`, `width`, `fill`, spinner `index`/`style`/frames,
+    `seconds`, `unit_style`, `total`), including whole-number checks.
+  - control-bearing inputs (newline label, ESC spinner style, BEL fill, bidi
+    override spinner frame) are rejected without echoing the offending control
+    in the error message.
+  - percent-mode bar quantisation and clamping at eighth boundaries
+    (`0.4`/`0.5`/`6.25`/`12.5`/`18.75`/`50`/`99.9`/`100`/`125`/`-10`) with an
+    eight-column budget across out-of-range values.
+  - ratio-mode and percentage-mode formatting agree for every sixteenth
+    fraction at `0,1,2,3,6,20` decimal places, with exact twenty-decimal and
+    negative-half outputs.
+  - large ETA durations (`1e15` seconds and `90061` seconds) stay exact across
+    short, compact and long pluralised forms, including second/minute/hour
+    rounding boundaries.
+  - custom spinner frame lists of lengths `1,2,3,5,7,11` stay periodic for
+    negative, large-positive and multi-period indexes without mutating the
+    caller list.
+  - 56 composed `format_progress` lines with wide fill/empty/head glyphs across
+    widths `2..12` keep the inner bar within the exact column budget while
+    preserving raw count suffixes.
+
+### Verification
+
+- `rb test tests/cli_progress_bar_slice3_contract_matrix_test.rbl`: 7/7 passing.
+- All prior 18 test files still pass unchanged.
+- `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
+  `[PASS] Package 'cli_progress_bar' passed delta verification (19 test file(s))`.
+- `rb lint` on the new test file and the unchanged source: clean.
+
+No `[BLOCKED_BY_CORE]` findings were encountered.
