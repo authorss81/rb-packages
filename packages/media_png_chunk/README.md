@@ -10,6 +10,11 @@ Concept id: `media_media_png_chunk`
 The behaviour follows the W3C PNG specification and the chunk validation used by
 `golang.org/x/image/png` (BSD-3-Clause) and CPython's zlib-backed PNG readers.
 
+Canonical source: `src/media_png_chunk.rbl`. The original
+`src/media_png_chunk.rb` and `tests/media_png_chunk_test.rb` are preserved
+unchanged for compatibility. Both the package-local and repository-root
+`modules/` trees expose the module through `.rbl` and `.rb` symlinks.
+
 ## Installation and imports
 
 ```redblue
@@ -109,11 +114,16 @@ length that is a multiple of three between 3 and 768, it must not contain more
 entries than `2^bit_depth` for indexed images, and it is forbidden for
 grayscale images (color types 0 and 4) while required for indexed images (color
 type 3). IDAT chunks must be consecutive once they begin, and the file must
-contain at least one non-empty IDAT before IEND. A missing IEND or IDAT, a
-truncated chunk, a palette/IDAT ordering violation, or a CRC mismatch raises a
-Redblue runtime error. Bytes after the first IEND are ignored. Pass `no` as the
-second argument to
-collect chunks without failing on CRC mismatches; this also skips CRC
+contain at least one non-empty IDAT before IEND. Unknown critical chunks (an
+uppercase first type letter not in IHDR/PLTE/IDAT/IEND) are rejected, while
+unknown ancillary chunks are preserved in file order. tRNS is validated against
+the specification: at most one, before IDAT, forbidden for color types 4 and 6,
+exactly 2 bytes for grayscale, exactly 6 bytes for truecolor, and between 1 and
+the palette-entry count for indexed images after PLTE. A missing IEND or IDAT, a
+truncated chunk, a palette/IDAT/tRNS ordering violation, or a CRC mismatch
+raises a Redblue runtime error. Bytes after the first IEND are ignored. Pass `no`
+as the second argument to collect chunks without failing on CRC mismatches; this
+also skips CRC
 computation for every chunk, setting `computed_crc` to `nothing`, `crc_ok` to
 `no`, and `crc_verified` to `no`. Chunk decoding is linear in the input size
 plus the number of chunks.
@@ -130,25 +140,39 @@ Malformed input raises a Redblue runtime error. This includes non-byte list
 entries, data shorter than a signature or chunk envelope, a declared chunk
 length that runs past the input, a length above the PNG limit of `2^31 - 1`,
 non-letter chunk type bytes, a lowercase reserved type bit, invalid IHDR field
-combinations, a missing IEND, missing or empty IDAT data, and CRC mismatches in
-strict mode. Tests exercise these paths with `try` / `catch` and check the
-Runtime failure kind and message.
+combinations, unknown critical chunks, invalid tRNS placement or length, a
+missing IEND, missing or empty IDAT data, and CRC mismatches in strict mode.
+Tests exercise these paths with `try` / `catch` and check the Runtime failure
+kind and message.
 
 ## Tests
 
-Run the package tests from this directory:
+Run the canonical and preserved package tests from this directory:
 
 ```bash
+rb test tests/media_png_chunk_test.rbl
 rb test tests/media_png_chunk_test.rb
 ```
 
-The suite covers signature checks including non-byte trailing entries, raw and
-embedded chunk types with validated record fields and offsets, IHDR parsing,
-grayscale, truecolor-alpha, truecolor and grayscale-alpha 16-bit images,
-indexed images, the `2^31 - 1` dimension limit, ancillary chunks, Adam7
-interlacing, CRC-32 reference vectors, deferred and skipped CRC validation,
-oversized IHDR rejection, malformed headers, truncated envelopes, duplicate
-IHDR and IEND chunks, missing IEND, missing or empty IDAT data, palette/IDAT
-ordering rules, the indexed palette entry cap, empty ancillary chunks, large
-inputs, many small chunks with an elapsed-time scaling gate, and nil inputs to
-every export.
+The preserved original suite covers signature checks including non-byte
+trailing entries, raw and embedded chunk types with validated record fields and
+offsets, IHDR parsing, grayscale, truecolor-alpha, truecolor and grayscale-alpha
+16-bit images, indexed images, the `2^31 - 1` dimension limit, ancillary chunks,
+Adam7 interlacing, CRC-32 reference vectors, deferred and skipped CRC
+validation, oversized IHDR rejection, malformed headers, truncated envelopes,
+duplicate IHDR and IEND chunks, missing IEND, missing or empty IDAT data,
+palette/IDAT ordering rules, the indexed palette entry cap, empty ancillary
+chunks, large inputs, many small chunks with an elapsed-time scaling gate, and
+nil inputs to every export.
+
+The Slice 2 hardening suite adds unknown critical versus ancillary chunk
+handling, every tRNS placement/length rule, all four chunk flag bits, palette
+boundaries across indexed bit depths (including 256 entries), zlib CRC-32
+reference vectors with UTF-8 text, malformed byte and huge-offset failures, and
+a CRC-validated multi-thousand-chunk stress gate.
+
+The additional edge suite covers strict versus deferred CRC across all three
+readers, zero-length and over-long tRNS payloads, PLTE eligibility for
+truecolor and alpha color types, the `2^31` envelope limit, malformed type
+bytes, multiple IDAT chunks with bytes after IEND, every accepted chunk-type
+input shape, and the ancillary/private/safe-to-copy flag bits.

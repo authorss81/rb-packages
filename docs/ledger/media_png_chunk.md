@@ -1,0 +1,60 @@
+# media_png_chunk — PNG Chunk Parsing & CRC-32 Validation
+
+Package: `packages/media_png_chunk` (pkg-media-212)
+Concept id: `media_media_png_chunk`
+
+## Implementation
+
+Canonical source: `src/media_png_chunk.rbl`. The original
+`src/media_png_chunk.rb` is preserved unchanged for compatibility. Both the
+package-local and repository-root `modules/` trees expose the module through
+`.rbl` and `.rb` symlinks, with `.rbl` preferred by the loader.
+
+Exports (unchanged API):
+
+- `is_png_signature` — checks the eight-byte PNG signature without raising.
+- `chunk_type` — reads a four-letter type from a record, raw bytes, a chunk, or
+  a whole PNG, validating ASCII letters and the uppercase reserved bit.
+- `decode_png_chunk` — decodes one chunk envelope, exposes every offset/alias,
+  the chunk flag bits, and the stored/computed CRC, and can defer CRC work.
+- `parse_png_header` — validates the IHDR envelope, dimensions, bit depth,
+  color type, compression, filter, and interlace fields.
+- `read_png_chunks` — walks the whole file, enforces chunk ordering and
+  palettes, and stops after IEND.
+- `png_crc32` — zlib/PNG CRC-32 (polynomial `0xEDB88320`).
+
+### Slice 2 hardening
+
+- Unknown critical chunks (uppercase first letter other than IHDR/PLTE/IDAT/
+  IEND) are rejected with a descriptive `Runtime` error; unknown ancillary
+  chunks remain valid and are returned in file order.
+- `tRNS` is validated per the specification: at most one, before IDAT,
+  forbidden for color types 4 and 6, exactly 2 bytes for grayscale, exactly
+  6 bytes for truecolor, and between 1 and the PLTE entry count for indexed
+  images (after PLTE).
+- Palette boundaries are enforced for every indexed bit depth, including the
+  256-entry/768-byte maximum and non-multiple-of-three rejection.
+- Existing checks remain: signature, envelope truncation, `2^31 - 1` length
+  limit, four-letter type rules, reserved bit, IHDR field combinations,
+  duplicate IHDR/PLTE, PLTE/IDAT ordering, consecutive IDAT, non-empty IDAT,
+  empty IEND, and optional CRC verification.
+- All malformed paths raise a catchable `Runtime` error prefixed with
+  `media_png_chunk:` before returning partial data.
+
+Attribution and upstream references live in `rb.toml`.
+
+## Tests
+
+- `tests/media_png_chunk_test.rbl` — canonical preserved suite (50 tests).
+- `tests/media_png_chunk_test.rb` — preserved original suite (50 tests).
+- `tests/media_png_chunk_hardening_test.rbl` — Slice 2 hardening suite
+  (7 tests: unknown critical/ancillary chunks, tRNS rules, flag bits, palette
+  boundaries, CRC vectors, malformed bytes/huge offsets, and a CRC-validated
+  multi-thousand-chunk stress gate).
+- `tests/media_png_chunk_edge_test.rbl` — additive edge suite (7 tests:
+  strict/deferred CRC paths, zero-length tRNS, PLTE eligibility, envelope
+  limits, trailing bytes after IEND, chunk-type input shapes, and flag bits).
+
+`ops-core/verify.sh media_png_chunk` runs all four suites and exits 0.
+
+No `[BLOCKED_BY_CORE]` items.
