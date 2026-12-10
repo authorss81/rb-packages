@@ -101,19 +101,33 @@ New `tests/ai_bm25_rank_slice3_alias_edge_test.rbl` (7 tests):
   text/list agreement under filtering, duplicate-query score invariance, and
   canonical `stopwords` precedence over `stop_words`/`stop`.
 
+New `tests/ai_bm25_rank_slice3_contract_edge_test.rbl` (8 tests):
+
+- Identifier punctuation (`_`, `-`, `.`) splitting text but being preserved
+  verbatim in pre-tokenized lists, numeric-only terms (`1`, `2`, `01`) as
+  frequency-record fields, keyword-like terms (`if`, `to`, `keys`, `index`,
+  `class`, ...) as record fields without collisions, and numeric stopwords.
+- Unicode whitespace classes (NBSP, narrow NBSP, ideographic space, tab,
+  newline, CR) as separators.
+- Option records produced by `toml.parse` behaving like record literals,
+  including boolean normalization and unknown-key tolerance.
+- Numeric-looking text (`"42"`) staying textual for `idf`/`score_doc` instead
+  of dispatching to count-based IDF, plus count-IDF validation for numeric
+  auto-detection and numeric/keyword stopword alias precedence.
+
 ## Verification
 
 - `rb test` per file: original 92/92, canonical 13/13, hardening 21/21,
   slice3 12/12, slice3 edge 19/19, slice3 extra 5/5, slice3 hardening extra
-  12/12, slice3 alias edge 7/7, stress 3/3 — all passing (184 tests across
-  9 files).
+  12/12, slice3 alias edge 7/7, slice3 contract edge 8/8, stress 3/3 — all
+  passing (192 tests across 10 files).
 - `bash ops-core/verify.sh ai_bm25_rank` (run from the target repo with
-  `ops-core` available on the orchestrator path): exit 0 across all 9 test
+  `ops-core` available on the orchestrator path): exit 0 across all 10 test
   files.
 - `rb lint` passes for the source and all test files.
 
 Re-verified during the auto-remediation pass on 2026-12-10: the delta gate
-reported `[PASS] Package 'ai_bm25_rank' passed delta verification (9 test
+reported `[PASS] Package 'ai_bm25_rank' passed delta verification (10 test
 file(s))` with exit code 0. No remaining blocker required a `[BLOCKED_BY_CORE]`
 entry.
 
