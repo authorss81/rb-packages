@@ -186,4 +186,6 @@ rb test tests/media_pcm_wave_test.rbl
 rb test tests/media_pcm_wave_slice4_regression_test.rbl
 rb test tests/media_pcm_wave_slice4_edge_test.rbl
 rb test tests/media_pcm_wave_slice4_sign_test.rbl
+rb test tests/media_pcm_wave_slice4_boundary_test.rbl
+rb test tests/media_pcm_wave_slice4_wrap_hardening_test.rbl
 ```

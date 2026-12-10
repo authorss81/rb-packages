@@ -439,13 +439,35 @@ remainder-based increment.
 - `tests/media_pcm_wave_slice4_boundary_test.rbl` — 5 integer-turn boundary
   regressions described in the Slice 4 integer-turn remediation section above
   (canonical `.rbl` for new files).
+- `tests/media_pcm_wave_slice4_wrap_hardening_test.rbl` — 4 focused pcm-155
+  regressions covering negative sub-ULP duty sign across sine, square, and
+  triangle, direct `_mpw_wrap01`/`_mpw_reduce_phase` mapping to the largest
+  double below one, exact and near negative multiples, and finite
+  remainder-based increment acceptance above the retired `2^52` quotient cap
+  (canonical `.rbl` for new files).
+
+## Slice 4 pcm-155 final re-verification
+
+- Re-ran `bash ops-core/verify.sh media_pcm_wave target-repo` from the workspace
+  root against the existing source and all thirteen test files: exit 0,
+  `[PASS] Package 'media_pcm_wave' passed delta verification (13 test file(s))`.
+- Re-ran `rb lint` on the source: exit 0. No placeholders, FFI shims, or
+  `[BLOCKED_BY_CORE]` items are present.
+- Audited `_mpw_wrap01` and both `_mpw_reduce_phase` paths against negative
+  subnormal/normal phases, quotient underflow, exact negative cycle multiples,
+  signed zero, and large negative phases just below compensated multiples. The
+  existing guards already preserve the square-wave duty sign and all three
+  waveform signs, so no working source or test code was removed or rewritten.
+- The only stale documentation was reconciled: the README test list now names
+  every canonical test file, and this ledger records the thirteenth file
+  (`media_pcm_wave_slice4_wrap_hardening_test.rbl`) and the repaired total.
 
 ## Verification
 
-- `rb test` for all twelve files: 157/157 passing
-  (25 + 49 + 3 + 9 + 20 + 7 + 5 + 14 + 10 + 5 + 5 + 5).
+- `rb test` for all thirteen files: 161/161 passing
+  (25 + 49 + 3 + 9 + 20 + 7 + 5 + 14 + 10 + 5 + 5 + 5 + 4).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (12 test file(s))`.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (13 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 
