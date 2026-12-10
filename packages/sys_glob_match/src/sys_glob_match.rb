@@ -685,6 +685,33 @@ module sys_glob_match
         end
         give back yes
     end
+    to _sgm_group_can_be_empty(group)
+        for each sgm_gce_part in group.parts
+            if sgm_gce_part is "" then
+                give back yes
+            end
+        end
+        give back no
+    end
+    to _sgm_star_bridge(segments, start)
+        set sgm_sb_index to start
+        set sgm_sb_total to length(segments)
+        while sgm_sb_index < sgm_sb_total
+            set sgm_sb_segment to segments[sgm_sb_index]
+            if sgm_sb_segment.kind is "group" then
+                if _sgm_group_can_be_empty(sgm_sb_segment) is no then
+                    give back no
+                end
+                set sgm_sb_index to sgm_sb_index + 1
+            else
+                if starts_with(sgm_sb_segment.value, "*") then
+                    give back yes
+                end
+                give back no
+            end
+        end
+        give back no
+    end
     to _sgm_compile_direct(pattern, path_mode)
         set sgm_cd_simple to _sgm_simple_segments(pattern)
         if sgm_cd_simple is nothing then
@@ -722,10 +749,15 @@ module sys_glob_match
                 end
                 append("sgm_cd_pieces", "(?:" + join(sgm_cd_parts, "|") + ")")
             else
-                if sgm_cd_index + 1 < length(sgm_cd_simple.segments) and ends_with(sgm_cd_segment.value, "**") then
+                if sgm_cd_index + 1 < length(sgm_cd_simple.segments) then
                     set sgm_cd_next to sgm_cd_simple.segments[sgm_cd_index + 1]
                     if sgm_cd_next.kind is "group" then
-                        give back nothing
+                        if ends_with(sgm_cd_segment.value, "**") then
+                            give back nothing
+                        end
+                        if ends_with(sgm_cd_segment.value, "*") and _sgm_star_bridge(sgm_cd_simple.segments, sgm_cd_index + 1) then
+                            give back nothing
+                        end
                     end
                 end
                 append("sgm_cd_pieces", _sgm_glob_body(bytes.from_text(sgm_cd_segment.value), path_mode))

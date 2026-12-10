@@ -183,6 +183,7 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/sys_glob_match_test.rb
+rb test tests/sys_glob_match_test.rbl
 rb test tests/sys_glob_match_slice3_test.rbl
 rb test tests/sys_glob_match_slice3_extra_test.rbl
 rb test tests/sys_glob_match_slice3_hardening_test.rbl
@@ -190,6 +191,8 @@ rb test tests/sys_glob_match_slice3_hardening2_test.rbl
 rb test tests/sys_glob_match_slice3_hardening3_test.rbl
 rb test tests/sys_glob_match_slice3_hardening4_test.rbl
 rb test tests/sys_glob_match_slice3_hardening5_test.rbl
+rb test tests/sys_glob_match_slice3_hardening6_test.rbl
+rb test tests/sys_glob_match_slice3_hardening7_test.rbl
 ```
 
 The original suite covers wildcards, embedded newlines, path separators,
@@ -233,3 +236,24 @@ path separators, escaped separators, idempotent record normalization, list
 validation ordering, record error paths, line endings inside classes and brace
 alternatives, the raw-alternatives path-mode boundary, and stress cases with
 1024 plain alternatives and 256 class-bearing alternatives.
+
+The `hardening6` suite pins empty pattern and brace/list forms, trailing
+backslash consistency, reversed and mixed pattern-list shapes, path-mode
+separator semantics, large literal stability, and compiled-record mismatch
+error paths.
+
+The `hardening7` suite fixes a star/brace boundary in the direct compiler: a
+single `*` next to an empty brace alternative could become a globstar when the
+expanded text rejoined adjacent wildcards, so `a*{,}*/b` now matches `ab` with
+zero directories just like its recorded `a**/b` alternative. It also pins
+literal brace tails and escaped closing braces, bracket delimiter edges,
+escaped separators, repeated globstars, multi-group star bridges, list-shape
+error paths, and empty list filtering.
+
+The canonical `sys_glob_match_test.rbl` suite adds a round-9 acceptance pass:
+nominal wildcard/class/globstar/brace behavior, star merges through empty brace
+groups, escaped stars that must stay literal, the exact 8192/16384 expansion
+boundary, bracket and POSIX delimiter edges, malformed argument/record/NUL
+rejection, list order and pattern lists, a deterministic direct-versus-union
+property check, escaped-literal stress with a 500-item filter, and path-mode
+duplicate-separator, rooted-globstar and traversal-documentation cases.

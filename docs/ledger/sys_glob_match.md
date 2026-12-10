@@ -194,6 +194,62 @@ the raw-alternatives path-mode boundary, and stress cases with 1024 plain
 alternatives and 256 class-bearing fallback alternatives. No public API,
 manifest, module symlink or existing test was removed or rewritten.
 
+## Slice 3 hardening round 8
+
+This additive audit targeted wildcard tokens that can be created by
+concatenation across a brace-group boundary. It found one real correctness bug
+in the direct brace compiler. The compiler already deferred to brace expansion
+when a text segment ended in `**` and was followed by a group, but it missed the
+case where two ordinary `*` wildcards are separated by one or more groups that
+can expand to the empty string. For example `a*{,}*/b` expands to the single
+alternative `a**/b`, and `**/` matches zero directories, so the pattern must
+match `ab`. The direct compiler instead emitted `a[^/]*(?:|)[^/]*/b`, which
+requires a literal separator. `_sgm_compile_direct()` now uses
+`_sgm_group_can_be_empty()` and `_sgm_star_bridge()` to detect a run of
+empty-capable groups between a star-ending text segment and a star-starting
+segment, and defers to the budgeted expansion fallback for those patterns. When
+an intervening group cannot be empty, the direct compiler is still used, so
+patterns such as `a*{x,y}*/b` keep their exact direct regex.
+
+New canonical suite: `tests/sys_glob_match_slice3_hardening7_test.rbl` — 7
+tests covering the star/empty-group/star merge, bridges across many empty
+groups, the non-empty-group boundary that keeps direct compilation, escaped
+star bridges, literal closing-brace tails, escaped closing braces inside
+alternatives, `[[]`/`[]]`/`[!]]`/`[^]]` delimiter edges, path-mode negated
+slash classes, combined POSIX/literal classes, escaped separators, repeated
+globstars, list-shape rejection paths and empty list filtering.
+
+The previously added `tests/sys_glob_match_slice3_hardening6_test.rbl` suite is
+also recorded here: it pins empty pattern and brace/list forms, trailing
+backslash consistency, reversed and mixed pattern-list shapes, path-mode
+separator semantics, large literal stability, and compiled-record mismatch error
+paths.
+
+No public API, manifest, module symlink or existing test was removed or
+rewritten.
+
+## Slice 3 hardening round 9
+
+This additive round targets the canonical acceptance layout directly and
+rechecks the star/brace boundary that round 8 fixed. No new source defect was
+found: direct compilation, the budgeted brace-expansion fallback, escaped-star
+adjacency, path mode, record validation and list filtering all agreed with the
+documented contract.
+
+New canonical suite: `tests/sys_glob_match_test.rbl` — 10 tests covering nominal
+wildcards, character classes, globstars and brace alternatives; star merges
+through empty brace groups including 256-alternative and repeated globstar
+forms; escaped stars that must not merge into a globstar; the exact 8192/16384
+empty-group alternative boundary; bracket/POSIX delimiter edges including the
+unknown-class fallback; malformed arguments, records, both-record calls and NUL
+rejection across every entry point; list order, duplicates, reversed calls and
+pattern lists; a 120-round deterministic direct-versus-union property check; a
+300-chunk escaped literal stress case with a 500-item filter; and path-mode
+duplicate-separator, rooted-globstar and traversal-documentation cases.
+
+No public API, manifest, module symlink or existing test was removed or
+rewritten.
+
 ## Slice 2 changes
 
 Source (`src/sys_glob_match.rb`, exposed through the `modules/` symlink):
@@ -305,9 +361,12 @@ Tests:
 `tests/sys_glob_match_slice3_hardening_test.rbl` adds 8 error-path tests,
 `tests/sys_glob_match_slice3_hardening2_test.rbl` adds 6 edge tests,
 `tests/sys_glob_match_slice3_hardening3_test.rbl` adds 8 round-5 tests,
-`tests/sys_glob_match_slice3_hardening4_test.rbl` adds 7 round-6 tests, and
-`tests/sys_glob_match_slice3_hardening5_test.rbl` adds 10 round-7 tests, so the
-package now runs 125 tests across all suites. The original suite includes the
+`tests/sys_glob_match_slice3_hardening4_test.rbl` adds 7 round-6 tests,
+`tests/sys_glob_match_slice3_hardening5_test.rbl` adds 10 round-7 tests,
+`tests/sys_glob_match_slice3_hardening6_test.rbl` adds 9 tests,
+`tests/sys_glob_match_slice3_hardening7_test.rbl` adds 7 round-8 tests, and
+`tests/sys_glob_match_test.rbl` adds 10 round-9 tests, so the package now runs
+151 tests across all suites. The original suite includes the
 original coverage plus 32 hardening/stress tests added across Slice 2 and review
 rounds 2-4:
 
@@ -373,18 +432,25 @@ rounds 2-4:
 - `rb test tests/sys_glob_match_slice3_hardening3_test.rbl`: 8/8 passing, exit 0.
 - `rb test tests/sys_glob_match_slice3_hardening4_test.rbl`: 7/7 passing, exit 0.
 - `rb test tests/sys_glob_match_slice3_hardening5_test.rbl`: 10/10 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening6_test.rbl`: 9/9 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening7_test.rbl`: 7/7 passing, exit 0.
+- `rb test tests/sys_glob_match_test.rbl`: 10/10 passing, exit 0.
 - `rb lint src/sys_glob_match.rb`: exit 0.
 - `rb lint tests/sys_glob_match_test.rb`: exit 0.
+- `rb lint tests/sys_glob_match_test.rbl`: exit 0.
 - `rb lint tests/sys_glob_match_slice3_test.rbl`: exit 0.
 - `rb lint tests/sys_glob_match_slice3_hardening3_test.rbl`: exit 0.
 - `rb lint tests/sys_glob_match_slice3_hardening4_test.rbl`: exit 0.
+- `rb lint tests/sys_glob_match_slice3_hardening7_test.rbl`: exit 0.
 - `rb format --check src/sys_glob_match.rb`: exit 0.
 - `rb format --check tests/sys_glob_match_test.rb`: exit 0.
+- `rb format --check tests/sys_glob_match_test.rbl`: exit 0.
 - `rb format --check tests/sys_glob_match_slice3_test.rbl`: exit 0.
 - `rb format --check tests/sys_glob_match_slice3_hardening3_test.rbl`: exit 0.
 - `rb format --check tests/sys_glob_match_slice3_hardening4_test.rbl`: exit 0.
+- `rb format --check tests/sys_glob_match_slice3_hardening7_test.rbl`: exit 0.
 - `../ops-core/verify.sh sys_glob_match ../target-repo`: exit 0,
-  `[PASS] Package 'sys_glob_match' passed delta verification (8 test file(s)).`
+  `[PASS] Package 'sys_glob_match' passed delta verification (11 test file(s)).`
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
