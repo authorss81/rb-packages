@@ -12,11 +12,19 @@ packages/media_qr_encode/
   package.json
   rb.toml
   README.md
-  src/media_qr_encode.rb
-  modules/media_qr_encode.rb
+  src/media_qr_encode.rbl
+  src/media_qr_encode.rb      (preserved for compatibility)
+  modules/media_qr_encode.rbl
   tests/media_qr_encode_test.rb
+  tests/media_qr_encode_test.rbl  (canonical copy)
   tests/_dump_test.rb
+  tests/media_qr_encode_slice2_hardening_test.rbl
+  tests/media_qr_encode_slice2_spec_compliance_test.rbl
+  tests/media_qr_encode_slice2_stress_test.rbl
 ```
+
+The canonical source is `src/media_qr_encode.rbl`; the original `.rb` source is
+kept unchanged so existing importers and the original test suite keep working.
 
 ## API
 
@@ -83,12 +91,31 @@ Invalid input raises an assertion error. This includes unsupported ECC names,
 versions outside 1-10, masks outside 0-7, unknown option keys, negative quiet
 zones, non-byte list entries, and payloads that exceed the version 10 capacity.
 
+## Hardening (Slice 2)
+
+The canonical `.rbl` test suites extend the original coverage without removing
+or weakening any existing test:
+
+- `media_qr_encode_slice2_hardening_test.rbl` exercises malformed option
+  records, invalid data types, every ECC/mask boundary, forced versions, empty
+  and maximum-size payloads, UTF-8 versus explicit bytes, quiet-zone extremes,
+  and deterministic auto-mask selection.
+- `media_qr_encode_slice2_spec_compliance_test.rbl` pins independent
+  `python-qrcode` (BSD-2-Clause) byte-mode checksums for all ECC levels and all
+  eight masks, maximum-capacity payloads for versions 1-10, format-information
+  placement, version-information placement, function patterns, and module
+  validity.
+- `media_qr_encode_slice2_stress_test.rbl` runs repeated deterministic encodes,
+  published byte-capacity boundary sweeps for every version/ECC pair, mixed
+  byte-list/text payloads, and monotonic version growth.
+
 ## Compatibility
 
 - Java, Python, and other ISO/IEC 18004 byte-mode encoders produce the same
   module matrix for the same payload, version, ECC level, and mask.
 - Golden matrices for versions 1, 7, and 10 are covered by
-  `tests/_dump_test.rb`.
+  `tests/_dump_test.rb`; additional independent checksums for all versions and
+  masks are covered by the Slice 2 spec-compliance suite.
 
 ## Attribution
 

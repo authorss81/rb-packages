@@ -4,7 +4,7 @@
   "description": "Pure Redblue QR code encoder (byte mode, versions 1-10, ECC L/M/Q/H, mask selection, SVG output).",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/media_qr_encode.rb",
+  "main": "src/media_qr_encode.rbl",
   "concept_id": "media_media_qr_encode",
   "keywords": [
     "redblue",

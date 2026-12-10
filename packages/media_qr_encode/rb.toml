@@ -5,7 +5,8 @@ description = "Pure Redblue QR code encoder (byte mode, versions 1-10, ECC L/M/Q
 license = "MIT"
 concept_id = 'media_media_qr_encode'
 authors = ["authorss81"]
-entry = "src/media_qr_encode.rb"
+entry = "src/media_qr_encode.rbl"
+main = "src/media_qr_encode.rbl"
 # Reference: ISO/IEC 18004:2015 QR Code Model 2 (public standard).
 # Implementation is an original pure-Redblue port based on public spec tables
 # and well-known permissively licensed encoders:
@@ -14,6 +15,9 @@ entry = "src/media_qr_encode.rb"
 # No C/Rust FFI shims.
 
 [package.metadata]
+domain = "media"
+category = "barcode"
+entrypoint = "src/media_qr_encode.rbl"
 specification = "ISO/IEC 18004:2015 QR Code Model 2"
 upstream = "Project Nayuki qrcodegen"
 upstream_license = "MIT"
@@ -23,3 +27,4 @@ additional_upstream_license = "MIT"
 additional_upstream_url = "https://github.com/kazuhikoarase/qrcode-generator"
 golden_vector_source = "python-qrcode (BSD-2-Clause)"
 golden_vector_url = "https://github.com/lincolnloop/python-qrcode"
+port_notes = "Original pure-Redblue byte-mode encoder implementing ISO/IEC 18004:2015 versions 1-10 with Reed-Solomon error correction, all eight data masks, automatic version/mask selection, and deterministic text/SVG rendering. The canonical source is src/media_qr_encode.rbl; the original src/media_qr_encode.rb is preserved unchanged for compatibility. No upstream source code, FFI shims, native extensions, or external processes are used. Slice 2 hardening adds spec-vector, malformed-input, boundary, and stress coverage without changing the public API."
