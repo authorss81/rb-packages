@@ -623,6 +623,11 @@ module data_csv_table
         if not is_list(collections.field(value, "rows")) then
             give back no
         end
+        for each dct_table_row in collections.field(value, "rows")
+            if not is_list(dct_table_row) then
+                give back no
+            end
+        end
         if not ("options" is in keys(value)) then
             give back no
         end
@@ -631,15 +636,22 @@ module data_csv_table
         end
         give back yes
     end
+    to _dct_validate_raw_rows(rows)
+        for each dct_raw_row in rows
+            if not is_list(dct_raw_row) then
+                _dct_fail("each row must be a list of cells")
+            end
+        end
+        give back nothing
+    end
     to _dct_header_of(table)
         if _dct_is_table(table) then
             give back table.header
         end
         if is_list(table) then
+            _dct_validate_raw_rows(table)
             if length(table) > 0 then
-                if is_list(table[0]) then
-                    give back _dct_text_row(table[0])
-                end
+                give back _dct_text_row(table[0])
             end
             give back []
         end
@@ -651,6 +663,7 @@ module data_csv_table
             give back table.rows
         end
         if is_list(table) then
+            _dct_validate_raw_rows(table)
             set dct_rows_out to []
             set dct_rows_pos to 1
             while dct_rows_pos < length(table)
@@ -1224,7 +1237,8 @@ module data_csv_table
         set dct_csv_lines to []
         set dct_csv_header to []
         set dct_csv_rows to []
-        if _dct_is_table(table) then
+        set dct_csv_is_table to _dct_is_table(table)
+        if dct_csv_is_table then
             set dct_csv_header to table.header
             set dct_csv_rows to table.rows
         else if is_list(table) then
@@ -1234,6 +1248,13 @@ module data_csv_table
             end
         else
             _dct_fail("to_csv expects a csv table or a list of rows")
+        end
+        if dct_csv_is_table and dct_csv_settings.strict_width then
+            for each dct_csv_checked_row in dct_csv_rows
+                if length(dct_csv_checked_row) is not length(dct_csv_header) then
+                    _dct_fail("row width " + to_text(length(dct_csv_checked_row)) + " does not match header width " + to_text(length(dct_csv_header)))
+                end
+            end
         end
         if length(dct_csv_header) > 0 and dct_csv_settings.include_header then
             set dct_csv_lines to push(dct_csv_lines, _dct_encode_row(dct_csv_header, dct_csv_settings))

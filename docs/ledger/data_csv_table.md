@@ -25,9 +25,16 @@ Source (`src/data_csv_table.rb`, mirrored through
   begin with the BOM. This prevents a quoted first field from being
   misread as the global input BOM during its own round-trip.
 - Strengthened `_dct_is_table` to require a record-shaped table with a list
-  `header`, a list `rows`, and a record `options` (plus the existing `kind`
-  check). Malformed or merely kind-tagged records now fail through the package
-  error path instead of reaching field access with inconsistent shapes.
+  `header`, a record `options`, and a list `rows` whose entries are all lists
+  (plus the existing `kind` check). Malformed or merely kind-tagged records now
+  fail through the package error path instead of reaching field access with
+  inconsistent shapes.
+- Added raw-row validation to `_dct_header_of` and `_dct_rows_of`, so a list
+  containing scalar entries is rejected by every read-only helper instead of
+  being silently treated as an empty or partial table.
+- Made `to_csv` enforce `strict_width` for table records, rejecting ragged
+  rows on output just as the constructors and `add_row` already do on input;
+  explicit writer options can still override the table setting.
 - Made text column lookup use the table `index` when it is a valid record and
   fall back to the ordered header otherwise, preserving first-occurrence
   duplicate semantics while tolerating index-less reconstructed tables.
@@ -71,14 +78,35 @@ New canonical `tests/data_csv_table_stress_test.rbl` (6 tests):
   comment, and line-ending options staying byte stable.
 - Adversarial long quote and escape runs fail fast without hanging.
 
+New canonical `tests/data_csv_table_slice3_spec_test.rbl` (11 tests) covers
+RFC 4180 reading vectors, unsafe-field round-trip matrices, repeated option
+cycles, malformed-quote strictness, structural option conflicts, BOM/comment
+boundaries, hand-built table option normalization, sparse record conversion,
+empty/header-only behaviour, alias precedence, and a 1,500-row mixed table.
+
+New canonical `tests/data_csv_table_slice3_extra_test.rbl` (11 tests) covers
+API misuse, non-text sources, unsupported writer inputs, selector/index type
+checks, mixed numeric/name projections, empty filters and groups, header-only
+tables, mutation validation/immutability, record normalization, trim/skip
+interactions, custom line endings, and raw-row read-only helpers.
+
+New canonical `tests/data_csv_table_slice3_audit_test.rbl` (3 tests) closes the
+remaining defensive gaps: raw row lists with scalar entries are rejected by
+`headers`, `columns`, `column_names`, `rows`, counts, and `to_csv`; malformed
+table records whose `rows` contain non-list entries are rejected by every
+reader and mutation path; and `to_csv` enforces `strict_width` for table
+records while still honoring an explicit override.
+
 ## Verification
 
 - `rb test tests/data_csv_table_test.rb`: 63/63 passing.
 - `rb test tests/data_csv_table_hardening_test.rbl`: 18/18 passing.
 - `rb test tests/data_csv_table_stress_test.rbl`: 6/6 passing.
-- `rb lint` passes for the source and both new test files.
+- `rb test tests/data_csv_table_slice3_spec_test.rbl`: 11/11 passing.
+- `rb test tests/data_csv_table_slice3_extra_test.rbl`: 11/11 passing.
+- `rb test tests/data_csv_table_slice3_audit_test.rbl`: 3/3 passing.
 - `bash ops-core/verify.sh data_csv_table target-repo`: exit 0,
-  `[PASS] Package 'data_csv_table' passed delta verification (3 test
+  `[PASS] Package 'data_csv_table' passed delta verification (6 test
   file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
