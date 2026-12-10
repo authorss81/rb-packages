@@ -301,3 +301,46 @@ Verification after this addition:
   files pass (9 + 5 + 6 + 6 + 14 + 4 + 7 + 9 + 5 + 5 + 3 + 19 = 92 tests).
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 hardening run (2026-12-10)
+
+Package version bumped from `0.2.1` to `0.3.0`. The existing source and every
+earlier test file were preserved unchanged. A fresh `ops-core/verify.sh`
+residual run passed before this slice, and targeted probing found no remaining
+source blocker, so Slice 3 is purely additive test hardening:
+
+- `tests/net_email_validate_slice3_edge_test.rbl` (11 tests): uniform non-text
+  error paths across all five public functions; leading/trailing/doubled/tripled
+  and quoted `@` separator matrices; expanded dot-atom, quoted-string, and LDH
+  label matrices; bidi-control, zero-width, combining-mark, look-alike, and
+  emoji spoofing rejection; ASCII-space-only padding; C0/DEL control rejection;
+  header-injection and out-of-scope form rejection; exact local/domain/total
+  limit composition; normalization invariants; and structural split trimming.
+- `tests/net_email_validate_slice3_property_test.rbl` (4 tests): final verdict
+  equals `local_part_valid` AND `domain_part_valid` AND the 254-octet total
+  check across a local/domain corpus; normalization/split round-trips; the last
+  unquoted separator rule over quoted and escaped locals; and quoted backslash
+  parity, where even runs close the quote and odd runs leave it escaped.
+- `tests/net_email_validate_slice3_stress_test.rbl` (5 tests): the inclusive
+  65,536-character raw-input bound and 65,537-character rejection across
+  `is_email`, `split_email`, and `normalize_email`; 100,000-character local,
+  domain, and quoted-local fields; label/domain boundaries at 63/64 and
+  252/253/254/255 octets; 127- and 128-label domains; 100,000 repeated dots;
+  5,000 and 70,000 repeated `@` characters; 100-backslash quoted locals; and a
+  254-octet address padded to exactly 65,536 characters, accepted and
+  round-tripped, with the 255-octet address still rejected even at 65,535 raw
+  characters.
+
+Verification:
+
+- `rb test tests/net_email_validate_slice3_edge_test.rbl`: 11/11 passing, exit 0.
+- `rb test tests/net_email_validate_slice3_property_test.rbl`: 4/4 passing,
+  exit 0.
+- `rb test tests/net_email_validate_slice3_stress_test.rbl`: 5/5 passing, exit 0.
+- `bash ops-core/verify.sh net_email_validate target-repo`: exit 0; all 15 test
+  files pass (9 + 5 + 6 + 6 + 14 + 4 + 7 + 9 + 5 + 5 + 11 + 4 + 5 + 3 + 19 =
+  112 tests).
+- `rb lint` on the three new Slice 3 test files, both source files, and the
+  bundled `.rb` module copy: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.

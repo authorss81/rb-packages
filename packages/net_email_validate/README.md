@@ -53,6 +53,30 @@ input handling explicit and bounded:
   doing unbounded work. `split_email` remains a structural helper and continues
   to trim with Unicode-aware `text.trim`.
 
+Slice 3 hardening is additive: every Slice 2 API and test remains intact, and
+no source change was needed because the existing guards already fail closed.
+The new suites push the same rules through additional real-world cases:
+
+- Uniform non-text error paths across all five public functions, including
+  booleans, floats, nested lists, and nested records.
+- Separator matrices for leading, trailing, doubled, tripled, and quoted `@`
+  characters, proving `split_email` still selects the last separator outside a
+  quoted local part while `is_email` rejects every malformed composition.
+- Broader dot-atom, quoted-string, and LDH label matrices, including reserved
+  ASCII specials, broken quoting, escaped pairs, and leading/trailing/doubled
+  separators.
+- Unicode spoofing resistance for bidi controls, zero-width format characters,
+  combining marks, Cyrillic/Arabic/Fullwidth look-alikes, and emoji.
+- Header-injection, display-name, comment, address-literal, and route-like
+  forms rejected as out of scope.
+- Exact composition of the local, label, domain, and total-address limits at
+  the 254/255 boundary, plus the inclusive 65,536-character raw-input bound
+  with a maximum-length address padded on both sides.
+- Backslash parity before a closing quote, proving validation and structural
+  splitting agree for every even/odd escape run.
+- Oversized local parts, domains, quoted locals, repeated dots, repeated `@`,
+  and many-label domains rejected without unbounded work or errors.
+
 ## Import
 
 ```redblue
@@ -156,6 +180,12 @@ boundary, exact total-path boundaries, every legal dot and interior-hyphen
 position, component-composition invariants, malformed separators and header
 injection, cross-limit composition, normalization/split round-trips, Unicode
 compatibility look-alikes, structural-control trimming, and oversized inputs.
+
+Slice 3 adds `tests/net_email_validate_slice3_edge_test.rbl` (11 tests),
+`tests/net_email_validate_slice3_property_test.rbl` (4 tests), and
+`tests/net_email_validate_slice3_stress_test.rbl` (5 tests). They cover the
+error-path, spoofing, composition, round-trip, raw-bound, and oversized-input
+cases described above without modifying any earlier assertion.
 
 ## Attribution
 
