@@ -4,8 +4,8 @@ Pure Redblue CRC-32 IEEE 802.3 and CRC-32C Castagnoli checksums. Both CRC
 families are table-driven, streaming-capable, and use exact modulo 2^32
 arithmetic. The package also exposes Adler-32 and FNV-1a 64-bit helpers. There
 are no FFI shims, native extensions, external processes, or generated code.
-The canonical source is `src/crypto_crc32_checksum.rbl`; the original
-`src/crypto_crc32_checksum.rb` is preserved unchanged for compatibility.
+The canonical source is `src/crypto_crc32_checksum.rbl`; the compatibility
+source `src/crypto_crc32_checksum.rb` is kept in sync with it.
 
 ## Install and import
 
@@ -149,7 +149,9 @@ expect C.fnv1a_64_hex("abc") to be "e71fa2190541574b"
   `[99, 97, 102, 195, 169]`.
 - Byte lists must contain whole numbers (or whole `decimal` values) from `0` to
   `255`; negative, fractional, and out-of-range bytes are refused with a
-  catchable error.
+  catchable error. Non-numeric byte entries and malformed streaming `length`
+  fields are rejected before any numeric comparison, so they always raise the
+  package-prefixed error instead of a generic interpreter comparison error.
 - Inputs larger than 32,768 bytes are refused with a catchable error. Text
   whose character count already exceeds the cap is refused before conversion;
   UTF-8 text is otherwise converted first and then refused if its encoded byte

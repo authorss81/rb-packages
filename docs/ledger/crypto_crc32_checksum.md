@@ -1,19 +1,17 @@
-# crypto_crc32_checksum — Slice 2 Hardening Ledger
+# crypto_crc32_checksum — Slice 3 Hardening Ledger
 
-Package: `packages/crypto_crc32_checksum` (pkg-crypto-129)
+Package: `packages/crypto_crc32_checksum` (pkg-crypto-182)
 Concept: `crypto_crypto_crc32_checksum`
-Scope: Slice 2 hardening of the pure-Redblue CRC-32 checksum package. All
-existing public APIs and test files are preserved; the source extends
-algorithm-alias matching, and this slice adds a new canonical `.rbl`
-edge/failure/stress suite on top of the nominal and hardening coverage. No FFI
-shims, placeholders, or external processes are used.
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress testing. All existing public APIs and all
+existing tests are preserved unchanged. New test files use the canonical
+`.rbl` extension. The canonical source `src/crypto_crc32_checksum.rbl` and the
+compatibility source `src/crypto_crc32_checksum.rb` are kept byte-for-byte in
+sync. The package stays pure Redblue with no FFI, native shims, external
+processes, placeholders, or TODOs.
 
 ## Public API
-
-Canonical source: `src/crypto_crc32_checksum.rbl` (the original
-`src/crypto_crc32_checksum.rb` is preserved unchanged for compatibility). Both
-the package-local and repository-root `modules/` trees expose the module
-through `.rbl` and `.rb` symlinks.
 
 - `crc32_ieee(data, initial)` / `crc32_bytes(data, initial)` — CRC-32 IEEE
   802.3 one-shot, optional finalized running checksum.
@@ -32,34 +30,34 @@ through `.rbl` and `.rb` symlinks.
 - `adler32(data)` — Adler-32.
 - `fnv1a_64(data)` / `fnv1a_64_hex(data)` — exact 64-bit FNV-1a.
 
-## Hardening
+## Source review and hardening
 
-- Explicit public export list; all helpers remain module-private.
-- 32,768-byte per-call input cap checked before text conversion and before list
-  scanning. Over-limit inputs raise the package-prefixed catchable error
-  instead of reaching the VM step budget. Character length is checked before
-  conversion; UTF-8 text is converted before the encoded byte length is
-  checked.
-- Byte lists accept whole numbers and whole `decimal` values in `0..255`;
-  negative, fractional, non-numeric, and out-of-range values are refused.
-- Unknown-algorithm errors never echo caller-supplied text, and over-long
-  algorithm names are rejected before matching.
-- Bare all-digit expected text is parsed as decimal only; text containing
-  `a`-`f` is hexadecimal; `0x` forces hexadecimal. Leading zeros are stripped
-  before numeric range and width caps.
-- Streaming state `length` values are capped at `9007199254740991` (2^53 - 1).
-- An algorithm override that changes the algorithm on a non-empty state is
-  rejected, preventing finalized values from being relabelled or mixed.
-- CRC parameters and catalogue aliases are matched case-insensitively. Slice 2
-  broadened the accepted spellings for IEEE (`crc-32/ieee`, `ieee-8023`,
-  `ieee802.3`, `hdlc`, `crc-32-iso-hdlc`, `crc32_iso_hdlc`, ...), Castagnoli
-  (`crc_32_c`, `castagnoli32`, `crc-32c-castagnoli`, `crc32c-iscsi`, ...),
-  Adler-32 (`adler-32`, `adler_32`), and FNV-1a 64 (`fnv-1a-64`, `fnv_1a_64`,
-  `fnv1a-64`, `fnv-1a`, `fnv_1a`, `fnv64`).
-- All arithmetic stays in exact integer range below 2^32; XOR is implemented
-  arithmetically because Redblue exposes no bitwise operators.
+The Slice 1 and Slice 2 behavior is unchanged: explicit exports, a 32,768-byte
+per-call input cap checked before text conversion and before list scanning,
+whole-number byte validation in `0..255`, decimal byte and initial support,
+sanitized algorithm errors, leading-zero expectation parsing, a `2^53 - 1`
+streaming length cap, algorithm-override rejection on non-empty states, and
+arithmetic XOR with exact modulo-`2^32` arithmetic.
+
+Slice 3 found and fixed two error-path ordering gaps. Redblue evaluates `or`
+operands eagerly, so a guard such as `x is nothing or x > 255` compared a
+non-number before the package could raise its own error. The following internal
+guards now split the type check from the numeric comparison:
+
+- `_ccc_bytes` rejects a non-numeric byte value with the documented
+  `crypto_crc32_checksum: byte at index N ...` error instead of leaking a
+  generic `Cannot compare non-numbers` runtime error.
+- `_ccc_require_length` rejects non-whole state lengths through the package
+  error path before any numeric comparison.
+- `_ccc_parse_expected64` likewise separates the whole-number check from the
+  negative-range check for defensive consistency.
+
+These are internal changes only; every public return value, error condition,
+and existing test remains compatible.
 
 ## Tests
+
+Existing suites (preserved unchanged, 102 tests):
 
 - `tests/crypto_crc32_checksum_test.rb` — 33 tests: IEEE and Castagnoli check
   values, empty input, UTF-8 and byte-list input, every streaming split
@@ -75,37 +73,66 @@ through `.rbl` and `.rb` symlinks.
 - `tests/crypto_crc32_checksum_stress_test.rb` — 7 tests: in-limit list and
   text inputs within the step budget plus catchable over-limit list, text,
   multibyte-after-conversion, Adler-32, and FNV rejections.
-- `tests/crypto_crc32_checksum_slice2_hardening_test.rbl` — 20 tests (Slice 2
-  delta): broader zlib/Python, RFC 1950 Adler-32, and FNV-1a vectors including
-  NUL and UTF-8 bytes; Adler-32 modulus boundary over 5,552 `0xff` bytes;
-  `crc32_hex` running-checksum composition with style and algorithm in either
-  position; decimal and whitespace/case-normalized verification; malformed
-  expectations across every dispatch algorithm; exact-decimal state metadata
-  and damaged-record rejection; 64-character algorithm-name boundary; and a
-  streamed 32,769-byte payload that crosses the one-shot input cap. Additional
-  hardening covers expanded algorithm aliases, all 256 table entries exercised
-  through every byte value, per-character UTF-8 streaming, cache independence
-  across interleaved algorithms, optional-argument type/position permutations,
-  value-only and length-only state overrides, extra/missing advisory state
-  fields, catchable `crc32_final` value validation, malformed expected text
-  (internal spaces, signs, binary/octal prefixes, underscores, non-ASCII
-  digits), and over-long expectation text that returns `no` without raising.
-- `tests/crypto_crc32_checksum_edge_cases_test.rbl` — 13 tests (additional
-  Slice 2 edge suite): NUL/escape/Latin-1/emoji text vectors, descending and
-  alternating byte-list vectors, four-way multi-byte UTF-8 streaming, decimal
-  initial and byte-value composition, alias/style/initial permutations, default
-  CRC-32 dispatch, zero-padded FNV decimal/hex expectations, extended malformed
-  expectation text, sanitized error messages that never echo caller payloads or
-  untrusted algorithm names, immutability of caller data and prior state,
-  uneven 1,024-byte streaming chunks, empty-input verification across every
-  algorithm, and alias-family separation.
+- `tests/crypto_crc32_checksum_slice2_hardening_test.rbl` — 20 tests: broader
+  zlib/Python, RFC 1950 Adler-32, and FNV-1a vectors; the Adler-32 modulus
+  boundary; running-checksum composition; decimal and normalized verification;
+  malformed expectations across every dispatch algorithm; exact-decimal state
+  metadata; 64-character algorithm-name boundaries; and a 32,769-byte streamed
+  payload.
+- `tests/crypto_crc32_checksum_slice2_extra_test.rbl` — 8 tests: decimal byte
+  and initial values, whitespace-padded aliases, non-text algorithms,
+  zero-padded expectations, FNV decimal/hex agreement, state records with
+  decimal metadata, and option-type rejection.
+- `tests/crypto_crc32_checksum_edge_cases_test.rbl` — 13 tests: NUL, escape,
+  Latin-1, and emoji vectors; descending and alternating byte lists; four-way
+  UTF-8 streaming; decimal initial composition; alias/style permutations;
+  default dispatch; zero-padded FNV expectations; malformed expectation text;
+  sanitized errors; caller-data and prior-state immutability; uneven 1,024-byte
+  chunks; empty-input verification across every algorithm; and alias-family
+  separation.
+
+New Slice 3 suites (canonical `.rbl`, 24 tests):
+
+- `tests/crypto_crc32_checksum_slice3_edge_cases_test.rbl` — 9 tests:
+  all 256 byte values in plain and decimal form across every hash; a 12-entry
+  malformed-byte matrix applied to ten data-consuming APIs; a 7-entry invalid
+  data-type matrix across nine APIs; initial-checksum boundaries including
+  `0`, `2^31`, `2^32 - 1`, and damaged decimal/text/list/record initials;
+  `crc32_hex` optional-argument failures; damaged `crc32_final` records;
+  unsupported expectation shapes for every dispatch algorithm; package-prefixed
+  errors that never echo caller payloads; and module recovery after each
+  rejected input family.
+- `tests/crypto_crc32_checksum_slice3_spec_compliance_test.rbl` — 7 tests:
+  the published FNV-1a 64 vectors; CRC-32, CRC-32C, Adler-32, and FNV-1a
+  reference values for every repeated-`a` length from zero through twenty;
+  24 selected single-byte values; zero and `0xff` blocks at eleven sizes from
+  one to 1,024 bytes; arbitrary finalized initial checksums (`0`, `1`, `2^31`,
+  and `2^32 - 1`) over four payloads; UTF-8 boundary characters and
+  supplementary-plane text; and zlib Adler-32 reference vectors.
+- `tests/crypto_crc32_checksum_slice3_stress_test.rbl` — 4 tests: a
+  deterministic 1,000-byte pseudo-random payload streamed through uneven chunks
+  including empty chunks, over-cap rejection across nine data APIs, 64 rounds
+  of interleaved cached-table calls, and 100 rounds of rejected calls followed
+  by valid results.
+- `tests/crypto_crc32_checksum_slice3_cap_castagnoli_test.rbl` — 1 test: a
+  32,768-byte Castagnoli list exactly at the one-shot cap.
+- `tests/crypto_crc32_checksum_slice3_cap_adler_test.rbl` — 1 test: a
+  32,768-byte Adler-32 list exactly at the one-shot cap.
+- `tests/crypto_crc32_checksum_slice3_stream_ieee_test.rbl` — 1 test: a
+  40,000-byte IEEE payload split across a cap-sized chunk and a remainder.
+- `tests/crypto_crc32_checksum_slice3_stream_castagnoli_test.rbl` — 1 test: a
+  40,000-byte Castagnoli payload split across a cap-sized chunk and a
+  remainder.
+
+The cap-sized hashing stress cases live in separate files so each one stays
+inside the fixed interpreter step budget.
 
 ## Verification
 
-- `rb test` for each test file: 33 + 21 + 7 + 20 + 13 = 94/94 passing, exit 0.
-- `rb lint` passes for the source and all test files.
+- `rb test` for all 13 test files: 126/126 passing, exit 0.
+- `rb lint` passes for the source and the new Slice 3 test files.
 - `bash ops-core/verify.sh crypto_crc32_checksum ./target-repo` (run from the
-  ops root) exits 0 for all five test files.
+  ops root) exits 0 for all 13 test files.
 
 ## Known limitation (non-blocking)
 

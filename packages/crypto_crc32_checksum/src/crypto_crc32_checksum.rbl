@@ -103,7 +103,10 @@ module crypto_crc32_checksum
             end
             set value to ccc_rl_number
         end
-        if not _ccc_is_whole(value) or value < 0 then
+        if not _ccc_is_whole(value) then
+            _ccc_fail("state length must be a whole number that is not negative")
+        end
+        if value < 0 then
             _ccc_fail("state length must be a whole number that is not negative")
         end
         if value > _ccc_max_length then
@@ -137,7 +140,10 @@ module crypto_crc32_checksum
                 set ccc_b_needs_copy to yes
             end
             set ccc_b_number to _ccc_try_u32(ccc_b_value)
-            if ccc_b_number is nothing or ccc_b_number > 255 then
+            if ccc_b_number is nothing then
+                _ccc_fail("byte at index " + to_text(ccc_b_index) + " must be a whole number from 0 to 255")
+            end
+            if ccc_b_number > 255 then
                 _ccc_fail("byte at index " + to_text(ccc_b_index) + " must be a whole number from 0 to 255")
             end
             set ccc_b_index to ccc_b_index + 1
@@ -474,7 +480,10 @@ module crypto_crc32_checksum
             give back _ccc_bound_expected64(value)
         end
         if is_number(value) then
-            if not _ccc_is_whole(value) or value < 0 then
+            if not _ccc_is_whole(value) then
+                give back nothing
+            end
+            if value < 0 then
                 give back nothing
             end
             if value >= 18446744073709551616 then

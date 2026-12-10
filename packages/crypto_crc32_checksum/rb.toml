@@ -13,7 +13,7 @@ attribution = "CRC-32 IEEE 802.3 and CRC-32C Castagnoli parameters from the publ
 original_project = "Rocksoft/Williams CRC catalogue; zlib; Python binascii; Go hash/crc32; Rust crc/crc32fast; Fowler-Noll-Vo"
 source = "https://reveng.sourceforge.io/crc-catalogue/17plus.htm"
 original_license = "zlib License (zlib); PSF-2.0 (Python); BSD-3-Clause (Go); MIT/Apache-2.0 (Rust); public specification (FNV)"
-port_notes = "Pure Redblue reflected table-driven CRC-32 with explicit modulo 2^32 arithmetic and arithmetic XOR helpers. Streaming updates accept a finalized running checksum so any chunk split matches the one-shot result. No upstream source code, FFI shims, native extensions, or external processes are used. The canonical source is src/crypto_crc32_checksum.rbl; the original src/crypto_crc32_checksum.rb is preserved unchanged for compatibility."
+port_notes = "Pure Redblue reflected table-driven CRC-32 with explicit modulo 2^32 arithmetic and arithmetic XOR helpers. Streaming updates accept a finalized running checksum so any chunk split matches the one-shot result. No upstream source code, FFI shims, native extensions, or external processes are used. The canonical source is src/crypto_crc32_checksum.rbl; the compatibility source src/crypto_crc32_checksum.rb is kept byte-for-byte in sync. Slice 3 hardens malformed byte and state-length validation so rejected values always use the package-prefixed catchable error path."
 
 [package.metadata]
 domain = "crypto"
