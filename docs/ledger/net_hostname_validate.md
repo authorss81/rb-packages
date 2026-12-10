@@ -1,4 +1,4 @@
-# net_hostname_validate — Slice 2 / Slice 3 / Slice 3.4 Hardening Ledger
+# net_hostname_validate — Slice 2 / Slice 3 / Slice 3.9 Hardening Ledger
 
 Package: `packages/net_hostname_validate` (pkg-net-178)
 Concept: `net_net_hostname_validate`
@@ -9,6 +9,58 @@ compliance, and bounded stress testing. All earlier public APIs
 `hostname_to_ascii`) and every earlier test are preserved unchanged. The package
 remains pure Redblue with no FFI, native shims, external processes, or
 placeholder markers.
+
+## Slice 3.9 mapping-equivalence, C1, RTL digit, and idempotence record
+
+Auto-remediation run: `ops-core/verify.sh net_hostname_validate target-repo`
+already passed before this slice, so every existing API, source path, and test
+suite was preserved unchanged. No source change was required; this slice adds a
+new canonical `.rbl` suite that exercises the remaining mapping and
+input-boundary intersections.
+
+`tests/net_hostname_validate_slice3_9_test.rbl` (7 tests) adds:
+
+- Thai and Lao SARA AM compatibility equivalence: composed `กำ`/`ກຳ` and their
+  explicitly decomposed forms map to the same pinned A-labels
+  (`xn--12c2h8c`, `xn--p6c2h8c`) with matching validity, ASCII round-trip,
+  label split, normalization, and trailing-dot behaviour, while mark-only
+  labels are rejected everywhere.
+- An exhaustive C1 control sweep (`U+0080`..`U+009F`) placed alone, embedded,
+  at label edges, in interior labels, and inside `xn--` suffixes, rejecting
+  every position through all four public APIs.
+- Astral emoji, regional indicators, musical symbols, language tags, tag
+  spaces, CJK compatibility ideographs, private-use code points,
+  noncharacters, and variation selectors rejected alone, embedded, at edges,
+  and inside `xn--` suffixes, with Linear B, Gothic, Deseret, and CJK
+  Extension B letters kept valid as controls.
+- A deterministic 500-case four-character `xn--` suffix fuzz asserting that
+  every accepted label is canonical, idempotent, case-insensitive, splittable,
+  normalizable, and trailing-dot stable, while every rejection is uniform
+  across the other three APIs.
+- RTL digit-class and bidi matrices pinning Arabic-Indic, extended
+  Arabic-Indic, and European digit endings (`مثال-١`, `مثال-۱`, `مثال-1`,
+  `א-١`, `۱۲۳`) to canonical A-labels and rejecting leading-digit RTL forms,
+  mixed RTL/LTR letters, and mixed Arabic-Indic/European digit runs.
+- The exact 1,024/1,025-character padded raw-input boundary, confirming
+  `hostname_normalize` trims the in-limit case while the over-limit case is
+  rejected before scanning, and that strict APIs reject the padded in-limit
+  input.
+- A cross-API idempotence corpus spanning ASCII, IDN, astral, RTL, numeric,
+  hyphenated, A-label, and trailing-dot names, asserting validity, ASCII
+  round-tripping, label splitting, normalization idempotence, and
+  trailing-dot behaviour for all four public APIs.
+
+Slice 3.9 verification:
+
+- `rb test tests/net_hostname_validate_slice3_9_test.rbl`: 7/7 passing, exit 0.
+- `rb lint tests/net_hostname_validate_slice3_9_test.rbl`: exit 0 with no
+  warnings; the suite is also `rb format --check` clean.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (15 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
 
 ## Slice 3.7 mixed-input fuzzing and residual edge-case record
 

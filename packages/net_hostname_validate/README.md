@@ -147,6 +147,7 @@ rb test tests/net_hostname_validate_slice3_residual_test.rbl
 rb test tests/net_hostname_validate_slice3_6_boundary_test.rbl
 rb test tests/net_hostname_validate_slice3_7_test.rbl
 rb test tests/net_hostname_validate_slice3_8_test.rbl
+rb test tests/net_hostname_validate_slice3_9_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -217,6 +218,14 @@ values (lists and maps) uniformly. It also verifies atomic failure when any
 label in a multi-label name is malformed, strict padding rejection alongside
 normalizing-dot trimming, and that confusable Unicode dot, dash, and separator
 look-alikes never split labels.
+
+The slice 3.9 suite adds Thai/Lao SARA AM compatibility-equivalence checks,
+an exhaustive C1 control-position sweep, astral symbol/tag/private-use and
+noncharacter rejection with astral-letter controls, deterministic
+four-character `xn--` suffix fuzzing, RTL digit-class and bidi matrices,
+the exact 1,024/1,025-character padded raw-input boundary, and a cross-API
+idempotence corpus spanning ASCII, IDN, astral, RTL, numeric, and A-label
+inputs.
 
 ## License
 

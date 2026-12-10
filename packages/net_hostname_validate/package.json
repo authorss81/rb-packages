@@ -1,7 +1,7 @@
 {
   "name": "net_hostname_validate",
-  "version": "0.3.8",
-  "description": "Pure Redblue hostname validation, normalization, label splitting, and IDNA to-ASCII conversion with edge-case, astral-plane, A-label suffix, cross-API mixed-input fuzzing, dot-run, numeric, structured non-text, atomic multi-label, Unicode boundary, and spec-compliance hardening.",
+  "version": "0.3.9",
+  "description": "Pure Redblue hostname validation, normalization, label splitting, and IDNA to-ASCII conversion with edge-case, astral-plane, A-label suffix, cross-API mixed-input fuzzing, dot-run, numeric, structured non-text, atomic multi-label, Unicode boundary, mapping-equivalence, C1 control, RTL digit-class, and spec-compliance hardening.",
   "author": "authorss81",
   "license": "MIT",
   "main": "src/net_hostname_validate.rb"
