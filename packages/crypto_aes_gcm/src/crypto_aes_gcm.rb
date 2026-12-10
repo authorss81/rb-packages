@@ -446,15 +446,18 @@ module crypto_aes_gcm
         give back {ciphertext: ag_e_ciphertext, tag: ag_e_tag}
     end
     to aes_gcm_decrypt(key, nonce, ciphertext, tag, aad, tag_length)
+        set ag_d_expected_tag_length to _ag_expected_tag_length(tag_length)
         set ag_d_ciphertext to ciphertext
         set ag_d_tag to tag
         if is_record(ag_d_ciphertext) then
             if "ciphertext" is in keys(ag_d_ciphertext) then
                 if "tag" is in keys(ag_d_ciphertext) then
-                    if ag_d_tag is not nothing then
-                        _ag_fail("tag must be omitted or nothing when the ciphertext record already contains a tag")
+                    if ag_d_ciphertext.tag is not nothing then
+                        if ag_d_tag is not nothing then
+                            _ag_fail("tag must be omitted or nothing when the ciphertext record already contains a tag")
+                        end
+                        set ag_d_tag to ag_d_ciphertext.tag
                     end
-                    set ag_d_tag to ag_d_ciphertext.tag
                 end
                 set ag_d_ciphertext to ag_d_ciphertext.ciphertext
             else
@@ -464,7 +467,6 @@ module crypto_aes_gcm
         if ag_d_tag is nothing then
             _ag_fail("tag is required")
         end
-        set ag_d_expected_tag_length to _ag_expected_tag_length(tag_length)
         set ag_d_expanded to _ag_expand_key(key)
         set ag_d_nonce to _ag_nonce(nonce)
         _ag_precheck_size(ag_d_ciphertext, _ag_max_data_bytes, "ciphertext exceeds the GCM limit of 2^32-2 blocks")
@@ -486,22 +488,30 @@ module crypto_aes_gcm
         end
         give back _ag_gctr(ag_d_expanded, ag_d_j0, ag_d_ciphertext_bytes)
     end
-    to aes_gcm_seal(key, nonce, plaintext, aad)
+    to aes_gcm_seal(key, nonce, plaintext, aad, tag_length)
+        set ag_s_tag_length to _ag_expected_tag_length(tag_length)
         set ag_s_result to aes_gcm_encrypt(key, nonce, plaintext, aad)
-        give back chain(ag_s_result.ciphertext, ag_s_result.tag)
+        set ag_s_tag to []
+        set ag_s_i to 0
+        while ag_s_i < ag_s_tag_length
+            set ag_s_tag to push(ag_s_tag, ag_s_result.tag[ag_s_i])
+            set ag_s_i to ag_s_i + 1
+        end
+        give back chain(ag_s_result.ciphertext, ag_s_tag)
     end
-    to aes_gcm_open(key, nonce, sealed, aad)
+    to aes_gcm_open(key, nonce, sealed, aad, tag_length)
+        set ag_o_tag_length to _ag_expected_tag_length(tag_length)
         _ag_precheck_size(sealed, _ag_max_sealed_bytes, "sealed data exceeds the GCM limit of 2^32-2 blocks plus tag")
         set ag_o_sealed to _ag_to_bytes(sealed, "sealed data")
-        if length(ag_o_sealed) < 16 then
-            _ag_fail("sealed data must contain at least a 16-byte tag")
+        if length(ag_o_sealed) < ag_o_tag_length then
+            _ag_fail("sealed data must contain at least a " + to_text(ag_o_tag_length) + "-byte tag")
         end
         if length(ag_o_sealed) > _ag_max_sealed_bytes then
             _ag_fail("sealed data exceeds the GCM limit of 2^32-2 blocks plus tag")
         end
         set ag_o_ciphertext to []
         set ag_o_i to 0
-        while ag_o_i < length(ag_o_sealed) - 16
+        while ag_o_i < length(ag_o_sealed) - ag_o_tag_length
             set ag_o_ciphertext to push(ag_o_ciphertext, ag_o_sealed[ag_o_i])
             set ag_o_i to ag_o_i + 1
         end
@@ -510,7 +520,7 @@ module crypto_aes_gcm
             set ag_o_tag to push(ag_o_tag, ag_o_sealed[ag_o_i])
             set ag_o_i to ag_o_i + 1
         end
-        give back aes_gcm_decrypt(key, nonce, ag_o_ciphertext, ag_o_tag, aad)
+        give back aes_gcm_decrypt(key, nonce, ag_o_ciphertext, ag_o_tag, aad, ag_o_tag_length)
     end
     export all
 end

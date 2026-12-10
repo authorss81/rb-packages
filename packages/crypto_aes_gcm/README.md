@@ -39,8 +39,10 @@ expect hex.encode(result.tag) to be "ab6e47d42cec13bdf53a67b21257bddf"
 
 Verifies the authentication tag and returns the plaintext as a byte list.
 `ciphertext` may also be the record returned by `aes_gcm_encrypt`, in which case
-`tag` must be omitted or `nothing`. A record that already contains a tag cannot
-be combined with a separate `tag` argument; that ambiguous call is rejected.
+`tag` must be omitted or `nothing`. A record whose `tag` field holds a real tag
+cannot be combined with a separate `tag` argument; that ambiguous call is
+rejected. A record with `{tag: nothing}` may be completed with an explicit tag
+argument, which is useful when the caller strips and re-supplies the tag.
 
 The tag length is fixed by the caller, never inferred from the untrusted tag.
 By default exactly 16 bytes are required. To verify a legacy truncated GCM tag,
@@ -64,21 +66,28 @@ Authentication failure, including a modified ciphertext, tag, nonce, key, or
 additional data, raises a runtime error rather than returning unauthenticated
 plaintext.
 
-### `aes_gcm_seal(key, nonce, plaintext, aad)`
+### `aes_gcm_seal(key, nonce, plaintext, aad, tag_length)`
 
 Convenience wrapper that returns `ciphertext || tag` as one byte list, following
-the combined-output shape used by Go's `AEAD.Seal`. `aad` is optional.
+the combined-output shape used by Go's `AEAD.Seal`. `aad` is optional. By
+default the full 16-byte tag is appended. Pass an explicit `tag_length` from 12
+to 16 to emit a matching truncated tag for legacy combined-output protocols.
 
 ```redblue
 set sealed to A.aes_gcm_seal(key, nonce, "attack at dawn")
 set plaintext to A.aes_gcm_open(key, nonce, sealed)
 expect plaintext to be bytes.from_text("attack at dawn")
+set legacy to A.aes_gcm_seal(key, nonce, "attack at dawn", nothing, 12)
+expect A.aes_gcm_open(key, nonce, legacy, nothing, 12) to be bytes.from_text("attack at dawn")
 ```
 
-### `aes_gcm_open(key, nonce, sealed, aad)`
+### `aes_gcm_open(key, nonce, sealed, aad, tag_length)`
 
-Splits the final 16 bytes of `sealed` as the tag, verifies them, and returns the
-plaintext as a byte list. It raises a runtime error for short or tampered input.
+Splits the final tag as the tag, verifies it, and returns the plaintext as a
+byte list. The tag is 16 bytes by default; pass the same explicit `tag_length`
+(from 12 to 16) that was used with `aes_gcm_seal`. A truncated combined payload
+is never opened accidentally by the default 16-byte path. It raises a runtime
+error for short or tampered input.
 
 ## Behaviour and edge cases
 
@@ -100,8 +109,16 @@ plaintext as a byte list. It raises a runtime error for short or tampered input.
   small messages (on the order of a few KiB) complete, so callers should chunk
   or cap plaintext well below the theoretical maximum.
 - Tags are exactly 16 bytes by default. Truncated tags from 12 to 15 bytes are
-  accepted only when the caller passes an explicit matching `tag_length`;
-  shorter tags, over-long tags, and non-byte tags are refused.
+  accepted only when the caller passes an explicit matching `tag_length`; the
+  same opt-in applies to `aes_gcm_seal` and `aes_gcm_open`. Shorter tags,
+  over-long tags, mismatched tag lengths, and non-byte tags are refused before
+  any plaintext is returned. The requested `tag_length` is validated before key
+  expansion, nonce processing, or data conversion, so malformed tag lengths fail
+  fast even when other arguments are also invalid.
+- Ciphertext records may carry the tag inline, omit the `tag` field and supply
+  the tag separately, or set `tag: nothing` and supply it separately. An inline
+  tag combined with a separate non-`nothing` tag is rejected as ambiguous, and a
+  record with neither an inline tag nor a separate tag fails closed.
 - Byte lists are validated eagerly; negative, fractional, or out-of-range
   values raise a runtime error.
 - All arithmetic is pure Redblue. Redblue has no bitwise operators, so byte XOR
@@ -129,4 +146,6 @@ port for that property.
 
 The algorithms follow FIPS-197 (AES) and NIST SP 800-38D (GCM). The API shapes
 are modeled on Go `crypto/cipher` AEAD (BSD-3-Clause) and OpenSSL EVP AEAD
-(Apache-2.0). Test vectors are the NIST SP 800-38D and McGrew-Viega GCM vectors.
+(Apache-2.0). Test vectors are the NIST SP 800-38D and McGrew-Viega GCM vectors,
+plus independently generated reference-GCM known answers covering key, nonce,
+message, and AAD boundaries.
