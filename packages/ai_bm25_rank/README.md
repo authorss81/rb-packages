@@ -224,6 +224,9 @@ rb test tests/ai_bm25_rank_test.rbl
 rb test tests/ai_bm25_rank_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice3_test.rbl
 rb test tests/ai_bm25_rank_slice3_edge_test.rbl
+rb test tests/ai_bm25_rank_slice3_extra_test.rbl
+rb test tests/ai_bm25_rank_slice3_hardening_extra_test.rbl
+rb test tests/ai_bm25_rank_slice3_alias_edge_test.rbl
 rb test tests/ai_bm25_rank_stress_test.rbl
 ```
 

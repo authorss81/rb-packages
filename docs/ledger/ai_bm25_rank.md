@@ -83,14 +83,39 @@ New `tests/ai_bm25_rank_slice3_extra_test.rbl` (5 tests):
   ranking, whitespace-only IDF terms with corpus validation, and canonical
   `stopwords` precedence over its `stop_words` alias.
 
+New `tests/ai_bm25_rank_slice3_hardening_extra_test.rbl` (12 tests):
+
+- `b` boundaries `0`/`1`, `k1` zero saturation, `limit` zero, comma-separated
+  stopword strings, malformed stopword containers, negative float limits,
+  non-record options for `idf`, empty token-list documents with stable
+  zero-score ordering, option validation precedence over corpus scanning,
+  multi-token list IDF rejection, deterministic repeated tokenization, and
+  preservation of original corpus document objects in ranking output.
+
+New `tests/ai_bm25_rank_slice3_alias_edge_test.rbl` (7 tests):
+
+- Canonical option precedence when the canonical value is `0` or `no`
+  (`limit`, `lowercase`, `keep_numbers`, `use_idf`, `b`), `nothing` fallback
+  to aliases (`lower`, `keep_numeric`, `top_k`, `idf`, `b_param`), empty-query
+  ranking with stable ties and limits, fully filtered frequency records, IDF
+  text/list agreement under filtering, duplicate-query score invariance, and
+  canonical `stopwords` precedence over `stop_words`/`stop`.
+
 ## Verification
 
 - `rb test` per file: original 92/92, canonical 13/13, hardening 21/21,
-  slice3 12/12, slice3 edge 19/19, slice3 extra 5/5, stress 3/3 — all passing
-  (165 tests across 7 files).
-- `bash ops-core/verify.sh ai_bm25_rank .` (run from the target repo):
-  exit 0 across all 7 test files.
+  slice3 12/12, slice3 edge 19/19, slice3 extra 5/5, slice3 hardening extra
+  12/12, slice3 alias edge 7/7, stress 3/3 — all passing (184 tests across
+  9 files).
+- `bash ops-core/verify.sh ai_bm25_rank` (run from the target repo with
+  `ops-core` available on the orchestrator path): exit 0 across all 9 test
+  files.
 - `rb lint` passes for the source and all test files.
+
+Re-verified during the auto-remediation pass on 2026-12-10: the delta gate
+reported `[PASS] Package 'ai_bm25_rank' passed delta verification (9 test
+file(s))` with exit code 0. No remaining blocker required a `[BLOCKED_BY_CORE]`
+entry.
 
 ## Known limitation
 
