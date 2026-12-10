@@ -133,20 +133,31 @@ module media_audio_resample
         give back mar_fw_width
     end
     to _mar_output_length(count, source_rate, target_rate)
+        if not _mar_is_finite(count) then
+            _mar_fail("count must be a non-negative whole number")
+        end
+        if not _mar_is_whole(count) then
+            _mar_fail("count must be a non-negative whole number")
+        end
+        if count < 0 then
+            _mar_fail("count must be a non-negative whole number")
+        end
+        set mar_ol_source to _mar_rate(source_rate, "source_rate")
+        set mar_ol_target to _mar_rate(target_rate, "target_rate")
         if count is 0 then
             give back 0
         end
-        if source_rate is target_rate then
+        if mar_ol_source is mar_ol_target then
             if count > MAR_MAX_OUTPUT then
                 _mar_fail("output length must be at most " + to_text(MAR_MAX_OUTPUT) + " samples")
             end
             give back count
         end
         set mar_ol_limit to MAR_MAX_OUTPUT / count
-        if target_rate > source_rate * mar_ol_limit then
+        if mar_ol_target > mar_ol_source * mar_ol_limit then
             _mar_fail("output length must be at most " + to_text(MAR_MAX_OUTPUT) + " samples")
         end
-        set mar_ol_value to math.round(count * (target_rate / source_rate))
+        set mar_ol_value to math.round(count * (mar_ol_target / mar_ol_source))
         if mar_ol_value > MAR_MAX_OUTPUT then
             _mar_fail("output length must be at most " + to_text(MAR_MAX_OUTPUT) + " samples")
         end
@@ -156,16 +167,28 @@ module media_audio_resample
         give back mar_ol_value
     end
     to _mar_check_total_output(count, width, source_rate, target_rate)
+        set mar_ct_width to _mar_bounded_count(width, "width", MAR_MAX_CHANNELS)
         set mar_ct_out_count to _mar_output_length(count, source_rate, target_rate)
         if mar_ct_out_count > 0 then
-            if width * mar_ct_out_count > MAR_MAX_OUTPUT then
+            if mar_ct_width * mar_ct_out_count > MAR_MAX_OUTPUT then
                 _mar_fail("output must contain at most " + to_text(MAR_MAX_OUTPUT) + " samples")
             end
         end
         give back mar_ct_out_count
     end
     to _mar_check_sinc_work(out_count, radius, width)
-        if out_count * width * (2 * radius) > MAR_MAX_SINC_WORK then
+        if not _mar_is_finite(out_count) then
+            _mar_fail("sinc work output count must be a non-negative whole number")
+        end
+        if not _mar_is_whole(out_count) then
+            _mar_fail("sinc work output count must be a non-negative whole number")
+        end
+        if out_count < 0 then
+            _mar_fail("sinc work output count must be a non-negative whole number")
+        end
+        set mar_csw_radius to _mar_bounded_count(radius, "zero_crossings", MAR_MAX_KERNEL_RADIUS)
+        set mar_csw_width to _mar_bounded_count(width, "width", MAR_MAX_CHANNELS)
+        if out_count * mar_csw_width * (2 * mar_csw_radius) > MAR_MAX_SINC_WORK then
             _mar_fail("sinc kernel work must be at most " + to_text(MAR_MAX_SINC_WORK) + " sample taps")
         end
         give back nothing
@@ -248,6 +271,9 @@ module media_audio_resample
         give back _mar_resample_linear_mono_raw(_mar_samples(samples, "samples"), mar_rl_source, mar_rl_target)
     end
     to _mar_sinc(value)
+        if not _mar_is_finite(value) then
+            _mar_fail("sinc argument must be a finite number")
+        end
         if value is 0 then
             give back 1
         end
@@ -255,7 +281,11 @@ module media_audio_resample
         give back math.sin(mar_sc_angle) / mar_sc_angle
     end
     to _mar_sinc_window(distance, radius)
-        set mar_sw_ratio to math.abs(distance) / radius
+        if not _mar_is_finite(distance) then
+            _mar_fail("sinc distance must be a finite number")
+        end
+        set mar_sw_radius to _mar_bounded_count(radius, "zero_crossings", MAR_MAX_KERNEL_RADIUS)
+        set mar_sw_ratio to math.abs(distance) / mar_sw_radius
         if mar_sw_ratio >= 1 then
             give back 0
         end
@@ -462,9 +492,10 @@ module media_audio_resample
         give back mar_cc_out
     end
     to _mar_frame_count(samples, channels)
+        set mar_fc_channels to _mar_bounded_count(channels, "channels", MAR_MAX_CHANNELS)
         if _mar_is_frames(samples) then
             for each mar_fc_frame in samples
-                if length(mar_fc_frame) is not channels then
+                if length(mar_fc_frame) is not mar_fc_channels then
                     _mar_fail("each frame must contain channels samples")
                 end
             end
@@ -474,10 +505,10 @@ module media_audio_resample
             give back length(samples)
         end
         set mar_fc_values to _mar_samples(samples, "samples")
-        if length(mar_fc_values) % channels is not 0 then
+        if length(mar_fc_values) % mar_fc_channels is not 0 then
             _mar_fail("samples length must be a multiple of channels")
         end
-        give back length(mar_fc_values) / channels
+        give back length(mar_fc_values) / mar_fc_channels
     end
     to audio_duration(samples, sample_rate, channels)
         set mar_ad_rate to _mar_rate(sample_rate, "sample_rate")

@@ -298,3 +298,91 @@ Redblue with no FFI, shims, placeholders, or TODOs.
   thirteen test files passing (222 total tests including preserved `.rb`
   suites and canonical `.rbl` mirrors).
 - No `[BLOCKED_BY_CORE]` items.
+
+---
+
+# media_audio_resample — Slice 3 Final Edge Boundary Hardening
+
+Package: `packages/media_audio_resample` (pkg-media-172)
+Scope: final residual verification pass. All existing public APIs and every
+previously delivered suite (`.rb`, `.rbl`, and Slice 3 additions) are preserved
+unchanged. No source changes were required; the existing guards already satisfy
+the documented boundaries. The package remains pure Redblue with no FFI,
+shims, placeholders, or TODOs.
+
+## Tests
+
+- `tests/media_audio_resample_slice3_final_edge_test.rbl` — 6 new tests:
+  `_mar_rate` accepts the exact `MAR_MIN_RATE`/`MAR_MAX_RATE` boundaries and
+  rejects values just outside them; `_mar_count`/`_mar_bounded_count` accept
+  the exact channel and kernel-radius caps and reject one past them; the
+  output-length and total-output caps are accepted exactly and rejected one
+  over without allocating; the sinc work cap is accepted exactly at
+  `MAR_MAX_SINC_WORK` taps and rejected one tap over; the raw frame converter
+  handles near-cap upmixing to 256 channels and uneven downmixes; and the
+  maximum kernel radius stays finite for both upsampling and downsampling.
+
+## Verification
+
+- `rb test packages/media_audio_resample/tests/media_audio_resample_slice3_final_edge_test.rbl`:
+  6/6 passing.
+- `bash ops-core/verify.sh media_audio_resample target-repo`: exit 0, all
+  fourteen test files passing (228 total tests including preserved `.rb`
+  suites and canonical `.rbl` mirrors).
+- No `[BLOCKED_BY_CORE]` items.
+
+---
+
+# media_audio_resample — Slice 3 Validation Matrix Hardening
+
+Package: `packages/media_audio_resample` (pkg-media-172)
+Scope: close the last exported-helper validation gaps and add a validation
+matrix that exercises malformed arguments for every remaining low-level helper.
+All public APIs, existing `.rb` suites, canonical `.rbl` mirrors, and prior
+Slice 3 suites are preserved unchanged. The package remains pure Redblue with
+no FFI, shims, placeholders, or TODOs.
+
+## Source changes
+
+`src/media_audio_resample.rbl` (mirrored byte-for-byte to
+`src/media_audio_resample.rb` and `modules/media_audio_resample.rb`):
+
+- `_mar_output_length` now validates its own `count` as a non-negative whole
+  number and both rates through `_mar_rate`. Direct calls with negative or
+  fractional counts, malformed rates, or an invalid zero-rate pair now raise
+  package-prefixed runtime errors instead of producing a result.
+- `_mar_check_total_output` validates `width` through `_mar_bounded_count`, so
+  zero, fractional, negative, and over-cap widths are rejected before the
+  output cap multiplication.
+- `_mar_check_sinc_work` validates its output count, kernel radius, and width
+  before estimating taps, preventing malformed direct calls from bypassing the
+  work cap arithmetic.
+- `_mar_frame_count` validates `channels` through `_mar_bounded_count`, closing
+  the direct-call modulo-by-zero path for zero channel counts and rejecting
+  over-cap or fractional widths before frame traversal.
+- `_mar_sinc` rejects non-finite arguments, and `_mar_sinc_window` rejects a
+  non-finite distance or an invalid radius before dividing by the radius.
+- Internal callers already passed validated values, so public outputs, shapes,
+  ordering, caps, and numeric results for every valid input are unchanged.
+
+## Tests
+
+- `tests/media_audio_resample_slice3_validation_matrix_test.rbl` — 8 new tests:
+  frame-count helper channel/shape validation; output-length helper count/rate
+  validation including invalid equal-rate pairs; total-output helper width and
+  rate validation; sinc-work helper count/radius/width validation with exact
+  boundary acceptance; sinc kernel argument rejection with valid interpolation
+  vectors; public-call input immutability after rejected rates, radii, and
+  channels; resampler output-length parity across a rate matrix; and channel
+  conversion frame-count preservation across a width matrix in both flat and
+  frame shapes.
+- Existing suites and mirrors are untouched.
+
+## Verification
+
+- `rb test packages/media_audio_resample/tests/media_audio_resample_slice3_validation_matrix_test.rbl`:
+  8/8 passing.
+- `bash ops-core/verify.sh media_audio_resample target-repo`: exit 0, all
+  fifteen test files passing (236 total tests including preserved `.rb`
+  suites and canonical `.rbl` mirrors).
+- No `[BLOCKED_BY_CORE]` items.

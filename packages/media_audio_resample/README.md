@@ -133,6 +133,13 @@ malformed containers, non-finite or out-of-range rates, and zero, fractional,
 or over-cap radii raise package-prefixed runtime errors instead of producing
 degenerate output.
 
+The remaining exported validation helpers are also self-checking. Frame counts
+reject zero, fractional, or over-cap channel widths; output-length and
+total-output helpers reject malformed counts, rates, and widths; sinc-work
+checks reject malformed output counts, radii, and widths; and the sinc kernel
+helpers reject non-numeric arguments and invalid radii. This keeps every
+reachable helper from surfacing a raw VM arithmetic or indexing error.
+
 ## Attribution
 
 The resampling semantics follow the widely used approaches in librosa
@@ -181,3 +188,12 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   validation for malformed samples, rates, and radii; agreement with the
   public resamplers on valid inputs; output and sinc work caps; and input
   immutability.
+- `media_audio_resample_slice3_final_edge_test.rbl` — exact safety-cap
+  boundaries for rates, channel counts, kernel radii, output length, total
+  output, and sinc work, plus near-cap frame conversion and maximum-radius
+  finiteness.
+- `media_audio_resample_slice3_validation_matrix_test.rbl` — frame-count,
+  output-length, total-output, sinc-work, and sinc-kernel helper validation;
+  rejection of malformed counts, widths, rates, radii, and kernel arguments;
+  input immutability on rejected public calls; resampler length parity across
+  a rate matrix; and frame-count preservation across channel widths.
