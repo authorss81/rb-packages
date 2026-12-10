@@ -12,6 +12,11 @@ module net_hostname_validate
     constant NHV_MAX_INPUT_TEXT to 1024
     constant NHV_MAX_LABEL_OCTETS to 63
     constant NHV_MAX_NAME_OCTETS to 253
+    // An A-label is "xn--" plus a Punycode suffix that is never shorter than
+    // the mapped U-label it represents, so any mapped label longer than this
+    // can only produce an A-label above the 63-octet limit. Rejecting it up
+    // front bounds Punycode work on very long Unicode labels.
+    constant NHV_MAX_PUNY_INPUT_CHARS to 59
     constant NHV_ASCII_WHITESPACE to " \t\n\r"
     // Bounds for Punycode arithmetic. A valid A-label can only represent a
     // code point in 0..0x10FFFF, so an accumulated delta above this bound can
@@ -926,6 +931,13 @@ module net_hostname_validate
                 if lta_mapped is nothing then
                     give back nothing
                 end
+                // Mirror the U-label mapped-length bound on the A-label path.
+                // A valid suffix is at most 59 octets, so a decoded label
+                // longer than that cannot round-trip. This bounds Punycode
+                // re-encoding work even before the canonicality comparison.
+                if length(lta_mapped) > NHV_MAX_PUNY_INPUT_CHARS then
+                    give back nothing
+                end
                 if nhv_all_ascii_codepoints(nhv_codepoints(lta_mapped)) then
                     give back nothing
                 end
@@ -982,6 +994,9 @@ module net_hostname_validate
             end
         end
         if nhv_all_ascii_codepoints(lta_mapped_codes) then
+            give back nothing
+        end
+        if length(lta_mapped) > NHV_MAX_PUNY_INPUT_CHARS then
             give back nothing
         end
         if starts_with(lta_mapped, "xn--") then

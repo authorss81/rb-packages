@@ -1,4 +1,4 @@
-# net_hostname_validate — Slice 2 / Slice 3 / Slice 3.1 Hardening Ledger
+# net_hostname_validate — Slice 2 / Slice 3 / Slice 3.4 Hardening Ledger
 
 Package: `packages/net_hostname_validate` (pkg-net-178)
 Concept: `net_net_hostname_validate`
@@ -9,6 +9,101 @@ compliance, and bounded stress testing. All earlier public APIs
 `hostname_to_ascii`) and every earlier test are preserved unchanged. The package
 remains pure Redblue with no FFI, native shims, external processes, or
 placeholder markers.
+
+## Slice 2 edge-case acceptance hardening record
+
+`src/net_hostname_validate.rb`:
+
+- Mirrored the mapped-length bound on the A-label decode path. After an `xn--`
+  suffix is decoded and UTS46-mapped, a mapped label longer than
+  `NHV_MAX_PUNY_INPUT_CHARS` is rejected before the Punycode canonicality
+  re-encode. This is defense in depth for the same 59-character bound already
+  enforced on the U-label path and keeps decoder-to-encoder work bounded.
+  Public behavior and every accepted input are unchanged. Version bumped to
+  0.3.5.
+
+`tests/net_hostname_validate_slice2_hardening_test.rbl` (6 tests) adds:
+
+- Uniform non-text (`nothing`, integers, decimal, booleans) and empty or
+  whitespace-only rejection across all four public APIs.
+- An exhaustive printable two-character `xn--` suffix fuzz (all non-dot ASCII
+  pairs in `0x20..0x7E`) asserting that every accepted label is canonical,
+  idempotent, case-insensitive, splittable, and normalizable, and that every
+  rejection is consistent across the other three APIs.
+- Label edge-hyphen and separator placement, including reserved positions 3/4,
+  dot-adjacent hyphens, bare `-`/`--`, and valid interior hyphen forms.
+- Root and trailing-dot semantics for relative, absolute, ASCII, and IDN names,
+  including double-trailing-dot rejection across every API.
+- Mixed-case ASCII and A-label canonicalization/idempotence, including a
+  mixed-case `xn--Bcher-KVA` suffix.
+- Narrow ASCII whitespace trimming (space, tab, CR, LF only) with vertical tab,
+  form feed, non-breaking space, NUL, DEL, C0 controls, and embedded tab/newline
+  rejection.
+
+Slice 2 acceptance verification:
+
+- `rb test tests/net_hostname_validate_slice2_hardening_test.rbl`: 6/6 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (10 test file(s)).`
+- `rb lint src/net_hostname_validate.rb` and
+  `rb lint tests/net_hostname_validate_slice2_hardening_test.rbl`: exit 0 with no
+  warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3.4 spec-compliance hardening record
+
+`src/net_hostname_validate.rb`:
+
+- Added `NHV_MAX_PUNY_INPUT_CHARS` (59). A mapped U-label longer than 59
+  characters cannot produce an A-label within the 63-octet limit because an
+  A-label is `xn--` plus a Punycode suffix that is never shorter than the
+  mapped label. The Unicode path now rejects such labels before calling
+  `nhv_puny_encode`, bounding Punycode work on very long mapped labels while
+  leaving every previously accepted input unchanged. Version bumped to 0.3.4.
+
+`tests/net_hostname_validate_slice3_4_spec_test.rbl` (8 tests) adds:
+
+- Unicode case-fold expansion: `ß` and `ẞ` canonicalize to the same A-label in
+  labels, names, normalization, and trailing-dot forms, while dotted capital I,
+  dotted lowercase/uppercase I plus U+0307, and decomposed combining sequences
+  are rejected by every API.
+- Valid astral letters (Deseret, Gothic, CJK Extension B) encode to pinned
+  A-labels and satisfy every API invariant, while emoji, mathematical
+  alphanumerics, the maximum code point, tag characters, and variation
+  selectors are rejected.
+- Compatibility and confusable code points (Kelvin sign, micro sign, long s,
+  modifier letters, ligatures, Roman numerals, enclosed alphanumerics,
+  fullwidth forms, Ohm sign, Angstrom sign) are rejected, while their plain
+  base-letter equivalents remain valid and canonical.
+- Contextual joiners (ZWNJ/ZWJ), Arabic tatweel, bidi embedding/override
+  controls, and Arabic presentation forms are rejected without affecting valid
+  Arabic and Hebrew labels.
+- Astral A-labels are canonical, case-insensitive, idempotent, and
+  trailing-dot stable for Deseret, Gothic, and CJK Extension B code points.
+- The astral encoded-label boundary is exactly 63 octets: 56 repeated CJK-B
+  letters encode to `xn--` plus 59 suffix octets and are accepted, while 57
+  letters are rejected by every API.
+- A single 300-character Unicode label is rejected before Punycode encoding,
+  exercising the new mapped-length guard and the raw-input/name limits.
+- Non-RTL Unicode decimal digits (Devanagari) are accepted, canonical, and
+  idempotent, while Arabic-Indic-only labels and labels mixing RTL letters with
+  Devanagari digits are rejected by the bidi context rules.
+
+Slice 3.4 verification:
+
+- `rb test tests/net_hostname_validate_slice3_4_spec_test.rbl`: 8/8 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (9 test file(s)).`
+- `rb lint src/net_hostname_validate.rb` and
+  `rb lint tests/net_hostname_validate_slice3_4_spec_test.rbl`: exit 0 with no
+  warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
 
 ## Slice 3.3 UTF-8 boundary hardening record
 

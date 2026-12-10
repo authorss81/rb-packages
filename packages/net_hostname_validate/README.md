@@ -120,7 +120,9 @@ net_hostname_validate.hostname_is_valid(" bad.example")      // no
   deeply nested digit runs cannot overflow the integer arithmetic or force
   unbounded work.
 - Named constants enforce the 63-octet label and 253-octet name limits for
-  both ASCII labels and encoded Unicode A-labels.
+  both ASCII labels and encoded Unicode A-labels. A mapped U-label longer than
+  59 characters is rejected before Punycode encoding because it cannot fit in
+  a 63-octet A-label.
 - UTF-8 decoding validates lead and continuation bytes, rejects overlong
   sequences and surrogate code points, and treats any invalid code unit as a
   forbidden character instead of decoding it into an LDH byte.
@@ -133,11 +135,13 @@ Run from the package directory:
 rb test tests/net_hostname_validate_test.rb
 rb test tests/net_hostname_validate_hardening_test.rbl
 rb test tests/net_hostname_validate_edge_test.rbl
+rb test tests/net_hostname_validate_slice2_hardening_test.rbl
 rb test tests/net_hostname_validate_slice3_test.rbl
 rb test tests/net_hostname_validate_slice3_matrix_test.rbl
 rb test tests/net_hostname_validate_slice3_extra_test.rbl
 rb test tests/net_hostname_validate_slice3_stress_test.rbl
 rb test tests/net_hostname_validate_slice3_utf8_test.rbl
+rb test tests/net_hostname_validate_slice3_4_spec_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -145,6 +149,13 @@ Cyrillic, CJK, Hangul, Vietnamese, Thai), bidi first-strong and
 digit-context rules, Unicode dash/punctuation/symbol and control/format
 rejection, trailing-dot handling for IDNs, normalization idempotence, and
 multi-label Unicode stress against the 253-octet total-name limit.
+
+The slice 2 hardening suite adds uniform non-text and empty-input rejection
+across every public API, an exhaustive printable two-character A-label suffix
+fuzz for internal consistency and error-path safety, label hyphen/separator
+edge placement, root and trailing-dot semantics, mixed-case A-label
+canonicalization, and narrow ASCII whitespace trimming with raw control-byte
+rejection.
 
 The slice 3 suite adds label/name boundary matrices (including the maximum
 127-label name), reserved-hyphen and A-label canonicality checks, Punycode
@@ -183,6 +194,14 @@ multi-byte text matches its literal form, and that C1 controls, Unicode spaces,
 format characters, private-use and noncharacter code points, symbols, and
 disallowed astral letters are rejected at label edges, in the middle of a name,
 and inside `xn--` suffixes by every public API.
+
+The slice 3.4 spec suite locks in Unicode case-fold behavior (`ß`/`ẞ` collapse
+to one A-label while dotted capital I and decomposed combining sequences are
+rejected), valid astral letters versus astral symbols and tags, compatibility
+and confusable code points, contextual joiners, bidi controls and presentation
+forms, canonical uppercase astral A-labels, the exact 63-octet encoded astral
+label boundary, single overlong Unicode label rejection, and non-RTL Unicode
+decimal digit bidi context.
 
 ## License
 
