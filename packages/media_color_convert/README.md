@@ -159,6 +159,8 @@ rb test tests/media_color_convert_test.rb
 rb test tests/media_color_convert_hardening_test.rbl
 rb test tests/media_color_convert_stress_test.rbl
 rb test tests/media_color_convert_slice3_test.rbl
+rb test tests/media_color_convert_slice3_extra_test.rbl
+rb test tests/media_color_convert_slice3_gap_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
