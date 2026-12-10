@@ -149,3 +149,89 @@ PSF-licensed implementations: Python `textwrap` (PSF-2.0), Rust `textwrap`
 the POSIX `wcwidth`/`fold` conventions. The implementation remains original pure
 Redblue with no copied upstream source, C shims, FFI, native extensions,
 placeholders, or external processes.
+
+# cli_text_wrap — Slice 3 Hardening Ledger
+
+Package: `packages/cli_text_wrap` (pkg-cli-200)
+Concept: `cli_cli_text_wrap`
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and bounded stress. Every earlier source file, test file, public
+function, and behavior is preserved. The package remains pure Redblue with no
+FFI, native shims, external processes, or placeholder markers.
+
+## Source changes
+
+`src/cli_text_wrap.rbl` (mirrored byte-for-byte into `src/cli_text_wrap.rb`):
+
+- Fixed a real grapheme/escape adjacency bug. A zero-width joiner (U+200D) at a
+  cluster boundary unconditionally consumed the next code point, even when that
+  code point started an ANSI/C1 escape sequence. The consumed escape start then
+  lost its escape semantics, so following payload text (and sometimes an
+  emoji/wide character) became visible and could be wrapped or truncated. This
+  made wrapping non-idempotent for inputs such as `"^\u200d\u009f🙂"` or
+  `"😀\u200d\u001b[31mx"`. `_ctw_cluster_end` now checks whether the code point
+  after the joiner starts an escape sequence and, if so, ends the cluster at the
+  joiner without consuming the escape. Escape payloads stay atomic, true emoji
+  ZWJ sequences (family, skin tone, keycap, variation selector) still stay
+  intact, and wrap/truncate are idempotent again.
+- Replaced the repeated-concatenation indentation loop with doubling
+  (`_ctw_repeat` uses binary exponentiation), so large indentation counts are
+  expanded in logarithmic iterations instead of one iteration per space.
+- Added `MAX_INDENT = 1048576` and a catchable validation error for numeric
+  indentation above the cap, including record forms `{indent: ...}` and
+  `{prefix: ...}`. Absurd finite values such as `1.0e18` now fail immediately
+  rather than allocating or looping without bound.
+- Added an additive `version()` accessor returning the module `VERSION`
+  constant, which also removes the previous lint warning about an unused
+  constant.
+- Bumped `VERSION`, `rb.toml`, and `package.json` to `0.3.0`.
+
+No public functions, signatures, return shapes, constants, or previously valid
+inputs were removed, renamed, or altered.
+
+## Slice 3 tests
+
+New additive `.rbl` files (existing tests untouched):
+
+- `tests/cli_text_wrap_slice3_hardening_test.rbl` (6 tests): joiner-preceded
+  ESC/C1/OSC sequences stay atomic and idempotent across wrap, wrap_words and
+  truncate; true emoji joiners/modifiers remain intact; indentation is exact for
+  counts 0 through 64 and at the cap through the literal, `{indent: ...}` and
+  `{prefix: ...}` forms; the cap rejects 1,048,577 and `1.0e18` without looping;
+  a malformed argument matrix exercises every public entry point; control, wide
+  and escape adjacency round-trips losslessly.
+- `tests/cli_text_wrap_slice3_compliance_test.rbl` (7 tests): `version()`
+  contract; default width 80 boundary; display-width model for wide,
+  combining, emoji and escape content; hard breaks around controls and escapes;
+  truncation never exceeding the requested width with suffix precedence;
+  indentation normalization for spaces, text, records and zero; `wrap_words`
+  text/list agreement.
+- `tests/cli_text_wrap_slice3_stress_test.rbl` (5 tests): exhaustive 20x20
+  adjacency combinations across four widths; a 400-iteration deterministic
+  mixed-control corpus with idempotence, lossless round trip and truncation
+  stability; indentation at the full cap; a 6,000-character OSC payload next to
+  a joiner stays atomic; 400 colored and joined words keep balanced SGR state.
+
+## Slice 3 verification
+
+- Original `tests/cli_text_wrap_test.rb`: 25/25 passing, exit 0 (unchanged).
+- All Slice 2 suites: 45/45 passing, exit 0 (unchanged).
+- `tests/cli_text_wrap_slice3_hardening_test.rbl`: 6/6 passing, exit 0.
+- `tests/cli_text_wrap_slice3_compliance_test.rbl`: 7/7 passing, exit 0.
+- `tests/cli_text_wrap_slice3_stress_test.rbl`: 5/5 passing, exit 0.
+- `bash ops-core/verify.sh cli_text_wrap target-repo`: exit 0,
+  `[PASS] Package 'cli_text_wrap' passed delta verification (10 test file(s)).`
+- `rb lint` on the canonical source, mirrored source, and all Slice 3 `.rbl`
+  tests: exit 0 with no warnings.
+
+No core blocker was encountered: the package compiles and runs with Redblue
+v0.16.1, so no `[BLOCKED_BY_CORE]` entry is required.
+
+## Attribution
+
+Slice 3 behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
+`textwrap` (MIT/Apache-2.0), Go `muesli/reflow/wordwrap` (MIT), npm `wordwrap`
+(MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
+original pure Redblue with no copied upstream source, C shims, FFI, native
+extensions, placeholders, or external processes.

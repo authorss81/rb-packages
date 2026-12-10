@@ -32,6 +32,14 @@ package root or the workspace root.
 
 ## Public functions
 
+### `version()`
+
+Returns the package version as text (`"0.3.0"` in this release).
+
+```redblue
+expect T.version() to be "0.3.0"
+```
+
 ### `wrap_text(text, width)`
 
 Greedily wraps each logical line of `text` to `width` display columns. Returns
@@ -83,7 +91,9 @@ expect T.wrap_words([], 10) to be []
 Prefixes every line of `text`. `prefix` can be a literal text prefix, a whole
 number of spaces, or a record such as `{prefix: "> "}` or `{indent: 4}`.
 `\r\n` and `\r` are normalized to `\n`. A trailing newline is preserved without
-adding a phantom indented line after it. An empty string stays empty.
+adding a phantom indented line after it. An empty string stays empty. Numeric
+indentation is capped at 1,048,576 spaces; larger finite counts fail with a
+catchable error instead of allocating or looping without bound.
 
 ```redblue
 expect T.indent_text("a\nb", 2) to be "  a\n  b"
@@ -115,10 +125,13 @@ expect T.truncate_text("hello world", 0) to be ""
 
 All four functions validate their inputs and raise a Redblue runtime error for
 malformed text, non-text word entries, negative widths, fractional widths,
-non-finite widths, or invalid prefixes. Wrapping widths must be at least 1.
-Slice 2 hardening also makes trailing carriage returns, unterminated escape
-tails, very large finite widths, C0 whitespace, and malformed option records
-deterministic instead of raising an internal slicing error or hanging.
+non-finite widths, invalid prefixes, or numeric indentation above 1,048,576
+spaces. Wrapping widths must be at least 1. Slice 2 hardening also makes
+trailing carriage returns, unterminated escape tails, very large finite widths,
+C0 whitespace, and malformed option records deterministic instead of raising an
+internal slicing error or hanging. Slice 3 hardening keeps a zero-width joiner
+from absorbing a following ANSI or C1 escape sequence into a grapheme cluster,
+so escape payloads stay atomic and wrapping/truncation remain idempotent.
 
 ## Attribution
 

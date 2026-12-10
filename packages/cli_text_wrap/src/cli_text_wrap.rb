@@ -1,7 +1,8 @@
 // cli_text_wrap - pure Redblue terminal text wrapping helpers.
 //
-// The package exposes four small functions:
+// The package exposes five small functions:
 //
+//   version()                    return the package version
 //   wrap_text(text, width)       wrap a paragraph, returning text with newlines
 //   wrap_words(words, width)     greedily pack words into a list of lines
 //   indent_text(text, prefix)    prefix every line with indentation
@@ -13,8 +14,9 @@
 // Wrapping is greedy and never loses, reorders, or expands words. Explicit
 // newlines are treated as hard line breaks.
 module cli_text_wrap
-    constant VERSION to "0.2.0"
+    constant VERSION to "0.3.0"
     constant DEFAULT_WIDTH to 80
+    constant MAX_INDENT to 1048576
     constant ELLIPSIS to "…"
     constant WHITESPACE to " \t\n\r\u000b\u000c"
     constant CTW_ESC to "\u001b"
@@ -92,12 +94,22 @@ module cli_text_wrap
         give back fallback
     end
 
+    to version()
+        give back VERSION
+    end
+
     to _ctw_repeat(character, count)
         set ctw_rep_text to ""
-        set ctw_rep_index to 0
-        while ctw_rep_index < count
-            set ctw_rep_text to ctw_rep_text + character
-            set ctw_rep_index to ctw_rep_index + 1
+        set ctw_rep_chunk to character
+        set ctw_rep_remaining to count
+        while ctw_rep_remaining > 0
+            if ctw_rep_remaining % 2 is 1 then
+                set ctw_rep_text to ctw_rep_text + ctw_rep_chunk
+            end
+            set ctw_rep_remaining to math.floor(ctw_rep_remaining / 2)
+            if ctw_rep_remaining > 0 then
+                set ctw_rep_chunk to ctw_rep_chunk + ctw_rep_chunk
+            end
         end
         give back ctw_rep_text
     end
@@ -738,8 +750,12 @@ module cli_text_wrap
                 else if ctw_ce_code is 8205 then
                     set ctw_ce_end to ctw_ce_end + 1
                     if ctw_ce_end < length(value) then
-                        set ctw_ce_end to ctw_ce_end + 1
-                        set ctw_ce_more to yes
+                        if _ctw_ansi_end(value, ctw_ce_end) > ctw_ce_end then
+                            set ctw_ce_more to no
+                        else
+                            set ctw_ce_end to ctw_ce_end + 1
+                            set ctw_ce_more to yes
+                        end
                     end
                 end
             end
@@ -997,7 +1013,11 @@ module cli_text_wrap
 
     to _ctw_indent_prefix(value)
         if is_number(value) then
-            give back _ctw_repeat(" ", _ctw_whole(value, "indent", 0))
+            set ctw_ip_count to _ctw_whole(value, "indent", 0)
+            if ctw_ip_count > MAX_INDENT then
+                _ctw_fail("indent must be at most " + to_text(MAX_INDENT))
+            end
+            give back _ctw_repeat(" ", ctw_ip_count)
         end
         if is_text(value) then
             give back value
