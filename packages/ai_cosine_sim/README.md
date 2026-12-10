@@ -165,10 +165,11 @@ rb test tests/ai_cosine_sim_test.rbl
 ```
 
 Additional hardening, edge-case, edge-path, spec-compliance, extra recovery,
-slice-3 residual, and stress suites live beside it as
+slice-3 residual, final hardening, and stress suites live beside it as
 `*_hardening_test.rbl`, `*_edge_cases_test.rbl`, `*_edge_paths_test.rbl`,
 `*_spec_compliance_test.rbl`, `*_extra_hardening_test.rbl`,
-`*_slice3_hardening_test.rbl`, and `*_stress_test.rbl`.
+`*_slice3_hardening_test.rbl`, `*_slice3_final_hardening_test.rbl`, and
+`*_stress_test.rbl`.
 
 ## Attribution
 

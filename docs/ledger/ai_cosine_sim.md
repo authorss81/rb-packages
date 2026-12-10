@@ -230,3 +230,54 @@ Added `tests/ai_cosine_sim_edge_paths_test.rbl` with 8 more additive tests:
   (9 test files).
 
 No core compiler or stdlib blocker affected this slice.
+
+# ai_cosine_sim — Slice 3 Final Hardening (pkg-ai-201)
+
+Scope: re-verify the delivered Slice 3 package and add a final additive
+edge-case suite. No existing source, manifest, README contract, or test was
+removed or weakened. No C/Rust FFI, shim, placeholder, or TODO was added.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice3_final_hardening_test.rbl` with 15 additive
+tests:
+
+- a `nothing` limit alias still validates a later text, negative, or fractional
+  alias and rejects it
+- vector-path candidates ignore unrelated (including invalid) `score` fields,
+  while `embedding` still outranks `vec` per the documented alias order
+- oversized vectors in `vector`, `embedding`, and `vec` record aliases are all
+  rejected before scoring
+- raw-score mode preserves stable descending order across interleaved numbers
+  and pre-scored records, including under a `top_k` truncation
+- fractional-free floating limits such as `2.0`, `0.0`, `3.0`, and `1.0` are
+  accepted as whole numbers in both vector and raw-score modes
+- unknown-only option records (including `{}`) remain unlimited
+- subnormal identical, opposite, and orthogonal cosine pairs stay clamped and a
+  mixed-scale subnormal/huge dot product resolves to its finite value
+- the first valid limit alias wins even when a later alias is invalid, and
+  all-`nothing` aliases fall through to a later valid alias
+- huge finite whole-number limits such as `1e308` behave as unlimited in both
+  vector and raw-score modes without overflowing the truncation path
+- candidate alias priority holds across all three fields (`vector`, then
+  `embedding`, then `vec`) when every alias carries a different direction
+- raw-score mode rejects nested-list rows and records without a score, while
+  pre-scored records keep their metadata and original scores untouched
+- vector mode rejects records that carry only a `score` and rejects zero
+  candidate vectors instead of returning a silently wrong rank
+- empty raw-score lists return `[]` for valid limits but still validate and
+  reject a negative limit
+- tie order stays stable across interleaved numeric scores and pre-scored
+  records with identical values
+- an empty `vector` alias is rejected instead of falling through to a valid
+  `embedding` alias
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice3_final_hardening_test.rbl`: 15/15 passing.
+- Full package `rb test` set: 189/189 passing, exit 0 (174 previous tests + 15
+  final-hardening tests).
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (10 test files).
+
+No core compiler or stdlib blocker affected this slice.
