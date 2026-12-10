@@ -9,6 +9,36 @@ function, and test assertion from the Slice 2 snapshot is preserved unchanged.
 The package remains pure Redblue with no FFI, native shims, external processes,
 placeholders, or TODOs. No `[BLOCKED_BY_CORE]` condition was encountered.
 
+## Slice 3 additional edge coverage (pkg-ai-181 re-verification)
+
+Re-verified the delivered package against
+`ops-core/verify.sh ai_cosine_similarity target-repo`: exit 0 (17 test files)
+before any change. No source, manifest, README contract, or earlier test was
+deleted or weakened, and no blocker was found.
+
+Added `tests/ai_cosine_similarity_slice3_additional_edge_test.rbl` with 5
+additive tests:
+
+- vector mode ignores non-numeric pre-scored candidate fields while ranking by
+  cosine score and preserving candidate metadata;
+- vector mode rejects plain-number, zero-vector, and empty-vector candidates at
+  first and last corpus positions;
+- raw-score mode accepts an integer-valued float limit, rejects a negative
+  fractional limit, honors a zero limit, falls back across a `nothing` limit
+  alias to a later `k`, and ignores unknown option fields;
+- signed-zero components behave like positive zero in dot products, norms,
+  cosine similarity, and normalization;
+- subnormal vectors normalize to unit length while preserving relative
+  magnitude, and raw-score ranking truncates maximum-finite values stably.
+
+Verification after the addition:
+
+- `rb test tests/ai_cosine_similarity_slice3_additional_edge_test.rbl`: 5/5
+  passing, exit 0.
+- `rb lint` passes for the new test file.
+- `ops-core/verify.sh ai_cosine_similarity target-repo` from the ops root:
+  exit 0 (18 test files).
+
 ## Slice 3 source change
 
 `src/ai_cosine_similarity.rbl`:
