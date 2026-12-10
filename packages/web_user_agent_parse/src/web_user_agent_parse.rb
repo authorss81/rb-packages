@@ -597,7 +597,13 @@ module web_user_agent_parse
         if _wua_has_any(lower, ["wear os", "wearos", "apple watch", "watch os", "watchos", "smartwatch", "smart watch", "gear s", "sm-r", "watch/"]) then
             give back "wearable"
         end
-        if _wua_has_any(lower, ["ipad", "tablet", "playbook", "kindle", "silk/", "nexus 7", "nexus 9", "nexus 10", "sm-t", "gt-p", "lenovo tab", "mediapad", "matepad"]) or _wua_has_token(lower, "tab2") or _wua_has_token(lower, "tab3") or _wua_has_token(lower, "tab4") then
+        if _wua_has_any(lower, ["ipad", "tablet", "playbook", "kindle", "nexus 7", "nexus 9", "nexus 10", "sm-t", "gt-p", "lenovo tab", "mediapad", "matepad"]) or _wua_has_token(lower, "tab2") or _wua_has_token(lower, "tab3") or _wua_has_token(lower, "tab4") then
+            give back "tablet"
+        end
+        // Amazon Silk is preinstalled on both Fire tablets and the Fire Phone.
+        // Only treat Silk as a tablet when the header does not explicitly say
+        // Mobile/Phone, otherwise a Fire Phone is misclassified as a tablet.
+        if text.contains(lower, "silk/") and not _wua_has_token(lower, "mobile") and not _wua_has_token(lower, "phone") then
             give back "tablet"
         end
         // Desktop-mode iPadOS advertises Macintosh plus Mobile, so it must be
@@ -701,6 +707,31 @@ module web_user_agent_parse
         give back ""
     end
 
+    // Windows Phone and Windows Mobile headers frequently include the OS
+    // version as a standalone semicolon field. A bare "8.1" or "10.0" is not a
+    // device model, so it must not leak into device_model/device_family.
+    to _wua_is_version_like(value)
+        set wua_vl_value to trim(value)
+        if length(wua_vl_value) is 0 then
+            give back no
+        end
+        if not _wua_is_digit(text.slice(wua_vl_value, 0, 1)) then
+            give back no
+        end
+        set wua_vl_dotted to no
+        set wua_vl_index to 0
+        while wua_vl_index < length(wua_vl_value)
+            set wua_vl_char to text.slice(wua_vl_value, wua_vl_index, 1)
+            if wua_vl_char is "." or wua_vl_char is "_" then
+                set wua_vl_dotted to yes
+            else if not _wua_is_digit(wua_vl_char) and wua_vl_char is not "-" and wua_vl_char is not "+" then
+                give back no
+            end
+            set wua_vl_index to wua_vl_index + 1
+        end
+        give back wua_vl_dotted
+    end
+
     to _wua_windows_phone_model(lower, raw)
         set wwa_pos to text.index_of(lower, "windows phone")
         if wwa_pos is nothing then
@@ -722,7 +753,7 @@ module web_user_agent_parse
         while wwa_index >= 0
             set wwa_part to trim(wwa_parts[wwa_index])
             set wwa_lower_part to lowercase(wwa_part)
-            if wwa_part is not "" and wwa_lower_part is not "mobile" and wwa_lower_part is not "touch" and wwa_lower_part is not "nokia" and wwa_lower_part is not "microsoft" and not starts_with(wwa_lower_part, "windows phone") and not starts_with(wwa_lower_part, "windows mobile") and not starts_with(wwa_lower_part, "iemobile") and not starts_with(wwa_lower_part, "android") and not starts_with(wwa_lower_part, "trident/") and not starts_with(wwa_lower_part, "rv:") and not starts_with(wwa_lower_part, "arm") and length(wwa_part) > 1 then
+            if wwa_part is not "" and wwa_lower_part is not "mobile" and wwa_lower_part is not "touch" and wwa_lower_part is not "nokia" and wwa_lower_part is not "microsoft" and not starts_with(wwa_lower_part, "windows phone") and not starts_with(wwa_lower_part, "windows mobile") and not starts_with(wwa_lower_part, "iemobile") and not starts_with(wwa_lower_part, "android") and not starts_with(wwa_lower_part, "trident/") and not starts_with(wwa_lower_part, "rv:") and not starts_with(wwa_lower_part, "arm") and not _wua_is_version_like(wwa_part) and length(wwa_part) > 1 then
                 give back wwa_part
             end
             set wwa_index to wwa_index - 1
@@ -802,6 +833,9 @@ module web_user_agent_parse
         if text.contains(wua_bm_model, "nothing") or starts_with(wua_bm_model, "a063") then
             give back "Nothing"
         end
+        if text.contains(wua_bm_model, "fire phone") or starts_with(wua_bm_model, "sd4930ur") then
+            give back "Amazon"
+        end
         if text.contains(wua_bm_model, "amazon") or text.contains(wua_bm_model, "kindle") or (starts_with(wua_bm_model, "kf") and length(wua_bm_model) >= 4) or (starts_with(wua_bm_model, "aft") and length(wua_bm_model) >= 4) then
             give back "Amazon"
         end
@@ -878,7 +912,10 @@ module web_user_agent_parse
         else if text.contains(lower, "nintendo") then
             set wua_dev_brand to "Nintendo"
             set wua_dev_model to "Nintendo"
-        else if text.contains(lower, "kindle") or text.contains(lower, "silk/") then
+        else if text.contains(lower, "fire phone") or text.contains(lower, "sd4930ur") then
+            set wua_dev_brand to "Amazon"
+            set wua_dev_model to "Fire Phone"
+        else if text.contains(lower, "kindle") or (text.contains(lower, "silk/") and not _wua_has_token(lower, "mobile")) then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Kindle"
         else if text.contains(lower, "android") then
@@ -901,7 +938,12 @@ module web_user_agent_parse
     // CPU detection uses token boundaries so ordinary words such as
     // "appcache", "charm", or "alarm" are not mistaken for ppc/arm.
     to _wua_cpu_arch(lower)
-        if _wua_has_token(lower, "arm64") or _wua_has_token(lower, "aarch64") or _wua_has_token(lower, "armv8") then
+        // armv8l is the 32-bit ARMv8 ABI and must be checked before the
+        // 64-bit armv8/aarch64 forms.
+        if text.contains(lower, "armv8l") then
+            give back "arm"
+        end
+        if _wua_has_token(lower, "arm64") or text.contains(lower, "aarch64") or _wua_has_token(lower, "armv8") then
             give back "arm64"
         end
         if _wua_has_token(lower, "arm") or _wua_has_token(lower, "aarch32") or text.contains(lower, "armv7") or text.contains(lower, "armv6") or text.contains(lower, "armv5") or text.contains(lower, "armeabi") then

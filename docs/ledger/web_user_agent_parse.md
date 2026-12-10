@@ -40,7 +40,9 @@ TODOs.
   checks. Ordinary words such as `appcache`, `charm`, `alarm`, and `warm` no
   longer produce false `ppc`/`arm` results, while `armv7`, `aarch32`,
   `aarch64`, `arm64-v8a`, `x86_64`, `x86-64`, `i686`, `ia64`, `ppc64le`, and
-  `PowerPC` still map to their documented architecture.
+  `PowerPC` still map to their documented architecture. The 32-bit `armv8l`
+  ABI maps to `arm` instead of `arm64`, and `aarch64` variants such as
+  `aarch64_be` map to `arm64`.
 - Device-class classification now applies boundaries to `roku`, `switch`,
   `tab2`/`tab3`/`tab4`, `phone`, `mobi`, and `mobile`. False positives such as
   `karokuk` (TV), `switchboard` (console), `notab2` (tablet), and `microphone`
@@ -58,6 +60,15 @@ TODOs.
 - Tizen, webOS, KaiOS, Symbian, Windows Phone, and Windows Mobile user agents
   are classified as `mobile` even when they omit an explicit `Mobile` token,
   so phone traffic is not left as `unknown` or `desktop`.
+- Added `_wua_is_version_like`, which rejects standalone dotted OS versions
+  such as `8.1` or `10.0` when Windows Phone/Windows Mobile model extraction
+  walks the semicolon fields. Numeric model names such as `1020` and marketing
+  names such as `Lumia 950 XL Dual SIM` are still returned.
+- Amazon Silk is no longer unconditionally treated as a tablet. When a Silk
+  header also contains an explicit `Mobile`/`Phone` token it is classified as
+  a phone, while Silk tablets without those tokens remain `tablet`. Fire Phone
+  codes (`SD4930UR`/`fire phone`) map to brand Amazon and model `Fire Phone`,
+  and the KF/AFT Kindle/Fire family continues to map to Amazon.
 - Additional well-known crawlers are recognised: Yahoo! Slurp, SeznamBot,
   Qwantify, Exabot, APIs-Google, FeedFetcher-Google, GoogleOther, and
   FacebookBot, while the existing crawler-before-browser precedence is kept.
@@ -97,8 +108,13 @@ New canonical `.rbl` suites:
   bot/Chrome/Gecko token floods, a 400-iteration deterministic LCG ASCII fuzz,
   500 repeated record-alias parses, and a locale-heavy Android comment plus a
   4,000-character version value.
+- `tests/web_user_agent_parse_slice2_regression_test.rbl` — 6 tests:
+  Windows Phone/Windows Mobile OS-version filtering (including the standalone
+  `Windows Phone; 8.1` shape and numeric model preservation), Amazon Fire Phone
+  versus Fire tablet versus Fire TV classification, desktop-mode iPadOS,
+  Android tablets without a browser token, and client/email version flags.
 
-Total: 131 tests across 6 files.
+Total: 137 tests across 7 files.
 
 ## Verification
 
@@ -109,7 +125,7 @@ bash ops-core/verify.sh web_user_agent_parse target-repo
 ```
 
 Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
-(6 test file(s))`. `rb lint` passes for the canonical source, the `.rb` mirror,
+(7 test file(s))`. `rb lint` passes for the canonical source, the `.rb` mirror,
 the module copies, and every new test file. No `[BLOCKED_BY_CORE]` items were
 encountered.
 
