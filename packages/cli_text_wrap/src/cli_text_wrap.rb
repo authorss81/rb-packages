@@ -753,8 +753,13 @@ module cli_text_wrap
                         if _ctw_ansi_end(value, ctw_ce_end) > ctw_ce_end then
                             set ctw_ce_more to no
                         else
-                            set ctw_ce_end to ctw_ce_end + 1
-                            set ctw_ce_more to yes
+                            set ctw_ce_next_code to _ctw_char_code(text.slice(value, ctw_ce_end, 1))
+                            if ctw_ce_next_code < 32 or ctw_ce_next_code is 127 or ctw_ce_next_code >= 128 and ctw_ce_next_code <= 159 then
+                                set ctw_ce_more to no
+                            else
+                                set ctw_ce_end to ctw_ce_end + 1
+                                set ctw_ce_more to yes
+                            end
                         end
                     end
                 end
@@ -1248,7 +1253,7 @@ module cli_text_wrap
         end
         set ctw_tt_ellipsis_width to _ctw_display_width(ctw_tt_ellipsis)
         if ctw_tt_ellipsis_width >= ctw_tt_width then
-            give back _ctw_take_width(ctw_tt_ellipsis, ctw_tt_width)
+            give back _ctw_close_ansi(_ctw_take_width(ctw_tt_ellipsis, ctw_tt_width))
         end
         set ctw_tt_prefix to _ctw_take_width(ctw_tt_text, ctw_tt_width - ctw_tt_ellipsis_width)
         give back _ctw_close_ansi(ctw_tt_prefix + ctw_tt_ellipsis)

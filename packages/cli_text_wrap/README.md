@@ -129,9 +129,12 @@ non-finite widths, invalid prefixes, or numeric indentation above 1,048,576
 spaces. Wrapping widths must be at least 1. Slice 2 hardening also makes
 trailing carriage returns, unterminated escape tails, very large finite widths,
 C0 whitespace, and malformed option records deterministic instead of raising an
-internal slicing error or hanging. Slice 3 hardening keeps a zero-width joiner
-from absorbing a following ANSI or C1 escape sequence into a grapheme cluster,
-so escape payloads stay atomic and wrapping/truncation remain idempotent.
+internal slicing error or hanging. A truncation suffix that alone fills the
+requested width is still closed at the end, so SGR colors and OSC 8 links never
+leak into the surrounding terminal. Slice 3 hardening keeps a zero-width joiner
+from absorbing a following ANSI, C1 or C0 escape/control sequence or hard line
+break into a grapheme cluster, so escape payloads stay atomic, hard breaks are
+preserved, and wrapping/truncation remain idempotent.
 
 ## Attribution
 

@@ -235,3 +235,66 @@ Slice 3 behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
 (MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
 original pure Redblue with no copied upstream source, C shims, FFI, native
 extensions, placeholders, or external processes.
+
+# cli_text_wrap — Slice 2 Follow-up Edge Hardening
+
+Package: `packages/cli_text_wrap` (pkg-cli-190)
+Concept: `cli_cli_text_wrap`
+
+Scope: additive follow-up hardening after re-running the package verification
+gate. All earlier source files, test files, public functions, constants and
+behaviors are preserved. No test or public API was deleted or renamed.
+
+## Source changes
+
+`src/cli_text_wrap.rbl` (mirrored byte-for-byte into `src/cli_text_wrap.rb`):
+
+- Extended the zero-width-joiner boundary rule in `_ctw_cluster_end`. A joiner
+  now stops a grapheme cluster before a following C0/C1 control character (such
+  as CR, LF, NUL or BEL) as well as before an ANSI/C1 escape sequence. A hard
+  line break or control can no longer be absorbed into the preceding cluster in
+  width-sensitive truncation paths, so cluster widths and truncation boundaries
+  stay deterministic without changing true emoji joiners/modifiers.
+- Closed ANSI state on the truncation branch where the user-supplied suffix
+  alone fills the requested width. SGR colors and OSC 8 hyperlink openings
+  inside a suffix are now terminated before returning, matching the normal
+  truncation path and preventing state leaks into the surrounding terminal.
+- No public signatures, return shapes, constants, or previously valid input
+  behaviors were removed or altered.
+
+## Tests
+
+New additive `tests/cli_text_wrap_slice2_edge_hardening_test.rbl` (6 tests):
+
+- Joiners before LF, CRLF, tab, NUL and BEL do not absorb the control; wrap,
+  wrap_words and truncate remain line-aware and idempotent at tight widths.
+- ANSI/OSC suffixes that fill or exceed the requested width are closed exactly
+  once, including plain SGR, OSC 8 links, combined openers, empty suffixes and
+  `ellipsis`/`suffix` precedence.
+- Combined SGR and OSC 8 state is closed exactly once, including already-closed
+  spans.
+- Extreme finite widths (1e18) are accepted without proportional work, and the
+  1,048,576-space indentation cap still rejects 1,048,577.
+- Option-record precedence, nested prefix records, and malformed nested records
+  raise catchable errors.
+- A deterministic 300-iteration joiner/control corpus keeps wrap, wrap_words,
+  truncate and indent idempotent.
+
+## Verification
+
+- `bash ops-core/verify.sh cli_text_wrap target-repo`: exit 0,
+  `[PASS] Package 'cli_text_wrap' passed delta verification (12 test file(s)).`
+- New edge-hardening suite: 6/6 passing, exit 0.
+- All prior canonical, Slice 2 and Slice 3 suites remain passing.
+- `rb lint` on the canonical source, mirrored source, and new test file: exit 0.
+
+No core blocker was encountered: the package compiles and runs with Redblue
+v0.16.1, so no `[BLOCKED_BY_CORE]` entry is required.
+
+## Attribution
+
+Follow-up behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
+`textwrap` (MIT/Apache-2.0), Go `muesli/reflow/wordwrap` (MIT), npm `wordwrap`
+(MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
+original pure Redblue with no copied upstream source, C shims, FFI, native
+extensions, placeholders, or external processes.
