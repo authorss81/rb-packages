@@ -270,3 +270,34 @@ Verification after this addition:
   (9 + 6 + 14 + 4 + 7 + 9 + 5 + 5 + 3 + 19 = 81 tests).
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Final conformance run (2026-12-10)
+
+Added `tests/net_email_validate_slice2_conformance_test.rbl` (5 tests) with no
+source changes and no changes to any earlier assertion. It closes the remaining
+placement and round-trip gaps:
+
+- Dot placement inside dot-atoms is checked for every length 1 through 8: dots
+  are rejected at both edges, a single interior dot is accepted at every
+  position, and doubled interior dots are rejected.
+- A 63-octet DNS label accepts an interior hyphen at every one of its 61
+  interior positions, while leading and trailing hyphens remain rejected.
+- Escaped quoted separators (`\@`, `\"`, `\\`, `\.`, `\ `, `\[`, `\]`) keep
+  `split_email`, `is_email`, and `normalize_email` aligned, including
+  normalization idempotence.
+- Normalization and splitting round-trip every supported local-part shape:
+  single-character, dotted, tagged, full atext, mixed atext, quoted spaces,
+  quoted `@`, quoted escaped quote/backslash, and quoted dot runs.
+- Over-limit dot-atoms and DNS labels still fail closed at 65- and 64-octet
+  component lengths, while legal dot-separated labels and the 253-octet domain
+  remain accepted; adding a 64-octet local part to that domain is rejected by
+  the total-address limit.
+
+Verification after this addition:
+
+- `rb test tests/net_email_validate_slice2_conformance_test.rbl`: 5/5 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_email_validate target-repo`: exit 0; all 12 test
+  files pass (9 + 5 + 6 + 6 + 14 + 4 + 7 + 9 + 5 + 5 + 3 + 19 = 92 tests).
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
