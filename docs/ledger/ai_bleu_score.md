@@ -1,0 +1,150 @@
+# ai_bleu_score — Slice 3 Hardening Ledger
+
+Package: `packages/ai_bleu_score` (pkg-ai-198)
+Concept: `ai_ai_bleu_score`
+
+Scope: read the existing pure-Redblue BLEU implementation and test suites,
+preserve every working public API and test, then extend edge-case handling,
+malformed-input rejection, specification coverage, and bounded stress. No
+C/Rust FFI, shim, placeholder, or TODO was added.
+
+## Repository state found
+
+The package already shipped a working Slice 2 implementation:
+
+- `src/ai_bleu_score.rb` and byte-identical `src/ai_bleu_score.rbl`
+- `tests/ai_bleu_score_test.rb` (25 tests)
+- `.rbl` suites for contract (11), hardening (15), specification (13), stress
+  (6), and a canonical smoke entry point (10) — 55 additional tests
+- `modules/ai_bleu_score.rb` import symlink
+- matching `package.json` and `rb.toml` metadata with BLEU attribution
+
+All 80 pre-existing tests passed before this slice. They remain unchanged and
+still pass.
+
+## Public API (unchanged)
+
+- `ngram_counts(value, n, options)`
+- `modified_precision(candidate, references, n, options)`
+- `brevity_penalty(candidate_length, reference_length, options)`
+- `bleu_score(candidate, references, options)`
+- `sentence_bleu(candidate, references, options)` (alias)
+
+Text and token-list candidates/references, documented option aliases, smoothing
+modes, per-reference clipping, and closest-reference-length selection are all
+preserved. `src/ai_bleu_score.rbl` is the canonical source and
+`src/ai_bleu_score.rb` remains byte-identical for legacy import resolution.
+
+## Source hardening
+
+- Added `MAX_REFERENCES` (100,000). A hostile list of references is now
+  rejected before any reference is tokenized, instead of walking an unbounded
+  list.
+- Added `MAX_NGRAM_WORK` (50,000,000 `windows * order` elements) and
+  `_bleu_guard_work`. Both n-gram-key generation and display n-gram generation
+  fail fast before allocating when the product of windows and order would
+  exceed the bound. A single call can no longer drive an unbounded allocation.
+- Token lists are length-checked against `MAX_TOKENS` before the copy loop, so
+  an over-limit list is rejected immediately rather than duplicated first.
+- Numeric brevity penalties are now overflow-safe. The length ratio and
+  `math.exp` are evaluated inside a recoverable block; a division overflow,
+  infinity, or NaN returns `0` instead of surfacing an arithmetic error or
+  leaking a non-finite value.
+- `brevity_penalty` now validates the options argument on the numeric-length
+  fast path too, so non-record options are rejected consistently across every
+  public entry point.
+- Replaced internal copy-on-`push` result construction with in-place `append`
+  in tokenization, reference normalization, n-gram key/list construction,
+  weight parsing, and `ngram_counts`. Large accepted inputs now build results in
+  linear time instead of quadratic list copying.
+- Added `modules/ai_bleu_score.rbl` as a canonical import symlink while keeping
+  the existing `modules/ai_bleu_score.rb` symlink and both byte-identical source
+  files.
+- Centralized the default separator and smoothing mode in named constants, and
+  added a final finiteness guard on the assembled BLEU score. If an extreme yet
+  finite weight vector drives the exponentiation to a non-finite value, the
+  score degrades to `0` instead of leaking `NaN`/infinity to the caller.
+- No result changes for any previously valid, in-limit input. The only behavior
+  changes are at the newly documented limits and for numeric extremes that
+  previously raised an arithmetic error.
+
+## Tests added
+
+`tests/ai_bleu_score_slice3_edge_test.rbl` (13 tests):
+
+- whitespace-only and empty-token candidates, single-token candidates, short
+  orders, empty candidates under every smoothing mode
+- per-reference clipping of repeated unigrams, bigrams, and trigrams
+- first-appearance n-gram ordering within custom separators
+- the options-record overload for the `n` slot of `modified_precision`
+- numeric-string weights, order-selective weights, and zero-weight orders
+- text/token-list equivalence across all four default orders
+- Unicode whitespace tokenization and opt-in case folding
+- extreme numeric brevity penalties returning finite values
+- extreme finite weight vectors that remain finite or degrade to `0`, plus a
+  weight-sum overflow rejected through the catchable error path
+- default separator and default smoothing remaining stable against explicit
+  equivalents
+
+`tests/ai_bleu_score_slice3_malformed_test.rbl` (10 tests):
+
+- candidate value shapes and non-text token entries, including nested records
+  and nested lists
+- 20 malformed reference shapes (missing, scalar, dict, empty, nested empty,
+  mixed text/list, and non-text tokens)
+- non-record options on all six public entry points, including numeric
+  `brevity_penalty`
+- non-positive, fractional, over-limit, text, boolean, container, NaN, and
+  infinite orders
+- 21 malformed weights containers, lengths, entries, signs, zero sums, and
+  numeric-string forms
+- malformed smoothing aliases, separators, and lowercase flags
+- negative and non-finite brevity lengths
+- mixed/nested reference shapes and 200 alternating rejected/accepted calls
+
+`tests/ai_bleu_score_slice3_spec_test.rbl` (11 tests):
+
+- published sentence BLEU values for unigram through 4-gram orders, including
+  weighted orders
+- independent clipping of unigram, bigram, trigram, and 4-gram precision
+- the exact brevity-penalty formula and zero-length boundary
+- closest-reference-length selection beyond the simple tie case
+- whitespace tokenization that keeps punctuation attached, plus Unicode
+  whitespace and list trimming
+- opt-in case folding
+- stable option-alias precedence (`max_n`, `weights`, `smoothing`,
+  `lowercase` before their aliases)
+- all three smoothing contracts and their relative ordering
+- manual n-gram tallies for unigram, bigram, and trigram counts
+- text-reference and token-list-reference equivalence
+- unit-interval invariants for precision, brevity penalty, raw score, and
+  `add_one` score over a mixed corpus
+
+`tests/ai_bleu_score_slice3_stress_test.rbl` (7 tests):
+
+- 10,000 repeated tokens and a 10,000-word text
+- 2,000 distinct tokens across orders 1–3 and a five-order exact score
+- 500 references through score, precision, and brevity penalty
+- exact maximum order 1024 with selective weights and a 1025 rejection
+- fast rejection of a 50,000-token/1024-order work overflow and a 100,001-entry
+  reference list, followed by a successful call
+- 200 alternating rejected/accepted calls
+
+## Verification
+
+- `rb lint` passes for the source files and all four new `.rbl` test files.
+- `ops-core/verify.sh ai_bleu_score target-repo` (run from the ops root):
+  exit 0, 10 test files, 121 tests passing — 80 preserved plus 41 new.
+- Existing `.rb` and `.rbl` source files remain byte-identical after the change.
+
+## Known limitations
+
+- `ngram_counts` displays n-grams by joining tokens with the configured
+  separator, so two different token sequences that render to the same joined
+  string share a display key. `modified_precision` and `bleu_score` use
+  length-prefixed internal keys and are not affected by this display collision.
+- The package intentionally does not normalize Unicode (NFC/NFD), so composed
+  and decomposed spellings remain distinct tokens.
+- No core compiler or stdlib blocker affected this slice. No
+  `[BLOCKED_BY_CORE]` condition was hit; every required primitive is available
+  in Redblue v0.16.1.

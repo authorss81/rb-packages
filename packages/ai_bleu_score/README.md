@@ -126,6 +126,21 @@ Options:
 
 `sentence_bleu` is a convenience alias for `bleu_score`.
 
+## Limits
+
+Inputs are bounded so a single untrusted call cannot force unbounded work. All
+limits fail through the same catchable package errors as malformed input.
+
+- text candidates and references: at most 16,000,000 characters
+- token lists: at most 1,000,000 tokens
+- n-gram order: at least 1 and at most 1024
+- references: at most 100,000 entries
+- n-gram generation: at most 50,000,000 `(windows * order)` elements per call
+
+Numeric `brevity_penalty` values are also checked for finiteness. If the length
+ratio would overflow or produce a non-finite value, the penalty is `0` rather
+than leaking an infinity or raising an arithmetic error.
+
 ## Error behavior
 
 The following conditions raise a catchable Redblue runtime error:
@@ -138,6 +153,7 @@ The following conditions raise a catchable Redblue runtime error:
 - a weights value that is not a list/text, has the wrong length, is not numeric,
   is negative, or sums to zero
 - an unknown smoothing mode
+- an input over any of the documented limits above
 
 Use `try`/`catch` when input is untrusted.
 
@@ -153,10 +169,20 @@ expect caught to be yes
 
 ## Tests
 
-Run the package tests from this directory:
+Run the package tests from this directory. The canonical `.rbl` suites cover
+nominal, contract, hardening, specification, edge, malformed-input, and stress
+cases; the legacy `.rb` suite remains supported.
 
 ```sh
+rb test tests/ai_bleu_score_test.rbl
+rb test tests/ai_bleu_score_slice3_edge_test.rbl
 rb test tests/ai_bleu_score_test.rb
+```
+
+The full delta gate runs every `.rbl`/`.rb` file under `tests/`:
+
+```sh
+ops-core/verify.sh ai_bleu_score target-repo
 ```
 
 ## Attribution

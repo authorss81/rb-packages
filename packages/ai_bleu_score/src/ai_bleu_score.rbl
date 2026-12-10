@@ -20,10 +20,14 @@
 module ai_bleu_score
     constant SPLIT_PATTERN to "\\s+"
     constant DEFAULT_MAX_N to 4
+    constant DEFAULT_SEPARATOR to " "
+    constant DEFAULT_SMOOTHING to "none"
     constant FLOOR_EPSILON to 0.000000001
     constant MAX_ORDER to 1024
     constant MAX_TOKENS to 1000000
     constant MAX_TEXT_CHARS to 16000000
+    constant MAX_REFERENCES to 100000
+    constant MAX_NGRAM_WORK to 50000000
 
     to _bleu_fail(reason)
         assert(no, "ai_bleu_score: " + reason)
@@ -107,7 +111,7 @@ module ai_bleu_score
     end
 
     to _bleu_separator(options)
-        set bleu_sep_value to _bleu_option(options, ["separator", "joiner", "sep"], " ")
+        set bleu_sep_value to _bleu_option(options, ["separator", "joiner", "sep"], DEFAULT_SEPARATOR)
         if not is_text(bleu_sep_value) then
             _bleu_fail("separator must be text")
         end
@@ -140,6 +144,17 @@ module ai_bleu_score
         give back value
     end
 
+    to _bleu_guard_work(total, size)
+        if size < 1 or size > total then
+            give back nothing
+        end
+        set bleu_gw_work to (total - size + 1) * size
+        if bleu_gw_work > MAX_NGRAM_WORK then
+            _bleu_fail("n-gram generation exceeds the work limit of " + to_text(MAX_NGRAM_WORK))
+        end
+        give back nothing
+    end
+
     to _bleu_tokens(value, options, label)
         set bleu_t_opts to _bleu_options(options)
         set bleu_t_lower to _bleu_lowercase(bleu_t_opts)
@@ -150,11 +165,14 @@ module ai_bleu_score
             end
             set bleu_t_raw to regex.split(value, SPLIT_PATTERN)
         else if is_list(value) then
+            if length(value) > MAX_TOKENS then
+                _bleu_fail(label + " must contain at most " + to_text(MAX_TOKENS) + " tokens")
+            end
             for each bleu_t_item in value
                 if not is_text(bleu_t_item) then
                     _bleu_fail(label + " must be text or a list of text tokens")
                 end
-                set bleu_t_raw to push(bleu_t_raw, bleu_t_item)
+                append("bleu_t_raw", bleu_t_item)
             end
         else
             _bleu_fail(label + " must be text or a list of text tokens")
@@ -169,7 +187,7 @@ module ai_bleu_score
                 if bleu_t_lower then
                     set bleu_t_trimmed to lowercase(bleu_t_trimmed)
                 end
-                set bleu_t_out to push(bleu_t_out, bleu_t_trimmed)
+                append("bleu_t_out", bleu_t_trimmed)
             end
         end
         give back bleu_t_out
@@ -189,6 +207,9 @@ module ai_bleu_score
         end
         if length(value) is 0 then
             _bleu_fail("references must not be empty")
+        end
+        if length(value) > MAX_REFERENCES then
+            _bleu_fail("references must contain at most " + to_text(MAX_REFERENCES) + " entries")
         end
         set bleu_r_has_list to no
         set bleu_r_has_text to no
@@ -210,7 +231,7 @@ module ai_bleu_score
             if length(bleu_r_tokens) is 0 then
                 _bleu_fail("reference must not be empty")
             end
-            set bleu_r_out to push(bleu_r_out, bleu_r_tokens)
+            append("bleu_r_out", bleu_r_tokens)
         end
         give back bleu_r_out
     end
@@ -232,15 +253,16 @@ module ai_bleu_score
         if size > bleu_ng_total then
             give back bleu_ng_out
         end
+        _bleu_guard_work(bleu_ng_total, size)
         set bleu_ng_index to 0
         while bleu_ng_index + size <= bleu_ng_total
             set bleu_ng_parts to []
             set bleu_ng_offset to 0
             while bleu_ng_offset < size
-                set bleu_ng_parts to push(bleu_ng_parts, tokens[bleu_ng_index + bleu_ng_offset])
+                append("bleu_ng_parts", tokens[bleu_ng_index + bleu_ng_offset])
                 set bleu_ng_offset to bleu_ng_offset + 1
             end
-            set bleu_ng_out to push(bleu_ng_out, join(bleu_ng_parts, joiner))
+            append("bleu_ng_out", join(bleu_ng_parts, joiner))
             set bleu_ng_index to bleu_ng_index + 1
         end
         give back bleu_ng_out
@@ -255,15 +277,16 @@ module ai_bleu_score
         if size > bleu_nk_total then
             give back bleu_nk_out
         end
+        _bleu_guard_work(bleu_nk_total, size)
         set bleu_nk_index to 0
         while bleu_nk_index + size <= bleu_nk_total
             set bleu_nk_parts to []
             set bleu_nk_offset to 0
             while bleu_nk_offset < size
-                set bleu_nk_parts to push(bleu_nk_parts, tokens[bleu_nk_index + bleu_nk_offset])
+                append("bleu_nk_parts", tokens[bleu_nk_index + bleu_nk_offset])
                 set bleu_nk_offset to bleu_nk_offset + 1
             end
-            set bleu_nk_out to push(bleu_nk_out, _bleu_ngram_key(bleu_nk_parts))
+            append("bleu_nk_out", _bleu_ngram_key(bleu_nk_parts))
             set bleu_nk_index to bleu_nk_index + 1
         end
         give back bleu_nk_out
@@ -342,7 +365,23 @@ module ai_bleu_score
         if bleu_bp_c >= bleu_bp_r then
             give back 1
         end
-        give back math.exp(1 - bleu_bp_r / bleu_bp_c)
+        set bleu_bp_ok to no
+        set bleu_bp_value to 0
+        try
+            set bleu_bp_ratio to bleu_bp_r / bleu_bp_c
+            if _bleu_is_finite(bleu_bp_ratio) then
+                set bleu_bp_value to math.exp(1 - bleu_bp_ratio)
+                if _bleu_is_finite(bleu_bp_value) then
+                    set bleu_bp_ok to yes
+                end
+            end
+        catch problem
+            set bleu_bp_ok to no
+        end
+        if not bleu_bp_ok then
+            give back 0
+        end
+        give back bleu_bp_value
     end
 
     to _bleu_max_n(options)
@@ -359,7 +398,7 @@ module ai_bleu_score
         if bleu_w_raw is nothing then
             set bleu_w_index to 0
             while bleu_w_index < max_n
-                set bleu_w_out to push(bleu_w_out, 1 / max_n)
+                append("bleu_w_out", 1 / max_n)
                 set bleu_w_index to bleu_w_index + 1
             end
             give back bleu_w_out
@@ -379,7 +418,7 @@ module ai_bleu_score
             if bleu_w_value < 0 then
                 _bleu_fail("weights must not be negative")
             end
-            set bleu_w_out to push(bleu_w_out, bleu_w_value)
+            append("bleu_w_out", bleu_w_value)
             set bleu_w_total to bleu_w_total + bleu_w_value
         end
         if not _bleu_is_finite(bleu_w_total) then
@@ -392,7 +431,7 @@ module ai_bleu_score
     end
 
     to _bleu_smoothing(options)
-        set bleu_sm_raw to _bleu_option(options, ["smoothing", "smooth"], "none")
+        set bleu_sm_raw to _bleu_option(options, ["smoothing", "smooth"], DEFAULT_SMOOTHING)
         if is_text(bleu_sm_raw) then
             set bleu_sm_mode to lowercase(text.trim(bleu_sm_raw))
             if bleu_sm_mode is "none" or bleu_sm_mode is "no" or bleu_sm_mode is "method0" or bleu_sm_mode is "0" then
@@ -421,8 +460,8 @@ module ai_bleu_score
         set bleu_nc_names to []
         set bleu_nc_values to []
         for each bleu_nc_entry in bleu_nc_counts.entries
-            set bleu_nc_names to push(bleu_nc_names, bleu_nc_entry[0])
-            set bleu_nc_values to push(bleu_nc_values, bleu_nc_entry[1])
+            append("bleu_nc_names", bleu_nc_entry[0])
+            append("bleu_nc_values", bleu_nc_entry[1])
         end
         give back collections.namedtuple(bleu_nc_names, bleu_nc_values)
     end
@@ -446,10 +485,10 @@ module ai_bleu_score
     end
 
     to brevity_penalty(candidate_length, reference_length, options)
+        set bleu_bp_opts to _bleu_options(options)
         if is_number(candidate_length) and is_number(reference_length) then
             give back _bleu_bp(candidate_length, reference_length)
         end
-        set bleu_bp_opts to _bleu_options(options)
         set bleu_bp_candidate to _bleu_tokens(candidate_length, bleu_bp_opts, "candidate")
         set bleu_bp_refs to _bleu_references(reference_length, bleu_bp_opts)
         set bleu_bp_ref_length to _bleu_reference_length(length(bleu_bp_candidate), bleu_bp_refs)
@@ -499,7 +538,11 @@ module ai_bleu_score
             end
             set bleu_b_order to bleu_b_order + 1
         end
-        give back bleu_b_penalty * math.exp(bleu_b_log_sum)
+        set bleu_b_score to bleu_b_penalty * math.exp(bleu_b_log_sum)
+        if not _bleu_is_finite(bleu_b_score) then
+            give back 0
+        end
+        give back bleu_b_score
     end
 
     to sentence_bleu(candidate, references, options)
