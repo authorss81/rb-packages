@@ -39,6 +39,14 @@ with per-vector scaling, so extreme cancellation such as
 `dot_product([1e308, 1e308], [2, -1])` returns `1e308` instead of failing.
 A dot product whose true value leaves the finite range is still rejected.
 
+The overflow fallback classifies each term: products that are already finite
+are summed with magnitude partitioning and compensated expansion, while only
+overflowing products are rescaled. This keeps a small residual that survives
+after huge terms cancel, for example
+`dot_product([1e308, 1e-300, -1e308], [1e308, 1e308, 1e308])` returns `1e8`
+and `dot_product([1e308, 1e308, -1e308, -1e308], [1, 1, 1, 1])` returns `0`
+even though the naive partial sums overflow.
+
 ## API
 
 ### `dot_product(first, second)`
@@ -151,6 +159,7 @@ rb test tests/ai_cosine_similarity_edge_cases_test.rbl
 rb test tests/ai_cosine_similarity_spec_compliance_test.rbl
 rb test tests/ai_cosine_similarity_slice3_hardening_test.rbl
 rb test tests/ai_cosine_similarity_slice3_edge_test.rbl
+rb test tests/ai_cosine_similarity_slice3_residual_test.rbl
 rb test tests/ai_cosine_similarity_slice3_stress_test.rbl
 rb test tests/ai_cosine_similarity_stress_test.rbl
 ```

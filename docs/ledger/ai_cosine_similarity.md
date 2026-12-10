@@ -32,6 +32,42 @@ placeholders, or TODOs. No `[BLOCKED_BY_CORE]` condition was encountered.
 - Validation order is unchanged: non-list, empty, oversized, malformed, and
   length-mismatched vectors still fail before any numeric work.
 
+## Slice 3 residual hardening (additional)
+
+The first scale-aware fallback normalized each whole vector by its largest
+component. That lost low-order components when huge terms cancelled and a small
+product determined the finite result, for example
+`dot_product([1e308, 1e-300, -1e308], [1e308, 1e308, 1e308])` returned `0`
+instead of `1e8`.
+
+`_acs_scaled_dot` now classifies every term instead of scaling whole vectors:
+
+- Terms whose direct product is finite are collected unchanged and summed by
+  `_acs_sum_values`, a power-of-two magnitude-partitioned compensated expansion
+  (the same Shewchuk/`math.fsum` technique used by `stats_descriptive`). This
+  preserves small residuals and handles finite products whose naive partial sum
+  overflows but whose true sum cancels, such as
+  `[1e308, 1e308, -1e308, -1e308]`.
+- Only genuinely overflowing products are rescaled by the exact power-of-two
+  factor `2^-600` per factor (`2^-1200` per product). The two groups are
+  combined in the scaled domain and only rescaled back once, so the old
+  three-order multiplication fallback is no longer needed.
+- If the overflowing group cancels exactly to zero, the finite group is returned
+  at full precision, recovering `1e8` and `2e8` residuals. If the overflowing
+  group is nonzero, finite terms are mapped into the same `2^-1200` domain and
+  added before one guarded rescale.
+- Genuine overflow is still rejected, and `dot_product([1, 2, 3], [4, 5, 6])`
+  and all earlier in-range exact results are unchanged because the direct
+  compensated path still runs first.
+
+New additive test file `tests/ai_cosine_similarity_slice3_residual_test.rbl`
+covers: overflowing products that cancel leaving a low-order residual in both
+argument orders; crossed low/high terms where both residuals survive; finite
+products whose naive sum overflows but cancels to zero; finite products whose
+naive sum overflows while keeping a small residual; genuine overflow rejection
+for positive and negative finite products; and 100 repeatable residual/overflow
+iterations with isolation back to ordinary calls.
+
 ## Slice 3 tests
 
 - `tests/ai_cosine_similarity_slice3_hardening_test.rbl` — 13 additive tests:
@@ -62,12 +98,12 @@ placeholders, or TODOs. No `[BLOCKED_BY_CORE]` condition was encountered.
 
 ## Verification
 
-- `rb test` for all nine test files: 113/113 passing (38 main + 12 hardening +
+- `rb test` for all ten test files: 119/119 passing (38 main + 12 hardening +
   7 extra hardening + 13 edge cases + 5 stress + 12 spec compliance + 13 Slice 3
-  hardening + 3 Slice 3 stress + 10 Slice 3 edge), exit 0.
+  hardening + 3 Slice 3 stress + 10 Slice 3 edge + 6 Slice 3 residual), exit 0.
 - `rb lint` passes for the source and the new test files.
 - `ops-core/verify.sh ai_cosine_similarity target-repo` from the ops root:
-  exit 0 (9 test files).
+  exit 0 (10 test files).
 
 ## Slice 2 baseline
 
