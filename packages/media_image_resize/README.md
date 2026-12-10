@@ -195,6 +195,7 @@ rb test tests/media_image_resize_slice3_adversarial_test.rbl
 rb test tests/media_image_resize_slice3_contract_test.rbl
 rb test tests/media_image_resize_slice3_regression_test.rbl
 rb test tests/media_image_resize_slice3_hardening_test.rbl
+rb test tests/media_image_resize_slice3_final_edge_test.rbl
 ```
 
 The original `.rb` suites are preserved and remain runnable with the same

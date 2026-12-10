@@ -421,6 +421,7 @@ module media_image_resize
         give back mir_out
     end
     to _mir_rotate_exact(image, turns)
+        set image to _mir_normalize(image)
         if turns is 0 then
             give back _mir_copy_image(image)
         end
@@ -472,6 +473,7 @@ module media_image_resize
         give back mir_angle
     end
     to _mir_rotate_free(image, angle, expand, background)
+        set image to _mir_normalize(image)
         if not _mir_is_finite(angle) then
             _mir_fail("angle must be a finite number")
         end

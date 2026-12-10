@@ -273,3 +273,36 @@ removing or changing any public API, source file, or existing test:
   preserved `.rb` suites total 76 tests, for 217 passing tests overall.
 - `rb lint` passes for the source, the mirror, and the new suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 continuation: final edge and error-path coverage
+
+A final hardening pass made both rotation helpers self-normalizing and added
+one consolidated edge/error-path suite without removing or changing any public
+API or existing test:
+
+- `src/media_image_resize.rbl` (mirrored byte-for-byte to the preserved `.rb`
+  file) now calls `_mir_normalize` at the start of `_mir_rotate_exact` and
+  `_mir_rotate_free`. Public callers already normalize first, so valid results
+  are unchanged. Direct helper calls now accept the same record and row-list
+  input shapes as the public API, and malformed helper input raises a
+  package-prefixed validation error instead of a bare VM indexing error.
+- `tests/media_image_resize_slice3_final_edge_test.rbl` — 12 tests: rotation
+  helpers accepting raw row-list images and matching the public quarter-turn
+  result; helper rejection of non-record, empty, ragged, and incomplete images
+  with package-prefixed errors; oversized crops clipping at the last row and
+  column; crop origins at or beyond the bounds and fractional origins rejected;
+  nearest and bilinear target-area caps plus expanded-rotation area caps
+  rejected before allocation; large positive and negative angles matching
+  quarter turns and full revolutions; 256-channel pixels surviving nearest,
+  bilinear, crop, quarter-turn, and arbitrary rotation; extreme finite samples
+  remaining finite through every transform; scalar and list backgrounds keeping
+  the image pixel shape; all four public operations rejecting a broad malformed
+  image matrix cleanly; `pixels` taking precedence over `data` while row and
+  flat inputs stay equivalent; and single-pixel RGB images surviving every
+  operation.
+- `README.md` lists the new suite in the test commands.
+- `bash ops-core/verify.sh media_image_resize target-repo`: exit 0 with all 14
+  suite files passing.
+- `rb lint` passes for the canonical source, the preserved `.rb` mirror, and the
+  new suite.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
