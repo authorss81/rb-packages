@@ -1023,6 +1023,12 @@ module web_html_sanitize
             if _whs_is_space(whs_po_character) or whs_po_character is "/" or whs_po_character is ">" then
                 break
             end
+            // A character that cannot appear in a tag name makes this open tag
+            // invalid immediately. Stopping here keeps adversarial runs of
+            // unterminated "<" fragments linear instead of rescanning to EOF.
+            if not text.contains(WHS_TAG_NAME_CHARS, whs_po_character) then
+                give back nothing
+            end
             set whs_po_index to whs_po_index + 1
         end
         set whs_po_name to text.slice(source, whs_po_name_start, whs_po_index - whs_po_name_start)
@@ -1094,7 +1100,10 @@ module web_html_sanitize
                 end
             end
         end
-        give back nothing
+        // Reaching EOF without a terminator means this tag can never complete.
+        // Callers escape the remaining input once instead of retrying every
+        // following "<" against the same unterminated tail.
+        give back {unterminated: yes, stop: whs_po_total}
     end
 
     to _whs_parse_close(source, start)
@@ -1109,6 +1118,11 @@ module web_html_sanitize
             if _whs_is_space(whs_pc_character) or whs_pc_character is ">" or whs_pc_character is "/" then
                 break
             end
+            // Mirror the open-tag guard: stop at the first character that can
+            // never be part of a closing tag name so malformed runs stay linear.
+            if not text.contains(WHS_TAG_NAME_CHARS, whs_pc_character) then
+                give back nothing
+            end
             set whs_pc_index to whs_pc_index + 1
         end
         set whs_pc_name to text.slice(source, whs_pc_name_start, whs_pc_index - whs_pc_name_start)
@@ -1117,7 +1131,7 @@ module web_html_sanitize
         end
         set whs_pc_end to _whs_find_tag_end(source, start)
         if whs_pc_end is nothing then
-            give back nothing
+            give back {unterminated: yes, stop: whs_pc_total}
         end
         give back {name: whs_pc_name, stop: whs_pc_end + 1}
     end
@@ -1339,6 +1353,9 @@ module web_html_sanitize
                     if whs_san_close is nothing then
                         set whs_san_output to whs_san_output + "&lt;"
                         set whs_san_index to whs_san_index + 1
+                    else if _whs_has_field(whs_san_close, "unterminated") then
+                        set whs_san_output to whs_san_output + _whs_escape_text(_whs_unescape(_whs_slice(whs_san_source, whs_san_index, whs_san_total - whs_san_index)))
+                        set whs_san_index to whs_san_total
                     else
                         set whs_san_close_name to lowercase(whs_san_close.name)
                         if _whs_tag_allowed(whs_san_close_name, whs_san_config) then
@@ -1353,6 +1370,12 @@ module web_html_sanitize
                     if whs_san_open is nothing then
                         set whs_san_output to whs_san_output + "&lt;"
                         set whs_san_index to whs_san_index + 1
+                    else if _whs_has_field(whs_san_open, "unterminated") then
+                        // No terminator exists for this tag, so no later "<"
+                        // can begin a complete tag either. Escape the remaining
+                        // input in one pass to keep malformed input linear.
+                        set whs_san_output to whs_san_output + _whs_escape_text(_whs_unescape(_whs_slice(whs_san_source, whs_san_index, whs_san_total - whs_san_index)))
+                        set whs_san_index to whs_san_total
                     else
                         set whs_san_open_name to lowercase(whs_san_open.name)
                         if _whs_tag_allowed(whs_san_open_name, whs_san_config) then
