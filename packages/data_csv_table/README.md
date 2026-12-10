@@ -145,7 +145,10 @@ valid identifiers.
 original unchanged. Missing intermediate cells are padded with empty text.
 `add_row` appends a row, and `add_column` appends a column with an optional
 fill value for rows without a supplied value. Duplicate column names are
-rejected unless the table was created with duplicate headers enabled.
+rejected unless the table was created with duplicate headers enabled. Every
+mutation normalizes hand-built header cells and row cells to text before
+returning the new table, so derived tables keep the documented text-only
+representation.
 
 ## Tests
 
@@ -162,7 +165,9 @@ rb test tests/data_csv_table_slice3_edge_cases_test.rbl
 rb test tests/data_csv_table_slice3_contract_test.rbl
 rb test tests/data_csv_table_slice3_spec_test.rbl
 rb test tests/data_csv_table_slice3_audit_test.rbl
+rb test tests/data_csv_table_slice3_hardening_extra4_test.rbl
 rb test tests/data_csv_table_slice3_final_test.rbl
+rb test tests/data_csv_table_slice3_mutation_normalization_test.rbl
 ```
 
 The canonical source is `src/data_csv_table.rbl`; `src/data_csv_table.rb`
@@ -210,6 +215,10 @@ Slice 3 hardening adds:
 - Header cells on hand-built table records are normalized to text by the
   read-side helpers, matching constructor output and raw-list behavior so
   `headers`, selectors, projections, record conversion, and mutations agree.
+- Mutation-time normalization of hand-built header and row cells, with
+  duplicate column checks performed against normalized names, so `add_row`,
+  `add_column`, and `set_cell` never crash on non-text cells or bypass
+  duplicate detection.
 - Contract coverage for integral-float selectors across selection, filtering,
   grouping, projection, and mutation, plus alias entry-point equivalence and
   quote-disabled literal quote/backslash fields.

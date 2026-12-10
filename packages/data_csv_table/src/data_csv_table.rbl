@@ -567,7 +567,12 @@ module data_csv_table
         give back collections.namedtuple(dct_make_info.names, dct_make_info.values)
     end
     to _dct_make_table(header, rows, settings)
-        give back {kind: DCT_KIND, version: DCT_VERSION, header: header, headers: header, columns: header, names: header, rows: rows, data: rows, index: _dct_make_index(header), options: settings}
+        set dct_make_header to _dct_text_row(header)
+        set dct_make_rows to []
+        for each dct_make_row in rows
+            set dct_make_rows to push(dct_make_rows, _dct_text_row(dct_make_row))
+        end
+        give back {kind: DCT_KIND, version: DCT_VERSION, header: dct_make_header, headers: dct_make_header, columns: dct_make_header, names: dct_make_header, rows: dct_make_rows, data: dct_make_rows, index: _dct_make_index(dct_make_header), options: settings}
     end
     to _dct_generated_header(width)
         set dct_gen_header to []
@@ -1082,10 +1087,11 @@ module data_csv_table
             _dct_fail("add_row expects a csv table")
         end
         set dct_add_settings to _dct_settings(table.options)
+        set dct_add_header to _dct_header_of(table)
         set dct_add_cells to _dct_text_row(row)
         if dct_add_settings.strict_width then
-            if length(dct_add_cells) is not length(table.header) then
-                _dct_fail("row width " + to_text(length(dct_add_cells)) + " does not match header width " + to_text(length(table.header)))
+            if length(dct_add_cells) is not length(dct_add_header) then
+                _dct_fail("row width " + to_text(length(dct_add_cells)) + " does not match header width " + to_text(length(dct_add_header)))
             end
         end
         set dct_add_rows to []
@@ -1093,17 +1099,18 @@ module data_csv_table
             set dct_add_rows to push(dct_add_rows, dct_add_existing)
         end
         set dct_add_rows to push(dct_add_rows, dct_add_cells)
-        give back _dct_make_table(table.header, dct_add_rows, dct_add_settings)
+        give back _dct_make_table(dct_add_header, dct_add_rows, dct_add_settings)
     end
     to add_column(table, name, values, fill)
         if not _dct_is_table(table) then
             _dct_fail("add_column expects a csv table")
         end
         set dct_addcol_settings to _dct_settings(table.options)
+        set dct_addcol_source_header to _dct_header_of(table)
         if not is_text(name) then
             _dct_fail("column name must be text")
         end
-        if _dct_index_of(table.header, name) is not nothing and dct_addcol_settings.allow_duplicate_headers is no then
+        if _dct_index_of(dct_addcol_source_header, name) is not nothing and dct_addcol_settings.allow_duplicate_headers is no then
             _dct_fail("column '" + _dct_error_token(name) + "' already exists")
         end
         if not is_list(values) then
@@ -1114,7 +1121,7 @@ module data_csv_table
         end
         set dct_addcol_fill to _dct_cell_text(fill)
         set dct_addcol_header to []
-        for each dct_addcol_name in table.header
+        for each dct_addcol_name in dct_addcol_source_header
             set dct_addcol_header to push(dct_addcol_header, dct_addcol_name)
         end
         set dct_addcol_header to push(dct_addcol_header, name)
@@ -1124,7 +1131,7 @@ module data_csv_table
             set dct_addcol_source to table.rows[dct_addcol_pos]
             set dct_addcol_row to []
             set dct_addcol_cell_pos to 0
-            while dct_addcol_cell_pos < length(table.header)
+            while dct_addcol_cell_pos < length(dct_addcol_source_header)
                 if dct_addcol_cell_pos < length(dct_addcol_source) then
                     set dct_addcol_row to push(dct_addcol_row, dct_addcol_source[dct_addcol_cell_pos])
                 else
@@ -1137,7 +1144,7 @@ module data_csv_table
             else
                 set dct_addcol_row to push(dct_addcol_row, dct_addcol_fill)
             end
-            set dct_addcol_cell_pos to length(table.header)
+            set dct_addcol_cell_pos to length(dct_addcol_source_header)
             while dct_addcol_cell_pos < length(dct_addcol_source)
                 set dct_addcol_row to push(dct_addcol_row, dct_addcol_source[dct_addcol_cell_pos])
                 set dct_addcol_cell_pos to dct_addcol_cell_pos + 1

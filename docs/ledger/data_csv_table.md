@@ -6,8 +6,9 @@ Scope: Slice 3 hardening (edge cases, malformed inputs, RFC 4180 spec
 compliance, and bounded stress coverage). The existing public API, manifests,
 README contract, and all 63 original tests in
 `tests/data_csv_table_test.rb` are preserved unchanged. New canonical files use
-the `.rbl` extension; the existing `.rb` source, test, and module symlinks
-remain supported and untouched.
+the `.rbl` extension; the existing `.rb` source and module symlinks remain
+supported, with the `.rb` source kept byte-identical to the canonical `.rbl`
+implementation.
 
 ## Changes
 
@@ -42,6 +43,16 @@ Source (`src/data_csv_table.rb`, mirrored through
   records, so read-side helpers, projections, record conversion, and mutations
   agree with constructor output and raw-list behavior even when a caller
   hand-writes non-text header cells.
+- Made `_dct_make_table` normalize the header and every row it stores, so all
+  constructed and derived tables satisfy the documented "every cell is text"
+  invariant. This closes a real defect where `add_row` and `add_column` on a
+  hand-built table with numeric or boolean header cells crashed while building
+  the header index (`namedtuple field names must be text`), and where `set_cell`
+  could leave untouched raw cells behind.
+- Made `add_row` and `add_column` operate on the normalized header and compare
+  normalized names for duplicate detection. A hand-built header of `[1, "a"]`
+  now rejects adding `"1"` just like a constructor-built table, instead of
+  bypassing the duplicate check and producing an ambiguous header.
 - Kept parser and writer behavior for all previously valid inputs unchanged:
   BOM stripping, LF/CRLF/CR records, quoted delimiters, doubled quotes,
   optional escapes, comments, empty fields, ragged rows, deterministic
@@ -136,14 +147,34 @@ options; comment-looking raw cells through writer/parser/filter/group paths;
 projection and mutation header-order plus unknown-option preservation; and
 scalar normalization across equality filters, grouped counts, and fill values.
 
+New canonical `tests/data_csv_table_slice3_hardening_extra4_test.rbl` (7 tests)
+adds degenerate-input coverage, ragged row and numeric access behavior,
+list-table compatibility, alias normalization with unknown options, error
+paths for bad columns/rows/mutations, Unicode/BOM/embedded-newline quote
+escaping, and record conversion plus filtering semantics.
+
+New canonical `tests/data_csv_table_slice3_mutation_normalization_test.rbl`
+(3 tests) locks the mutation invariant: hand-built non-text header/row cells
+become text through `add_row`, `add_column`, and `set_cell`; normalized
+duplicate names are rejected deterministically while duplicate headers remain
+available when explicitly allowed; and ragged hand-built rows normalize and pad
+consistently, including `strict_width` enforcement.
+
+New canonical `tests/data_csv_table_slice3_edge_cases_extra5_test.rbl` (4
+tests) adds EOF boundary records for CR/LF/CRLF and missing trailing newlines,
+multi-character and mid-row comment markers plus quoted comment prefixes
+through writer/parser round-trips, `add_column` fill behavior for short and
+long value lists on ragged rows, and integral-float indexes across mutation,
+selection, and projection while proving the source table stays immutable.
+
 ## Canonical source mirror
 
-`src/data_csv_table.rbl` is now the canonical source entry point and is an
-identical mirror of the existing `src/data_csv_table.rb` implementation. The
-`.rb` file remains supported and untouched semantically. Package-level and
-repository-level `modules/data_csv_table.rbl` symlinks mirror the existing
-`.rb` module links, so both extensions resolve to the same implementation.
-`package.json` and `rb.toml` point `main`/`entry` at the canonical `.rbl` file.
+`src/data_csv_table.rbl` is the canonical source entry point and
+`src/data_csv_table.rb` is kept byte-identical as its supported compatibility
+mirror. Package-level and repository-level `modules/data_csv_table.rbl`
+symlinks mirror the existing `.rb` module links, so both extensions resolve to
+the same implementation. `package.json` and `rb.toml` point `main`/`entry` at
+the canonical `.rbl` file.
 
 ## Verification
 
@@ -157,9 +188,12 @@ repository-level `modules/data_csv_table.rbl` symlinks mirror the existing
 - `rb test tests/data_csv_table_slice3_hardening_extra3_test.rbl`: 13/13 passing.
 - `rb test tests/data_csv_table_slice3_edge_cases_test.rbl`: 6/6 passing.
 - `rb test tests/data_csv_table_slice3_contract_test.rbl`: 4/4 passing.
+- `rb test tests/data_csv_table_slice3_hardening_extra4_test.rbl`: 7/7 passing.
 - `rb test tests/data_csv_table_slice3_final_test.rbl`: 5/5 passing.
+- `rb test tests/data_csv_table_slice3_mutation_normalization_test.rbl`: 3/3 passing.
+- `rb test tests/data_csv_table_slice3_edge_cases_extra5_test.rbl`: 4/4 passing.
 - `bash ops-core/verify.sh data_csv_table target-repo`: exit 0,
-  `[PASS] Package 'data_csv_table' passed delta verification (11 test
+  `[PASS] Package 'data_csv_table' passed delta verification (14 test
   file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
