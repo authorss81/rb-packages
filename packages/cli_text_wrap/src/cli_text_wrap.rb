@@ -607,6 +607,9 @@ module cli_text_wrap
         set ctw_ac_index to start
         while ctw_ac_index < length(value)
             set ctw_ac_code to _ctw_char_code(text.slice(value, ctw_ac_index, 1))
+            if ctw_ac_code < 32 or ctw_ac_code is 127 then
+                give back ctw_ac_index
+            end
             if ctw_ac_code >= 64 and ctw_ac_code <= 126 then
                 give back ctw_ac_index + 1
             end
@@ -646,11 +649,22 @@ module cli_text_wrap
             if ctw_ae_next is "]" or ctw_ae_next is "P" or ctw_ae_next is "X" or ctw_ae_next is "^" or ctw_ae_next is "_" then
                 give back _ctw_ansi_string_end(value, ctw_ae_next_index + 1)
             end
+            set ctw_ae_next_code to _ctw_char_code(ctw_ae_next)
+            if ctw_ae_next_code < 32 or ctw_ae_next_code > 126 then
+                give back index + 1
+            end
+            if text.index_of(CTW_INTERMEDIATES, ctw_ae_next) is nothing then
+                give back index + 2
+            end
             set ctw_ae_index to ctw_ae_next_index
             while ctw_ae_index < length(value)
                 set ctw_ae_char to text.slice(value, ctw_ae_index, 1)
                 if text.index_of(CTW_INTERMEDIATES, ctw_ae_char) is nothing then
-                    give back ctw_ae_index + 1
+                    set ctw_ae_final to _ctw_char_code(ctw_ae_char)
+                    if ctw_ae_final >= 48 and ctw_ae_final <= 126 then
+                        give back ctw_ae_index + 1
+                    end
+                    give back ctw_ae_index
                 end
                 set ctw_ae_index to ctw_ae_index + 1
             end
