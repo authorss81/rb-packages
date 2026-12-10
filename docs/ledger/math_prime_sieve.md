@@ -357,3 +357,60 @@ existing source, public API, or prior test was modified or removed.
 - `rb lint` and `rb format --check` on the canonical source and the new suite:
   exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_prime_sieve — Slice 3 Auto-Remediation Verification
+
+Scope: auto-remediated Slice 3 verification follow-up (`pkg-math-180`). The
+full package was re-verified with `ops-core/verify.sh`; every preserved source
+entry point and prior test suite passed with no remaining blocker. One additive
+canonical `.rbl` suite was appended to close residual edge cases without
+modifying or removing any existing source, public API, or test.
+
+- `tests/math_prime_sieve_slice3_remediation_test.rbl` — 5 tests:
+  - exact `_mps_integer_sqrt` boundaries around `94,906,265^2`, including the
+    immediately adjacent values and the safe ceiling;
+  - known `next_prime` successors at every power of ten from `10` through
+    `10^15`, with a full gap scan for the smaller powers;
+  - Fermat-number classification and factorization for `F4 = 65,537` (prime)
+    and `F5 = 4,294,967,297 = 641 * 6,700,417`, plus `pi(65,537) = 6,543`;
+  - the near-ceiling prime square `94,906,249^2` and the distinct near-ceiling
+    semiprime `94,906,249 * 94,906,247`, both through the perfect-square and
+    Pollard-rho paths;
+  - power-of-two sieve counts and endpoints for `1,024`, `4,096`, `8,192`, and
+    `16,384`.
+
+## Verification (auto-remediation)
+
+- New suite: `5/5` passing; `rb lint` and `rb format --check`: exit 0.
+- All preserved `.rbl` and `.rb` suites remain passing.
+- `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
+  `[PASS] Package 'math_prime_sieve' passed delta verification (18 test file(s))`.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_prime_sieve — Slice 3 Closure Hardening
+
+Scope: additive Slice 3 closure follow-up (`pkg-math-180`). No existing source,
+public API, or prior test was modified or removed. This suite targets the last
+uncovered boundary classes while staying inside the interpreter step budget.
+
+- `tests/math_prime_sieve_slice3_closure_test.rbl` — 4 tests:
+  - sieve correctness at the exact perfect-square limits `11^2`, `97^2`, and
+    `331^2`, checking exclusion of the square, prime-count equality with the
+    preceding value, ascending order, and the final prime below the limit;
+  - exact `_mps_integer_sqrt` results on both sides of the `10^12`
+    trial-division boundary, including `99999^2`, `1000000^2`, and
+    `1000001^2` and their adjacent values;
+  - the nth-prime position just below the documented cap,
+    `nth_prime(49999) = 611951`, with primality checks for `611951`, `611952`,
+    and `611953`;
+  - perfect-square factorization and compositeness of `p^2 - 1` for
+    `p = 1009`, `10007`, and `99991`, plus exact factor lists for
+    `2 * 999983 * 1000003`, `3 * 999983 * 1000003`, and
+    `5 * 999983 * 1000003` through the above-boundary factorization path.
+
+## Verification (closure)
+
+- New suite: `4/4` passing.
+- `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
+  `[PASS] Package 'math_prime_sieve' passed delta verification (19 test file(s))`.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

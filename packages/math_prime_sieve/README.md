@@ -126,6 +126,8 @@ rb test tests/math_prime_sieve_slice3_stress_test.rbl
 rb test tests/math_prime_sieve_slice3_helper_hardening_test.rbl
 rb test tests/math_prime_sieve_slice3_adversarial_test.rbl
 rb test tests/math_prime_sieve_slice3_residual_test.rbl
+rb test tests/math_prime_sieve_slice3_remediation_test.rbl
+rb test tests/math_prime_sieve_slice3_closure_test.rbl
 ```
 
 The canonical `.rbl` suites mirror the original `.rb` suites, which remain
@@ -145,7 +147,14 @@ suite pins down internal Miller-Rabin guard behavior and the `_mps_small_primes`
 work ceiling, so direct helper calls cannot report spurious primes or run
 unbounded scans. The residual suite adds above-boundary repeated-factor
 composites, mid-range semiprimes and triples, whole-float cap inputs, and
-package-prefixed diagnostics for every malformed-input class. Regression coverage
+package-prefixed diagnostics for every malformed-input class. The remediation
+suite adds exact integer-square-root boundaries near the safe ceiling,
+known power-of-ten prime successors, Fermat-number classification and
+factorization, a near-ceiling prime square and a distinct near-ceiling
+semiprime, and power-of-two sieve counts. The closure suite adds perfect-square
+sieve limits, exact integer-square-root values across the trial boundary, the
+position just below the nth-prime cap, compositeness of large square
+neighbours, and cross-boundary three-prime products. Regression coverage
 includes the exact large prime square `94,381,613^2`, the close near-ceiling
 semiprime `94,063,843 * 94,689,703`, a portfolio of safe-range semiprimes, the
 50,000th prime, and rejection-message checks for every documented cap.
