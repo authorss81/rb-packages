@@ -777,3 +777,31 @@ test "comment counts at the length-prefix boundary parse or overflow precisely"
     expect overflow.needed to be 8
     expect overflow.overflow to be yes
 end
+test "control characters are valid field text while record helpers reject NUL"
+    import media_vorbis_comment to V
+    set controls to [65, 9, 66, 10, 67, 13, 68, 127]
+    expect V.validate_utf8(controls) to be yes
+    set block to V.serialize_vorbis_comment("vendor", [controls])
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be yes
+    expect parsed.comments[0] to be V.decode_utf8(controls)
+    expect V.serialize_vorbis_comment(parsed) to be block
+    expect V.validate_utf8([239, 191, 190]) to be yes
+    set nul_byte to bytes.text([0])
+    set vendor_rejected to no
+    try
+        V.vendor_string({vendor: "a" + nul_byte + "b"})
+    catch problem
+        set vendor_rejected to yes
+    end
+    expect vendor_rejected to be yes
+    set comment_rejected to no
+    try
+        V.user_comments({comments: ["A" + nul_byte + "B"]})
+    catch problem
+        set comment_rejected to yes
+    end
+    expect comment_rejected to be yes
+    expect V.vendor_string({vendor: "vendor"}) to be "vendor"
+    expect V.user_comments({comments: ["A=1"]}) to be ["A=1"]
+end

@@ -463,7 +463,11 @@ module media_vorbis_comment
             set mvc_vs_field to _mvc_first_field(value, ["vendor", "vendor_string", "vendor_text"], nothing)
             if mvc_vs_field is not nothing then
                 if is_text(mvc_vs_field) then
-                    give back mvc_vs_field
+                    set mvc_vs_text_detail to _mvc_utf8_detail(_mvc_bytes(mvc_vs_field, "vendor string"), no)
+                    if mvc_vs_text_detail.ok is no then
+                        _mvc_fail(_mvc_vendor_utf8_code(mvc_vs_text_detail.error_code), mvc_vs_text_detail.error)
+                    end
+                    give back mvc_vs_text_detail.text
                 end
                 if is_list(mvc_vs_field) then
                     set mvc_vs_detail to _mvc_utf8_detail(_mvc_bytes(mvc_vs_field, "vendor string"), no)
@@ -495,7 +499,11 @@ module media_vorbis_comment
                 set mvc_uc_out to []
                 for each mvc_uc_item in mvc_uc_field
                     if is_text(mvc_uc_item) then
-                        set mvc_uc_out to push(mvc_uc_out, mvc_uc_item)
+                        set mvc_uc_text_detail to _mvc_utf8_detail(_mvc_bytes(mvc_uc_item, "user comment"), no)
+                        if mvc_uc_text_detail.ok is no then
+                            _mvc_fail(_mvc_comment_utf8_code(mvc_uc_text_detail.error_code), mvc_uc_text_detail.error)
+                        end
+                        set mvc_uc_out to push(mvc_uc_out, mvc_uc_text_detail.text)
                     else if is_list(mvc_uc_item) then
                         set mvc_uc_detail to _mvc_utf8_detail(_mvc_bytes(mvc_uc_item, "user comment"), no)
                         if mvc_uc_detail.ok is no then
