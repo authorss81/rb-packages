@@ -13,10 +13,10 @@
 // Wrapping is greedy and never loses, reorders, or expands words. Explicit
 // newlines are treated as hard line breaks.
 module cli_text_wrap
-    constant VERSION to "0.1.0"
+    constant VERSION to "0.2.0"
     constant DEFAULT_WIDTH to 80
     constant ELLIPSIS to "…"
-    constant WHITESPACE to " \t\n\r"
+    constant WHITESPACE to " \t\n\r\u000b\u000c"
     constant CTW_ESC to "\u001b"
     constant CTW_BEL to "\u0007"
     constant CTW_C1_CSI to "\u009b"
@@ -42,6 +42,12 @@ module cli_text_wrap
 
     to _ctw_whole(value, label, minimum)
         if not is_number(value) then
+            _ctw_fail(label + " must be a whole number")
+        end
+        if value is not value then
+            _ctw_fail(label + " must be a whole number")
+        end
+        if value - value is not 0 then
             _ctw_fail(label + " must be a whole number")
         end
         if value is not math.floor(value) then
@@ -671,8 +677,10 @@ module cli_text_wrap
             else
                 set ctw_sl_char to text.slice(value, ctw_sl_index, 1)
                 if ctw_sl_char is "\r" then
-                    if ctw_sl_index + 1 < length(value) and text.slice(value, ctw_sl_index + 1, 1) is "\n" then
-                        set ctw_sl_index to ctw_sl_index + 1
+                    if ctw_sl_index + 1 < length(value) then
+                        if text.slice(value, ctw_sl_index + 1, 1) is "\n" then
+                            set ctw_sl_index to ctw_sl_index + 1
+                        end
                     end
                     set ctw_sl_lines to push(ctw_sl_lines, ctw_sl_line)
                     set ctw_sl_line to ""
@@ -1114,12 +1122,16 @@ module cli_text_wrap
 
     to _ctw_osc_link_state(value, start, finish)
         set ctw_ol_end to finish
-        if ctw_ol_end > start and text.slice(value, ctw_ol_end - 1, 1) is CTW_BEL then
-            set ctw_ol_end to ctw_ol_end - 1
-        else if ctw_ol_end > start and text.slice(value, ctw_ol_end - 1, 1) is CTW_C1_ST then
-            set ctw_ol_end to ctw_ol_end - 1
-        else if ctw_ol_end - start >= 2 and text.slice(value, ctw_ol_end - 2, 2) is "\u001b\\" then
-            set ctw_ol_end to ctw_ol_end - 2
+        if ctw_ol_end > start then
+            if text.slice(value, ctw_ol_end - 1, 1) is CTW_BEL then
+                set ctw_ol_end to ctw_ol_end - 1
+            else if text.slice(value, ctw_ol_end - 1, 1) is CTW_C1_ST then
+                set ctw_ol_end to ctw_ol_end - 1
+            else if ctw_ol_end - start >= 2 then
+                if text.slice(value, ctw_ol_end - 2, 2) is "\u001b\\" then
+                    set ctw_ol_end to ctw_ol_end - 2
+                end
+            end
         end
         if ctw_ol_end - start < 3 then
             give back no
@@ -1153,17 +1165,21 @@ module cli_text_wrap
                 if ctw_an_char is CTW_ESC and ctw_an_index + 1 < length(value) then
                     set ctw_an_next to text.slice(value, ctw_an_index + 1, 1)
                     if ctw_an_next is "[" then
-                        if ctw_an_end > ctw_an_index + 2 and text.slice(value, ctw_an_end - 1, 1) is "m" then
-                            set ctw_an_params to text.slice(value, ctw_an_index + 2, ctw_an_end - ctw_an_index - 3)
-                            set ctw_an_sgr to _ctw_sgr_open(ctw_an_params)
+                        if ctw_an_end > ctw_an_index + 2 then
+                            if text.slice(value, ctw_an_end - 1, 1) is "m" then
+                                set ctw_an_params to text.slice(value, ctw_an_index + 2, ctw_an_end - ctw_an_index - 3)
+                                set ctw_an_sgr to _ctw_sgr_open(ctw_an_params)
+                            end
                         end
                     else if ctw_an_next is "]" then
                         set ctw_an_link to _ctw_osc_link_state(value, ctw_an_index + 2, ctw_an_end)
                     end
                 else if ctw_an_char is CTW_C1_CSI then
-                    if ctw_an_end > ctw_an_index + 1 and text.slice(value, ctw_an_end - 1, 1) is "m" then
-                        set ctw_an_params to text.slice(value, ctw_an_index + 1, ctw_an_end - ctw_an_index - 2)
-                        set ctw_an_sgr to _ctw_sgr_open(ctw_an_params)
+                    if ctw_an_end > ctw_an_index + 1 then
+                        if text.slice(value, ctw_an_end - 1, 1) is "m" then
+                            set ctw_an_params to text.slice(value, ctw_an_index + 1, ctw_an_end - ctw_an_index - 2)
+                            set ctw_an_sgr to _ctw_sgr_open(ctw_an_params)
+                        end
                     end
                 else if ctw_an_char is CTW_C1_OSC then
                     set ctw_an_link to _ctw_osc_link_state(value, ctw_an_index + 1, ctw_an_end)

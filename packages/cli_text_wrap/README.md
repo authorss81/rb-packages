@@ -14,9 +14,11 @@ Concept id: `cli_cli_text_wrap`
 import cli_text_wrap as T
 ```
 
-The package entry point is `src/cli_text_wrap.rb`. The `modules/` directory
-contains a relative link named `cli_text_wrap.rb` so the Redblue module loader
-can resolve the import from the package root.
+The canonical package entry point is `src/cli_text_wrap.rbl`. The original
+`src/cli_text_wrap.rb` is kept in sync for backwards compatibility. The
+`modules/` directory contains `cli_text_wrap.rbl` and `cli_text_wrap.rb`
+relative links so the Redblue module loader can resolve the import from the
+package root or the workspace root.
 
 ## Width model
 
@@ -25,6 +27,7 @@ can resolve the import from the package root.
 | ASCII and most Latin text | One column per character. |
 | CJK, Hangul, Hiragana, Katakana and other East Asian wide text | Two columns per character. |
 | Combining marks, variation selectors, zero-width joiners and emoji skin-tone modifiers | Zero columns. |
+| C0 control characters such as NUL, BEL and DEL | Zero columns. |
 | ANSI CSI/OSC escape sequences | Zero columns. |
 
 ## Public functions
@@ -34,7 +37,9 @@ can resolve the import from the package root.
 Greedily wraps each logical line of `text` to `width` display columns. Returns
 one string whose lines are separated by `\n`. Explicit `\n`, `\r\n` and `\r`
 line breaks are preserved as hard breaks, blank lines stay blank, and runs of
-spaces or tabs are collapsed to single spaces between words. A word wider than
+spaces, tabs, vertical tabs and form feeds are collapsed to single spaces
+between words. A trailing `\r`, `\n` or `\r\n` is preserved as a final hard
+break without adding a phantom line. A word wider than
 `width` is split across lines without losing characters. ANSI control strings
 (OSC, DCS, SOS, PM and APC, including their C1 forms) are copied atomically and
 count as zero columns, so spaces and line breaks inside their payloads are never
@@ -109,8 +114,11 @@ expect T.truncate_text("hello world", 0) to be ""
 ## Errors
 
 All four functions validate their inputs and raise a Redblue runtime error for
-malformed text, non-text word entries, negative widths, fractional widths, or
-invalid prefixes. Wrapping widths must be at least 1.
+malformed text, non-text word entries, negative widths, fractional widths,
+non-finite widths, or invalid prefixes. Wrapping widths must be at least 1.
+Slice 2 hardening also makes trailing carriage returns, unterminated escape
+tails, very large finite widths, C0 whitespace, and malformed option records
+deterministic instead of raising an internal slicing error or hanging.
 
 ## Attribution
 
