@@ -115,6 +115,7 @@ rb test tests/math_fft_slice3_extended_hardening_test.rbl
 rb test tests/math_fft_slice3_hardening_extra_test.rbl
 rb test tests/math_fft_slice3_contract_test.rbl
 rb test tests/math_fft_slice3_helper_guard_test.rbl
+rb test tests/math_fft_slice3_adversarial_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -160,3 +161,9 @@ coercion normalizes scalar/pair/record forms, and the complex arithmetic
 helpers preserve their identities. It also confirms that direct arbitrary-value
 `fft_shift` reordering remains validation-free and that public transforms stay
 correct after a guarded helper failure.
+
+The Slice 3 adversarial suite adds closed-form two-point transforms, zero-signal
+spectra for every length through sixteen, exact short `fft_shift` permutations,
+conjugate symmetry up to length sixty-four, a 997-sample prime-length round
+trip, a 2048-sample radix-2 constant signal, and exhaustive shape-predicate
+coverage including large power-of-two classification.

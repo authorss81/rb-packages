@@ -60,6 +60,18 @@ module math_fft
         end
         give back yes
     end
+    to _fft_is_complex(value)
+        if _fft_is_finite_number(value) then
+            give back yes
+        end
+        if _fft_is_complex_record(value) then
+            give back yes
+        end
+        if _fft_is_number_list(value) then
+            give back yes
+        end
+        give back no
+    end
     to _fft_complex_at(value, label)
         if _fft_is_finite_number(value) then
             give back {real: value, imag: 0}

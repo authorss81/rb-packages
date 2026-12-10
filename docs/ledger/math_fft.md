@@ -34,6 +34,10 @@ leaking generic runtime errors:
   non-integer forms; `_fft_log2` and `_fft_bit_reverse` reject malformed
   values through the package error path. Public transform behavior is
   unchanged because these helpers are only reached with validated lengths.
+- `_fft_is_complex` is an additive exported predicate that recognizes exactly
+  the documented sample forms (finite number, two-part numeric list, or
+  `{real, imag}` record with numeric fields) and returns `no` without raising
+  for every other shape. It does not alter transform behavior.
 
 ## Tests
 
@@ -111,13 +115,27 @@ New Slice 3 suites (canonical `.rbl`):
     and double conjugation;
   - arbitrary-value `fft_shift` reordering without validation or mutation;
   - public transforms stay correct after guarded helper failures.
+- `tests/math_fft_slice3_adversarial_test.rbl` — 8 tests:
+  - closed-form two-point transforms and inverse round trips;
+  - zero-signal forward, inverse, and magnitude spectra for lengths zero
+    through sixteen;
+  - exact `fft_shift` permutations for lengths zero through six and
+    arbitrary-element shifts without mutation;
+  - conjugate symmetry for real even and odd lengths up to sixty-four,
+    including the even-length Nyquist bin;
+  - a 997-sample prime-length direct transform with DC sum and round trip;
+  - a 2048-sample radix-2 constant signal with full-spectrum and round-trip
+    checks;
+  - `_fft_is_complex` and `_fft_is_nonneg_integer` coverage across every
+    documented and malformed form;
+  - large power-of-two classification up to 2^30 plus nearby non-powers.
 
 ## Verification
 
 - `bash ops-core/verify.sh math_fft target-repo` (run from the ops workspace
   root): exit 0,
-  `[PASS] Package 'math_fft' passed delta verification (9 test file(s))`.
-- New suites: 12/12, 8/8, 9/9, 9/9, 5/5, 4/4, and 10/10 passing.
+  `[PASS] Package 'math_fft' passed delta verification (10 test file(s))`.
+- New suites: 12/12, 8/8, 9/9, 9/9, 5/5, 4/4, 10/10, and 8/8 passing.
 - Preserved suites: 35/35 and 23/23 passing.
 - `rb lint` on the modified source and new `.rbl` suites: exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
