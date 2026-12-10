@@ -384,3 +384,44 @@ unchanged and passing; the source stays synced across `src/`, the package
 - `rb lint` on the new test file and the unchanged source: clean.
 
 No `[BLOCKED_BY_CORE]` findings were encountered.
+
+## Slice 3 hardening extension (property-style invariants)
+
+The auto-remediated pass re-ran the delta gate against the existing hardened
+source and confirmed no source or behaviour changes were required. Every
+existing public API, default, return shape and test remains byte-for-byte
+unchanged and passing, and the source stays synced across `src/`, the package
+`modules/` copy and the repository-root `modules/cli_progress_bar.rb` copy.
+
+### Tests
+
+- `tests/cli_progress_bar_slice3_invariants_test.rbl` — 7 canonical
+  property-style tests added by this pass:
+  - ASCII `render_bar` fill counts are monotonic and bounded across widths
+    `1,2,3,5,8,13,16` and 65 ratio steps, with the full bar filled exactly at
+    ratio `1`.
+  - 441 mixed wide-glyph renders (`#`/`界`/`😀` fill and empty, `>` head) across
+    widths `2..12` and ratio steps assert the exact inner column budget and a
+    non-blank partial bar.
+  - underflow (`-5/-500` current) and overrun (`15/150` current) composition
+    clamps the bar and percentage at `0%`/`100%` while preserving raw counts.
+  - ratio-mode sub-unit values never emit a negative-zero percentage, including
+    twenty-decimal underflow and clamped negative ratios.
+  - large ETA durations (`1e15` seconds and near-boundary values) stay
+    consistent across short/compact/long styles without scientific notation.
+  - `format_progress` toggles compose independently, decorations stay outside
+    the inner width, ANSI remains confined to `left`/`right`, and `decimals`
+    is validated even when percent output is hidden.
+  - direct wide spinner frames (`界`/`😀`/`→`) cycle with positive, negative and
+    nine-hundred-ninety-nine-thousand indexes, record `frames` take precedence
+    over an invalid style, and the caller list is never mutated.
+
+### Verification
+
+- `rb test tests/cli_progress_bar_slice3_invariants_test.rbl`: 7/7 passing.
+- All prior 16 test files still pass unchanged.
+- `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
+  `[PASS] Package 'cli_progress_bar' passed delta verification (17 test file(s))`.
+- `rb lint` on the new test file and the unchanged source: clean.
+
+No `[BLOCKED_BY_CORE]` findings were encountered.
