@@ -620,10 +620,16 @@ module sys_utf8_truncate
         if code is 8205 then
             give back no
         end
-        if code is 65039 or code is 8419 then
+        if code >= 65038 and code <= 65039 then
+            give back yes
+        end
+        if code is 8419 then
             give back yes
         end
         if code >= 127995 and code <= 127999 then
+            give back yes
+        end
+        if code >= 917536 and code <= 917631 then
             give back yes
         end
         if code >= 768 and _sut_in_zero_ranges(code) then
@@ -659,9 +665,8 @@ module sys_utf8_truncate
             if sut_ce_end < length(data) then
                 set sut_ce_code to _sut_read_code(data, sut_ce_end)
                 if sut_ce_code.code is 8205 then
-                    set sut_ce_end to sut_ce_code.next
-                    if sut_ce_end < length(data) then
-                        set sut_ce_after to _sut_read_code(data, sut_ce_end)
+                    if sut_ce_code.next < length(data) then
+                        set sut_ce_after to _sut_read_code(data, sut_ce_code.next)
                         if _sut_is_emoji_base(sut_ce_base) and _sut_is_emoji_base(sut_ce_after.code) then
                             set sut_ce_end to sut_ce_after.next
                             set sut_ce_base to sut_ce_after.code
@@ -686,7 +691,6 @@ module sys_utf8_truncate
         end
         set sut_cw_total to 0
         set sut_cw_index to start
-        set sut_cw_prev_width to 0
         set sut_cw_prev_code to 0
         set sut_cw_join_next to no
         while sut_cw_index < finish
@@ -699,12 +703,10 @@ module sys_utf8_truncate
                 if sut_cw_code is 8419 then
                     if sut_cw_total > 0 and sut_cw_total < 2 then
                         set sut_cw_total to 2
-                        set sut_cw_prev_width to 2
                     end
                 else if _sut_is_emoji_base(sut_cw_prev_code) then
                     if sut_cw_total > 0 and sut_cw_total < 2 then
                         set sut_cw_total to 2
-                        set sut_cw_prev_width to 2
                     end
                 end
                 set sut_cw_join_next to no
@@ -716,14 +718,12 @@ module sys_utf8_truncate
                 else if sut_cw_join_next and _sut_is_emoji_base(sut_cw_prev_code) and _sut_is_emoji_base(sut_cw_code) then
                     if sut_cw_total < 2 then
                         set sut_cw_total to 2
-                        set sut_cw_prev_width to 2
                     end
                     set sut_cw_prev_code to sut_cw_code
                     set sut_cw_join_next to no
                     set sut_cw_index to sut_cw_read.next
                 else
                     set sut_cw_total to sut_cw_total + sut_cw_width
-                    set sut_cw_prev_width to sut_cw_width
                     set sut_cw_prev_code to sut_cw_code
                     set sut_cw_join_next to no
                     set sut_cw_index to sut_cw_read.next

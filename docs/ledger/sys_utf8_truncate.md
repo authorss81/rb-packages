@@ -1,0 +1,121 @@
+# sys_utf8_truncate — Slice 2 Hardening Ledger
+
+Package: `packages/sys_utf8_truncate` (pkg-sys-215)
+Concept: `sys_sys_utf8_truncate`
+
+Scope: Slice 2 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress coverage. All existing public APIs
+(`byte_len`, `char_count`, `char_width`, `str_width`, `truncate_bytes`,
+`truncate_width`), manifests, README contract, and both original `.rb` test
+suites are preserved unchanged. New canonical files use the `.rbl` extension;
+the existing `.rb` source, tests, and module links remain supported.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Canonical `.rbl` entry
+
+- `src/sys_utf8_truncate.rbl` is the canonical package entry; `package.json`
+  and `rb.toml` now point `main`/`entry` at it.
+- `src/sys_utf8_truncate.rb` is preserved as a byte-for-byte mirror of the
+  hardened source for existing callers.
+- `modules/sys_utf8_truncate.rbl` resolves to the canonical source, while the
+  existing `modules/sys_utf8_truncate.rb` link is retained.
+- The original `.rb` test files are preserved; `.rbl` mirrors are added so the
+  canonical toolchain runs the same suites.
+
+## Source changes
+
+`src/sys_utf8_truncate.rb` was extended and then mirrored byte-for-byte to the
+canonical `src/sys_utf8_truncate.rbl`:
+
+- Variation selectors now include both U+FE0E (text presentation) and U+FE0F
+  (emoji presentation) as cluster extenders, so a base never separates from
+  its selector under width truncation.
+- Emoji tag characters (U+E0020 through U+E007F) are treated as cluster
+  extenders. Tag sequences for subdivision flags therefore remain one
+  two-column cluster instead of a base followed by independent zero-width
+  scalars.
+- A ZWJ is consumed only when it actually joins two emoji bases. A non-joining
+  or trailing ZWJ is left zero-width and is trimmed from width-truncated output
+  by the existing output guard, so unrelated text is never swallowed and no
+  result ends with a dangling joiner.
+- Existing width tables, regional-indicator pairing, keycap promotion,
+  skin-tone handling, combining-mark coverage, error messages, zero-limit
+  behaviour, and oversized-limit clamping are unchanged.
+
+## Tests
+
+Existing suites (preserved unchanged):
+
+- `tests/sys_utf8_truncate_test.rb` — 5 tests, all passing.
+- `tests/sys_utf8_truncate_hardening_test.rb` — 9 tests, all passing.
+- `.rbl` mirrors of both suites — 5 and 9 tests, all passing.
+
+New Slice 2 suites:
+
+- `tests/sys_utf8_truncate_slice2_edge_cases_test.rbl` — 8 tests:
+  - every UTF-8 encoder width (1, 2, 3, 4 bytes), NUL, empty text, and the
+    maximum Unicode scalar;
+  - scalar-width boundaries around controls, combining blocks, Hangul Jamo,
+    regional indicators, variation selectors, tag characters and U+10FFFF;
+  - zero-width marks across Cyrillic, Hebrew, Arabic, Devanagari, Thai,
+    enclosing marks, joiners, ZWSP, BOM, selectors and variation supplement;
+  - `truncate_bytes` at every inside-code-point boundary for 2-, 3- and 4-byte
+    scalars and at the exact full length;
+  - `truncate_width` with controls, CRLF, leading combining marks, selectors,
+    keycaps, Hangul Jamo and the maximum scalar;
+  - emoji tag-sequence preservation and prefix/idempotence invariants for a
+    mixed catalog over every byte and width limit;
+  - nested truncation agreement with the tighter of two limits.
+- `tests/sys_utf8_truncate_slice2_malformed_test.rbl` — 5 tests:
+  - every text-only entry point rejects `nothing`, booleans, numbers, lists,
+    and records;
+  - `char_width` rejects non-text/non-number values and negative, fractional,
+    out-of-range, surrogate and oversized code points while accepting 0,
+    U+E000 and U+10FFFF;
+  - both truncation entry points reject negative, fractional, text, boolean,
+    list, record and `nothing` limits, and keep zero as a valid empty result;
+  - package-prefixed error messages are asserted for byte, width, character
+    and code-point failures;
+  - failed calls do not corrupt subsequent valid calls.
+- `tests/sys_utf8_truncate_slice2_spec_compliance_test.rbl` — 9 tests:
+  - every documented README example for byte length, scalar count, width and
+    both truncation functions;
+  - wcwidth categories for ASCII, Latin, CJK, Hangul, kana, fullwidth forms,
+    Greek, Cyrillic, Hebrew, Arabic, soft hyphen, ZWSP, BOM and C1 controls;
+  - regional-indicator pairing for even and odd counts;
+  - keycap, skin-tone, variation-selector, family, couple, eye/balloon and
+    astronaut ZWJ clusters;
+  - non-emoji joiners, script combining marks and the no-dangling-ZWJ rule;
+  - Hangul Jamo and emoji tag sequences;
+  - prefix, width-bound, UTF-8 round-trip and dangling-joiner invariants across
+    realistic mixed-language samples.
+- `tests/sys_utf8_truncate_slice2_stress_test.rbl` — 6 tests:
+  - 120,000-character ASCII width and truncation with a time bound;
+  - 8,000-scalar combining-mark text with one column per base;
+  - repeated wide, emoji, skin-tone and flag clusters sampled at every width
+    limit plus explicit boundary limits;
+  - 2,000-byte mixed UTF-8 text truncated at every byte boundary;
+  - a deterministic mixed-script sweep checking prefix, width, byte, UTF-8 and
+    idempotence invariants;
+  - 9,000 zero-width scalars with zero width, empty zero limit and full output
+    at a positive limit.
+
+## Verification
+
+- `bash ops-core/verify.sh sys_utf8_truncate target-repo`: exit 0,
+  `[PASS] Package 'sys_utf8_truncate' passed delta verification (8 test file(s)).`
+- `rb lint` on the canonical source and all new `.rbl` suites: clean. The
+  pre-existing unused `sut_cw_prev_width` counter was removed after confirming
+  it was only assigned and never read.
+- `rb format --check` on all new `.rbl` suites: clean.
+
+No FFI shims, placeholders, native extensions, or external processes were
+introduced. All implementation remains original pure Redblue.
+
+## Attribution
+
+Behavior continues to be informed by Unicode TR11, Rust `unicode-width` and
+`unicode-segmentation` (MIT/Apache-2.0), Python `wcwidth` (MIT), Go
+`go-runewidth` (MIT), and the POSIX `wcwidth` convention. No upstream source
+code, C shims, or FFI are used.

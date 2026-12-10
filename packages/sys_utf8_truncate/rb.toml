@@ -5,7 +5,8 @@ description = "Pure Redblue UTF-8 byte-safe truncation and Unicode display-width
 license = "MIT"
 concept_id = 'sys_sys_utf8_truncate'
 authors = ["authorss81"]
-entry = "src/sys_utf8_truncate.rb"
+entry = "src/sys_utf8_truncate.rbl"
+main = "src/sys_utf8_truncate.rbl"
 attribution = "Width ranges and grapheme rules are informed by Unicode TR11, Rust unicode-width and unicode-segmentation (MIT/Apache-2.0), Python wcwidth (MIT), Go go-runewidth (MIT), and the POSIX wcwidth convention. Implementation is original pure Redblue with no upstream source code or FFI."
 
 [package.metadata]
@@ -14,4 +15,4 @@ category = "text"
 specification = "UTF-8 byte boundaries, Unicode scalar counts, wcwidth-compatible display columns, and grapheme-cluster-safe truncation"
 upstream = "Rust unicode-width (MIT/Apache-2.0), Rust unicode-segmentation (MIT/Apache-2.0), Python wcwidth (MIT), Go go-runewidth (MIT)"
 upstream_license = "MIT AND Apache-2.0"
-port_notes = "byte_len and truncate_bytes operate on UTF-8 byte boundaries. char_count counts Unicode scalar values. char_width and str_width follow wcwidth columns for ASCII, combining marks, East Asian wide text, emoji, flags, keycaps and ZWJ clusters. The zero-width table covers Unicode combining marks (Mn, Mc, Me), format controls and Hangul Jamo medial/final consonants. A ZWJ only joins emoji bases, so non-emoji text is never swallowed, and truncate_width streams over decoded bytes without a full-width pre-scan. Negative and fractional limits raise a catchable runtime error; zero returns an empty string and oversized byte limits clamp to the whole input."
+port_notes = "byte_len and truncate_bytes operate on UTF-8 byte boundaries. char_count counts Unicode scalar values. char_width and str_width follow wcwidth columns for ASCII, combining marks, East Asian wide text, emoji, flags, keycaps and ZWJ clusters. The zero-width table covers Unicode combining marks (Mn, Mc, Me), format controls and Hangul Jamo medial/final consonants. A ZWJ only joins emoji bases, so non-emoji text is never swallowed, and truncate_width streams over decoded bytes without a full-width pre-scan. Variation selectors U+FE0E/U+FE0F and emoji tag characters stay attached to their base cluster, while a non-joining or trailing ZWJ is left zero-width and trimmed from width-truncated output. Negative and fractional limits raise a catchable runtime error; zero returns an empty string and oversized byte limits clamp to the whole input. Slice 2 hardening adds canonical .rbl entry points, boundary and malformed-input coverage, Unicode/emoji specification vectors and bounded deterministic stress suites."

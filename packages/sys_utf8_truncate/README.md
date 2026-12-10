@@ -12,9 +12,11 @@ Concept id: `sys_sys_utf8_truncate`
 import sys_utf8_truncate as T
 ```
 
-The package entry point is `src/sys_utf8_truncate.rb`. The `modules/` directory
-contains a relative link so the Redblue module loader can resolve the import
-from the package root.
+The canonical package entry point is `src/sys_utf8_truncate.rbl`. The
+`src/sys_utf8_truncate.rb` file remains as a byte-for-byte mirror for existing
+callers, and the `modules/` directory contains relative links for both
+extensions so the Redblue module loader can resolve the import from the package
+root.
 
 ## Width model
 
