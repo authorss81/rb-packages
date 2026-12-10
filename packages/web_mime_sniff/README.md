@@ -141,14 +141,17 @@ original pure Redblue.
 
 ```sh
 rb test packages/web_mime_sniff/tests/web_mime_sniff_test.rb
+rb test packages/web_mime_sniff/tests/web_mime_sniff_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_edge_cases_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_additional_edge_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_malformed_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_spec_compliance_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_stress_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_web_formats_test.rbl
 ```
 
-The original `.rb` test remains supported. New Slice 3 tests use the canonical
-`.rbl` extension and cover edge cases, malformed input, RFC-style specification
-compliance, and deterministic bounded stress sweeps. See
-`docs/ledger/web_mime_sniff.md` for the hardening notes.
+The original `.rb` test remains supported and is mirrored byte-for-byte by the
+canonical `.rbl` nominal suite. New Slice 3 tests use the canonical `.rbl`
+extension and cover edge cases, additional real-world URL/header shapes,
+malformed input, RFC-style specification compliance, and deterministic bounded
+stress sweeps. See `docs/ledger/web_mime_sniff.md` for the hardening notes.

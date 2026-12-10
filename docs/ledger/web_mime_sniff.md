@@ -7,7 +7,9 @@ deterministic bounded stress. All four public functions, the manifests, the
 README contract, and all 23 original tests in
 `tests/web_mime_sniff_test.rb` are preserved unchanged. New source and tests use
 the canonical `.rbl` extension; the original `.rb` source remains supported and
-identical.
+identical. The nominal suite is also mirrored to
+`tests/web_mime_sniff_test.rbl` so the canonical-extension test tree is
+complete.
 
 ## Changes
 
@@ -48,6 +50,8 @@ results changed.
 ## Tests
 
 Existing `tests/web_mime_sniff_test.rb` (23 tests) is untouched and passes.
+`tests/web_mime_sniff_test.rbl` mirrors it byte-for-byte (23 tests) so the
+canonical `.rbl` tree covers the original nominal contract as well.
 
 New `tests/web_mime_sniff_slice3_edge_cases_test.rbl` (9 tests):
 
@@ -61,6 +65,23 @@ New `tests/web_mime_sniff_slice3_edge_cases_test.rbl` (9 tests):
 - NUL, C0 controls, DEL, and trailing control-byte behavior across all helpers.
 - New registry entries and their case-insensitive round trips.
 - Generated long names with hundreds of dots, semicolons, and segments.
+
+New `tests/web_mime_sniff_slice3_additional_edge_test.rbl` (7 tests):
+
+- RFC 5987 `charset*` parameters and quoted parameter values containing URLs,
+  commas, semicolons, fragments, and hashes.
+- Scheme and authority variants (`git+ssh`, uppercase `HTTPS`, `ws`, `wss`,
+  `file`, `ftp`), including extensionless authority-only URLs failing closed.
+- Matrix parameters in directory segments and filenames, plus extensionless
+  names with valueless or dotted parameters.
+- Hybrid Windows drive/UNC and URL paths, hidden names, and repeated leading
+  dots.
+- Registry override precedence (`epub`, `usdz`, `kmz`) ahead of generic
+  `+zip`/`+json`/`+xml`/`+yaml`/`+toml` fallbacks, with round trips.
+- OWS accepted by media-type helpers while tabs and controls remain rejected in
+  path and extension helpers.
+- Long Unicode stems, 300 escaped quoted parameters, and 3,000 matrix
+  parameters staying deterministic.
 
 New `tests/web_mime_sniff_slice3_malformed_test.rbl` (8 tests):
 
@@ -106,7 +127,8 @@ New `tests/web_mime_sniff_slice3_web_formats_test.rbl` (4 tests):
 - A 100-iteration deterministic sweep of extension, uppercase, nested-path, and
   round-trip lookups.
 
-Total: 57 tests across 6 files, all passing.
+Total: 87 tests across 8 files, all passing (including the 23-test `.rb`
+original and its 23-test `.rbl` mirror).
 
 ## Verification
 
@@ -117,8 +139,8 @@ bash ops-core/verify.sh web_mime_sniff target-repo
 ```
 
 Result: exit 0, `[PASS] Package 'web_mime_sniff' passed delta verification
-(5 test file(s))`. `rb lint` passes for the source and all four new test files.
-No `[BLOCKED_BY_CORE]` items were encountered.
+(8 test file(s))`. `rb lint` passes for both source copies, the mirrored nominal
+suite, and all new test files. No `[BLOCKED_BY_CORE]` items were encountered.
 
 ## Known limitation (non-blocking)
 
