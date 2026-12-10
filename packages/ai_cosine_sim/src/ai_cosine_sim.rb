@@ -1,17 +1,49 @@
 // ai_cosine_sim — pure Redblue cosine similarity scoring and ranking.
 //
-// A vector is a non-empty list of numbers. Public functions validate their
-// arguments, never modify them, and fail through Redblue's runtime assertion
-// path so callers can recover with try/catch.
+// A vector is a non-empty list of finite numbers. Public functions validate
+// their arguments, never modify them, and fail through Redblue's runtime
+// assertion path so callers can recover with try/catch.
+//
+// Numerical stability:
+//   Cosine similarity and normalization scale every component by the largest
+//   component magnitude before squaring. This keeps very large and very small
+//   finite vectors from overflowing or underflowing prematurely. Sums use
+//   compensated (Kahan) accumulation so high-dimensional vectors keep accuracy.
+//   Dot products and norms whose true result leaves the finite number range are
+//   rejected with a catchable package error instead of leaking a non-finite
+//   value.
+//
+// Hardening:
+//   Inputs are checked for finiteness (NaN and infinity are rejected even if a
+//   future runtime starts producing them), every vector is capped at
+//   ACS_MAX_VECTOR_LENGTH entries so a single call stays inside the VM step
+//   budget, and result lists use in-place append rather than copy-on-push so
+//   large inputs stay linear.
 //
 // Ported conventions:
 //   NumPy dot / linalg.norm           BSD-3-Clause  https://numpy.org
 //   scikit-learn cosine_similarity    BSD-3-Clause  https://scikit-learn.org
 
 module ai_cosine_sim
+    constant ACS_MAX_VECTOR_LENGTH to 131072
+    constant ACS_MAX_FINITE to 1.7976931348623157e308
+
     to _acs_fail(reason)
         assert(no, "ai_cosine_sim: " + reason)
         give back nothing
+    end
+
+    to _acs_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
     end
 
     to _acs_is_vector(value)
@@ -21,8 +53,11 @@ module ai_cosine_sim
         if length(value) is 0 then
             give back no
         end
+        if length(value) > ACS_MAX_VECTOR_LENGTH then
+            give back no
+        end
         for each acs_iv_item in value
-            if not is_number(acs_iv_item) then
+            if not _acs_is_finite_number(acs_iv_item) then
                 give back no
             end
         end
@@ -30,12 +65,17 @@ module ai_cosine_sim
     end
 
     to _acs_vector(value)
+        if is_list(value) then
+            if length(value) > ACS_MAX_VECTOR_LENGTH then
+                _acs_fail("vector must contain at most 131072 finite numbers")
+            end
+        end
         if not _acs_is_vector(value) then
-            _acs_fail("vector must be a non-empty list of numbers")
+            _acs_fail("vector must be a non-empty list of finite numbers")
         end
         set acs_v_copy to []
         for each acs_v_item in value
-            set acs_v_copy to push(acs_v_copy, acs_v_item)
+            append("acs_v_copy", acs_v_item)
         end
         give back acs_v_copy
     end
@@ -70,8 +110,66 @@ module ai_cosine_sim
         give back value
     end
 
+    to _acs_scaled_dot(first, second)
+        set acs_sd_first_scale to _acs_max_abs(first)
+        set acs_sd_second_scale to _acs_max_abs(second)
+        if acs_sd_first_scale is 0 then
+            give back 0
+        end
+        if acs_sd_second_scale is 0 then
+            give back 0
+        end
+        set acs_sd_total to 0
+        set acs_sd_adjust to 0
+        set acs_sd_index to 0
+        while acs_sd_index < length(first)
+            set acs_sd_left to first[acs_sd_index] / acs_sd_first_scale
+            set acs_sd_right to second[acs_sd_index] / acs_sd_second_scale
+            set acs_sd_product to acs_sd_left * acs_sd_right
+            set acs_sd_y to acs_sd_product - acs_sd_adjust
+            set acs_sd_next to acs_sd_total + acs_sd_y
+            set acs_sd_adjust to (acs_sd_next - acs_sd_total) - acs_sd_y
+            set acs_sd_total to acs_sd_next
+            set acs_sd_index to acs_sd_index + 1
+        end
+        if acs_sd_total is 0 then
+            give back 0
+        end
+        set acs_sd_small to acs_sd_first_scale
+        set acs_sd_large to acs_sd_second_scale
+        if acs_sd_small > acs_sd_large then
+            set acs_sd_small to acs_sd_second_scale
+            set acs_sd_large to acs_sd_first_scale
+        end
+        set acs_sd_value to acs_sd_small * acs_sd_total
+        if _acs_is_finite_number(acs_sd_value) then
+            set acs_sd_value to acs_sd_value * acs_sd_large
+        end
+        if not _acs_is_finite_number(acs_sd_value) then
+            _acs_fail("dot product is outside the finite number range")
+        end
+        give back acs_sd_value
+    end
+
+    to _acs_dot_needs_scaling(first, second)
+        set acs_dns_index to 0
+        while acs_dns_index < length(first)
+            set acs_dns_left to math.abs(first[acs_dns_index])
+            set acs_dns_right to math.abs(second[acs_dns_index])
+            if acs_dns_left >= 1 then
+                if acs_dns_right >= 1 then
+                    if acs_dns_left > ACS_MAX_FINITE / acs_dns_right then
+                        give back yes
+                    end
+                end
+            end
+            set acs_dns_index to acs_dns_index + 1
+        end
+        give back no
+    end
+
     to _acs_limit_value(value)
-        if not is_number(value) then
+        if not _acs_is_finite_number(value) then
             _acs_fail("limit must be a whole number")
         end
         if value < 0 then
@@ -123,7 +221,7 @@ module ai_cosine_sim
         set acs_t_out to []
         set acs_t_index to 0
         while acs_t_index < limit
-            set acs_t_out to push(acs_t_out, ranked[acs_t_index])
+            append("acs_t_out", ranked[acs_t_index])
             set acs_t_index to acs_t_index + 1
         end
         give back acs_t_out
@@ -149,14 +247,14 @@ module ai_cosine_sim
     end
 
     to _acs_score_candidate(candidate)
-        if is_number(candidate) then
+        if _acs_is_finite_number(candidate) then
             give back {score: candidate, value: candidate}
         end
         if is_record(candidate) then
             if "score" is in keys(candidate) then
                 set acs_sc_value to collections.field(candidate, "score")
-                if not is_number(acs_sc_value) then
-                    _acs_fail("candidate score must be a number")
+                if not _acs_is_finite_number(acs_sc_value) then
+                    _acs_fail("candidate score must be a finite number")
                 end
                 give back {score: acs_sc_value, value: candidate}
             end
@@ -175,13 +273,13 @@ module ai_cosine_sim
         for each acs_rs_candidate in candidates
             set acs_rs_scored to _acs_score_candidate(acs_rs_candidate)
             set acs_rs_item to {index: acs_rs_index, score: acs_rs_scored.score, neg: 0 - acs_rs_scored.score, value: acs_rs_scored.value}
-            set acs_rs_candidates to push(acs_rs_candidates, acs_rs_item)
+            append("acs_rs_candidates", acs_rs_item)
             set acs_rs_index to acs_rs_index + 1
         end
         set acs_rs_ranked to []
         for each acs_rs_sorted in sort(acs_rs_candidates, "neg")
             set acs_rs_out to {index: acs_rs_sorted.index, score: acs_rs_sorted.score, value: acs_rs_sorted.value}
-            set acs_rs_ranked to push(acs_rs_ranked, acs_rs_out)
+            append("acs_rs_ranked", acs_rs_out)
         end
         give back _acs_truncate(acs_rs_ranked, acs_rs_limit)
     end
@@ -190,11 +288,22 @@ module ai_cosine_sim
         set acs_dp_pair to _acs_pair(first, second)
         set acs_dp_first to acs_dp_pair[0]
         set acs_dp_second to acs_dp_pair[1]
+        if _acs_dot_needs_scaling(acs_dp_first, acs_dp_second) then
+            give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
+        end
         set acs_dp_total to 0
+        set acs_dp_adjust to 0
         set acs_dp_index to 0
         while acs_dp_index < length(acs_dp_first)
-            set acs_dp_total to acs_dp_total + acs_dp_first[acs_dp_index] * acs_dp_second[acs_dp_index]
+            set acs_dp_product to acs_dp_first[acs_dp_index] * acs_dp_second[acs_dp_index]
+            set acs_dp_y to acs_dp_product - acs_dp_adjust
+            set acs_dp_next to acs_dp_total + acs_dp_y
+            set acs_dp_adjust to (acs_dp_next - acs_dp_total) - acs_dp_y
+            set acs_dp_total to acs_dp_next
             set acs_dp_index to acs_dp_index + 1
+        end
+        if not _acs_is_finite_number(acs_dp_total) then
+            give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
         end
         give back acs_dp_total
     end
@@ -206,11 +315,20 @@ module ai_cosine_sim
             give back 0
         end
         set acs_vn_total to 0
+        set acs_vn_adjust to 0
         for each acs_vn_item in acs_vn_vector
             set acs_vn_scaled to acs_vn_item / acs_vn_scale
-            set acs_vn_total to acs_vn_total + acs_vn_scaled * acs_vn_scaled
+            set acs_vn_square to acs_vn_scaled * acs_vn_scaled
+            set acs_vn_y to acs_vn_square - acs_vn_adjust
+            set acs_vn_next to acs_vn_total + acs_vn_y
+            set acs_vn_adjust to (acs_vn_next - acs_vn_total) - acs_vn_y
+            set acs_vn_total to acs_vn_next
         end
-        give back acs_vn_scale * math.sqrt(acs_vn_total)
+        set acs_vn_root to math.sqrt(acs_vn_total)
+        if acs_vn_scale > ACS_MAX_FINITE / acs_vn_root then
+            _acs_fail("vector norm is outside the finite number range")
+        end
+        give back acs_vn_scale * acs_vn_root
     end
 
     to normalize_vector(vector)
@@ -220,20 +338,40 @@ module ai_cosine_sim
             _acs_fail("cannot normalize a zero vector")
         end
         set acs_nv_total to 0
+        set acs_nv_adjust to 0
         for each acs_nv_item in acs_nv_vector
             set acs_nv_scaled to acs_nv_item / acs_nv_scale
-            set acs_nv_total to acs_nv_total + acs_nv_scaled * acs_nv_scaled
+            set acs_nv_square to acs_nv_scaled * acs_nv_scaled
+            set acs_nv_y to acs_nv_square - acs_nv_adjust
+            set acs_nv_next to acs_nv_total + acs_nv_y
+            set acs_nv_adjust to (acs_nv_next - acs_nv_total) - acs_nv_y
+            set acs_nv_total to acs_nv_next
         end
-        set acs_nv_norm to math.sqrt(acs_nv_total)
+        set acs_nv_root to math.sqrt(acs_nv_total)
+        if acs_nv_root is 0 then
+            _acs_fail("cannot normalize a zero vector")
+        end
         if acs_nv_scale <= 1 then
-            if acs_nv_scale * acs_nv_norm is 1 then
-                give back acs_nv_vector
+            if acs_nv_scale * acs_nv_root is 1 then
+                set acs_nv_unit to []
+                for each acs_nv_item in acs_nv_vector
+                    if acs_nv_item is 0 then
+                        append("acs_nv_unit", 0)
+                    else
+                        append("acs_nv_unit", acs_nv_item)
+                    end
+                end
+                give back acs_nv_unit
             end
         end
         set acs_nv_out to []
         for each acs_nv_item in acs_nv_vector
-            set acs_nv_scaled to acs_nv_item / acs_nv_scale
-            set acs_nv_out to push(acs_nv_out, acs_nv_scaled / acs_nv_norm)
+            if acs_nv_item is 0 then
+                append("acs_nv_out", 0)
+            else
+                set acs_nv_scaled to acs_nv_item / acs_nv_scale
+                append("acs_nv_out", acs_nv_scaled / acs_nv_root)
+            end
         end
         give back acs_nv_out
     end
@@ -251,18 +389,40 @@ module ai_cosine_sim
             _acs_fail("cosine similarity is undefined for a zero vector")
         end
         set acs_cs_dot to 0
+        set acs_cs_dot_adjust to 0
         set acs_cs_first_total to 0
+        set acs_cs_first_adjust to 0
         set acs_cs_second_total to 0
+        set acs_cs_second_adjust to 0
         set acs_cs_index to 0
         while acs_cs_index < length(acs_cs_first)
             set acs_cs_left to acs_cs_first[acs_cs_index] / acs_cs_first_scale
             set acs_cs_right to acs_cs_second[acs_cs_index] / acs_cs_second_scale
-            set acs_cs_dot to acs_cs_dot + acs_cs_left * acs_cs_right
-            set acs_cs_first_total to acs_cs_first_total + acs_cs_left * acs_cs_left
-            set acs_cs_second_total to acs_cs_second_total + acs_cs_right * acs_cs_right
+            set acs_cs_product to acs_cs_left * acs_cs_right
+            set acs_cs_dot_y to acs_cs_product - acs_cs_dot_adjust
+            set acs_cs_dot_next to acs_cs_dot + acs_cs_dot_y
+            set acs_cs_dot_adjust to (acs_cs_dot_next - acs_cs_dot) - acs_cs_dot_y
+            set acs_cs_dot to acs_cs_dot_next
+            set acs_cs_left_square to acs_cs_left * acs_cs_left
+            set acs_cs_left_y to acs_cs_left_square - acs_cs_first_adjust
+            set acs_cs_left_next to acs_cs_first_total + acs_cs_left_y
+            set acs_cs_first_adjust to (acs_cs_left_next - acs_cs_first_total) - acs_cs_left_y
+            set acs_cs_first_total to acs_cs_left_next
+            set acs_cs_right_square to acs_cs_right * acs_cs_right
+            set acs_cs_right_y to acs_cs_right_square - acs_cs_second_adjust
+            set acs_cs_right_next to acs_cs_second_total + acs_cs_right_y
+            set acs_cs_second_adjust to (acs_cs_right_next - acs_cs_second_total) - acs_cs_right_y
+            set acs_cs_second_total to acs_cs_right_next
             set acs_cs_index to acs_cs_index + 1
         end
-        set acs_cs_score to acs_cs_dot / (math.sqrt(acs_cs_first_total) * math.sqrt(acs_cs_second_total))
+        set acs_cs_denominator to math.sqrt(acs_cs_first_total) * math.sqrt(acs_cs_second_total)
+        if acs_cs_denominator is 0 then
+            _acs_fail("cosine similarity is undefined for a zero vector")
+        end
+        set acs_cs_score to acs_cs_dot / acs_cs_denominator
+        if not _acs_is_finite_number(acs_cs_score) then
+            _acs_fail("cosine similarity is outside the finite number range")
+        end
         give back _acs_clamp(acs_cs_score)
     end
 
@@ -288,13 +448,13 @@ module ai_cosine_sim
             set acs_rbs_vector to normalize_vector(acs_rbs_source)
             set acs_rbs_score to cosine_similarity(acs_rbs_query, acs_rbs_source)
             set acs_rbs_item to {index: acs_rbs_index, score: acs_rbs_score, neg: 0 - acs_rbs_score, vector: acs_rbs_vector, value: acs_rbs_candidate}
-            set acs_rbs_candidates to push(acs_rbs_candidates, acs_rbs_item)
+            append("acs_rbs_candidates", acs_rbs_item)
             set acs_rbs_index to acs_rbs_index + 1
         end
         set acs_rbs_ranked to []
         for each acs_rbs_sorted in sort(acs_rbs_candidates, "neg")
             set acs_rbs_out to {index: acs_rbs_sorted.index, score: acs_rbs_sorted.score, vector: acs_rbs_sorted.vector, value: acs_rbs_sorted.value}
-            set acs_rbs_ranked to push(acs_rbs_ranked, acs_rbs_out)
+            append("acs_rbs_ranked", acs_rbs_out)
         end
         give back _acs_truncate(acs_rbs_ranked, acs_rbs_limit)
     end

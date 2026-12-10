@@ -1,0 +1,129 @@
+# ai_cosine_sim — Slice 2 Hardening Ledger
+
+Package: `packages/ai_cosine_sim` (pkg-ai-191)
+Concept: `ai_ai_cosine_sim`
+
+Scope: harden the existing pure-Redblue cosine similarity scorer with
+edge-case handling, malformed-input rejection, spec-compliance coverage, and
+bounded stress tests. The original public API, manifests, README contract, and
+original test suite are preserved. No C/Rust FFI, shim, placeholder, or TODO was
+added.
+
+## Repository state found
+
+The package already shipped `src/ai_cosine_sim.rb`, `tests/ai_cosine_sim_test.rb`
+(51 passing tests), a `modules/ai_cosine_sim.rb` import symlink, and matching
+`package.json`/`rb.toml` metadata. The nominal suite already covered dot product,
+L2 norm, normalization, cosine similarity, ranking, aliases, limits, candidate
+aliases, malformed records, ties, immutability, and a 2,000-candidate stress
+case.
+
+## Public API (unchanged)
+
+`src/ai_cosine_sim.rbl` is now the canonical entry point and
+`src/ai_cosine_sim.rb` is kept byte-identical for legacy import resolution. Both
+`modules/ai_cosine_sim.rbl` and the existing `modules/ai_cosine_sim.rb` symlink
+are present.
+
+- `dot_product(first, second)`
+- `vector_norm(vector)`
+- `normalize_vector(vector)`
+- `cosine_similarity(first, second)`
+- `rank_by_score(query, candidates, options)` — stable descending-score ranking
+  of vectors, vector records, raw scores, or pre-scored records
+- aliases `dot`, `norm`, `normalize`, `cosine`, and `rank`
+
+Vectors are non-empty lists of finite numbers. Caller metadata is preserved on
+the ranking path, ties keep input order, and every function is pure.
+
+## Source hardening
+
+- Added `_acs_is_finite_number`; NaN (`value is not value`) and infinities
+  (`value - value is not 0`) are rejected before arithmetic even if a future
+  runtime starts producing them.
+- Added `ACS_MAX_VECTOR_LENGTH = 131072` and reject over-limit vectors with a
+  catchable package error before the expensive work starts, keeping a single
+  call inside the VM step budget.
+- Norm and cosine similarity scale by the largest component magnitude before
+  squaring, so huge and tiny finite vectors do not overflow/underflow
+  prematurely. Normalization divides scaled components directly and is stable
+  even when the true norm exceeds the finite range.
+- Norms whose true value leaves the finite number range are guard-checked and
+  rejected with a catchable package error. Dot products and cosine results whose
+  true value leaves the finite number range are rejected through the runtime's
+  catchable overflow path instead of leaking a non-finite value.
+- Dot products whose individual component products would overflow are detected
+  before multiplication and recomputed with both inputs scaled by their largest
+  component magnitude. This keeps cancellation cases such as
+  `[1e308, 1e308] · [1e308, -1e308]` exact (`0`) while still rejecting results
+  whose true value exceeds the finite range.
+- Sums use compensated (Kahan) accumulation for high-dimensional accuracy.
+- Replaced copy-on-`push` result construction with in-place `append` so large
+  accepted vectors and candidate corpora stay linear.
+- Normalization preserves exact already-unit components while mapping both
+  positive and negative zero to the literal `0`, so a negative sign cannot leak
+  into sign-sensitive consumers.
+- Ranking validates limits (`limit`, `top_k`, `topk`, `k`), rejects non-finite,
+  negative, or fractional limits, skips `nothing` aliases, ignores unknown option
+  fields, and rejects malformed candidate records and non-finite scores.
+- Every internal failure path returns `_acs_fail(...)` directly instead of
+  falling through, so a caught assertion cannot continue with a malformed
+  vector, a mismatched pair, a zero scale, or a non-finite result.
+
+## Tests
+
+Original suite preserved and passing:
+
+- `tests/ai_cosine_sim_test.rb` — 51 nominal, contract, alias, ranking,
+  immutability, and failure-isolation tests.
+- `tests/ai_cosine_sim_test.rbl` — byte-identical canonical `.rbl` mirror of the
+  original nominal suite, kept alongside the legacy `.rb` file.
+
+Additive hardening suites:
+
+- `tests/ai_cosine_sim_hardening_test.rbl` — 13 tests: negative zero, maximum
+  finite normalization, exact 131,072-component cap acceptance followed by
+  cap-plus-one rejection for all four required functions, malformed elements at
+  first/middle/last positions, nested/record/nothing elements, invalid limit
+  aliases, invalid score records and candidate aliases, empty-corpus limit
+  validation, raw-score ties, argument immutability after failures, and
+  dot-product cancellation when intermediate products overflow.
+- `tests/ai_cosine_sim_edge_cases_test.rbl` — 12 boundary and
+  error-propagation tests: single-component and single-zero vectors,
+  zero/equal-length/beyond-length limits, all-`nothing` options, invalid earlier
+  alias precedence, nested metadata preservation for vector and pre-scored
+  candidates, alias error propagation, non-vector argument shapes, integer
+  arithmetic, stable ties under truncation and repetition, scaled/subnormal
+  direction retention, and failed-ranking immutability.
+- `tests/ai_cosine_sim_spec_compliance_test.rbl` — 12 spec-compliance and
+  extreme-value tests: subnormal direction/unit length, mixed-scale dot
+  products, finite-maximum acceptance with overflow rejection, exact extreme
+  cosine values, extreme candidate normalization with metadata retention,
+  non-vector query rejection, first-non-`nothing` limit precedence with a zero
+  limit, candidate alias fallback versus invalid-value rejection, pre-scored
+  record metadata, alias-surface immutability, empty/single-element corpus
+  limits, and a bounded 400-candidate extreme ranking determinism check.
+- `tests/ai_cosine_sim_stress_test.rbl` — 5 bounded stress tests:
+  8,192-component primitives with expected norm/dot values, 2,000-candidate
+  stable ranking with top-k, 300 deterministic repeated calls,
+  mixed-magnitude stability, and 200 alternating success/failure calls.
+
+## Verification
+
+- `rb test` across all six test files: 144/144 passing (51 original `.rb` + 51
+  canonical `.rbl` mirror + 13 hardening + 12 edge cases + 12 spec compliance +
+  5 stress), exit 0.
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (6 test files).
+
+## Known limitations
+
+- The runtime cannot construct NaN or infinity from source (division by zero
+  raises), so the finiteness guard is defensive and not directly exercised by a
+  test. Finite overflow paths are exercised and rejected.
+- `try` / `catch` exposes only the generic text `error` (OOS-004 in
+  `docs/OUT_OF_SCOPE_FINDINGS_LEDGER.md`), so tests isolate failure causes by
+  rejecting one condition at a time and then asserting the same call succeeds
+  after the offending value is removed.
+
+No core compiler or stdlib blocker affected this package.

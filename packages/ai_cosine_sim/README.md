@@ -18,7 +18,8 @@ primitives.
 ## Install and import
 
 The package exposes the module `ai_cosine_sim` from
-`src/ai_cosine_sim.rb`.
+`src/ai_cosine_sim.rbl`. A byte-identical `src/ai_cosine_sim.rb` is kept for
+legacy import resolution.
 
 ```redblue
 import ai_cosine_sim to C
@@ -28,17 +29,22 @@ set score to C.cosine_similarity([1, 0], [1, 0])
 
 ## Representation
 
-A vector is a non-empty list of numbers. Every public function validates the
-input and raises a catchable Redblue runtime error for malformed vectors.
-Functions never modify their arguments.
+A vector is a non-empty list of at most 131,072 finite numbers. Every public
+function validates the input and raises a catchable Redblue runtime error for
+malformed vectors. Functions never modify their arguments. NaN, infinity,
+nested lists, records, and over-limit vectors are rejected before arithmetic so
+a single call stays inside the VM step budget.
 
 Norm and cosine calculations scale by the largest component magnitude first so
 very large and very small finite inputs do not overflow or underflow
-prematurely. Normalization is stable even when the true norm exceeds the
-representable number range because it divides the scaled components directly.
-However, `vector_norm` returns the true norm and `dot_product` the true dot
-product, so a norm or dot product whose result exceeds the representable number
-range can still overflow.
+prematurely. Sums use compensated (Kahan) accumulation so high-dimensional
+vectors keep accuracy. Normalization is stable even when the true norm exceeds
+the representable number range because it divides the scaled components
+directly. A norm, dot product, or cosine result whose true value leaves the
+finite number range is rejected with a catchable package error instead of
+leaking a non-finite value. Dot products whose individual products would
+overflow are recomputed from magnitudes scaled per vector, so cancellation such
+as `[1e308, 1e308] · [1e308, -1e308]` returns `0` instead of overflowing.
 
 ## API
 
@@ -133,13 +139,15 @@ Vectors must be non-empty lists of numbers, and paired vectors must have the
 same length. The following conditions raise a catchable Redblue runtime error:
 
 - a non-list or empty vector
-- a list containing a non-number element
+- a list containing a non-number, NaN, or infinite element
+- a vector with more than 131,072 components
 - paired vectors of different lengths
 - cosine similarity or normalization of a zero vector
+- a dot product, norm, or cosine result outside the finite number range
 - a candidate that is neither a vector nor a record with a non-`nothing` vector field
 - a candidate alias present with an invalid (non-list or non-numeric) value
 - a negative or fractional limit, or an invalid options value
-- a scored candidate without a numeric score
+- a scored candidate without a finite numeric score
 
 Use `try` / `catch` when input is untrusted.
 
@@ -148,8 +156,12 @@ Use `try` / `catch` when input is untrusted.
 Run the package tests from this directory:
 
 ```bash
-rb test tests/ai_cosine_sim_test.rb
+rb test tests/ai_cosine_sim_test.rbl
 ```
+
+Additional hardening, edge-case, spec-compliance, and stress suites live beside
+it as `*_hardening_test.rbl`, `*_edge_cases_test.rbl`,
+`*_spec_compliance_test.rbl`, and `*_stress_test.rbl`.
 
 ## Attribution
 
