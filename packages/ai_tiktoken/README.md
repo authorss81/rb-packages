@@ -145,8 +145,8 @@ T.count_tokens([1, 2, 3])                // 3
 
 ## Hardened edge cases
 
-The Slice 2 hardening pass adds explicit handling for inputs that are easy to get
-wrong:
+The Slice 2 and Slice 3 hardening passes add explicit handling for inputs that
+are easy to get wrong:
 
 - Empty, whitespace-only, combining-mark, emoji, non-breaking-space, and
   contraction text in `split_pattern`.
@@ -179,6 +179,15 @@ wrong:
 - Option aliases are case-insensitive, `mode` takes precedence over `by`, and an
   explicit pattern argument takes precedence over an option pattern. Text
   patterns and pattern lists are accepted by `encode_bpe` alongside records.
+- Whitespace separator patterns with quantifiers such as `\s{2,}`, `[ ]{2,}`,
+  `\t{2,}`, and `\n{2,}` are auto-detected as separators, while an explicit
+  `match` mode still returns the matched delimiters. Detection probes space,
+  tab, newline, carriage-return, CRLF, vertical-tab, form-feed, NEL, and other
+  Unicode whitespace runs, so longer quantifiers such as `\s{4,}`, `\t{3,}`,
+  and `\n{3,}` also work.
+- When an option record supplies several aliases, `split` wins over
+  `pre_tokenize`, `byte_level` wins over `bytes`, and `pattern` wins over
+  `split_pattern` and then `token_pattern`.
 - Tokens that contain NUL bytes can be merged safely because pair keys are
   length-prefixed; numeric-key records and list-of-record vocabularies round
   trip through encode and decode.
@@ -205,8 +214,15 @@ expect caught to be yes
 Run the package tests from this directory:
 
 ```sh
-rb test tests/
+rb test tests/ai_tiktoken_test.rb
+rb test tests/ai_tiktoken_test.rbl
+rb test tests/ai_tiktoken_slice3_hardening_test.rbl
+rb test tests/ai_tiktoken_slice3_edgecases_test.rbl
+rb test tests/ai_tiktoken_slice3_stress_test.rbl
+rb test tests/ai_tiktoken_slice3_spec_test.rbl
+rb test tests/ai_tiktoken_slice3_contract_test.rbl
 ```
 
 The suite includes the original `.rb` contract tests plus canonical `.rbl`
-pre-tokenization, hardening, stress, and edge-case tests (74 tests total).
+pre-tokenization, hardening, stress, edge-case, spec-compliance, and extended
+contract tests (89 tests total).

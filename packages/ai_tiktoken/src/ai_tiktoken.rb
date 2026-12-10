@@ -554,14 +554,20 @@ module ai_tiktoken
     end
 
     to _tk_is_whitespace_pattern(pattern)
-        set tk_wp_space to regex.match(" ", pattern)
-        if tk_wp_space is nothing then
+        set tk_wp_hit to no
+        set tk_wp_samples to [" ", "  ", "   ", "    ", "\t", "\t\t", "\t\t\t", "\n", "\n\n", "\n\n\n", "\r", "\r\r", "\r\r\r", " \t", "\r\n", "\r\n\r\n", "\u000b", "\u000b\u000b", "\u000c", "\u000c\u000c", "\u0085", "\u0085\u0085", "\u00a0\u00a0", "\u2003\u2003", "\u2028\u2028", "\u2029\u2029"]
+        for each tk_wp_sample in tk_wp_samples
+            set tk_wp_match to regex.match(tk_wp_sample, pattern)
+            if tk_wp_match is not nothing then
+                if length(tk_wp_match.text) > 0 then
+                    set tk_wp_hit to yes
+                end
+            end
+        end
+        if tk_wp_hit is no then
             give back no
         end
-        if length(tk_wp_space.text) is 0 then
-            give back no
-        end
-        set tk_wp_probes to ["a", "1", "_", "!", "中"]
+        set tk_wp_probes to ["a", "1", "_", "!", "中", "😀"]
         for each tk_wp_probe in tk_wp_probes
             set tk_wp_match to regex.match(tk_wp_probe, pattern)
             if tk_wp_match is not nothing then

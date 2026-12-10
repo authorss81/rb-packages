@@ -47,6 +47,17 @@ decode lossiness are unchanged.
   values together covered all sentinels even when neither side alone formed the
   full alphabet, contradicting the documented "complete 256-token alphabet"
   rule. A union-only record is now correctly rejected as non-byte-level.
+- Whitespace auto-detection now probes whitespace runs of several lengths
+  (spaces, tabs, newlines, carriage returns) plus CRLF, vertical tab, form
+  feed, NEL, NBSP, em space, and Unicode line/paragraph separators instead of
+  only one space. This lets quantifier separators such as `\s{2,}`,
+  `\s{4,}`, `[ ]{2,}`, `\t{3,}`, `\n{3,}`, `\r{2,}`, and `\r?\n` be recognized
+  as separators, while the non-whitespace probe set (including an astral code
+  point) still forces mixed patterns into match mode. An explicit
+  `{mode: "match"}` override is preserved.
+- Option-alias precedence is now exercised explicitly: `split` over
+  `pre_tokenize`, `byte_level` over `bytes`, `pattern` over `split_pattern` over
+  `token_pattern`, and `mode` over `by`. Existing behavior is unchanged.
 - All existing validation for vocabularies, merges, token lists, options, merge
   keys, byte-level alphabets, malformed UTF-8, and the input cap is unchanged.
 
@@ -65,6 +76,13 @@ self-consistency:
 
 The same 213-case default-split fuzz corpus was rerun after the ASCII fast path
 was added; it still had 0 divergences.
+
+For Slice 3 the default split was re-fuzzed against an independent Node.js
+implementation using the exact Unicode `White_Space` set (which includes U+0085
+and excludes U+FEFF, unlike the legacy JavaScript `\s`): 1541 generated
+ASCII/Unicode/whitespace/contraction/NUL cases, 0 divergences. This confirmed
+that the NEL and BOM differences seen against JavaScript `\s` are expected
+Unicode-vs-ECMAScript semantics, not tokenizer defects.
 
 ## Tests
 
@@ -94,8 +112,23 @@ Added canonical `.rbl` suites:
   subpart lossy UTF-8 recovery at boundary code points, missing-token errors
   after a merge, text-options rejection in `split_pattern`, and reordered or
   duplicated sentinels in byte-level detection.
+- `tests/ai_tiktoken_slice3_spec_test.rbl` (8 tests) — whitespace quantifier
+  separators versus explicit match mode, option-alias precedence across
+  `split`/`pre_tokenize`, `byte_level`/`bytes`, and
+  `pattern`/`split_pattern`/`token_pattern`, NEL and other Unicode whitespace
+  families in the default split, empty-vocabulary behavior, space/tab/NUL and
+  whole-float merge-rank records, lone-continuation and overlong lossy UTF-8
+  recovery, text-option rejection outside `encode_bpe`, and interior-empty
+  delimiter fields.
+- `tests/ai_tiktoken_slice3_contract_test.rbl` (7 tests) — longer whitespace
+  quantifiers across spaces, tabs, newlines, carriage returns, vertical tab,
+  form feed, NEL, em space, and CRLF; literal punctuation separators and edge
+  trimming; numeric-string vocabulary ids and merge ranks; empty/absent merge
+  specs; control/Unicode default-codec round trips; malformed `count_tokens`
+  list entries; pattern-list validation and empty-list code-point splits; and
+  case-insensitive `mode`/`by` aliases.
 
-Total: 74 tests across the original and new suites.
+Total: 89 tests across the original and new suites.
 
 ## Known limitation
 
