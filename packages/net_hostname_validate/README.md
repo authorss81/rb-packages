@@ -118,7 +118,8 @@ net_hostname_validate.hostname_is_valid(" bad.example")      // no
 - Punycode decoding bounds the accumulated delta and continuation weight. A
   valid A-label only represents code points in `0..0x10FFFF`, so crafted
   deeply nested digit runs cannot overflow the integer arithmetic or force
-  unbounded work.
+  unbounded work. Punycode encoding also rejects any mapped label longer than
+  the 59-character A-label suffix bound before doing arithmetic.
 - Named constants enforce the 63-octet label and 253-octet name limits for
   both ASCII labels and encoded Unicode A-labels. A mapped U-label longer than
   59 characters is rejected before Punycode encoding because it cannot fit in
@@ -142,6 +143,10 @@ rb test tests/net_hostname_validate_slice3_extra_test.rbl
 rb test tests/net_hostname_validate_slice3_stress_test.rbl
 rb test tests/net_hostname_validate_slice3_utf8_test.rbl
 rb test tests/net_hostname_validate_slice3_4_spec_test.rbl
+rb test tests/net_hostname_validate_slice3_residual_test.rbl
+rb test tests/net_hostname_validate_slice3_6_boundary_test.rbl
+rb test tests/net_hostname_validate_slice3_7_test.rbl
+rb test tests/net_hostname_validate_slice3_8_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -202,6 +207,16 @@ and confusable code points, contextual joiners, bidi controls and presentation
 forms, canonical uppercase astral A-labels, the exact 63-octet encoded astral
 label boundary, single overlong Unicode label rejection, and non-RTL Unicode
 decimal digit bidi context.
+
+The slice 3.8 final suite sweeps every label length from 1 through 65 to pin
+the exact 63/64-octet boundary, exercises all-numeric and dotted numeric host
+names at the same boundary, fuzzes 400 deterministic three-character `xn--`
+suffixes for internal consistency, stresses dot runs through the 1,024/1,025
+raw-input guard plus empty-label combinations, and rejects structured non-text
+values (lists and maps) uniformly. It also verifies atomic failure when any
+label in a multi-label name is malformed, strict padding rejection alongside
+normalizing-dot trimming, and that confusable Unicode dot, dash, and separator
+look-alikes never split labels.
 
 ## License
 

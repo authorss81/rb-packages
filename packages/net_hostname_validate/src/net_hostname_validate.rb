@@ -592,6 +592,13 @@ module net_hostname_validate
     end
 
     to nhv_puny_encode(pe_codepoints)
+        // A mapped U-label that cannot fit in a 59-octet Punycode suffix can
+        // never produce a valid 63-octet A-label. Public callers already
+        // enforce this bound; the guard keeps internal callers from forcing
+        // unbounded encoding work.
+        if length(pe_codepoints) > NHV_MAX_PUNY_INPUT_CHARS then
+            give back nothing
+        end
         set pe_n to 128
         set pe_delta to 0
         set pe_bias to 72

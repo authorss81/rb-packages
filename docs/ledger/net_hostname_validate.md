@@ -10,6 +10,49 @@ compliance, and bounded stress testing. All earlier public APIs
 remains pure Redblue with no FFI, native shims, external processes, or
 placeholder markers.
 
+## Slice 3.7 mixed-input fuzzing and residual edge-case record
+
+Auto-remediation run: `ops-core/verify.sh net_hostname_validate target-repo`
+already passed before this slice, so every existing API, source path, and test
+suite was preserved unchanged. No source change was required; this slice adds a
+new canonical `.rbl` suite that exercises untested cross-API intersections.
+
+`tests/net_hostname_validate_slice3_7_test.rbl` (4 tests) adds:
+
+- A deterministic 250-name mixed-input fuzz over a pool spanning LDH letters,
+  digits, hyphens, dots, precomposed Latin, CJK, Hebrew, Arabic, Arabic-Indic
+  and extended Arabic-Indic digits, sharp s, underscore, percent, soft hyphen,
+  ZWJ, fullwidth dot, and line separator. For every generated name it asserts
+  cross-API consistency: rejection is uniform, while acceptance is idempotent,
+  case-stable on the ASCII form, splittable to the same labels, and normalizable
+  to the trailing-dot-free canonical body.
+- Root and padded-root semantics for every API: `hostname_normalize` trims the
+  documented ASCII edge whitespace around `.`, while `hostname_to_ascii`,
+  `hostname_is_valid`, and `hostname_split_labels` reject padded roots; interior
+  dot runs and dot-adjacent empty labels are rejected everywhere.
+- Reserved `--` positions after case folding and Unicode mapping, including
+  uppercase ASCII (`AB--CD`, `A--B--CD`), numeric-leading, three-hyphen, and
+  Turkish-umlaut forms (`AÜ--X` rejected, `Ü--X` -> `xn----x-goa`).
+- Additional format, separator, private-use, and noncharacter code points
+  (soft hyphen, Arabic letter mark, Mongolian vowel separator, zero-width and
+  bidi controls, word joiner, interlinear annotations, BOM, private use,
+  noncharacters, replacement character, line/paragraph separators, Ogham and
+  ideographic spaces) rejected alone, embedded, at label edges, and at every
+  label position, while ordinary ASCII, Latin, IDN CJK, and Arabic names still
+  convert to their canonical A-labels.
+
+Slice 3.7 verification:
+
+- `rb test tests/net_hostname_validate_slice3_7_test.rbl`: 4/4 passing, exit 0.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (13 test file(s)).`
+- `rb lint tests/net_hostname_validate_slice3_7_test.rbl`: exit 0 with no
+  warnings; the new test file is also `rb format --check` clean.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
+
 ## Slice 3.6 boundary hardening record
 
 Auto-remediation run: `ops-core/verify.sh net_hostname_validate target-repo`
