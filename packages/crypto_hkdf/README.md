@@ -76,7 +76,14 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   Larger lengths are refused with a runtime error.
 - Negative, fractional, text, and `nothing` lengths are refused with a runtime
   error.
-- An empty pseudorandom key is refused with a runtime error.
+- An empty pseudorandom key is refused with a runtime error, even when the
+  requested output length is `0`.
+- Validation order for `hkdf_derive` and its `hkdf_sha256` alias is
+  deterministic: `ikm`, then `salt`, then `info`, then output length. The
+  first invalid argument is always the one reported.
+- Maximum-length output (`8160` bytes) is accepted with non-empty info, and
+  block-counter boundaries at `253` blocks (`8096` and `8097` bytes) are
+  covered independently.
 - Byte lists must contain whole numbers in `0` to `255`; invalid text/list
   inputs are refused with a runtime error.
 - Each salt, ikm, info, and PRK field is capped at 1,048,576 bytes. Over-limit
@@ -112,6 +119,7 @@ rb test tests/crypto_hkdf_test.rb
 rb test tests/crypto_hkdf_slice3_spec_test.rbl
 rb test tests/crypto_hkdf_slice3_malformed_test.rbl
 rb test tests/crypto_hkdf_slice3_stress_test.rbl
+rb test tests/crypto_hkdf_slice3_boundary_test.rbl
 ```
 
 The suite covers RFC 5869 test cases 1, 2, and 3 end to end, block-boundary

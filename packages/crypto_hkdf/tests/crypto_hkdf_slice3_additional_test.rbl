@@ -23,7 +23,20 @@ test "slice3 additional: text prk and its UTF-8 bytes are interchangeable"
     expect H.hkdf_expand("abc", [], 64) to be H.hkdf_expand([97, 98, 99], [], 64)
     set hk_s3a_unicode to "ключ🔑"
     expect H.hkdf_expand(hk_s3a_unicode, [], 64) to be H.hkdf_expand(bytes.from_text(hk_s3a_unicode), [], 64)
-    expect H.hkdf_expand("", [], 0) to be []
+    set hk_s3a_empty_text_caught to no
+    try
+        H.hkdf_expand("", [], 0)
+    catch problem
+        set hk_s3a_empty_text_caught to yes
+    end
+    set hk_s3a_empty_bytes_caught to no
+    try
+        H.hkdf_expand([], [], 0)
+    catch problem
+        set hk_s3a_empty_bytes_caught to yes
+    end
+    expect hk_s3a_empty_text_caught to be yes
+    expect hk_s3a_empty_bytes_caught to be yes
 end
 
 test "slice3 additional: container arguments are rejected in every input role"

@@ -387,6 +387,9 @@ module crypto_hkdf
     end
     to _hk_expand_bytes(prk_bytes, info_bytes, output_length)
         set hk_eb_okm to []
+        if output_length is 0 then
+            give back hk_eb_okm
+        end
         set hk_eb_previous to []
         set hk_eb_counter to 1
         set hk_eb_prepared to _hk_hmac_prepare(prk_bytes)
