@@ -26,6 +26,9 @@ module math_prime_sieve
         give back nothing
     end
     to _mps_is_finite(value)
+        if not is_number(value) then
+            give back no
+        end
         if value is not value then
             give back no
         end
@@ -50,23 +53,28 @@ module math_prime_sieve
         give back value
     end
     to _mps_integer_sqrt(value)
-        set mps_isq_root to math.floor(math.sqrt(value))
-        while (mps_isq_root + 1) * (mps_isq_root + 1) <= value
+        set mps_isq_value to _mps_require_whole(value, "value")
+        if mps_isq_value < 0 then
+            _mps_fail("value must be a non-negative whole number")
+        end
+        set mps_isq_root to math.floor(math.sqrt(mps_isq_value))
+        while (mps_isq_root + 1) * (mps_isq_root + 1) <= mps_isq_value
             set mps_isq_root to mps_isq_root + 1
         end
-        while mps_isq_root * mps_isq_root > value
+        while mps_isq_root * mps_isq_root > mps_isq_value
             set mps_isq_root to mps_isq_root - 1
         end
         give back mps_isq_root
     end
     to _mps_small_primes(limit)
+        set mps_sp_limit to _mps_require_whole(limit, "limit")
         set mps_sp_primes to []
-        if limit < 2 then
+        if mps_sp_limit < 2 then
             give back mps_sp_primes
         end
         append("mps_sp_primes", 2)
         set mps_sp_candidate to 3
-        while mps_sp_candidate <= limit
+        while mps_sp_candidate <= mps_sp_limit
             set mps_sp_is_prime to yes
             for each mps_sp_factor in mps_sp_primes
                 if mps_sp_factor * mps_sp_factor > mps_sp_candidate then
@@ -161,6 +169,10 @@ module math_prime_sieve
         give back _mps_add_mod(_mps_mul_mod(value, value, modulus), increment, modulus)
     end
     to _mps_pollard_rho(value)
+        set mps_rh_value to _mps_require_whole(value, "value")
+        if mps_rh_value < 2 then
+            _mps_fail("value must be at least 2")
+        end
         if value % 2 is 0 then
             give back 2
         end

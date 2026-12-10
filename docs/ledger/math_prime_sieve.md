@@ -1,4 +1,4 @@
-# math_prime_sieve — Slice 2 Hardening Ledger
+# math_prime_sieve — Hardening Ledger (Slice 2 and Slice 3)
 
 Package: `packages/math_prime_sieve` (pkg-math-127)
 Scope: Slice 2 hardening plus review follow-up. The existing public API and all
@@ -131,3 +131,107 @@ Miller-Rabin, incremental prime search, and Pollard's rho follow the semantics
 of SymPy `sympy.ntheory` (BSD-3-Clause) and CPython mathematical reference
 implementations, as recorded in `rb.toml`. This package remains an original
 pure Redblue implementation with no copied upstream source and no FFI shims.
+
+# math_prime_sieve — Slice 3 Hardening Ledger
+
+Package: `packages/math_prime_sieve` (pkg-math-180)
+Concept: `math_math_prime_sieve`
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress testing. All existing public APIs, source
+entry points, and test suites are preserved. New test files use the canonical
+`.rbl` extension. The package remains pure Redblue with no FFI, native shims,
+external processes, placeholders, or TODOs.
+
+## Source changes
+
+`src/math_prime_sieve.rbl` is the canonical entry and remains byte-for-byte
+identical to the preserved `src/math_prime_sieve.rb` mirror. Slice 3 adds
+defensive validation to internal helpers without changing any public function
+name, signature, return shape, or documented valid-input behavior:
+
+- `_mps_is_finite` now checks `is_number` before the NaN/infinity probes, so a
+  direct helper call with text, booleans, lists, records, `nothing`, or a
+  decimal returns `no` instead of raising a generic subtraction error.
+- `_mps_integer_sqrt` now routes its argument through `_mps_require_whole` and
+  rejects negative values with the package-prefixed diagnostic
+  `math_prime_sieve: value must be a non-negative whole number`. Internal
+  callers always pass positive safe integers, so sieve and rho behavior is
+  unchanged.
+- `_mps_small_primes` validates its limit through `_mps_require_whole`, so a
+  malformed direct call fails through the package error path while negative
+  whole limits still return the empty list.
+- `_mps_pollard_rho` validates its input and requires at least `2`, so a direct
+  call with `1`, `nothing`, text, or an out-of-range value raises a
+  package-prefixed error instead of leaking arithmetic errors. Valid
+  factorization paths are unchanged.
+
+## Tests
+
+Existing suites (preserved unchanged): the nominal, hardening, stress, and
+Slice 2 edge-case suites, including their `.rb` backward-compatible copies.
+
+New Slice 3 suites (canonical `.rbl`):
+
+- `tests/math_prime_sieve_slice3_edge_test.rbl` — 8 tests:
+  - an all-entry-point malformed-input matrix over `nothing`, booleans, text,
+    empty/string lists, empty/record containers, decimals, fractional values,
+    and both unsafe integer boundaries;
+  - package-prefixed diagnostics for safe-range, next-prime ceiling, nth-prime
+    cap and whole-number, factor positivity, sieve whole-number and cap,
+    twin-prime boundary, and composite whole-number paths;
+  - safe-integer floor/ceiling behavior, including the largest safe prime,
+    safe ceiling factorization, twin-prime boundary acceptance/rejection, and
+    unsafe factorization rejection;
+  - whole-float equivalence across all ten public entry points;
+  - direct helper guards for `_mps_is_finite`, `_mps_integer_sqrt`,
+    `_mps_small_primes`, and `_mps_pollard_rho`, including package-prefixed
+    helper errors;
+  - `next_prime` strict-successor and monotonicity from the negative range
+    through `300`, plus exact twin boundaries at both safe extremes;
+  - fresh-list checks proving returned sieve/factor lists are independent
+    across calls;
+  - factor reconstruction, primality, ordering, largest-factor, and list-shape
+    invariants for powers, products, and above-boundary composites.
+- `tests/math_prime_sieve_slice3_spec_test.rbl` — 7 tests:
+  - independent trial-division reference agreement for sieve membership and
+    `is_prime` through `2,000`;
+  - published prime counts through `100,000`, `200,000`, and `500,000`;
+  - known nth primes through the `15,000`th position;
+  - known primes and Carmichael/strong-pseudoprime tables including
+    `2,047`, `1,373,653`, `25,326,001`, `2,152,302,898,747`,
+    `3,474,749,660,383`, and `341,550,071,728,321`;
+  - exact factorizations for `10!`, `12!`, `2^52`, `3^32`, `5^22`, `7^18`,
+    large prime squares, a three-prime product, and the safe ceiling;
+  - known `next_prime` gaps from the first primes to the largest safe prime;
+  - three new near-ceiling semiprimes reconstructed from their prime factors.
+- `tests/math_prime_sieve_slice3_stress_test.rbl` — 5 tests:
+  - sieve/primality agreement through `20,000` with strict ordering and
+    endpoint checks;
+  - factorization of every value from `1` through `3,000` checking primality,
+    ordering, product reconstruction, and the one-value empty case;
+  - near-ceiling prime-square factorization for `90,000,049`,
+    `94,063,843`, `94,381,613`, and `94,906,001`;
+  - the `500,000` sieve count and endpoints plus the `250,000` count and last
+    prime;
+  - a deterministic 120-value Lehmer-style factorization sweep checking
+    primality, ordering, product reconstruction, and largest-factor agreement.
+
+## Verification
+
+- `bash ops-core/verify.sh math_prime_sieve target-repo` (run from the ops
+  workspace root): exit 0,
+  `[PASS] Package 'math_prime_sieve' passed delta verification (11 test file(s))`.
+- New Slice 3 suites: `8/8`, `7/7`, and `5/5` passing.
+- Preserved `.rbl` and `.rb` suites remain passing.
+- `rb lint` on all three new `.rbl` suites: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution
+
+Slice 3 reference values come from independent trial division, published prime
+counts, published nth-prime positions, standard factorial factorizations, and
+direct products of independently verified primes. The package continues to
+follow the semantics of SymPy `sympy.ntheory` (BSD-3-Clause) and CPython
+mathematical reference implementations, as recorded in `rb.toml`, with no
+copied upstream source and no FFI shims.

@@ -120,6 +120,9 @@ rb test tests/math_prime_sieve_test.rbl
 rb test tests/math_prime_sieve_hardening_test.rbl
 rb test tests/math_prime_sieve_stress_test.rbl
 rb test tests/math_prime_sieve_edge_cases_test.rbl
+rb test tests/math_prime_sieve_slice3_edge_test.rbl
+rb test tests/math_prime_sieve_slice3_spec_test.rbl
+rb test tests/math_prime_sieve_slice3_stress_test.rbl
 ```
 
 The canonical `.rbl` suites mirror the original `.rb` suites, which remain
@@ -130,11 +133,14 @@ and large factorizations, and the stress suite exercises the documented sieve
 and nth-prime limits plus dense factorization invariants. The additional
 edge-case suite covers predecessor behavior for `next_prime`, multi-prime and
 prime-power factorization above the trial-division boundary, malformed
-diagnostics for every entry point, and list-shape/product invariants.
-Regression coverage includes the exact large prime square `94,381,613^2`, the
-close near-ceiling semiprime `94,063,843 * 94,689,703`, a portfolio of
-safe-range semiprimes, the 50,000th prime, and rejection-message checks for every
-documented cap.
+diagnostics for every entry point, and list-shape/product invariants. The
+Slice 3 suites add an all-entry-point malformed-input matrix, helper guard
+checks, exact safe-integer and cap boundaries, independent trial-division and
+published-count references, known nth-prime and pseudoprime tables, fresh-list
+checks, and denser sieve/factorization stress sweeps. Regression coverage
+includes the exact large prime square `94,381,613^2`, the close near-ceiling
+semiprime `94,063,843 * 94,689,703`, a portfolio of safe-range semiprimes, the
+50,000th prime, and rejection-message checks for every documented cap.
 
 ## License
 
