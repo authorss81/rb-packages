@@ -94,7 +94,15 @@ is_text_mime("garbage")                    // no
 - Windows separators, mixed case, trailing slashes, and extensionless URL paths
   are normalised consistently across both path helpers.
 - Matrix/path parameters are ignored only after the filename portion, so
-  `file.txt;v=1` resolves while `file;v=1.txt` does not.
+  `file.txt;v=1` resolves while `file;v=1.txt` does not. Parameters attached to
+  an extensionless name are never promoted to an extension: `html;v=1` and
+  `json;v=1.txt` return `nothing`, matching the path helpers.
+- Opaque and non-hierarchical URI schemes (`data:`, `javascript:`, `mailto:`,
+  `tel:`, `urn:`, `news:`, `sms:`, `cid:`, `mid:`, `blob:`, `about:`, `magnet:`,
+  `kerberos:`, and authority schemes missing `//` such as `http:` or `file:`)
+  fail closed even when their payload ends in a registered extension. Windows
+  drive letters, hierarchical URLs, protocol-relative URLs, and ordinary
+  colon-bearing filenames keep resolving normally.
 - Structured media types such as `application/ld+json`,
   `application/manifest+json`, `application/geo+json`, and
   `application/vnd.google-earth.kml+xml` resolve to their registered extensions
@@ -150,10 +158,13 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_spec_compliance_test
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_stress_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_web_formats_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_unicode_controls_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_schemes_params_test.rbl
 ```
 
 The original `.rb` test remains supported and is mirrored byte-for-byte by the
 canonical `.rbl` nominal suite. New Slice 3 tests use the canonical `.rbl`
 extension and cover edge cases, additional real-world URL/header shapes,
-malformed input, RFC-style specification compliance, and deterministic bounded
-stress sweeps. See `docs/ledger/web_mime_sniff.md` for the hardening notes.
+malformed input, RFC-style specification compliance, deterministic bounded
+stress sweeps, Unicode control rejection, web payload formats, and opaque URI
+scheme/matrix-parameter boundaries. See `docs/ledger/web_mime_sniff.md` for the
+hardening notes.

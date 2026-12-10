@@ -508,6 +508,47 @@ module web_mime_sniff
         give back value
     end
 
+    to has_non_path_scheme(value)
+        set wms_colon to text.index_of(value, ":")
+        if wms_colon is nothing then
+            give back no
+        end
+        set wms_scheme to lowercase(text.slice(value, 0, wms_colon))
+        set wms_scheme_length to length(wms_scheme)
+        if wms_scheme_length is 0 then
+            give back no
+        end
+        set wms_letters to "abcdefghijklmnopqrstuvwxyz"
+        if text.index_of(wms_letters, text.slice(wms_scheme, 0, 1)) is nothing then
+            give back no
+        end
+        set wms_scheme_chars to "abcdefghijklmnopqrstuvwxyz0123456789+-."
+        set wms_index to 1
+        while wms_index < wms_scheme_length
+            if text.index_of(wms_scheme_chars, text.slice(wms_scheme, wms_index, 1)) is nothing then
+                give back no
+            end
+            set wms_index to wms_index + 1
+        end
+        if wms_scheme_length is 1 then
+            give back no
+        end
+        set wms_after_start to wms_colon + 1
+        if wms_after_start < length(value) then
+            set wms_after to text.slice(value, wms_after_start, length(value) - wms_after_start)
+            if starts_with(wms_after, "//") then
+                give back no
+            end
+        end
+        set wms_non_path to ["data", "javascript", "vbscript", "mailto", "tel", "urn", "news", "sms", "cid", "mid", "blob", "about", "chrome", "magnet", "kerberos", "http", "https", "ftp", "ws", "wss", "file", "git", "ssh", "sftp"]
+        for each wms_name in wms_non_path
+            if wms_scheme is wms_name then
+                give back yes
+            end
+        end
+        give back no
+    end
+
     to strip_path_parameters(value)
         set wms_semi to text.index_of(value, ";")
         if wms_semi is nothing then
@@ -564,6 +605,9 @@ module web_mime_sniff
             give back ""
         end
         set wms_v to strip_query_and_fragment(wms_v)
+        if has_non_path_scheme(wms_v) then
+            give back ""
+        end
         set wms_has_authority to no
         if text.index_of(wms_v, "://") is not nothing then
             set wms_has_authority to yes
@@ -580,7 +624,13 @@ module web_mime_sniff
         end
         set wms_v to strip_url_authority(wms_v)
         set wms_base to basename(wms_v)
+        set wms_base_raw to wms_base
         set wms_base to strip_path_parameters(wms_base)
+        if wms_base is not wms_base_raw then
+            if text.last_index_of(wms_base, ".") is nothing then
+                give back ""
+            end
+        end
         if wms_base is "" or wms_base is "." or wms_base is ".." then
             give back ""
         end
@@ -618,6 +668,9 @@ module web_mime_sniff
             give back nothing
         end
         set wms_v to strip_query_and_fragment(wms_v)
+        if has_non_path_scheme(wms_v) then
+            give back nothing
+        end
         set wms_v to strip_url_authority(wms_v)
         set wms_base to basename(wms_v)
         set wms_base to strip_path_parameters(wms_base)
