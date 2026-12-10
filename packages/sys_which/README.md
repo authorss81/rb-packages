@@ -209,7 +209,9 @@ silently producing a wrong path. This includes non-text commands or paths, NUL
 characters (including snapshot map keys and symlink targets), non-list or
 non-record snapshots, a single-entry record whose `path`/`name`/`filename` is not
 text, invalid map values, non-text PATH entries, unknown kinds, invalid octal
-modes, and symlinks without a target. Metadata such as `kind`, `mode`,
+modes, and symlinks without a target. Explicit null metadata is rejected rather
+than treated as an omitted field, including `kind: nothing`; only an absent
+`kind`/`type` field defaults to `file`. Metadata such as `kind`, `mode`,
 `executable`, and a symlink `target` is validated even when `exists` is `no`. A
 missing command or non-executable file is a normal `nothing`/`no` result, not an
 error.
@@ -220,12 +222,34 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/sys_which_test.rb
+rb test tests/sys_which_slice2_hardening_test.rbl
+rb test tests/sys_which_slice2_spec_test.rbl
+rb test tests/sys_which_edge_test.rbl
 ```
 
-The suite covers mode and explicit-flag handling, shadowed PATH entries, empty
-PATH entries, direct paths, trailing-separator rejection, lexical normalization,
-environment records, record maps, text entries, metadata aliases, intermediate
-directory symlinks, relative targets under symlinked parents, `..` traversal
-after a symlinked parent, non-directory intermediate components, symlink chains
-and loops, malformed metadata and map keys, metadata validation with
-`exists: no`, argument validation, deep chains, and large PATH lists.
+The original suite covers mode and explicit-flag handling, shadowed PATH
+entries, empty PATH entries, direct paths, trailing-separator rejection, lexical
+normalization, environment records, record maps, text entries, metadata aliases,
+intermediate directory symlinks, relative targets under symlinked parents, `..`
+traversal after a symlinked parent, non-directory intermediate components,
+symlink chains and loops, malformed metadata and map keys, metadata validation
+with `exists: no`, argument validation, deep chains, and large PATH lists.
+
+The Slice 2 hardening suite adds explicit-null rejection, numeric and textual
+mode boundaries, textual boolean spellings, every documented kind alias,
+field-precedence rules, record-map key precedence, wrapper precedence,
+duplicate-entry first-wins behavior, root clamping, unusual lexical paths,
+symlink target dot segments, intermediate `ENOTDIR` cases, symlink loops,
+argument and snapshot error matrices, empty-command short-circuiting,
+`PATH`/`Path`/`path` precedence, direct-path environment isolation, and wide
+snapshot, long-name, deep-path and root-clamp stress cases.
+
+The Slice 2 differential suite stores 240 deterministic vectors generated offline
+with a Python model of POSIX lexical normalization and `ENOTDIR` handling. The
+vectors pin `is_executable` and direct-path `find_in_path` at normalization
+boundaries without any runtime randomness or external dependency.
+
+The additional edge suite pins whitespace-significant command names, root and
+separator-only commands, execute-flag precedence with validation of overridden
+modes and kinds, whitespace and empty record-map keys, empty PATH alias values,
+normalized duplicate entries, and direct-path snapshot validation.

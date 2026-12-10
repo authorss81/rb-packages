@@ -379,6 +379,9 @@ module sys_which
         set sw_ne_kind_value to nothing
         if _sw_record_has_any(raw, ["kind", "type"]) then
             set sw_ne_kind_value to _sw_record_first(raw, ["kind", "type"], label + " kind")
+            if sw_ne_kind_value is nothing then
+                _sw_fail(label + " kind must be text")
+            end
         else if _sw_record_has_any(raw, ["directory", "is_directory", "dir"]) then
             if _sw_boolean(_sw_record_first(raw, ["directory", "is_directory", "dir"], label + " directory"), label + " directory") is yes then
                 set sw_ne_kind_value to "directory"
