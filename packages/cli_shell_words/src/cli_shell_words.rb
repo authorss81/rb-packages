@@ -56,6 +56,11 @@ module cli_shell_words
         if length(words) > MAX_WORDS then
             _csw_fail("words must contain at most " + to_text(MAX_WORDS) + " entries")
         end
+        for each csw_rw_word in words
+            if not is_text(csw_rw_word) then
+                _csw_fail("argument must be text")
+            end
+        end
         give back words
     end
     to _csw_is_space_byte(byte)

@@ -1,4 +1,4 @@
-# cli_shell_words — Slice 2 Hardening Ledger
+# cli_shell_words — Slice 2 and Slice 3 Hardening Ledger
 
 Package: `packages/cli_shell_words` (pkg-cli-105)
 Scope: Slice 2 hardening. The existing public API (`split_command`,
@@ -114,3 +114,57 @@ Verification after review round 2: all four test files pass (14 + 16 + 8 + 4 =
 
 Verification after review round 3: all four test files pass (14 + 16 + 8 + 8 =
 46 tests) and `ops-core/verify.sh cli_shell_words target-repo` exits 0.
+
+## Slice 3 hardening (pkg-cli-173)
+
+Scope: Slice 3 edge-case, malformed-input, spec-compliance, and stress
+hardening. Every existing public function, constant, signature, original test,
+and earlier hardening test is preserved unchanged. No C/Rust FFI, shim,
+placeholder, or TODO was introduced.
+
+### Source changes
+
+`src/cli_shell_words.rb` (and the package-local/root `modules/` links):
+
+- `_csw_require_words` now preflights every list element with `is_text` before
+  `join_command` starts quoting. A malformed element fails fast with the same
+  catchable `cli_shell_words: argument must be text` message that `quote_arg`
+  already produced, instead of after accumulating earlier valid fragments.
+  Type errors, NUL errors, cap errors, return values, and all valid outputs are
+  otherwise unchanged.
+- Carriage return remains part of the documented whitespace set, comments are
+  still not recognised, and variables/globs/substitutions are still never
+  expanded. All existing escape, quoting, and round-trip behavior is unchanged.
+
+### Tests
+
+- `tests/cli_shell_words_slice3_test.rbl` (10 canonical tests):
+  every non-NUL ASCII byte through `quote_arg`/`unquote_arg`/`split_command`;
+  dense ASCII + Unicode round trips (combining marks, CJK, emoji, NBSP,
+  `U+2028`/`U+2029`); the complete outside-quote escape matrix for every
+  non-newline byte plus line continuations; the complete double-quote escape
+  matrix for every ASCII byte; single-quote literal preservation for every byte
+  except the closing quote; whitespace/comment/no-expansion boundaries; exact
+  malformed-command, quote/unquote, and join error paths with package prefix;
+  input/quote-expansion/output/word-count cap errors; and caller-list
+  immutability across a successful join.
+- `tests/cli_shell_words_slice3_stress_test.rbl` (5 canonical tests):
+  1,500 deterministic fuzzed quote/unquote/split/join round trips over ASCII +
+  Unicode; 2,000 hostile words through join/split; quote and escape state held
+  across the 250,000-byte scan-chunk boundary, including a dangling backslash;
+  2,000 repeated malformed calls asserting package-prefixed errors; and the
+  100,000-entry preflight boundary plus the exact join output cap.
+
+### Verification
+
+- `rb test tests/cli_shell_words_slice3_test.rbl`: 10/10 passing, exit 0.
+- `rb test tests/cli_shell_words_slice3_stress_test.rbl`: 5/5 passing, exit 0.
+- All four earlier test files still pass unchanged (14 + 16 + 8 + 8 = 46).
+- `bash ops-core/verify.sh cli_shell_words target-repo`: exit 0,
+  `[PASS] Package 'cli_shell_words' passed delta verification (6 test file(s))`
+  with 61 total tests.
+- `rb lint` on the source and both new canonical `.rbl` test files: exit 0.
+  (`rb format --check` is not enforced for earlier `.rb` test files either; the
+  new tests intentionally keep explicit `\u0000`/Unicode escapes rather than
+  literal control characters.)
+- No `[BLOCKED_BY_CORE]` condition was encountered.

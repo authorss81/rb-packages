@@ -134,6 +134,31 @@ set words to ["echo", "hello world", "it's", "", "$HOME", "*.rb"]
 expect shell.split_command(shell.join_command(words)) to be words
 ```
 
+## Slice 3 hardening
+
+The Slice 3 suite in `tests/cli_shell_words_slice3_test.rbl` and
+`tests/cli_shell_words_slice3_stress_test.rbl` locks in the full contract
+without changing any public signature or return shape:
+
+- Every non-NUL ASCII byte is exercised through `quote_arg`, `unquote_arg`, and
+  `split_command`, including the embedded-single-quote expansion and the full
+  outside-quote, double-quote, and single-quote escape matrices.
+- Dense ASCII + Unicode round trips cover combining marks, CJK text, emoji,
+  non-breaking spaces, and Unicode line/paragraph separators.
+- Whitespace, line continuation, comment, variable, glob, and operator
+  boundaries are asserted explicitly, including the documented carriage-return
+  and no-comment differences from bash.
+- Malformed quotes, dangling backslashes, non-text inputs, NUL bytes, and the
+  input/word/output caps are asserted against package-prefixed
+  `cli_shell_words:` error messages.
+- Bounded deterministic stress sweeps cover 1,500 fuzzed round trips, 2,000
+  hostile words, chunk-boundary quote/escape state, repeated malformed input,
+  and the word-list preflight boundary.
+
+`join_command` now preflights list element types before quoting, so a malformed
+entry fails with the same `argument must be text` error before any large output
+fragments are built. All previously accepted inputs and outputs are unchanged.
+
 ## Attribution
 
 Behavior and API design are informed by battle-tested MIT, Apache-2.0, BSD and
