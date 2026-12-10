@@ -38,6 +38,10 @@ Source (`src/data_csv_table.rb`, mirrored through
 - Made text column lookup use the table `index` when it is a valid record and
   fall back to the ordered header otherwise, preserving first-occurrence
   duplicate semantics while tolerating index-less reconstructed tables.
+- Normalized header cells to text inside `_dct_header_of` for hand-built table
+  records, so read-side helpers, projections, record conversion, and mutations
+  agree with constructor output and raw-list behavior even when a caller
+  hand-writes non-text header cells.
 - Kept parser and writer behavior for all previously valid inputs unchanged:
   BOM stripping, LF/CRLF/CR records, quoted delimiters, doubled quotes,
   optional escapes, comments, empty fields, ragged rows, deterministic
@@ -97,6 +101,34 @@ table records whose `rows` contain non-list entries are rejected by every
 reader and mutation path; and `to_csv` enforces `strict_width` for table
 records while still honoring an explicit override.
 
+New canonical `tests/data_csv_table_slice3_hardening_extra2_test.rbl` (12
+tests) and `tests/data_csv_table_slice3_hardening_extra3_test.rbl` (13 tests)
+cover empty/unusual headers, quoted header round-trips, `has_header: no`,
+raw-row serialization, mixed name/index projections, ragged padding, scalar
+filter/group normalization, comment-prefix boundaries, quote-disabled writers,
+control/Unicode round-trips, mutation payload validation, stale/malformed
+index records, bounded error fragments, multibyte `quote_all`, numeric header
+names versus numeric indexes, header-only mutations, empty projections,
+unusual group keys, unknown-option preservation, escape/doubled-quote
+interoperability, ambiguous first-field comments, and a deterministic
+writer/parser invariant.
+
+New canonical `tests/data_csv_table_slice3_edge_cases_test.rbl` (6 tests) adds
+BOM-only input handling, header-only writer permutations, explicit duplicate
+record headers with sparse keys, scalar normalization across filters, groups,
+and `add_column`, whitespace comment markers with quoted leading spaces,
+raw-row `quote_all`/`include_header`/`trailing_newline` interactions, and
+newline/emoji group and header keys.
+
+New canonical `tests/data_csv_table_slice3_contract_test.rbl` (4 tests) adds
+text normalization for hand-built header cells across reads, selectors,
+projections, record conversion, mutation, and serialization; integral-float
+selector parity across selection, filtering, grouping, projection, and
+mutation with fractional/non-finite rejection; alias entry-point equivalence
+for `parse`/`parse_table`/`from_csv` and `stringify`/`serialize`/`format_csv`;
+quote-disabled literal quote/backslash/equals round-trips; and uniform
+malformed raw-row rejection across every read-only helper.
+
 ## Verification
 
 - `rb test tests/data_csv_table_test.rb`: 63/63 passing.
@@ -105,8 +137,12 @@ records while still honoring an explicit override.
 - `rb test tests/data_csv_table_slice3_spec_test.rbl`: 11/11 passing.
 - `rb test tests/data_csv_table_slice3_extra_test.rbl`: 11/11 passing.
 - `rb test tests/data_csv_table_slice3_audit_test.rbl`: 3/3 passing.
+- `rb test tests/data_csv_table_slice3_hardening_extra2_test.rbl`: 12/12 passing.
+- `rb test tests/data_csv_table_slice3_hardening_extra3_test.rbl`: 13/13 passing.
+- `rb test tests/data_csv_table_slice3_edge_cases_test.rbl`: 6/6 passing.
+- `rb test tests/data_csv_table_slice3_contract_test.rbl`: 4/4 passing.
 - `bash ops-core/verify.sh data_csv_table target-repo`: exit 0,
-  `[PASS] Package 'data_csv_table' passed delta verification (6 test
+  `[PASS] Package 'data_csv_table' passed delta verification (10 test
   file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.

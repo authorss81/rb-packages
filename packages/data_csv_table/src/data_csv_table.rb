@@ -675,7 +675,7 @@ module data_csv_table
     end
     to _dct_header_of(table)
         if _dct_is_table(table) then
-            give back table.header
+            give back _dct_text_row(table.header)
         end
         if is_list(table) then
             _dct_validate_raw_rows(table)

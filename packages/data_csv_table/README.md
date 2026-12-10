@@ -156,6 +156,10 @@ rb test tests/data_csv_table_test.rb
 rb test tests/data_csv_table_hardening_test.rbl
 rb test tests/data_csv_table_stress_test.rbl
 rb test tests/data_csv_table_slice3_extra_test.rbl
+rb test tests/data_csv_table_slice3_hardening_extra2_test.rbl
+rb test tests/data_csv_table_slice3_hardening_extra3_test.rbl
+rb test tests/data_csv_table_slice3_edge_cases_test.rbl
+rb test tests/data_csv_table_slice3_contract_test.rbl
 rb test tests/data_csv_table_slice3_spec_test.rbl
 rb test tests/data_csv_table_slice3_audit_test.rbl
 ```
@@ -199,6 +203,12 @@ Slice 3 hardening adds:
 - Defensive raw-row validation so a list containing scalars is rejected by
   every read-only helper instead of being silently treated as an empty or
   partial table.
+- Header cells on hand-built table records are normalized to text by the
+  read-side helpers, matching constructor output and raw-list behavior so
+  `headers`, selectors, projections, record conversion, and mutations agree.
+- Contract coverage for integral-float selectors across selection, filtering,
+  grouping, projection, and mutation, plus alias entry-point equivalence and
+  quote-disabled literal quote/backslash fields.
 - Rejection of malformed table records whose `rows` contain non-list entries,
   and writer-side `strict_width` enforcement for table records so ragged rows
   cannot be serialized when the option is enabled.
