@@ -1009,9 +1009,16 @@ module ai_tiktoken
         if is_list(tk_sp_pattern) then
             set tk_sp_parts to []
             for each tk_sp_part in tk_sp_pattern
-                append("tk_sp_parts", _tk_text(tk_sp_part, "split pattern"))
+                set tk_sp_part_text to _tk_text(tk_sp_part, "split pattern")
+                if length(tk_sp_part_text) > 0 then
+                    append("tk_sp_parts", tk_sp_part_text)
+                end
             end
-            set tk_sp_pattern to join(tk_sp_parts, "|")
+            if length(tk_sp_parts) is 0 then
+                set tk_sp_pattern to ""
+            else
+                set tk_sp_pattern to join(tk_sp_parts, "|")
+            end
         end
         if not is_text(tk_sp_pattern) then
             _tk_fail("split pattern must be text, a list of text, or nothing")
@@ -1054,7 +1061,13 @@ module ai_tiktoken
                     if is_list(tk_op_value) then
                         set tk_op_parts to []
                         for each tk_op_part in tk_op_value
-                            append("tk_op_parts", _tk_text(tk_op_part, tk_op_name + " entry"))
+                            set tk_op_part_text to _tk_text(tk_op_part, tk_op_name + " entry")
+                            if length(tk_op_part_text) > 0 then
+                                append("tk_op_parts", tk_op_part_text)
+                            end
+                        end
+                        if length(tk_op_parts) is 0 then
+                            give back ""
                         end
                         give back join(tk_op_parts, "|")
                     end
