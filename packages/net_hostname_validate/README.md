@@ -136,6 +136,8 @@ rb test tests/net_hostname_validate_edge_test.rbl
 rb test tests/net_hostname_validate_slice3_test.rbl
 rb test tests/net_hostname_validate_slice3_matrix_test.rbl
 rb test tests/net_hostname_validate_slice3_extra_test.rbl
+rb test tests/net_hostname_validate_slice3_stress_test.rbl
+rb test tests/net_hostname_validate_slice3_utf8_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -162,6 +164,25 @@ verifies every public API rejects them. It also pins hyphenated 63/64-octet
 label boundaries, the exact 1,024/1,025-character padded raw-input boundary,
 Unicode dot/slash injection positions, and canonical uppercase round-tripping
 at the 253-octet encoded-name limit.
+
+The slice 3 stress suite sweeps every ASCII byte at the start, middle, and end
+of a label to pin the exact LDH and edge-hyphen rules (including the `.`
+separator and the absolute `a.` form), fuzzes every single-byte and a curated
+set of multi-byte `xn--` suffixes for internal consistency and error-path
+safety, exercises an international valid corpus across Armenian, Georgian,
+Ethiopic, Thai, Lao, Hebrew, Arabic, Greek, Cyrillic, CJK, and Hangul names,
+and rejects a matching invalid corpus of combining marks, astral symbols,
+compatibility forms, unassigned code points, and controls. It also canonicalizes
+a maximum 127-label uppercase name and mixed hyphenated labels at the exact
+253/254-octet total-name boundary, plus deterministic one-to-three-character
+LDH label combinations.
+
+The slice 3 UTF-8 suite drives the package's own code-point scanner with
+explicit 2-byte, 3-byte, and 4-byte boundary encodings. It verifies valid
+multi-byte text matches its literal form, and that C1 controls, Unicode spaces,
+format characters, private-use and noncharacter code points, symbols, and
+disallowed astral letters are rejected at label edges, in the middle of a name,
+and inside `xn--` suffixes by every public API.
 
 ## License
 

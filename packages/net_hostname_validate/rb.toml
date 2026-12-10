@@ -1,7 +1,7 @@
 [package]
 name = "net_hostname_validate"
-version = "0.3.1"
-description = "Pure Redblue hostname validation, normalization, label splitting, and IDNA to-ASCII conversion with strict malformed-input, edge-case, and Punycode overflow hardening."
+version = "0.3.3"
+description = "Pure Redblue hostname validation, normalization, label splitting, and IDNA to-ASCII conversion with strict malformed-input, edge-case, ASCII byte-sweep, UTF-8 boundary, A-label suffix fuzzing, and Punycode overflow hardening."
 license = "MIT"
 concept_id = "net_net_hostname_validate"
 authors = ["authorss81"]

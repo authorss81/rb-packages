@@ -10,6 +10,98 @@ compliance, and bounded stress testing. All earlier public APIs
 remains pure Redblue with no FFI, native shims, external processes, or
 placeholder markers.
 
+## Slice 3.3 UTF-8 boundary hardening record
+
+`src/net_hostname_validate.rb`:
+
+- `nhv_label_to_ascii` now treats a `nothing` result from
+  `nhv_uts46_map_text` as an invalid label on both the A-label and U-label
+  paths, before calling `nhv_codepoints`. This is defense in depth: the mapper
+  already returns `nothing` when it cannot emit valid UTF-8, and the guard keeps
+  any future internal invariant break from reaching the code-point scanner.
+  Public behavior and all accepted inputs are unchanged.
+
+`tests/net_hostname_validate_slice3_utf8_test.rbl` (5 tests) adds:
+
+- Explicit 2-byte (`é`) and 3-byte (`一`) boundary encodings constructed with
+  `bytes_text`, confirming they match the equivalent literals and stay
+  canonical across `hostname_to_ascii`, `hostname_is_valid`,
+  `hostname_split_labels`, and `hostname_normalize`.
+- Explicit 2-, 3-, and 4-byte encodings of forbidden C1 controls, Unicode
+  spaces, line separators, BOM, replacement/noncharacter code points,
+  private-use code points, emoji symbols, disallowed astral letters, and the
+  maximum code point. Every public API rejects them.
+- Explicit forbidden encodings inside `xn--` A-label suffixes and at the start,
+  middle, end, and separator positions of a name, while `example.com` remains
+  valid.
+
+Slice 3.3 verification:
+
+- `rb test tests/net_hostname_validate_slice3_utf8_test.rbl`: 5/5 passing,
+  exit 0.
+- Full package via `bash ops-core/verify.sh net_hostname_validate target-repo`:
+  8 test files passing, exit 0.
+- `rb lint src/net_hostname_validate.rb` and
+  `rb lint tests/net_hostname_validate_slice3_utf8_test.rbl`: exit 0 with no
+  warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
+
+## Slice 3.2 stress hardening record
+
+`src/net_hostname_validate.rb`:
+
+- `nhv_puny_encode` now rejects any scalar below `0`, above `0x10FFFF`, or in
+  the UTF-16 surrogate range before encoding, mirroring `nhv_utf8_encode` and
+  `nhv_puny_decode`. Public behavior is unchanged because every existing caller
+  already validates its code points first; this is defense in depth so the
+  encoder can never emit invalid UTF-8 even if an internal invariant is broken.
+
+`tests/net_hostname_validate_slice3_stress_test.rbl` (7 tests) adds:
+
+- An exhaustive ASCII byte sweep (`0..127`) placing every byte at the start,
+  middle, and end of a label and pinning the exact LDH / edge-hyphen rules,
+  including the `.` separator (`a.b`) and the absolute trailing-dot form
+  (`a.`).
+- A fuzz sweep over every single-byte `xn--` suffix (`0x20..0x7E`) plus a
+  curated multi-byte suffix set, asserting that every accepted A-label is
+  idempotent, normalizes to itself, and splits to a single label, while every
+  rejected label returns `nothing`/`no` from every public API.
+- An international valid corpus (Latin accents, Greek, Cyrillic, Thai, Lao,
+  Armenian, Georgian, Ethiopic, CJK, Hangul, Hebrew, Arabic) verified for
+  validity, ASCII round-tripping, normalization idempotence, split equality,
+  and one preserved trailing dot.
+- A matching invalid Unicode corpus (Indic combining sequences, Arabic
+  harakat, astral math/symbol/emoji code points, vulgar fractions, enclosure
+  and full-width forms, line separators, private-use, noncharacters,
+  unassigned code points, Hebrew points, Thai tone marks) rejected by all APIs.
+- A maximum 127-label uppercase name (253 octets) canonicalized to lowercase
+  with and without a trailing dot, plus rejection of 255-octet and doubled-dot
+  variants.
+- Mixed internally hyphenated labels at the exact 253/254-octet total-name
+  boundary, including uppercase canonicalization and trailing-dot handling.
+- Deterministic one-, two-, and three-character combinations of `a`, `Z`, `0`,
+  and `-`, checking edge-hyphen rejection and canonical acceptance invariants.
+
+Slice 3.2 verification:
+
+- `rb test packages/net_hostname_validate/tests/net_hostname_validate_slice3_stress_test.rbl`:
+  7/7 passing, exit 0.
+- Full package: 9/9 (edge), 15/15 (hardening), 6/6 (slice 3 extra), 8/8
+  (slice 3 matrix), 10/10 (slice 3), 7/7 (slice 3 stress), and 22/22
+  (original) passing.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification`.
+- `rb lint src/net_hostname_validate.rb` and
+  `rb lint tests/net_hostname_validate_slice3_stress_test.rbl`: exit 0 with no
+  warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
+
 ## Slice 3.1 extra hardening record
 
 `src/net_hostname_validate.rb`:

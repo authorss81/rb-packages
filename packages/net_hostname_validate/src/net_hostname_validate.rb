@@ -593,6 +593,14 @@ module net_hostname_validate
         set pe_output to []
         set pe_basic to 0
         for each pe_code in pe_codepoints
+            // Defense in depth: encode must never emit invalid UTF-8, even if an
+            // internal caller ever passes an out-of-range scalar.
+            if pe_code < 0 or pe_code > 1114111 then
+                give back nothing
+            end
+            if pe_code >= 55296 and pe_code <= 57343 then
+                give back nothing
+            end
             if pe_code < 128 then
                 set pe_output to push(pe_output, pe_code)
                 set pe_basic to pe_basic + 1
@@ -915,6 +923,9 @@ module net_hostname_validate
                     give back nothing
                 end
                 set lta_mapped to nhv_uts46_map_text(lta_decoded)
+                if lta_mapped is nothing then
+                    give back nothing
+                end
                 if nhv_all_ascii_codepoints(nhv_codepoints(lta_mapped)) then
                     give back nothing
                 end
@@ -956,6 +967,9 @@ module net_hostname_validate
             end
         end
         set lta_mapped to nhv_uts46_map_text(lta_label)
+        if lta_mapped is nothing then
+            give back nothing
+        end
         set lta_mapped_codes to nhv_codepoints(lta_mapped)
         for each lta_mapped_code in lta_mapped_codes
             if lta_mapped_code >= 128 then
