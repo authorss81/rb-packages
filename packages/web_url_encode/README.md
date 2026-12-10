@@ -96,9 +96,10 @@ F.form_decode_component("hello+world")
 
 Invalid input raises a catchable Redblue runtime error: non-text form strings,
 invalid percent escapes, percent escapes that decode to invalid UTF-8,
-malformed builder input, pair items without exactly a key and a value, and
-nested list or record keys and values. Use `try`/`catch` when the input is
-untrusted.
+malformed builder input, pair items without exactly a key and a value, keys
+that are not text, a number, or `nothing`, and values that are not text, a
+number, a boolean, a scalar list, or `nothing`. Nested list or record keys and
+values are rejected. Use `try`/`catch` when the input is untrusted.
 
 ## Attribution
 
@@ -110,8 +111,17 @@ Redblue.
 
 ## Tests
 
+The canonical source is `src/web_url_encode.rbl`; `src/web_url_encode.rb` is a
+byte-for-byte mirror for existing callers. The original `.rb` suites are
+preserved, mirrored to `.rbl`, and extended by Slice 3 edge-case, malformed
+input, specification-compliance, and deterministic stress suites.
+
 ```sh
-rb test packages/web_url_encode/tests/web_url_encode_test.rb
-rb test packages/web_url_encode/tests/web_url_encode_hardening_test.rb
-rb test packages/web_url_encode/tests/web_url_encode_stress_test.rb
+rb test packages/web_url_encode/tests/web_url_encode_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_hardening_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_stress_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_edge_cases_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_malformed_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_spec_compliance_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_stress_test.rbl
 ```

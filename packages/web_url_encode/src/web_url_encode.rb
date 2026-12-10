@@ -16,8 +16,8 @@
 
 module web_url_encode
     to refuse(reason)
-        set wue_refuse_ignored to to_number("web_url_encode: " + reason)
-        give back wue_refuse_ignored
+        assert(no, "web_url_encode: " + reason)
+        give back nothing
     end
 
     to is_unreserved(byte)
@@ -31,6 +31,35 @@ module web_url_encode
             give back yes
         end
         if byte is 45 or byte is 46 or byte is 95 or byte is 126 then
+            give back yes
+        end
+        give back no
+    end
+
+    to is_form_key(value)
+        if is_text(value) then
+            give back yes
+        end
+        if is_number(value) then
+            give back yes
+        end
+        if value is nothing then
+            give back yes
+        end
+        give back no
+    end
+
+    to is_form_value(value)
+        if is_text(value) then
+            give back yes
+        end
+        if is_number(value) then
+            give back yes
+        end
+        if value is yes or value is no then
+            give back yes
+        end
+        if value is nothing then
             give back yes
         end
         give back no
@@ -208,10 +237,10 @@ module web_url_encode
     end
 
     to add_form_pair(pairs, key, value)
-        if is_list(key) or is_record(key) then
+        if not is_form_key(key) then
             refuse("a form key must be text, a number, or nothing")
         end
-        if is_list(value) or is_record(value) then
+        if not is_form_value(value) then
             refuse("a form value must be text, a number, a boolean, or nothing")
         end
         set wue_pair_encoded_key to form_encode_component(to_text(key))

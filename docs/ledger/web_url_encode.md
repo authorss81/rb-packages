@@ -76,3 +76,93 @@ continue to follow Python `urllib.parse` (PSF-2.0), Go `net/url`
 (MIT/Apache-2.0), Node.js `querystring` (MIT), and the WHATWG URL Standard as
 recorded in `rb.toml`. This package remains an original pure Redblue
 implementation with no copied upstream source and no FFI shims.
+
+# web_url_encode — Slice 3 Hardening Ledger
+
+Package: `packages/web_url_encode` (pkg-web-176)
+Concept: `web_web_url_encode`
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress. All Slice 1/2 public APIs, behavior for
+valid inputs, and original tests are preserved. The package remains pure
+Redblue with no FFI, native shims, external processes, placeholders, or TODOs.
+
+## Canonical `.rbl` entry
+
+- `src/web_url_encode.rbl` is the canonical package entry; `package.json` and
+  `rb.toml` now point `main`/`entry` at it and the metadata records the
+  entrypoint.
+- `src/web_url_encode.rb` is preserved as a byte-for-byte mirror for existing
+  callers.
+- `modules/web_url_encode.rbl` resolves to the canonical source, and
+  `modules/web_url_encode.rb` continues to resolve to the mirror.
+- The original `.rb` test files are preserved unchanged. `.rbl` mirrors were
+  added so the canonical toolchain runs the same suites.
+
+## Source changes
+
+`src/web_url_encode.rbl` (mirrored to `src/web_url_encode.rb`):
+
+- `refuse()` now raises through `assert(no, ...)` with the same
+  `web_url_encode:` prefix instead of relying on an intentional `to_number`
+  coercion failure. Errors remain catchable with `try`/`catch`.
+- Added `is_form_key()` and `is_form_value()` scalar predicates. Builder keys
+  must be text, a number, or `nothing`; values must be text, a number, a
+  boolean, or `nothing`. Lists are still expanded one element at a time.
+- `add_form_pair()` now validates with those predicates. Boolean or otherwise
+  non-scalar keys are rejected instead of being rendered through `to_text`, and
+  values outside the documented scalar set are rejected. Nested list or record
+  keys and values continue to raise the package error path.
+- No public function names, signatures, return shapes, encoding tables, or
+  documented behavior for valid inputs were removed or changed.
+
+## Tests
+
+Existing suites preserved and mirrored (`.rb` + `.rbl`):
+
+- `web_url_encode_test` — 25 tests.
+- `web_url_encode_hardening_test` — 15 tests.
+- `web_url_encode_stress_test` — 8 tests.
+
+New Slice 3 suites:
+
+- `tests/web_url_encode_slice3_edge_cases_test.rbl` — 9 tests covering every C0
+  control and DEL, every 7-bit byte through upper/lower escapes, standalone
+  high-byte rejection, literal-Unicode/escape mixtures, the empty key/value
+  parse grid, arbitrary record field names, mixed scalar list expansion,
+  plus/space/percent distinctions, and empty-input consistency.
+- `tests/web_url_encode_slice3_malformed_test.rbl` — 6 rejection matrices for
+  invalid escapes, invalid UTF-8 (overlong, surrogate, truncated, out of
+  range), non-text parse input, malformed builder containers, boolean keys,
+  and catchability of every failure path, plus valid documented boundary
+  shapes.
+- `tests/web_url_encode_slice3_spec_compliance_test.rbl` — 7 tests checking the
+  full 7-bit RFC 3986 component/form table, frozen Python `quote`/`quote_plus`,
+  `unquote`/`unquote_plus`, and `parse_qsl(keep_blank_values=True)` vectors,
+  valid UTF-8 boundaries, invalid UTF-8 rejection, and byte-idempotent
+  encode/parse/build cycles.
+- `tests/web_url_encode_slice3_stress_test.rbl` — 7 deterministic tests using
+  a seeded Park–Miller generator, 100 fuzzed component/form round trips, 400
+  unique pairs, long mixed components, escape-dense runs, 600 duplicate keys,
+  expanded list values, every ASCII byte, and a mixed duplicate parse-build
+  idempotence sweep.
+
+## Verification
+
+- `rb test` across the canonical `.rbl` suites: 77/77 passing
+  (25 + 15 + 8 + 9 + 6 + 7 + 7).
+- Preserved `.rb` suites: 48/48 passing (25 + 15 + 8).
+- `bash ops-core/verify.sh web_url_encode target-repo` (run from the ops
+  workspace root): exit 0, `[PASS] Package 'web_url_encode' passed delta
+  verification (10 test file(s))`.
+- `rb lint` passes for the canonical source and the new `.rbl` suites.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution
+
+Slice 3 vectors follow RFC 3986 and the application/x-www-form-urlencoded
+semantics of Python `urllib.parse` (PSF-2.0), Go `net/url` (BSD-3-Clause), the
+Rust `url` crate `form_urlencoded` module (MIT/Apache-2.0), Node.js
+`querystring` (MIT), and the WHATWG URL Standard, as recorded in `rb.toml`.
+This package is an original pure Redblue implementation with no copied upstream
+source and no FFI shims.
