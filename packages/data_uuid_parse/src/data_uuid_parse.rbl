@@ -52,19 +52,23 @@ module data_uuid_parse
         if not is_number(value) then
             give back nothing
         end
-        if value is not value then
-            give back nothing
+        set dup_tn_result to nothing
+        try
+            if value is value then
+                if value - value is 0 then
+                    if value is math.floor(value) then
+                        if value is 0 then
+                            set dup_tn_result to 0
+                        else
+                            set dup_tn_result to math.floor(value)
+                        end
+                    end
+                end
+            end
+        catch dup_tn_math_problem
+            set dup_tn_result to nothing
         end
-        if value - value is not 0 then
-            give back nothing
-        end
-        if value is not math.floor(value) then
-            give back nothing
-        end
-        if value is 0 then
-            give back 0
-        end
-        give back math.floor(value)
+        give back dup_tn_result
     end
 
     to _dup_hex_text(value)
