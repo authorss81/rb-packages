@@ -37,7 +37,10 @@ underscores are treated as separators, repeated separators collapse, and
 leading or trailing separators are ignored, so `"BRIGHT-RED"`, `"bright_red"`,
 `"bright---red"`, `"-bright red-"` and `"bright \t red"` are the same colour.
 The same separator handling applies to the optional prefix around hexadecimal
-text such as `"--#0f0--"` or `"\u00a0#fff\u00a0"`.
+text such as `"--#0f0--"` or `"\u00a0#fff\u00a0"`. Padded prefixed hexadecimal
+values are accepted consistently by `colorize`, `fg_rgb`, `hex_to_ansi` and
+`{hex: ...}` records; separators inside the digits and edge separators on
+unprefixed values remain invalid.
 
 ```redblue
 expect A.colorize("ok", "green") to be "\u001b[32mok\u001b[0m"
@@ -228,3 +231,20 @@ The Slice 3 files extend the package further without modifying earlier tests:
   the complete grayscale range across palette/list/record entry points, sweeps
   the channel boundaries `0..2`, `126..129` and `253..255`, and confirms
   malformed catalog inputs still raise catchable runtime errors.
+
+`tests/cli_ansi_color_slice3_remediation2_test.rbl` adds the second remediation
+pass: separator-padded prefixed hexadecimal values agree across `colorize`,
+`fg_rgb`, `hex_to_ansi` and `{hex: ...}` records, interior digit separators and
+edge separators on unprefixed values stay invalid, numeric and boolean
+colour-support switches are exercised, and 1500 generated padded hexadecimal
+values are checked across every entry point.
+
+`tests/cli_ansi_color_slice3_csi_final_contract_test.rbl` pins the CSI final-byte
+contract: a sequence ends at the first final byte in `0x40..0x7E`, so sequences
+such as `ESC[]` remove only themselves and preserve following printable text.
+It sweeps every final byte (except the legacy `[[` introducer) for both
+ESC-prefixed and C1 CSI forms, keeps legacy double-bracket sequences fully
+stripped, exercises intermediate and private forms, verifies aborted CSI
+sequences preserve their aborting control byte, runs a deterministic
+final-byte/tail matrix, and slides bracket-final sequences across a 250000-byte
+chunk boundary.

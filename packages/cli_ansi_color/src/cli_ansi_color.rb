@@ -9,7 +9,10 @@ module cli_ansi_color
     constant ESC to "\u001b"
     constant RESET to "\u001b[0m"
     constant HEX_DIGITS to "0123456789abcdef"
-    constant COLOR_SEPARATOR_PATTERN to "[ \t\n\r\u000b\u000c\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000_-]+"
+    constant COLOR_SEPARATOR_CLASS to "[ \t\n\r\u000b\u000c\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000_-]"
+    constant COLOR_SEPARATOR_PATTERN to COLOR_SEPARATOR_CLASS + "+"
+    constant SEPARATOR_LEADING_PATTERN to "^" + COLOR_SEPARATOR_CLASS + "+"
+    constant SEPARATOR_TRAILING_PATTERN to COLOR_SEPARATOR_CLASS + "+$"
     constant ESC_BYTE to 27
     constant BEL_BYTE to 7
     constant CAN_BYTE to 24
@@ -32,7 +35,11 @@ module cli_ansi_color
     constant CSI_FINAL_MIN_BYTE to 64
     constant FINAL_MIN_BYTE to 48
     constant FINAL_MAX_BYTE to 126
-    constant CSI_PREFIX_BYTES to [91, 93, 40, 41, 35, 59, 63]
+    // Only a second "[" after CSI is the legacy Linux-console introducer.
+    // Treating other parameter, intermediate or final bytes as prefixes (for
+    // example the valid final byte "]") makes the scanner swallow following
+    // printable text until the next final byte.
+    constant CSI_PREFIX_BYTES to [91]
     constant SCAN_NORMAL to 0
     constant SCAN_ESC to 1
     constant SCAN_CSI to 2
@@ -208,6 +215,11 @@ module cli_ansi_color
         give back cfc_ch_value
     end
 
+    to _trim_separator_edges(cfc_tse_value)
+        set cfc_tse_text to regex.replace(cfc_tse_value, SEPARATOR_LEADING_PATTERN, "")
+        give back regex.replace(cfc_tse_text, SEPARATOR_TRAILING_PATTERN, "")
+    end
+
     to _normalize_color(cfc_nc_value)
         set cfc_nc_name to text.lowercase(text.trim(cfc_nc_value))
         set cfc_nc_name to regex.replace(cfc_nc_name, COLOR_SEPARATOR_PATTERN, "_")
@@ -233,6 +245,10 @@ module cli_ansi_color
 
     to _hex_rgb(cfc_hr_value)
         set cfc_hr_text to text.lowercase(text.trim(_require_text(cfc_hr_value, "hex color")))
+        set cfc_hr_trimmed to _trim_separator_edges(cfc_hr_text)
+        if starts_with(cfc_hr_trimmed, "#") or starts_with(cfc_hr_trimmed, "0x") then
+            set cfc_hr_text to cfc_hr_trimmed
+        end
         if starts_with(cfc_hr_text, "#") then
             set cfc_hr_text to text.slice(cfc_hr_text, 1, length(cfc_hr_text) - 1)
         else if starts_with(cfc_hr_text, "0x") then

@@ -125,3 +125,52 @@ passing.
 ## Blockers
 
 None. No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Second remediation pass
+
+A follow-up hardening pass closed a consistency gap in hexadecimal prefix
+handling. `_hex_rgb` now trims separator runs on either side of an explicit
+`#` or `0x` prefix, so values such as `"--#abc--"`, `"-0XAbC-"` and
+`"\u2003#010203\u2003"` produce the same truecolor output through
+`colorize`, `fg_rgb`, `hex_to_ansi` and `{hex: ...}` records. Separators
+inside the digits (`"#a-bc"`, `"0x1_2_3"`) and edge separators on unprefixed
+values (`"-123"`, `"--fff--"`) continue to raise catchable runtime errors, so
+the change only widens acceptance for prefixed values.
+
+New `tests/cli_ansi_color_slice3_remediation2_test.rbl` (5 tests) covers:
+
+- padded prefixed hex across every entry point, including background output;
+- interior separators and multi-prefix malformed values still failing;
+- strictly bounded unprefixed hex edge handling;
+- numeric and boolean `FORCE_COLOR`/`CLICOLOR`/`CLICOLOR_FORCE` switches;
+- a deterministic 1500-case generated padded-hex stress matrix.
+
+Verification remains `ops-core/verify.sh cli_ansi_color target-repo` exiting
+`0` with all 14 test files passing.
+
+## Third hardening pass: CSI final-byte contract
+
+The CSI scanner used a prefix-byte list to preserve the legacy Linux-console
+`ESC[[` introducer, but the list also contained the valid final byte `]`
+(`0x5D`). A sequence such as `ESC[]` therefore stayed in CSI mode and consumed
+printable text until the next final byte, so `"a" + ESC + "[]Hello"` stripped
+to `"aello"` instead of `"aHello"`. The list now contains only `[` (`0x5B`),
+which keeps every legacy double-bracket form working while making `]` terminate
+the sequence immediately. Parameter, intermediate and private bytes no longer
+need to be listed because they already continue CSI scanning through the normal
+parameter/intermediate branch.
+
+New `tests/cli_ansi_color_slice3_csi_final_contract_test.rbl` (7 tests) covers:
+
+- bracket-final sequences preserving all following text for ESC and C1 CSI;
+- every final byte `0x40..0x7E` (except the legacy `[[` introducer) for both
+  ESC-prefixed and C1 forms;
+- legacy `ESC[[`, `ESC[[5A`, `ESC[[?25h` and C1 equivalents staying stripped;
+- intermediate, private and colon-parameter CSI forms not over-stripping;
+- aborted CSI sequences preserving CAN/BEL/NUL-style control bytes and
+  resuming normal scanning;
+- a deterministic 700-case final-byte/tail matrix;
+- bracket-final sequences split across a 250000-byte scan boundary.
+
+Verification remains `ops-core/verify.sh cli_ansi_color target-repo` exiting
+`0` with all 15 test files passing.
