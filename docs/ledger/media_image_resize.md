@@ -76,3 +76,125 @@ Resampling, cropping, and rotation semantics continue to follow the Rust
 `image` crate (MIT OR Apache-2.0) and Python Pillow (MIT-CMU) as recorded in
 `rb.toml`. This package remains an original pure Redblue implementation with
 no copied upstream source and no FFI shims.
+
+---
+
+# media_image_resize — Slice 3 Hardening Ledger
+
+Package: `packages/media_image_resize` (pkg-media-171)
+Concept: `media_media_image_resize`
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress testing. All existing public APIs and all
+existing tests from the Slice 2 delivery are preserved. The package remains
+pure Redblue with no FFI, native shims, external processes, placeholders, or
+TODOs.
+
+## Canonical `.rbl` entry
+
+- `src/media_image_resize.rbl` is now the canonical package entry;
+  `package.json` and `rb.toml` point `main`/`entry`/`entrypoint` at it.
+- `src/media_image_resize.rb` is preserved as a byte-for-byte mirror for
+  existing callers.
+- `modules/media_image_resize.rbl` resolves to the canonical source, and
+  `modules/media_image_resize.rb` continues to resolve to the preserved mirror.
+- The original `.rb` test suites remain unchanged; `.rbl` mirrors were added so
+  the canonical toolchain runs the same nominal, hardening, and stress suites.
+
+## Source changes
+
+`src/media_image_resize.rbl` (mirrored to `src/media_image_resize.rb`):
+
+- `_mir_validate_pixels` is now self-contained and defensive when called
+  directly: it revalidates the width and height, requires the raw pixel value
+  to be a list, rejects a pixel count that does not equal `width * height`, and
+  then applies the existing channel-count, magnitude, and finiteness checks.
+  Public callers already validated the same invariants, so valid results are
+  unchanged.
+- `_mir_validate_pixels` now enforces the documented shape rule that pixels are
+  either all scalars or all lists. Previously a scalar and a one-element list
+  had the same channel count and could be mixed accidentally. Images that were
+  valid before remain valid.
+- `_mir_blank_pixel` now normalizes the background to the image's pixel shape:
+  a scalar background is wrapped for a list-valued single-channel image, and a
+  one-element list background is reduced for a scalar image. This closes a real
+  bug where a scalar background on a list-valued one-channel image produced
+  mixed scalar/list output pixels, and prevents the analogous mismatch for
+  scalar images.
+- `_mir_image_from_rows` now rejects non-list containers with a
+  package-prefixed error before calling `length()`. Previously a direct caller
+  passing `nothing`, a number, or a record through this helper could surface a
+  bare VM error instead of a package validation failure.
+- No public function names, signatures, return shapes, documented caps, edge
+  clamping rules, or results for previously valid inputs were removed or
+  changed.
+
+## Tests
+
+Existing suites (preserved unchanged):
+
+- `tests/media_image_resize_test.rb` — 28 tests, all passing.
+- `tests/media_image_resize_hardening_test.rb` — 37 tests, all passing.
+- `tests/media_image_resize_stress_test.rb` — 11 tests, all passing.
+- Canonical `.rbl` mirrors of all three suites — 28, 37, and 11 tests passing.
+
+New Slice 3 suites:
+
+- `tests/media_image_resize_slice3_edge_cases_test.rbl` — 15 tests:
+  mixed scalar/list pixel rejection across every public operation; pixels above
+  the magnitude cap rejected everywhere; oversized and malformed arguments
+  producing package-prefixed errors; finite, non-number, integer-boundary,
+  pixel-shape, pixel-range, and angle-normalization helper probes; direct
+  pixel-list validation for shape, length, dimension, area, channel, and
+  magnitude errors; 256/257 channel boundaries; background shape and magnitude
+  rules; `pixels` precedence over `data`; maximum finite sample interpolation;
+  malformed container matrices; row-list versus flat-image equivalence; and
+  accepted boundary values.
+- `tests/media_image_resize_slice3_spec_test.rbl` — 8 tests:
+  nearest-neighbor and bilinear reference vectors across aspect ratios,
+  half-away-from-zero rounding and fractional preservation, center-mapped edge
+  clamping, per-channel RGB interpolation, crop reference rectangles and
+  boundary clipping, clockwise quarter-turn compass orientation for all four
+  angles, and arbitrary-angle modulo equivalence for expanded and clipped
+  rotations.
+- `tests/media_image_resize_slice3_stress_test.rbl` — 8 tests:
+  identity for every rectangle up to 7×6 with whole and fractional samples,
+  every crop rectangle in a 5×4 image, an 80-iteration deterministic
+  Park–Miller resampling sweep with range and integer checks, four quarter
+  turns restoring every rectangle up to 6×6, nine arbitrary rotations of a
+  constant image, extreme finite constants through resize/crop/rotate, an RGBA
+  crop-resize-rotate pipeline, and multi-row monotonic ramp preservation.
+- `tests/media_image_resize_slice3_adversarial_test.rbl` — 10 tests:
+  floating-point integral angles stay on the exact quarter-turn paths,
+  omitted rotation options match explicit `nothing`, transformations leave
+  inputs unmodified, maximum-width and maximum-height crops clip without
+  scanning, the target area cap rejects before allocation, the row builder
+  rejects non-list containers with package-prefixed errors, every output
+  exposes only the canonical fields, scalar and one-channel list images keep
+  distinct shapes, negative extreme samples stay finite and exact, and hostile
+  nullable rotation options are rejected cleanly.
+
+## Verification
+
+- `bash ops-core/verify.sh media_image_resize target-repo`: exit 0,
+  `[PASS] Package 'media_image_resize' passed delta verification (10 test
+  file(s))`.
+- Canonical `.rbl` suites: 28/28, 37/37, 11/11, 15/15, 8/8, 8/8, and 10/10
+  passing (117 tests).
+- Preserved backward-compatible `.rb` suites: 28/28, 37/37, and 11/11 passing
+  (76 tests).
+- Total across all ten files: 193 passing.
+- `rb lint` passes for the canonical source, the preserved `.rb` mirror, and
+  all three new `.rbl` suites.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution
+
+Resampling, cropping, and rotation semantics continue to follow the Rust
+[`image`](https://github.com/image-rs/image) crate (MIT OR Apache-2.0) and the
+Python [Pillow](https://github.com/python-pillow/Pillow) project (MIT-CMU) as
+recorded in `rb.toml`. Reference vectors were derived from the documented
+center-mapping and clamping rules and cross-checked with independent Python
+calculations using half-away-from-zero rounding. This package remains an
+original pure Redblue implementation with no copied upstream source, no C/Rust
+shims, and no FFI.

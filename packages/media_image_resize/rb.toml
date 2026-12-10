@@ -5,13 +5,14 @@ description = "Pure Redblue image resizing with nearest-neighbor and bilinear sc
 license = "MIT"
 concept_id = 'media_media_image_resize'
 authors = ["authorss81"]
-entry = "src/media_image_resize.rb"
+main = "src/media_image_resize.rbl"
+entry = "src/media_image_resize.rbl"
 attribution = "Resampling, cropping, and rotation semantics follow the Rust image crate (MIT OR Apache-2.0) and the Python Pillow project (MIT-CMU); original pure Redblue implementation with no upstream source code or FFI."
 
 [package.metadata]
 domain = "media"
 category = "graphics"
-entrypoint = "src/media_image_resize.rb"
+entrypoint = "src/media_image_resize.rbl"
 
 [package.metadata.upstream]
 source = "https://github.com/image-rs/image"

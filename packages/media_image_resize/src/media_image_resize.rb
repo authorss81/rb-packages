@@ -129,11 +129,21 @@ module media_image_resize
         give back {width: image.width, height: image.height, pixels: mir_pixels}
     end
     to _mir_validate_pixels(raw, width, height)
-        if width * height > MIR_MAX_PIXELS then
+        set mir_width to _mir_positive_int(width, "image width")
+        set mir_height to _mir_positive_int(height, "image height")
+        if not is_list(raw) then
+            _mir_fail("image pixels must be a list")
+        end
+        if mir_width * mir_height > MIR_MAX_PIXELS then
             _mir_fail("image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
+        end
+        if length(raw) is not mir_width * mir_height then
+            _mir_fail("image pixels length must equal width times height")
         end
         set mir_channel_count to 0
         set mir_channel_known to no
+        set mir_shape_known to no
+        set mir_shape_is_list to no
         for each mir_pixel in raw
             if not _mir_pixel_is_valid(mir_pixel) then
                 _mir_fail("every pixel must be a number or a non-empty list of finite numbers")
@@ -141,6 +151,15 @@ module media_image_resize
             set mir_pixel_channels to _mir_pixel_width(mir_pixel)
             if mir_pixel_channels > MIR_MAX_CHANNELS then
                 _mir_fail("image pixels must use at most " + to_text(MIR_MAX_CHANNELS) + " channels")
+            end
+            set mir_pixel_is_list to is_list(mir_pixel)
+            if mir_shape_known then
+                if mir_pixel_is_list is not mir_shape_is_list then
+                    _mir_fail("image pixels must either all be numbers or all be lists")
+                end
+            else
+                set mir_shape_is_list to mir_pixel_is_list
+                set mir_shape_known to yes
             end
             if mir_channel_known then
                 if mir_pixel_channels is not mir_channel_count then
@@ -154,9 +173,12 @@ module media_image_resize
                 _mir_fail("pixel channels must have magnitude at most " + to_text(MIR_MAX_SAMPLE_MAGNITUDE))
             end
         end
-        give back {width: width, height: height, pixels: raw}
+        give back {width: mir_width, height: mir_height, pixels: raw}
     end
     to _mir_image_from_rows(rows)
+        if not is_list(rows) then
+            _mir_fail("image rows must be a list")
+        end
         if length(rows) is 0 then
             _mir_fail("image must contain at least one row")
         end
@@ -352,11 +374,21 @@ module media_image_resize
         give back _mir_build_pixel(mir_out, mir_p00, should_round)
     end
     to _mir_blank_pixel(image, background)
-        if background is not nothing then
-            give back _mir_copy_pixel(background)
-        end
         set mir_first to image.pixels[0]
-        if not is_list(mir_first) then
+        set mir_first_is_list to is_list(mir_first)
+        if background is not nothing then
+            if mir_first_is_list then
+                if is_list(background) then
+                    give back _mir_copy_pixel(background)
+                end
+                give back [background]
+            end
+            if is_list(background) then
+                give back background[0]
+            end
+            give back background
+        end
+        if not mir_first_is_list then
             give back 0
         end
         set mir_out to []

@@ -8,8 +8,10 @@ Concept id: `media_media_image_resize`
 
 ## Install and import
 
-The package exposes the module `media_image_resize` from
-`src/media_image_resize.rb`.
+The canonical package entry is `src/media_image_resize.rbl`; a byte-for-byte
+`.rb` mirror remains at `src/media_image_resize.rb` for existing callers.
+Importable mirrors live under `modules/media_image_resize.rbl` and
+`modules/media_image_resize.rb`.
 
 ```redblue
 import media_image_resize to R
@@ -121,7 +123,9 @@ keeps the input dimensions and corners may be clipped.
 
 `background` is optional and supplies the pixel used where the rotated image
 does not cover the canvas. It defaults to zero for each channel (black, or
-transparent black for RGBA).
+transparent black for RGBA). A scalar background is expanded to match a
+list-valued single-channel image, and a one-element list background is reduced
+to match a scalar image, so output pixels always keep the image's shape.
 
 ```redblue
 set image to {width: 3, height: 2, pixels: [0, 1, 2, 3, 4, 5]}
@@ -181,7 +185,14 @@ upstream source code.
 Run the package tests from this directory:
 
 ```bash
-rb test tests/media_image_resize_test.rb
-rb test tests/media_image_resize_hardening_test.rb
-rb test tests/media_image_resize_stress_test.rb
+rb test tests/media_image_resize_test.rbl
+rb test tests/media_image_resize_hardening_test.rbl
+rb test tests/media_image_resize_stress_test.rbl
+rb test tests/media_image_resize_slice3_edge_cases_test.rbl
+rb test tests/media_image_resize_slice3_spec_test.rbl
+rb test tests/media_image_resize_slice3_stress_test.rbl
+rb test tests/media_image_resize_slice3_adversarial_test.rbl
 ```
+
+The original `.rb` suites are preserved and remain runnable with the same
+`rb test tests/...rb` commands.
