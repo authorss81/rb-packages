@@ -68,6 +68,23 @@ naive sum overflows while keeping a small residual; genuine overflow rejection
 for positive and negative finite products; and 100 repeatable residual/overflow
 iterations with isolation back to ordinary calls.
 
+## Slice 3 final cancellation refinement (additional)
+
+The direct `dot_product` compensated loop can return an exact finite zero even
+when the true finite sum is a nonzero low-order residual. For example
+`dot_product([1e308, 5e-324, -1e308], [1, 1, 1])` dropped `5e-324` because it is
+below the ULP of the `1e308` partial, so the previous implementation returned
+`0`.
+
+`dot_product` now re-evaluates an exact-zero direct result through the existing
+`_acs_scaled_dot` classifier and Shewchuk/`math.fsum` expansion. This recovers
+the residual `5e-324` for all argument orders and for multiple low-order terms
+(for example `2e-300 + 3e-300`), while genuine exact cancellations such as
+`dot_product([1, -1], [1, 1])`, `dot_product([0], [42])`, and
+`dot_product([1.7e308, 1.7e308], [1, -1])` still return plain `0`. Nonzero
+direct results remain on the original fast path, so all earlier exact results
+are preserved.
+
 ## Slice 3 tests
 
 - `tests/ai_cosine_similarity_slice3_hardening_test.rbl` — 13 additive tests:
@@ -111,15 +128,40 @@ iterations with isolation back to ordinary calls.
   unit length; and a 60-candidate ranking check for non-increasing scores,
   normalized candidate vectors, preserved metadata, and top-k prefix stability.
 
+- `tests/ai_cosine_similarity_slice3_final_hardening_test.rbl` — 10 additional
+  contract tests for cosine-distance identities, `rank` alias modes, rejected
+  options list/boolean/text shapes, non-list candidates, malformed raw scores,
+  query validation ordering, missing candidate vector fields, alias error
+  behavior, oversized-vector rejection, and per-call result independence.
+
+- `tests/ai_cosine_similarity_slice3_extended_edge_test.rbl` — 6 additional
+  edge tests: signed-zero components normalizing to plain zero; boolean scores
+  rejected in raw number and record modes; boolean, text, and list limit aliases
+  rejected even on an empty corpus; finite residuals surviving alongside an
+  overflowing term group in both argument orders; oversized queries rejected
+  before candidate scoring; and record-shaped candidate vector aliases rejected.
+
+- `tests/ai_cosine_similarity_slice3_cancellation_edge_test.rbl` — 9 additional
+  cancellation and boundary tests: subnormal residual recovery after an exact
+  finite cancellation in all argument orders; multiple low-order terms surviving
+  a huge cancellation (with a mirrored order); genuine exact-zero dot products
+  remaining plain zero; maximum-finite whole limits accepted with exact and
+  oversized boundaries; all-`nothing` aliases and unknown option fields leaving
+  results untruncated; cosine-distance identities at maximum finite scale; zero
+  vector failures followed by successful ordinary calls; zero limits still
+  validating every raw score and vector candidate; and 100 cancellation
+  iterations with periodic overflow failures and ordinary-call isolation.
+
 ## Verification
 
-- `rb test` for all twelve test files: 130/130 passing (38 main + 12 hardening +
-  7 extra hardening + 13 edge cases + 5 stress + 12 spec compliance + 13 Slice 3
-  hardening + 3 Slice 3 stress + 10 Slice 3 edge + 6 Slice 3 residual + 8 Slice 3
-  contract + 3 Slice 3 invariants), exit 0.
+- `rb test` for all fifteen test files: 155/155 passing (38 main + 12 hardening
+  + 7 extra hardening + 13 edge cases + 5 stress + 12 spec compliance + 13
+  Slice 3 hardening + 3 Slice 3 stress + 10 Slice 3 edge + 6 Slice 3 residual +
+  8 Slice 3 contract + 3 Slice 3 invariants + 10 Slice 3 final hardening + 6
+  Slice 3 extended edge + 9 Slice 3 cancellation), exit 0.
 - `rb lint` passes for the source and the new test files.
 - `ops-core/verify.sh ai_cosine_similarity target-repo` from the ops root:
-  exit 0 (12 test files).
+  exit 0 (15 test files).
 
 ## Slice 2 baseline
 

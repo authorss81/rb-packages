@@ -411,6 +411,9 @@ module ai_cosine_similarity
         end
         if acs_dp_ok is yes then
             if _acs_is_finite_number(acs_dp_total) then
+                if acs_dp_total is 0 then
+                    give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
+                end
                 give back acs_dp_total
             end
         end
