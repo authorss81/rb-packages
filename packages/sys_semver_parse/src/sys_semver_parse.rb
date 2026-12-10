@@ -728,7 +728,13 @@ module sys_semver_parse
             set ssp_set_token to ssp_set_tokens[ssp_set_index]
             if ssp_set_token is ">" or ssp_set_token is ">=" or ssp_set_token is "<" or ssp_set_token is "<=" or ssp_set_token is "=" or ssp_set_token is "==" or ssp_set_token is "~" or ssp_set_token is "~>" or ssp_set_token is "^" then
                 if ssp_set_index + 1 < length(ssp_set_tokens) then
-                    set ssp_set_token to ssp_set_token + ssp_set_tokens[ssp_set_index + 1]
+                    set ssp_set_next_token to ssp_set_tokens[ssp_set_index + 1]
+                    if length(ssp_set_next_token) > 0 then
+                        if _ssp_is_operator_character(text.slice(ssp_set_next_token, 0, 1)) then
+                            _ssp_fail("range comparator '" + _ssp_error_token(ssp_set_token + " " + ssp_set_next_token) + "' has an invalid operator sequence")
+                        end
+                    end
+                    set ssp_set_token to ssp_set_token + ssp_set_next_token
                     set ssp_set_index to ssp_set_index + 1
                 end
             end
