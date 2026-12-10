@@ -95,6 +95,25 @@ New canonical-Redblue suites:
   names, newline values, delimiter/comment keys, no-value without the option),
   atomic failed mutations, no-value inline-comment boundaries with two
   prefixes, and plain records mixing scalar root keys with nested sections.
+- `tests/data_ini_config_slice3_contract_test.rbl` — 9 tests: multi-character
+  full-line and inline comment prefixes (including section trailing comments),
+  option truthiness coercion (`strict`, `case_sensitive`, `allow_no_value`,
+  `strip_quotes` as text/number), dotted lookup edges under case folding
+  (leading dot, trailing dot, explicit section/key splits), `include_root`
+  truthiness plus tolerant readers on non-records, no-value versus empty-value
+  parity through `set_no_value`/`set_root_key`, plain records with empty and
+  reserved section names, BOM/CRLF inside list input with no-value keys,
+  malformed option records rejected atomically during mutation, and 150
+  custom-option sections surviving five repeated round-trips.
+- `tests/data_ini_config_slice3_robustness_test.rbl` — 13 tests: non-configured
+  delimiters and comment markers kept as literal key text, explicit root keys
+  beating dotted section splits, mixed CRLF/CR/LF normalization, empty and
+  whitespace/BOM-only inputs, plain-record non-text values, non-text section
+  mutations, failed-mutation atomicity, inline comment boundaries around
+  whitespace and quotes, first-delimiter precedence over custom delimiter
+  lists, BOM stripped only at the document start, unicode folding with
+  case-preserving values, strict duplicate policy for no-value and empty-value
+  keys, and 250 custom-option sections surviving three repeated round-trips.
 
 ## Verification
 
@@ -107,9 +126,13 @@ New canonical-Redblue suites:
 - `rb test tests/data_ini_config_slice3_roundtrip_hardening_test.rbl`: 6/6
   passing, exit 0.
 - `rb test tests/data_ini_config_slice3_adversarial_test.rbl`: 9/9 passing,
-  exit 0. Total: 151/151 across seven suites.
+  exit 0.
+- `rb test tests/data_ini_config_slice3_contract_test.rbl`: 9/9 passing,
+  exit 0.
+- `rb test tests/data_ini_config_slice3_robustness_test.rbl`: 13/13 passing,
+  exit 0. Total: 173/173 across nine suites.
 - `bash ops-core/verify.sh data_ini_config target-repo`: exit 0,
-  `[PASS] Package 'data_ini_config' passed delta verification (7 test file(s))`.
+  `[PASS] Package 'data_ini_config' passed delta verification (9 test file(s))`.
 - `rb lint src/data_ini_config.rb` and `rb format --check src/data_ini_config.rb`:
   clean, exit 0.
 - No `[BLOCKED_BY_CORE]` items.
