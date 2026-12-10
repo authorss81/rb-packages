@@ -102,8 +102,8 @@ test "slice3 edge: C0 controls, DEL, and NUL injection are rejected"
         expect W.is_text_mime(header_value) to be no
     end
     expect W.mime_from_path("file.txt" + bytes.text([0])) to be nothing
-    expect W.mime_from_extension("file.txt" + bytes.text([10])) to be "text/plain"
-    expect W.extension_from_mime("text/plain" + bytes.text([10])) to be "txt"
+    expect W.mime_from_extension("file.txt" + bytes.text([10])) to be nothing
+    expect W.extension_from_mime("text/plain" + bytes.text([10])) to be nothing
 end
 
 test "slice3 edge: registry expansion resolves modern source and media types"

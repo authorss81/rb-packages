@@ -109,8 +109,11 @@ is_text_mime("garbage")                    // no
   before falling back to generic `+json`/`+xml`/`+yaml`/`+toml`/`+zip` suffixes.
 - NUL, C0 control bytes, DEL, C1 controls (including NEL), and Unicode
   line/paragraph separators are rejected in paths, extensions, and media types,
-  so header/query injection attempts fail closed. Media type parsing
-  additionally allows horizontal tab as RFC 9110 optional whitespace.
+  so header/query injection attempts fail closed. This includes CR, LF, CRLF,
+  vertical tab, and form feed at the edges of a value; ordinary surrounding
+  whitespace such as spaces, non-breaking spaces, and horizontal tabs is still
+  trimmed. Media type parsing additionally allows interior horizontal tab as
+  RFC 9110 optional whitespace.
 - Semicolon parameters after an established filename extension are stripped even
   when they contain dots (`report.pdf;v.1` resolves to `application/pdf`), while
   `file;v=1.txt` remains extensionless.
@@ -159,6 +162,7 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_stress_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_web_formats_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_unicode_controls_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_schemes_params_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_trim_injection_test.rbl
 ```
 
 The original `.rb` test remains supported and is mirrored byte-for-byte by the

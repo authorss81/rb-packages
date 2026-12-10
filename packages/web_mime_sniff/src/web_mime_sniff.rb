@@ -459,6 +459,27 @@ module web_mime_sniff
         give back no
     end
 
+    to has_untrimmed_control_character(value)
+        if type_of(value) is not "text" then
+            give back no
+        end
+        if has_extended_control_character(value) then
+            give back yes
+        end
+        set wms_bytes to bytes.from_text(value)
+        for each wms_byte in wms_bytes
+            if wms_byte < 32 then
+                if wms_byte is not 9 then
+                    give back yes
+                end
+            end
+            if wms_byte is 127 then
+                give back yes
+            end
+        end
+        give back no
+    end
+
     to strip_query_and_fragment(value)
         set wms_v to value
         set wms_question to text.index_of(wms_v, "?")
@@ -594,7 +615,7 @@ module web_mime_sniff
         if type_of(value) is not "text" then
             give back ""
         end
-        if has_extended_control_character(value) then
+        if has_untrimmed_control_character(value) then
             give back ""
         end
         set wms_v to trim(value)
@@ -657,7 +678,7 @@ module web_mime_sniff
         if type_of(value) is not "text" then
             give back nothing
         end
-        if has_extended_control_character(value) then
+        if has_untrimmed_control_character(value) then
             give back nothing
         end
         set wms_v to trim(value)
@@ -766,7 +787,7 @@ module web_mime_sniff
         if type_of(value) is not "text" then
             give back nothing
         end
-        if has_extended_control_character(value) then
+        if has_untrimmed_control_character(value) then
             give back nothing
         end
         set wms_v to trim(value)
