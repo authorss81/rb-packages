@@ -22,6 +22,7 @@ packages/media_qr_encode/
   tests/media_qr_encode_slice2_spec_compliance_test.rbl
   tests/media_qr_encode_slice2_stress_test.rbl
   tests/media_qr_encode_slice2_edge_cases_test.rbl
+  tests/media_qr_encode_slice2_resource_unicode_test.rbl
   tests/media_qr_encode_slice3_hardening_test.rbl
   tests/media_qr_encode_slice3_spec_compliance_test.rbl
   tests/media_qr_encode_slice3_stress_test.rbl
@@ -58,7 +59,7 @@ any of these optional fields:
 | `ecc`     | `"M"`   | Error-correction level                   |
 | `version` | auto    | Forced version, 1 through 10             |
 | `mask`    | auto    | Forced mask, 0 through 7                 |
-| `quiet`   | `4`     | Quiet-zone width in modules              |
+| `quiet`   | `4`     | Quiet-zone width in modules, 0 to 1024   |
 
 Automatic version selection chooses the smallest version whose byte-mode
 capacity fits the payload at the requested ECC level. Automatic mask selection
@@ -93,7 +94,10 @@ say length(modules)
 
 Invalid input raises an assertion error. This includes unsupported ECC names,
 versions outside 1-10, masks outside 0-7, unknown option keys, negative quiet
-zones, non-byte list entries, and payloads that exceed the version 10 capacity.
+zones, quiet zones above the 1024-module safety limit, non-byte list entries,
+and payloads that exceed the version 10 capacity. Whole-number numeric options
+and byte values written as floats (for example `2.0` or `65.0`) are accepted
+when they are exactly integral.
 
 ## Hardening (Slice 2)
 
@@ -119,6 +123,12 @@ or weakening any existing test:
   confirms forced-mask helpers still validate payloads, exercises explicit
   null options through every entry point, and checks the version 10
   sixteen-bit byte-count boundary.
+- `media_qr_encode_slice2_resource_unicode_test.rbl` proves Unicode text
+  (including astral, combining, and NUL characters) matches explicit UTF-8
+  byte lists, accepts exactly integral numeric options, exercises quiet zones
+  up to 256 modules plus the 1024-module maximum, rejects pathological quiet
+  zones before any rendering work, and confirms failed encodes never corrupt
+  later deterministic results.
 
 ## Hardening (Slice 3)
 

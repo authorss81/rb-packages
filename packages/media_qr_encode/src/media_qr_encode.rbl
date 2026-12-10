@@ -8,6 +8,12 @@
 module media_qr_encode
     constant ECC_LEVELS to ["L", "M", "Q", "H"]
 
+    // Upper bound on the rendered quiet zone. The QR specification recommends
+    // four modules, so this is already far beyond normal use. Rejecting
+    // pathological widths keeps text/SVG rendering from attempting to allocate
+    // unbounded output for values such as 1e300.
+    constant MAX_QUIET to 1024
+
     // Format information words indexed by [ecc index][mask]. ECC order is
     // L, M, Q, H (the format-bit values are L=1, M=0, Q=3, H=2).
     constant FORMAT_BITS to [
@@ -183,6 +189,9 @@ module media_qr_encode
                 _qr_require_integer(qr_op_raw_quiet, "quiet")
                 if qr_op_raw_quiet < 0 then
                     _qr_fail("quiet must not be negative")
+                end
+                if qr_op_raw_quiet > MAX_QUIET then
+                    _qr_fail("quiet must be at most " + to_text(MAX_QUIET))
                 end
                 set qr_op_quiet to qr_op_raw_quiet
             end

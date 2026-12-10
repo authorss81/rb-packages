@@ -41,11 +41,31 @@ Canonical source (`src/media_qr_encode.rbl`):
   noise, automatic mask stability across mixed text/byte payloads, and full
   byte-length version-selection sweeps for M and Q.
 
+## Slice 2 Follow-up Hardening
+
+Additional edge-case work after the Slice 3 pass, with all earlier tests and the
+public API preserved:
+
+- `src/media_qr_encode.rbl` now defines `MAX_QUIET = 1024` and rejects larger
+  quiet zones before text/SVG rendering, preventing pathological widths such as
+  `1e300` from attempting unbounded allocation. The compatibility `.rb` copy is
+  still preserved unchanged.
+- `tests/media_qr_encode_slice2_resource_unicode_test.rbl` adds seven tests for
+  Unicode text versus explicit UTF-8 bytes (astral, combining, NUL, accented),
+  long multibyte payloads, exactly integral float options, quiet-zone widths
+  from 0 through 256 plus the 1024 maximum, rejection of widths above the limit
+  through all four entry points, and error recovery that leaves later
+  deterministic encodes unchanged.
+- The root `modules/media_qr_encode.rbl` symlink points at the canonical source
+  so root-level `rb test packages/media_qr_encode/tests/...` also exercises the
+  hardened implementation.
+
 ## Verification
 
 - `rb test` for all three new Slice 3 files: 23/23 passing.
+- `rb test` for the Slice 2 follow-up file: 7/7 passing.
 - `bash ops-core/verify.sh media_qr_encode target-repo`: exit 0, `[PASS]
-  Package 'media_qr_encode' passed delta verification`.
+  Package 'media_qr_encode' passed delta verification (12 test file(s))`.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
