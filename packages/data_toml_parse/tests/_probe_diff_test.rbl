@@ -1,0 +1,3262 @@
+test "probe case 0 esc /b"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,98,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 1 esc /t"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,116,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 2 esc /n"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,110,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 3 esc /f"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,102,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 4 esc /r"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,114,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 5 esc /'"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 6 esc //"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,92,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 7 esc /u0041"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,117,48,48,52,49,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 8 esc /U0001F600"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,85,48,48,48,49,70,54,48,48,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 9 esc /u0000"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,117,48,48,48,48,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 10 esc /u007F"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,117,48,48,55,70,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 11 esc /uD7FF"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,117,68,55,70,70,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 12 esc /uE000"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,117,69,48,48,48,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 13 badesc /e"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,101,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 14 badesc /x41"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,120,52,49,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 15 badesc /a"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,97,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 16 badesc /v"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,118,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 17 badesc /0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,48,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 18 badesc //"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,47,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 19 badesc / "
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,32,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 20 badesc /u12"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,117,49,50,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 21 badesc /uZZZZ"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,117,90,90,90,90,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 22 badesc /U00110000"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,85,48,48,49,49,48,48,48,48,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 23 badesc /uD800"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,117,68,56,48,48,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 24 badesc /uDFFF"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,92,117,68,70,70,70,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 25 ctrl basic 0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,120,0,121,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 26 ctrl literal 0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,120,0,121,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 27 ctrl comment 0"
+    import data_toml_parse as T
+    set src to bytes.text([35,32,120,0,121,10,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 28 ctrl basic 1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,120,1,121,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 29 ctrl literal 1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,120,1,121,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 30 ctrl comment 1"
+    import data_toml_parse as T
+    set src to bytes.text([35,32,120,1,121,10,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 31 ctrl basic 7"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,120,7,121,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 32 ctrl literal 7"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,120,7,121,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 33 ctrl comment 7"
+    import data_toml_parse as T
+    set src to bytes.text([35,32,120,7,121,10,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 34 ctrl basic 8"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,120,8,121,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 35 ctrl literal 8"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,120,8,121,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 36 ctrl comment 8"
+    import data_toml_parse as T
+    set src to bytes.text([35,32,120,8,121,10,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 37 ctrl basic 11"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,120,11,121,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 38 ctrl literal 11"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,120,11,121,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 39 ctrl comment 11"
+    import data_toml_parse as T
+    set src to bytes.text([35,32,120,11,121,10,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 40 ctrl basic 12"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,120,12,121,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 41 ctrl literal 12"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,120,12,121,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 42 ctrl comment 12"
+    import data_toml_parse as T
+    set src to bytes.text([35,32,120,12,121,10,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 43 ctrl basic 31"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,120,31,121,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 44 ctrl literal 31"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,120,31,121,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 45 ctrl comment 31"
+    import data_toml_parse as T
+    set src to bytes.text([35,32,120,31,121,10,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 46 ctrl basic 127"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,120,127,121,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 47 ctrl literal 127"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,120,127,121,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 48 ctrl comment 127"
+    import data_toml_parse as T
+    set src to bytes.text([35,32,120,127,121,10,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 49 ml empty basic"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 50 ml empty literal"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,39,39,39,39,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 51 ml newline trim basic"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,10,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 52 ml newline trim literal"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,39,39,10,39,39,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 53 ml quote 4 basic"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,34,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 54 ml quote 5 basic"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,34,34,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 55 ml quote 4 literal"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,39,39,120,39,39,39,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 56 ml quote 5 literal"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,39,39,120,39,39,39,39,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 57 ml quote 6 basic bad"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,34,34,34,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 58 ml quote 6 literal bad"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,39,39,39,120,39,39,39,39,39,39,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 59 ml backslash ws"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,92,32,32,32,10,32,121,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 60 ml backslash tab"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,92,9,10,32,121,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 61 ml backslash crlf"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,92,13,10,32,121,34,34,34,13,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 62 ml crlf normalize"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,13,10,121,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 63 ml lone cr"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,13,121,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 64 ml escaped quote run"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,92,34,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 65 ml escaped quote run2"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,92,34,34,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 66 ml trailing quote one"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,34,34,34,120,34,34,34,34,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 67 num 0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 68 num +0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 69 num -0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,45,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 70 num 0.0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,46,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 71 num +0.0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,48,46,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 72 num -0.0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,45,48,46,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 73 num 1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 74 num -1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,45,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 75 num +1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 76 num 1_000"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,95,48,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 77 num 0xDEAD_BEEF"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,120,68,69,65,68,95,66,69,69,70,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 78 num 0xdeadbeef"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,120,100,101,97,100,98,101,101,102,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 79 num 0o755"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,111,55,53,53,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 80 num 0o0123"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,111,48,49,50,51,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 81 num 0b1010"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,98,49,48,49,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 82 num 0b001"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,98,48,48,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 83 num 1e0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 84 num 1E+06"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,69,43,48,54,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 85 num 1e-999"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,45,57,57,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 86 num 1e999"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,57,57,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 87 num +2.5e999"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,50,46,53,101,57,57,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 88 num -1e999"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,45,49,101,57,57,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 89 num 0e999"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,101,57,57,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 90 num 0e-999"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,101,45,57,57,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 91 num 6.626e-34"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,54,46,54,50,54,101,45,51,52,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 92 num 224_617.445_991_228"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,50,50,52,95,54,49,55,46,52,52,53,95,57,57,49,95,50,50,56,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 93 num 1_2.3_4e2"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,95,50,46,51,95,52,101,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 94 num 1_2e3"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,95,50,101,51,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 95 num 3.1415"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,51,46,49,52,49,53,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 96 badnum 01"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 97 badnum +01"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,48,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 98 badnum -01"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,45,48,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 99 badnum 00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 100 badnum 0_0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,95,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 101 badnum 1_"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,95,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 102 badnum _1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,95,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 103 badnum 1__2"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,95,95,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 104 badnum 0x"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,120,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 105 badnum 0x_1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,120,95,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 106 badnum 0x1_"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,120,49,95,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 107 badnum 0xG"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,120,71,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 108 badnum +0x1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,48,120,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 109 badnum -0x1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,45,48,120,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 110 badnum 0X1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,88,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 111 badnum 0o8"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,111,56,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 112 badnum 0o_1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,111,95,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 113 badnum 0b2"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,98,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 114 badnum 0b_1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,98,95,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 115 badnum 1e"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 116 badnum 1e+"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,43,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 117 badnum 1e-"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,45,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 118 badnum 1e_1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,95,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 119 badnum 1e1_"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,49,95,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 120 badnum 1.e2"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,46,101,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 121 badnum .1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,46,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 122 badnum 5."
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,53,46,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 123 badnum 1.2.3"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,46,50,46,51,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 124 badnum --1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,45,45,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 125 badnum ++1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,43,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 126 badnum +-1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,45,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 127 badnum inf_"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,105,110,102,95,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 128 badnum nanx"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,110,97,110,120,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 129 badnum 1e999x"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,57,57,57,120,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 130 badnum 1e++999"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,101,43,43,57,57,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 131 scalar true"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,116,114,117,101,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 132 scalar false"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,102,97,108,115,101,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 133 scalar inf"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,105,110,102,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 134 scalar +inf"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,105,110,102,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 135 scalar -inf"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,45,105,110,102,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 136 scalar nan"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,110,97,110,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 137 scalar +nan"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,110,97,110,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 138 scalar -nan"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,45,110,97,110,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 139 scalar True"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,84,114,117,101,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 140 scalar FALSE"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,70,65,76,83,69,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 141 scalar +NaN"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,43,78,97,78,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 142 dt 1979-05-27"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 143 dt 1979-05-27T07:32:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 144 dt 1979-05-27t07:32:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,116,48,55,58,51,50,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 145 dt 1979-05-27 07:32:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,32,48,55,58,51,50,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 146 dt 1979-05-27T07:32:00Z"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,90,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 147 dt 1979-05-27T07:32:00z"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,122,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 148 dt 1979-05-27T07:32:00+07:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,43,48,55,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 149 dt 1979-05-27T07:32:00-07:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,45,48,55,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 150 dt 1979-05-27T07:32:00.999999-07:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,46,57,57,57,57,57,57,45,48,55,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 151 dt 07:32:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,55,58,51,50,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 152 dt 07:32:00.999999"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,55,58,51,50,58,48,48,46,57,57,57,57,57,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 153 dt 00:00:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,48,58,48,48,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 154 dt 23:59:59"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,50,51,58,53,57,58,53,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 155 dt 2000-02-29"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,50,48,48,48,45,48,50,45,50,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 156 dt 0001-01-01"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,48,48,49,45,48,49,45,48,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 157 dt 9999-12-31"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,57,57,57,57,45,49,50,45,51,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 158 dt 1979-05-27T07:32:00-00:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,45,48,48,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 159 dt 1979-05-27T07:32:00+23:59"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,43,50,51,58,53,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 160 baddt 0000-01-01"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,48,48,48,45,48,49,45,48,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 161 baddt 1979-02-29"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,50,45,50,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 162 baddt 1900-02-29"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,48,48,45,48,50,45,50,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 163 baddt 2100-02-29"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,50,49,48,48,45,48,50,45,50,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 164 baddt 2000-02-30"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,50,48,48,48,45,48,50,45,51,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 165 baddt 1979-00-01"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,48,45,48,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 166 baddt 1979-13-01"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,49,51,45,48,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 167 baddt 1979-01-00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,49,45,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 168 baddt 1979-01-32"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,49,45,51,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 169 baddt 1979-1-01"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,49,45,48,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 170 baddt 1979-01-1"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,49,45,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 171 baddt 24:00:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,50,52,58,48,48,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 172 baddt 23:60:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,50,51,58,54,48,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 173 baddt 23:59:60"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,50,51,58,53,57,58,54,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 174 baddt 23:59"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,50,51,58,53,57,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 175 baddt 7:32:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,55,58,51,50,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 176 baddt 07:32"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,48,55,58,51,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 177 baddt 1979-05-27T07:32"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 178 baddt 1979-05-27T07:32:00+24:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,43,50,52,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 179 baddt 1979-05-27T07:32:00+07:60"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,43,48,55,58,54,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 180 baddt 1979-05-27T07:32:00+7:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,43,55,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 181 baddt 1979-05-27T07:32:00+0700"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,43,48,55,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 182 baddt 1979-05-27T07:32:00."
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,46,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 183 baddt 1979-05-27T07:32:00Zx"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,90,120,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 184 baddt 1979-05-27  07:32:00"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,32,32,48,55,58,51,50,58,48,48,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 185 baddt 1979-05-27T07:32:00 Z"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,57,55,57,45,48,53,45,50,55,84,48,55,58,51,50,58,48,48,32,90,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 186 struct valid 0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 187 struct valid 1"
+    import data_toml_parse as T
+    set src to bytes.text([97,46,98,32,61,32,49,10,97,46,99,32,61,32,50])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 188 struct valid 2"
+    import data_toml_parse as T
+    set src to bytes.text([34,97,46,98,34,32,61,32,49])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 189 struct valid 3"
+    import data_toml_parse as T
+    set src to bytes.text([39,97,32,98,39,32,61,32,49])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 190 struct valid 4"
+    import data_toml_parse as T
+    set src to bytes.text([34,34,32,61,32,49])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 191 struct valid 5"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,46,32,98,32,46,32,99,32,61,32,49])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 192 struct valid 6"
+    import data_toml_parse as T
+    set src to bytes.text([91,97,93,10,98,32,61,32,49,10,91,97,46,99,93,10,100,32,61,32,50])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 193 struct valid 7"
+    import data_toml_parse as T
+    set src to bytes.text([91,97,46,98,46,99,93,10,120,32,61,32,49,10,91,97,93,10,121,32,61,32,50,10,91,97,46,98,93,10,122,32,61,32,51])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 194 struct valid 8"
+    import data_toml_parse as T
+    set src to bytes.text([91,91,97,93,93,10,120,61,49,10,91,91,97,93,93,10,120,61,50])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 195 struct valid 9"
+    import data_toml_parse as T
+    set src to bytes.text([91,91,97,93,93,10,120,61,49,10,91,97,46,98,93,10,121,61,50,10,91,91,97,93,93,10,120,61,51,10,91,97,46,98,93,10,121,61,52])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 196 struct valid 10"
+    import data_toml_parse as T
+    set src to bytes.text([91,91,97,46,98,93,93,10,120,61,49,10,91,97,93,10,121,61,50])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 197 struct valid 11"
+    import data_toml_parse as T
+    set src to bytes.text([91,97,93,10,98,46,99,32,61,32,49,10,91,97,46,98,46,100,93,10,101,32,61,32,50])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 198 struct valid 12"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,44,32,99,32,61,32,123,32,100,32,61,32,50,32,125,32,125])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 199 struct valid 13"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,49,44,32,50,44,32,51,44,93])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 200 struct valid 14"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,49,44,32,91,50,44,32,51,93,44,32,123,120,61,52,125,93])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 201 struct valid 15"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,32,35,32,99,10,32,49,44,32,35,32,99,10,32,50,32,93])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 202 struct valid 16"
+    import data_toml_parse as T
+    set src to bytes.text([91,32,97,32,46,32,34,98,46,99,34,32,93,32,35,32,99,10,120,32,61,32,49])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 203 struct valid 17"
+    import data_toml_parse as T
+    set src to bytes.text([91,91,32,97,114,114,32,46,32,34,100,46,101,34,32,93,93,32,35,32,99,10,121,32,61,32,50])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 204 struct valid 18"
+    import data_toml_parse as T
+    set src to bytes.text([35,32,111,110,108,121,32,99,111,109,109,101,110,116,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 205 struct valid 19"
+    import data_toml_parse as T
+    set src to bytes.text([32,32,32,9,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 206 struct valid 20"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,13,10,91,98,93,13,10,99,32,61,32,50,13,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be yes
+end
+
+test "probe case 207 struct valid 21"
+    import data_toml_parse as T
+    set src to bytes.text([239,187,191,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 208 struct invalid 0"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,10,97,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 209 struct invalid 1"
+    import data_toml_parse as T
+    set src to bytes.text([97,46,98,32,61,32,49,10,97,46,98,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 210 struct invalid 2"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,10,91,97,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 211 struct invalid 3"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,10,91,91,97,93,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 212 struct invalid 4"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,49,93,10,91,91,97,93,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 213 struct invalid 5"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,93,10,91,97,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 214 struct invalid 6"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,49,93,10,97,46,98,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 215 struct invalid 7"
+    import data_toml_parse as T
+    set src to bytes.text([91,97,93,10,120,32,61,32,49,10,91,97,93,10,121,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 216 struct invalid 8"
+    import data_toml_parse as T
+    set src to bytes.text([91,97,93,10,120,32,61,32,49,10,91,91,97,93,93,10,121,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 217 struct invalid 9"
+    import data_toml_parse as T
+    set src to bytes.text([91,91,97,93,93,10,120,32,61,32,49,10,91,97,93,10,121,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 218 struct invalid 10"
+    import data_toml_parse as T
+    set src to bytes.text([91,97,46,98,93,10,120,32,61,32,49,10,91,97,46,98,93,10,121,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 219 struct invalid 11"
+    import data_toml_parse as T
+    set src to bytes.text([91,97,93,10,98,46,99,32,61,32,49,10,91,97,46,98,93,10,100,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 220 struct invalid 12"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,32,125,10,97,46,99,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 221 struct invalid 13"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,32,125,10,91,97,46,99,93,10,100,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 222 struct invalid 14"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,123,32,99,32,61,32,49,32,125,32,125,10,97,46,98,46,100,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 223 struct invalid 15"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,44,32,98,32,61,32,50,32,125,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 224 struct invalid 16"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,44,32,125,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 225 struct invalid 17"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,10,125,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 226 struct invalid 18"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,44,10,32,99,32,61,32,50,32,125,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 227 struct invalid 19"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,32,35,32,99,10,125,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 228 struct invalid 20"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,49,32,50,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 229 struct invalid 21"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,44,49,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 230 struct invalid 22"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,49,44,44,50,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 231 struct invalid 23"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,91,49,44,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 232 struct invalid 24"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 233 struct invalid 25"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,125,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 234 struct invalid 26"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,61,32,49,32,125,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 235 struct invalid 27"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,123,32,98,32,61,32,49,32,99,32,61,32,50,32,125,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 236 struct invalid 28"
+    import data_toml_parse as T
+    set src to bytes.text([91,97,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 237 struct invalid 29"
+    import data_toml_parse as T
+    set src to bytes.text([91,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 238 struct invalid 30"
+    import data_toml_parse as T
+    set src to bytes.text([91,91,93,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 239 struct invalid 31"
+    import data_toml_parse as T
+    set src to bytes.text([91,97,93,93,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 240 struct invalid 32"
+    import data_toml_parse as T
+    set src to bytes.text([91,91,97,93,10,120,61,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 241 struct invalid 33"
+    import data_toml_parse as T
+    set src to bytes.text([97,46,46,98,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 242 struct invalid 34"
+    import data_toml_parse as T
+    set src to bytes.text([46,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 243 struct invalid 35"
+    import data_toml_parse as T
+    set src to bytes.text([97,46,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 244 struct invalid 36"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,98,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 245 struct invalid 37"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,32,98,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 246 struct invalid 38"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 247 struct invalid 39"
+    import data_toml_parse as T
+    set src to bytes.text([97,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 248 struct invalid 40"
+    import data_toml_parse as T
+    set src to bytes.text([97,32,61,32,49,13,98,32,61,32,50,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 249 struct invalid 41"
+    import data_toml_parse as T
+    set src to bytes.text([239,187,191,239,187,191,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end
+
+test "probe case 250 struct invalid 42"
+    import data_toml_parse as T
+    set src to bytes.text([32,239,187,191,97,32,61,32,49,10])
+    set accepted to no
+    try
+        T.parse_toml(src)
+        set accepted to yes
+    catch problem
+        set accepted to no
+    end
+    expect accepted to be no
+end

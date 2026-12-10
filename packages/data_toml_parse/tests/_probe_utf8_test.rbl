@@ -1,0 +1,14 @@
+test "probe invalid utf8"
+    import data_toml_parse as T
+    set bad to bytes.text([97, 32, 61, 32, 34, 128, 34, 10])
+    set accepted to no
+    try
+        set d to T.parse_toml(bad)
+        set accepted to yes
+        say T.toml_get(d, "a")
+    catch problem
+        set accepted to no
+        say "rejected"
+    end
+    expect accepted to be no
+end

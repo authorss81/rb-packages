@@ -1,0 +1,105 @@
+test "probe structural"
+    import data_toml_parse as T
+    set lb to "{"
+    set rb to "}"
+    expect T.toml_get(T.parse_toml("a = " + lb + rb + "\n"), "a") to be {}
+    expect T.toml_get(T.parse_toml("a = " + lb + " b = 1 , c = 2 " + rb + "\n"), "a.c") to be 2
+    set d1 to T.parse_toml("[[a.b]]\nx = 1\n[a]\ny = 2\n")
+    expect T.toml_get(d1, "a.b.0.x") to be 1
+    expect T.toml_get(d1, "a.y") to be 2
+    set d2 to T.parse_toml("[[a]]\n[[a.b]]\n[[a.b]]\n[[a]]\n[[a.b]]\n")
+    expect length(T.toml_get(d2, "a.1.b")) to be 1
+    set d3 to T.parse_toml("[a.b.c]\n[a]\n[a.b]\n")
+    expect T.toml_table_keys(d3, "a") to be ["b"]
+    set d4 to T.parse_toml("a.b.c = 1\na.b.d = 2\n")
+    expect T.toml_get(d4, "a.b.d") to be 2
+    set d5 to T.parse_toml("\"a\" . 'b' = 1\n")
+    expect T.toml_get(d5, ["a", "b"]) to be 1
+end
+
+test "probe strings"
+    import data_toml_parse as T
+    set tq to "\"\"\""
+    set sq to "'''"
+    set bs to "\\"
+    expect T.toml_get(T.parse_toml("a = " + tq + "\n" + tq + "\n"), "a") to be ""
+    expect T.toml_get(T.parse_toml("a = " + sq + "\n" + sq + "\n"), "a") to be ""
+    expect T.toml_get(T.parse_toml("a = " + tq + "x" + bs + "\n   y" + tq + "\n"), "a") to be "xy"
+    expect T.toml_get(T.parse_toml("a = " + tq + "x" + bs + "   \n   y" + tq + "\n"), "a") to be "xy"
+    expect T.toml_get(T.parse_toml("a = " + tq + "x" + bs + "\t\n y" + tq + "\n"), "a") to be "xy"
+    expect T.toml_get(T.parse_toml("a = " + tq + bs + "u0041" + tq + "\n"), "a") to be "A"
+    expect T.toml_get(T.parse_toml("a = " + tq + bs + "\n" + tq + "\n"), "a") to be ""
+end
+
+test "probe numbers"
+    import data_toml_parse as T
+    set d to T.parse_toml("a = +0.0\nb = -0e0\nc = 0e+1\nd = 0e-1\ne = 1E+06\nf = 1_2e3\ng = 0o01234567\nh = 0b00101\ni = 9223372036854775807\nj = -9223372036854775808\nk = 0.0000\n")
+    expect T.toml_get(d, "a") to be 0
+    expect T.toml_get(d, "b") to be 0
+    expect T.toml_get(d, "c") to be 0
+    expect T.toml_get(d, "d") to be 0
+    expect T.toml_get(d, "e") to be 1000000
+    expect T.toml_get(d, "f") to be 12000
+    expect T.toml_get(d, "g") to be 342391
+    expect T.toml_get(d, "h") to be 5
+    expect T.toml_get(d, "k") to be 0
+    set bad to ["a = 0.\n", "a = .0\n", "a = +.5\n", "a = 1E\n", "a = 0x\n", "a = 0o\n", "a = 0b\n"]
+    set all_rejected to yes
+    for each source in bad
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "probe datetimes"
+    import data_toml_parse as T
+    set d to T.parse_toml("a = 2000-02-29T00:00:00Z\nb = 0001-01-01T00:00:00+00:00\nc = 9999-12-31 23:59:59.999999999-23:59\nd = 1979-05-27t07:32:00.123z\ne = 1979-05-27T07:32:00Z \nf = 1979-05-27 # comment\n")
+    expect T.toml_get(d, "a") to be "2000-02-29T00:00:00Z"
+    expect T.toml_get(d, "b") to be "0001-01-01T00:00:00+00:00"
+    expect T.toml_get(d, "c") to be "9999-12-31 23:59:59.999999999-23:59"
+    expect T.toml_get(d, "d") to be "1979-05-27t07:32:00.123z"
+    expect T.toml_get(d, "e") to be "1979-05-27T07:32:00Z"
+    expect T.toml_get(d, "f") to be "1979-05-27"
+    set bad to ["a = 1979-05-27T07:32:00+00:00Z\n", "a = 1979-05-27T07:32:00ZZ\n", "a = 1979-05-27  07:32:00\n", "a = 1979-5-27\n", "a = 7:32:00\n"]
+    set all_rejected to yes
+    for each source in bad
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "probe keys and comments"
+    import data_toml_parse as T
+    set d to T.parse_toml("\"\\u0000\" = 1\n\"\\n\" = 2\n'raw\\path' = 3\n#\tcomment\r\n#café\n")
+    expect T.toml_get(d, [bytes.text([0])]) to be 1
+    expect T.toml_get(d, ["\n"]) to be 2
+    expect T.toml_get(d, ["raw\\path"]) to be 3
+    set rendered to T.toml_stringify(d)
+    set again to T.parse_toml(rendered)
+    expect T.toml_get(again, [bytes.text([0])]) to be 1
+    expect T.toml_get(again, ["\n"]) to be 2
+end
+
+test "probe comments and arrays"
+    import data_toml_parse as T
+    set d to T.parse_toml("a = [ #comment\n 1, #c\n 2 ]\n")
+    expect T.toml_get(d, "a") to be [1, 2]
+    set e to T.parse_toml("a = 1#comment\nb = 2 #comment")
+    expect T.toml_get(e, "b") to be 2
+end

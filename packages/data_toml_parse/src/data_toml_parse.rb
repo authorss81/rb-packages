@@ -1513,11 +1513,18 @@ module data_toml_parse
                     _dtp_fail("floats cannot have leading zeros")
                 end
             end
+            set pn_parsed to might fail to_number(pn_text)
+            if pn_parsed is nothing then
+                if pn_sign is -1 then
+                    give back _dtp_wrap("float_overflow", "-inf", token)
+                end
+                give back _dtp_wrap("float_overflow", "inf", token)
+            end
             set pn_raw to pn_text
             if pn_sign is -1 then
                 set pn_raw to "-" + pn_text
             end
-            give back _dtp_wrap("float", pn_sign * to_number(pn_text), pn_raw)
+            give back _dtp_wrap("float", pn_sign * pn_parsed, pn_raw)
         end
         _dtp_fail("invalid TOML number or date '" + token + "'")
         give back nothing
@@ -2214,6 +2221,18 @@ module data_toml_parse
         give back contains(["inf", "+inf", "-inf", "nan", "+nan", "-nan"], raw)
     end
 
+    to _dtp_float_raw_overflows(raw)
+        if not _dtp_valid_float_raw(raw) then
+            give back no
+        end
+        set fo_text to text.replace(raw, "_", "")
+        set fo_parsed to might fail to_number(fo_text)
+        if fo_parsed is not nothing then
+            give back no
+        end
+        give back yes
+    end
+
     to _dtp_integer_canonical(raw)
         set ic_text to text.replace(raw, "_", "")
         if starts_with(ic_text, "+") then
@@ -2274,6 +2293,12 @@ module data_toml_parse
         if fw_kind is "datetime" then
             if not _dtp_valid_datetime(fw_raw) then
                 _dtp_fail("invalid internal datetime value")
+            end
+            give back fw_raw
+        end
+        if fw_kind is "float_overflow" then
+            if not _dtp_float_raw_overflows(fw_raw) then
+                _dtp_fail("invalid internal overflowing float value")
             end
             give back fw_raw
         end

@@ -139,3 +139,45 @@ stale root-level copy that had missed the Slice 2/3 source changes.
 Redblue numbers are 64-bit floats. Integers requiring more than 53 bits of
 precision are stored lossily as numbers; `toml_stringify` preserves the original
 raw text, so round-tripping such values remains correct.
+
+# data_toml_parse — Slice 3 Follow-up: Overflowing Float Literals
+
+Package: `packages/data_toml_parse` (pkg-data-164)
+
+Scope: close one remaining TOML 1.0 spec edge found while re-running the
+differential corpus and mutation probes. Existing APIs, source behavior, and
+tests were preserved.
+
+## Changes
+
+Source (`src/data_toml_parse.rb`, mirrored by the existing symlink):
+
+- Syntactically valid float literals whose magnitude overflows Redblue's
+  finite binary64 range (for example `1e999`, `+2.5e999`, `-1e999`) are no
+  longer rejected by `to_number`. They parse to the package's existing
+  infinity representation (`"inf"` / `"-inf"`), matching how explicit `inf`
+  tokens are already exposed.
+- The original literal spelling is retained in a `float_overflow` wrapper so
+  `toml_stringify` emits the same exponent text and a parse → stringify →
+  parse cycle is stable.
+- Underflowing values (for example `1e-999`) and zero mantissas with huge
+  exponents (for example `0e999`) continue to parse as the number `0`.
+- Malformed exponent spellings are still rejected through the normal
+  catchable error path.
+
+## Tests
+
+- `tests/data_toml_parse_slice3_overflow_test.rbl` — 3 new canonical-Redblue
+  tests covering positive/negative/signed/underscored overflow, underflow and
+  zero-mantissa exponents, finite boundary values, raw-spelling round-trips,
+  and malformed exponent rejection.
+- Existing eight suites preserved untouched.
+
+## Verification
+
+- `rb test` for all nine files: 111/111 passing.
+- `bash ops-core/verify.sh data_toml_parse`: exit 0,
+  `[PASS] Package 'data_toml_parse' passed delta verification (9 test file(s))`.
+- Re-ran the full `toml-test` corpus acceptance probe (776 UTF-8 cases) and
+  the 5,000-case mutation differential against CPython `tomllib`: no new
+  mismatches; the only differences remain the intentional TOML 1.1 rejects.
