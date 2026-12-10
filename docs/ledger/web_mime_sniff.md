@@ -28,6 +28,9 @@ Source (`src/web_mime_sniff.rb`, mirrored byte-for-byte to
   lists no longer perform repeated per-character string concatenation.
 - Added generic `+zip` structured-suffix fallback beside the existing `+json`,
   `+xml`, `+yaml`, and `+toml` fallbacks.
+- Appended a final web-payload registry block for subtitle formats (`vtt`,
+  `srt`, `ttml`), JSON5 (`json5`), and 3D models (`gltf`, `glb`, `obj`, `stl`,
+  `usdz`, `blend`), plus textual classification for the new text-like rows.
 - Appended a curated mime-db-aligned registry block for modern source/markup
   (`scss`, `sass`, `less`, `cs`, `ps1`, `bat`, `swift`, `kt`, `scala`, `clj`,
   `hs`, `erl`, `ex`, `jl`, `r`, `dart`, `zig`, `nim`, `sol`, `proto`, template
@@ -93,7 +96,17 @@ New `tests/web_mime_sniff_slice3_stress_test.rbl` (6 tests):
 - 500 repetitions of 16 extension aliases, and oversized extensionless/header
   inputs failing closed.
 
-Total: 53 tests across 5 files, all passing.
+New `tests/web_mime_sniff_slice3_web_formats_test.rbl` (4 tests):
+
+- Subtitle and JSON5 extensions (`vtt`, `srt`, `ttml`, `json5`) across plain,
+  case-folded, URL, Windows, and query/fragment forms.
+- 3D payloads (`gltf`, `glb`, `obj`, `stl`, `usdz`, `blend`) with exact registry
+  precedence ahead of generic `+json`/`+zip` suffix fallbacks.
+- Textual/binary classification for the added media types.
+- A 100-iteration deterministic sweep of extension, uppercase, nested-path, and
+  round-trip lookups.
+
+Total: 57 tests across 6 files, all passing.
 
 ## Verification
 

@@ -125,9 +125,10 @@ The Slice 3 registry extension adds modern source and markup formats (`scss`,
 `scala`, `clj`, `hs`, `erl`, `ex`, `jl`, `r`, `dart`, `zig`, `nim`, `sol`,
 `proto`, templating languages), data and archive formats (`sqlite3`, `lz4`,
 `lzip`, `cpio`, `cab`, `pcap`, `pcapng`), e-books and office formats, camera raw
-images, additional fonts, and certificate/key extensions. New rows are appended
-after the original canonical rows, so existing mappings and round trips never
-change.
+images, additional fonts, and certificate/key extensions. A final web-payload
+block adds subtitles (`vtt`, `srt`, `ttml`), JSON5 (`json5`), and 3D models
+(`gltf`, `glb`, `obj`, `stl`, `usdz`, `blend`). New rows are appended after the
+original canonical rows, so existing mappings and round trips never change.
 
 ## Attribution
 
@@ -144,6 +145,7 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_edge_cases_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_malformed_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_spec_compliance_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_stress_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_web_formats_test.rbl
 ```
 
 The original `.rb` test remains supported. New Slice 3 tests use the canonical

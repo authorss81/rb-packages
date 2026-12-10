@@ -388,7 +388,17 @@ module web_mime_sniff
         {media_type: "application/vnd.tcpdump.pcap", ext: "pcap"},
         {media_type: "application/vnd.tcpdump.pcap", ext: "cap"},
         {media_type: "application/x-pcapng", ext: "pcapng"},
-        {media_type: "text/troff", ext: "man"}
+        {media_type: "text/troff", ext: "man"},
+        {media_type: "text/vtt", ext: "vtt"},
+        {media_type: "application/x-subrip", ext: "srt"},
+        {media_type: "application/ttml+xml", ext: "ttml"},
+        {media_type: "application/x-json5", ext: "json5"},
+        {media_type: "model/gltf+json", ext: "gltf"},
+        {media_type: "model/gltf-binary", ext: "glb"},
+        {media_type: "model/obj", ext: "obj"},
+        {media_type: "model/stl", ext: "stl"},
+        {media_type: "model/vnd.usdz+zip", ext: "usdz"},
+        {media_type: "application/x-blender", ext: "blend"}
     ]
 
     export mime_from_extension
@@ -808,6 +818,15 @@ module web_mime_sniff
             give back yes
         end
         if media_type is "application/x-tex" then
+            give back yes
+        end
+        if media_type is "application/x-subrip" then
+            give back yes
+        end
+        if media_type is "application/x-json5" then
+            give back yes
+        end
+        if media_type is "model/obj" then
             give back yes
         end
         if media_type is "image/svg+xml" then
