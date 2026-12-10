@@ -33,14 +33,17 @@ Source (`src/media_mp4_box.rbl`, exposed through the package
 - `iter_boxes(data, offset, parent_end)` walks every sibling box in the range
   and stops at the parent boundary. It also accepts a parsed parent box record,
   in which case iteration is constrained to that parent's payload start and end
-  offset. A child whose declared size overruns the parent raises an error.
+  offset. A record produced by `read_full_box` starts iteration at `body_offset`
+  so the version/flags word is not mistaken for a child header. A child whose
+  declared size overruns the parent raises an error.
 - `box_type(value, offset)` reads a four-character type from text, a byte list,
   a raw box, or a parsed box record. Records describing a uuid box return
   `"uuid"`.
 - `validate_box_size(size, header_size, parent_end, offset, strict)` returns
-  `yes` or `no`. It rejects sizes below the header (except size 0), sizes above
-  the unsigned 64-bit maximum, offset-plus-size overflow, and sizes that exceed
-  the parent. `strict = yes` raises instead of returning `no`;
+  `yes` or `no`. It rejects sizes below the header, sizes above the unsigned
+  64-bit maximum, offset-plus-size overflow, and sizes that exceed the parent.
+  A size-zero box is allowed only when the parent boundary still leaves room
+  for its full header. `strict = yes` raises instead of returning `no`;
   `try_validate_box_size` returns a structured record.
 
 All size arithmetic uses the Redblue arbitrary-precision `decimal` type so
@@ -81,13 +84,36 @@ never read past the buffer.
   trailing size-zero siblings, empty payload boxes, and exact unsigned 64-bit
   end-offset boundaries.
 
+`tests/media_mp4_box_hardening_test.rbl` — 10 additional boundary tests:
+
+- `validate_box_size` rejects size-zero boxes whose parent boundary leaves less
+  room than the header, while still accepting an exact header's worth of room.
+- Iteration from a `read_full_box` parent starts after version/flags and stays
+  inside the parent body.
+- Size-zero children consume the remainder of the parent and ignore any file
+  tail beyond the declared parent end.
+- Size-zero standard, largesize, and uuid boxes must contain their full header.
+- Largesize boxes below the 16-byte (or 32-byte uuid) header are rejected while
+  exact header sizes are accepted.
+- Sibling iteration follows adjacent standard, largesize, and uuid boundaries.
+- Iteration rejects undersized children, overrunning children, and truncated
+  type fields inside a parent range.
+- Declared sizes beyond a finite file are rejected by header parsing, full-box
+  parsing, and iteration.
+- `parse_box_header` and `read_full_box` accept a parsed child record as bounds,
+  reading only that child's byte range.
+- Full-box child iteration skips the version/flags word and stops at the parent
+  end offset.
+
 ## Verification
 
 - `rb test tests/media_mp4_box_test.rbl` from the package directory: 31/31
   passing, exit 0.
+- `rb test tests/media_mp4_box_hardening_test.rbl` from the package directory:
+  10/10 passing, exit 0.
 - `bash ops-core/verify.sh media_mp4_box target-repo` from the ops repository
   root: `[PASS]`, exit 0.
-- `rb lint` on both the source and test files: exit 0.
+- `rb lint` on the source and both test files: exit 0.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution

@@ -39,21 +39,30 @@ input raises a `Runtime` error prefixed with `media_mp4_box:`.
 
 `read_full_box(data, offset, parent_end)` parses the envelope and then reads
 the full-box header. Its record adds `version`, `flags`, `full_box`,
-`body_offset`, `body_size`, `body`, `body_data`, and `full_box_payload`.
+`body_offset`, `body_size`, `body`, `body_data`, and `full_box_payload`. Both
+`parse_box_header` and `read_full_box` also accept a parsed box record in place
+of the offset and parent end, using its `offset` and `end_offset` as bounds.
 
 `iter_boxes(data, offset, parent_end)` walks every sibling box in the requested
 range. It also accepts a parsed parent record as the second argument, in which
-case iteration is constrained to that parent's payload and end offset:
+case iteration is constrained to that parent's payload and end offset. When the
+parent came from `read_full_box`, iteration begins at `body_offset`, after the
+version/flags word:
 
 ```redblue
 set top to M.parse_box_header(data)
 set children to M.iter_boxes(data, top)
+
+set full to M.read_full_box(data)
+set full_children to M.iter_boxes(data, full)
 ```
 
 `box_type(value, offset)` reads a four-character type from text, a byte list, a
 raw box, or a parsed box record. `validate_box_size(size, header_size,
 parent_end, offset, strict)` returns `yes` or `no`; pass `strict = yes` to raise
-on invalid input, or use `try_validate_box_size` for a structured result.
+on invalid input, or use `try_validate_box_size` for a structured result. A
+size-zero box is accepted only when the parent boundary leaves room for its
+full header.
 
 ## Errors
 

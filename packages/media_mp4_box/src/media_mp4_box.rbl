@@ -207,6 +207,18 @@ module media_mp4_box
         give back fallback
     end
 
+    to _mmb_offset_args(value, finish)
+        if is_record(value) then
+            set mmb_oa_finish to finish
+            if mmb_oa_finish is nothing then
+                set mmb_oa_finish to _mmb_first_field(value, ["end_offset", "end", "next", "finish", "limit"], nothing)
+            end
+            set mmb_oa_offset to _mmb_first_field(value, ["offset", "start", "header_offset", "position"], nothing)
+            give back {offset: mmb_oa_offset, finish: mmb_oa_finish}
+        end
+        give back {offset: value, finish: finish}
+    end
+
     to _mmb_unpack(value, offset, finish)
         set mmb_up_data to value
         set mmb_up_offset to offset
@@ -308,7 +320,8 @@ module media_mp4_box
     end
 
     to parse_box_header(value, offset, finish)
-        set mmb_parse_unpacked to _mmb_unpack(value, offset, finish)
+        set mmb_parse_args to _mmb_offset_args(offset, finish)
+        set mmb_parse_unpacked to _mmb_unpack(value, mmb_parse_args.offset, mmb_parse_args.finish)
         set mmb_parse_data to _mmb_input(mmb_parse_unpacked.data, "box data")
         set mmb_parse_start to _mmb_index(mmb_parse_unpacked.offset, "offset", 0)
         set mmb_parse_limit to _mmb_limit(mmb_parse_data, mmb_parse_unpacked.finish)
@@ -326,7 +339,8 @@ module media_mp4_box
     end
 
     to read_full_box(value, offset, finish)
-        set mmb_full_unpacked to _mmb_unpack(value, offset, finish)
+        set mmb_full_args to _mmb_offset_args(offset, finish)
+        set mmb_full_unpacked to _mmb_unpack(value, mmb_full_args.offset, mmb_full_args.finish)
         set mmb_full_data to _mmb_input(mmb_full_unpacked.data, "box data")
         set mmb_full_start to _mmb_index(mmb_full_unpacked.offset, "offset", 0)
         set mmb_full_limit to _mmb_limit(mmb_full_data, mmb_full_unpacked.finish)
@@ -364,7 +378,7 @@ module media_mp4_box
         end
         if is_record(mmb_iter_start_arg) then
             set mmb_iter_parent to mmb_iter_start_arg
-            set mmb_iter_start_arg to _mmb_first_field(mmb_iter_parent, ["payload_offset", "data_offset", "header_end"], nothing)
+            set mmb_iter_start_arg to _mmb_first_field(mmb_iter_parent, ["body_offset", "payload_offset", "data_offset", "header_end"], nothing)
             if mmb_iter_start_arg is nothing then
                 set mmb_iter_start_arg to _mmb_first_field(mmb_iter_parent, ["offset", "start"], 0)
             end
@@ -532,6 +546,9 @@ module media_mp4_box
             end
             if mmb_val_size is _mmb_zero then
                 set mmb_val_end to mmb_val_parent
+                if mmb_val_parent - mmb_val_offset < mmb_val_header then
+                    give back _mmb_validate_failure("size-zero box does not have room for its " + to_text(mmb_val_header) + "-byte header before the parent boundary", mmb_val_strict)
+                end
             else if mmb_val_end > mmb_val_parent then
                 give back _mmb_validate_failure("box exceeds its parent boundary", mmb_val_strict)
             end
