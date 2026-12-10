@@ -177,6 +177,10 @@ Run the package tests from this directory:
 rb test tests/sys_glob_match_test.rb
 rb test tests/sys_glob_match_slice3_test.rbl
 rb test tests/sys_glob_match_slice3_extra_test.rbl
+rb test tests/sys_glob_match_slice3_hardening_test.rbl
+rb test tests/sys_glob_match_slice3_hardening2_test.rbl
+rb test tests/sys_glob_match_slice3_hardening3_test.rbl
+rb test tests/sys_glob_match_slice3_hardening4_test.rbl
 ```
 
 The original suite covers wildcards, embedded newlines, path separators,
@@ -198,3 +202,18 @@ anchored regex vectors. The follow-up `.rbl` suite additionally pins literal
 anchoring around LF/CR, the complete POSIX named-class matrix, linear handling
 of long malformed no-brace patterns, and globstar zero-directory semantics for
 fallback brace alternatives.
+
+The hardening `.rbl` suites add malformed argument and record matrices, error
+paths, empty and single-part brace forms, unknown POSIX fallback, exact NUL
+rejection across every public entry point, and both-record argument handling.
+The newest suite pins escaped and mixed star runs, escaped backslashes beside
+brace groups, nested empty/stray brace alternatives, class range endpoints,
+records without a `regex` field, an exact 50000-step expansion boundary, and a
+`glob_escape` round trip covering every non-NUL ASCII byte.
+
+The round-6 hardening suite pins direct-compiler behavior across single-wildcard
+group boundaries, globstar transitions before and after brace groups, regex
+punctuation in plain alternatives, escaped comma and brace delimiters, class
+bodies containing glob and regex punctuation, whole-pattern path mode across
+slash-bearing alternatives, and list argument validation before pattern
+compilation.

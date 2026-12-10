@@ -1,7 +1,8 @@
 # sys_glob_match — Hardening Ledger
 
 Package: `packages/sys_glob_match` (pkg-sys-106, pkg-sys-174)
-Scope: Slice 2 hardening plus review rounds 2-4, followed by Slice 3 hardening.
+Scope: Slice 2 hardening plus review rounds 2-4, followed by Slice 3 hardening
+and rounds 5-6 additive audits.
 Public function names and return shapes are preserved. Two unsafe compatibility
 behaviours were intentionally removed in Slice 2: subject-as-pattern argument
 reversal and raw-regex compiled records.
@@ -37,6 +38,27 @@ rebuilt its literal text one character at a time. The new fast path keeps that
 case linear and cannot change the returned pattern because brace expansion is
 the identity when no brace group exists. The fallback's existing budgets still
 guard every real brace case.
+
+## Slice 3 hardening round 5
+
+A further additive audit checked the matcher against an independent reference
+model for brace expansion, globstar token matching, and path-mode expansion
+semantics, plus Go `path.Match` and Python `fnmatch` for the shared wildcard and
+positive character-class semantics. No new source defect was found; the
+remaining differences are intentional, such as path-aware negated classes
+excluding `/` and unsupported globstar/brace syntax in the comparison tools.
+
+New canonical suite: `tests/sys_glob_match_slice3_hardening3_test.rbl` — 8
+tests covering escaped and mixed star runs (`\*\*`, `\***`, `**\*`, `***`,
+`****`, trailing `**\`), `**/` zero-directory forms, escaped backslashes beside
+brace groups, nested/empty/adjacent/stray brace alternatives, a brace group
+spanning a character-class body, records without a `regex` field across every
+API, class range endpoints such as `[]-a]` and `[[-a]`, escaped class
+delimiters, an exact 50000-step expansion boundary (accepted) with the next
+group rejected by `glob_compile`, `glob_to_regex`, `glob_is_match` and
+`glob_match_list`, a `glob_escape` round trip over every non-NUL ASCII byte, and
+malformed nested braces/brackets with mixed wildcards. No public API, manifest,
+module symlink or existing test was removed or rewritten.
 
 New canonical test suite: `tests/sys_glob_match_slice3_test.rbl` — 15 tests:
 
@@ -102,6 +124,44 @@ adds four more tests: linear handling of 20000 unmatched brackets and a
 representative matching and non-matching characters, and zero-directory
 globstar semantics for brace alternatives compiled through the fallback path
 with direct-versus-union agreement.
+
+No public API, manifest, module symlink or existing test was removed or
+rewritten.
+
+## Slice 3 hardening round 6
+
+A final additive audit targeted transitions between wildcard-bearing text and
+literal brace groups, including single-star/question/class prefixes, globstars
+immediately before and after groups, escaped commas and braces inside group
+parts, regex punctuation inside plain group alternatives, class bodies holding
+glob or regex punctuation, and whole-pattern path mode across slash-bearing
+alternatives. The matcher already handled every probed case correctly. One
+small source hardening was added: `glob_match_list()` now validates every item
+text before compiling any pattern, so an invalid item list fails before
+potentially expensive brace compilation instead of during the filtering loop.
+Valid outputs and all existing error paths are unchanged.
+
+New canonical suite: `tests/sys_glob_match_slice3_hardening4_test.rbl` — 7
+tests:
+
+- Direct brace compiler boundaries where `*`, `?` or a character class
+  immediately precedes a literal group and a slash-bearing alternative, with
+  exact anchored regex vectors and positive/negative match cases.
+- Globstar transitions at group edges across `a**/{/b,c}`, `{a,b}**/c`,
+  `x{a,b}**`, `{**/,x}y`, `{a,b}/**` and a duplicate-alternative `a**{,}/b`
+  form, including zero-directory and duplicate-slash behaviour.
+- Regex punctuation (`.`, `+`, `(`, `)`, `|`, `^`, `$`) and glob metacharacters
+  inside plain group alternatives, asserting escaped regex output and literal
+  matching.
+- Escaped commas and escaped opening braces inside alternatives, verifying
+  recorded alternatives, anchored regex text and matching.
+- Class bodies containing `*`, `?`, `.`, `+`, `(`, `)`, `|`, `$`, `^`, escaped
+  `]`, and path-aware negated `.`/`/` membership.
+- Whole-pattern path mode across `{a/b,c*}` and `{,a/b}`, proving a non-slash
+  alternative still cannot cross `/`.
+- List argument validation before pattern compilation, including records as
+  items, mixed pattern lists, empty pattern lists with invalid items, record
+  patterns without a `regex` field, and reversed record/list calls.
 
 No public API, manifest, module symlink or existing test was removed or
 rewritten.
@@ -212,9 +272,13 @@ Tests:
 ## Tests
 
 `tests/sys_glob_match_test.rb` — 67 total, all passing.
-`tests/sys_glob_match_slice3_test.rbl` adds 15 canonical-Redblue Slice 3 tests
-and `tests/sys_glob_match_slice3_extra_test.rbl` adds 4 follow-up tests, so the
-package now runs 86 tests across all suites. The original suite includes the
+`tests/sys_glob_match_slice3_test.rbl` adds 15 canonical-Redblue Slice 3 tests,
+`tests/sys_glob_match_slice3_extra_test.rbl` adds 4 follow-up tests,
+`tests/sys_glob_match_slice3_hardening_test.rbl` adds 8 error-path tests,
+`tests/sys_glob_match_slice3_hardening2_test.rbl` adds 6 edge tests,
+`tests/sys_glob_match_slice3_hardening3_test.rbl` adds 8 round-5 tests, and
+`tests/sys_glob_match_slice3_hardening4_test.rbl` adds 7 round-6 tests, so the
+package now runs 115 tests across all suites. The original suite includes the
 original coverage plus 32 hardening/stress tests added across Slice 2 and review
 rounds 2-4:
 
@@ -274,14 +338,23 @@ rounds 2-4:
 
 - `rb test tests/sys_glob_match_test.rb`: 67/67 passing, exit 0.
 - `rb test tests/sys_glob_match_slice3_test.rbl`: 15/15 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_extra_test.rbl`: 4/4 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening_test.rbl`: 8/8 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening2_test.rbl`: 6/6 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening3_test.rbl`: 8/8 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening4_test.rbl`: 7/7 passing, exit 0.
 - `rb lint src/sys_glob_match.rb`: exit 0.
 - `rb lint tests/sys_glob_match_test.rb`: exit 0.
 - `rb lint tests/sys_glob_match_slice3_test.rbl`: exit 0.
+- `rb lint tests/sys_glob_match_slice3_hardening3_test.rbl`: exit 0.
+- `rb lint tests/sys_glob_match_slice3_hardening4_test.rbl`: exit 0.
 - `rb format --check src/sys_glob_match.rb`: exit 0.
 - `rb format --check tests/sys_glob_match_test.rb`: exit 0.
 - `rb format --check tests/sys_glob_match_slice3_test.rbl`: exit 0.
-- `./verify.sh sys_glob_match` from `ops-core/`: exit 0,
-  `[PASS] Package 'sys_glob_match' passed delta verification (2 test file(s)).`
+- `rb format --check tests/sys_glob_match_slice3_hardening3_test.rbl`: exit 0.
+- `rb format --check tests/sys_glob_match_slice3_hardening4_test.rbl`: exit 0.
+- `../ops-core/verify.sh sys_glob_match ../target-repo`: exit 0,
+  `[PASS] Package 'sys_glob_match' passed delta verification (7 test file(s)).`
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution

@@ -888,6 +888,9 @@ module sys_glob_match
             set sgm_ml_items to first
         end
         _sgm_require_list(sgm_ml_items, "glob_match_list items")
+        for each sgm_ml_item in sgm_ml_items
+            _sgm_require_text(sgm_ml_item, "glob_match_list item")
+        end
         set sgm_ml_expressions to []
         if is_list(sgm_ml_pattern) then
             for each sgm_ml_candidate in sgm_ml_pattern
@@ -898,7 +901,6 @@ module sys_glob_match
         end
         set sgm_ml_result to []
         for each sgm_ml_item in sgm_ml_items
-            _sgm_require_text(sgm_ml_item, "glob_match_list item")
             set sgm_ml_matched to no
             for each sgm_ml_active_expression in sgm_ml_expressions
                 if sgm_ml_matched is no then
