@@ -751,11 +751,36 @@ module data_ini_config
         set config to _ini_as_config(config)
         set lookup_section to section
         set lookup_key to key
+        set dotted_form to no
+        set dotted_source to ""
         if lookup_key is nothing then
             set lookup_key to lookup_section
             set lookup_section to ""
+            set dotted_form to yes
+            set dotted_source to lookup_key
         end
-        give back _ini_lookup_value(config, lookup_section, lookup_key).found
+        set direct to _ini_lookup_value(config, lookup_section, lookup_key)
+        if direct.found is yes then
+            give back yes
+        end
+        if dotted_form is yes then
+            if is_text(dotted_source) then
+                set dotted_cursor to 0
+                set dotted_remaining to dotted_source
+                while text.index_of(dotted_remaining, ".") is not nothing
+                    set dotted_offset to text.index_of(dotted_remaining, ".")
+                    set dotted_index to dotted_cursor + dotted_offset
+                    set dotted_section to text.slice(dotted_source, 0, dotted_index)
+                    set dotted_key to text.slice(dotted_source, dotted_index + 1, length(dotted_source) - dotted_index - 1)
+                    if _ini_lookup_value(config, dotted_section, dotted_key).found is yes then
+                        give back yes
+                    end
+                    set dotted_cursor to dotted_index + 1
+                    set dotted_remaining to text.slice(dotted_source, dotted_cursor, length(dotted_source) - dotted_cursor)
+                end
+            end
+        end
+        give back no
     end
     to section_keys(config, section)
         set config to _ini_as_config(config)

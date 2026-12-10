@@ -104,7 +104,9 @@ expect I.get_key(folded, "", "NAME") to be "Demo"
 
 A missing key, a missing section, or a non-record config returns the fallback.
 A key that exists with the stored value `nothing` is distinguished from a
-missing key by `has_key`.
+missing key by `has_key`. The two-argument `has_key(config, key)` form accepts
+the same dotted expression as `get_key`: it checks an exact root key first,
+then left-to-right section/key splits.
 
 ## Mutation
 

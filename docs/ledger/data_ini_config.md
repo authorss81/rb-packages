@@ -30,9 +30,16 @@ Source (`src/data_ini_config.rb`, mirrored byte-for-byte to
   explicit `options` field must be a record. Previously a malformed manual
   canonical config with a missing, extra, duplicate, or non-record section
   silently dropped data or emitted a document that could not be parsed back.
-- No public signatures, return shapes, or previously documented behavior were
-  changed. These fixes make plain-record and malformed manual-config handling
-  match the existing README contract and fail safely instead of losing data.
+- `has_key` now supports the same two-argument dotted form as `get_key`
+  (`has_key(config, "section.key")`). It checks an exact root key first, then
+  left-to-right section/key splits, so validation and mutation guards agree
+  with lookup. The dotted source is copied before any lookup so the shared
+  Redblue variable scope cannot clobber the expression mid-split. Explicit
+  three-argument (`section`, `key`) and two-argument root-key checks are
+  unchanged.
+- No public signatures or return shapes were changed. These fixes make
+  plain-record, malformed manual-config, and dotted-`has_key` handling match
+  the existing README contract and fail safely instead of losing data.
 
 ## Tests
 
@@ -80,6 +87,14 @@ New canonical-Redblue suites:
   backslashes, markers, delimiters, unicode), no-value inline-comment safety
   boundaries, disabled full-line comment marker keys, and multibyte delimiter
   round-trips.
+- `tests/data_ini_config_slice3_adversarial_test.rbl` — 9 tests: padded and
+  re-entered section headers, first-delimiter-only splits across custom
+  delimiters, list input versus joined text with BOM/blank/comment lines,
+  deterministic non-text value encoding that reparses as text, dotted
+  `has_key`/`get_key` parity, structural canonical rejection (invalid section
+  names, newline values, delimiter/comment keys, no-value without the option),
+  atomic failed mutations, no-value inline-comment boundaries with two
+  prefixes, and plain records mixing scalar root keys with nested sections.
 
 ## Verification
 
@@ -90,9 +105,11 @@ New canonical-Redblue suites:
 - `rb test tests/data_ini_config_slice3_hardening_extra_test.rbl`: 12/12 passing,
   exit 0.
 - `rb test tests/data_ini_config_slice3_roundtrip_hardening_test.rbl`: 6/6
-  passing, exit 0. Total: 142/142 across six suites.
+  passing, exit 0.
+- `rb test tests/data_ini_config_slice3_adversarial_test.rbl`: 9/9 passing,
+  exit 0. Total: 151/151 across seven suites.
 - `bash ops-core/verify.sh data_ini_config target-repo`: exit 0,
-  `[PASS] Package 'data_ini_config' passed delta verification (6 test file(s))`.
+  `[PASS] Package 'data_ini_config' passed delta verification (7 test file(s))`.
 - `rb lint src/data_ini_config.rb` and `rb format --check src/data_ini_config.rb`:
   clean, exit 0.
 - No `[BLOCKED_BY_CORE]` items.
