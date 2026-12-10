@@ -138,14 +138,41 @@ New canonical `.rbl` files:
   - UTF-8 and literal `%` values remain stable and are never double-encoded
     through parse and reserialization.
 
+## Structured-input hardening (slice 3 final pass)
+
+`src/web_cookie_parse.rb` now applies the same validation to structured
+attribute sources that the wire scanner already applied to raw header text:
+
+- `parse_set_cookie` attribute-only records validate `Max-Age`, `SameSite`,
+  `Priority`, `Path`, `Domain`, and `Expires`, canonicalise `SameSite` and
+  `Priority`, normalise flag values to `yes`/`no`, and omit empty or invalid
+  attributes instead of echoing them into `attributes`.
+- `cookie_attributes` record, nested-record, pair-list, and `{name, value}`
+  list entries validate known attributes and normalise flags. Valid `Priority`
+  spellings are preserved for the documented list form, while invalid values
+  are dropped.
+- The 1,024-attribute cap now spans mixed list sources and direct/nested
+  records. Invalid known attributes do not consume the cap, so later valid
+  entries are still retained.
+- `serialize_cookie` trims extra `Path`/`Domain`/`Expires` values before
+  encoding and omits whitespace-only ones, matching the top-level option path.
+
+New canonical test file:
+
+- `tests/web_cookie_parse_slice3_edge_test.rbl` — 8 tests covering structured
+  list and record validation, attribute-only `parse_set_cookie` canonicalisation,
+  mixed pair/text cap enforcement, invalid-entry cap accounting, direct and
+  nested record caps, flag boolean normalisation, and invalid structured extras
+  never reaching serialized output.
+
 ## Verification
 
 Run from the ops root:
 
 - `bash ops-core/verify.sh web_cookie_parse target-repo`: exit 0,
-  `[PASS] Package 'web_cookie_parse' passed delta verification (6 test file(s)).`
-  Test totals: 10 + 6 + 21 + 19 + 43 + 54 = 153 passing, 0 failed.
-- `rb lint src/web_cookie_parse.rb` and every file under `tests/`: exit 0.
-- `rb format --check` passes for the source and all four new `.rbl` test files.
+  `[PASS] Package 'web_cookie_parse' passed delta verification (8 test file(s)).`
+  Test totals: 10 + 8 + 21 + 6 + 19 + 43 + 54 = 161 passing, 0 failed.
+- `rb lint src/web_cookie_parse.rb` and the new `.rbl` files: exit 0.
+- `rb format --check` passes for the source and all new `.rbl` test files.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.

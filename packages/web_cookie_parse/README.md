@@ -188,6 +188,13 @@ Specific behaviours:
   keep the first valid value for a key, and explicit options take precedence.
   Bare value-required extras are omitted; bare flags and unknown extension
   tokens are kept.
+- Structured attribute sources (records, `{name, value}` entries, and
+  `[name, value]` pairs) are validated like wire text: invalid `Max-Age`,
+  `SameSite`, and `Priority` values and blank `Path`/`Domain`/`Expires` values
+  are dropped, flags become `yes`/`no`, and invalid entries do not consume the
+  1,024-attribute cap. `parse_set_cookie` canonicalises structured `SameSite`
+  and `Priority` spellings; `cookie_attributes` validates them but preserves a
+  valid `Priority` spelling.
 
 The test suite exercises large Cookie headers, thousands of duplicate names,
 20 KB values, hundreds of attributes, and large Set-Cookie lists. Slice 3 adds
@@ -211,6 +218,8 @@ rb test tests/web_cookie_parse_slice3_test.rbl
 rb test tests/web_cookie_parse_slice3_extra_test.rbl
 rb test tests/web_cookie_parse_slice3_stress_test.rbl
 rb test tests/web_cookie_parse_slice3_audit_test.rbl
+rb test tests/web_cookie_parse_slice3_agent_hardening_test.rbl
+rb test tests/web_cookie_parse_slice3_edge_test.rbl
 ```
 
 ## License
