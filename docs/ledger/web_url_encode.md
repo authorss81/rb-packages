@@ -126,11 +126,21 @@ Existing suites preserved and mirrored (`.rb` + `.rbl`):
 
 New Slice 3 suites:
 
+- `tests/web_url_encode_slice3_additional_edge_test.rbl` — 7 tests adding an
+  exhaustive sweep of invalid UTF-8 lead bytes, overlong two/three/four-byte
+  and surrogate boundaries, double-encoded percent sequences, NUL/control
+  bytes through the form parser, duplicate empty-key collapsing, untrimmed
+  whitespace and encoded separators, and exact numeric key/value text.
 - `tests/web_url_encode_slice3_edge_cases_test.rbl` — 9 tests covering every C0
   control and DEL, every 7-bit byte through upper/lower escapes, standalone
   high-byte rejection, literal-Unicode/escape mixtures, the empty key/value
   parse grid, arbitrary record field names, mixed scalar list expansion,
   plus/space/percent distinctions, and empty-input consistency.
+- `tests/web_url_encode_slice3_extra_hardening_test.rbl` — 6 tests covering
+  plus/space distinctions, tricky separators and empty segments, encoded
+  separators inside keys and values, malformed escape boundaries, nested
+  builder values, Unicode/NUL round trips, and numeric/boolean/`nothing`
+  builder scalars.
 - `tests/web_url_encode_slice3_malformed_test.rbl` — 6 rejection matrices for
   invalid escapes, invalid UTF-8 (overlong, surrogate, truncated, out of
   range), non-text parse input, malformed builder containers, boolean keys,
@@ -149,13 +159,14 @@ New Slice 3 suites:
 
 ## Verification
 
-- `rb test` across the canonical `.rbl` suites: 77/77 passing
-  (25 + 15 + 8 + 9 + 6 + 7 + 7).
-- Preserved `.rb` suites: 48/48 passing (25 + 15 + 8).
+- `rb test` across the canonical `.rbl` suites: 90/90 passing
+  (25 + 15 + 8 + 7 + 9 + 6 + 6 + 7 + 7).
+- Preserved `.rb` suites: 54/54 passing (25 + 15 + 8 + 6), including the
+  existing extra-hardening mirror.
 - `bash ops-core/verify.sh web_url_encode target-repo` (run from the ops
   workspace root): exit 0, `[PASS] Package 'web_url_encode' passed delta
-  verification (10 test file(s))`.
-- `rb lint` passes for the canonical source and the new `.rbl` suites.
+  verification (13 test file(s))`.
+- `rb lint` passes for the canonical source and every `.rbl` suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 
 ## Attribution

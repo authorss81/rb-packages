@@ -120,7 +120,9 @@ input, specification-compliance, and deterministic stress suites.
 rb test packages/web_url_encode/tests/web_url_encode_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_hardening_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_stress_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_additional_edge_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_edge_cases_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_extra_hardening_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_malformed_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_spec_compliance_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_stress_test.rbl
