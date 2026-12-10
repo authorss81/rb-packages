@@ -67,7 +67,16 @@ module media_qr_encode
         if not is_number(value) then
             give back no
         end
-        if value is not math.floor(value) then
+        set qr_ii_floor to nothing
+        try
+            set qr_ii_floor to math.floor(value)
+        catch problem
+            give back no
+        end
+        if qr_ii_floor is nothing then
+            give back no
+        end
+        if value is not qr_ii_floor then
             give back no
         end
         give back yes

@@ -22,6 +22,9 @@ packages/media_qr_encode/
   tests/media_qr_encode_slice2_spec_compliance_test.rbl
   tests/media_qr_encode_slice2_stress_test.rbl
   tests/media_qr_encode_slice2_edge_cases_test.rbl
+  tests/media_qr_encode_slice3_hardening_test.rbl
+  tests/media_qr_encode_slice3_spec_compliance_test.rbl
+  tests/media_qr_encode_slice3_stress_test.rbl
 ```
 
 The canonical source is `src/media_qr_encode.rbl`; the original `.rb` source is
@@ -116,6 +119,34 @@ or weakening any existing test:
   confirms forced-mask helpers still validate payloads, exercises explicit
   null options through every entry point, and checks the version 10
   sixteen-bit byte-count boundary.
+
+## Hardening (Slice 3)
+
+Slice 3 keeps every existing API and test and adds deeper edge, error-path,
+specification, and stress coverage:
+
+- `media_qr_encode_slice3_hardening_test.rbl` rejects malformed option keys and
+  non-text ECC values, checks per-field `nothing` defaults, rejects fractional
+  and non-finite (infinity) `version`/`mask`/`quiet` values, validates exact
+  quiet-zone text/SVG dimensions from 0 to 16 modules, proves quiet zones never
+  change modules, checks text/byte equivalence at forced high versions, covers
+  exact byte-list capacity transitions, verifies every entry point rejects an
+  oversized forced-version payload, distinguishes empty and NUL payloads, and
+  confirms option key order and prior calls never affect results.
+- `media_qr_encode_slice3_spec_compliance_test.rbl` pins independent
+  `python-qrcode` (BSD-2-Clause) byte-mode checksums for every version 1-10 at
+  all four ECC levels, all eight masks at versions 2 and 7, both format
+  information copies, version information words for versions 7-10, alignment
+  patterns, finder separators, timing patterns, and the dark module.
+- `media_qr_encode_slice3_stress_test.rbl` encodes large symbols at exact
+  capacity for versions 4 H, 7 Q, and 10 L, rejects one byte above capacity,
+  repeats deterministic version 2 encodes across all masks with interleaved
+  noise, confirms automatic mask selection matches `qr_mask` and forced
+  re-encoding for mixed text/byte payloads, and sweeps automatic version
+  selection across every byte length for M and Q.
+
+The canonical source additionally rejects non-finite numeric options instead
+of leaking a raw VM error from `math.floor`.
 
 ## Compatibility
 
