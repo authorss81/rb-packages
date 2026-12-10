@@ -328,3 +328,99 @@ cross-path tests:
   suites).
 
 No core compiler or stdlib blocker affected this slice.
+
+# ai_cosine_sim — Slice 3 Boundary Hardening (pkg-ai-201)
+
+Scope: re-verify the delivered Slice 3 package against `ops-core/verify.sh` and
+add one final additive suite for the maximum-finite boundary, where finite
+results require intermediate-overflow recovery, exact cancellation, correct
+rounding, and range rejection. No existing source, manifest, README contract,
+or test was removed or weakened. No C/Rust FFI, shim, placeholder, or TODO was
+added. No source change was needed: the residual-preserving implementation
+already handles these cases.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice3_boundary_hardening_test.rbl` with 12 additive
+tests:
+
+- dot products whose intermediate accumulation overflows but whose true result
+  is exactly the maximum finite value (and its negative) are accepted
+- dot products whose true result rounds just beyond the maximum finite value
+  are rejected, including small and large positive tails after cancellation
+- finite dot products just below the maximum round consistently with the direct
+  non-overflowing path and stay below the maximum
+- `vector_norm` accepts a single maximum finite component and rejects norms
+  whose true value exceeds the finite range, including mixed-sign inputs
+- normalization of maximum finite vectors stays unit length with the expected
+  component signs
+- cosine similarity of maximum finite identical, opposite, and orthogonal pairs
+  stays clamped and exact
+- boolean, list, nested-record, and bare-list limit shapes are rejected instead
+  of coerced
+- invalid non-`nothing` `vector`/`embedding` aliases (bad element, text, empty
+  list) never fall through to a later valid alias
+- vector ranking rejects `nothing`, numeric, text, and record queries
+- raw-score ranking rejects `nothing`, boolean, nested-list, and non-numeric
+  record rows
+- a dimension mismatch in the middle of a corpus leaves every nested corpus
+  vector untouched
+- maximum finite ranking preserves descending order, exact `1`/`0`/`-1` scores,
+  and candidate metadata
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice3_boundary_hardening_test.rbl`: 12/12
+  passing.
+- `rb lint tests/ai_cosine_sim_slice3_boundary_hardening_test.rbl`: exit 0.
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (12 test files, 209 total assertions across the preserved and additive
+  suites).
+
+No core compiler or stdlib blocker affected this slice.
+
+# ai_cosine_sim — Slice 3 Additive Edge and Stress (pkg-ai-201)
+
+Scope: re-verify the delivered Slice 3 package and add a final additive suite
+for single-component maximum-finite behavior, mixed vector/record tie handling,
+scalar candidate rejection, empty raw-score limit validation, all-`nothing`
+limit aliases, maximum-finite ranking metadata, and bounded determinism. No
+existing source, manifest, README contract, or test was removed or weakened. No
+source change was needed: the residual-preserving implementation already handles
+these cases. No C/Rust FFI, shim, placeholder, or TODO was added.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice3_edge_stress_test.rbl` with 11 additive tests:
+
+- single maximum-finite components are exact in `dot_product`, `vector_norm`,
+  and `normalize_vector`, while its squared product is still rejected
+- maximum-finite opposite vectors stay orthogonal under scaling, and a failed
+  `dot_product` leaves the module reusable
+- `rank_by_score` keeps stable tie order across mixed raw-vector and
+  vector-record candidates while preserving their metadata
+- single-component queries rank purely by sign with stable ties and correct
+  truncation
+- vector ranking rejects scalar, boolean, empty-list, and `nothing` candidate
+  shapes
+- raw-score ranking validates limits against an empty list and rejects negative
+  or fractional aliases
+- a zero raw-score limit truncates otherwise rankable records while larger
+  limits keep descending order
+- all-`nothing` limit aliases mean unlimited in both ranking modes
+- maximum-finite candidate corpora normalize to unit length and rank with exact
+  `1`, `0`, and `-1` scores while keeping metadata
+- a 500-candidate mixed-direction corpus ranks deterministically under `top_k`
+  without mutating the corpus
+- 100 alternating malformed calls leave primitives and ranking usable
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice3_edge_stress_test.rbl`: 11/11 passing.
+- `rb lint src/ai_cosine_sim.rbl`: exit 0.
+- `rb lint tests/ai_cosine_sim_slice3_edge_stress_test.rbl`: exit 0.
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (13 test files, 220 total assertions across the preserved and additive
+  suites).
+
+No core compiler or stdlib blocker affected this slice.
