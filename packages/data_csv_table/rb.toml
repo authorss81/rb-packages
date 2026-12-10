@@ -5,7 +5,8 @@ description = "Pure Redblue RFC 4180 header-indexed CSV parser, filter, aggregat
 license = "MIT"
 concept_id = 'data.formats.csv_table'
 authors = ["authorss81"]
-entry = "src/data_csv_table.rb"
+main = "src/data_csv_table.rbl"
+entry = "src/data_csv_table.rbl"
 
 [package.metadata]
 domain = "data"

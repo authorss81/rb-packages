@@ -129,6 +129,22 @@ for `parse`/`parse_table`/`from_csv` and `stringify`/`serialize`/`format_csv`;
 quote-disabled literal quote/backslash/equals round-trips; and uniform
 malformed raw-row rejection across every read-only helper.
 
+New canonical `tests/data_csv_table_slice3_final_test.rbl` (5 tests) adds
+composition coverage for BOM plus comments, trimming, custom delimiters, and
+skipped blank lines; byte-stable quote-all output with escape and comment
+options; comment-looking raw cells through writer/parser/filter/group paths;
+projection and mutation header-order plus unknown-option preservation; and
+scalar normalization across equality filters, grouped counts, and fill values.
+
+## Canonical source mirror
+
+`src/data_csv_table.rbl` is now the canonical source entry point and is an
+identical mirror of the existing `src/data_csv_table.rb` implementation. The
+`.rb` file remains supported and untouched semantically. Package-level and
+repository-level `modules/data_csv_table.rbl` symlinks mirror the existing
+`.rb` module links, so both extensions resolve to the same implementation.
+`package.json` and `rb.toml` point `main`/`entry` at the canonical `.rbl` file.
+
 ## Verification
 
 - `rb test tests/data_csv_table_test.rb`: 63/63 passing.
@@ -141,8 +157,9 @@ malformed raw-row rejection across every read-only helper.
 - `rb test tests/data_csv_table_slice3_hardening_extra3_test.rbl`: 13/13 passing.
 - `rb test tests/data_csv_table_slice3_edge_cases_test.rbl`: 6/6 passing.
 - `rb test tests/data_csv_table_slice3_contract_test.rbl`: 4/4 passing.
+- `rb test tests/data_csv_table_slice3_final_test.rbl`: 5/5 passing.
 - `bash ops-core/verify.sh data_csv_table target-repo`: exit 0,
-  `[PASS] Package 'data_csv_table' passed delta verification (10 test
+  `[PASS] Package 'data_csv_table' passed delta verification (11 test
   file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.

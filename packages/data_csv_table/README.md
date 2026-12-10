@@ -162,7 +162,11 @@ rb test tests/data_csv_table_slice3_edge_cases_test.rbl
 rb test tests/data_csv_table_slice3_contract_test.rbl
 rb test tests/data_csv_table_slice3_spec_test.rbl
 rb test tests/data_csv_table_slice3_audit_test.rbl
+rb test tests/data_csv_table_slice3_final_test.rbl
 ```
+
+The canonical source is `src/data_csv_table.rbl`; `src/data_csv_table.rb`
+remains an identical compatibility mirror for existing `.rb` consumers.
 
 The original suite covers nominal parsing and serialization, BOM and mixed line
 endings, quoted delimiters and embedded newlines, custom delimiters and
@@ -212,6 +216,11 @@ Slice 3 hardening adds:
 - Rejection of malformed table records whose `rows` contain non-list entries,
   and writer-side `strict_width` enforcement for table records so ragged rows
   cannot be serialized when the option is enabled.
+- Final composition coverage for BOM/comment/trim/skip options, quote-all
+  escape/comment byte stability, comment-looking raw cells, projection and
+  mutation option preservation, and scalar filter/group/fill normalization.
+- A canonical `src/data_csv_table.rbl` mirror registered through the package
+  and repository module paths, while the existing `.rb` source stays valid.
 
 ## Attribution
 
