@@ -473,6 +473,35 @@ module data_csv_table
         end
         give back to_text(value)
     end
+    to _dct_error_token(value)
+        set dct_token_text to _dct_cell_text(value)
+        set dct_token_out to ""
+        set dct_token_pos to 0
+        while dct_token_pos < length(dct_token_text)
+            if dct_token_pos >= 80 then
+                break
+            end
+            set dct_token_char to text.slice(dct_token_text, dct_token_pos, 1)
+            if dct_token_char is "\r" then
+                set dct_token_out to dct_token_out + "\\r"
+            else if dct_token_char is "\n" then
+                set dct_token_out to dct_token_out + "\\n"
+            else if dct_token_char is "\t" then
+                set dct_token_out to dct_token_out + "\\t"
+            else if dct_token_char is "\\" then
+                set dct_token_out to dct_token_out + "\\\\"
+            else if dct_token_char is "'" then
+                set dct_token_out to dct_token_out + "\\'"
+            else
+                set dct_token_out to dct_token_out + dct_token_char
+            end
+            set dct_token_pos to dct_token_pos + 1
+        end
+        if length(dct_token_text) > 80 then
+            set dct_token_out to dct_token_out + "..."
+        end
+        give back dct_token_out
+    end
     to _dct_text_row(row)
         if not is_list(row) then
             _dct_fail("each row must be a list of cells")
@@ -733,14 +762,23 @@ module data_csv_table
                 if "index" is in keys(table) then
                     if is_record(table.index) then
                         if column is in keys(table.index) then
-                            give back collections.field(table.index, column)
+                            set dct_col_indexed to collections.field(table.index, column)
+                            if _dct_is_whole_number(dct_col_indexed) then
+                                if dct_col_indexed >= 0 then
+                                    if dct_col_indexed < length(dct_col_header) then
+                                        if dct_col_header[dct_col_indexed] is column then
+                                            give back dct_col_indexed
+                                        end
+                                    end
+                                end
+                            end
                         end
                     end
                 end
             end
             set dct_col_pos to _dct_index_of(dct_col_header, column)
             if dct_col_pos is nothing then
-                _dct_fail("unknown column '" + column + "'")
+                _dct_fail("unknown column '" + _dct_error_token(column) + "'")
             end
             give back dct_col_pos
         end
@@ -1066,7 +1104,7 @@ module data_csv_table
             _dct_fail("column name must be text")
         end
         if _dct_index_of(table.header, name) is not nothing and dct_addcol_settings.allow_duplicate_headers is no then
-            _dct_fail("column '" + name + "' already exists")
+            _dct_fail("column '" + _dct_error_token(name) + "' already exists")
         end
         if not is_list(values) then
             _dct_fail("column values must be a list")
