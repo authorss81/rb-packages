@@ -10,6 +10,99 @@ compliance, and bounded stress testing. All earlier public APIs
 remains pure Redblue with no FFI, native shims, external processes, or
 placeholder markers.
 
+## Slice 3.6 boundary hardening record
+
+Auto-remediation run: `ops-core/verify.sh net_hostname_validate target-repo`
+already passed before this slice, so every existing API, source path, and test
+suite was preserved. This slice adds defense-in-depth bounds and a new canonical
+`.rbl` edge/boundary suite.
+
+`src/net_hostname_validate.rb`:
+
+- `nhv_puny_decode` now rejects non-text, empty, and over-59-character suffixes
+  up front. The public A-label path already enforces the same bound through the
+  63-octet label limit, so accepted inputs and all public results are unchanged;
+  the guard keeps any internal caller from forcing unbounded Punycode arithmetic.
+- `nhv_label_to_ascii` rejects labels whose character count exceeds the 63-octet
+  label limit before UTS46 mapping or Punycode work. Any label longer than 63
+  characters is necessarily longer than 63 octets and cannot round-trip, so this
+  is a performance and malformed-input guard with no behavior change for valid
+  names.
+- Version bumped to 0.3.6.
+
+`tests/net_hostname_validate_slice3_6_boundary_test.rbl` (6 tests) adds:
+
+- Precomposed Latin-extended letters (`ế`, `Ł`, `Đ`, `Æ`, `Œ`, `ø`, `ħ`, `ŧ`,
+  `į`, `ų`, `ž`, `ő`, and a multi-letter label) pinned to canonical A-labels and
+  checked through every API, uppercase mapping, trailing dot, and normalization.
+- Ten Unicode dash/hyphen look-alikes (U+2010 through U+FF0D) rejected alone,
+  embedded, leading, trailing, and as label edges, while ASCII `a-b` stays valid.
+- Unicode labels with leading or trailing hyphens after mapping rejected by every
+  API, plus the canonical interior-hyphen form `a-ü` -> `xn--a--yka`.
+- Numeric and version-like host names (`1.2.3.4`, `999.999.999.999`,
+  `256.256.256.256`, `1.2.3.4.5`, `0x7f.1`, `1e100.net`, `a.0.b`, `0.0`,
+  `00.00`) kept valid and canonical, including an astral-letter control.
+- Astral noncharacters U+10FFFE/U+10FFFF and private-use U+10FFFD/U+10FFF0
+  rejected alone and at every label position, while valid Deseret U+10400 still
+  encodes to `xn--hj8c`.
+- RTL labels with Arabic-Indic, extended Arabic-Indic, and European digits,
+  including interior hyphens (`مثال-١`, `مثال-1`, `א-١`), pinned to canonical
+  A-labels with trailing-dot stability, and leading-digit RTL forms rejected.
+
+Slice 3.6 verification:
+
+- `rb test tests/net_hostname_validate_slice3_6_boundary_test.rbl`: 6/6 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (12 test file(s)).`
+- `rb lint src/net_hostname_validate.rb` and
+  `rb lint tests/net_hostname_validate_slice3_6_boundary_test.rbl`: exit 0 with no
+  warnings; the new test file is also `rb format --check` clean.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
+
+## Slice 3.5 residual edge-case verification record
+
+Auto-remediation run: `ops-core/verify.sh net_hostname_validate target-repo`
+already passes against all ten pre-existing test files, so no public behavior or
+source file was changed. A new canonical `.rbl` suite was added to cover the
+remaining digit-script and padding intersections without touching any working
+code.
+
+`tests/net_hostname_validate_slice3_residual_test.rbl` (4 tests) adds:
+
+- Non-RTL digit scripts (Bengali, Thai, Myanmar) and RTL labels ending in
+  Arabic-Indic, extended Arabic-Indic, and European digits, each pinned to its
+  canonical A-label and checked for validity, ASCII round-tripping, label
+  splitting, normalization, and trailing-dot stability. Mixed
+  RTL-Devanagari and digit-leading RTL forms are rejected by every API.
+- Strict-versus-normalizing ASCII padding behavior around ordinary names and
+  the root: `hostname_normalize` trims only space, tab, CR, and LF, while
+  `hostname_to_ascii`, `hostname_split_labels`, and `hostname_is_valid` reject
+  padded inputs. Embedded tab/newline/CR/space, vertical tab, and form feed are
+  rejected by every API.
+- RTL and sharp-s A-label canonical matrices (`xn--mgbh0fb`, `xn--9dbne9b`,
+  `xn--bcher-kva`, `xn--zca`): uppercase round-tripping, trailing-dot handling,
+  normalization of padded A-labels, and strict rejection of padded A-labels.
+- Precomposed `é` acceptance versus decomposed/combining `e` + U+0301,
+  leading/trailing/interior combining marks, Arabic harakat, and Hebrew points,
+  all rejected consistently.
+
+Slice 3.5 verification:
+
+- `rb test tests/net_hostname_validate_slice3_residual_test.rbl`: 4/4 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (11 test file(s)).`
+- `rb lint tests/net_hostname_validate_slice3_residual_test.rbl`: exit 0 with no
+  warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
+
 ## Slice 2 edge-case acceptance hardening record
 
 `src/net_hostname_validate.rb`:

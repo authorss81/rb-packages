@@ -694,6 +694,15 @@ module net_hostname_validate
     end
 
     to nhv_puny_decode(pd_label)
+        if not is_text(pd_label) then
+            give back nothing
+        end
+        if length(pd_label) < 1 then
+            give back nothing
+        end
+        if length(pd_label) > NHV_MAX_PUNY_INPUT_CHARS then
+            give back nothing
+        end
         set pd_input to nhv_codepoints(pd_label)
         set pd_basic to 0
         set pd_scan to 0
@@ -908,6 +917,9 @@ module net_hostname_validate
             give back nothing
         end
         if length(lta_label) < 1 then
+            give back nothing
+        end
+        if length(lta_label) > NHV_MAX_LABEL_OCTETS then
             give back nothing
         end
         if nhv_is_ascii_text(lta_label) then
