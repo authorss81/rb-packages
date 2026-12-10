@@ -80,7 +80,13 @@ module web_qs_parse
                 set pd_index to pd_index + 1
             end
         end
-        give back bytes.text(pd_output)
+        set pd_result to nothing
+        try
+            set pd_result to bytes.text(pd_output)
+        catch error
+            _qs_fail("percent-decoded input is not valid UTF-8")
+        end
+        give back pd_result
     end
 
     to _qs_option(options, key, fallback)
@@ -150,7 +156,10 @@ module web_qs_parse
             give back []
         end
         set pp_separator to separator
-        if not is_text(pp_separator) or pp_separator is "" then
+        if not is_text(pp_separator) then
+            _qs_fail("separator must be text")
+        end
+        if pp_separator is "" then
             set pp_separator to "&"
         end
         set pp_result to []
@@ -267,6 +276,19 @@ module web_qs_parse
             give back value
         end
         give back to_text(value)
+    end
+
+    to _qs_is_key_scalar(value)
+        if value is nothing then
+            give back yes
+        end
+        if is_text(value) or is_number(value) then
+            give back yes
+        end
+        if value is yes or value is no then
+            give back yes
+        end
+        give back no
     end
 
     to _qs_split_key(raw_key)
@@ -465,6 +487,9 @@ module web_qs_parse
     to _qs_max_array_index(options)
         set mai_value to _qs_option(options, "max_array_index", 10000)
         if is_number(mai_value) then
+            if mai_value is not math.floor(mai_value) then
+                _qs_fail("max_array_index must be a whole number")
+            end
             if mai_value is less than 0 then
                 _qs_fail("max_array_index must not be negative")
             end
@@ -473,7 +498,7 @@ module web_qs_parse
         if is_text(mai_value) and _qs_is_digit_text(mai_value) then
             give back to_number(mai_value)
         end
-        _qs_fail("max_array_index must be a non-negative number")
+        _qs_fail("max_array_index must be a non-negative whole number")
         give back 0
     end
 
@@ -520,13 +545,16 @@ module web_qs_parse
                 end
                 set pie_value to _qs_get(pie_item, "value", nothing)
             else if is_list(pie_item) then
-                if length(pie_item) is less than 2 then
-                    _qs_fail("a parameter pair needs a key and a value")
+                if length(pie_item) is not 2 then
+                    _qs_fail("a parameter pair needs exactly a key and a value")
                 end
                 set pie_key to pie_item[0]
                 set pie_value to pie_item[1]
             else
                 _qs_fail("a parameter item must be a record or a pair")
+            end
+            if not _qs_is_key_scalar(pie_key) then
+                _qs_fail("a parameter key must be text, a number, a boolean, or nothing")
             end
             set pie_entries to push(pie_entries, {key: _qs_key_text(pie_key), value: pie_value})
         end

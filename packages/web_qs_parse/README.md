@@ -130,8 +130,9 @@ set combined to web_qs_parse.merge_params([{a: "1", b: "2"}, "?b=20&c=3"])
 Invalid input raises a catchable Redblue runtime error. This includes non-text
 query strings, invalid percent escapes, invalid UTF-8 produced by valid percent
 escapes such as `%FF`, array indices larger than `max_array_index`, malformed
-parameter lists, pair items without both a key and a value, and non-text
-parameter collections. Use `try`/`catch` when the input is untrusted.
+parameter lists, pair items that are not exactly a key and a value, non-scalar
+pair keys, non-text separators, a non-whole or negative `max_array_index`, and
+non-text parameter collections. Use `try`/`catch` when the input is untrusted.
 
 ## Attribution
 
@@ -141,8 +142,26 @@ Python `urllib.parse` (PSF-2.0). Bracket nesting is modeled on Node.js `qs`
 Go `net/url` (BSD-3-Clause) and the WHATWG URL Standard. The implementation is
 original pure Redblue.
 
+## Slice 2 hardening
+
+`src/web_qs_parse.rbl` is the canonical entry point and `src/web_qs_parse.rb`
+remains as a byte-for-byte mirror for existing callers. Hardening keeps the
+public API and documented valid-input behavior unchanged while adding:
+
+- strict parameter-pair arity and scalar key validation in `stringify_qs` and
+  `merge_params`;
+- text-only `separator` validation, with an empty separator falling back to
+  `"&"`;
+- whole-number validation for `max_array_index` (negative, fractional, boolean,
+  and non-numeric values raise catchable errors);
+- package-prefixed errors when percent-decoded bytes are not valid UTF-8.
+
 ## Tests
 
 ```sh
-rb test packages/web_qs_parse/tests/web_qs_parse_test.rb
+rb test packages/web_qs_parse/tests/web_qs_parse_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice2_edge_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice2_malformed_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice2_spec_compliance_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice2_stress_test.rbl
 ```
