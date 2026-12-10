@@ -424,3 +424,64 @@ Added `tests/ai_cosine_sim_slice3_edge_stress_test.rbl` with 11 additive tests:
   suites).
 
 No core compiler or stdlib blocker affected this slice.
+
+# ai_cosine_sim — Slice 3 Malformed/Property/Stress (pkg-ai-201)
+
+Scope: re-verify the delivered Slice 3 package against `ops-core/verify.sh` and
+add one final additive suite that cross-checks mathematical invariants against
+the documented API and exercises malformed inputs across every primitive,
+ranking mode, option shape, and candidate alias. No existing source, manifest,
+README contract, or test was removed, weakened, or reordered. No source change
+was needed: the residual-preserving implementation already satisfies these
+cases. No C/Rust FFI, shim, placeholder, or TODO was added.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice3_malformed_property_test.rbl` with 16 additive
+tests:
+
+- dot product agrees with the squared norm and the Cauchy-Schwarz bound across
+  tiny, ordinary, and huge positive scales
+- cosine similarity is symmetric, sign-aware, and invariant under reciprocal
+  tiny/huge positive scaling while remaining parallel/opposite at extremes
+- normalization of generated mixed-magnitude vectors is unit length, preserves
+  dimensions, and reproduces the original direction
+- ranked vector scores equal direct cosine scores, normalized outputs are unit
+  length, metadata is retained, and scores stay in descending order
+- text, boolean, record, nested-list, and `nothing` elements are rejected at the
+  first, middle, and last position of dot, norm, normalize, and cosine
+- dimension mismatches are rejected for dot and cosine at one-, two-, and
+  three-component boundaries
+- text, boolean, list, nested-record, non-numeric, negative, and fractional
+  option shapes are rejected instead of coerced while unknown-only records stay
+  unlimited
+- candidate aliases accept only valid lists, honor `vector` then `embedding`
+  then `vec` precedence, and fall through `nothing`
+- raw score mode ignores invalid vector/embedding payloads, preserves nested
+  metadata, and ranks mixed numbers and scored records stably under a limit
+- over-cap vectors are rejected by norms, dot products, and the `vec` alias
+  while the module remains usable
+- one thousand mixed vector/embedding/vec candidates rank deterministically
+  under `top_k` with descending non-increasing scores and no corpus mutation
+- 200 alternating malformed and valid calls stay isolated across primitives and
+  both ranking modes
+- primitive and ranking aliases agree with their canonical functions and
+  propagate malformed-vector and zero-normalization failures
+- normalization preserves exact zero components, keeps dimensions, and is
+  idempotent for ordinary, subnormal, and huge mixed-sign vectors
+- 512-component alternating-sign vectors keep dot/norm identity, dot symmetry,
+  and opposite-direction cosine clamped to negative one
+- equal vector scores retain stable input order under `limit`, preserve the
+  original record objects, and leave nested candidate vectors untouched
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice3_malformed_property_test.rbl`: 16/16
+  passing.
+- `rb lint tests/ai_cosine_sim_slice3_malformed_property_test.rbl`: exit 0.
+- Full package `rb test` set: 236/236 passing (220 previous assertions + 16
+  additive).
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (14 test files).
+
+No core compiler or stdlib blocker affected this slice.
