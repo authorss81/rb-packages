@@ -167,6 +167,79 @@ Result: 96 tests total (the prior 92 plus 4 long-form alias tests), all
 passing; delta verification exits 0. No `[BLOCKED_BY_CORE]` items were
 encountered.
 
+## Slice 3 extra option and boundary hardening
+
+New `tests/crypto_base_codec_slice3_extra_test.rbl` (8 tests) closes the
+remaining option and boundary gaps without touching any existing source or
+test:
+
+- Byte-value boundaries: `0` and `255` are accepted by every encoder, while
+  negative, greater-than-255, fractional, NaN, and infinite byte values raise.
+- Oversized option strings (65 characters) are rejected by every encoder and
+  decoder, matching the package's 64-character option limit.
+- Mode and option spellings accept surrounding whitespace and arbitrary case,
+  including `TEXT`/`BYTES`/`String`/`List`/`BYTE` output modes and
+  `PADDED`/`UNPADDED`/`PAD`/`RAW`/`NONE`/`STANDARD` padding options.
+- Non-text and unknown mode values (booleans, numbers, lists, records, and
+  unsupported names such as `binary`, `utf8`, `hex`, and `raw`) are rejected by
+  every decoder.
+- The `decode_*_bytes` helpers reject malformed digits, padding-only input,
+  foreign alphabets, and non-text values.
+- Validators reject foreign alphabets and malformed or non-terminal padding
+  for every codec.
+- NUL, control bytes, and mixed binary values round-trip through every codec.
+- Text inputs round-trip as UTF-8, including a multi-byte Unicode payload.
+
+```sh
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_extra_test.rbl
+ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
+```
+
+Result: 104 tests total (the prior 96 plus 8 extra option/boundary tests), all
+passing; delta verification exits 0 over 10 test files. No
+`[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 matrix hardening and descriptive failures
+
+The shared failure helper now raises through
+`assert(no, "crypto_base_codec: " + reason)`, matching the sibling pure-Redblue
+codec packages. Previously the helper forced a number parse on the prefixed
+message, which raised a generic parse error and discarded the reason. Every
+existing failure path still raises a catchable error, but the package prefix
+and specific reason are now carried on the assertion instead. No public
+function, signature, default, alphabet, or valid-input behavior changed.
+
+New `tests/crypto_base_codec_slice3_matrix_test.rbl` (8 tests) adds
+cross-cutting matrix coverage:
+
+- Explicit `nothing` arguments keep the documented defaults for every encoder
+  and decoder, including padded Base64, unpadded Base64url, padded Base32,
+  padded Base32hex, and lowercase hexadecimal.
+- Mixed-case, whitespace-padded option spellings (`TrUe`/`oFf`, `YeS`/`nO`,
+  `PADDED`/`WITHOUT`, `On`/`Off`, `Upper`/`lower`) are normalized, and mixed
+  case hexadecimal input decodes to the expected bytes and re-encodes
+  canonically.
+- Mixed-case Base32 and Base32hex input decodes to `foobar` and re-encodes to
+  the canonical uppercase padded form.
+- Validators and byte decoders agree on a malformed corpus of every codec,
+  including empty, padding-only, misplaced/extra padding, foreign-alphabet,
+  whitespace, trailing-newline, and wrong-length inputs.
+- The hexadecimal validator agrees with `decode_hex_bytes` over a malformed
+  corpus covering odd lengths, prefixes, separators, and embedded whitespace.
+- Invalid UTF-8 output (`0xFF`, overlong `0xC0 0xAF`) is rejected in `"text"`
+  mode while the same bytes succeed in `"bytes"` mode for every codec.
+- Empty and whitespace-only mode/style/padding options are rejected rather
+  than silently treated as defaults.
+
+```sh
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_matrix_test.rbl
+ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
+```
+
+Result: 112 tests total (the prior 104 plus 8 matrix tests), all passing; delta
+verification exits 0 over 11 test files. No `[BLOCKED_BY_CORE]` items were
+encountered.
+
 ## Attribution
 
 RFC 4648 alphabets, padding rules, and vectors remain the specification source.

@@ -31,8 +31,8 @@ module crypto_base_codec
     set _cbc_chunk_size to 500000
     set _cbc_max_option_length to 64
     to _cbc_fail(reason)
-        set cbc_fail_ignored to to_number("crypto_base_codec: " + reason)
-        give back cbc_fail_ignored
+        assert(no, "crypto_base_codec: " + reason)
+        give back nothing
     end
     to _cbc_pow2(exponent)
         give back _cbc_pow2_table[exponent]

@@ -200,6 +200,8 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_alignment_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_aliases_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_longform_aliases_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_limits_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_extra_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_matrix_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -225,4 +227,13 @@ deterministic length sweep that verifies canonical re-encoding stability and
 case-folded Base32 canonicalization. The long-form alias file pins the padded
 encoders, byte decoders, and Base16 byte decoder to the canonical short-name
 implementations across empty, binary, UTF-8, and malformed inputs, and checks
-canonical re-encoding across representative lengths.
+canonical re-encoding across representative lengths. The slice3 extra file
+covers byte-value boundaries with out-of-range/fractional/non-finite rejection,
+oversized option strings, whitespace and case variants for modes and padding,
+invalid mode types on every decoder, byte-helper failure paths, validator
+rejection of foreign alphabets, and NUL/control/UTF-8 round trips. The slice3
+matrix file pins explicit `nothing` defaults, mixed-case and padded option
+spellings, mixed-case Base32/Base32hex canonical re-encoding, validator and
+decoder agreement over malformed Base64/Base32/hex corpora, invalid UTF-8
+text-mode failures against byte-mode success, and whitespace-only option
+rejection.
