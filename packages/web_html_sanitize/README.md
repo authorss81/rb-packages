@@ -14,8 +14,10 @@ Concept id: `web_web_html_sanitize`
 import web_html_sanitize as S
 ```
 
-The package ships `modules/web_html_sanitize.rb`, which resolves
-`import web_html_sanitize` when tests or programs run from the package root.
+The package ships canonical `src/web_html_sanitize.rbl` (and a byte-identical
+`.rb` compatibility copy). `modules/web_html_sanitize.rbl` and
+`modules/web_html_sanitize.rb` resolve `import web_html_sanitize` when tests or
+programs run from the package root.
 
 ## API
 
@@ -32,9 +34,11 @@ is kept.
 
 The following containers are dropped together with their contents:
 `script`, `style`, `iframe`, `object`, `embed`, `applet`, `frame`, `frameset`,
-`noframes`, `noscript`, `template`, `xmp`, `plaintext`, `listing`, `svg`,
-`math`, `title`, and `textarea`. Void elements such as `base`, `link`, `meta`,
-and `embed` never consume the following content.
+`noembed`, `noframes`, `noscript`, `template`, `xmp`, `plaintext`, `listing`,
+`svg`, `math`, `title`, and `textarea`. Void elements such as `base`, `link`,
+`meta`, and `embed` never consume the following content. A drop-content tag that
+is explicitly self-closed, such as `<iframe/>`, is removed without swallowing
+the text or markup that follows it.
 
 Only allowlisted attributes survive. Global attributes include `id`, `class`,
 `title`, `lang`, `dir`, `role`, `tabindex`, `hidden`, and `translate`; any
@@ -47,7 +51,10 @@ checked after entity decoding and control-character removal. Relative URLs,
 fragments, and `http`, `https`, `mailto`, `tel`, `ftp`, and a small set of other
 safe schemes are allowed. `javascript:`, `vbscript:`, `file:`, and unknown
 schemes are rejected. `data:` URLs are accepted only for `img src` when the
-media type is a non-SVG image such as `data:image/png`.
+media type is an allowlisted raster image such as `data:image/png`; empty
+subtypes, SVG, XML, HTML, and unknown media types are rejected. `srcset` values
+are split with the HTML living-standard candidate rules, so data URLs may
+contain commas while every candidate URL is still scheme-checked.
 
 ```redblue
 S.sanitize_html("<p>Hello <b>world</b></p>")
@@ -73,9 +80,10 @@ the default tag allowlist with the supplied list. Dangerous tags such as
 
 `allow_attributes` (also `allowed_attributes`, `allowedAttributes`,
 `allow_attrs`, `allowed_attrs`, `attrs`, or `attributes`) adds allowed
-attributes. Pass a list for global attributes, a record mapping tag names to
-attribute lists, or a list of `[tag, attributes]` pairs. Existing safe defaults
-remain in force.
+attributes. Pass a single name for one global attribute, a list for global
+attributes, a record mapping tag names to attribute lists, or a list of
+`[tag, attributes]` pairs. Malformed option containers are ignored rather than
+raising, and existing safe defaults remain in force.
 
 ```redblue
 S.sanitize_html("<p>x</p><b>y</b>", {allow_tags: ["b"]})
@@ -146,11 +154,18 @@ Standard and is consistent with Python `html.unescape` (PSF-2.0) and Go `html`
 ## Tests
 
 Run from the package directory so the module search path finds
-`modules/web_html_sanitize.rb`:
+`modules/web_html_sanitize.rbl` or `modules/web_html_sanitize.rb`:
 
 ```sh
 rb test tests/web_html_sanitize_test.rb
+rb test tests/web_html_sanitize_slice2_hardening_test.rbl
 ```
+
+The slice 2 hardening suite covers data URL media types, comma-aware `srcset`
+candidates, self-closed drop containers, malformed comments and declarations,
+numeric and named entity boundaries, option and attribute error paths,
+`strip_tags` raw-text edges, an XSS regression battery, idempotence, and bounded
+stress inputs.
 
 ## License
 

@@ -72,14 +72,14 @@ module web_html_sanitize
 
     constant WHS_NEVER_TAGS to [
         "applet", "base", "embed", "frame", "frameset", "iframe", "link", "math",
-        "meta", "noframes", "noscript", "object", "plaintext", "script", "style",
-        "svg", "template", "xmp"
+        "meta", "noembed", "noframes", "noscript", "object", "plaintext", "script",
+        "style", "svg", "template", "xmp"
     ]
 
     constant WHS_DROP_CONTENT_TAGS to [
         "applet", "base", "embed", "frame", "frameset", "iframe", "link", "listing",
-        "math", "meta", "noframes", "noscript", "object", "plaintext", "script",
-        "style", "svg", "template", "textarea", "title", "xmp"
+        "math", "meta", "noembed", "noframes", "noscript", "object", "plaintext",
+        "script", "style", "svg", "template", "textarea", "title", "xmp"
     ]
 
     constant WHS_URL_ATTRS to [
@@ -99,6 +99,14 @@ module web_html_sanitize
     constant WHS_SAFE_SCHEMES to [
         "bitcoin", "cid", "ftp", "ftps", "geo", "http", "https", "irc", "ircs",
         "magnet", "mailto", "mid", "news", "nntp", "sms", "tel", "webcal", "xmpp"
+    ]
+
+    // Only raster image media types are safe as inline data URLs. SVG and XML
+    // variants are deliberately absent because they can carry active content.
+    constant WHS_DATA_IMAGE_TYPES to [
+        "apng", "avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg",
+        "png", "tiff", "webp", "x-icon", "x-ms-bmp", "x-png", "x-xbitmap",
+        "vnd.microsoft.icon"
     ]
 
     constant WHS_CP1252 to ["€", nothing, "‚", "ƒ", "„", "…", "†", "‡", "ˆ", "‰", "Š", "‹", "Œ", nothing, "Ž", nothing, nothing, "‘", "’", "“", "”", "•", "–", "—", "˜", "™", "š", "›", "œ", nothing, "ž", "Ÿ"]
@@ -624,12 +632,20 @@ module web_html_sanitize
                 for each whs_cfg_attr_item in whs_cfg_attr_option
                     if is_list(whs_cfg_attr_item) then
                         if length(whs_cfg_attr_item) >= 2 then
-                            set whs_cfg_tag_attrs to push(whs_cfg_tag_attrs, {tag: lowercase(trim(to_text(whs_cfg_attr_item[0]))), attrs: _whs_lower_list(whs_cfg_attr_item[1])})
+                            if is_list(whs_cfg_attr_item[1]) then
+                                if is_text(whs_cfg_attr_item[0]) then
+                                    set whs_cfg_tag_attrs to push(whs_cfg_tag_attrs, {tag: lowercase(trim(whs_cfg_attr_item[0])), attrs: _whs_lower_list(whs_cfg_attr_item[1])})
+                                else if is_number(whs_cfg_attr_item[0]) then
+                                    set whs_cfg_tag_attrs to push(whs_cfg_tag_attrs, {tag: to_text(whs_cfg_attr_item[0]), attrs: _whs_lower_list(whs_cfg_attr_item[1])})
+                                end
+                            end
                         end
                     else if is_text(whs_cfg_attr_item) then
                         set whs_cfg_global to push(whs_cfg_global, lowercase(trim(whs_cfg_attr_item)))
                     end
                 end
+            else if is_text(whs_cfg_attr_option) then
+                set whs_cfg_global to push(whs_cfg_global, lowercase(trim(whs_cfg_attr_option)))
             else if is_record(whs_cfg_attr_option) then
                 for each whs_cfg_attr_key in keys(whs_cfg_attr_option)
                     set whs_cfg_attr_value to collections.field(whs_cfg_attr_option, whs_cfg_attr_key)
@@ -731,6 +747,41 @@ module web_html_sanitize
         give back yes
     end
 
+    // A data URL may only carry an image when the media subtype is a known
+    // raster type. The subtype ends at the first ';' (parameters) or ',' (data),
+    // so data:image/png;base64,... and data:image/png,... are both accepted
+    // while empty subtypes and every svg/xml variant are rejected.
+    to _whs_safe_data_image(lower_value)
+        if not text.starts_with(lower_value, "data:image/") then
+            give back no
+        end
+        set whs_di_rest to text.slice(lower_value, 11, length(lower_value) - 11)
+        set whs_di_end to length(whs_di_rest)
+        set whs_di_semi to text.index_of(whs_di_rest, ";")
+        set whs_di_comma to text.index_of(whs_di_rest, ",")
+        if whs_di_semi is not nothing then
+            if whs_di_semi < whs_di_end then
+                set whs_di_end to whs_di_semi
+            end
+        end
+        if whs_di_comma is not nothing then
+            if whs_di_comma < whs_di_end then
+                set whs_di_end to whs_di_comma
+            end
+        end
+        if whs_di_end <= 0 then
+            give back no
+        end
+        set whs_di_subtype to text.slice(whs_di_rest, 0, whs_di_end)
+        if text.starts_with(whs_di_subtype, "svg") then
+            give back no
+        end
+        if text.contains(whs_di_subtype, "+xml") then
+            give back no
+        end
+        give back _whs_list_has(WHS_DATA_IMAGE_TYPES, whs_di_subtype)
+    end
+
     to _whs_safe_url(value, tag, attribute)
         set whs_su_text to trim(_whs_remove_controls(value))
         if whs_su_text is "" then
@@ -780,11 +831,7 @@ module web_html_sanitize
         end
         if whs_su_scheme is "data" then
             if lowercase(tag) is "img" and lowercase(attribute) is "src" then
-                if text.starts_with(whs_su_lower, "data:image/") then
-                    if not text.starts_with(whs_su_lower, "data:image/svg") then
-                        give back yes
-                    end
-                end
+                give back _whs_safe_data_image(whs_su_lower)
             end
             give back no
         end
@@ -797,6 +844,11 @@ module web_html_sanitize
     // srcset carries a comma-separated list of URL plus optional descriptor
     // candidates, so every candidate URL must pass the scheme check rather than
     // only the first token of the whole attribute value.
+    //
+    // The HTML living standard collects the URL token until whitespace, so a
+    // comma inside a data URL is part of the URL. A URL token that ends in a
+    // comma is a descriptor-less candidate and parsing resumes at the top of
+    // the splitting loop. Descriptors run until the next comma separator.
     to _whs_safe_srcset(value, tag)
         set whs_ss_text to trim(value)
         if whs_ss_text is "" then
@@ -820,23 +872,37 @@ module web_html_sanitize
             set whs_ss_start to whs_ss_index
             while whs_ss_index < whs_ss_total
                 set whs_ss_char to text.slice(whs_ss_text, whs_ss_index, 1)
-                if _whs_is_space(whs_ss_char) or whs_ss_char is "," then
+                if _whs_is_space(whs_ss_char) then
                     break
                 end
                 set whs_ss_index to whs_ss_index + 1
             end
             set whs_ss_candidate to text.slice(whs_ss_text, whs_ss_start, whs_ss_index - whs_ss_start)
+            set whs_ss_comma_tail to no
+            set whs_ss_trimming to yes
+            while whs_ss_trimming
+                if whs_ss_candidate is "" then
+                    set whs_ss_trimming to no
+                else if text.slice(whs_ss_candidate, length(whs_ss_candidate) - 1, 1) is "," then
+                    set whs_ss_candidate to text.slice(whs_ss_candidate, 0, length(whs_ss_candidate) - 1)
+                    set whs_ss_comma_tail to yes
+                else
+                    set whs_ss_trimming to no
+                end
+            end
             if whs_ss_candidate is not "" then
                 set whs_ss_seen to yes
                 if _whs_safe_url(whs_ss_candidate, tag, "src") is no then
                     give back no
                 end
             end
-            while whs_ss_index < whs_ss_total
-                set whs_ss_char to text.slice(whs_ss_text, whs_ss_index, 1)
-                set whs_ss_index to whs_ss_index + 1
-                if whs_ss_char is "," then
-                    break
+            if whs_ss_comma_tail is no then
+                while whs_ss_index < whs_ss_total
+                    set whs_ss_char to text.slice(whs_ss_text, whs_ss_index, 1)
+                    set whs_ss_index to whs_ss_index + 1
+                    if whs_ss_char is "," then
+                        break
+                    end
                 end
             end
         end
@@ -1245,7 +1311,13 @@ module web_html_sanitize
                             set whs_san_output to whs_san_output + _whs_render_open(whs_san_open_name, whs_san_open.attrs, whs_san_config, whs_san_open.self_closing)
                             set whs_san_index to whs_san_open.stop
                         else if _whs_is_drop_content(whs_san_open_name) and not _whs_is_void(whs_san_open_name) then
-                            set whs_san_index to _whs_skip_element(whs_san_source, whs_san_open.stop, whs_san_open_name)
+                            if whs_san_open.self_closing then
+                                // An explicitly self-closed empty container must
+                                // not swallow unrelated markup that follows it.
+                                set whs_san_index to whs_san_open.stop
+                            else
+                                set whs_san_index to _whs_skip_element(whs_san_source, whs_san_open.stop, whs_san_open_name)
+                            end
                         else
                             set whs_san_index to whs_san_open.stop
                         end
@@ -1338,8 +1410,10 @@ module web_html_sanitize
             set whs_allow_name to lowercase(trim(name))
         else if name is nothing then
             give back no
-        else
+        else if is_number(name) or type_of(name) is "yes/no" then
             set whs_allow_name to lowercase(trim(to_text(name)))
+        else
+            give back no
         end
         if _whs_valid_tag_name(whs_allow_name) is no then
             give back no

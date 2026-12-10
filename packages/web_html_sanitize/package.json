@@ -4,7 +4,7 @@
   "description": "Pure Redblue allowlist HTML sanitizer with safe tag stripping and attribute escaping.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/web_html_sanitize.rb",
+  "main": "src/web_html_sanitize.rbl",
   "concept_id": "web_web_html_sanitize",
   "keywords": [
     "redblue",
