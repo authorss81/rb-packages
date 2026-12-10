@@ -207,3 +207,85 @@ supported-behaviour changes were made.
 - Re-ran the TOML 1.0.0 `toml-test` acceptance corpus: 708/708 pass.
 - Re-ran valid-document `parse -> stringify -> parse -> stringify` stability:
   208/208 pass.
+
+# data_toml_parse — Slice 3 Integer Range Error Hardening
+
+Package: `packages/data_toml_parse` (pkg-data-164)
+
+Scope: harden integer literal bounds after a regression probe showed oversized
+decimal and based integers escaping through the VM's arithmetic error path
+instead of the package's documented catchable parse error. Existing APIs,
+working behaviour, and tests were preserved.
+
+## Changes
+
+Source (`src/data_toml_parse.rb`, mirrored by the existing symlink):
+
+- Added `_dtp_is_finite_number(value)`, a NaN/infinity-safe probe that uses a
+  guarded subtraction and never lets non-finite arithmetic escape.
+- Decimal integer parsing now checks `to_number` success, finiteness, and the
+  signed multiplication result before wrapping the value. Magnitudes beyond the
+  finite binary64 range fail through `_dtp_fail("integer is out of range")`,
+  so callers receive the normal catchable `Runtime failure` with line/column
+  coordinates.
+- Based integer parsing (hex/octal/binary) guards each accumulation step and
+  rejects a non-finite running value through the same catchable error path.
+  Based literals that remain finite (including leading-zero spellings) keep
+  their exact raw text for stable stringification.
+- Large but finite integers (for example 300-digit decimals and 16^200 hex
+  values) continue to parse lossily as numbers while `toml_stringify` preserves
+  the original spelling, as documented previously.
+
+## Tests
+
+- `tests/data_toml_parse_slice3_int_bounds_test.rbl` — 2 new canonical-Redblue
+  tests covering positive/negative/signed 400-digit decimals, oversized hex,
+  octal and binary literals, exact "integer is out of range" diagnostics,
+  parser recovery after rejection, large finite decimal/hex preservation,
+  based-literal leading zeros, and stringify round-trip stability.
+- Existing 17 test files preserved untouched.
+
+## Verification
+
+- `rb test` on the new file: 2/2 passing.
+- `rb lint` on the source and new test: exit 0.
+- `bash ops-core/verify.sh data_toml_parse`: exit 0,
+  `[PASS] Package 'data_toml_parse' passed delta verification (18 test file(s))`.
+
+# data_toml_parse — Slice 3 Numeric Finite-Value Hardening
+
+Package: `packages/data_toml_parse` (pkg-data-164)
+
+Scope: finish the Slice 3 numeric edge hardening by making overflow handling
+consistent even on runtimes where `to_number` returns a non-finite number
+instead of raising. Existing APIs and supported behaviour are unchanged.
+
+## Changes
+
+Source (`src/data_toml_parse.rb`):
+
+- Float literals now treat a non-finite `to_number` result as overflow, the
+  same as a conversion failure. They continue to be exposed as `"inf"` /
+  `"-inf"` and keep their original spelling for stable stringification.
+- `_dtp_float_raw_overflows` now accepts either a conversion failure or a
+  non-finite parsed value as proof of overflow, so overflow wrappers remain
+  serializable on both VM error models.
+- Integer range guarding from the previous slice is unchanged.
+
+## Tests
+
+- `tests/data_toml_parse_slice3_spec_hardening_test.rbl` — 5 new
+  canonical-Redblue tests covering finite/overflow boundaries for decimal,
+  hexadecimal, octal and binary magnitudes; huge float mantissas with finite
+  exponents; positive, negative and signed overflow/underflow; calendar and
+  clock boundary rejection including year zero and leap seconds; full Unicode
+  escape/surrogate range boundaries; raw control-character rejection; repeated
+  failure recovery; and a 1500-key stress round-trip.
+- Existing 18 test files preserved untouched.
+
+## Verification
+
+- `rb test` on the new file: 5/5 passing.
+- `rb lint` on the source and new test: exit 0.
+- `bash ops-core/verify.sh data_toml_parse`: exit 0,
+  `[PASS] Package 'data_toml_parse' passed delta verification (19 test file(s))`.

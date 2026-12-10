@@ -26,6 +26,10 @@ rejected through the same catchable error path. TOML has no null value, so
 Floating-point literals that overflow binary64 (for example `1e999`) are
 exposed as `"inf"` / `"-inf"`, the same representation used for explicit
 `inf` tokens; their original spelling is preserved by `toml_stringify`.
+Integer literals whose magnitude exceeds the finite binary64 range are
+rejected through the same catchable error path with an `integer is out of
+range` diagnostic. Large but finite integers keep their original spelling
+through `toml_stringify`.
 
 ## Example
 

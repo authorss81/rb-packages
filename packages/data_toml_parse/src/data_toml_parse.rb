@@ -1168,6 +1168,24 @@ module data_toml_parse
         give back yes
     end
 
+    to _dtp_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        set fn_result to no
+        try
+            if value - value is 0 then
+                set fn_result to yes
+            end
+        catch problem
+            set fn_result to no
+        end
+        give back fn_result
+    end
+
     to _dtp_parse_based_integer(digits, base)
         if digits is "" then
             _dtp_fail("a based integer needs at least one digit")
@@ -1183,7 +1201,16 @@ module data_toml_parse
             if bi_digit is greater than or equal to base then
                 _dtp_fail("digit is too large for the integer base")
             end
-            set bi_value to bi_value * base + bi_digit
+            set bi_next to nothing
+            try
+                set bi_next to bi_value * base + bi_digit
+            catch problem
+                set bi_next to nothing
+            end
+            if bi_next is nothing or not _dtp_is_finite_number(bi_next) then
+                _dtp_fail("integer is out of range")
+            end
+            set bi_value to bi_next
             set bi_index to bi_index + 1
         end
         give back bi_value
@@ -1505,7 +1532,20 @@ module data_toml_parse
             if pn_sign is -1 then
                 set pn_raw to "-" + pn_text
             end
-            give back _dtp_wrap("integer", pn_sign * to_number(pn_text), pn_raw)
+            set pn_integer to might fail to_number(pn_text)
+            if pn_integer is nothing or not _dtp_is_finite_number(pn_integer) then
+                _dtp_fail("integer is out of range")
+            end
+            set pn_integer_value to nothing
+            try
+                set pn_integer_value to pn_sign * pn_integer
+            catch problem
+                set pn_integer_value to nothing
+            end
+            if pn_integer_value is nothing or not _dtp_is_finite_number(pn_integer_value) then
+                _dtp_fail("integer is out of range")
+            end
+            give back _dtp_wrap("integer", pn_integer_value, pn_raw)
         end
         if _dtp_valid_float(pn_text) then
             if starts_with(pn_text, "0") and length(pn_text) is greater than 1 then
@@ -1514,7 +1554,7 @@ module data_toml_parse
                 end
             end
             set pn_parsed to might fail to_number(pn_text)
-            if pn_parsed is nothing then
+            if pn_parsed is nothing or not _dtp_is_finite_number(pn_parsed) then
                 if pn_sign is -1 then
                     give back _dtp_wrap("float_overflow", "-inf", token)
                 end
@@ -2227,10 +2267,10 @@ module data_toml_parse
         end
         set fo_text to text.replace(raw, "_", "")
         set fo_parsed to might fail to_number(fo_text)
-        if fo_parsed is not nothing then
-            give back no
+        if fo_parsed is nothing or not _dtp_is_finite_number(fo_parsed) then
+            give back yes
         end
-        give back yes
+        give back no
     end
 
     to _dtp_integer_canonical(raw)
