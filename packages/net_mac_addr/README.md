@@ -161,8 +161,10 @@ rb test tests/net_mac_addr_slice3_test.rbl
 rb test tests/net_mac_addr_slice3_spec_test.rbl
 rb test tests/net_mac_addr_slice3_boundary_test.rbl
 rb test tests/net_mac_addr_slice3_extra_test.rbl
+rb test tests/net_mac_addr_slice3_standard_test.rbl
 rb test tests/net_mac_addr_slice4_test.rbl
 rb test tests/net_mac_addr_slice5_test.rbl
+rb test tests/net_mac_addr_slice6_hardening_test.rbl
 ```
 
 The original suite covers nominal parsing and formatting, EUI-64 conversion,
@@ -189,13 +191,21 @@ integral-float octet equivalence across every helper, bounded rejection of
 20,000-character text and 5,000-element lists, ASCII padding combinations
 around every presentation form, embedded ASCII whitespace rejection, exhaustive
 float-valued EUI-64 marker validation, and a deterministic mixed int/float
-round-trip stress loop. The Slice 4 suite adds
+round-trip stress loop. The additional Slice 3 standard suite covers real-world
+IEEE/IANA assignments (STP BPDU, IPv4 and IPv6 multicast mappings, HSRP, VRRP),
+decorator/prefix/suffix and precedence rejection, whitespace-only and mixed ASCII
+trim boundaries, non-ASCII whitespace and BOM rejection, modified-EUI-64
+round-trips for real hardware addresses, and a 300-case deterministic
+valid/invalid stress loop. The Slice 4 suite adds
 EUI-64 predicate semantics, modified-EUI-64 text round-trips, list-input float
 normalization, and broadcast position sensitivity. The Slice 5 suite exercises
 every octet value in every MAC-48 position, exact 256-character raw-length
 boundaries for each separator form, separator group-count boundaries, embedded control
 characters between every text position, text/list classification equivalence,
-and boundary octets in every EUI-64 position through modified round-trips.
+and boundary octets in every EUI-64 position through modified round-trips. The
+Slice 6 suite adds type-strictness across every helper, odd and wrong compact
+lengths, separator-only inputs, mixed-case normalization, EUI-64 dotted/compact
+round-trips, marker rejection, and broadcast position sensitivity.
 
 ## Attribution
 
