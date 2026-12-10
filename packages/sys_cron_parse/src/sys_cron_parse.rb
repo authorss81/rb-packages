@@ -191,22 +191,22 @@ module sys_cron_parse
             set scp_sf_character to text.slice(value, scp_sf_index, 1)
             set scp_sf_code to _scp_char_code(scp_sf_character)
             if scp_sf_code < 0 then
-                set scp_sf_result to scp_sf_result + "\\ufffd"
+                set scp_sf_result to scp_sf_result + bytes.text([92]) + "ufffd"
             else if scp_sf_code is 92 then
-                set scp_sf_result to scp_sf_result + "\\\\"
+                set scp_sf_result to scp_sf_result + bytes.text([92]) + bytes.text([92])
             else if scp_sf_code is 34 then
-                set scp_sf_result to scp_sf_result + "\\\""
+                set scp_sf_result to scp_sf_result + bytes.text([92]) + bytes.text([34])
             else if scp_sf_code is 39 then
-                set scp_sf_result to scp_sf_result + "\\'"
+                set scp_sf_result to scp_sf_result + bytes.text([92]) + "'"
             else if _scp_is_unsafe_fragment_code(scp_sf_code) then
                 if scp_sf_code < 32 or scp_sf_code is 127 then
-                    set scp_sf_result to scp_sf_result + "\\x" + _scp_hex_code(scp_sf_code, 2)
+                    set scp_sf_result to scp_sf_result + bytes.text([92]) + "x" + _scp_hex_code(scp_sf_code, 2)
                 else if scp_sf_code >= 128 and scp_sf_code <= 159 then
-                    set scp_sf_result to scp_sf_result + "\\u00" + _scp_hex_code(scp_sf_code, 2)
+                    set scp_sf_result to scp_sf_result + bytes.text([92]) + "u00" + _scp_hex_code(scp_sf_code, 2)
                 else if scp_sf_code <= 65535 then
-                    set scp_sf_result to scp_sf_result + "\\u" + _scp_hex_code(scp_sf_code, 4)
+                    set scp_sf_result to scp_sf_result + bytes.text([92]) + "u" + _scp_hex_code(scp_sf_code, 4)
                 else
-                    set scp_sf_result to scp_sf_result + "\\U" + _scp_hex_code(scp_sf_code, 8)
+                    set scp_sf_result to scp_sf_result + bytes.text([92]) + "U" + _scp_hex_code(scp_sf_code, 8)
                 end
             else
                 set scp_sf_result to scp_sf_result + scp_sf_character
@@ -290,6 +290,80 @@ module sys_cron_parse
             give back yes
         end
         give back _scp_valid_values_array(collections.field(record, name), min_value, max_value)
+    end
+    to _scp_expected_field_names(has_seconds)
+        if has_seconds is yes then
+            give back ["second", "minute", "hour", "day_of_month", "month", "day_of_week"]
+        end
+        give back ["minute", "hour", "day_of_month", "month", "day_of_week"]
+    end
+    to _scp_field_bounds(name)
+        if name is "second" or name is "minute" then
+            give back [0, 59]
+        end
+        if name is "hour" then
+            give back [0, 23]
+        end
+        if name is "day_of_month" then
+            give back [1, 31]
+        end
+        if name is "month" then
+            give back [1, 12]
+        end
+        give back [0, 6]
+    end
+    to _scp_valid_field_metadata(fields, has_seconds)
+        if not is_list(fields) then
+            give back no
+        end
+        set scp_vfm_names to _scp_expected_field_names(has_seconds)
+        if length(fields) is not length(scp_vfm_names) then
+            give back no
+        end
+        set scp_vfm_index to 0
+        while scp_vfm_index < length(fields)
+            set scp_vfm_field to fields[scp_vfm_index]
+            if not is_record(scp_vfm_field) then
+                give back no
+            end
+            if not ("name" is in keys(scp_vfm_field)) then
+                give back no
+            end
+            if not is_text(scp_vfm_field.name) then
+                give back no
+            end
+            if scp_vfm_field.name is not scp_vfm_names[scp_vfm_index] then
+                give back no
+            end
+            if not ("values" is in keys(scp_vfm_field)) then
+                give back no
+            end
+            set scp_vfm_bounds to _scp_field_bounds(scp_vfm_field.name)
+            if not _scp_valid_values_array(scp_vfm_field.values, scp_vfm_bounds[0], scp_vfm_bounds[1]) then
+                give back no
+            end
+            if "wildcard" is in keys(scp_vfm_field) then
+                if not (scp_vfm_field.wildcard is yes or scp_vfm_field.wildcard is no) then
+                    give back no
+                end
+            end
+            if "star" is in keys(scp_vfm_field) then
+                if not (scp_vfm_field.star is yes or scp_vfm_field.star is no) then
+                    give back no
+                end
+            end
+            if "text" is in keys(scp_vfm_field) and not is_text(scp_vfm_field.text) then
+                give back no
+            end
+            if "raw" is in keys(scp_vfm_field) and not is_text(scp_vfm_field.raw) then
+                give back no
+            end
+            if "field_type" is in keys(scp_vfm_field) and not is_text(scp_vfm_field.field_type) then
+                give back no
+            end
+            set scp_vfm_index to scp_vfm_index + 1
+        end
+        give back yes
     end
     to _scp_mod(value, divisor)
         give back value - math.floor(value / divisor) * divisor
@@ -521,6 +595,26 @@ module sys_cron_parse
         if value.kind is not "cron" then
             give back no
         end
+        if "day_of_month_restricted" is in keys(value) then
+            set scp_ip_dmr to value.day_of_month_restricted
+            if scp_ip_dmr is yes then
+                set scp_ip_dmr to yes
+            else if scp_ip_dmr is no then
+                set scp_ip_dmr to no
+            else
+                give back no
+            end
+        end
+        if "day_of_week_restricted" is in keys(value) then
+            set scp_ip_dwr to value.day_of_week_restricted
+            if scp_ip_dwr is yes then
+                set scp_ip_dwr to yes
+            else if scp_ip_dwr is no then
+                set scp_ip_dwr to no
+            else
+                give back no
+            end
+        end
         if "source" is in keys(value) and not is_text(value.source) then
             give back no
         end
@@ -541,57 +635,78 @@ module sys_cron_parse
         if "fields" is in keys(value) and not is_list(value.fields) then
             give back no
         end
-        if "day_of_month_restricted" is in keys(value) then
-            if value.day_of_month_restricted is not yes and value.day_of_month_restricted is not no then
-                give back no
-            end
-        end
-        if "day_of_week_restricted" is in keys(value) then
-            if value.day_of_week_restricted is not yes and value.day_of_week_restricted is not no then
-                give back no
-            end
-        end
         if "day_of_month_star" is in keys(value) then
-            if value.day_of_month_star is not yes and value.day_of_month_star is not no then
+            set scp_ip_dms to value.day_of_month_star
+            if scp_ip_dms is yes then
+                set scp_ip_dms to yes
+            else if scp_ip_dms is no then
+                set scp_ip_dms to no
+            else
                 give back no
             end
         end
         if "day_of_week_star" is in keys(value) then
-            if value.day_of_week_star is not yes and value.day_of_week_star is not no then
+            set scp_ip_dws to value.day_of_week_star
+            if scp_ip_dws is yes then
+                set scp_ip_dws to yes
+            else if scp_ip_dws is no then
+                set scp_ip_dws to no
+            else
                 give back no
             end
         end
-        if value.has_seconds is not yes and value.has_seconds is not no then
+        set scp_ip_hs to value.has_seconds
+        if scp_ip_hs is yes then
+            set scp_ip_hs to yes
+        else if scp_ip_hs is no then
+            set scp_ip_hs to no
+        else
             give back no
         end
         if "fields" is in keys(value) then
-            if value.has_seconds is yes then
-                if length(value.fields) is not 6 then
-                    give back no
-                end
-            else if length(value.fields) is not 5 then
+            if not _scp_valid_field_metadata(value.fields, value.has_seconds) then
                 give back no
             end
         end
-        if value.dom_restricted is not yes and value.dom_restricted is not no then
+        set scp_ip_domr to value.dom_restricted
+        if scp_ip_domr is yes then
+            set scp_ip_domr to yes
+        else if scp_ip_domr is no then
+            set scp_ip_domr to no
+        else
             give back no
         end
-        if value.dow_restricted is not yes and value.dow_restricted is not no then
+        set scp_ip_dowr to value.dow_restricted
+        if scp_ip_dowr is yes then
+            set scp_ip_dowr to yes
+        else if scp_ip_dowr is no then
+            set scp_ip_dowr to no
+        else
             give back no
         end
         if "dom_star" is in keys(value) then
-            if value.dom_star is not yes and value.dom_star is not no then
+            set scp_ip_doms to value.dom_star
+            if scp_ip_doms is yes then
+                set scp_ip_doms to yes
+            else if scp_ip_doms is no then
+                set scp_ip_doms to no
+            else
                 give back no
             end
-            if value.dom_star is no and value.dom_restricted is no then
+            if scp_ip_doms is no and value.dom_restricted is no then
                 give back no
             end
         end
         if "dow_star" is in keys(value) then
-            if value.dow_star is not yes and value.dow_star is not no then
+            set scp_ip_dows to value.dow_star
+            if scp_ip_dows is yes then
+                set scp_ip_dows to yes
+            else if scp_ip_dows is no then
+                set scp_ip_dows to no
+            else
                 give back no
             end
-            if value.dow_star is no and value.dow_restricted is no then
+            if scp_ip_dows is no and value.dow_restricted is no then
                 give back no
             end
         end
@@ -623,6 +738,16 @@ module sys_cron_parse
         end
         if value.dow_restricted is no and length(value.day_of_week) is not 7 then
             give back no
+        end
+        if "day_of_month_restricted" is in keys(value) then
+            if value.day_of_month_restricted is not value.dom_restricted then
+                give back no
+            end
+        end
+        if "day_of_week_restricted" is in keys(value) then
+            if value.day_of_week_restricted is not value.dow_restricted then
+                give back no
+            end
         end
         if not _scp_optional_values_valid(value, "seconds", 0, 59) then
             give back no

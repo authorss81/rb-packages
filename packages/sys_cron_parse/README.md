@@ -78,7 +78,10 @@ cannot bypass field range, ordering, day-restriction, or metadata validation.
 The secondary alias arrays (`seconds`, `minutes`, `hours`, `days_of_month`,
 `dom`, `months`, `days_of_week`, and `dow`) are also range checked when present.
 When a parsed record carries a `fields` list it must contain five field records,
-or six when `has_seconds` is `yes`.
+or six when `has_seconds` is `yes`; each entry must be a record with the expected
+field name and a non-empty, strictly increasing `values` list inside that
+field's range. Optional flag, text, raw, and field-type metadata on those
+entries are type checked as well.
 
 ## Example
 
