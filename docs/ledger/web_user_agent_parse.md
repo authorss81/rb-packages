@@ -178,6 +178,53 @@ new test suite.
 - `rb lint` on the canonical source and the residual test file: exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 
+## Additional hardening run (2026-12-10)
+
+The gate already passed before this run; every existing API, source path, and
+test was preserved. This pass adds three focused fixes and one new suite.
+
+`src/web_user_agent_parse.rbl` (mirrored byte-for-byte into
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`):
+
+- Windows Phone/Windows Mobile model extraction now filters semicolon fields
+  that are an OS label (`OS`, `OS 7.5`, `OS/...`). A header such as
+  `Windows Phone; OS 7.5; ARM; Touch; IEMobile/9.0` no longer reports
+  `OS 7.5` as the device model; real models such as `Lumia 640 XL LTE` and
+  numeric `1020` are unchanged.
+- `_wua_version_after` now also skips a leading `+` separator, matching the
+  existing `/`, `:`, `=`, `-`, and `_` handling. `Chrome/+120.0.1`,
+  `Chrome/++120.0`, and the other leading separators return the clean numeric
+  version, while a separator-only version still fails soft to `""`.
+- Streaming/media devices now report their own brand/model instead of
+  inheriting a nearby tablet family: Roku -> brand `Roku`, model `Roku`;
+  CrKey/Chromecast -> brand `Google`, model `Chromecast`; AppleTV -> brand
+  `Apple`, model `Apple TV`; Silk-based AFT Fire TV codes -> brand `Amazon`,
+  model `Fire TV`. The Fire TV model branch requires Silk (or an explicit
+  Fire TV token) so the existing bare Android `AFTMM` model result and the
+  Fire tablet (`Kindle`), Fire Phone, and Android AFT model contract remain
+  unchanged. `AFTK`/`AFTN`/`AFTR` were also added to TV classification.
+
+`tests/web_user_agent_parse_slice2_hardening_test.rbl` (4 tests) adds:
+
+- Windows Phone `OS <version>` field filtering with IE/OS-version preservation
+  and Lumia/numeric model regression checks.
+- Leading `+`, `++`, `=`, `:`, `_`, and `-` version separators plus
+  separator-only failure cases.
+- Distinct Roku, Chromecast, Apple TV, Fire TV, Fire tablet, and Fire Phone
+  brand/model/type assertions.
+- Helper/parse agreement for the media-device corpus, including the boolean
+  TV/tablet/mobile flags.
+
+Additional verification:
+
+- `bash ops-core/verify.sh web_user_agent_parse target-repo`: exit 0,
+  `[PASS] Package 'web_user_agent_parse' passed delta verification (9 test
+  file(s))`.
+- 148 total tests pass across the preserved 47 `.rb` + 47 `.rbl` originals, 15
+  edge cases, 8 malformed, 8 spec compliance, 6 stress, 6 regression, 7
+  residual, and 4 additional hardening tests.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
 ## Attribution
 
 Token vocabulary and matching order remain informed by

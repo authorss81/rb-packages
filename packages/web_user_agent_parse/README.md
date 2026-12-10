@@ -158,6 +158,7 @@ rb test tests/web_user_agent_parse_slice2_spec_compliance_test.rbl
 rb test tests/web_user_agent_parse_slice2_stress_test.rbl
 rb test tests/web_user_agent_parse_slice2_regression_test.rbl
 rb test tests/web_user_agent_parse_slice2_residual_test.rbl
+rb test tests/web_user_agent_parse_slice2_hardening_test.rbl
 ```
 
 The original 47-test `.rb` suite remains unchanged and is mirrored to
@@ -175,7 +176,10 @@ suite adds nested-parenthesis Android models, leading vendor-word stripping
 across sixteen device families, Windows Phone nested-parenthesis models,
 reduced Android UAs, iOS Chrome/Firefox/Edge WebKit classification, malformed
 vendor-only and unbalanced-column inputs, and helper/parse agreement across
-hardened models.
+hardened models. The final hardening suite pins Windows Phone `OS <version>`
+semicolon fields staying out of `device_model`, leading version separators such
+as `+`/`=`/`:`/`_`, and distinct Roku, Chromecast, Apple TV, Fire TV, Fire
+tablet, and Fire Phone brands/models.
 
 ## Attribution
 

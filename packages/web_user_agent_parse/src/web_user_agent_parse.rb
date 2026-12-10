@@ -335,7 +335,7 @@ module web_user_agent_parse
                     give back text.replace(wua_ver_output, "_", ".")
                 end
             end
-            if wua_ver_char is " " or wua_ver_char is "/" or wua_ver_char is ":" or wua_ver_char is "=" or wua_ver_char is "-" or wua_ver_char is "_" or wua_ver_char is "(" or wua_ver_char is ";" or wua_ver_char is ")" or wua_ver_char is "," then
+            if wua_ver_char is " " or wua_ver_char is "/" or wua_ver_char is ":" or wua_ver_char is "=" or wua_ver_char is "-" or wua_ver_char is "_" or wua_ver_char is "+" or wua_ver_char is "(" or wua_ver_char is ";" or wua_ver_char is ")" or wua_ver_char is "," then
                 set wua_ver_index to wua_ver_index + 1
             else
                 while wua_ver_index < length(lower)
@@ -588,7 +588,7 @@ module web_user_agent_parse
         if _wua_is_bot(lower) then
             give back "bot"
         end
-        if _wua_has_any(lower, ["smarttv", "smart-tv", "smart tv", "hbbtv", "netcast", "appletv", "apple tv", "googletv", "google tv", "crkey", "aftb", "aftm", "afts", "aftt", "fire tv", "bravia", "viera", "android tv", "opera tv", "tizen tv", "webos tv", "philips tv", "samsung tv", "lg tv"]) or _wua_has_token(lower, "roku") or starts_with(lower, "roku") or text.contains(lower, "roku/") or text.contains(lower, "roku ") then
+        if _wua_has_any(lower, ["smarttv", "smart-tv", "smart tv", "hbbtv", "netcast", "appletv", "apple tv", "googletv", "google tv", "crkey", "chromecast", "aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt", "fire tv", "firetv", "bravia", "viera", "android tv", "opera tv", "tizen tv", "webos tv", "philips tv", "samsung tv", "lg tv"]) or _wua_has_token(lower, "roku") or starts_with(lower, "roku") or text.contains(lower, "roku/") or text.contains(lower, "roku ") then
             give back "tv"
         end
         if _wua_has_any(lower, ["playstation", "xbox", "nintendo"]) or _wua_has_token(lower, "switch") then
@@ -792,7 +792,7 @@ module web_user_agent_parse
         while wwa_index >= 0
             set wwa_part to trim(wwa_parts[wwa_index])
             set wwa_lower_part to lowercase(wwa_part)
-            if wwa_part is not "" and wwa_lower_part is not "mobile" and wwa_lower_part is not "touch" and wwa_lower_part is not "nokia" and wwa_lower_part is not "microsoft" and not starts_with(wwa_lower_part, "windows phone") and not starts_with(wwa_lower_part, "windows mobile") and not starts_with(wwa_lower_part, "iemobile") and not starts_with(wwa_lower_part, "android") and not starts_with(wwa_lower_part, "trident/") and not starts_with(wwa_lower_part, "rv:") and not starts_with(wwa_lower_part, "arm") and not _wua_is_version_like(wwa_part) and length(wwa_part) > 1 then
+            if wwa_part is not "" and wwa_lower_part is not "mobile" and wwa_lower_part is not "touch" and wwa_lower_part is not "nokia" and wwa_lower_part is not "microsoft" and wwa_lower_part is not "os" and not starts_with(wwa_lower_part, "os ") and not starts_with(wwa_lower_part, "os/") and not starts_with(wwa_lower_part, "windows phone") and not starts_with(wwa_lower_part, "windows mobile") and not starts_with(wwa_lower_part, "iemobile") and not starts_with(wwa_lower_part, "android") and not starts_with(wwa_lower_part, "trident/") and not starts_with(wwa_lower_part, "rv:") and not starts_with(wwa_lower_part, "arm") and not _wua_is_version_like(wwa_part) and length(wwa_part) > 1 then
                 give back wwa_part
             end
             set wwa_index to wwa_index - 1
@@ -912,6 +912,9 @@ module web_user_agent_parse
         else if text.contains(lower, "apple watch") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Apple Watch"
+        else if _wua_has_any(lower, ["appletv", "apple tv"]) then
+            set wua_dev_brand to "Apple"
+            set wua_dev_model to "Apple TV"
         else if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "iPad"
@@ -954,6 +957,15 @@ module web_user_agent_parse
         else if text.contains(lower, "fire phone") or text.contains(lower, "sd4930ur") then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Fire Phone"
+        else if _wua_has_any(lower, ["fire tv", "firetv"]) or (text.contains(lower, "silk/") and _wua_has_any(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"])) then
+            set wua_dev_brand to "Amazon"
+            set wua_dev_model to "Fire TV"
+        else if text.contains(lower, "crkey") or text.contains(lower, "chromecast") then
+            set wua_dev_brand to "Google"
+            set wua_dev_model to "Chromecast"
+        else if _wua_has_token(lower, "roku") or starts_with(lower, "roku") or text.contains(lower, "roku/") or text.contains(lower, "roku ") then
+            set wua_dev_brand to "Roku"
+            set wua_dev_model to "Roku"
         else if text.contains(lower, "kindle") or (text.contains(lower, "silk/") and not _wua_has_token(lower, "mobile")) then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Kindle"
