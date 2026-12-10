@@ -392,7 +392,7 @@ module media_ppm_raster
     to new_buffer(width, height, background)
         set mpr_width to _mpr_dimension(width, "buffer width")
         set mpr_height to _mpr_dimension(height, "buffer height")
-        if mpr_width * mpr_height > MAX_PIXELS then
+        if mpr_width > math.floor(MAX_PIXELS / mpr_height) then
             _mpr_fail("buffer may contain at most " + to_text(MAX_PIXELS) + " pixels")
         end
         if length(_mpr_buffers) >= MAX_BUFFERS then
@@ -402,7 +402,8 @@ module media_ppm_raster
         if background is not nothing then
             set mpr_fill to _mpr_color(background, "background color")
         end
-        set mpr_pixels to _mpr_repeat_values(mpr_fill, mpr_width * mpr_height)
+        set mpr_pixel_count to mpr_width * mpr_height
+        set mpr_pixels to _mpr_repeat_values(mpr_fill, mpr_pixel_count)
         set mpr_handle to _mpr_new_handle()
         set mpr_buffer to {id: _mpr_next_id, handle: mpr_handle, width: mpr_width, height: mpr_height, pixels: mpr_pixels, background: mpr_fill}
         set _mpr_next_id to _mpr_next_id + 1
