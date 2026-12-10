@@ -251,3 +251,95 @@ errors.
   `[PASS] Package 'sys_semver_parse' passed delta verification (5 test file(s))`.
 - `rb lint` and `rb format --check` on the source and new test file: clean.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 hardening: partial `<` upper-bound parity
+
+Re-verified the package with `ops-core/verify.sh` and preserved every existing
+public API, source path, and test. Differential testing against `node-semver` 7
+found one remaining range-parity gap, which is now fixed.
+
+### Source change
+
+- `_ssp_expand_comparator` now expands a partial `<` comparator with the same
+  `-0` prerelease bound already used by partial `<=`, caret, tilde, and hyphen
+  upper bounds. `<1.2` becomes `<1.2.0-0` and `<1` becomes `<1.0.0-0`, matching
+  npm. Previously these expanded to `<1.2.0` and `<1.0.0`, so another comparator
+  in the same set could admit a boundary prerelease (for example `1.2.0-beta`
+  incorrectly satisfied `<1.2 >=1.2.0-alpha`). Full versions are unchanged:
+  `<1.2.0 >=1.2.0-alpha` still admits `1.2.0-beta`, exactly as npm.
+
+### Tests
+
+Added `tests/sys_semver_parse_slice3_partial_bound_test.rbl` (canonical `.rbl`,
+six tests) covering:
+
+- partial `<` boundary behavior for `<0`, `<0.0`, `<0.1`, `<1`, and `<1.2`,
+  including rejection of boundary prereleases and acceptance of lower releases;
+- partial `<` interaction with prerelease comparators, `<=` partials, and OR
+  unions (including the documented any-branch union collapse);
+- additional malformed version spellings (misplaced separators, doubled
+  operators, internal whitespace, Unicode non-ASCII identifiers, safe-integer
+  overflow) that must be rejected;
+- additional malformed range spellings (bare operators, stacked operators,
+  single pipes, extra hyphen operands, trailing junk);
+- record field precedence (`text`, `prerelease_text`, `build_text`) plus
+  numeric/text identifier normalization;
+- a 500-iteration bounded stress sweep asserting `<1` and `<1.2` membership and
+  that boundary prereleases never leak through.
+
+### Differential verification
+
+- 3,738 curated version/range satisfaction pairs: zero mismatches with
+  `node-semver` 7.
+- 5,500 generated pairs restricted to npm-valid, non-overflowing ranges: zero
+  true/false mismatches after excluding this package's documented `==`
+  convenience acceptance. The remaining ERR/`false` differences came from npm
+  rejecting partial ranges whose incremented minor exceeds the safe integer
+  ceiling, which this package intentionally bounds instead.
+- 395 random comparison pairs: zero mismatches.
+
+### Final verification
+
+- `rb test tests/sys_semver_parse_slice3_partial_bound_test.rbl`: 6/6 passing.
+- Full suite (`rb test` over all seven test files): 95/95 passing.
+- `bash ops-core/verify.sh sys_semver_parse target-repo`: exit 0,
+  `[PASS] Package 'sys_semver_parse' passed delta verification (7 test file(s))`.
+- `rb lint` and `rb format --check` on the modified source and new test file:
+  clean.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 hardening: edge-case and invariant matrix
+
+Added `tests/sys_semver_parse_slice3_edge_matrix_test.rbl` (canonical `.rbl`,
+six tests) as a purely additive hardening layer. No existing source, test, or
+public API was removed or renamed.
+
+### Coverage added
+
+- the full SemVer §11 precedence chain, numeric-versus-text identifier ordering,
+  longer prerelease sequences, hyphen-only identifiers, and build-metadata
+  neutrality in comparisons;
+- npm parity for exact partial caret bounds (`^0`, `^0.0`, `^0.0.1`,
+  `^0.2.3`), tilde bounds (`~0.2.3`, `~1.2.3`), wildcard bounds (`1`, `1.2`),
+  partial `<`/`<=` boundaries, and partial hyphen upper endpoints;
+- additional malformed versions (empty/whitespace, repeated or misplaced dots,
+  doubled `-`/`+`, control separators, non-ASCII identifiers, hexadecimal and
+  exponent spellings, safe-integer overflow) and malformed ranges (bare or
+  stacked operators, single pipes, logical `&&`, extra hyphen operands,
+  trailing junk);
+- bounded, sanitized diagnostics for attacker-controlled comparator tokens
+  (non-ASCII bytes are replaced and the message stays under 300 characters);
+- record metadata normalization for numeric prerelease/build lists, mixed-case
+  identifiers, `v`-prefixed text, and text-versus-list precedence failures;
+- a 400-iteration deterministic stress sweep asserting parse round-trips,
+  strict ordering across six prerelease candidates per base version, and
+  prerelease-admission behavior for intersection ranges.
+
+### Final verification
+
+- `rb test tests/sys_semver_parse_slice3_edge_matrix_test.rbl`: 6/6 passing.
+- Full suite (`rb test` over all eight test files): 101/101 passing.
+- `bash ops-core/verify.sh sys_semver_parse target-repo`: exit 0,
+  `[PASS] Package 'sys_semver_parse' passed delta verification (8 test file(s))`.
+- `rb lint` and `rb format --check` on the new test file: clean.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

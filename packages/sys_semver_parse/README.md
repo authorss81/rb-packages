@@ -98,7 +98,10 @@ single-space forms.
 
 Pre-release versions are only admitted when at least one comparator in the
 matching set names a pre-release with the same `major.minor.patch` tuple, which
-mirrors node-semver and prevents accidental pre-release upgrades.
+mirrors node-semver and prevents accidental pre-release upgrades. Partial
+upper bounds expand the way npm does: `<1.2` becomes `<1.2.0-0` and `<1`
+becomes `<1.0.0-0`, so boundary pre-releases are excluded, while a full
+`<1.2.0` keeps ordinary precedence.
 
 ```redblue
 expect sys_semver_parse.semver_satisfies("1.5.0", "^1.2.3") to be yes
@@ -184,6 +187,9 @@ rb test tests/sys_semver_parse_test.rb
 rb test tests/sys_semver_parse_hardening_test.rbl
 rb test tests/sys_semver_parse_slice2_edge_test.rbl
 rb test tests/sys_semver_parse_slice3_test.rbl
+rb test tests/sys_semver_parse_slice3_hardening_extra_test.rbl
+rb test tests/sys_semver_parse_slice3_partial_bound_test.rbl
+rb test tests/sys_semver_parse_slice3_edge_matrix_test.rbl
 rb test tests/sys_semver_parse_slice4_hardening_test.rbl
 ```
 

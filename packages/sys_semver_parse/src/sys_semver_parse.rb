@@ -585,7 +585,7 @@ module sys_semver_parse
             if _ssp_partial_is_full(partial) then
                 give back [_ssp_comparator("<", partial.major, partial.minor, partial.patch, partial.prerelease_text)]
             end
-            give back [_ssp_lower_bound("<", partial)]
+            give back [_ssp_lower_bound("<", partial, _ssp_bound_prerelease("<"))]
         end
         if op is "<=" then
             if _ssp_partial_is_full(partial) then
