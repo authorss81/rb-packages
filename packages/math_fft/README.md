@@ -112,6 +112,7 @@ rb test tests/math_fft_slice3_edge_test.rbl
 rb test tests/math_fft_slice3_spec_test.rbl
 rb test tests/math_fft_slice3_stress_test.rbl
 rb test tests/math_fft_slice3_extended_hardening_test.rbl
+rb test tests/math_fft_slice3_hardening_extra_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
