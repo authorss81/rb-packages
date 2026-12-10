@@ -486,3 +486,38 @@ source, public API, or test.
   `[PASS] Package 'math_prime_sieve' passed delta verification (21 test file(s))`.
 - `rb lint` and `rb format --check` on the new suite: exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_prime_sieve — Slice 3 Conformance Hardening
+
+Scope: additive Slice 3 conformance follow-up for `pkg-math-180`. The package
+was re-verified with `ops-core/verify.sh` and independently fuzzed against
+separate primality, successor, and factorization reference logic; no source
+blocker or behavioral defect remained. No existing source, public API, or test
+was modified or removed.
+
+## Tests
+
+- `tests/math_prime_sieve_slice3_conformance_test.rbl` — 4 tests:
+  - `nth_prime`, `count_primes`, and the sieve agree by position for every
+    position through `pi(2000) = 303`, including the `1999`/`2003` endpoint
+    split;
+  - `next_prime` is proven to be the minimal prime successor for every value
+    from `0` through `1,000` against the independent sieve list, including the
+    `997 -> 1009` gap;
+  - the repunit family `R2` through `R16` classifies and factorizes exactly,
+    including the above-`10^12` `R13 = 53 * 79 * 265371653` and the mixed
+    above-boundary `R14`, `R15`, and `R16` products, plus package-prefixed
+    rejection of the unsafe repunit-scale value;
+  - cross-boundary perfect powers `1009^4`, `1013^4`, `1019^4`, `1021^4`, and
+    `10007^3` factor exactly through the perfect-square and Pollard-rho paths,
+    with primality, compositeness, largest-factor, and product reconstruction
+    checks.
+
+## Verification (conformance)
+
+- New suite: `4/4` passing.
+- All preserved `.rbl` and `.rb` suites remain passing.
+- `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
+  `[PASS] Package 'math_prime_sieve' passed delta verification (22 test file(s))`.
+- `rb lint` and `rb format --check` on the new suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
