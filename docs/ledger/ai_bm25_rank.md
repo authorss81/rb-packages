@@ -57,12 +57,39 @@ New `tests/ai_bm25_rank_stress_test.rbl` (3 tests):
 - One thousand mixed-score documents with stable ties, monotonic scores, and a
   truncated top-three ranking.
 
+New `tests/ai_bm25_rank_slice3_test.rbl` (12 tests):
+
+- Mixed text and token-list corpora, whitespace/empty query and document
+  tokens, `min_length: 0`, `keep_numbers` filtering in lists and text,
+  stopwords applied after case normalization, numeric/list IDF mismatches,
+  over-large limits, alias optioned behavior, invalid query tokens without
+  corpus mutation, malformed option values across entry points, and Unicode
+  casefolding/punctuation stability.
+
+New `tests/ai_bm25_rank_slice3_edge_test.rbl` (19 tests):
+
+- BM25 formula cross-check, monotonic IDF and term-frequency behavior,
+  document-frequency semantics, text/list terms filtered to one token,
+  whole-number float counts, `min_length` above every token, the numeric limit
+  ceiling, empty-document corpora, stopword-only documents, unknown options,
+  canonical option precedence, reserved-looking stopwords, empty-query
+  validation, the 20000-token and cumulative-character boundaries, and
+  duplicate-document ties.
+
+New `tests/ai_bm25_rank_slice3_extra_test.rbl` (5 tests):
+
+- Whole-number float options (`min_length`, `limit`, `k1`, counts), NUL/CR/VT
+  control-character separators, duplicate query terms counted once during
+  ranking, whitespace-only IDF terms with corpus validation, and canonical
+  `stopwords` precedence over its `stop_words` alias.
+
 ## Verification
 
 - `rb test` per file: original 92/92, canonical 13/13, hardening 21/21,
-  stress 3/3 — all passing.
-- `bash ops-core/verify.sh ai_bm25_rank target-repo` (run from the ops root):
-  exit 0.
+  slice3 12/12, slice3 edge 19/19, slice3 extra 5/5, stress 3/3 — all passing
+  (165 tests across 7 files).
+- `bash ops-core/verify.sh ai_bm25_rank .` (run from the target repo):
+  exit 0 across all 7 test files.
 - `rb lint` passes for the source and all test files.
 
 ## Known limitation
