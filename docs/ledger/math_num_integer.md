@@ -142,3 +142,113 @@ with Python's `math.gcd`/`math.lcm` and an independent extended-Euclid
 implementation. `mod_inverse` is the standard extended Euclidean modular
 inverse. This package is an original pure Redblue implementation with no
 copied upstream source code and no FFI.
+
+# math_num_integer — Slice 3 Hardening Ledger
+
+Package: `packages/math_num_integer` (pkg-math-196)
+Concept: `math_math_num_integer`
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress. All Slice 1 and Slice 2 public APIs,
+test files, and behavior for valid inputs are preserved unchanged. The package
+remains pure Redblue with no C/Rust FFI, native shims, external processes,
+placeholders, or TODOs.
+
+## Source review
+
+No source change was required. The Slice 2 finite-number, whole-number,
+safe-range, lcm-overflow, and coefficient-range guards were re-audited against
+the wider Slice 3 payload matrix and the new ceiling/factor/large-value
+vectors; all existing error paths and exact decimal coefficient handling were
+already correct. `src/math_num_integer.rbl` and its byte-for-byte
+`src/math_num_integer.rb` mirror are untouched, so every earlier caller and
+test sees the same API and results.
+
+Note on non-finite values: Redblue v0.16.1 raises its own catchable
+`Division by zero` error before `1 / 0` or `0 / 0` can yield an IEEE infinity
+or NaN, so those expressions cannot reach the package finite guard as values.
+The Slice 3 suites verify that the core failure is catchable on both argument
+slots of every public entry point, and the existing `_mni_is_finite` guard
+continues to classify ordinary finite numbers and non-number forms directly.
+No `[BLOCKED_BY_CORE]` condition applies because the failure is handled and no
+required package behavior is unavailable.
+
+## New Slice 3 suites
+
+- `tests/math_num_integer_slice3_edge_test.rbl` — 6 tests:
+  - exact factorisation of the safe ceiling `2^53 - 1` into
+    `6361 * 69431 * 20394401`, including gcd/lcm identities, exact
+    extended-gcd coefficients, non-invertibility of shared factors, and a
+    coprime factor inverse;
+  - every power of two from `1` through `2^52`, with exact gcd, lcm, Bezout,
+    modular-inverse range/identity, and expected lcm overflow at the ceiling;
+  - an lcm acceptance/rejection matrix around `2^53 - 1`, even neighbours,
+    powers of two, negative ceiling values, and the prime-factor divisors;
+  - zero, unit, and negation identities for `gcd`, `lcm`, `extended_gcd`,
+    `gcd_lcm`, `is_coprime`, and `mod_inverse`;
+  - canonical modular-inverse range and inverse-of-inverse identities for
+    ceiling units, negative units, powers of two, and factor pairs, plus
+    rejection of non-coprime pairs;
+  - signed-zero (produced as `0 * (0 - 1)`) and integral-value behavior across
+    every public entry point.
+- `tests/math_num_integer_slice3_malformed_test.rbl` — 6 tests:
+  - a wider non-numeric payload matrix (booleans, text forms, lists, records,
+    decimals, bytes) on both slots of every public function;
+  - fractional, unsafe, and far-out-of-range numeric rejection everywhere with
+    post-error recovery;
+  - catchability of core division-by-zero expressions (`1 / 0`, `0 / 0`,
+    negative infinity expressions) through both argument slots of every entry
+    point;
+  - package-prefixed diagnostic labels for `gcd_lcm`, `is_coprime`,
+    `mod_inverse`, whole-number, safe-range, and lcm-overflow failures;
+  - 60 rounds of interleaved overflow, zero-modulus, and non-invertible
+    failures followed by valid results to confirm no state corruption;
+  - direct finite-guard coverage for finite values and non-number forms.
+- `tests/math_num_integer_slice3_spec_test.rbl` — 6 tests:
+  - the Fibonacci gcd identity `gcd(F_m, F_n) = F_gcd(m,n)` across a `21 x 21`
+    reference grid, with lcm product and Bezout reconstruction;
+  - the prime factorisation of the safe ceiling and all quotient/factor
+    gcd/lcm relationships;
+  - independent extended-gcd coefficient vectors including `(123456789,
+    1000000007)` and `(2^53 - 1, 7)`, plus signed and zero cases;
+  - independent modular-inverse vectors including `7`, `3`, `-3`, and
+    `2^53 - 2` modulo `2^53 - 1`, and negative moduli;
+  - consecutive-coprime, multiple, square, and zero identities for `1..200`
+    and `1..100`;
+  - `gcd_lcm`/`is_coprime` agreement with `gcd`/`lcm` on signed reference
+    pairs including ceiling factors.
+- `tests/math_num_integer_slice3_stress_test.rbl` — 4 tests:
+  - a complete signed grid from `-40` through `40` checking gcd symmetry,
+    sign invariance, divisibility, lcm product identity, Bezout
+    reconstruction, and coprimality;
+  - a modular-inverse sweep over 32 prime and composite moduli and 81 signed
+    candidates, checking canonical range, inverse-of-inverse, negative
+    modulus equivalence, decimal remainder identity, and non-coprime rejection;
+  - a 200-iteration deterministic two-seed Park–Miller LCG sweep over large
+    values near the safe ceiling, validating gcd, exact Bezout, lcm
+    acceptance/overflow, and prime-modulus inverses;
+  - a ceiling factor lattice and `0..30` neighbour sweep validating gcd
+    divisor identities, exact Bezout, lcm overflow, and coprimality.
+
+## Verification (Slice 3)
+
+- `bash ops-core/verify.sh math_num_integer target-repo` (run from the ops
+  workspace root): exit 0,
+  `[PASS] Package 'math_num_integer' passed delta verification (12 test file(s))`.
+- Test totals: 157/157 passing across the original 45-test `.rb` suite, its
+  canonical 45-test `.rbl` mirror, the preserved Slice 2 suites, and the 22 new
+  Slice 3 tests.
+- `rb lint` on the canonical source and all `.rbl` suites: exit 0.
+- `rb format --check` on the canonical source and all `.rbl` suites: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution (Slice 3)
+
+The gcd, lcm, and extended-gcd semantics continue to follow the
+battle-proven `num-integer` crate (MIT OR Apache-2.0),
+https://github.com/rust-num/num-integer. Slice 3 reference values were
+independently generated with Python's `math.gcd`/`math.lcm`, an independent
+extended-Euclid implementation, the Fibonacci gcd identity, and the prime
+factorisation `2^53 - 1 = 6361 * 69431 * 20394401`. This package remains an
+original pure Redblue implementation with no copied upstream source code and
+no FFI.

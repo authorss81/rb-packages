@@ -53,7 +53,7 @@ module math_num_integer
     end
     to _mni_abs(value)
         if value < 0 then
-            give back 0 - value
+            give back _mni_normalize_zero(0 - value)
         end
         give back _mni_normalize_zero(value)
     end
@@ -94,6 +94,7 @@ module math_num_integer
         set mni_lcm_b to _mni_abs(mni_lcm_second)
         set mni_lcm_divisor to _mni_gcd_positive(mni_lcm_a, mni_lcm_b)
         set mni_lcm_reduced to math.floor(mni_lcm_a / mni_lcm_divisor)
+        set mni_lcm_reduced to _mni_require_whole(mni_lcm_reduced, "lcm intermediate")
         set mni_lcm_value to decimal.from_number(mni_lcm_reduced) * decimal.from_number(mni_lcm_b)
         give back _mni_decimal_to_number(mni_lcm_value, "lcm")
     end
@@ -149,12 +150,21 @@ module math_num_integer
         if mni_mi_inverse < 0 then
             set mni_mi_inverse to mni_mi_inverse + mni_mi_m
         end
-        give back mni_mi_inverse
+        give back _mni_normalize_zero(mni_mi_inverse)
     end
     to gcd_lcm(first, second)
-        set mni_gl_gcd to gcd(first, second)
-        set mni_gl_lcm to lcm(first, second)
-        give back {gcd: mni_gl_gcd, lcm: mni_gl_lcm}
+        set mni_gl_first to _mni_require_whole(first, "first")
+        set mni_gl_second to _mni_require_whole(second, "second")
+        set mni_gl_gcd to _mni_gcd_positive(mni_gl_first, mni_gl_second)
+        if mni_gl_first is 0 or mni_gl_second is 0 then
+            give back {gcd: mni_gl_gcd, lcm: 0}
+        end
+        set mni_gl_a to _mni_abs(mni_gl_first)
+        set mni_gl_b to _mni_abs(mni_gl_second)
+        set mni_gl_reduced to math.floor(mni_gl_a / mni_gl_gcd)
+        set mni_gl_reduced to _mni_require_whole(mni_gl_reduced, "lcm intermediate")
+        set mni_gl_lcm_value to decimal.from_number(mni_gl_reduced) * decimal.from_number(mni_gl_b)
+        give back {gcd: mni_gl_gcd, lcm: _mni_decimal_to_number(mni_gl_lcm_value, "lcm")}
     end
     to is_coprime(first, second)
         if gcd(first, second) is 1 then
