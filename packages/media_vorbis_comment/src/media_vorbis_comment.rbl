@@ -559,6 +559,9 @@ module media_vorbis_comment
                 _mvc_fail("block_too_large", "serialized Vorbis comment block exceeds " + to_text(MVC_MAX_BLOCK_BYTES) + " bytes")
             end
         end
+        if length(mvc_sv_output) > MVC_MAX_BLOCK_BYTES then
+            _mvc_fail("block_too_large", "serialized Vorbis comment block exceeds " + to_text(MVC_MAX_BLOCK_BYTES) + " bytes")
+        end
         give back mvc_sv_output
     end
     to build_vorbis_comment(vendor, comments)

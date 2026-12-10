@@ -713,3 +713,67 @@ test "duplicate user comment keys preserve insertion order and byte identity"
     expect parsed.comments[2] to be "TITLE=First"
     expect V.serialize_vorbis_comment(parsed) to be block
 end
+test "validator and reader reject non-byte inputs and truncated multibyte suffixes"
+    import media_vorbis_comment to V
+    expect V.validate_utf8(nothing) to be no
+    expect V.validate_utf8({vendor: "v"}) to be no
+    set truncated_vendor to V.try_validate_utf8([65, 226, 130])
+    expect truncated_vendor.ok to be no
+    expect truncated_vendor.error_code to be "truncated_utf8"
+    expect truncated_vendor.position to be 1
+    set truncated_comment to [1, 0, 0, 0, 118, 1, 0, 0, 0, 2, 0, 0, 0, 226, 130]
+    set parsed to V.parse_vorbis_comment(truncated_comment)
+    expect parsed.ok to be no
+    expect parsed.error_code to be "invalid_comment_utf8"
+    expect parsed.utf8_error_code to be "truncated_utf8"
+    expect parsed.comment_index to be 0
+    expect parsed.comment_length to be 2
+    set text_offset to V.try_read_little_u32("ABCD", 5)
+    expect text_offset.ok to be no
+    expect text_offset.error_code to be "truncated_length"
+    expect text_offset.available to be 0
+end
+test "UTF-8 boundary sequences are accepted and their overlong neighbours rejected"
+    import media_vorbis_comment to V
+    expect V.validate_utf8([194, 128]) to be yes
+    expect V.validate_utf8([223, 191]) to be yes
+    expect V.validate_utf8([224, 160, 128]) to be yes
+    expect V.validate_utf8([239, 191, 191]) to be yes
+    expect V.validate_utf8([240, 144, 128, 128]) to be yes
+    expect V.validate_utf8([244, 143, 191, 191]) to be yes
+    expect V.validate_utf8([224, 159, 191]) to be no
+    expect V.validate_utf8([237, 160, 128]) to be no
+    expect V.validate_utf8([240, 143, 191, 191]) to be no
+    expect V.validate_utf8([244, 144, 128, 128]) to be no
+    expect V.validate_utf8([245, 128, 128, 128]) to be no
+end
+test "record aliases and byte-list helpers round-trip the same block"
+    import media_vorbis_comment to V
+    set block to V.serialize_vorbis_comment({vendor: "v", user_comments: ["A=1", "B=2"]})
+    expect block to be V.serialize_vorbis_comment("v", ["A=1", "B=2"])
+    expect V.vendor_string({vendor: [118]}) to be "v"
+    expect V.user_comments({comments: [[65, 61, 49]]}) to be ["A=1"]
+    expect V.comment_count({user_comments: ["A=1", "B=2", "C=3"]}) to be 3
+    set parsed to V.parse_vorbis_comment(block)
+    expect V.vendor_string(parsed) to be "v"
+    expect V.user_comments(parsed) to be ["A=1", "B=2"]
+    expect V.comment_count(parsed) to be 2
+    expect V.serialize_vorbis_comment(parsed) to be block
+end
+test "comment counts at the length-prefix boundary parse or overflow precisely"
+    import media_vorbis_comment to V
+    set exact to [1, 0, 0, 0, 118, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set parsed to V.parse_vorbis_comment(exact)
+    expect parsed.ok to be yes
+    expect parsed.comment_count to be 2
+    expect parsed.comments to be ["", ""]
+    expect parsed.next to be length(exact)
+    set short_by_one to [1, 0, 0, 0, 118, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set overflow to V.parse_vorbis_comment(short_by_one)
+    expect overflow.ok to be no
+    expect overflow.error_code to be "comment_count_overflow"
+    expect overflow.comment_count to be 2
+    expect overflow.available to be 7
+    expect overflow.needed to be 8
+    expect overflow.overflow to be yes
+end

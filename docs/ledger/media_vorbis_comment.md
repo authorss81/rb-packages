@@ -43,7 +43,7 @@ trigger unbounded list allocation.
 
 ## Tests
 
-`tests/media_vorbis_comment_test.rbl` — 42 tests covering:
+`tests/media_vorbis_comment_test.rbl` — 46 tests covering:
 
 - `read_little_u32` at every byte position, text input, offsets, the full
   32-bit boundary, truncation, negative offsets, and malformed bytes.
@@ -90,11 +90,19 @@ trigger unbounded list allocation.
 - An invalid four-byte UTF-8 continuation in a later comment reporting that
   comment's own index and offset, and duplicate comment keys preserving exact
   insertion order and byte identity through a round-trip.
+- Non-byte validator inputs rejected cleanly, a truncated multibyte suffix
+  inside a comment reporting `truncated_utf8` at that comment's position, and a
+  text buffer read past its end returning a structured truncation error.
+- Exact UTF-8 boundary sequences (U+0080, U+07FF, U+0800, U+FFFF, U+10000,
+  U+10FFFF) accepted while their overlong and out-of-range neighbours are
+  rejected, record aliases/byte-list helpers round-tripping one canonical block,
+  and a two-comment count that parses at the exact eight-byte prefix boundary
+  but overflows when one prefix byte is missing.
 
 ## Verification
 
 - `rb test tests/media_vorbis_comment_test.rbl` from the package directory:
-  42/42 passing, exit 0.
+  46/46 passing, exit 0.
 - `ops-core/verify.sh media_vorbis_comment` exits 0.
 - No `[BLOCKED_BY_CORE]` items. No FFI, native shims, placeholders, or TODOs.
 
