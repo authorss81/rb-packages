@@ -42,6 +42,9 @@ module cli_esc_seq
         give back value
     end
     to _ces_is_escape_at(source, index, count)
+        if index < 0 or index >= count then
+            give back no
+        end
         set ces_ie_byte to source[index]
         if ces_ie_byte is ESC_BYTE then
             give back yes
@@ -56,6 +59,9 @@ module cli_esc_seq
     end
     to _ces_skip_csi(source, start, count)
         set ces_sc_index to start
+        if ces_sc_index < 0 then
+            set ces_sc_index to 0
+        end
         while ces_sc_index < count
             set ces_sc_byte to source[ces_sc_index]
             if ces_sc_byte >= CSI_FINAL_MIN_BYTE and ces_sc_byte <= FINAL_MAX_BYTE then
@@ -70,6 +76,9 @@ module cli_esc_seq
     end
     to _ces_skip_string(source, start, count, allow_bel)
         set ces_ss_index to start
+        if ces_ss_index < 0 then
+            set ces_ss_index to 0
+        end
         while ces_ss_index < count
             set ces_ss_byte to source[ces_ss_index]
             if allow_bel and ces_ss_byte is BEL_BYTE then
@@ -102,6 +111,9 @@ module cli_esc_seq
         give back start
     end
     to _ces_skip_escape(source, start, count)
+        if start < 0 then
+            set start to 0
+        end
         set ces_se_index to start + 1
         if ces_se_index >= count then
             give back count
@@ -135,28 +147,51 @@ module cli_esc_seq
         if start >= count then
             give back count
         end
+        if start < 0 then
+            set start to 0
+        end
         set ces_sa_byte to source[start]
         if ces_sa_byte is ESC_BYTE then
-            give back _ces_skip_escape(source, start, count)
+            set ces_sa_end to _ces_skip_escape(source, start, count)
+            if ces_sa_end <= start then
+                give back start + 1
+            end
+            give back ces_sa_end
         end
         if ces_sa_byte is not C1_LEAD_BYTE then
             give back start
         end
         if start + 1 >= count then
-            give back start
+            give back start + 1
         end
         set ces_sa_next to source[start + 1]
         if ces_sa_next is C1_CSI_BYTE then
-            give back _ces_skip_csi(source, start + 2, count)
+            set ces_sa_end to _ces_skip_csi(source, start + 2, count)
+            if ces_sa_end <= start then
+                give back start + 2
+            end
+            give back ces_sa_end
         end
         if ces_sa_next is C1_SS3_BYTE then
-            give back _ces_skip_ss3(source, start + 2, count)
+            set ces_sa_end to _ces_skip_ss3(source, start + 2, count)
+            if ces_sa_end <= start then
+                give back start + 2
+            end
+            give back ces_sa_end
         end
         if ces_sa_next is C1_OSC_BYTE then
-            give back _ces_skip_string(source, start + 2, count, yes)
+            set ces_sa_end to _ces_skip_string(source, start + 2, count, yes)
+            if ces_sa_end <= start then
+                give back start + 2
+            end
+            give back ces_sa_end
         end
         if ces_sa_next is C1_DCS_BYTE or ces_sa_next is C1_SOS_BYTE or ces_sa_next is C1_PM_BYTE or ces_sa_next is C1_APC_BYTE then
-            give back _ces_skip_string(source, start + 2, count, no)
+            set ces_sa_end to _ces_skip_string(source, start + 2, count, no)
+            if ces_sa_end <= start then
+                give back start + 2
+            end
+            give back ces_sa_end
         end
         give back start + 2
     end
