@@ -191,6 +191,13 @@ required package behavior is unavailable.
     rejection of non-coprime pairs;
   - signed-zero (produced as `0 * (0 - 1)`) and integral-value behavior across
     every public entry point.
+- `tests/math_num_integer_slice3_hardening_extra_test.rbl` — 5 tests:
+  - `gcd_lcm` and `is_coprime` malformed-input rejection with recovery;
+  - negative-modulus modular inverses and zero-modulus/non-invertible
+    rejection around the safe ceiling;
+  - exact `lcm` acceptance/rejection at `2^53 - 1` neighbours and signed
+    Bezout reconstruction over ceiling values;
+  - mixed-sign and signed-zero normalization across every public entry point.
 - `tests/math_num_integer_slice3_malformed_test.rbl` — 6 tests:
   - a wider non-numeric payload matrix (booleans, text forms, lists, records,
     decimals, bytes) on both slots of every public function;
@@ -229,14 +236,36 @@ required package behavior is unavailable.
     acceptance/overflow, and prime-modulus inverses;
   - a ceiling factor lattice and `0..30` neighbour sweep validating gcd
     divisor identities, exact Bezout, lcm overflow, and coprimality.
+- `tests/math_num_integer_slice3_adversarial_test.rbl` — 4 tests:
+  - coprime ceiling divisor products reassembling `2^53 - 1` through exact
+    `lcm`, including signed Bezout reconstruction and `gcd_lcm` agreement;
+  - near-ceiling coprime `lcm` rejection together with even/divisible
+    neighbour acceptance;
+  - modular-inverse rejection of aligned multiples and acceptance of
+    equivalent positive and negative residues, including modulus `1`, `-1`,
+    and `2`;
+  - a complete `1..12` triple grid proving gcd/lcm associativity and
+    `gcd_lcm`/`is_coprime` agreement, plus signed ceiling factor identities.
+- `tests/math_num_integer_slice3_contract_test.rbl` — 3 tests:
+  - shared high powers such as `3 * 2^51` and `3 * 2^50` keep exact gcd, lcm,
+    `gcd_lcm`, coprimality, and decimal Bezout identities, while two
+    high-power pairs with an overflowing lcm are rejected by both `lcm` and
+    `gcd_lcm`;
+  - near-ceiling divisibility chains with small quotients up to `16` confirm
+    gcd equals the divisor, lcm equals the large multiple, signed variants
+    agree, and extended-gcd coefficients reconstruct the divisor exactly;
+  - composite moduli `72`, `120`, `1000`, `3120`, and `65536` are exercised
+    with signed residues, pinning reference inverses, canonical range,
+    inverse-of-inverse normalisation, negative-modulus equivalence, exact
+    decimal product identity, and non-coprime rejection.
 
 ## Verification (Slice 3)
 
 - `bash ops-core/verify.sh math_num_integer target-repo` (run from the ops
   workspace root): exit 0,
-  `[PASS] Package 'math_num_integer' passed delta verification (12 test file(s))`.
-- Test totals: 157/157 passing across the original 45-test `.rb` suite, its
-  canonical 45-test `.rbl` mirror, the preserved Slice 2 suites, and the 22 new
+  `[PASS] Package 'math_num_integer' passed delta verification (15 test file(s))`.
+- Test totals: 169/169 passing across the original 45-test `.rb` suite, its
+  canonical 45-test `.rbl` mirror, the preserved Slice 2 suites, and the 34 new
   Slice 3 tests.
 - `rb lint` on the canonical source and all `.rbl` suites: exit 0.
 - `rb format --check` on the canonical source and all `.rbl` suites: exit 0.

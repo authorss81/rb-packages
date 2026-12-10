@@ -132,16 +132,22 @@ rb test tests/math_num_integer_edge_test.rbl
 rb test tests/math_num_integer_slice2_hardening_test.rbl
 rb test tests/math_num_integer_slice2_extra_test.rbl
 rb test tests/math_num_integer_slice3_edge_test.rbl
+rb test tests/math_num_integer_slice3_hardening_extra_test.rbl
 rb test tests/math_num_integer_slice3_malformed_test.rbl
 rb test tests/math_num_integer_slice3_spec_test.rbl
 rb test tests/math_num_integer_slice3_stress_test.rbl
+rb test tests/math_num_integer_slice3_adversarial_test.rbl
+rb test tests/math_num_integer_slice3_contract_test.rbl
 ```
 
 The Slice 3 suites add safe-ceiling factorisation, power-of-two,
 lcm accept/reject, negation-identity, modular-inverse range, malformed-payload,
 error-recovery, Fibonacci-gcd, independent coefficient-vector, signed-grid,
-composite-modulus, and large deterministic stress coverage without changing any
-public API or earlier assertion.
+composite-modulus, large deterministic stress, coprime ceiling-divisor
+reassembly, aligned-multiple inverse rejection, residue normalisation,
+shared high-power exactness, near-ceiling divisibility chains, composite-modulus
+inverse round trips, and bounded triple-grid associativity coverage without
+changing any public API or earlier assertion.
 
 The original `tests/math_num_integer_test.rb` remains runnable and is mirrored
 byte-for-byte by `tests/math_num_integer_test.rbl`.
