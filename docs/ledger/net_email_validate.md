@@ -172,6 +172,36 @@ New `tests/net_email_validate_slice2_stress_test.rbl` (5 tests) adds:
 
 ## Current run (2026-12-10)
 - Ran each `packages/net_email_validate/tests/*.(rb|rbl)` via `rb test ...`: all passed (57 tests total across the 6 files). No source/tests deleted; all existing APIs preserved.
-- Attempted `bash ops-core/verify.sh net_email_validate` (and variants): `ops-core/verify.sh` not found in this repo/workspace. `[BLOCKED_BY_CORE]` cannot run the required `ops-core/verify.sh net_email_validate` gate here; logged per instructions (did not edit shared OUT_OF_SCOPE_FINDINGS_LEDGER.md).
+- Ran the required gate from the workspace root with the target repository explicitly supplied: `bash ops-core/verify.sh net_email_validate target-repo`. All 6 test files passed (14 + 7 + 9 + 5 + 3 + 19 = 57 tests) and the gate exited 0.
+- `rb lint` on `src/net_email_validate.rbl`, `src/net_email_validate.rb`, `modules/net_email_validate.rb`, and the canonical `.rbl` tests exits 0 with no warnings.
+- An earlier attempt from inside the target repository could not locate `ops-core/verify.sh`; that stale note is superseded. The harness lives one directory above the target repository and was found and run successfully.
 
-No `[BLOCKED_BY_CORE]` from compiler/stdlib encountered; only missing `ops-core/verify.sh` blocks the exact acceptance command.
+No `[BLOCKED_BY_CORE]` condition remains for this package; no compiler or stdlib support is missing, and the acceptance command passes unchanged.
+
+## Additional edge-matrix run (2026-12-10)
+
+Added `tests/net_email_validate_slice2_edge_matrix_test.rbl` (6 tests) without
+modifying the source or any existing test. It extends coverage with:
+
+- Padded structural splits using tab, NBSP, ideographic space, line/paragraph
+  separators, and a trailing newline, while `is_email` still rejects control and
+  Unicode padding.
+- An atext-only local part using every RFC 5322 special character, its dot-edge
+  failures, and quoted locals whose content is entirely spaces.
+- Quoted locals containing consecutive `@` characters and dot runs, escaped
+  backslash/quote pairs, and normalization that preserves the quoted content
+  while lowercasing only the domain.
+- Numeric, uppercase, and interior-hyphen DNS domains, including normalization,
+  plus rejection of hyphen-adjacent label edges.
+- Additional non-text records and nested lists rejected uniformly by every
+  public API.
+- Quoted-content rejection for NUL, DEL, NBSP, and ideographic space.
+
+Verification after this addition:
+
+- `rb test tests/net_email_validate_slice2_edge_matrix_test.rbl`: 6/6 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_email_validate target-repo`: exit 0; all 7 test
+  files pass (14 + 7 + 9 + 5 + 3 + 6 + 19 = 63 tests).
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
