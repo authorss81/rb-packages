@@ -161,6 +161,7 @@ rb test tests/media_color_convert_stress_test.rbl
 rb test tests/media_color_convert_slice3_test.rbl
 rb test tests/media_color_convert_slice3_extra_test.rbl
 rb test tests/media_color_convert_slice3_gap_test.rbl
+rb test tests/media_color_convert_edge_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -180,3 +181,7 @@ prefix form, positional/list/record HSL equivalence, fractional percentage
 rounding anchors, multi-turn and negative hue normalization, additional WCAG
 reference pairs and threshold bands, strict fractional channel/percentage
 boundaries, and a hostile nested-value corpus for the validation predicates.
+The 6 edge tests pin canonical primary/secondary sector anchors, exact WCAG
+primary luminance coefficients, the AA contrast boundary between adjacent
+grays, whitespace-wrapped mixed-case short prefixes, neutral-gray HSL
+invariants, and exhaustive 256-gray hex/HSL round trips.

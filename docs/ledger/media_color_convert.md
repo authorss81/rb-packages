@@ -67,13 +67,24 @@ The new tests lock these behaviors down rather than altering them.
     symmetry, identity, and monotonic decrease;
   - 1452-point HSL hue × saturation × lightness grid checking channel range
     and RGB round-trip stability.
+- `tests/media_color_convert_edge_test.rbl` — 6 additional tests:
+  - HSL sector boundaries for canonical primaries/secondaries, including
+    wrapped full turns and negative/second-turn hues in record and list form;
+  - exact WCAG primary luminance coefficients and black/white endpoints;
+  - the WCAG AA contrast boundary between adjacent grays `#767676`/`#777777`;
+  - whitespace-wrapped mixed-case `#`/`0x`/`0X` shorthand acceptance and
+    four/eight-digit/odd-length rejection;
+  - neutral-gray HSL invariants (zero hue/saturation, exact lightness,
+    HSL/hex/RGB round trips);
+  - exhaustive 256-gray hex and HSL round trips.
 
 ## Verification
 
 - `rb test tests/media_color_convert_test.rb`: 44/44 passing (preserved).
 - `rb test tests/media_color_convert_hardening_test.rbl`: 14/14 passing.
 - `rb test tests/media_color_convert_stress_test.rbl`: 5/5 passing.
-- `rb lint` passes for the source and both new test files.
+- `rb test tests/media_color_convert_edge_test.rbl`: 6/6 passing.
+- `rb lint` passes for the source and all test files.
 - `bash ops-core/verify.sh media_color_convert <target-repo>`: exit 0,
   `[PASS] Package 'media_color_convert' passed delta verification`.
 - No `[BLOCKED_BY_CORE]` items.
