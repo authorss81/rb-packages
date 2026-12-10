@@ -451,6 +451,12 @@ module media_image_resize
         give back mir_angle
     end
     to _mir_rotate_free(image, angle, expand, background)
+        if not _mir_is_finite(angle) then
+            _mir_fail("angle must be a finite number")
+        end
+        if not (expand is yes or expand is no) then
+            _mir_fail("expand must be yes or no")
+        end
         set mir_radians to angle * MIR_PI / 180
         set mir_cos to math.cos(mir_radians)
         set mir_sin to math.sin(mir_radians)

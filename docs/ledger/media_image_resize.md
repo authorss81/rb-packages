@@ -214,3 +214,29 @@ without changing the source or removing any existing test:
 - The suite documents the existing ambiguity rule for `pixels` fields whose
   flat length equals the pixel count and confirms the preferred interpretation.
 - No behavior changed and no `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 continuation: regression coverage
+
+A further audit added one regression suite and a small defensive guard without
+removing or changing any public API or existing test:
+
+- `src/media_image_resize.rbl` (mirrored to the preserved `.rb` file) now has
+  `_mir_rotate_free` validate that `angle` is finite and that `expand` is
+  exactly `yes` or `no` before doing trigonometry or allocating output. The
+  public `rotate_image` path already normalizes and validates both arguments,
+  so results for valid callers are unchanged; the guard only turns reachable
+  private-helper misuse into a package-prefixed error instead of NaN output or
+  silent off-canvas sampling.
+- `tests/media_image_resize_slice3_regression_test.rbl` — 8 tests: prime and
+  single-line 1×N / N×1 / odd-size images through nearest, bilinear, crop, and
+  quarter-turn round trips; full and multiple revolutions returning exact
+  copies; crop clipping and row-major ordering at every origin with in-bounds
+  and oversized rectangles; default rotation backgrounds matching explicit
+  zero backgrounds for scalar and RGB images; bilinear outputs staying inside
+  the source value range across five target shapes; row-list and flat-record
+  inputs agreeing for resize, crop, arbitrary rotation, and quarter turns;
+  malformed dimensions, origins, angles, expansion flags, and backgrounds all
+  producing package-prefixed errors; and the defensive rotation helper guard.
+- `bash ops-core/verify.sh media_image_resize target-repo` continues to exit 0
+  with all suites passing.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
