@@ -518,6 +518,12 @@ module web_html_sanitize
     end
 
     to _whs_unescape(value)
+        // Most text has no character references; return it without walking a
+        // character at a time. When an ampersand exists the reference scanner
+        // below handles it.
+        if not text.contains(value, "&") then
+            give back value
+        end
         set whs_unescape_output to ""
         set whs_unescape_index to 0
         while whs_unescape_index < length(value)
@@ -584,6 +590,26 @@ module web_html_sanitize
 
     to _whs_escape_attr_text(value)
         set whs_eattr_source to _whs_text(value, "attribute value")
+        // Ordered replacement handles every special character in a few linear
+        // scans. None of the replacements introduces a byte that a later pass
+        // rewrites, so the result matches the character loop exactly.
+        set whs_eattr_fast to text.replace(whs_eattr_source, "&", "&amp;")
+        set whs_eattr_fast to text.replace(whs_eattr_fast, "<", "&lt;")
+        set whs_eattr_fast to text.replace(whs_eattr_fast, ">", "&gt;")
+        set whs_eattr_fast to text.replace(whs_eattr_fast, "\"", "&quot;")
+        set whs_eattr_fast to text.replace(whs_eattr_fast, "'", "&#x27;")
+        if not text.contains(whs_eattr_fast, WHS_REPLACEMENT) then
+            set whs_eattr_needs_loop to no
+            for each whs_eattr_byte in bytes.from_text(whs_eattr_fast)
+                if whs_eattr_byte < 32 or whs_eattr_byte is 127 then
+                    set whs_eattr_needs_loop to yes
+                    break
+                end
+            end
+            if whs_eattr_needs_loop is no then
+                give back whs_eattr_fast
+            end
+        end
         set whs_eattr_output to ""
         set whs_eattr_index to 0
         while whs_eattr_index < length(whs_eattr_source)
@@ -596,21 +622,12 @@ module web_html_sanitize
 
     to _whs_escape_text(value)
         set whs_etext_source to _whs_text(value, "text")
-        set whs_etext_output to ""
-        set whs_etext_index to 0
-        while whs_etext_index < length(whs_etext_source)
-            set whs_etext_character to text.slice(whs_etext_source, whs_etext_index, 1)
-            if whs_etext_character is "&" then
-                set whs_etext_output to whs_etext_output + "&amp;"
-            else if whs_etext_character is "<" then
-                set whs_etext_output to whs_etext_output + "&lt;"
-            else if whs_etext_character is ">" then
-                set whs_etext_output to whs_etext_output + "&gt;"
-            else
-                set whs_etext_output to whs_etext_output + whs_etext_character
-            end
-            set whs_etext_index to whs_etext_index + 1
-        end
+        // The three text escapes never introduce a character that the next
+        // pass would rewrite, so ordered replacement is equivalent to the
+        // character loop and runs in a few linear scans instead.
+        set whs_etext_output to text.replace(whs_etext_source, "&", "&amp;")
+        set whs_etext_output to text.replace(whs_etext_output, "<", "&lt;")
+        set whs_etext_output to text.replace(whs_etext_output, ">", "&gt;")
         give back whs_etext_output
     end
 
@@ -1410,8 +1427,15 @@ module web_html_sanitize
         while whs_strip_index < whs_strip_total
             set whs_strip_character to text.slice(whs_strip_source, whs_strip_index, 1)
             if whs_strip_character is not "<" then
-                set whs_strip_output to whs_strip_output + whs_strip_character
-                set whs_strip_index to whs_strip_index + 1
+                set whs_strip_tail to _whs_slice(whs_strip_source, whs_strip_index, whs_strip_total - whs_strip_index)
+                set whs_strip_next_lt to text.index_of(whs_strip_tail, "<")
+                if whs_strip_next_lt is nothing then
+                    set whs_strip_output to whs_strip_output + whs_strip_tail
+                    set whs_strip_index to whs_strip_total
+                else
+                    set whs_strip_output to whs_strip_output + text.slice(whs_strip_tail, 0, whs_strip_next_lt)
+                    set whs_strip_index to whs_strip_index + whs_strip_next_lt
+                end
             else
                 if _whs_slice(whs_strip_source, whs_strip_index, 4) is "<!--" then
                     set whs_strip_index to _whs_skip_comment(whs_strip_source, whs_strip_index)
