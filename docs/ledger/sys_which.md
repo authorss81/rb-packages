@@ -135,3 +135,36 @@ the exact 40-hop directory-chain case in the Slice 3 spec suite.
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.
+
+## Slice 2 remediation (auto-remediation)
+
+The previous worker exited without editing files. This pass verified the
+existing Slice 2/Slice 3 implementation and suites with `ops-core/verify.sh`
+before making changes; no remaining blocker was found, so all working source,
+APIs, manifests and earlier tests were preserved unchanged.
+
+### New canonical test suite
+
+- `tests/sys_which_slice2_remediation_test.rbl` — 10 additive tests covering
+  explicit-null rejection for every metadata alias (`kind`/`type`,
+  `mode`/`permissions`, `executable`/`is_executable`/`x`, `exists`,
+  `directory`/`is_directory`/`dir`, and symlink `target`/`destination`/
+  `points_to`); path/kind/mode/executable alias precedence; symlink targets
+  whose final component is `.`/`..` or whose target is a root; whitespace and
+  `0o`/`0O` mode text boundaries; special-file kinds; wrapper versus
+  single-entry versus record-map precedence; environment alias precedence;
+  case-sensitive normalized map keys; duplicate-path first-wins behavior; and
+  long empty-entry PATH runs.
+
+No source change was required. No existing test, public API, manifest or module
+entry point was removed or modified.
+
+### Verification
+
+- `rb test tests/sys_which_slice2_remediation_test.rbl`: 10/10 passing, exit 0.
+- All earlier suites remain passing unchanged.
+- `ops-core/verify.sh sys_which`: exit 0,
+  `[PASS] Package 'sys_which' passed delta verification (15 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.
