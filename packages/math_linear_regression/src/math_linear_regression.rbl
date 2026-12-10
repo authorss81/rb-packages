@@ -234,6 +234,11 @@ module math_linear_regression
         give back _lr_fail("expected a fitted model")
     end
 
+    to _lr_apply_x(slope, intercept, x_value)
+        set lr_ax_x to _lr_require_number(x_value, "x value")
+        give back _lr_require_result(slope * lr_ax_x + intercept, "prediction")
+    end
+
     to _lr_apply(slope, intercept, value)
         if is_list(value) then
             set lr_ap_out to []
@@ -242,17 +247,17 @@ module math_linear_regression
                     set lr_ap_out to push(lr_ap_out, _lr_require_result(slope * lr_ap_item + intercept, "prediction"))
                 else
                     set lr_ap_point to _lr_point(lr_ap_item)
-                    set lr_ap_out to push(lr_ap_out, _lr_require_result(slope * lr_ap_point.x + intercept, "prediction"))
+                    set lr_ap_out to push(lr_ap_out, _lr_apply_x(slope, intercept, lr_ap_point.x))
                 end
             end
             give back lr_ap_out
         end
         if is_record(value) then
             if _lr_has(value, "x") then
-                give back _lr_require_result(slope * _lr_require_number(value.x, "x value") + intercept, "prediction")
+                give back _lr_apply_x(slope, intercept, value.x)
             end
         end
-        give back _lr_require_result(slope * _lr_require_number(value, "x value") + intercept, "prediction")
+        give back _lr_apply_x(slope, intercept, value)
     end
 
     to _lr_r2(actual, predicted)

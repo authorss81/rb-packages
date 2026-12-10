@@ -145,10 +145,14 @@ deterministic stress files. The Slice 3 additions are
 `tests/math_linear_regression_slice3_extra_hardening_test.rbl`,
 `tests/math_linear_regression_slice3_stress_test.rbl`,
 `tests/math_linear_regression_slice3_final_hardening_test.rbl`,
-`tests/math_linear_regression_slice3_overflow_affine_test.rbl`, and
-`tests/math_linear_regression_slice3_spec_edge_test.rbl`. The original
-`.rb` test file is preserved and still passes alongside the `.rbl` files. Run
-every file from this directory with:
+`tests/math_linear_regression_slice3_overflow_affine_test.rbl`,
+`tests/math_linear_regression_slice3_spec_edge_test.rbl`, and
+`tests/math_linear_regression_slice3_prediction_consistency_test.rbl`. The
+last suite locks the scalar-versus-list point-record contract and drives the
+largest representable finite magnitudes through fitting, prediction, and the
+coefficient of determination. The original `.rb` test file is preserved and
+still passes alongside the `.rbl` files. Run every file from this directory
+with:
 
 ```bash
 for f in tests/*.rbl tests/*.rb; do rb test "$f" || exit 1; done

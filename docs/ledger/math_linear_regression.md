@@ -16,15 +16,18 @@ unfinished markers.
 finiteness checks on coordinates and coefficients, origin-shifted and
 component-scaled variance sums, scale-invariant `r_squared`, non-recursive
 input unpacking, and catchable errors for malformed shapes, invalid models,
-and degenerate x sequences. Slice 3 adds three small defensive changes in both
-the canonical `.rbl` source and the mirrored `.rb` source:
+and degenerate x sequences. Slice 3 adds the following defensive changes in
+both the canonical `.rbl` source and the mirrored `.rb` source:
 
 - fitted `mean_x` and `mean_y` are validated as finite before the model is
   assembled, and `intercept` is derived from the validated `mean_y`;
 - `r_squared` validates its normalization scale and normalized mean as finite
   before computing residual and total sums;
 - `predict` rejects a stray third argument when a model record or model list is
-  supplied, instead of silently ignoring it.
+  supplied, instead of silently ignoring it;
+- scalar and list prediction share an `_lr_apply_x` coefficient evaluator, so
+  both paths validate x and the computed value identically while list items
+  still must be complete `[x, y]` or `{x, y}` points.
 
 The public API and all prior behaviour are unchanged except for the new
 malformed-call rejection. All documented input forms remain supported:
@@ -91,6 +94,22 @@ New Slice 3 suites:
     offset with a representable unit;
   - 3,000 points in duplicate x groups;
   - a 100-dataset affine-transform sweep preserving coefficient relationships.
+- `tests/math_linear_regression_slice3_prediction_consistency_test.rbl` — 15
+  tests:
+  - complete point records in prediction lists ignore stored y values and extra
+    metadata while preserving order across mixed numeric, list, and record
+    targets;
+  - scalar x-only records stay accepted while list entries still require a
+    complete point, including rejection of records missing y or carrying a
+    non-numeric y coordinate;
+  - numeric slope/intercept triples, `{m, b}` records, and `[slope, intercept]`
+    lists predict complete point records identically;
+  - empty and negative-zero prediction targets behave consistently for every
+    model form;
+  - the largest representable positive and negative finite magnitudes fit,
+    predict, and score without leaving the finite range;
+  - the finite helper accepts representable extremes, and two-point
+    anti-correlated `r_squared` remains finite and exact at `1e308`.
 
 ## Verification
 
@@ -100,4 +119,4 @@ No `[BLOCKED_BY_CORE]` findings apply. From the ops workspace:
 ops-core/verify.sh math_linear_regression target-repo
 ```
 
-exits `0` after running all 18 `.rbl` and `.rb` test files (326 tests).
+exits `0` after running all 19 `.rbl` and `.rb` test files (341 tests).
