@@ -708,11 +708,7 @@ module sys_glob_match
                 if sgm_cd_index + 1 < length(sgm_cd_simple.segments) and ends_with(sgm_cd_segment.value, "**") then
                     set sgm_cd_next to sgm_cd_simple.segments[sgm_cd_index + 1]
                     if sgm_cd_next.kind is "group" then
-                        for each sgm_cd_next_part in sgm_cd_next.parts
-                            if text.starts_with(sgm_cd_next_part, "/") then
-                                give back nothing
-                            end
-                        end
+                        give back nothing
                     end
                 end
                 append("sgm_cd_pieces", _sgm_glob_body(bytes.from_text(sgm_cd_segment.value), path_mode))

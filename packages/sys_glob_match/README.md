@@ -175,13 +175,22 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/sys_glob_match_test.rb
+rb test tests/sys_glob_match_slice3_test.rbl
 ```
 
-The suite covers wildcards, embedded newlines, path separators, globstars,
-character classes, POSIX named classes, reversed ranges, escaped
+The original suite covers wildcards, embedded newlines, path separators,
+globstars, character classes, POSIX named classes, reversed ranges, escaped
 metacharacters, brace alternatives, empty and single-part brace groups,
 unbalanced braces, brace pattern detection consistency, canonical argument
 order, compiled record validation, raw-regex rejection, path mode across brace
 alternatives, traversal documentation, dotfile behaviour, list filtering,
 escaping round trips, malformed patterns, alternative/step/byte/work expansion
 limits, Unicode, control characters, failure paths, and stress cases.
+
+The Slice 3 canonical `.rbl` suite adds deterministic property fuzzing over
+escaped literals and brace-alternative unions, an exhaustive four-member
+character-class matrix, exact 10000-alternative and 2048-sequence-node budget
+boundaries, astral/combining Unicode, control-character patterns, path-mode
+separator boundaries, malformed argument and record matrices, list-shape
+semantics, pattern-detection consistency, large pattern-list stress, and stable
+anchored regex vectors.

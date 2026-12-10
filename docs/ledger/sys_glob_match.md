@@ -1,10 +1,93 @@
 # sys_glob_match — Hardening Ledger
 
-Package: `packages/sys_glob_match` (pkg-sys-106)
-Scope: Slice 2 hardening plus review rounds 2-4. Public function names and
-return shapes are preserved. Two unsafe compatibility behaviours were
-intentionally removed: subject-as-pattern argument reversal and raw-regex
-compiled records.
+Package: `packages/sys_glob_match` (pkg-sys-106, pkg-sys-174)
+Scope: Slice 2 hardening plus review rounds 2-4, followed by Slice 3 hardening.
+Public function names and return shapes are preserved. Two unsafe compatibility
+behaviours were intentionally removed in Slice 2: subject-as-pattern argument
+reversal and raw-regex compiled records.
+
+## Slice 3 changes
+
+Slice 3 re-audited the matcher against malformed inputs, error paths, generated
+patterns and exact budget boundaries. The audit found one real correctness bug
+in the direct brace compiler and fixed it in `src/sys_glob_match.rb` (exposed
+through the `modules/` symlink); all other audited cases already followed the
+documented contract.
+
+The direct compiler emits a grouped regex for plain brace parts without
+materialising the full cross-product. It previously guarded the special
+zero-directory globstar rule only by checking whether a group part itself began
+with `/`. That missed patterns where a text segment ends in `**`, the following
+brace group can expand to empty (or to a value that leaves `**` immediately
+before a later `/`), and a later text segment begins with `/`. For example,
+`a**{,x}/b` must match `ab` because the empty alternative produces `a**/b`,
+where `**/` matches zero directories. The direct compiler instead produced a
+regex requiring a literal `/b`, contradicting its own recorded alternatives.
+`_sgm_compile_direct()` now defers to the brace-expanding fallback whenever a
+text segment ending in `**` is followed by a group, which is conservative,
+correct for every expansion, and still protected by the existing expansion
+budgets. No public API, manifest, module symlink or existing test was removed or
+rewritten. No `[BLOCKED_BY_CORE]` issue was found.
+
+New canonical test suite: `tests/sys_glob_match_slice3_test.rbl` — 15 tests:
+
+- Property fuzz over 2500 deterministic pseudo-random patterns built from
+  wildcards, brackets, braces, escapes, path separators, regex punctuation,
+  control bytes and astral Unicode. For each pattern, `glob_escape` output must
+  match the literal text, must not match the text with an extra suffix, must not
+  be reported as a pattern, and must agree between `glob_compile` and
+  `glob_to_regex`.
+- Property fuzz over 800 generated patterns and a 12-subject matrix. The compiled
+  regex must agree with `glob_to_regex`, the union of the recorded brace
+  alternatives must agree with direct matching, and filtered single-item lists
+  must agree with direct matching.
+- Exhaustive 14641-case four-member character-class matrix over `]`, `\`, `!`,
+  `^`, `-`, `&`, `~`, `[`, `:`, `a` and `z`, asserting that every generated
+  class produces a usable regex and that a sampled subset round trips through
+  `glob_escape` without being reported as a pattern.
+- Exact brace-alternative budget boundary: four ten-way groups (10000
+  alternatives) compile and match, while a fifth group (100000 alternatives) is
+  rejected by `glob_compile`, `glob_to_regex`, `glob_is_match` and
+  `glob_match_list` even with an empty item list.
+- Exact sequence-node budget boundary: 2048 single-part groups compile, while
+  2049 groups are rejected before materialising an oversized sequence.
+- Astral Unicode (`?`, `??`, classes and path segments), combining sequences,
+  and escaped literal round trips involving a 4-byte emoji.
+- Control-character behaviour: literal newline patterns, tab/newline/carriage
+  wildcard matching, `[[:cntrl:]]`/`[[:space:]]`, and path-mode wildcards that
+  span embedded newlines.
+- Path-mode separator boundaries: zero-directory `a/**/`, root `/**/*.rb`,
+  repeated globstars, `**/**`, duplicate slashes, escaped slash, slash classes,
+  `.` segments, and matcher-not-traversal cases such as `src/*` versus
+  `src/../x`.
+- Character-class delimiter/range matrix: repeated-hyphen ranges, negated
+  hyphen ranges, literal `]`, escaped `]`, backslash classes, `&`/`~` members,
+  POSIX classes with trailing hyphens, length-overflow POSIX names, uppercase
+  POSIX names, and malformed/unclosed classes.
+- Malformed argument and record matrix across every public entry point,
+  including non-text scalars, booleans, lists, raw-regex records, mismatched
+  regex records, missing pattern fields, non-text pattern/regex fields, NULs in
+  patterns, subjects, list entries and records, stale record metadata
+  normalisation, and list-shaped bad arguments.
+- List filtering with duplicate items, duplicate patterns, mixed compiled/text
+  pattern lists, record-in-either-position calls, empty pattern lists and the
+  documented list-first bare-text ambiguity.
+- Pattern detection across balanced, empty, single-part, escaped-comma,
+  unclosed-brace, wildcard-plus-unclosed-brace and escaped-literal patterns, plus
+  compiled-record detection.
+- Stress: 120-pattern × 300-item matching, a 150-chunk escaped literal containing
+  brackets, braces, regex punctuation, tabs, newlines, `é` and `😀`, and a
+  single-item filter over that literal.
+- Stable anchored regex vectors for empty, trailing-globstar, root-globstar,
+  repeated-globstar, duplicate-slash, escaped-slash, repeated-hyphen class and
+  path-mode negated class patterns, plus compiled-record path mode and
+  alternatives.
+- Globstar-before-brace regression: `a**{,x}/b`, `a**{}/b`, `a**{b,c}` and
+  `src/**{,lib}/**/*.rb` verify zero-directory `**/` semantics, recorded
+  alternatives, `glob_to_regex` agreement and direct-versus-union agreement.
+
+No public API, manifest, module symlink or existing test was removed or
+rewritten.
 
 ## Slice 2 changes
 
@@ -111,9 +194,10 @@ Tests:
 
 ## Tests
 
-`tests/sys_glob_match_test.rb` — 67 total, all passing. The suite includes the
-original coverage plus 32 hardening/stress tests added across Slice 2 and review
-rounds 2-4:
+`tests/sys_glob_match_test.rb` — 67 total, all passing. `tests/sys_glob_match_slice3_test.rbl`
+adds 15 canonical-Redblue Slice 3 tests, so the package now runs 82 tests across
+both suites. The original suite includes the original coverage plus 32
+hardening/stress tests added across Slice 2 and review rounds 2-4:
 
 - POSIX named sets: alpha, alnum, digit, lower, upper, xdigit, word, ascii.
 - POSIX whitespace/punctuation/control precision: space, blank, cntrl, punct,
@@ -170,12 +254,15 @@ rounds 2-4:
 ## Verification
 
 - `rb test tests/sys_glob_match_test.rb`: 67/67 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_test.rbl`: 15/15 passing, exit 0.
 - `rb lint src/sys_glob_match.rb`: exit 0.
 - `rb lint tests/sys_glob_match_test.rb`: exit 0.
+- `rb lint tests/sys_glob_match_slice3_test.rbl`: exit 0.
 - `rb format --check src/sys_glob_match.rb`: exit 0.
 - `rb format --check tests/sys_glob_match_test.rb`: exit 0.
+- `rb format --check tests/sys_glob_match_slice3_test.rbl`: exit 0.
 - `./verify.sh sys_glob_match` from `ops-core/`: exit 0,
-  `[PASS] Package 'sys_glob_match' passed delta verification (1 test file(s)).`
+  `[PASS] Package 'sys_glob_match' passed delta verification (2 test file(s)).`
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
