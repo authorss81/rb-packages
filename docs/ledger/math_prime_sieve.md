@@ -325,3 +325,35 @@ existing source, public API, or prior test was modified or removed.
 - `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
   `[PASS] Package 'math_prime_sieve' passed delta verification (14 test file(s))`.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_prime_sieve — Slice 3 Residual Hardening
+
+Scope: auto-remediated Slice 3 verification follow-up. The full package was
+re-verified with `ops-core/verify.sh`, and no source/API blocker remained. One
+additive canonical `.rbl` suite was appended to close residual edge cases; no
+existing source, public API, or prior test was modified or removed.
+
+- `tests/math_prime_sieve_slice3_residual_test.rbl` — 5 tests:
+  - above-boundary composites that retain repeated small factors and one large
+    prime: `2^3 * 1000000000039`, `3^2 * 1000000000039`,
+    `5^2 * 1000000000039`, and `2 * 3 * 5 * 1000000000039`, including exact
+    sorted factor lists, product reconstruction, and largest-factor agreement;
+  - mid-range above-boundary semiprime `3000017 * 3000029 = 9000138000493` and
+    triple `20011 * 20021 * 20023 = 8022019345313` through the Pollard-rho path;
+  - whole-float cap inputs, including the exact `1,000,000` sieve with 78,498
+    primes and last value `999,983`, plus `_mps_small_primes`, `nth_prime`,
+    `next_prime`, `count_primes`, `is_twin_prime`, and `prime_factors`;
+  - package-prefixed diagnostic identity for `nothing`, empty lists, empty
+    records, non-empty lists, and populated records across primality,
+    factorization, and successor entry points;
+  - exact sieve-cap rejection, the largest safe prime, safe-ceiling
+    factorization `[6361, 69431, 20394401]`, and the next-prime ceiling error.
+
+## Verification (residual)
+
+- New suite: `5/5` passing.
+- `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
+  `[PASS] Package 'math_prime_sieve' passed delta verification (17 test file(s))`.
+- `rb lint` and `rb format --check` on the canonical source and the new suite:
+  exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
