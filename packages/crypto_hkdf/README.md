@@ -120,10 +120,13 @@ rb test tests/crypto_hkdf_slice3_spec_test.rbl
 rb test tests/crypto_hkdf_slice3_malformed_test.rbl
 rb test tests/crypto_hkdf_slice3_stress_test.rbl
 rb test tests/crypto_hkdf_slice3_boundary_test.rbl
+rb test tests/crypto_hkdf_slice3_edge_test.rbl
 ```
 
 The suite covers RFC 5869 test cases 1, 2, and 3 end to end, block-boundary
 inputs, maximum output length, prefix stability, every-byte and text/list
 equivalence, input immutability, and runtime errors for malformed salt, ikm,
 info, PRK, and output-length arguments. The Slice 3 files add independent
-cross-checks, boundary sweeps, malformed-type coverage, and bounded stress.
+cross-checks, boundary sweeps, malformed-type coverage, bounded stress, and
+edge cases for zero-length validation, whole-number float lengths at the
+maximum, control-character text, zero-filled salts, and block-sized text PRKs.
