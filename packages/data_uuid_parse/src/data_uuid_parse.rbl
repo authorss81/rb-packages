@@ -25,7 +25,14 @@ module data_uuid_parse
     end
 
     to _dup_is_ascii(value)
-        give back length(bytes.from_text(value)) is length(value)
+        set dup_ascii_ok to no
+        try
+            set dup_ascii_bytes to bytes.from_text(value)
+            set dup_ascii_ok to length(dup_ascii_bytes) is length(value)
+        catch dup_ascii_problem
+            set dup_ascii_ok to no
+        end
+        give back dup_ascii_ok
     end
 
     to _dup_try_number(value)

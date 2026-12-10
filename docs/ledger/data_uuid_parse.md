@@ -122,6 +122,42 @@ tests remain unchanged; no public function was removed or renamed.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
 
+## Slice 3 follow-up — adversarial matrix coverage
+
+Scope: additional malformed-input and spec-boundary stress on top of the
+completed Slice 3 delivery. No public API was added, removed, or renamed.
+
+### Source changes
+
+- Wrapped the ASCII syntax gate in `_dup_is_ascii` with a defensive guard:
+  if UTF-8 re-encoding ever raises for an anomalous text value, the gate now
+  returns `no` and the public helpers return their documented `nothing`/`no`
+  sentinel instead of propagating a runtime error.
+
+### Tests
+
+- Added `tests/data_uuid_parse_slice3_adversarial_test.rbl` (9 tests):
+  every ASCII control character plus DEL replaced at every canonical position;
+  every non-hex punctuation substitution at every canonical and compact
+  position; outer-only whitespace trimming across nine whitespace classes;
+  an exact wrapper acceptance/rejection matrix (URN case, brace nesting,
+  duplicate prefixes, stray braces, and interior padding); whole-decimal and
+  negative-zero byte normalization at all sixteen positions; byte-list arity
+  extremes from zero through 1024 elements; all 16 version nibbles crossed with
+  all 256 byte-eight values (4,096 combinations) for version/variant/round-trip
+  agreement; full format-helper idempotence and interchange; and 64/65-character
+  text-guard boundaries with deeply padded valid input.
+
+### Verification
+
+- `rb test tests/data_uuid_parse_slice3_adversarial_test.rbl`: 9/9 passing.
+- `bash ops-core/verify.sh data_uuid_parse target-repo`: exit 0,
+  `[PASS] Package 'data_uuid_parse' passed delta verification (7 test
+  file(s))`.
+- `rb lint` passes for both source files and the new test file.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
 ## Attribution
 
 The text forms, version nibble, variant bit layout, nil UUID, and Max UUID
