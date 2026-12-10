@@ -101,6 +101,19 @@ New `tests/crypto_aes_gcm_slice3_edge_test.rbl` (6 tests) adds:
   encoded-byte cap checks for a 16-byte multibyte key, a 17-byte over-long key,
   a 4096-byte nonce, and 4098-byte over-limit nonce text.
 
+New `tests/crypto_aes_gcm_slice3_stress_test.rbl` (4 tests) adds a compact
+stress pass kept within the Redblue step budget:
+
+- Block-boundary plaintext lengths (0 and 17) across AES-128 and AES-256 with
+  combined tags at the 12- and 16-byte endpoints, each checked against the
+  separated ciphertext/tag API and reopened.
+- Block-aligned nonces of 16, 32, 48, and 64 bytes that exercise the
+  GHASH-derived `J0` path, plus rejection when the final nonce byte is tampered.
+- AAD-only messages (empty ciphertext) across all four AAD spellings and every
+  truncated tag length 12–16, checking `seal == leading tag bytes`.
+- Determinism of repeated encryption/sealing and no mutation of caller-supplied
+  key, nonce, plaintext, or AAD lists.
+
 ## Verification
 
 `rb test tests/crypto_aes_gcm_test.rb` → 50/50 passed.
@@ -112,6 +125,8 @@ New `tests/crypto_aes_gcm_slice3_edge_test.rbl` (6 tests) adds:
 `rb test tests/crypto_aes_gcm_slice3_vectors_test.rbl` → 3/3 passed (91 vectors).
 
 `rb test tests/crypto_aes_gcm_slice3_edge_test.rbl` → 6/6 passed.
+
+`rb test tests/crypto_aes_gcm_slice3_stress_test.rbl` → 4/4 passed.
 
 `ops-core/verify.sh crypto_aes_gcm` exits 0.
 
