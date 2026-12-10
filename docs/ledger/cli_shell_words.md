@@ -346,3 +346,73 @@ introduced.
 - No new `[BLOCKED_BY_CORE]` condition was encountered. The reference model and
   all package tests run on the stock Redblue v0.16.1 compiler and standard
   library.
+
+## Slice 3 final edge and chunk-seam hardening (pkg-cli-173)
+
+Added three canonical `.rbl` files (6 tests total) without modifying the source,
+removing any earlier test, or changing any public signature, constant, or
+accepted output. No FFI, shim, placeholder, or TODO was introduced.
+
+- `tests/cli_shell_words_slice3_final_edges_test.rbl` (2 tests):
+  - each documented whitespace byte (space, tab, newline, carriage return) is
+    split outside quotes but preserved literally inside single and double
+    quotes, including escaped whitespace and CR away from line endings;
+  - backslash-newline continuations compose with quoted segments, doubled
+    continuations collapse, and backslashes inside single quotes stay literal;
+  - safe-set neighbours are checked (`!`, `"`, `#`, `&`, `~`, `[`, backtick, and
+    `{` are quoted, while the full safe set is returned unchanged);
+  - a successful `join_command` leaves the caller's word list unmodified.
+- `tests/cli_shell_words_slice3_chunk_final_test.rbl` (2 tests): escaped space
+  and escaped single quote at the last byte of the 250,000-byte scan chunk, and
+  single/double quoted regions that open at that seam, all round-trip while the
+  prefix stays intact.
+- `tests/cli_shell_words_slice3_chunk_malformed_test.rbl` (2 tests):
+  unterminated single and double quotes, an end-of-command backslash, and a
+  dangling backslash inside double quotes are placed at the scan-chunk seam for
+  both `split_command` and `unquote_arg`; every failure stays catchable and
+  `cli_shell_words:`-prefixed.
+
+The heavy scan-chunk cases were split across files so each stays within the
+runtime's fixed VM step budget (OOS-002); the first combined draft tripped the
+32,000,000-step budget before the suite finished, so the assertions were divided
+without weakening or deleting any of them. No source change was required because
+the existing byte-oriented implementation already handled these boundaries.
+
+### Verification
+
+- `rb test tests/cli_shell_words_slice3_final_edges_test.rbl`: 2/2, exit 0.
+- `rb test tests/cli_shell_words_slice3_chunk_final_test.rbl`: 2/2, exit 0.
+- `rb test tests/cli_shell_words_slice3_chunk_malformed_test.rbl`: 2/2, exit 0.
+- `bash ops-core/verify.sh cli_shell_words target-repo`: exit 0,
+  `[PASS] Package 'cli_shell_words' passed delta verification (18 test file(s))`.
+- No new `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 canonical re-quoting and literal-whitespace contract (pkg-cli-173)
+
+Added `tests/cli_shell_words_slice3_contract_extra_test.rbl` (3 canonical
+tests) without modifying the source, removing any earlier test, or changing any
+public signature, constant, or accepted output. No FFI, shim, placeholder, or
+TODO was introduced.
+
+- Re-quoting is idempotent for a mixed corpus (empty, spaces, embedded single
+  and double quotes, backslashes, Unicode, `$`, newlines, CR, glob and comment
+  characters): `split_command(quote_arg(x))` and
+  `unquote_arg(quote_arg(x))` recover `x`, `join_command([x])` matches
+  `quote_arg(x)`, and `quote_arg(unquote_arg(quote_arg(x)))` is unchanged.
+- Carriage-return and CRLF behavior is pinned explicitly: CR alone splits,
+  `backslash`-CR escapes a literal CR, `backslash`-CRLF keeps the CR and splits
+  on the LF, continuation-only input produces no words, and a quoted
+  continuation yields an empty word while single quotes keep the backslash and
+  newline literal.
+- Non-ASCII whitespace-like characters (NBSP, ideographic space, U+2028,
+  U+2029, NEL, EM space) stay literal inside words, quoted forms round-trip,
+  and `character_sets().whitespace` remains exactly space, tab, newline and
+  carriage return.
+
+### Verification
+
+- `rb test tests/cli_shell_words_slice3_contract_extra_test.rbl`: 3/3, exit 0.
+- `rb lint tests/cli_shell_words_slice3_contract_extra_test.rbl`: exit 0.
+- `bash ops-core/verify.sh cli_shell_words target-repo`: exit 0,
+  `[PASS] Package 'cli_shell_words' passed delta verification (19 test file(s))`.
+- No new `[BLOCKED_BY_CORE]` condition was encountered.
