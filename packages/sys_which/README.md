@@ -226,6 +226,11 @@ rb test tests/sys_which_slice2_hardening_test.rbl
 rb test tests/sys_which_slice2_spec_test.rbl
 rb test tests/sys_which_edge_test.rbl
 rb test tests/sys_which_slice2_extra_test.rbl
+rb test tests/sys_which_slice3_edge_test.rbl
+rb test tests/sys_which_slice3_malformed_test.rbl
+rb test tests/sys_which_slice3_spec_test.rbl
+rb test tests/sys_which_slice3_stress_test.rbl
+rb test tests/sys_which_slice3_generated_test.rbl
 ```
 
 The original suite covers mode and explicit-flag handling, shadowed PATH
@@ -259,3 +264,37 @@ The supplemental edge suite pins high permission bits (sticky/setuid/setgid),
 textual `exists` spellings, relative-path symbolic links and chains, PATH
 trailing and duplicate separators, and the interaction between wrapper and
 single-entry snapshots and symlink resolution.
+
+The Slice 3 edge suite pins literal command text for shell and path
+punctuation (including colons, wildcards, Unicode, tabs and newlines), canonical
+snapshot spellings with trailing separators and dot segments, PATH display
+spelling through final symlinks, empty PATH entry ordering, relative symlink
+targets routed through symlinked parents, and empty record-map metadata.
+
+The Slice 3 malformed suite extends rejection to every documented metadata alias
+(`destination`, `points_to`, `type`, `permissions`, `is_directory`, `dir`, `x`,
+and so on), malformed environment aliases, record-map and wrapper shapes,
+near-miss mode/boolean/kind syntax, NUL characters in every path-bearing field,
+and malformed snapshots that must fail before any lookup occurs.
+
+The Slice 3 spec suite pins the full execute-bit matrix (user/group/other and
+special bits), exact default PATH order, direct-path environment isolation, the
+difference between sparse intermediate directories and non-directory
+(`ENOTDIR`) components, and the shared 40-hop symlink budget for directory and
+final components.
+
+The Slice 3 stress suite covers wide record maps, long duplicate first-wins
+lists, long PATH scans and empty-entry runs, deep lexical paths and root
+clamping, very long command names with repeated separators, and large symlink
+cycles and chains.
+
+The Slice 3 generated suite deterministically builds alias families from dot
+segments, redundant `x/..` pairs, root clamps and repeated separators, then
+checks every final and directory symlink chain length from 0 through 41 against
+the exact 40-hop boundary.
+
+Display normalization now re-resolves the requested spelling independently of
+the initial lookup depth. This keeps the caller's spelling for long intermediate
+symlink chains that are still within the 40-hop budget, instead of incorrectly
+returning the fully-resolved path when the display check alone exhausted the
+budget.

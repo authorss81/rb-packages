@@ -72,3 +72,66 @@ The original `tests/sys_which_test.rb` suite and all public APIs were kept.
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.
+
+## Slice 3 hardening
+
+The existing implementation, public API (`find_in_path`, `which`,
+`is_executable`), manifest, module links and every earlier test suite were
+preserved. Slice 3 added five canonical test suites and one small source
+correction found by the generated symlink-budget tests.
+
+### Source change
+
+`_sw_display_path` and the fallback branch of `_sw_lookup_canonical` re-resolve
+the requested display spelling after the initial lookup. They previously reused
+the symlink-hop depth returned by that first lookup even though the second
+resolution starts from a fresh path. That double-counted intermediate directory
+symlinks: with 21 or more directory hops, a path still within the 40-hop budget
+could be returned as the fully-resolved canonical path instead of the caller's
+normalized spelling. The two helpers now use a fresh depth of 0 for their
+independent display/canonical re-resolution. The change only affects the
+spelling returned for long intermediate symlink chains; executable decisions
+and the 40-hop budget are unchanged.
+
+This fix is pinned by the Slice 3 generated directory-chain property test and by
+the exact 40-hop directory-chain case in the Slice 3 spec suite.
+
+### New canonical test suites
+
+- `tests/sys_which_slice3_edge_test.rbl` — 6 tests: literal punctuation,
+  Unicode, tab and newline command names; direct-path spelling through final
+  symlinks; snapshot paths with trailing separators and dot segments; empty PATH
+  entry order; relative symlink targets through symlinked parents; empty
+  record-map metadata.
+- `tests/sys_which_slice3_malformed_test.rbl` — 7 tests: every metadata alias
+  with null/NUL/non-text values, malformed environment aliases, malformed
+  record maps/wrappers/text entries, near-miss mode/boolean/kind syntax, NUL in
+  every path-bearing field, malformed snapshots rejected before lookup, and
+  empty-command/path short-circuiting.
+- `tests/sys_which_slice3_spec_test.rbl` — 5 tests: complete execute-bit matrix
+  for text and numeric modes, exact default PATH order, direct-path environment
+  isolation, sparse-directory versus `ENOTDIR` behaviour, and the shared 40-hop
+  directory/final symlink budget.
+- `tests/sys_which_slice3_stress_test.rbl` — 6 tests: 300-entry record maps,
+  400-entry duplicate first-wins lists, 400-entry PATH scans with empty-entry
+  runs, 400-component lexical paths with 1000 root-clamp segments, 5000-byte
+  command names, and large symlink cycles/chains.
+- `tests/sys_which_slice3_generated_test.rbl` — 4 deterministic generated
+  property tests over 61 normalization alias families, 81 PATH alias families,
+  and every final/directory symlink chain length from 0 through 41.
+
+### Verification
+
+- `rb test tests/sys_which_slice3_edge_test.rbl`: 6/6 passing, exit 0.
+- `rb test tests/sys_which_slice3_malformed_test.rbl`: 7/7 passing, exit 0.
+- `rb test tests/sys_which_slice3_spec_test.rbl`: 5/5 passing, exit 0.
+- `rb test tests/sys_which_slice3_stress_test.rbl`: 6/6 passing, exit 0.
+- `rb test tests/sys_which_slice3_generated_test.rbl`: 4/4 passing, exit 0.
+- All earlier suites remain passing unchanged.
+- `rb lint` and `rb format --check` on the modified source and every new test
+  suite: exit 0.
+- `ops-core/verify.sh sys_which`: exit 0,
+  `[PASS] Package 'sys_which' passed delta verification (13 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.

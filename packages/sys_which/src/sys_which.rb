@@ -663,14 +663,14 @@ module sys_which
         end
         give back {path: _sw_append(sw_ry_resolved_directory.path, sw_ry_name), depth: sw_ry_resolved_directory.depth}
     end
-    to _sw_display_path(entries, normalized_candidate, resolved_path, depth)
-        set sw_dp_result to _sw_resolve_prefix(entries, normalized_candidate, depth)
+    to _sw_display_path(entries, normalized_candidate, resolved_path)
+        set sw_dp_result to _sw_resolve_prefix(entries, normalized_candidate, 0)
         if sw_dp_result.path is resolved_path then
             give back normalized_candidate
         end
         give back resolved_path
     end
-    to _sw_lookup_canonical(entries, resolved_path, display_candidate, depth)
+    to _sw_lookup_canonical(entries, resolved_path, display_candidate)
         set sw_lc_entry to _sw_lookup(entries, resolved_path)
         if sw_lc_entry is not nothing then
             give back sw_lc_entry
@@ -678,7 +678,7 @@ module sys_which
         if display_candidate is resolved_path then
             give back nothing
         end
-        set sw_lc_alt to _sw_resolve_prefix(entries, display_candidate, depth)
+        set sw_lc_alt to _sw_resolve_prefix(entries, display_candidate, 0)
         if sw_lc_alt.path is resolved_path then
             set sw_lc_entry to _sw_lookup(entries, display_candidate)
         end
@@ -758,12 +758,12 @@ module sys_which
             if sw_fip_direct_result.path is nothing then
                 give back nothing
             end
-            set sw_fip_direct_entry to _sw_lookup_canonical(sw_fip_entries, sw_fip_direct_result.path, sw_fip_direct, sw_fip_direct_result.depth)
+            set sw_fip_direct_entry to _sw_lookup_canonical(sw_fip_entries, sw_fip_direct_result.path, sw_fip_direct)
             if sw_fip_direct_entry is nothing then
                 give back nothing
             end
             if _sw_entry_is_executable(sw_fip_direct_entry, sw_fip_entries, sw_fip_direct_result.depth) is yes then
-                give back _sw_display_path(sw_fip_entries, sw_fip_direct, sw_fip_direct_result.path, sw_fip_direct_result.depth)
+                give back _sw_display_path(sw_fip_entries, sw_fip_direct, sw_fip_direct_result.path)
             end
             give back nothing
         end
@@ -773,10 +773,10 @@ module sys_which
             set sw_fip_normalized to _sw_normalize(sw_fip_candidate)
             set sw_fip_lookup_result to _sw_resolve_prefix(sw_fip_entries, sw_fip_candidate, 0)
             if sw_fip_lookup_result.path is not nothing then
-                set sw_fip_entry to _sw_lookup_canonical(sw_fip_entries, sw_fip_lookup_result.path, sw_fip_normalized, sw_fip_lookup_result.depth)
+                set sw_fip_entry to _sw_lookup_canonical(sw_fip_entries, sw_fip_lookup_result.path, sw_fip_normalized)
                 if sw_fip_entry is not nothing then
                     if _sw_entry_is_executable(sw_fip_entry, sw_fip_entries, sw_fip_lookup_result.depth) is yes then
-                        give back _sw_display_path(sw_fip_entries, sw_fip_normalized, sw_fip_lookup_result.path, sw_fip_lookup_result.depth)
+                        give back _sw_display_path(sw_fip_entries, sw_fip_normalized, sw_fip_lookup_result.path)
                     end
                 end
             end
@@ -811,7 +811,7 @@ module sys_which
         if sw_ie_lookup_result.path is nothing then
             give back no
         end
-        set sw_ie_entry to _sw_lookup_canonical(sw_ie_entries, sw_ie_lookup_result.path, sw_ie_normalized, sw_ie_lookup_result.depth)
+        set sw_ie_entry to _sw_lookup_canonical(sw_ie_entries, sw_ie_lookup_result.path, sw_ie_normalized)
         if sw_ie_entry is nothing then
             give back no
         end
