@@ -137,3 +137,51 @@ Verification after the Slice 3 addendum:
 - `rb lint` on the new test file: exit 0 with no warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 boundary and extra addendum (auto-remediated)
+
+The current repository already contained the boundary suite added by an earlier
+delivery, so the auto-remediation verified it and extended coverage without
+changing any public API or removing any existing test. `src/net_mac_addr.rb`
+required no further changes: its ASCII-only trimming, raw/trimmed length
+bounds, strict separator handling, integral-float normalization, and EUI-64
+marker checks already satisfy the additional cases.
+
+Existing file preserved: `tests/net_mac_addr_slice3_boundary_test.rbl`
+(5 tests) covers marker-ambiguous NIC bytes, all-zero/all-ones endpoints,
+mixed-case octets within one address, and systematic single-character
+insertion/substitution rejection.
+
+New canonical file `tests/net_mac_addr_slice3_extra_test.rbl` (6 tests, all
+passing):
+
+- Integral-float octet lists behave exactly like integer lists for every
+  formatter, OUI helper, predicate, and EUI-64 conversion, including
+  broadcast and near-broadcast float endpoints and all 256 first-octet
+  classification values.
+- Oversized hostile inputs are rejected without raising: 20,000-character
+  address-like and whitespace text, a 5,000-element octet list, and an
+  out-of-range numeric octet all return the documented `nothing`/`no`.
+- ASCII space, tab, CR, and LF padding combinations wrap every colon,
+  hyphen, Cisco dotted, and compact form, exercising all helpers including
+  both EUI-64 directions.
+- Embedded ASCII whitespace at every internal text position is rejected, while
+  leading and trailing ASCII whitespace remains accepted.
+- Float-valued octets 0.0-255.0 are checked as EUI-64 markers at positions 3
+  and 4, accepting only 255.0/254.0 and rejecting swapped or non-integral
+  near misses.
+- A 200-iteration deterministic mixed int/float stress loop round-trips every
+  presentation form, OUI extraction, both EUI-64 directions, and modified
+  U/L inversion with multicast preservation.
+
+Verification after this addendum:
+
+- `bash ops-core/verify.sh net_mac_addr target-repo`: exit 0,
+  `[PASS] Package 'net_mac_addr' passed delta verification (9 test file(s)).`
+- `rb test packages/net_mac_addr/tests/net_mac_addr_slice3_extra_test.rbl`:
+  6/6 passing, exit 0.
+- `rb lint` on `src/net_mac_addr.rb`,
+  `tests/net_mac_addr_slice3_boundary_test.rbl`, and
+  `tests/net_mac_addr_slice3_extra_test.rbl`: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
