@@ -47,7 +47,7 @@ Existing suite preserved:
 
 New Slice 2 suites:
 
-- `tests/math_num_integer_hardening_test.rbl` — 13 tests:
+- `tests/math_num_integer_hardening_test.rbl` — 15 tests:
   - malformed first/second argument matrices across `gcd`, `lcm`,
     `extended_gcd`, `mod_inverse`, `gcd_lcm`, and `is_coprime` using
     `nothing`, booleans, text, empty/populated lists, empty/populated records,
@@ -91,13 +91,24 @@ New Slice 2 suites:
   - a near-ceiling portfolio covering the safe maximum, powers of two, safe
     boundary neighbors, negative inputs, exact lcm values, and expected lcm
     overflow rejections.
+- `tests/math_num_integer_edge_test.rbl` — 5 tests:
+  - zero and unit identities across `gcd`, `lcm`, `extended_gcd`, `gcd_lcm`,
+    `is_coprime`, and `mod_inverse`, including the `(0, 0)` extended-gcd case
+    and a negative unit multiple at the safe ceiling;
+  - division-by-zero arguments on both sides of every public entry point,
+    with post-error recovery;
+  - exact safe-boundary neighbours, including signed gcd, lcm, extended-gcd
+    Bezout reconstruction, and canonical modular inverses;
+  - exact `lcm` overflow boundaries just below and above the safe maximum;
+  - canonical modular-inverse range and product identity for signed units and
+    near-ceiling values, using exact decimal multiplication.
 
 ## Verification
 
 - `bash ops-core/verify.sh math_num_integer target-repo` (run from the ops
   workspace root): exit 0,
-  `[PASS] Package 'math_num_integer' passed delta verification (5 test file(s))`.
-- Canonical `.rbl` suites: 45/45, 13/13, 7/7, and 5/5 passing.
+  `[PASS] Package 'math_num_integer' passed delta verification (6 test file(s))`.
+- Canonical `.rbl` suites: 45/45, 15/15, 7/7, 5/5, and 5/5 passing.
 - Preserved `.rb` suite: 45/45 passing.
 - `rb lint` on the canonical source and all `.rbl` suites: exit 0.
 - `rb format --check` on the canonical source and all `.rbl` suites: exit 0.

@@ -128,6 +128,7 @@ rb test tests/math_num_integer_test.rbl
 rb test tests/math_num_integer_hardening_test.rbl
 rb test tests/math_num_integer_spec_test.rbl
 rb test tests/math_num_integer_stress_test.rbl
+rb test tests/math_num_integer_edge_test.rbl
 ```
 
 The original `tests/math_num_integer_test.rb` remains runnable and is mirrored

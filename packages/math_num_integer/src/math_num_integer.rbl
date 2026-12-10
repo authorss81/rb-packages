@@ -30,6 +30,12 @@ module math_num_integer
         end
         give back yes
     end
+    to _mni_normalize_zero(value)
+        if value is 0 then
+            give back 0
+        end
+        give back value
+    end
     to _mni_require_whole(value, label)
         if not is_number(value) then
             _mni_fail(label + " must be a number")
@@ -43,13 +49,13 @@ module math_num_integer
         if value > MNI_SAFE_MAX or value < 0 - MNI_SAFE_MAX then
             _mni_fail(label + " must be within the safe integer range")
         end
-        give back value
+        give back _mni_normalize_zero(value)
     end
     to _mni_abs(value)
         if value < 0 then
             give back 0 - value
         end
-        give back value
+        give back _mni_normalize_zero(value)
     end
     to _mni_sign(value)
         if value < 0 then
