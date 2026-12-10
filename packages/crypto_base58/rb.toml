@@ -5,8 +5,9 @@ description = "Bitcoin Base58 and Base58Check encoding and decoding in pure Redb
 license = "MIT"
 concept_id = 'crypto_crypto_base58'
 authors = ["authorss81"]
-entry = "src/crypto_base58.rb"
-main = "src/crypto_base58.rb"
+language = "0.4"
+entry = "src/crypto_base58.rbl"
+main = "src/crypto_base58.rbl"
 attribution = "Bitcoin Base58 alphabet and leading-zero rules; Base58Check double-SHA-256 checksum. API and behavior modeled on Bitcoin Core base58.cpp (MIT), the Python base58 package (MIT), the Rust bs58 crate (MIT/Apache-2.0), and Go btcutil/base58 (ISC). Implementation is original pure Redblue."
 
 [package.metadata.upstream]

@@ -4,7 +4,7 @@
   "description": "Bitcoin Base58 and Base58Check encoding and decoding in pure Redblue.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/crypto_base58.rb",
+  "main": "src/crypto_base58.rbl",
   "concept_id": "crypto_crypto_base58",
   "keywords": [
     "redblue",

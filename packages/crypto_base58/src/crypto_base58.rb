@@ -25,6 +25,7 @@ module crypto_base58
     set _b58_limb_base to 8388608
     set _b58_digit_chunk_size to 5
     set _b58_digit_chunk_divisor to 656356768
+    set _b58_max_mode_length to 64
     set _b58_pow2_table to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824]
     set _b58_pow58_table to [1, 58, 3364, 195112, 11316496, 656356768]
     to _b58_fail(reason)
@@ -105,18 +106,31 @@ module crypto_base58
         end
         give back value
     end
+    to _b58_mode_kind(mode)
+        if mode is nothing then
+            give back nothing
+        end
+        if not is_text(mode) then
+            _b58_fail("output mode must be text or bytes")
+        end
+        if length(mode) > _b58_max_mode_length then
+            _b58_fail("output mode must be text or bytes")
+        end
+        set b58_mk_mode to text.lowercase(text.trim(mode))
+        if b58_mk_mode is "bytes" or b58_mk_mode is "byte" or b58_mk_mode is "list" then
+            give back "bytes"
+        end
+        if b58_mk_mode is "text" or b58_mk_mode is "string" then
+            give back "text"
+        end
+        _b58_fail("output mode must be text or bytes")
+    end
     to _b58_output(data, mode)
-        if mode is not nothing then
-            if not is_text(mode) then
-                _b58_fail("output mode must be text or bytes")
-            end
-            set b58_o_mode to text.lowercase(text.trim(mode))
-            if b58_o_mode is "bytes" or b58_o_mode is "byte" or b58_o_mode is "list" then
-                give back data
-            end
-            if b58_o_mode is not "text" and b58_o_mode is not "string" then
-                _b58_fail("output mode must be text or bytes")
-            end
+        set b58_o_kind to _b58_mode_kind(mode)
+        if b58_o_kind is "bytes" then
+            give back data
+        end
+        if b58_o_kind is "text" then
             set b58_o_text to ""
             set b58_o_ok to yes
             try
@@ -332,6 +346,7 @@ module crypto_base58
         give back _b58_encode_bytes(_b58_bytes(data, "data"))
     end
     to base58_decode(value, mode)
+        _b58_mode_kind(mode)
         give back _b58_output(_b58_decode_bytes(value, "base58 text", _b58_max_bytes), mode)
     end
     to base58_decode_bytes(value)
@@ -344,6 +359,7 @@ module crypto_base58
         give back _b58_encode_bytes(b58_ce_full)
     end
     to base58check_decode(value, mode)
+        _b58_mode_kind(mode)
         set b58_cd_raw to _b58_decode_bytes(value, "Base58Check text", _b58_max_bytes + 4)
         if length(b58_cd_raw) < 4 then
             _b58_fail("Base58Check value must contain a payload and a 4-byte checksum")
