@@ -227,6 +227,7 @@ rb test tests/quaternion_slice3_edge_test.rbl
 rb test tests/quaternion_slice3_contract_test.rbl
 rb test tests/quaternion_slice3_hardening_test.rbl
 rb test tests/quaternion_slice3_extra_hardening_test.rbl
+rb test tests/quaternion_slice3_stress_edge_test.rbl
 ```
 
 Or from the repository root:

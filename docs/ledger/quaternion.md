@@ -523,3 +523,60 @@ Added `tests/quaternion_slice3_extra_hardening_test.rbl` (17 tests):
   (9 test file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 Subnormal Stress and Representation Edge Extension (current delivery)
+
+Re-ran `ops-core/verify.sh quaternion target-repo` before editing; the existing
+source and all nine prior test files already passed (347 tests total). No source
+blocker or regression was found, so `src/quaternion.rb` was left untouched. No
+prior test was removed, renamed, or weakened.
+
+Added one canonical `.rbl` suite,
+`tests/quaternion_slice3_stress_edge_test.rbl` (12 tests), covering subnormal
+arithmetic results, exact huge cancellation, and representation/error edges that
+were not asserted directly before:
+
+- Subnormal Hamilton products: real and imaginary squares at `1e-160` produce
+  the representable `1e-320`/`-1e-320` results, and a mixed product yields
+  `2e-300` with zero cross terms.
+- Subnormal dot products cancel exactly to zero, `dot(value, value)` equals
+  `norm_squared(value)`, and `norm` agrees with `sqrt(norm_squared)` within
+  subnormal relative precision.
+- Huge dot products (`1e308` factors) cancel to exact zero with no overflow
+  from opposite-sign or mixed-scale terms.
+- `inverse` of uniform `1e308` and `1e-308` components returns the expected
+  `2.5e-309` and `2.5e307` reciprocal components and multiplies back to the
+  identity within tolerance.
+- Products and dots mixing the smallest subnormal `5e-324` with `1e300` stay
+  finite and match the precomputed representable result.
+- Scaling and adding the smallest subnormal preserves the exact increment and
+  agrees between `scale(q, 2)` and `add(q, q)`; scaling by `1e300` stays
+  representable.
+- `rotate` normalizes subnormal non-unit rotations: a real rotation acts as
+  identity, `k` acts as a half turn about `z`, and a diagonal subnormal rotation
+  maps `y` to `z`.
+- `from_axis_angle` accepts minimum-subnormal axes, produces a unit quaternion
+  for a diagonal subnormal axis, treats `-0.0` components as zero, and returns
+  the identity for a zero angle.
+- `normalize` is stable across the subnormal band from `5e-324` to `1e-300`,
+  keeping unit norm and the expected equal-component direction.
+- An inverse round-trip sweep from `1e-300` to `1e-160` stays within tolerance.
+- `same` and `close` agree across list/record representations, integer/float
+  parts, signed zero, and exact and subnormal tolerance boundaries.
+- Subnormal inputs leave every entry point usable afterwards, including a
+  catchable inverse overflow for the smallest subnormal and identity
+  multiplication preserving the original value.
+
+`README.md` now lists the new suite among the test entry points.
+
+### Verification (current delivery)
+
+- `rb test packages/quaternion/tests/quaternion_slice3_stress_edge_test.rbl`:
+  12/12 passing, exit 0.
+- `rb lint packages/quaternion/tests/quaternion_slice3_stress_edge_test.rbl`:
+  exit 0.
+- All ten test files under `ops-core/verify.sh quaternion target-repo`:
+  359/359 passing, exit 0, `[PASS] Package 'quaternion' passed delta
+  verification (10 test file(s))`.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
