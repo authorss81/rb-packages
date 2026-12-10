@@ -18,9 +18,24 @@ module math_num_integer
         assert(no, "math_num_integer: " + reason)
         give back nothing
     end
+    to _mni_is_finite(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
     to _mni_require_whole(value, label)
         if not is_number(value) then
             _mni_fail(label + " must be a number")
+        end
+        if not _mni_is_finite(value) then
+            _mni_fail(label + " must be a finite number")
         end
         if value is not math.floor(value) then
             _mni_fail(label + " must be a whole number")

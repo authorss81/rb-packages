@@ -5,12 +5,14 @@ description = "Pure Redblue integer number theory with gcd, lcm, extended gcd, a
 license = "MIT"
 concept_id = 'math_math_num_integer'
 authors = ["authorss81"]
-entry = "src/math_num_integer.rb"
+main = "src/math_num_integer.rbl"
+entry = "src/math_num_integer.rbl"
+attribution = "Extended gcd, gcd, lcm, and modular-inverse semantics follow the num-integer crate (MIT OR Apache-2.0) and standard number-theory references; original pure Redblue implementation with no upstream source code or FFI."
 
 [package.metadata]
 domain = "math"
 category = "number_theory"
-entrypoint = "src/math_num_integer.rb"
+entrypoint = "src/math_num_integer.rbl"
 
 [package.metadata.upstream]
 source = "https://github.com/rust-num/num-integer"

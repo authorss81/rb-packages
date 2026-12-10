@@ -8,9 +8,10 @@ Concept id: `math_math_num_integer`
 
 ## Install and import
 
-The package exposes the module `math_num_integer` from
-`src/math_num_integer.rb` (with the importable copy under
-`modules/math_num_integer.rb`).
+The package exposes the module `math_num_integer` from the canonical
+`src/math_num_integer.rbl`. The legacy `src/math_num_integer.rb` entry is kept
+as a byte-for-byte mirror, and both forms have importable copies under
+`modules/`.
 
 ```redblue
 import math_num_integer to N
@@ -22,7 +23,9 @@ Redblue numbers are IEEE-754 doubles, so exactly representable whole numbers
 range from `-9007199254740991` through `9007199254740991` (`2^53 - 1`). Every
 input to this package must be a whole number inside that range. Fractional
 numbers, text, `nothing`, and values outside the range raise a Redblue runtime
-error instead of being silently rounded.
+error instead of being silently rounded. Non-finite values are rejected by the
+same finite-number guard even if a future runtime starts producing them from
+arithmetic; division by zero still fails through Redblue's core error path.
 
 `extended_gcd` keeps its Bezout coefficient products in exact `decimal`
 arithmetic, so intermediate products may exceed the safe range while the final
@@ -121,5 +124,11 @@ implementation and contains no upstream source code.
 Run the package tests from this directory:
 
 ```bash
-rb test tests/math_num_integer_test.rb
+rb test tests/math_num_integer_test.rbl
+rb test tests/math_num_integer_hardening_test.rbl
+rb test tests/math_num_integer_spec_test.rbl
+rb test tests/math_num_integer_stress_test.rbl
 ```
+
+The original `tests/math_num_integer_test.rb` remains runnable and is mirrored
+byte-for-byte by `tests/math_num_integer_test.rbl`.
