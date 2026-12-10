@@ -171,6 +171,9 @@ module media_audio_resample
         give back nothing
     end
     to _mar_resample_linear_mono_raw(input, source_rate, target_rate)
+        _mar_samples(input, "input")
+        _mar_rate(source_rate, "source_rate")
+        _mar_rate(target_rate, "target_rate")
         set mar_rl_count to length(input)
         if mar_rl_count is 0 then
             give back []
@@ -259,6 +262,10 @@ module media_audio_resample
         give back 0.5 + 0.5 * math.cos(MAR_PI * mar_sw_ratio)
     end
     to _mar_resample_sinc_mono_raw(input, source_rate, target_rate, radius)
+        _mar_samples(input, "input")
+        _mar_rate(source_rate, "source_rate")
+        _mar_rate(target_rate, "target_rate")
+        set mar_rsr_radius to _mar_bounded_count(radius, "zero_crossings", MAR_MAX_KERNEL_RADIUS)
         set mar_rs_count to length(input)
         if mar_rs_count is 0 then
             give back []
@@ -267,7 +274,7 @@ module media_audio_resample
         if source_rate is target_rate then
             give back _mar_copy(input)
         end
-        _mar_check_sinc_work(mar_rs_out_count, radius, 1)
+        _mar_check_sinc_work(mar_rs_out_count, mar_rsr_radius, 1)
         set mar_rs_cutoff to _mar_min(1, target_rate / source_rate)
         set mar_rs_out to []
         set mar_rs_index to 0
@@ -276,12 +283,12 @@ module media_audio_resample
             set mar_rs_center to math.floor(mar_rs_position)
             set mar_rs_sum to 0
             set mar_rs_weights to 0
-            set mar_rs_offset to 0 - radius + 1
-            while mar_rs_offset <= radius
+            set mar_rs_offset to 0 - mar_rsr_radius + 1
+            while mar_rs_offset <= mar_rsr_radius
                 set mar_rs_source_index to mar_rs_center + mar_rs_offset
                 if mar_rs_source_index >= 0 and mar_rs_source_index < mar_rs_count then
                     set mar_rs_distance to mar_rs_position - mar_rs_source_index
-                    set mar_rs_window to _mar_sinc_window(mar_rs_distance, radius)
+                    set mar_rs_window to _mar_sinc_window(mar_rs_distance, mar_rsr_radius)
                     if mar_rs_window > 0 then
                         set mar_rs_weight to _mar_sinc(mar_rs_distance * mar_rs_cutoff) * mar_rs_window
                         set mar_rs_sum to mar_rs_sum + input[mar_rs_source_index] * mar_rs_weight
@@ -355,48 +362,53 @@ module media_audio_resample
         give back _mar_resample_sinc_mono_raw(_mar_samples(samples, "samples"), mar_rs_source, mar_rs_target, mar_rs_radius)
     end
     to _mar_convert_frame_raw(frame, target_channels)
-        set mar_cf_source to length(frame)
+        set mar_cf_values to _mar_samples(frame, "frame")
+        if length(mar_cf_values) is 0 then
+            _mar_fail("frame must contain at least one sample")
+        end
+        set mar_cf_target to _mar_bounded_count(target_channels, "target_channels", MAR_MAX_CHANNELS)
+        set mar_cf_source to length(mar_cf_values)
         set mar_cf_out to []
-        if target_channels is mar_cf_source then
-            for each mar_cf_item in frame
+        if mar_cf_target is mar_cf_source then
+            for each mar_cf_item in mar_cf_values
                 set mar_cf_out to push(mar_cf_out, mar_cf_item)
             end
             give back mar_cf_out
         end
         if mar_cf_source is 1 then
             set mar_cf_index to 0
-            while mar_cf_index < target_channels
-                set mar_cf_out to push(mar_cf_out, frame[0])
+            while mar_cf_index < mar_cf_target
+                set mar_cf_out to push(mar_cf_out, mar_cf_values[0])
                 set mar_cf_index to mar_cf_index + 1
             end
             give back mar_cf_out
         end
-        if target_channels is 1 then
+        if mar_cf_target is 1 then
             set mar_cf_total to 0
-            for each mar_cf_item in frame
+            for each mar_cf_item in mar_cf_values
                 set mar_cf_total to mar_cf_total + mar_cf_item
             end
             give back [mar_cf_total / mar_cf_source]
         end
-        if target_channels > mar_cf_source then
+        if mar_cf_target > mar_cf_source then
             set mar_cf_index to 0
-            while mar_cf_index < target_channels
-                set mar_cf_out to push(mar_cf_out, frame[mar_cf_index % mar_cf_source])
+            while mar_cf_index < mar_cf_target
+                set mar_cf_out to push(mar_cf_out, mar_cf_values[mar_cf_index % mar_cf_source])
                 set mar_cf_index to mar_cf_index + 1
             end
             give back mar_cf_out
         end
         set mar_cf_index to 0
-        while mar_cf_index < target_channels
-            set mar_cf_start to math.floor(mar_cf_index * mar_cf_source / target_channels)
-            set mar_cf_end to math.floor((mar_cf_index + 1) * mar_cf_source / target_channels)
+        while mar_cf_index < mar_cf_target
+            set mar_cf_start to math.floor(mar_cf_index * mar_cf_source / mar_cf_target)
+            set mar_cf_end to math.floor((mar_cf_index + 1) * mar_cf_source / mar_cf_target)
             if mar_cf_end <= mar_cf_start then
                 set mar_cf_end to mar_cf_start + 1
             end
             set mar_cf_total to 0
             set mar_cf_position to mar_cf_start
             while mar_cf_position < mar_cf_end
-                set mar_cf_total to mar_cf_total + frame[mar_cf_position]
+                set mar_cf_total to mar_cf_total + mar_cf_values[mar_cf_position]
                 set mar_cf_position to mar_cf_position + 1
             end
             set mar_cf_out to push(mar_cf_out, mar_cf_total / (mar_cf_end - mar_cf_start))
@@ -405,12 +417,7 @@ module media_audio_resample
         give back mar_cf_out
     end
     to _mar_convert_frame(frame, target_channels)
-        set mar_cfm_values to _mar_samples(frame, "frame")
-        if length(mar_cfm_values) is 0 then
-            _mar_fail("frame must contain at least one sample")
-        end
-        set mar_cfm_target to _mar_bounded_count(target_channels, "target_channels", MAR_MAX_CHANNELS)
-        give back _mar_convert_frame_raw(mar_cfm_values, mar_cfm_target)
+        give back _mar_convert_frame_raw(frame, target_channels)
     end
     to convert_channels(samples, from_channels, to_channels)
         set mar_cc_source to _mar_bounded_count(from_channels, "from_channels", MAR_MAX_CHANNELS)

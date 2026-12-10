@@ -204,3 +204,97 @@ New Slice 3 suites:
 Resampling semantics continue to follow librosa (ISC) and SciPy signal
 processing (BSD-3-Clause) as recorded in `rb.toml`. This package remains an
 original pure Redblue implementation with no copied upstream source and no FFI.
+
+---
+
+# media_audio_resample — Slice 3 Residual Hardening
+
+Package: `packages/media_audio_resample` (pkg-media-172)
+Scope: residual edge-case hardening after the Slice 3 delivery. All existing
+public APIs, `.rb` test suites, canonical `.rbl` mirrors, and previously added
+Slice 3 suites are preserved unchanged. The package remains pure Redblue with
+no FFI, native shims, external processes, placeholders, or TODOs.
+
+## Source changes
+
+`src/media_audio_resample.rbl` (mirrored byte-for-byte to
+`src/media_audio_resample.rb` and `modules/media_audio_resample.rb`):
+
+- `_mar_convert_frame_raw` is exported by `export all`, so it now validates its
+  own arguments before any duplication, averaging, or grouping arithmetic. It
+  rejects non-list frames, non-numeric or non-finite samples, empty frames,
+  zero/fractional/over-cap target channel counts, and sample magnitudes above
+  the documented cap with package-prefixed runtime errors.
+- `_mar_convert_frame` now delegates to the validated raw converter, preserving
+  its existing validation messages and results while removing the duplicate
+  implementation path.
+- Public `convert_channels` behavior, return shapes, ordering, safety caps, and
+  results for all previously valid inputs are unchanged.
+
+## Tests
+
+- `tests/media_audio_resample_slice3_residual_test.rbl` — 6 new tests:
+  direct raw frame-converter rejection matrices plus valid conversion vectors;
+  uniform frame-list width mismatches for several `from_channels` values;
+  frame-list and flat channel-conversion output-cap rejection; one-sample-over
+  resampling output-cap rejection for both resamplers; minimal-input sinc work
+  cap rejection before kernel iteration; and omitted/`nothing` sinc helper
+  radius agreement with the public default.
+- Existing suites and mirrors are untouched.
+
+## Verification
+
+- `rb test packages/media_audio_resample/tests/media_audio_resample_slice3_residual_test.rbl`:
+  6/6 passing.
+- `bash ops-core/verify.sh media_audio_resample target-repo`: exit 0, all
+  twelve test files passing (216 total tests including preserved `.rb` suites
+  and canonical `.rbl` mirrors).
+- No `[BLOCKED_BY_CORE]` items.
+
+---
+
+# media_audio_resample — Slice 3 Raw Helper Hardening
+
+Package: `packages/media_audio_resample` (pkg-media-172)
+Scope: close the remaining exported-helper validation gap after the residual
+hardening pass. All public APIs, existing `.rb` suites, canonical `.rbl`
+mirrors, and prior Slice 3 suites are preserved. The package remains pure
+Redblue with no FFI, shims, placeholders, or TODOs.
+
+## Source changes
+
+`src/media_audio_resample.rbl` (mirrored byte-for-byte to
+`src/media_audio_resample.rb` and `modules/media_audio_resample.rb`):
+
+- `_mar_resample_linear_mono_raw` now validates its own input samples and both
+  rates with `_mar_samples`/`_mar_rate` before computing output length or
+  interpolating. Direct calls with non-list or non-numeric samples, non-finite
+  rates, rates below the documented minimum, or rates above the documented
+  maximum now raise package-prefixed runtime errors. Previously a negative
+  target rate could silently collapse the output to one sample.
+- `_mar_resample_sinc_mono_raw` now validates its own input samples, both
+  rates, and kernel radius with
+  `_mar_samples`/`_mar_rate`/`_mar_bounded_count` before checking caps or
+  iterating the kernel. Previously zero, negative, fractional, or over-cap
+  radii could bypass validation and produce degenerate output.
+- Internal callers already passed validated values, so public outputs, shapes,
+  ordering, caps, and numeric results for every valid input are unchanged.
+
+## Tests
+
+- `tests/media_audio_resample_slice3_raw_helpers_test.rbl` — 6 new tests:
+  raw linear rejection of malformed samples and rates; raw linear agreement
+  with the public resampler including equal-rate and empty inputs; raw sinc
+  rejection of malformed samples, rates, and radii; raw sinc agreement with
+  the public resampler across radii; raw output-cap and sinc work-cap
+  rejection before allocation; and raw-helper input immutability.
+- Existing suites and mirrors are untouched.
+
+## Verification
+
+- `rb test packages/media_audio_resample/tests/media_audio_resample_slice3_raw_helpers_test.rbl`:
+  6/6 passing.
+- `bash ops-core/verify.sh media_audio_resample target-repo`: exit 0, all
+  thirteen test files passing (222 total tests including preserved `.rb`
+  suites and canonical `.rbl` mirrors).
+- No `[BLOCKED_BY_CORE]` items.

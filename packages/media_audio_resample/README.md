@@ -120,6 +120,19 @@ validation as the public functions. Empty frames, zero or fractional channel
 counts, and over-cap radii fail with package-prefixed runtime errors instead of
 reaching arithmetic or indexing.
 
+The raw frame converter `_mar_convert_frame_raw` is also exported by
+`export all`, so it validates its own frame contents and target channel width
+before any duplication, averaging, or grouping arithmetic. Direct calls with
+empty frames, non-numeric samples, zero channels, fractional channels, or
+over-cap channels raise package-prefixed runtime errors.
+
+The exported raw resampling helpers `_mar_resample_linear_mono_raw` and
+`_mar_resample_sinc_mono_raw` likewise validate their own samples, rates, and
+(for sinc) kernel radius before allocating or iterating. Direct calls with
+malformed containers, non-finite or out-of-range rates, and zero, fractional,
+or over-cap radii raise package-prefixed runtime errors instead of producing
+degenerate output.
+
 ## Attribution
 
 The resampling semantics follow the widely used approaches in librosa
@@ -155,3 +168,16 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   (maximum sample magnitude, channel width), single empty frames, mixed
   flat/nested containers, extreme and near-unity rate ratios, and mono
   duplication round trips for every small channel width.
+- `media_audio_resample_slice3_hardening_extra_test.rbl` — malformed numeric,
+  rate, channel, and kernel arguments, whole-number float arguments, two-sample
+  ratio boundaries, equal-rate frame identity, uniform frame-width mismatches,
+  magnitude caps, and resampling/channel output caps.
+- `media_audio_resample_slice3_residual_test.rbl` — raw frame-converter
+  validation, uniform frame-width mismatch rejection, frame-list and flat
+  channel-conversion output caps, one-over output-cap rejection before
+  allocation, minimal-input sinc work-cap rejection, and sinc helper radius
+  defaults.
+- `media_audio_resample_slice3_raw_helpers_test.rbl` — direct raw resampler
+  validation for malformed samples, rates, and radii; agreement with the
+  public resamplers on valid inputs; output and sinc work caps; and input
+  immutability.
