@@ -166,6 +166,34 @@ tests:
 No public API, manifest, module symlink or existing test was removed or
 rewritten.
 
+## Slice 3 hardening round 7
+
+A final additive audit combined an independent reference model with 12,000+
+deterministic differential cases covering brace expansion, path-mode globstars,
+character classes, escapes, control bytes, and malformed delimiters. No new
+source defect was found. The direct record remains authoritative for matching.
+
+The audit did pin one subtle boundary: the `alternatives` field stores raw
+brace-expanded pattern text, not pre-compiled sub-records. When a pattern is
+path aware, re-matching a slashless alternative derives basename mode from that
+alternative alone. For example `glob_compile("{a/b,c*}")` matches `c/d` as
+`no`, while the raw alternative `"c*"` matches `c/d` as `yes`. This is now
+documented in the README; callers must use the compiled record for matching and
+treat `alternatives` as inspection data. Brace expansion also runs before
+bracket parsing, so braces inside a bracket expression expand first; the README
+now states this explicitly.
+
+New canonical suite: `tests/sys_glob_match_slice3_hardening5_test.rbl` — 10
+tests covering brace-before-bracket expansion precedence and escaped brace
+members, adjacent bracket expressions with stray closers and escaped `]`,
+negated POSIX classes over Unicode and path slashes, escaped separators that
+still select path mode, idempotent record normalization and strict missing-nil
+regex fields, list validation before empty-item filtering, record error paths in
+subject and item positions, line endings inside classes and brace alternatives,
+the raw-alternatives path-mode boundary, and stress cases with 1024 plain
+alternatives and 256 class-bearing fallback alternatives. No public API,
+manifest, module symlink or existing test was removed or rewritten.
+
 ## Slice 2 changes
 
 Source (`src/sys_glob_match.rb`, exposed through the `modules/` symlink):
@@ -276,9 +304,10 @@ Tests:
 `tests/sys_glob_match_slice3_extra_test.rbl` adds 4 follow-up tests,
 `tests/sys_glob_match_slice3_hardening_test.rbl` adds 8 error-path tests,
 `tests/sys_glob_match_slice3_hardening2_test.rbl` adds 6 edge tests,
-`tests/sys_glob_match_slice3_hardening3_test.rbl` adds 8 round-5 tests, and
-`tests/sys_glob_match_slice3_hardening4_test.rbl` adds 7 round-6 tests, so the
-package now runs 115 tests across all suites. The original suite includes the
+`tests/sys_glob_match_slice3_hardening3_test.rbl` adds 8 round-5 tests,
+`tests/sys_glob_match_slice3_hardening4_test.rbl` adds 7 round-6 tests, and
+`tests/sys_glob_match_slice3_hardening5_test.rbl` adds 10 round-7 tests, so the
+package now runs 125 tests across all suites. The original suite includes the
 original coverage plus 32 hardening/stress tests added across Slice 2 and review
 rounds 2-4:
 
@@ -343,6 +372,7 @@ rounds 2-4:
 - `rb test tests/sys_glob_match_slice3_hardening2_test.rbl`: 6/6 passing, exit 0.
 - `rb test tests/sys_glob_match_slice3_hardening3_test.rbl`: 8/8 passing, exit 0.
 - `rb test tests/sys_glob_match_slice3_hardening4_test.rbl`: 7/7 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening5_test.rbl`: 10/10 passing, exit 0.
 - `rb lint src/sys_glob_match.rb`: exit 0.
 - `rb lint tests/sys_glob_match_test.rb`: exit 0.
 - `rb lint tests/sys_glob_match_slice3_test.rbl`: exit 0.
@@ -354,7 +384,7 @@ rounds 2-4:
 - `rb format --check tests/sys_glob_match_slice3_hardening3_test.rbl`: exit 0.
 - `rb format --check tests/sys_glob_match_slice3_hardening4_test.rbl`: exit 0.
 - `../ops-core/verify.sh sys_glob_match ../target-repo`: exit 0,
-  `[PASS] Package 'sys_glob_match' passed delta verification (7 test file(s)).`
+  `[PASS] Package 'sys_glob_match' passed delta verification (8 test file(s)).`
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution

@@ -33,13 +33,21 @@ expect sys_glob_match.glob_is_match("*.rb", "main.rb") to be yes
 
 Balanced brace groups with zero or one comma-free alternative are normalised:
 `{}` matches the empty string and `{a}` matches `a`. Escaped commas do not split
-alternatives, so `{a\,b}` matches the literal text `a,b`.
+alternatives, so `{a\,b}` matches the literal text `a,b`. Brace expansion runs
+before bracket parsing, so braces inside a bracket expression are expanded first;
+`[{a,b}]` becomes the alternatives `[a]` and `[b]`. Escape a brace with a
+backslash to keep it as a literal bracket member.
 
 A pattern with no `/` is treated as a basename pattern, so `*.rb` matches both
 `main.rb` and `src/main.rb`. A pattern containing `/` is path aware, so
 `src/*.rb` does not cross into `src/lib/main.rb`; use `src/**/*.rb` for that.
 Path mode is derived once from the whole pattern, so every brace alternative
-shares the same separator policy.
+shares the same separator policy. The `alternatives` field on a compiled record
+contains raw brace-expanded pattern text for inspection. Re-matching one of
+those texts derives path mode from that text alone, so an alternative without a
+`/` can behave differently from the compiled record when the original pattern
+is path aware (for example `{a/b,c*}`). Use the compiled record, not its raw
+alternatives, for authoritative matching.
 
 Dotfiles are not special. `*`, `?`, and path-aware `*` match a leading `.`, so
 `*.rb` matches `.hidden.rb` and `src/*` matches `src/.env`. Callers that want
@@ -181,6 +189,7 @@ rb test tests/sys_glob_match_slice3_hardening_test.rbl
 rb test tests/sys_glob_match_slice3_hardening2_test.rbl
 rb test tests/sys_glob_match_slice3_hardening3_test.rbl
 rb test tests/sys_glob_match_slice3_hardening4_test.rbl
+rb test tests/sys_glob_match_slice3_hardening5_test.rbl
 ```
 
 The original suite covers wildcards, embedded newlines, path separators,
@@ -217,3 +226,10 @@ punctuation in plain alternatives, escaped comma and brace delimiters, class
 bodies containing glob and regex punctuation, whole-pattern path mode across
 slash-bearing alternatives, and list argument validation before pattern
 compilation.
+
+The round-7 hardening suite adds brace-before-bracket expansion precedence,
+adjacent and stray bracket boundaries, negated POSIX classes over Unicode and
+path separators, escaped separators, idempotent record normalization, list
+validation ordering, record error paths, line endings inside classes and brace
+alternatives, the raw-alternatives path-mode boundary, and stress cases with
+1024 plain alternatives and 256 class-bearing alternatives.
