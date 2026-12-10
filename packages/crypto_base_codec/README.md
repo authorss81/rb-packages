@@ -202,6 +202,7 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_longform_aliases_test
 rb test packages/crypto_base_codec/tests/crypto_base_codec_limits_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_extra_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_matrix_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_ascii_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_trailing_bits_test.rbl
 ```
 
@@ -240,4 +241,7 @@ text-mode failures against byte-mode success, and whitespace-only option
 rejection. The trailing-bits file checks every possible final-symbol value in
 every valid partial Base64, Base64url, Base32, and Base32hex group, in both
 padded and unpadded form, proving that non-zero trailing bits are never
-accepted, and pins the 64-character option-length boundary.
+accepted, and pins the 64-character option-length boundary. The slice3 ASCII
+file enumerates every ASCII character as a single-character input, as a
+substitution inside a valid-length body, and as a control/whitespace option
+value, and pins all 256 hexadecimal byte encodings to their exact pairs.

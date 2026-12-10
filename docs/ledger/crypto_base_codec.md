@@ -279,3 +279,40 @@ ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
 Result: 117 tests total (the prior 112 plus 5 trailing-bit tests), all passing;
 delta verification exits 0 over 12 test files. No `[BLOCKED_BY_CORE]` items were
 encountered.
+
+## Slice 3 exhaustive ASCII hardening
+
+New `tests/crypto_base_codec_slice3_ascii_test.rbl` (4 tests) closes the last
+sampling gap by enumerating every ASCII character instead of relying on a
+hand-picked corpus:
+
+- All 128 single-character ASCII inputs (codes 0-127) are rejected by every
+  decoder and every validator. A one-symbol group is never a valid length in
+  any RFC 4648 codec, so this pins the invalid-length path without gaps.
+- Every ASCII character absent from a codec's alphabet is substituted into a
+  valid-length canonical body and must be rejected by both the decoder and the
+  validator for hexadecimal, Base64, Base64url, Base32, and Base32hex. The
+  Base32/Base32hex alphabets include their accepted lowercase letters, and the
+  hexadecimal alphabet includes both cases, so case-insensitive codecs are not
+  false positives.
+- Every control and whitespace ASCII character (codes 0-32) plus DEL (127) is
+  rejected when used as a padding, style, or output-mode option for every
+  encoder and decoder. This proves option trimming never turns a control value
+  into a silently accepted default.
+- All 256 single-byte hexadecimal encodings are pinned to their exact
+  lowercase and uppercase pairs and decoded back to the same byte through both
+  the short and Base16 aliases.
+
+No source file, existing test, manifest field, README contract, or public
+function was removed or weakened. The new file is additive and the existing
+implementation already satisfied every exhaustive assertion, so no source
+change was required.
+
+```sh
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_ascii_test.rbl
+ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
+```
+
+Result: 129 tests total (the prior 125 across 13 files plus 4 ASCII tests), all
+passing; delta verification exits 0 over 14 test files. No `[BLOCKED_BY_CORE]`
+items were encountered.
