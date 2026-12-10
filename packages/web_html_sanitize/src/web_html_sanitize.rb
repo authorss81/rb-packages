@@ -1031,6 +1031,108 @@ module web_html_sanitize
         give back nothing
     end
 
+    // Closing tags and ordinary stripped tags follow the HTML tokenizer's
+    // attribute states: a quote only opens a quoted value after "=". Stray
+    // quotes inside an unquoted value (</p title=it's>) are parse errors in the
+    // standard but do not hide the terminating ">", so they must not cause the
+    // whole remainder of the input to be escaped or dropped.
+    to _whs_find_value_tag_end(source, start)
+        set whs_fvte_total to length(source)
+        set whs_fvte_index to start + 1
+        set whs_fvte_quote to nothing
+        set whs_fvte_after_equals to no
+        while whs_fvte_index < whs_fvte_total
+            set whs_fvte_character to text.slice(source, whs_fvte_index, 1)
+            if whs_fvte_quote is not nothing then
+                if whs_fvte_character is whs_fvte_quote then
+                    set whs_fvte_quote to nothing
+                end
+            else if whs_fvte_character is ">" then
+                give back whs_fvte_index
+            else if whs_fvte_after_equals then
+                if _whs_is_space(whs_fvte_character) then
+                    // Whitespace is allowed between "=" and a value.
+                else if whs_fvte_character is "\"" or whs_fvte_character is "'" then
+                    set whs_fvte_quote to whs_fvte_character
+                    set whs_fvte_after_equals to no
+                else
+                    // Unquoted values may contain stray quote characters; the
+                    // tokenizer keeps them as data and ">" still ends the tag.
+                    set whs_fvte_after_equals to no
+                end
+            else if whs_fvte_character is "=" then
+                set whs_fvte_after_equals to yes
+            end
+            set whs_fvte_index to whs_fvte_index + 1
+        end
+        give back nothing
+    end
+
+    // Declarations and processing instructions normally end at the first
+    // unquoted ">". A DOCTYPE internal subset, however, can contain quoted
+    // entity declarations, comments, conditional sections, and ">" bytes
+    // before its closing "]", so track bracket depth for DOCTYPE only.
+    // Nested conditional sections such as <![INCLUDE[ ... ]]> and "]" bytes
+    // inside comments must not end the outer subset early. Conditional
+    // comments such as <![if IE]> are deliberately not treated as subsets.
+    to _whs_find_declaration_end(source, start)
+        if lowercase(_whs_slice(source, start, 9)) is "<!doctype" then
+            set whs_fde_total to length(source)
+            set whs_fde_index to start + 2
+            set whs_fde_quote to nothing
+            set whs_fde_depth to 0
+            while whs_fde_index < whs_fde_total
+                set whs_fde_character to text.slice(source, whs_fde_index, 1)
+                if whs_fde_quote is not nothing then
+                    if whs_fde_character is whs_fde_quote then
+                        set whs_fde_quote to nothing
+                    end
+                else if whs_fde_character is "\"" or whs_fde_character is "'" then
+                    set whs_fde_quote to whs_fde_character
+                else if whs_fde_character is "<" and _whs_slice(source, whs_fde_index, 4) is "<!--" then
+                    // Comments inside the internal subset may contain "[", "]",
+                    // or ">" without affecting the subset depth.
+                    set whs_fde_after to whs_fde_index + 4
+                    if whs_fde_after >= whs_fde_total then
+                        set whs_fde_index to whs_fde_total
+                    else if _whs_slice(source, whs_fde_after, 1) is ">" then
+                        set whs_fde_index to whs_fde_after
+                    else if _whs_slice(source, whs_fde_after, 2) is "->" then
+                        set whs_fde_index to whs_fde_after + 1
+                    else
+                        set whs_fde_tail to _whs_slice(source, whs_fde_after, whs_fde_total - whs_fde_after)
+                        set whs_fde_close to text.index_of(whs_fde_tail, "-->")
+                        set whs_fde_bang to text.index_of(whs_fde_tail, "--!>")
+                        if whs_fde_bang is not nothing then
+                            if whs_fde_close is nothing then
+                                set whs_fde_index to whs_fde_after + whs_fde_bang + 3
+                            else if whs_fde_bang < whs_fde_close then
+                                set whs_fde_index to whs_fde_after + whs_fde_bang + 3
+                            else
+                                set whs_fde_index to whs_fde_after + whs_fde_close + 2
+                            end
+                        else if whs_fde_close is nothing then
+                            set whs_fde_index to whs_fde_total
+                        else
+                            set whs_fde_index to whs_fde_after + whs_fde_close + 2
+                        end
+                    end
+                else if whs_fde_character is "[" then
+                    set whs_fde_depth to whs_fde_depth + 1
+                else if whs_fde_character is "]" then
+                    if whs_fde_depth > 0 then
+                        set whs_fde_depth to whs_fde_depth - 1
+                    end
+                else if whs_fde_character is ">" and whs_fde_depth is 0 then
+                    give back whs_fde_index
+                end
+                set whs_fde_index to whs_fde_index + 1
+            end
+            give back nothing
+        end
+        give back _whs_find_tag_end(source, start)
+    end
+
     to _whs_parse_open(source, start)
         set whs_po_total to length(source)
         set whs_po_index to start + 1
@@ -1146,7 +1248,7 @@ module web_html_sanitize
         if _whs_valid_tag_name(whs_pc_name) is no then
             give back nothing
         end
-        set whs_pc_end to _whs_find_tag_end(source, start)
+        set whs_pc_end to _whs_find_value_tag_end(source, start)
         if whs_pc_end is nothing then
             give back {unterminated: yes, stop: whs_pc_total}
         end
@@ -1278,7 +1380,7 @@ module web_html_sanitize
         if whs_frc_start is nothing then
             give back nothing
         end
-        set whs_frc_end to _whs_find_tag_end(source, whs_frc_start)
+        set whs_frc_end to _whs_find_value_tag_end(source, whs_frc_start)
         if whs_frc_end is nothing then
             give back length(source)
         end
@@ -1359,7 +1461,7 @@ module web_html_sanitize
                 else if _whs_slice(whs_san_source, whs_san_index, 9) is "<![CDATA[" then
                     set whs_san_index to _whs_skip_cdata(whs_san_source, whs_san_index)
                 else if _whs_slice(whs_san_source, whs_san_index, 2) is "<!" or _whs_slice(whs_san_source, whs_san_index, 2) is "<?" then
-                    set whs_san_end to _whs_find_tag_end(whs_san_source, whs_san_index)
+                    set whs_san_end to _whs_find_declaration_end(whs_san_source, whs_san_index)
                     if whs_san_end is nothing then
                         set whs_san_index to whs_san_total
                     else
@@ -1442,7 +1544,7 @@ module web_html_sanitize
                 else if _whs_slice(whs_strip_source, whs_strip_index, 9) is "<![CDATA[" then
                     set whs_strip_index to _whs_skip_cdata(whs_strip_source, whs_strip_index)
                 else if _whs_slice(whs_strip_source, whs_strip_index, 2) is "<!" or _whs_slice(whs_strip_source, whs_strip_index, 2) is "<?" then
-                    set whs_strip_close to _whs_find_tag_end(whs_strip_source, whs_strip_index)
+                    set whs_strip_close to _whs_find_declaration_end(whs_strip_source, whs_strip_index)
                     if whs_strip_close is nothing then
                         set whs_strip_index to whs_strip_total
                     else
@@ -1451,7 +1553,7 @@ module web_html_sanitize
                 else if _whs_starts_tag(whs_strip_source, whs_strip_index) then
                     set whs_strip_tag_name to _whs_tag_name(whs_strip_source, whs_strip_index)
                     set whs_strip_is_closing to _whs_slice(whs_strip_source, whs_strip_index, 2) is "</"
-                    set whs_strip_close to _whs_find_tag_end(whs_strip_source, whs_strip_index)
+                    set whs_strip_close to _whs_find_value_tag_end(whs_strip_source, whs_strip_index)
                     if whs_strip_close is nothing then
                         set whs_strip_index to whs_strip_total
                     else
@@ -1472,7 +1574,7 @@ module web_html_sanitize
                                     set whs_strip_index to whs_strip_total
                                 else
                                     set whs_strip_output to whs_strip_output + _whs_slice(whs_strip_source, whs_strip_index, whs_strip_raw_start - whs_strip_index)
-                                    set whs_strip_raw_end to _whs_find_tag_end(whs_strip_source, whs_strip_raw_start)
+                                    set whs_strip_raw_end to _whs_find_value_tag_end(whs_strip_source, whs_strip_raw_start)
                                     if whs_strip_raw_end is nothing then
                                         set whs_strip_index to whs_strip_total
                                     else

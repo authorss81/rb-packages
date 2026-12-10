@@ -10,21 +10,39 @@ calls, placeholders or TODOs are used.
 ## Source
 
 Canonical `src/web_html_sanitize.rbl` and the byte-identical `.rb` compatibility
-copy contain the Slice 2 implementation and this pass's review fixes:
+copy contain the hardened implementation:
 
 - Existing allowlist behavior, entity handling, URL-scheme filtering, data URL
   raster-image allowlisting, `srcset`/`imagesrcset` candidate parsing, `ping`
   URL-list parsing, namespaced URL attributes, option coercion and error paths
   are unchanged.
-- Open-tag name scanning now stops at the first character that can never belong
-  to a tag name. Invalid names are rejected immediately instead of scanning the
+- Open-tag name scanning stops at the first character that can never belong to
+  a tag name. Invalid names are rejected immediately instead of scanning the
   rest of the input, keeping adversarial runs of malformed `<` fragments linear.
-- An open tag that reaches EOF without an unquoted terminator now returns an
+- An open tag that reaches EOF without an unquoted terminator returns an
   `unterminated` marker. `sanitize_html` escapes the remaining input once rather
   than retrying every following `<` against the same unterminated tail.
 - Closing-tag name scanning gets the same early-invalid guard, and a closing tag
-  with no unquoted terminator also returns `unterminated`. This removes the
-  equivalent quadratic behavior for long runs such as `</a ` and `</a x`.
+  with no unquoted terminator returns `unterminated`.
+- Closing tags and ordinary stripped tags now terminate using the HTML
+  tokenizer's attribute states: a quote only opens a quoted value after `=`.
+  Stray quotes inside an unquoted value, such as `</p title=it's>`, no longer
+  hide the terminating `>` and can no longer cause the whole remainder of the
+  input to be escaped or dropped. Quoted values still protect `>` bytes, and a
+  genuinely unterminated quoted value is still escaped as text.
+- Raw-text close tags (`</script ...>`, `</style ...>`) and the `textarea`/
+  `title` close paths use the same value-aware terminator scan.
+- DOCTYPE declarations with an internal subset are skipped through the matching
+  `]` and final `>`, including quoted entity declarations that contain `>`.
+  Subset bracket depth is tracked, so nested conditional sections such as
+  `<![INCLUDE[ <![IGNORE[ ... ]]> ]]>` close correctly. Comments inside a
+  subset may contain `[`, `]`, or `>` without ending the subset early, and all
+  abrupt and normal comment terminators (`<!-->`, `<!--->`, `-->`, `--!>`) are
+  honored. Conditional comments such as `<![if IE]>` are deliberately not
+  treated as subsets, and processing instructions keep their existing behavior.
+- The canonical `src/web_html_sanitize.rbl` and byte-identical `.rb` compatibility
+  copy remain in sync, and `modules/web_html_sanitize.rbl` now resolves to the
+  canonical `.rbl` alongside the existing `.rb` module link.
 - An unclosed quoted attribute cannot hide or leak markup that follows it: the
   remainder is escaped as text, so a later `<script>` or event handler remains
   inert text instead of being parsed as markup.
@@ -34,23 +52,42 @@ copy contain the Slice 2 implementation and this pass's review fixes:
 
 ## Tests
 
-Five suites (96 tests) are kept and extended; no previous test was deleted:
+Eleven suites (164 tests) are kept and extended; no previous test was deleted:
 
-- `tests/web_html_sanitize_test.rb` (26 tests): unchanged original nominal suite.
-- `tests/web_html_sanitize_slice2_hardening_test.rbl` (22 tests): unchanged.
-- `tests/web_html_sanitize_slice2_edge_test.rbl` (10 tests): unchanged.
-- `tests/web_html_sanitize_slice2_comprehensive_test.rbl` (32 tests): unchanged.
-- `tests/web_html_sanitize_slice2_unterminated_test.rbl` (6 tests): new
-  regressions for 2000-fragment unterminated open and closing runs, unclosed
-  quoted attributes that attempt to hide later markup, raw-container
-  distinctions, idempotence of escaped tails, and mixed malformed fragments.
+- `tests/web_html_sanitize_test.rb` (26 tests): original nominal suite.
+- `tests/web_html_sanitize_slice2_hardening_test.rbl` (22 tests).
+- `tests/web_html_sanitize_slice2_edge_test.rbl` (10 tests).
+- `tests/web_html_sanitize_slice2_comprehensive_test.rbl` (32 tests).
+- `tests/web_html_sanitize_slice2_unterminated_test.rbl` (6 tests).
+- `tests/web_html_sanitize_slice2_extra_test.rbl` (10 tests).
+- `tests/web_html_sanitize_slice3_edge_test.rbl` (10 tests).
+- `tests/web_html_sanitize_slice3_hardening_test.rbl` (10 tests).
+- `tests/web_html_sanitize_slice3_malformed_test.rbl` (8 tests).
+- `tests/web_html_sanitize_slice2_realworld_test.rbl` (14 tests): closing tags
+  with stray quotes, DOCTYPE internal subsets and conditional-comment
+  regressions, entity/control/Unicode scheme obfuscation, attribute-quote
+  injection, mixed `srcset`/`ping` candidates, raw-text close attributes,
+  idempotence for the new shapes, 1500-fragment closing-tag stress, and an
+  OWASP-style XSS payload battery with active-markup assertions.
+- `tests/web_html_sanitize_slice2_spec_test.rbl` (16 tests): nested DOCTYPE
+  conditional sections and subset comments, abrupt comment closes, declaration
+  quoting, attribute and closing-tag grammar boundaries, named/numeric entity
+  boundaries, URL control and safe-scheme edges, data-URL media boundaries,
+  `srcset` separators and data candidates, option aliases, namespaced URL
+  attributes, `strip_tags` decoding/raw-text edges, `allow_tag` boundaries,
+  catchable error paths, idempotence, bounded stress across the new parser
+  paths, and an additional XSS payload battery.
 
 ## Verification
 
-- `bash /home/runner/work/rb-packages-ops/rb-packages-ops/ops-core/verify.sh web_html_sanitize .`
-  (run from `target-repo`): exit 0,
-  `[PASS] Package 'web_html_sanitize' passed delta verification (5 test file(s))`
-  with 96/96 tests passing.
+- `bash /home/runner/work/rb-packages-ops/rb-packages-ops/ops-core/verify.sh web_html_sanitize target-repo`
+  (run from `rb-packages-ops`): exit 0,
+  `[PASS] Package 'web_html_sanitize' passed delta verification (11 test file(s)).`
+  with 164/164 tests passing.
 - `rb lint packages/web_html_sanitize/src/web_html_sanitize.rbl` exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_realworld_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_spec_test.rbl`
+  exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

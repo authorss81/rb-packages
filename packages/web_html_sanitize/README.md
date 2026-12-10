@@ -167,21 +167,21 @@ Run from the package directory so the module search path finds
 `modules/web_html_sanitize.rbl` or `modules/web_html_sanitize.rb`:
 
 ```sh
-rb test tests/web_html_sanitize_test.rb
-rb test tests/web_html_sanitize_slice2_hardening_test.rbl
-rb test tests/web_html_sanitize_slice2_edge_test.rbl
-rb test tests/web_html_sanitize_slice2_comprehensive_test.rbl
-rb test tests/web_html_sanitize_slice2_unterminated_test.rbl
+for test_file in tests/*.rbl tests/*.rb; do
+    rb test "$test_file"
+done
 ```
 
-The slice 2 hardening suites cover data URL media types, comma-aware `srcset`
-and `imagesrcset` candidates, whitespace-separated `ping` URL lists, namespaced
+The hardening suites cover data URL media types, comma-aware `srcset` and
+`imagesrcset` candidates, whitespace-separated `ping` URL lists, namespaced
 `xlink:*` and `xml:base` URL attributes, self-closed drop containers, raw-text
-tags that cannot be re-enabled, malformed comments and declarations, quoting
-forms, malformed attribute syntax, numeric and named entity boundaries, NUL
-handling, option and attribute error paths, `strip_tags` raw-text edges, an XSS
-regression battery, idempotence, bounded stress inputs, and linear handling of
-long unterminated open and closing tag runs.
+tags that cannot be re-enabled, malformed comments and declarations, closing
+tags with stray quotes, DOCTYPE internal subsets with nested conditional
+sections and subset comments, quoting forms, malformed attribute syntax,
+numeric and named entity boundaries, NUL handling, option and
+attribute error paths, `strip_tags` raw-text edges, an XSS regression battery,
+idempotence, bounded stress inputs, and linear handling of long unterminated
+open and closing tag runs.
 
 ## License
 
