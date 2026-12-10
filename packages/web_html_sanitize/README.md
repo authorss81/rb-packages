@@ -38,7 +38,9 @@ The following containers are dropped together with their contents:
 `svg`, `math`, `title`, and `textarea`. Void elements such as `base`, `link`,
 `meta`, and `embed` never consume the following content. A drop-content tag that
 is explicitly self-closed, such as `<iframe/>`, is removed without swallowing
-the text or markup that follows it.
+the text or markup that follows it. Raw-text containers (`script`, `style`,
+`textarea`, `title`, `listing`, `xmp`, `plaintext`) can never be re-enabled by a
+custom tag allowlist.
 
 Only allowlisted attributes survive. Global attributes include `id`, `class`,
 `title`, `lang`, `dir`, `role`, `tabindex`, `hidden`, and `translate`; any
@@ -54,7 +56,13 @@ schemes are rejected. `data:` URLs are accepted only for `img src` when the
 media type is an allowlisted raster image such as `data:image/png`; empty
 subtypes, SVG, XML, HTML, and unknown media types are rejected. `srcset` values
 are split with the HTML living-standard candidate rules, so data URLs may
-contain commas while every candidate URL is still scheme-checked.
+contain commas while every candidate URL is still scheme-checked. Whitespace
+separated URL lists such as `ping` are split into tokens and every token is
+scheme-checked, so a safe first URL cannot hide a dangerous later one.
+Namespaced URI attributes (`xlink:href`, `xlink:src`, `xml:base`, and any other
+`xlink:*` name) are treated as URLs too, so a custom attribute allowlist cannot
+smuggle an unchecked `javascript:` target through a prefixed name.
+`srcset` and `imagesrcset` share the same candidate parser.
 
 ```redblue
 S.sanitize_html("<p>Hello <b>world</b></p>")
@@ -128,9 +136,11 @@ S.strip_tags("<p>a &amp; b</p>")
 ### `escape_attr(value, options)`
 
 Escapes a value for use inside a quoted attribute. It encodes `&`, `<`, `>`,
-`"`, and `'`, writes NUL as `&#xFFFD;`, and encodes ASCII control bytes as
-numeric references. The result does not include surrounding quotes. The
-`options` parameter is accepted for API symmetry but ignored.
+`"`, and `'`, writes NUL and a literal U+FFFD as `&#xFFFD;`, and encodes ASCII
+control bytes as numeric references. Encoding the replacement character keeps
+attribute output idempotent after entity decode and escape. The result does not
+include surrounding quotes. The `options` parameter is accepted for API
+symmetry but ignored.
 
 ```redblue
 S.escape_attr("a\"b'c&<>")
@@ -159,13 +169,17 @@ Run from the package directory so the module search path finds
 ```sh
 rb test tests/web_html_sanitize_test.rb
 rb test tests/web_html_sanitize_slice2_hardening_test.rbl
+rb test tests/web_html_sanitize_slice2_edge_test.rbl
+rb test tests/web_html_sanitize_slice2_comprehensive_test.rbl
 ```
 
-The slice 2 hardening suite covers data URL media types, comma-aware `srcset`
-candidates, self-closed drop containers, malformed comments and declarations,
-numeric and named entity boundaries, option and attribute error paths,
-`strip_tags` raw-text edges, an XSS regression battery, idempotence, and bounded
-stress inputs.
+The slice 2 hardening suites cover data URL media types, comma-aware `srcset`
+and `imagesrcset` candidates, whitespace-separated `ping` URL lists, namespaced
+`xlink:*` and `xml:base` URL attributes, self-closed drop containers, raw-text
+tags that cannot be re-enabled, malformed comments and declarations, quoting
+forms, malformed attribute syntax, numeric and named entity boundaries, NUL
+handling, option and attribute error paths, `strip_tags` raw-text edges, an XSS
+regression battery, idempotence, and bounded stress inputs.
 
 ## License
 

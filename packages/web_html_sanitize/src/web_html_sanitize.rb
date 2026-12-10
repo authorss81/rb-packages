@@ -71,9 +71,9 @@ module web_html_sanitize
     ]
 
     constant WHS_NEVER_TAGS to [
-        "applet", "base", "embed", "frame", "frameset", "iframe", "link", "math",
-        "meta", "noembed", "noframes", "noscript", "object", "plaintext", "script",
-        "style", "svg", "template", "xmp"
+        "applet", "base", "embed", "frame", "frameset", "iframe", "link", "listing",
+        "math", "meta", "noembed", "noframes", "noscript", "object", "plaintext",
+        "script", "style", "svg", "template", "textarea", "title", "xmp"
     ]
 
     constant WHS_DROP_CONTENT_TAGS to [
@@ -84,8 +84,9 @@ module web_html_sanitize
 
     constant WHS_URL_ATTRS to [
         "action", "background", "cite", "codebase", "data", "download", "dynsrc",
-        "formaction", "href", "icon", "longdesc", "lowsrc", "manifest", "ping",
-        "poster", "profile", "src", "srcset", "usemap"
+        "formaction", "href", "icon", "imagesrcset", "longdesc", "lowsrc",
+        "manifest", "ping", "poster", "profile", "src", "srcset", "usemap",
+        "xml:base"
     ]
 
     constant WHS_BOOLEAN_ATTRS to [
@@ -564,6 +565,9 @@ module web_html_sanitize
             give back "&#x27;"
         end
         if attribute_mode then
+            if character is "\uFFFD" then
+                give back "&#xFFFD;"
+            end
             set whs_ec_bytes to bytes.from_text(character)
             if length(whs_ec_bytes) is 1 then
                 set whs_ec_byte to whs_ec_bytes[0]
@@ -721,7 +725,18 @@ module web_html_sanitize
     end
 
     to _whs_is_url_attr(name)
-        give back _whs_list_has(WHS_URL_ATTRS, lowercase(name))
+        set whs_iua_name to lowercase(name)
+        if _whs_list_has(WHS_URL_ATTRS, whs_iua_name) then
+            give back yes
+        end
+        // SVG-style namespaced link attributes are URI-valued even though the
+        // exact local name ("href", "src", ...) is hidden behind the prefix.
+        // Treating every xlink:* attribute as a URL keeps custom allowlists from
+        // smuggling an unchecked javascript: target through a namespaced name.
+        if text.starts_with(whs_iua_name, "xlink:") then
+            give back yes
+        end
+        give back no
     end
 
     to _whs_is_drop_content(name)
@@ -907,6 +922,37 @@ module web_html_sanitize
             end
         end
         give back whs_ss_seen
+    end
+
+    // Some URL attributes carry a whitespace-separated list of URLs instead of
+    // a single target. Each token must pass the scheme check so a safe first
+    // URL cannot hide a dangerous later one.
+    to _whs_safe_url_list(value, tag, attribute)
+        set whs_sul_text to trim(value)
+        if whs_sul_text is "" then
+            give back yes
+        end
+        set whs_sul_total to length(whs_sul_text)
+        set whs_sul_index to 0
+        set whs_sul_seen to no
+        while whs_sul_index < whs_sul_total
+            while whs_sul_index < whs_sul_total and _whs_is_space(_whs_slice(whs_sul_text, whs_sul_index, 1))
+                set whs_sul_index to whs_sul_index + 1
+            end
+            if whs_sul_index >= whs_sul_total then
+                break
+            end
+            set whs_sul_start to whs_sul_index
+            while whs_sul_index < whs_sul_total and not _whs_is_space(_whs_slice(whs_sul_text, whs_sul_index, 1))
+                set whs_sul_index to whs_sul_index + 1
+            end
+            set whs_sul_token to _whs_slice(whs_sul_text, whs_sul_start, whs_sul_index - whs_sul_start)
+            set whs_sul_seen to yes
+            if _whs_safe_url(whs_sul_token, tag, attribute) is no then
+                give back no
+            end
+        end
+        give back whs_sul_seen
     end
 
     // --------------------------------------------------------------- parsing
@@ -1096,8 +1142,10 @@ module web_html_sanitize
                         set whs_ro_decoded to _whs_unescape(whs_ro_entry.value)
                         if _whs_is_url_attr(whs_ro_attr) then
                             set whs_ro_url_ok to no
-                            if whs_ro_attr is "srcset" then
+                            if whs_ro_attr is "srcset" or whs_ro_attr is "imagesrcset" then
                                 set whs_ro_url_ok to _whs_safe_srcset(whs_ro_decoded, name)
+                            else if whs_ro_attr is "ping" then
+                                set whs_ro_url_ok to _whs_safe_url_list(whs_ro_decoded, name, whs_ro_attr)
                             else if _whs_safe_url(whs_ro_decoded, name, whs_ro_attr) then
                                 set whs_ro_url_ok to yes
                             end
