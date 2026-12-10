@@ -281,3 +281,50 @@ tests:
   (10 test files).
 
 No core compiler or stdlib blocker affected this slice.
+
+# ai_cosine_sim — Slice 2 Final Edge Verification (pkg-ai-191)
+
+Scope: re-run the ops delta gate against the existing Slice 2/3 implementation
+and add one last additive edge-contract suite. No source, manifest, README
+contract, or earlier test was deleted, weakened, or reordered. No C/Rust FFI,
+shim, placeholder, or TODO was introduced.
+
+## Source status
+
+The implementation already contained the Slice 2 hardening plus Slice 3
+residual-preserving dot product, so no new source defect was found and no source
+file required a behavioural change. `src/ai_cosine_sim.rbl` remains the
+canonical entry point and `src/ai_cosine_sim.rb` remains byte-identical for
+legacy import resolution.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice2_final_edge_test.rbl` with 8 additive
+cross-path tests:
+
+- cosine similarity is invariant under positive component scaling from
+  subnormal magnitudes through the largest finite magnitudes
+- normalization is idempotent for subnormal, maximum-finite, and already-unit
+  vectors while staying unit length
+- residual-preserving dot products are symmetric after exact cancellation and
+  agree with the finite mixed-scale value
+- ranked records expose exactly four public keys (`index`, `score`, `vector`,
+  `value`) on the vector path and exactly three (`index`, `score`, `value`) on
+  the raw-score path, with no internal `neg` key leak
+- negative-zero raw scores tie with positive zero and keep stable input order
+- every primitive alias and the ranking alias agree with their canonical
+  function on the full result surface
+- candidate aliases fall through `nothing` for `vector` and `embedding` to a
+  valid final `vec` field
+- a successful ranking leaves the corpus order and nested metadata untouched
+  while returning the expected descending order
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice2_final_edge_test.rbl`: 8/8 passing.
+- `rb lint tests/ai_cosine_sim_slice2_final_edge_test.rbl`: exit 0.
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (11 test files, 197 total assertions across the preserved and additive
+  suites).
+
+No core compiler or stdlib blocker affected this slice.
