@@ -148,4 +148,5 @@ Run the package tests from this directory:
 rb test tests/data_jaro_winkler_test.rb
 rb test tests/data_jaro_winkler_hardening_test.rb
 rb test tests/data_jaro_winkler_edge_test.rbl
+rb test tests/data_jaro_winkler_realworld_test.rbl
 ```
