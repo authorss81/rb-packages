@@ -232,3 +232,95 @@ ua-parser/uap-core (Apache-2.0), ua-parser-js (MIT), and Python user-agents
 (MIT). This package is an original pure Redblue implementation using ordered
 token matching, with no copied upstream source, regex engine, C/Rust shim, or
 FFI.
+
+## Slice 3 hardening run (2026-12-10)
+
+Package: `packages/web_user_agent_parse` (pkg-web-194)
+Concept: `web_web_user_agent_parse`
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, RFC 9110-style spec
+compliance, and deterministic bounded stress. Every existing public API, source
+path, and test was preserved; the pass adds source fixes and five new `.rbl`
+suites. The package remains pure Redblue with no FFI, native shims, external
+processes, placeholders, or TODOs.
+
+### Source changes
+
+`src/web_user_agent_parse.rbl` (mirrored byte-for-byte into
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`):
+
+- PlayStation, Xbox, and Nintendo browser tokens were moved ahead of the generic
+  `Safari/` token. Real console headers such as
+  `Mozilla/5.0 (PlayStation; PlayStation 5/2.26) ... Version/13.0 Safari/605.1.15`
+  now report `PlayStation Browser` instead of `Safari`, while named browsers
+  such as Edge/Chrome/IE still win because their rows stay earlier.
+- Nintendo version extraction now uses `nintendobrowser/` with a `version/`
+  fallback instead of `nintendo `. This stops the model text (`3ds`) being
+  reported as the version and yields real values such as `1.7412.eu`,
+  `4.3.1.11264.us`, and `5.1.0.20393`. Nintendo device models now distinguish
+  Nintendo 3DS, New Nintendo 3DS, Wii, Wii U, and Switch.
+- `_wua_os_info` ignores the spoofed `like iPhone` token in Nintendo 3DS/Wii
+  product comments, so a New Nintendo 3DS stays a console with `Unknown` OS
+  instead of becoming an iOS phone.
+- Added the LG television `Web0S` spelling (zero) to the OS table and TV
+  classification. `Web0S` headers now report `os_name` `webOS`, `device_type`
+  `tv`, brand `LG`, and model `LG TV`; the letter-`o` `webOS` phone path is
+  unchanged.
+- Television brand/model handling now reports `LG TV` for Web0S/netcast and
+  `Samsung TV` for Tizen TVs, and BRAVIA Android models map to brand `Sony`
+  while keeping their full model text.
+- `_wua_android_model_noise` now rejects CPU ABI-only fields such as `arm`,
+  `arm64`, `arm64-v8a`, `armeabi-v7a`, `aarch64`, `x86`, `x86_64`, `amd64`,
+  `i686`, `ia64`, `mips*`, `ppc*`, and `riscv64`. A comment like
+  `Android 13; arm64-v8a; Pixel 7` now reports `Pixel 7` as the model while
+  `cpu_architecture` still derives `arm64`.
+- Added modern AI crawler tokens: OAI-SearchBot, ChatGPT-User, PerplexityBot,
+  Anthropic AI, Claude-Web, Amazonbot, Google-Extended, Applebot-Extended, Meta
+  External Agent, and YouBot. Crawler precedence over embedded browser tokens
+  is preserved.
+- No public function names, signatures, return shapes, documented valid-input
+  results, or fail-soft Unknown contract were removed or changed.
+
+### Tests
+
+Preserved suites (unchanged): the original 47-test `.rb` suite, its 47-test
+`.rbl` mirror, and all seven Slice 2 `.rbl` suites (54 tests).
+
+New canonical `.rbl` suites (30 tests):
+
+- `tests/web_user_agent_parse_slice3_edge_cases_test.rbl` (8 tests): console
+  browsers versus embedded Safari, Xbox/PlayStation/Nintendo models, Nintendo
+  browser versions, the New Nintendo 3DS iPhone spoof, LG Web0S, Tizen and
+  BRAVIA television brands, Android ABI noise, modern AI crawlers, and
+  helper/parse agreement.
+- `tests/web_user_agent_parse_slice3_malformed_test.rbl` (6 tests): console
+  tokens without versions, unbalanced Nintendo comments, ABI-only and
+  punctuation-only Android slots, control bytes around new tokens, record
+  aliases for console/TV features, and near-miss crawler tokens.
+- `tests/web_user_agent_parse_slice3_spec_compliance_test.rbl` (6 tests):
+  case-insensitive new families, console-versus-Safari precedence, Web0S and
+  console OS precedence, ABI-versus-CPU separation, nested-record and flag
+  agreement, and the Unknown contract for crawler-like near-misses.
+- `tests/web_user_agent_parse_slice3_stress_test.rbl` (6 tests): a 25-round
+  mixed corpus sweep, long-input scanning caps, repeated new-token floods, a
+  500-step deterministic ASCII fuzz, 200 rounds of record/helper agreement, and
+  locale/ABI-heavy Android comments plus a 4,000-character version value.
+- `tests/web_user_agent_parse_slice3_regression_test.rbl` (4 tests): desktop,
+  mobile, tablet, bot, and client contracts; plain Safari and WebView paths;
+  Roku/Chromecast/Apple TV/Fire TV/Fire Phone media devices; and existing
+  false-positive/client/email guards.
+
+Total: 178 tests across 14 test files.
+
+### Verification
+
+Run from the operations root:
+
+```sh
+bash ops-core/verify.sh web_user_agent_parse target-repo
+```
+
+Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
+(14 test file(s))`. `rb lint` passes for the canonical source, the `.rb` mirror,
+the module mirror, and every new Slice 3 test file. No `[BLOCKED_BY_CORE]`
+condition was encountered.

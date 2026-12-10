@@ -116,35 +116,45 @@ The browser table covers Chrome, Chromium, Firefox, Safari, Edge (Chromium,
 EdgeHTML, Android, and iOS), Opera, Opera Mini, Opera Mobile, Samsung Internet,
 UC Browser, Brave, Vivaldi, Yandex Browser, QQ Browser, Maxthon, Coc Coc,
 Whale, Puffin, Baidu Browser, WeChat, Google Search App, Electron, PhantomJS,
-Konqueror, Lynx, w3m, Links, and console browsers. It also recognises common
-social and AI crawlers, including Googlebot, Bingbot, YandexBot, DuckDuckBot,
-Applebot, AhrefsBot, SemrushBot, GPTBot, ClaudeBot, CCBot, Bytespider,
-Facebook, Twitterbot, LinkedInBot, Slackbot, Discordbot, TelegramBot, and
-WhatsApp, plus command-line clients such as curl, Wget, Python Requests,
+Konqueror, Lynx, w3m, Links, and console browsers. PlayStation, Xbox, and
+Nintendo browser tokens are matched before the generic `Safari/` token, so a
+real console header that also embeds Safari is still reported as a console
+browser while named browsers such as Edge or Chrome keep precedence. The table
+also recognises common social and AI crawlers, including Googlebot, Bingbot,
+YandexBot, DuckDuckBot, Applebot, AhrefsBot, SemrushBot, GPTBot, ClaudeBot,
+CCBot, Bytespider, OAI-SearchBot, ChatGPT-User, PerplexityBot, Anthropic AI,
+Claude-Web, Amazonbot, Google-Extended, Applebot-Extended, Meta External Agent,
+YouBot, Facebook, Twitterbot, LinkedInBot, Slackbot, Discordbot, TelegramBot,
+and WhatsApp, plus command-line clients such as curl, Wget, Python Requests,
 aiohttp, HTTPX, Go HTTP Client, OkHttp, Postman Runtime, and Axios. Additional
 crawler tokens cover Yahoo! Slurp, SeznamBot, Qwantify, Exabot, APIs-Google,
 FeedFetcher-Google, GoogleOther, and FacebookBot.
 
 Operating systems include Windows, Windows Phone, Windows Mobile, iOS, macOS,
 Android, Chrome OS, Ubuntu, Debian, Fedora, Linux, FreeBSD, OpenBSD, NetBSD,
-DragonFly BSD, Solaris, AIX, HP-UX, KaiOS, Tizen, webOS, BlackBerry, and
-Symbian. iOS is checked before its embedded `Mac OS X` token, Android before
-Linux, and Chrome OS before Linux.
+DragonFly BSD, Solaris, AIX, HP-UX, KaiOS, Tizen, webOS (including the LG
+television `Web0S` spelling), BlackBerry, and Symbian. iOS is checked before its
+embedded `Mac OS X` token, Android before Linux, and Chrome OS before Linux.
 
 Device models are extracted for iPhone, iPad, iPod, Apple Watch, Mac,
-PlayStation, Xbox, Nintendo, Kindle, Chromebook, and common Android phones and
-tablets. Nested parentheses in marketing names such as `moto g power (2021)`
-are preserved, and a leading vendor word such as `SAMSUNG `, `HUAWEI `,
-`Google `, or `HTC ` is removed from the reported model while brand detection
-still uses the full field. Android brands include Google (including Nexus),
-Samsung (including GT/SCH/SGH/SPH codes), Huawei, Honor, Xiaomi, OnePlus,
-OPPO, vivo, Motorola, LG, Sony, HTC, Nokia, Lenovo, Asus, Realme, Nothing,
+PlayStation, Xbox, Nintendo (including Nintendo 3DS, New Nintendo 3DS, Wii U,
+and Switch), Kindle, Chromebook, and common Android phones and tablets. Nested
+parentheses in marketing names such as `moto g power (2021)` are preserved, and
+a leading vendor word such as `SAMSUNG `, `HUAWEI `, `Google `, or `HTC ` is
+removed from the reported model while brand detection still uses the full
+field. Android brands include Google (including Nexus), Samsung (including
+GT/SCH/SGH/SPH codes), Huawei, Honor, Xiaomi, OnePlus, OPPO, vivo, Motorola,
+LG, Sony (including BRAVIA TVs), HTC, Nokia, Lenovo, Asus, Realme, Nothing,
 Amazon (including KF/AFT media devices and the SD4930UR Fire Phone), and
-NVIDIA. Amazon Silk headers with an explicit `Mobile` token are treated as
-phones rather than Fire tablets, and standalone Windows Phone/Windows Mobile
-OS versions such as `8.1` are kept out of `device_model`. Tizen, webOS, KaiOS,
-and Symbian devices are reported as mobile even when the header omits a
-`Mobile` token.
+NVIDIA. Android model slots that only contain a CPU ABI such as `arm64-v8a`,
+`armeabi-v7a`, or `x86_64` are skipped instead of being reported as a model.
+Amazon Silk headers with an explicit `Mobile` token are treated as phones
+rather than Fire tablets, and standalone Windows Phone/Windows Mobile OS
+versions such as `8.1` are kept out of `device_model`. Tizen, webOS, KaiOS, and
+Symbian devices are reported as mobile even when the header omits a `Mobile`
+token, while LG Web0S and Tizen television headers report their vendor and
+model (`LG TV`, `Samsung TV`). Nintendo handheld headers that spoof
+`like iPhone` stay consoles instead of becoming iOS phones.
 
 ## Tests
 
@@ -159,6 +169,11 @@ rb test tests/web_user_agent_parse_slice2_stress_test.rbl
 rb test tests/web_user_agent_parse_slice2_regression_test.rbl
 rb test tests/web_user_agent_parse_slice2_residual_test.rbl
 rb test tests/web_user_agent_parse_slice2_hardening_test.rbl
+rb test tests/web_user_agent_parse_slice3_edge_cases_test.rbl
+rb test tests/web_user_agent_parse_slice3_malformed_test.rbl
+rb test tests/web_user_agent_parse_slice3_spec_compliance_test.rbl
+rb test tests/web_user_agent_parse_slice3_stress_test.rbl
+rb test tests/web_user_agent_parse_slice3_regression_test.rbl
 ```
 
 The original 47-test `.rb` suite remains unchanged and is mirrored to
@@ -179,7 +194,15 @@ vendor-only and unbalanced-column inputs, and helper/parse agreement across
 hardened models. The final hardening suite pins Windows Phone `OS <version>`
 semicolon fields staying out of `device_model`, leading version separators such
 as `+`/`=`/`:`/`_`, and distinct Roku, Chromecast, Apple TV, Fire TV, Fire
-tablet, and Fire Phone brands/models.
+tablet, and Fire Phone brands/models. The Slice 3 suite adds console-browser
+precedence over embedded Safari tokens, Nintendo browser versions and models
+(including the New Nintendo 3DS `like iPhone` spoof), LG Web0S and Tizen/BRAVIA
+television brands, Android ABI fields that must not become device models, the
+modern AI crawler vocabulary, malformed and unbalanced console comments,
+case-insensitive spec assertions, nested-record and flag agreement, a 500-step
+deterministic ASCII fuzz, repeated new-token floods, long-input caps, and a
+regression pass over the original desktop, mobile, tablet, media-device,
+false-positive, client, and email contracts.
 
 ## Attribution
 
