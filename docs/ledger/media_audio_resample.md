@@ -176,12 +176,27 @@ New Slice 3 suites:
   600-frame four-channel constant preservation for linear and sinc, and 2000
   sample channel round trips plus 25 repeated conversion cycles.
 
+## Boundary follow-up
+
+- `tests/media_audio_resample_slice3_boundary_test.rbl` — 6 additional tests:
+  samples exactly at `MAR_MAX_SAMPLE_MAGNITUDE` are accepted by linear, sinc,
+  channel conversion, and duration paths; the exact `MAR_MAX_CHANNELS` width is
+  accepted for conversion, inferred duration, and equal-rate frame resampling;
+  a single empty frame is rejected by every entry point; mixed flat/nested
+  containers and nested sample values are rejected; extreme and near-unity rate
+  ratios keep the one-sample output minimum with finite values; and mono channel
+  duplication round trips for every width from 1 through 16 in both flat and
+  frame shapes.
+- No source changes were needed for this follow-up: the existing guards already
+  accepted the documented boundaries and rejected the malformed shapes. All
+  previously added tests and APIs remain unchanged.
+
 ## Verification
 
 - All existing and mirrored suites: 164 passing.
-- New Slice 3 suites: 29 passing (193 total across all files).
+- New Slice 3 suites: 35 passing (199 total across all files).
 - `bash ops-core/verify.sh media_audio_resample target-repo`: exit 0, all
-  nine test files passing.
+  ten test files passing.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution

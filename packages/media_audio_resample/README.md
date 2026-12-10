@@ -151,3 +151,7 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   shape rules.
 - `media_audio_resample_slice3_stress_test.rbl` — bounded long-signal,
   multi-channel, and repeated-conversion stress coverage.
+- `media_audio_resample_slice3_boundary_test.rbl` — safety-cap boundaries
+  (maximum sample magnitude, channel width), single empty frames, mixed
+  flat/nested containers, extreme and near-unity rate ratios, and mono
+  duplication round trips for every small channel width.
