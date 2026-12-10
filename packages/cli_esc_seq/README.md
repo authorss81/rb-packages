@@ -104,6 +104,7 @@ Run the package tests from this directory:
 rb test tests/cli_esc_seq_test.rb
 rb test tests/cli_esc_seq_test.rbl
 rb test tests/cli_esc_seq_slice2_hardening_test.rbl
+rb test tests/cli_esc_seq_slice2_exhaustive_test.rbl
 rb test tests/cli_esc_seq_slice2_spec_test.rbl
 rb test tests/cli_esc_seq_slice2_stress_test.rbl
 ```
@@ -126,6 +127,13 @@ covers nominal, edge, and failure behavior. The Slice 2 suites add:
 - `split_ansi` structural invariants over a malformed-input corpus: odd token
   count, alternating text/escape tokens, escape tokens stripping to empty, and
   lossless joining.
+- Exhaustive byte-class sweeps: every CSI final byte in `0x40`-`0x7E` for both
+  ESC and C1 introducers, every CSI parameter byte `0x30`-`0x3F`, every CSI
+  intermediate byte `0x20`-`0x2F`, every ESC intermediate/final designation
+  pair, every C1 SS3 final, and unterminated intermediate runs.
+- A one-character-at-a-time truncation sweep of a mixed sample, plus an
+  escape-family placement sweep across Unicode chunks and a 4,000-token
+  malformed run, all asserting split, strip and length invariants.
 - A full non-text type matrix for every public function.
 - ECMA-48 specification vectors for SGR, cursor, erase, private, intermediate,
   OSC, DCS, SOS, PM, APC, SS3, ESC Fp/Fe/Fs, and C1 forms.

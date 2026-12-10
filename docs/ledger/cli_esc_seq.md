@@ -74,6 +74,16 @@ Original `tests/cli_esc_seq_test.rb` (30 tests) is untouched and passes.
   - A full non-text type matrix (numbers, float, `nothing`, booleans, lists,
     records) for every public function.
   - Strip idempotence and absence of residual escapes.
+- `tests/cli_esc_seq_slice2_exhaustive_test.rbl` (9 tests): byte-class sweeps
+  for every CSI final byte (`0x40`-`0x7E`, ESC and C1 forms), every CSI
+  parameter byte (`0x30`-`0x3F`), every CSI intermediate byte (`0x20`-`0x2F`),
+  every ESC intermediate/final designation pair, every C1 SS3 final, and
+  unterminated ESC intermediate runs. Also covers shared ST/CAN/SUB semantics
+  across every control-string family, a one-character-at-a-time truncation
+  sweep of a mixed real-world sample, escape-family placement between Unicode
+  chunks, and a 4,000-token malformed run. All cases assert split round-trip,
+  odd token count, strip idempotence, absence of residual escapes, and
+  `ansi_length` symmetry.
 - `tests/cli_esc_seq_slice2_spec_test.rbl` (8 tests): ECMA-48 / xterm vectors
   for SGR (named, 256-colour, truecolor, colon), cursor/erase, private and
   intermediate CSI, OSC title/hyperlink/clipboard/shell-integration, DCS/SOS/
@@ -92,13 +102,14 @@ Original `tests/cli_esc_seq_test.rb` (30 tests) is untouched and passes.
   unchanged).
 - `rb test tests/cli_esc_seq_test.rbl`: 10/10 passing, exit 0.
 - `rb test tests/cli_esc_seq_slice2_hardening_test.rbl`: 13/13 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_exhaustive_test.rbl`: 9/9 passing, exit 0.
 - `rb test tests/cli_esc_seq_slice2_spec_test.rbl`: 8/8 passing, exit 0.
 - `rb test tests/cli_esc_seq_slice2_stress_test.rbl`: 6/6 passing, exit 0.
 - `rb lint` on the canonical source, mirrored source, and all new `.rbl` tests:
   exit 0.
 - `rb format --check` on the canonical source and all new `.rbl` tests: exit 0.
 - `ops-core/verify.sh cli_esc_seq target-repo`: exit 0,
-  `[PASS] Package 'cli_esc_seq' passed delta verification (5 test file(s)).`
+  `[PASS] Package 'cli_esc_seq' passed delta verification (7 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.
