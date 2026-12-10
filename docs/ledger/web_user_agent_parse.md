@@ -324,3 +324,74 @@ Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
 (14 test file(s))`. `rb lint` passes for the canonical source, the `.rb` mirror,
 the module mirror, and every new Slice 3 test file. No `[BLOCKED_BY_CORE]`
 condition was encountered.
+
+## Slice 3 residual hardening run (2026-12-10)
+
+Package: `packages/web_user_agent_parse` (pkg-web-194)
+Concept: `web_web_user_agent_parse`
+
+Scope: a focused follow-up to the Slice 3 pass for real-world headers that
+were still misclassified. Every existing public API, source path, and test was
+preserved; the package remains pure Redblue with no FFI, native shims, external
+processes, placeholders, or TODOs.
+
+### Source changes
+
+`src/web_user_agent_parse.rbl` (mirrored byte-for-byte into
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`):
+
+- Added `_wua_find_platform_token` / `_wua_has_platform_token`. OS names and the
+  Android host token must not be inferred from a URL path, so tokens preceded
+  by `/`, `:` or `.` are ignored. A crawler header such as
+  `+https://example.com/android` now reports `os_name` `Unknown` and
+  `device_type` `unknown` instead of Android/mobile, while real product
+  comments and browser tokens after `/` (for example
+  `XiaoMi/MiuiBrowser/`) keep working through the normal token search.
+- Android model extraction now uses the platform-aware token index instead of a
+  raw substring, so a URL path cannot donate a device model. Silk and macOS
+  iPad detection use the same platform-aware match.
+- The OS table now recognises `watchOS` (`Watch OS <version>` and
+  `watchOS <version>`) before `macOS`. Apple Watch headers that also embed
+  `like Mac OS X` report `os_name` `watchOS`, the correct version, and remain
+  wearables instead of becoming desktops.
+- `_wua_android_model_noise` now skips platform labels `HarmonyOS`,
+  `Harmony OS`, `OpenHarmony`, `Wear OS`, `WearOS`, `Watch OS`, `watchOS`,
+  `HMSCore`, and `HMS Core`. Huawei HarmonyOS headers now report their model
+  (`VOG-L29`, `ELS-NX9`) with brand `Huawei`, and Wear OS headers report
+  `Pixel Watch` or `SM-R860` instead of the platform label.
+- Fire TV model detection accepts AFT media-device codes without requiring the
+  Silk token, so Chrome-based `AFTKA`/`AFTMM` television headers report model
+  `Fire TV`. Phone-style AFT headers that explicitly carry `Mobile` keep their
+  model code, and `KFT*` Fire tablets still report `Kindle`.
+- No public function names, signatures, return shapes, documented valid-input
+  results, or fail-soft Unknown contract were removed or changed.
+
+### Tests
+
+New canonical `.rbl` suite:
+
+- `tests/web_user_agent_parse_slice3_residual_test.rbl` (6 tests):
+  crawler URL paths that must not impersonate Android/Linux/Windows,
+  HarmonyOS/Wear OS/HMSCore model noise across Huawei, Pixel Watch, and Galaxy
+  Watch devices, Apple Watch `watchOS` versus `macOS`, AFT Fire TV codes with
+  and without Silk, case-insensitive matching for the new families, and a
+  40-round URL-heavy fail-soft/helper-agreement corpus.
+
+Preserved suites (unchanged): the original 47-test `.rb` suite, its 47-test
+`.rbl` mirror, all seven Slice 2 `.rbl` suites (54 tests), and the five Slice 3
+`.rbl` suites (30 tests).
+
+Total: 184 tests across 15 test files.
+
+### Verification
+
+Run from the operations root:
+
+```sh
+bash ops-core/verify.sh web_user_agent_parse target-repo
+```
+
+Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
+(15 test file(s))`. `rb lint` passes for the canonical source, the `.rb` mirror,
+the module mirror, and the new residual test file. No `[BLOCKED_BY_CORE]`
+condition was encountered.

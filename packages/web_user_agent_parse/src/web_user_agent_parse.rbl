@@ -229,6 +229,11 @@ module web_user_agent_parse
         {token: "ipod", name: "iOS", version_token: "cpu iphone os ", fallback: "os "},
         {token: "cpu iphone os ", name: "iOS", version_token: "cpu iphone os ", fallback: ""},
         {token: "cpu os ", name: "iOS", version_token: "cpu os ", fallback: ""},
+        // Apple Watch headers carry both "Watch OS" and the host "Mac OS X"
+        // string. Check the wearable platform before macOS so the OS does not
+        // appear to be a desktop.
+        {token: "watch os", name: "watchOS", version_token: "watch os", fallback: "watchos"},
+        {token: "watchos", name: "watchOS", version_token: "watchos", fallback: "watch os"},
         {token: "android", name: "Android", version_token: "android ", fallback: ""},
         {token: "cros ", name: "Chrome OS", version_token: "cros ", fallback: ""},
         {token: "macintosh", name: "macOS", version_token: "mac os x ", fallback: ""},
@@ -291,17 +296,20 @@ module web_user_agent_parse
     // Keeping the limit here means all public helpers inherit the same guard.
     to _wua_scan_raw(value)
         set wua_scan_text to _wua_input(value)
+        // Cap before normalising. The whitespace replacements are one-for-one
+        // character substitutions, so the bounded view is identical, but an
+        // oversized hostile header no longer pays for five full-string scans.
+        if length(wua_scan_text) > WUA_MAX_SCAN then
+            set wua_scan_text to text.slice(wua_scan_text, 0, WUA_MAX_SCAN)
+        end
         // RFC 9110 optional whitespace is SP / HTAB. Normalise HTAB, CR, LF,
-        // FF, and VT to a single space before length capping so tokens remain
-        // detectable without letting line breaks split a header value.
+        // FF, and VT to a single space so tokens remain detectable without
+        // letting line breaks split a header value.
         set wua_scan_text to text.replace(wua_scan_text, "\t", " ")
         set wua_scan_text to text.replace(wua_scan_text, "\r", " ")
         set wua_scan_text to text.replace(wua_scan_text, "\n", " ")
         set wua_scan_text to text.replace(wua_scan_text, bytes.text([11]), " ")
         set wua_scan_text to text.replace(wua_scan_text, bytes.text([12]), " ")
-        if length(wua_scan_text) > WUA_MAX_SCAN then
-            give back text.slice(wua_scan_text, 0, WUA_MAX_SCAN)
-        end
         give back wua_scan_text
     end
 
@@ -328,40 +336,47 @@ module web_user_agent_parse
         if wua_ver_pos is nothing then
             give back ""
         end
-        set wua_ver_index to wua_ver_pos + length(token)
-        set wua_ver_guard to 0
-        while wua_ver_index < length(lower) and wua_ver_guard < 12
-            set wua_ver_char to text.slice(lower, wua_ver_index, 1)
-            if _wua_is_digit(wua_ver_char) then
-                set wua_ver_output to ""
-                while wua_ver_index < length(lower)
-                    set wua_ver_char to text.slice(lower, wua_ver_index, 1)
-                    if _wua_is_digit(wua_ver_char) or wua_ver_char is "." or wua_ver_char is "_" or wua_ver_char is "-" or wua_ver_char is "+" or text.contains("abcdefghijklmnopqrstuvwxyz", wua_ver_char) then
-                        set wua_ver_output to wua_ver_output + wua_ver_char
-                        set wua_ver_index to wua_ver_index + 1
+        give back _wua_version_scan(lower, wua_ver_pos + length(token))
+    end
+
+    // Extract a version starting at a known product-token boundary. Callers
+    // that already located a real token use this so a similar token inside a
+    // URL path cannot supply the version by appearing earlier in the header.
+    to _wua_version_scan(lower, start)
+        set wua_vs_index to start
+        set wua_vs_guard to 0
+        while wua_vs_index < length(lower) and wua_vs_guard < 12
+            set wua_vs_char to text.slice(lower, wua_vs_index, 1)
+            if _wua_is_digit(wua_vs_char) then
+                set wua_vs_output to ""
+                while wua_vs_index < length(lower)
+                    set wua_vs_char to text.slice(lower, wua_vs_index, 1)
+                    if _wua_is_digit(wua_vs_char) or wua_vs_char is "." or wua_vs_char is "_" or wua_vs_char is "-" or wua_vs_char is "+" or text.contains("abcdefghijklmnopqrstuvwxyz", wua_vs_char) then
+                        set wua_vs_output to wua_vs_output + wua_vs_char
+                        set wua_vs_index to wua_vs_index + 1
                     else
                         break
                     end
                 end
-                while ends_with(wua_ver_output, ".") or ends_with(wua_ver_output, "_") or ends_with(wua_ver_output, "-") or ends_with(wua_ver_output, "+")
-                    set wua_ver_output to text.slice(wua_ver_output, 0, length(wua_ver_output) - 1)
+                while ends_with(wua_vs_output, ".") or ends_with(wua_vs_output, "_") or ends_with(wua_vs_output, "-") or ends_with(wua_vs_output, "+")
+                    set wua_vs_output to text.slice(wua_vs_output, 0, length(wua_vs_output) - 1)
                 end
-                if wua_ver_output is not "" then
-                    give back text.replace(wua_ver_output, "_", ".")
+                if wua_vs_output is not "" then
+                    give back text.replace(wua_vs_output, "_", ".")
                 end
             end
-            if wua_ver_char is " " or wua_ver_char is "/" or wua_ver_char is ":" or wua_ver_char is "=" or wua_ver_char is "-" or wua_ver_char is "_" or wua_ver_char is "+" or wua_ver_char is "(" or wua_ver_char is ";" or wua_ver_char is ")" or wua_ver_char is "," then
-                set wua_ver_index to wua_ver_index + 1
+            if wua_vs_char is " " or wua_vs_char is "/" or wua_vs_char is ":" or wua_vs_char is "=" or wua_vs_char is "-" or wua_vs_char is "_" or wua_vs_char is "+" or wua_vs_char is "(" or wua_vs_char is ";" or wua_vs_char is ")" or wua_vs_char is "," then
+                set wua_vs_index to wua_vs_index + 1
             else
-                while wua_ver_index < length(lower)
-                    set wua_ver_char to text.slice(lower, wua_ver_index, 1)
-                    if wua_ver_char is " " or wua_ver_char is ")" or wua_ver_char is ";" or wua_ver_char is "(" or wua_ver_char is "," then
+                while wua_vs_index < length(lower)
+                    set wua_vs_char to text.slice(lower, wua_vs_index, 1)
+                    if wua_vs_char is " " or wua_vs_char is ")" or wua_vs_char is ";" or wua_vs_char is "(" or wua_vs_char is "," then
                         break
                     end
-                    set wua_ver_index to wua_ver_index + 1
+                    set wua_vs_index to wua_vs_index + 1
                 end
             end
-            set wua_ver_guard to wua_ver_guard + 1
+            set wua_vs_guard to wua_vs_guard + 1
         end
         give back ""
     end
@@ -456,11 +471,81 @@ module web_user_agent_parse
         give back yes
     end
 
+    // Platform tokens (OS names and the Android host comment) must not be
+    // inferred from a URL path. A crawler header such as
+    // "+https://example.com/android" is not an Android product, but a real
+    // token after space, "(", ";", "," or "[" still matches. Browser product
+    // tokens such as "XiaoMi/MiuiBrowser/" keep using _wua_find_token because
+    // they legitimately appear after "/".
+    to _wua_find_platform_token(lower, token)
+        set wua_fp_offset to 0
+        while wua_fp_offset < length(lower)
+            set wua_fp_rest to text.slice(lower, wua_fp_offset, length(lower) - wua_fp_offset)
+            set wua_fp_found to text.index_of(wua_fp_rest, token)
+            if wua_fp_found is nothing then
+                give back nothing
+            end
+            set wua_fp_index to wua_fp_offset + wua_fp_found
+            if _wua_token_at(lower, token, wua_fp_index) then
+                set wua_fp_before to ""
+                if wua_fp_index > 0 then
+                    set wua_fp_before to text.slice(lower, wua_fp_index - 1, 1)
+                end
+                if wua_fp_before is not "/" and wua_fp_before is not ":" and wua_fp_before is not "." then
+                    give back wua_fp_index
+                end
+            end
+            set wua_fp_offset to wua_fp_index + 1
+        end
+        give back nothing
+    end
+
+    to _wua_has_platform_token(lower, token)
+        if _wua_find_platform_token(lower, token) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    // Bot and client names are product tokens, not URL path segments. A header
+    // such as "+https://example.com/googlebot" or ".../curl/8.4.0" must not
+    // turn an unknown agent into a crawler or HTTP client, while real product
+    // tokens after space, "(", ";", "," and "[" still match.
+    to _wua_find_agent_token(lower, token)
+        set wua_fa_offset to 0
+        while wua_fa_offset < length(lower)
+            set wua_fa_rest to text.slice(lower, wua_fa_offset, length(lower) - wua_fa_offset)
+            set wua_fa_found to text.index_of(wua_fa_rest, token)
+            if wua_fa_found is nothing then
+                give back nothing
+            end
+            set wua_fa_index to wua_fa_offset + wua_fa_found
+            if _wua_token_at(lower, token, wua_fa_index) then
+                set wua_fa_before to ""
+                if wua_fa_index > 0 then
+                    set wua_fa_before to text.slice(lower, wua_fa_index - 1, 1)
+                end
+                if wua_fa_before is not "/" and wua_fa_before is not ":" and wua_fa_before is not "." then
+                    give back wua_fa_index
+                end
+            end
+            set wua_fa_offset to wua_fa_index + 1
+        end
+        give back nothing
+    end
+
+    to _wua_has_agent_token(lower, token)
+        if _wua_find_agent_token(lower, token) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
     to _wua_bot_info(lower)
         set wua_bi_match to nothing
         set wua_bi_index to nothing
         for each wua_bot in WUA_BOTS
-            set wua_bi_pos to _wua_find_token(lower, wua_bot.token)
+            set wua_bi_pos to _wua_find_agent_token(lower, wua_bot.token)
             if wua_bi_pos is not nothing then
                 set wua_bi_take to no
                 if wua_bi_index is nothing then
@@ -477,21 +562,15 @@ module web_user_agent_parse
         if wua_bi_match is nothing then
             give back nothing
         end
-        set wua_bot_marker to wua_bi_match.token
-        if not ends_with(wua_bot_marker, "/") then
-            set wua_bot_marker to wua_bot_marker + "/"
-        end
-        set wua_bot_version to _wua_version_after(lower, wua_bot_marker)
-        if wua_bot_version is "" then
-            set wua_bot_version to _wua_version_after(lower, wua_bi_match.token + " ")
-        end
+        set wua_bot_version to _wua_version_scan(lower, wua_bi_index + length(wua_bi_match.token))
         give back {name: wua_bi_match.name, version: wua_bot_version, engine: "Unknown", engine_version: ""}
     end
 
     to _wua_client_info(lower)
         for each wua_client in WUA_CLIENTS
-            if _wua_has_token(lower, wua_client.token) then
-                give back {name: wua_client.name, version: _wua_version_after(lower, wua_client.token), engine: "Unknown", engine_version: ""}
+            set wua_ci_pos to _wua_find_agent_token(lower, wua_client.token)
+            if wua_ci_pos is not nothing then
+                give back {name: wua_client.name, version: _wua_version_scan(lower, wua_ci_pos + length(wua_client.token)), engine: "Unknown", engine_version: ""}
             end
         end
         give back nothing
@@ -571,12 +650,12 @@ module web_user_agent_parse
 
         // Desktop-mode iPadOS advertises Macintosh plus Mobile. Treat that as
         // iOS so a tablet is not mistaken for a Mac.
-        if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
+        if _wua_has_platform_token(lower, "macintosh") and _wua_has_token(lower, "mobile") then
             set wua_os_name to "iOS"
             set wua_os_version to _wua_version_token(lower, "version/", "mac os x ")
         else
             for each wua_os in WUA_OSES
-                if wua_os_name is WUA_UNKNOWN and _wua_has_token(lower, wua_os.token) then
+                if wua_os_name is WUA_UNKNOWN and _wua_has_platform_token(lower, wua_os.token) then
                     set wua_os_name to wua_os.name
                     set wua_os_version to _wua_version_token(lower, wua_os.version_token, wua_os.fallback)
                 end
@@ -624,15 +703,15 @@ module web_user_agent_parse
         // Amazon Silk is preinstalled on both Fire tablets and the Fire Phone.
         // Only treat Silk as a tablet when the header does not explicitly say
         // Mobile/Phone, otherwise a Fire Phone is misclassified as a tablet.
-        if text.contains(lower, "silk/") and not _wua_has_token(lower, "mobile") and not _wua_has_token(lower, "phone") then
+        if _wua_has_platform_token(lower, "silk") and not _wua_has_token(lower, "mobile") and not _wua_has_token(lower, "phone") then
             give back "tablet"
         end
         // Desktop-mode iPadOS advertises Macintosh plus Mobile, so it must be
         // classified as a tablet before the generic mobile token check below.
-        if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
+        if _wua_has_platform_token(lower, "macintosh") and _wua_has_token(lower, "mobile") then
             give back "tablet"
         end
-        if text.contains(lower, "android") then
+        if _wua_has_platform_token(lower, "android") then
             if _wua_has_token(lower, "mobile") or text.contains(lower, "dalvik/") or browser is WUA_UNKNOWN or _wua_has_any(lower, ["opera mini", "opera mobi", "windows phone", "windows mobile", "iemobile"]) then
                 give back "mobile"
             end
@@ -690,7 +769,7 @@ module web_user_agent_parse
         if text.contains(wua_amn_value, ":") then
             give back yes
         end
-        for each wua_amn_token in ["android", "linux", "mobile", "tablet", "wv", "u", "k", "opera mini", "opera mobi", "opera", "version", "safari", "chrome", "chromium", "crios", "firefox", "presto", "gecko", "applewebkit", "trident", "rv", "build", "windows", "macintosh", "x11", "ubuntu", "debian", "fedora"]
+        for each wua_amn_token in ["android", "linux", "mobile", "tablet", "wv", "u", "k", "opera mini", "opera mobi", "opera", "version", "safari", "chrome", "chromium", "crios", "firefox", "presto", "gecko", "applewebkit", "trident", "rv", "build", "windows", "macintosh", "x11", "ubuntu", "debian", "fedora", "harmonyos", "harmony os", "openharmony", "wear os", "wearos", "watch os", "watchos", "hmscore", "hms core"]
             if wua_amn_value is wua_amn_token or starts_with(wua_amn_value, wua_amn_token + " ") or starts_with(wua_amn_value, wua_amn_token + "/") then
                 give back yes
             end
@@ -745,7 +824,9 @@ module web_user_agent_parse
     end
 
     to _wua_android_model(lower, raw)
-        set wua_am_pos to text.index_of(lower, "android")
+        // Use a token boundary rather than a bare substring so an Android path
+        // inside a crawler URL is not parsed as the platform comment.
+        set wua_am_pos to _wua_find_platform_token(lower, "android")
         if wua_am_pos is nothing then
             give back ""
         end
@@ -943,10 +1024,10 @@ module web_user_agent_parse
         else if _wua_has_any(lower, ["appletv", "apple tv"]) then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Apple TV"
-        else if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
+        else if _wua_has_platform_token(lower, "macintosh") and _wua_has_token(lower, "mobile") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "iPad"
-        else if text.contains(lower, "macintosh") then
+        else if _wua_has_platform_token(lower, "macintosh") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Mac"
         else if text.contains(lower, "playstation 5") or text.contains(lower, "playstation5") then
@@ -997,7 +1078,7 @@ module web_user_agent_parse
         else if text.contains(lower, "fire phone") or text.contains(lower, "sd4930ur") then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Fire Phone"
-        else if _wua_has_any(lower, ["fire tv", "firetv"]) or (text.contains(lower, "silk/") and _wua_has_any(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"])) then
+        else if _wua_has_any(lower, ["fire tv", "firetv"]) or (_wua_has_any(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"]) and (_wua_has_platform_token(lower, "silk") or not _wua_has_token(lower, "mobile"))) then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Fire TV"
         else if text.contains(lower, "crkey") or text.contains(lower, "chromecast") then
@@ -1006,7 +1087,7 @@ module web_user_agent_parse
         else if _wua_has_token(lower, "roku") or starts_with(lower, "roku") or text.contains(lower, "roku/") or text.contains(lower, "roku ") then
             set wua_dev_brand to "Roku"
             set wua_dev_model to "Roku"
-        else if text.contains(lower, "kindle") or (text.contains(lower, "silk/") and not _wua_has_token(lower, "mobile")) then
+        else if text.contains(lower, "kindle") or (_wua_has_platform_token(lower, "silk") and not _wua_has_token(lower, "mobile")) then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Kindle"
         else if text.contains(lower, "web0s") or _wua_has_any(lower, ["webos tv", "netcast"]) then
@@ -1015,11 +1096,11 @@ module web_user_agent_parse
         else if device_type_value is "tv" and text.contains(lower, "tizen") then
             set wua_dev_brand to "Samsung"
             set wua_dev_model to "Samsung TV"
-        else if text.contains(lower, "android") then
+        else if _wua_has_platform_token(lower, "android") then
             set wua_dev_model to _wua_android_model(lower, raw)
             set wua_dev_brand to _wua_brand_for_model(wua_dev_model)
             set wua_dev_model to _wua_strip_vendor_prefix(wua_dev_model)
-        else if text.contains(lower, "cros ") then
+        else if _wua_has_platform_token(lower, "cros") then
             set wua_dev_brand to "Google"
             set wua_dev_model to "Chromebook"
         end

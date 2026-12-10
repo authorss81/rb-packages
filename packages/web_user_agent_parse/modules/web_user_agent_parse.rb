@@ -229,6 +229,11 @@ module web_user_agent_parse
         {token: "ipod", name: "iOS", version_token: "cpu iphone os ", fallback: "os "},
         {token: "cpu iphone os ", name: "iOS", version_token: "cpu iphone os ", fallback: ""},
         {token: "cpu os ", name: "iOS", version_token: "cpu os ", fallback: ""},
+        // Apple Watch headers carry both "Watch OS" and the host "Mac OS X"
+        // string. Check the wearable platform before macOS so the OS does not
+        // appear to be a desktop.
+        {token: "watch os ", name: "watchOS", version_token: "watch os ", fallback: "watchos "},
+        {token: "watchos", name: "watchOS", version_token: "watchos ", fallback: "watch os "},
         {token: "android", name: "Android", version_token: "android ", fallback: ""},
         {token: "cros ", name: "Chrome OS", version_token: "cros ", fallback: ""},
         {token: "macintosh", name: "macOS", version_token: "mac os x ", fallback: ""},
@@ -456,6 +461,42 @@ module web_user_agent_parse
         give back yes
     end
 
+    // Platform tokens (OS names and the Android host comment) must not be
+    // inferred from a URL path. A crawler header such as
+    // "+https://example.com/android" is not an Android product, but a real
+    // token after space, "(", ";", "," or "[" still matches. Browser product
+    // tokens such as "XiaoMi/MiuiBrowser/" keep using _wua_find_token because
+    // they legitimately appear after "/".
+    to _wua_find_platform_token(lower, token)
+        set wua_fp_offset to 0
+        while wua_fp_offset < length(lower)
+            set wua_fp_rest to text.slice(lower, wua_fp_offset, length(lower) - wua_fp_offset)
+            set wua_fp_found to text.index_of(wua_fp_rest, token)
+            if wua_fp_found is nothing then
+                give back nothing
+            end
+            set wua_fp_index to wua_fp_offset + wua_fp_found
+            if _wua_token_at(lower, token, wua_fp_index) then
+                set wua_fp_before to ""
+                if wua_fp_index > 0 then
+                    set wua_fp_before to text.slice(lower, wua_fp_index - 1, 1)
+                end
+                if wua_fp_before is not "/" and wua_fp_before is not ":" and wua_fp_before is not "." then
+                    give back wua_fp_index
+                end
+            end
+            set wua_fp_offset to wua_fp_index + 1
+        end
+        give back nothing
+    end
+
+    to _wua_has_platform_token(lower, token)
+        if _wua_find_platform_token(lower, token) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
     to _wua_bot_info(lower)
         set wua_bi_match to nothing
         set wua_bi_index to nothing
@@ -571,12 +612,12 @@ module web_user_agent_parse
 
         // Desktop-mode iPadOS advertises Macintosh plus Mobile. Treat that as
         // iOS so a tablet is not mistaken for a Mac.
-        if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
+        if _wua_has_platform_token(lower, "macintosh") and _wua_has_token(lower, "mobile") then
             set wua_os_name to "iOS"
             set wua_os_version to _wua_version_token(lower, "version/", "mac os x ")
         else
             for each wua_os in WUA_OSES
-                if wua_os_name is WUA_UNKNOWN and _wua_has_token(lower, wua_os.token) then
+                if wua_os_name is WUA_UNKNOWN and _wua_has_platform_token(lower, wua_os.token) then
                     set wua_os_name to wua_os.name
                     set wua_os_version to _wua_version_token(lower, wua_os.version_token, wua_os.fallback)
                 end
@@ -624,15 +665,15 @@ module web_user_agent_parse
         // Amazon Silk is preinstalled on both Fire tablets and the Fire Phone.
         // Only treat Silk as a tablet when the header does not explicitly say
         // Mobile/Phone, otherwise a Fire Phone is misclassified as a tablet.
-        if text.contains(lower, "silk/") and not _wua_has_token(lower, "mobile") and not _wua_has_token(lower, "phone") then
+        if _wua_has_platform_token(lower, "silk") and not _wua_has_token(lower, "mobile") and not _wua_has_token(lower, "phone") then
             give back "tablet"
         end
         // Desktop-mode iPadOS advertises Macintosh plus Mobile, so it must be
         // classified as a tablet before the generic mobile token check below.
-        if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
+        if _wua_has_platform_token(lower, "macintosh") and _wua_has_token(lower, "mobile") then
             give back "tablet"
         end
-        if text.contains(lower, "android") then
+        if _wua_has_platform_token(lower, "android") then
             if _wua_has_token(lower, "mobile") or text.contains(lower, "dalvik/") or browser is WUA_UNKNOWN or _wua_has_any(lower, ["opera mini", "opera mobi", "windows phone", "windows mobile", "iemobile"]) then
                 give back "mobile"
             end
@@ -690,7 +731,7 @@ module web_user_agent_parse
         if text.contains(wua_amn_value, ":") then
             give back yes
         end
-        for each wua_amn_token in ["android", "linux", "mobile", "tablet", "wv", "u", "k", "opera mini", "opera mobi", "opera", "version", "safari", "chrome", "chromium", "crios", "firefox", "presto", "gecko", "applewebkit", "trident", "rv", "build", "windows", "macintosh", "x11", "ubuntu", "debian", "fedora"]
+        for each wua_amn_token in ["android", "linux", "mobile", "tablet", "wv", "u", "k", "opera mini", "opera mobi", "opera", "version", "safari", "chrome", "chromium", "crios", "firefox", "presto", "gecko", "applewebkit", "trident", "rv", "build", "windows", "macintosh", "x11", "ubuntu", "debian", "fedora", "harmonyos", "harmony os", "openharmony", "wear os", "wearos", "watch os", "watchos", "hmscore", "hms core"]
             if wua_amn_value is wua_amn_token or starts_with(wua_amn_value, wua_amn_token + " ") or starts_with(wua_amn_value, wua_amn_token + "/") then
                 give back yes
             end
@@ -745,7 +786,9 @@ module web_user_agent_parse
     end
 
     to _wua_android_model(lower, raw)
-        set wua_am_pos to text.index_of(lower, "android")
+        // Use a token boundary rather than a bare substring so an Android path
+        // inside a crawler URL is not parsed as the platform comment.
+        set wua_am_pos to _wua_find_platform_token(lower, "android")
         if wua_am_pos is nothing then
             give back ""
         end
@@ -943,10 +986,10 @@ module web_user_agent_parse
         else if _wua_has_any(lower, ["appletv", "apple tv"]) then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Apple TV"
-        else if text.contains(lower, "macintosh") and text.contains(lower, "mobile") then
+        else if _wua_has_platform_token(lower, "macintosh") and _wua_has_token(lower, "mobile") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "iPad"
-        else if text.contains(lower, "macintosh") then
+        else if _wua_has_platform_token(lower, "macintosh") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Mac"
         else if text.contains(lower, "playstation 5") or text.contains(lower, "playstation5") then
@@ -997,7 +1040,7 @@ module web_user_agent_parse
         else if text.contains(lower, "fire phone") or text.contains(lower, "sd4930ur") then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Fire Phone"
-        else if _wua_has_any(lower, ["fire tv", "firetv"]) or (text.contains(lower, "silk/") and _wua_has_any(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"])) then
+        else if _wua_has_any(lower, ["fire tv", "firetv"]) or (_wua_has_any(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"]) and (_wua_has_platform_token(lower, "silk") or not _wua_has_token(lower, "mobile"))) then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Fire TV"
         else if text.contains(lower, "crkey") or text.contains(lower, "chromecast") then
@@ -1006,7 +1049,7 @@ module web_user_agent_parse
         else if _wua_has_token(lower, "roku") or starts_with(lower, "roku") or text.contains(lower, "roku/") or text.contains(lower, "roku ") then
             set wua_dev_brand to "Roku"
             set wua_dev_model to "Roku"
-        else if text.contains(lower, "kindle") or (text.contains(lower, "silk/") and not _wua_has_token(lower, "mobile")) then
+        else if text.contains(lower, "kindle") or (_wua_has_platform_token(lower, "silk") and not _wua_has_token(lower, "mobile")) then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Kindle"
         else if text.contains(lower, "web0s") or _wua_has_any(lower, ["webos tv", "netcast"]) then
@@ -1015,11 +1058,11 @@ module web_user_agent_parse
         else if device_type_value is "tv" and text.contains(lower, "tizen") then
             set wua_dev_brand to "Samsung"
             set wua_dev_model to "Samsung TV"
-        else if text.contains(lower, "android") then
+        else if _wua_has_platform_token(lower, "android") then
             set wua_dev_model to _wua_android_model(lower, raw)
             set wua_dev_brand to _wua_brand_for_model(wua_dev_model)
             set wua_dev_model to _wua_strip_vendor_prefix(wua_dev_model)
-        else if text.contains(lower, "cros ") then
+        else if _wua_has_platform_token(lower, "cros") then
             set wua_dev_brand to "Google"
             set wua_dev_model to "Chromebook"
         end

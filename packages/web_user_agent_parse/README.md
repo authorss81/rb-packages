@@ -130,11 +130,13 @@ aiohttp, HTTPX, Go HTTP Client, OkHttp, Postman Runtime, and Axios. Additional
 crawler tokens cover Yahoo! Slurp, SeznamBot, Qwantify, Exabot, APIs-Google,
 FeedFetcher-Google, GoogleOther, and FacebookBot.
 
-Operating systems include Windows, Windows Phone, Windows Mobile, iOS, macOS,
-Android, Chrome OS, Ubuntu, Debian, Fedora, Linux, FreeBSD, OpenBSD, NetBSD,
-DragonFly BSD, Solaris, AIX, HP-UX, KaiOS, Tizen, webOS (including the LG
-television `Web0S` spelling), BlackBerry, and Symbian. iOS is checked before its
-embedded `Mac OS X` token, Android before Linux, and Chrome OS before Linux.
+Operating systems include Windows, Windows Phone, Windows Mobile, iOS, watchOS,
+macOS, Android, Chrome OS, Ubuntu, Debian, Fedora, Linux, FreeBSD, OpenBSD,
+NetBSD, DragonFly BSD, Solaris, AIX, HP-UX, KaiOS, Tizen, webOS (including the
+LG television `Web0S` spelling), BlackBerry, and Symbian. iOS and watchOS are
+checked before their embedded `Mac OS X` token, Android before Linux, and
+Chrome OS before Linux. Platform tokens inside crawler URL paths (for example
+`+https://example.com/android`) are not treated as the host operating system.
 
 Device models are extracted for iPhone, iPad, iPod, Apple Watch, Mac,
 PlayStation, Xbox, Nintendo (including Nintendo 3DS, New Nintendo 3DS, Wii U,
@@ -148,13 +150,18 @@ LG, Sony (including BRAVIA TVs), HTC, Nokia, Lenovo, Asus, Realme, Nothing,
 Amazon (including KF/AFT media devices and the SD4930UR Fire Phone), and
 NVIDIA. Android model slots that only contain a CPU ABI such as `arm64-v8a`,
 `armeabi-v7a`, or `x86_64` are skipped instead of being reported as a model.
-Amazon Silk headers with an explicit `Mobile` token are treated as phones
-rather than Fire tablets, and standalone Windows Phone/Windows Mobile OS
-versions such as `8.1` are kept out of `device_model`. Tizen, webOS, KaiOS, and
-Symbian devices are reported as mobile even when the header omits a `Mobile`
-token, while LG Web0S and Tizen television headers report their vendor and
-model (`LG TV`, `Samsung TV`). Nintendo handheld headers that spoof
-`like iPhone` stay consoles instead of becoming iOS phones.
+Platform labels such as `HarmonyOS`, `Wear OS`, and `HMSCore` are likewise
+skipped so Huawei models (`VOG-L29`, `ELS-NX9`) and watch models (`Pixel Watch`,
+`SM-R860`) are reported instead. Amazon Silk headers with an explicit `Mobile`
+token are treated as phones rather than Fire tablets, and standalone Windows
+Phone/Windows Mobile OS versions such as `8.1` are kept out of `device_model`.
+Tizen, webOS, KaiOS, and Symbian devices are reported as mobile even when the
+header omits a `Mobile` token, while LG Web0S and Tizen television headers
+report their vendor and model (`LG TV`, `Samsung TV`). Nintendo handheld
+headers that spoof `like iPhone` stay consoles instead of becoming iOS phones.
+AFT Fire TV model codes report `Fire TV` even when the header omits the Silk
+browser token, while Fire tablets (`KFT*`) remain tablets and Fire Phone codes
+remain phones.
 
 ## Tests
 
@@ -174,6 +181,7 @@ rb test tests/web_user_agent_parse_slice3_malformed_test.rbl
 rb test tests/web_user_agent_parse_slice3_spec_compliance_test.rbl
 rb test tests/web_user_agent_parse_slice3_stress_test.rbl
 rb test tests/web_user_agent_parse_slice3_regression_test.rbl
+rb test tests/web_user_agent_parse_slice3_residual_test.rbl
 ```
 
 The original 47-test `.rb` suite remains unchanged and is mirrored to
@@ -202,7 +210,11 @@ modern AI crawler vocabulary, malformed and unbalanced console comments,
 case-insensitive spec assertions, nested-record and flag agreement, a 500-step
 deterministic ASCII fuzz, repeated new-token floods, long-input caps, and a
 regression pass over the original desktop, mobile, tablet, media-device,
-false-positive, client, and email contracts.
+false-positive, client, and email contracts. The Slice 3 residual suite adds
+platform-token isolation from crawler URL paths, HarmonyOS/Wear OS/HMSCore
+model-noise filtering, `watchOS` versus `macOS` precedence for Apple Watch
+headers, AFT Fire TV classification without a Silk token, case-insensitive
+assertions for the new families, and a 40-round URL-heavy fail-soft corpus.
 
 ## Attribution
 
