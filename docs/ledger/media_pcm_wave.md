@@ -338,6 +338,36 @@ remainder-based increment.
   remainder-derived increment pass every independent reference. Suite total is
   now 152 tests.
 
+## Slice 4 integer-turn boundary remediation (pcm-155 re-verification)
+
+- Re-ran `bash ops-core/verify.sh media_pcm_wave target-repo`; it exited 0
+  against the existing source and eleven test files, so no working code or
+  tests were removed.
+- Found one remaining sign-loss edge case in the direct phase-reduction path.
+  For a negative phase such as `-17 * (double)2*pi` or
+  `-100 * (double)2*pi`, `phase / (2*pi)` rounds to an exact negative integer,
+  so `_mpw_wrap01` returned `0` even though the true compensated residual is
+  negative (the double lies just below the real cycle multiple). That flipped
+  sine/triangle to zero and the square wave to the high level, even though
+  `math.sin(phase)` is negative and the duty sign should be low.
+- Added `_mpw_compensated_remainder(phase, turns)` and reused it in both
+  reduction paths. The direct path now checks the compensated residual only
+  when the wrapped cycle is zero and the phase is negative: a negative residual
+  returns `MPW_NEXT_BELOW_ONE`, while a non-negative residual keeps the
+  existing `0` snap. This preserves the documented exact-small-multiple
+  behavior for `-pi`, `-2*pi`, `-3*pi`, and `-4*pi` (whose residuals are
+  non-negative) and only changes the genuinely just-below-boundary phases.
+- The compensated large-phase path still applies its quotient-underflow guard
+  and now shares the same residual helper; no public API, defaults, caps, or
+  passing behavior was changed.
+- Added `tests/media_pcm_wave_slice4_boundary_test.rbl` (canonical `.rbl`, five
+  tests). It compares `-17*2*pi`, `-21*2*pi`, `-25*2*pi`, `-50*2*pi`, and
+  `-100*2*pi` against `math.sin(phase)` for sine and the correct duty sign for
+  square, plus negative triangle, while locking in the zero-snap for
+  `-1*2*pi` through `-4*2*pi` and `-1591*2*pi`, the existing sub-ULP
+  just-below-one behavior, a stepping non-zero-frequency buffer, and retired
+  quotient-cap acceptance.
+
 ## Tests
 
 - `tests/media_pcm_wave_test.rb` — existing 25 tests (unchanged, passing).
@@ -406,13 +436,16 @@ remainder-based increment.
   remainder-increment acceptance far above the retired `2^52` quotient cap, and
   exact-negative-multiple/signed-zero plus duty-zero/one non-regression
   (canonical `.rbl` for new files).
+- `tests/media_pcm_wave_slice4_boundary_test.rbl` — 5 integer-turn boundary
+  regressions described in the Slice 4 integer-turn remediation section above
+  (canonical `.rbl` for new files).
 
 ## Verification
 
-- `rb test` for all eleven files: 152/152 passing
-  (25 + 49 + 3 + 9 + 20 + 7 + 5 + 14 + 10 + 5 + 5).
+- `rb test` for all twelve files: 157/157 passing
+  (25 + 49 + 3 + 9 + 20 + 7 + 5 + 14 + 10 + 5 + 5 + 5).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (11 test file(s))`.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (12 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 

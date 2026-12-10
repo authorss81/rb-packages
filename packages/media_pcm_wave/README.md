@@ -145,7 +145,10 @@ fractional-cycle position instead of collapsing to an integer or the wrong side
 of a duty/segment boundary. The direct division path is used only for
 `|phase| <= 10000`, preserving exact small multiples of `2*pi` and half-cycle
 boundaries there; larger phases always use the compensated path, and no rounded
-integer-turn shortcut is applied. Wrapping each increment modulo one before
+integer-turn shortcut is applied. When a negative direct-path phase divides to
+an exact integer turn, the compensated residual decides whether the phase is
+just below the boundary, so the duty sign is not flipped by the division
+rounding. Wrapping each increment modulo one before
 accumulation keeps `cycle + step` below `2`, so a long duration with many total
 cycles cannot cause large-angle error or a degenerate constant waveform even
 when the rounded quotient has a very large integer part. Negative phases whose
