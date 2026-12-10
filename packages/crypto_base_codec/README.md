@@ -202,6 +202,7 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_longform_aliases_test
 rb test packages/crypto_base_codec/tests/crypto_base_codec_limits_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_extra_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_matrix_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_trailing_bits_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -236,4 +237,7 @@ matrix file pins explicit `nothing` defaults, mixed-case and padded option
 spellings, mixed-case Base32/Base32hex canonical re-encoding, validator and
 decoder agreement over malformed Base64/Base32/hex corpora, invalid UTF-8
 text-mode failures against byte-mode success, and whitespace-only option
-rejection.
+rejection. The trailing-bits file checks every possible final-symbol value in
+every valid partial Base64, Base64url, Base32, and Base32hex group, in both
+padded and unpadded form, proving that non-zero trailing bits are never
+accepted, and pins the 64-character option-length boundary.

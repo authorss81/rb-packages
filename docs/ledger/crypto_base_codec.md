@@ -247,3 +247,35 @@ API shape continues to follow Go `encoding/base64` and `encoding/base32`
 (BSD-3-Clause), Python `base64` (PSF-2.0), and the Rust `base64` crate
 (MIT/Apache-2.0) as recorded in `rb.toml`. The implementation remains original
 pure Redblue with no FFI shims and no placeholders.
+
+## Slice 3 exhaustive trailing-bit hardening
+
+New `tests/crypto_base_codec_trailing_bits_test.rbl` (5 tests) closes the last
+spec-compliance gap around canonical trailing bits. Instead of sampling a few
+malformed vectors, it enumerates every possible value of the final symbol for
+every valid partial group and asserts that only zero trailing bits decode:
+
+- Base64 and Base64url two-symbol groups: all 64 final-symbol values, padded
+  and unpadded, must fail except the four values whose low four bits are zero.
+- Base64 and Base64url three-symbol groups: all 64 final-symbol values, padded
+  and unpadded, must fail except the sixteen values whose low two bits are zero.
+- Base32 and Base32hex partial groups of length 2, 4, 5, and 7: all 32
+  final-symbol values per length, padded and unpadded, must fail unless the
+  residual one, two, three, or four bits are zero.
+- The option-length boundary is pinned at exactly 64 characters: valid padding
+  and output-mode options padded with spaces to 64 characters are accepted,
+  while the same options at 65 characters are rejected.
+
+No source file, existing test, manifest field, README contract, or public
+function was removed or weakened. The new file is additive and the source
+required no changes because the exhaustive checks pass against the existing
+canonical trailing-bit implementation.
+
+```sh
+rb test packages/crypto_base_codec/tests/crypto_base_codec_trailing_bits_test.rbl
+ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
+```
+
+Result: 117 tests total (the prior 112 plus 5 trailing-bit tests), all passing;
+delta verification exits 0 over 12 test files. No `[BLOCKED_BY_CORE]` items were
+encountered.
