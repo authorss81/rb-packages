@@ -37,8 +37,8 @@ error semantics changed.
 
 ## Tests
 
-Existing `tests/cli_ansi_color_test.rb` (26 tests) and
-`tests/cli_ansi_color_hardening_test.rb` (71 tests) are untouched and still
+Existing `tests/cli_ansi_color_test.rb` (71 tests) and
+`tests/cli_ansi_color_hardening_test.rb` (26 tests) are untouched and still
 pass.
 
 New canonical `.rbl` tests:
@@ -67,6 +67,13 @@ New canonical `.rbl` tests:
   SOS/PM/APC termination, CAN/SUB cancellation, SS3 and charset escapes,
   malformed palette/RGB/hex/option records, mixed Unicode and C0/C1
   measurement, and repeated idempotent stripping.
+- `tests/cli_ansi_color_slice3_hardening_more_test.rbl` (10 tests): empty and
+  non-colour specifications, out-of-range/fractional palette indexes, missing
+  and malformed `fg_rgb` channels, malformed hexadecimal lengths/prefixes and
+  `hex_to_ansi` options, invalid `supports_color` option/env shapes, ESC final
+  bytes and unknown dispatch, C0 preservation with C1 removal, stable/composable
+  style helpers, default/explicit `hex_to_ansi` switches, and list environment
+  forms with case-insensitive keys.
 - `tests/cli_ansi_color_slice3_spec_test.rbl` (14 tests): documented spec
   vectors from the upstream projects, covering canonical SGR/truecolor,
   cursor/erase/mode controls, OSC hyperlinks and titles, DCS/SOS/PM/APC, C1
@@ -95,6 +102,14 @@ New canonical `.rbl` tests:
   multibyte payload, the complete grayscale range across palette/list/record
   entry points, a channel-boundary matrix, and malformed catalog inputs that
   must fail cleanly. No existing test or public API was modified.
+- `tests/cli_ansi_color_slice3_remediation_test.rbl` (8 tests): added during
+  the verify-existing-code remediation pass; pins explicit/nested/empty
+  `hex_to_ansi` foreground options, padded hexadecimal records across
+  `colorize`/`fg_rgb`, record field precedence, empty payloads across every
+  API, colour-support precedence fall-through, malformed environment list
+  entries, truncated ESC/CSI/C1/string controls, OSC BEL/ST termination,
+  CAN/SUB cancellation, and mixed-input stripping idempotence with no ESC/C1
+  leakage.
 
 ## Verification
 
