@@ -156,6 +156,7 @@ rb test tests/data_csv_table_test.rb
 rb test tests/data_csv_table_hardening_test.rbl
 rb test tests/data_csv_table_stress_test.rbl
 rb test tests/data_csv_table_slice3_extra_test.rbl
+rb test tests/data_csv_table_slice3_spec_test.rbl
 ```
 
 The original suite covers nominal parsing and serialization, BOM and mixed line
@@ -186,6 +187,14 @@ Slice 3 hardening adds:
 - Extra API misuse/edge-path checks for bad source/option types, selector/index
   validation, empty/header-only behavior, mutation immutability, and record
   normalization/ordering.
+- RFC 4180 reading vectors plus byte-stable idempotence over LF/CRLF/CR,
+  custom quote/escape/delimiter/comment, quote-all, and backslash-escape
+  option sets.
+- Consistent default option normalization for hand-built table records, so
+  `add_row` and `add_column` apply the same `strict_width` and
+  `allow_duplicate_headers` defaults as constructor-built tables.
+- Large mixed-table coverage (1,500 rows) across parsing, serialization,
+  filtering, grouping, selection, and column mutation.
 
 ## Attribution
 

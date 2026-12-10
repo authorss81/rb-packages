@@ -1030,8 +1030,9 @@ module data_csv_table
         if not _dct_is_table(table) then
             _dct_fail("add_row expects a csv table")
         end
+        set dct_add_settings to _dct_settings(table.options)
         set dct_add_cells to _dct_text_row(row)
-        if table.options.strict_width then
+        if dct_add_settings.strict_width then
             if length(dct_add_cells) is not length(table.header) then
                 _dct_fail("row width " + to_text(length(dct_add_cells)) + " does not match header width " + to_text(length(table.header)))
             end
@@ -1041,16 +1042,17 @@ module data_csv_table
             set dct_add_rows to push(dct_add_rows, dct_add_existing)
         end
         set dct_add_rows to push(dct_add_rows, dct_add_cells)
-        give back _dct_make_table(table.header, dct_add_rows, _dct_settings(table.options))
+        give back _dct_make_table(table.header, dct_add_rows, dct_add_settings)
     end
     to add_column(table, name, values, fill)
         if not _dct_is_table(table) then
             _dct_fail("add_column expects a csv table")
         end
+        set dct_addcol_settings to _dct_settings(table.options)
         if not is_text(name) then
             _dct_fail("column name must be text")
         end
-        if _dct_index_of(table.header, name) is not nothing and table.options.allow_duplicate_headers is no then
+        if _dct_index_of(table.header, name) is not nothing and dct_addcol_settings.allow_duplicate_headers is no then
             _dct_fail("column '" + name + "' already exists")
         end
         if not is_list(values) then
@@ -1092,7 +1094,7 @@ module data_csv_table
             set dct_addcol_rows to push(dct_addcol_rows, dct_addcol_row)
             set dct_addcol_pos to dct_addcol_pos + 1
         end
-        give back _dct_make_table(dct_addcol_header, dct_addcol_rows, _dct_settings(table.options))
+        give back _dct_make_table(dct_addcol_header, dct_addcol_rows, dct_addcol_settings)
     end
     to to_records(table)
         set dct_rec_header to _dct_header_of(table)
