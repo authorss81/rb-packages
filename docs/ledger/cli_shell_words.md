@@ -243,3 +243,71 @@ accepted output:
 
 All ten test files pass individually with exit 0. No `[BLOCKED_BY_CORE]`
 condition was encountered.
+
+## Slice 3 compliance and cap-boundary hardening (pkg-cli-173)
+
+Added two canonical `.rbl` test files without modifying the source, removing
+any earlier test, or changing any public signature, constant, or accepted
+output. No FFI, shim, placeholder, or TODO was introduced.
+
+- `tests/cli_shell_words_slice3_compliance_test.rbl` (7 tests):
+  - control bytes `U+0001`–`U+001F` and DEL round-trip through single quotes,
+    double quotes, `quote_arg`/`unquote_arg` and `split_command`;
+  - vertical tab and form feed are asserted to be literal non-whitespace bytes,
+    while only space, tab, newline and carriage return split words;
+  - `unquote_arg` rejects every non-text type (integer, `nothing`, booleans,
+    float, list, record, nested list) with the package-prefixed argument error;
+  - adjacent quoted, escaped and bare segments concatenate correctly;
+  - empty quote clusters (`''""`, `'' ''`, `a''""b`) form the expected words,
+    and `unquote_arg` keeps embedded spaces literal;
+  - `version()` and `character_sets()` stay consistent with the safe-character
+    set used by `quote_arg`.
+- `tests/cli_shell_words_slice3_caps_stress_test.rbl` (4 tests):
+  - a 262,143-single-quote body quotes to exactly 1,048,574 bytes and round
+    trips, while 262,144 quotes are rejected by the quoted-size cap;
+  - a 1,048,576-byte multibyte command is accepted as one word and one more
+    byte is rejected by the input cap;
+  - a multibyte word whose quoted form is 1,048,573 bytes plus one empty word
+    joins to exactly 1,048,576 bytes and splits back, while one extra byte is
+    rejected by the output cap;
+  - each of the four whitespace bytes is placed on both sides of the
+    250,000-byte scan-chunk boundary and still splits words correctly.
+
+### Verification
+
+- `rb test tests/cli_shell_words_slice3_compliance_test.rbl`: 7/7, exit 0.
+- `rb test tests/cli_shell_words_slice3_caps_stress_test.rbl`: 4/4, exit 0.
+- `rb lint` on both new canonical files: exit 0.
+- `bash ops-core/verify.sh cli_shell_words target-repo`: exit 0,
+  `[PASS] Package 'cli_shell_words' passed delta verification (13 test file(s))`
+  with 93 total tests.
+- No new `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 real-world contract matrix (pkg-cli-173)
+
+Added `tests/cli_shell_words_slice3_realworld_test.rbl` (5 canonical tests)
+without modifying the source, removing any earlier test, or changing any public
+signature, constant, or accepted output. No FFI, shim, placeholder, or TODO was
+introduced.
+
+- Realistic argv corpora from `git`, `tar`, `find`, `sed`, `awk`, `ssh`,
+  `docker`, `kubectl`, `ffmpeg`, `env`, Windows paths, Unicode and hostile
+  metacharacters round-trip through `join_command`/`split_command` and through
+  `quote_arg`/`unquote_arg` unchanged, including empty arguments.
+- Line continuations compose correctly with single quotes, double quotes,
+  escapes and empty quoted words, both when splitting and when unquoting.
+- Escaped quotes do not change quote state, and the classic `'a'\''b'`
+  embedded-quote idiom unquotes to `a'b`.
+- Every printable ASCII byte (`U+0020`–`U+007E`) survives as its own argument
+  and as a joined word list.
+- `join_command` preflights malformed entries (non-text and NUL) before
+  producing output and still renders the expected quoted command for valid
+  input.
+
+### Verification
+
+- `rb test tests/cli_shell_words_slice3_realworld_test.rbl`: 5/5, exit 0.
+- `rb lint` on the new canonical file: exit 0.
+- `bash ops-core/verify.sh cli_shell_words target-repo`: exit 0,
+  `[PASS] Package 'cli_shell_words' passed delta verification (14 test file(s))`.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

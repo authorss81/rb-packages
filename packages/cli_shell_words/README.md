@@ -170,3 +170,23 @@ Behavior and API design are informed by battle-tested MIT, Apache-2.0, BSD and
 PSF-licensed implementations: Python `shlex`, Ruby `Shellwords`, Rust
 `shell-words`, Go `go-shellquote`, and Go `shellwords`. The implementation here
 is original pure Redblue.
+
+### Slice 3 compliance and cap boundaries
+
+The later canonical `.rbl` suites add explicit control-byte coverage
+(`U+0001`–`U+001F` and DEL round-trip inside both quote styles, with vertical
+tab and form feed remaining literal because only space, tab, newline and
+carriage return split words), the full non-text `unquote_arg` error matrix,
+adjacent quoted/escaped/bare segment concatenation, empty-quote clusters, and
+accessor consistency. Byte-cap tests pin the exact quote-heavy output boundary,
+the exact UTF-8 input boundary, the exact multibyte quoted join boundary, and
+whitespace placement on both sides of the internal scan-chunk boundary.
+
+`tests/cli_shell_words_slice3_realworld_test.rbl` adds realistic argv corpora
+(`git`, `tar`, `find`, `sed`, `awk`, `ssh`, `docker`, `kubectl`, `ffmpeg`,
+`env`, Windows paths, Unicode and hostile metacharacters) that must survive
+`join_command` followed by `split_command` and `unquote_arg(quote_arg(x))`
+unchanged. It also composes line continuations with quotes and escapes, checks
+that escaped quotes do not alter quote state, sweeps every printable ASCII byte
+as an argument and as a joined word list, and confirms `join_command` preflights
+malformed entries before producing output.
