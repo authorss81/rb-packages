@@ -266,3 +266,62 @@ direct products of independently verified primes. The package continues to
 follow the semantics of SymPy `sympy.ntheory` (BSD-3-Clause) and CPython
 mathematical reference implementations, as recorded in `rb.toml`, with no
 copied upstream source and no FFI shims.
+
+# math_prime_sieve — Slice 2 Hardening Addendum
+
+Scope: auto-remediated Slice 2 hardening review. Existing source, public APIs,
+and all prior tests are preserved unchanged. One additive suite was appended to
+close remaining real-world edge cases:
+
+- `tests/math_prime_sieve_slice2_edge_extra_test.rbl` — 5 tests:
+  - Mersenne-type classification: the prime `2^31 - 1` (`2,147,483,647`) and
+    its exact factorization, the composite `2^43 - 1` (`8,796,093,022,207`)
+    with factors `[431, 9719, 2099863]` above the trial-division boundary, and
+    `3 * (2^31 - 1) = 6,442,450,941`;
+  - the near-ceiling perfect square `94,906,265^2 = 9,007,199,136,250,225`,
+    checking the perfect-square shortcut and exact factors
+    `[5, 5, 683, 683, 27791, 27791]`;
+  - repeated-factor composites above the trial boundary:
+    `1000003^2`, `3 * 1000003^2`, and `1000003 * 1000033`;
+  - prime-cluster boundaries: `next_prime(2^31 - 1) = 2,147,483,659`,
+    `next_prime(999,999,999,989) = 1,000,000,000,039`, twin detection for
+    `1,000,000,007`, and the non-twin `2,147,483,647`;
+  - factor-list completeness, primality, ascending order, product
+    reconstruction, and `largest_prime_factor` agreement across all values.
+
+## Verification (addendum)
+
+- `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
+  `[PASS] Package 'math_prime_sieve' passed delta verification (13 test file(s))`.
+- New suite: `5/5` passing; `rb lint` and `rb format --check`: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_prime_sieve — Slice 2 Hardening Addendum 2
+
+Scope: additive Slice 2 hardening for remaining real-world edge cases. No
+existing source, public API, or prior test was modified or removed.
+
+- `tests/math_prime_sieve_slice2_edge_extra2_test.rbl` — 6 tests:
+  - exact factorization of the Carmichael composites `561`, `41041`,
+    `825265`, and `321197185` (including `[5, 19, 23, 29, 37, 137]`) plus
+    `largest_prime_factor` agreement;
+  - perfect cube `100003^3 = 1,000,090,002,700,027` and prime square
+    `500009^2 = 250,009,000,081` above the `10^12` trial-division boundary;
+  - the first-twelve-primes primorial `7,420,738,134,810` and the mixed
+    product `2 * 1000003 * 1000033 = 2,000,072,000,198`, verifying exact,
+    sorted, prime-only factor lists and product reconstruction;
+  - zero and whole-float semantics across all ten public entry points,
+    including `prime_sieve(0.0)`, `next_prime(1.0)`, and
+    `largest_prime_factor(12.0)`;
+  - `is_composite`, `is_twin_prime`, `count_primes`, and `sieve_primes`
+    agreement with `is_prime`, `prime_sieve`, and length checks for every value
+    from `0` through `200`;
+  - the near-ceiling semiprime `7 * 1000000000039 = 7,000,000,000,273` with
+    exact factors `[7, 1000000000039]` through the Pollard-rho path.
+
+## Verification (addendum 2)
+
+- New suite: `6/6` passing.
+- `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
+  `[PASS] Package 'math_prime_sieve' passed delta verification (14 test file(s))`.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
