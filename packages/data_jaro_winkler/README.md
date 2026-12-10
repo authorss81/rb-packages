@@ -149,4 +149,5 @@ rb test tests/data_jaro_winkler_test.rb
 rb test tests/data_jaro_winkler_hardening_test.rb
 rb test tests/data_jaro_winkler_edge_test.rbl
 rb test tests/data_jaro_winkler_realworld_test.rbl
+rb test tests/data_jaro_winkler_acceptance_test.rbl
 ```

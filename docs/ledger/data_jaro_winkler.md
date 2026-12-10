@@ -77,7 +77,13 @@ cap of four, scaling `0.1`, and threshold `0.7` respectively.
   German sharp-s, identifier, CJK, Cyrillic, and emoji pairs whose expected
   values were produced by an independent reference implementation, plus
   prefix/scaling and inclusive-threshold checks on those pairs.
-- `bash ops-core/verify.sh data_jaro_winkler target-repo`: exit 0 (4 test files).
+- `rb test packages/data_jaro_winkler/tests/data_jaro_winkler_acceptance_test.rbl`:
+  8/8 passing, direct acceptance coverage for the exported surface, the classic
+  MARTHA/MARHTA scores, empty and disjoint extremes, the four-code-point prefix
+  cap measured in code points for CJK and emoji, inclusive scaling boundaries,
+  explicit out-of-range errors, inclusive threshold matching, and symmetric
+  bounded panic-free Unicode scores.
+- `bash ops-core/verify.sh data_jaro_winkler target-repo`: exit 0 (5 test files).
 - `rb lint` passes for the source and all test files.
 
 No `[BLOCKED_BY_CORE]` findings.
