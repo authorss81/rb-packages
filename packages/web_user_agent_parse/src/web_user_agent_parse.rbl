@@ -677,13 +677,52 @@ module web_user_agent_parse
         give back no
     end
 
+    // Return the index of the `)` that closes the comment this scan text starts
+    // inside. The scan begins already inside one open parenthesis, so nested
+    // parentheses in marketing model names such as "moto g power (2021)" no
+    // longer truncate the model at the inner `)`.
+    to _wua_matching_paren(value)
+        set wua_mp_depth to 1
+        set wua_mp_index to 0
+        while wua_mp_index < length(value)
+            set wua_mp_char to text.slice(value, wua_mp_index, 1)
+            if wua_mp_char is "(" then
+                set wua_mp_depth to wua_mp_depth + 1
+            else if wua_mp_char is ")" then
+                set wua_mp_depth to wua_mp_depth - 1
+                if wua_mp_depth is 0 then
+                    give back wua_mp_index
+                end
+            end
+            set wua_mp_index to wua_mp_index + 1
+        end
+        give back nothing
+    end
+
+    // Strip a leading vendor word that some headers repeat before the actual
+    // model code, e.g. "SAMSUNG SM-A525F" or "Google Pixel 7". Brand detection
+    // still runs on the unmodified model, so only the reported model changes.
+    to _wua_strip_vendor_prefix(model)
+        set wua_sv_value to trim(model)
+        set wua_sv_lower to lowercase(wua_sv_value)
+        for each wua_sv_prefix in ["samsung ", "huawei ", "honor ", "xiaomi ", "redmi ", "oppo ", "vivo ", "nokia ", "sony ", "lg ", "motorola ", "oneplus ", "realme ", "lenovo ", "asus ", "htc ", "amazon ", "google "]
+            if starts_with(wua_sv_lower, wua_sv_prefix) then
+                set wua_sv_rest to trim(text.slice(wua_sv_value, length(wua_sv_prefix), length(wua_sv_value) - length(wua_sv_prefix)))
+                if wua_sv_rest is not "" then
+                    give back wua_sv_rest
+                end
+            end
+        end
+        give back wua_sv_value
+    end
+
     to _wua_android_model(lower, raw)
         set wua_am_pos to text.index_of(lower, "android")
         if wua_am_pos is nothing then
             give back ""
         end
         set wua_am_rest to text.slice(raw, wua_am_pos, length(raw) - wua_am_pos)
-        set wua_am_close to text.index_of(wua_am_rest, ")")
+        set wua_am_close to _wua_matching_paren(wua_am_rest)
         if wua_am_close is not nothing then
             set wua_am_rest to text.slice(wua_am_rest, 0, wua_am_close)
         end
@@ -744,7 +783,7 @@ module web_user_agent_parse
             give back ""
         end
         set wwa_rest to text.slice(raw, wwa_pos, length(raw) - wwa_pos)
-        set wwa_close to text.index_of(wwa_rest, ")")
+        set wwa_close to _wua_matching_paren(wwa_rest)
         if wwa_close is not nothing then
             set wwa_rest to text.slice(wwa_rest, 0, wwa_close)
         end
@@ -921,6 +960,7 @@ module web_user_agent_parse
         else if text.contains(lower, "android") then
             set wua_dev_model to _wua_android_model(lower, raw)
             set wua_dev_brand to _wua_brand_for_model(wua_dev_model)
+            set wua_dev_model to _wua_strip_vendor_prefix(wua_dev_model)
         else if text.contains(lower, "cros ") then
             set wua_dev_brand to "Google"
             set wua_dev_model to "Chromebook"

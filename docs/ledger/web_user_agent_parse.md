@@ -129,6 +129,55 @@ Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
 the module copies, and every new test file. No `[BLOCKED_BY_CORE]` items were
 encountered.
 
+## Residual run (2026-12-10)
+
+The gate already passed before this run, so every public API, source path, and
+existing test was preserved. This pass adds two model-extraction fixes and one
+new test suite.
+
+`src/web_user_agent_parse.rbl` (mirrored byte-for-byte into
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`):
+
+- Added `_wua_matching_paren`, a depth-counting scan that finds the `)` which
+  closes the comment containing the `Android` token. Android and Windows Phone
+  model extraction now use it instead of `text.index_of(..., ")")`, so nested
+  parentheses in marketing names such as `moto g power (2021)` or
+  `Lumia 950 (XL)` are no longer truncated at the inner `)`. Headers without
+  nested parentheses and truncated comments without a closing `)` behave as
+  before.
+- Added `_wua_strip_vendor_prefix`, which removes a leading vendor word
+  (`SAMSUNG `, `HUAWEI `, `Google `, `HTC `, and other common brands) from an
+  Android model before it is reported. Brand detection still runs on the
+  unmodified field, so `HTC One M8` still reports brand `HTC` while the model
+  becomes `One M8`, and `SAMSUNG SM-A525F` reports `SM-A525F`. Vendor-only or
+  prefix-less fields are unchanged.
+
+`tests/web_user_agent_parse_slice2_residual_test.rbl` (7 tests) adds:
+
+- Nested single and double parenthesised Android models with family/brand
+  mirroring and helper agreement.
+- Leading vendor-word stripping across sixteen families (Samsung, Google, HTC,
+  Nokia, Huawei, Honor, Xiaomi, OPPO, vivo, Sony, LG, OnePlus, Realme, Lenovo,
+  Amazon, Nexus) with brand/vendor preservation and nested-record agreement.
+- Windows Phone nested-parenthesis model extraction.
+- A reduced Android UA (`Android 10; K`) that must not invent a model or brand.
+- iOS Chrome, Firefox, and Edge families retaining WebKit, iOS version, and
+  device classification.
+- Vendor-only and unbalanced-parenthesis inputs failing soft, including
+  `nothing` and an empty model field.
+- Helper/parse agreement across the hardened model corpus.
+
+## Residual verification (2026-12-10)
+
+- `bash ops-core/verify.sh web_user_agent_parse target-repo`: exit 0,
+  `[PASS] Package 'web_user_agent_parse' passed delta verification (8 test
+  file(s))`.
+- `rb test` per file: 47 original `.rb`, 47 `.rbl` mirror, 15 edge cases,
+  8 malformed, 8 spec compliance, 6 stress, 6 regression, and 7 residual tests
+  all pass (144 total).
+- `rb lint` on the canonical source and the residual test file: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
 ## Attribution
 
 Token vocabulary and matching order remain informed by

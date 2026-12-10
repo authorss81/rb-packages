@@ -133,14 +133,18 @@ Linux, and Chrome OS before Linux.
 
 Device models are extracted for iPhone, iPad, iPod, Apple Watch, Mac,
 PlayStation, Xbox, Nintendo, Kindle, Chromebook, and common Android phones and
-tablets. Android brands include Google (including Nexus), Samsung (including
-GT/SCH/SGH/SPH codes), Huawei, Honor, Xiaomi, OnePlus, OPPO, vivo, Motorola,
-LG, Sony, HTC, Nokia, Lenovo, Asus, Realme, Nothing, Amazon (including KF/AFT
-media devices and the SD4930UR Fire Phone), and NVIDIA. Amazon Silk headers
-with an explicit `Mobile` token are treated as phones rather than Fire
-tablets, and standalone Windows Phone/Windows Mobile OS versions such as `8.1`
-are kept out of `device_model`. Tizen, webOS, KaiOS, and Symbian devices are
-reported as mobile even when the header omits a `Mobile` token.
+tablets. Nested parentheses in marketing names such as `moto g power (2021)`
+are preserved, and a leading vendor word such as `SAMSUNG `, `HUAWEI `,
+`Google `, or `HTC ` is removed from the reported model while brand detection
+still uses the full field. Android brands include Google (including Nexus),
+Samsung (including GT/SCH/SGH/SPH codes), Huawei, Honor, Xiaomi, OnePlus,
+OPPO, vivo, Motorola, LG, Sony, HTC, Nokia, Lenovo, Asus, Realme, Nothing,
+Amazon (including KF/AFT media devices and the SD4930UR Fire Phone), and
+NVIDIA. Amazon Silk headers with an explicit `Mobile` token are treated as
+phones rather than Fire tablets, and standalone Windows Phone/Windows Mobile
+OS versions such as `8.1` are kept out of `device_model`. Tizen, webOS, KaiOS,
+and Symbian devices are reported as mobile even when the header omits a
+`Mobile` token.
 
 ## Tests
 
@@ -153,6 +157,7 @@ rb test tests/web_user_agent_parse_slice2_malformed_test.rbl
 rb test tests/web_user_agent_parse_slice2_spec_compliance_test.rbl
 rb test tests/web_user_agent_parse_slice2_stress_test.rbl
 rb test tests/web_user_agent_parse_slice2_regression_test.rbl
+rb test tests/web_user_agent_parse_slice2_residual_test.rbl
 ```
 
 The original 47-test `.rb` suite remains unchanged and is mirrored to
@@ -165,7 +170,12 @@ behaviour; repeated-token floods; locale-heavy comments; and a deterministic
 fuzz sweep. Every exported helper is exercised directly. The Slice 2 regression
 suite then pins the Windows Phone OS-version filtering, Amazon Fire Phone versus
 Fire tablet classification, desktop-mode iPadOS, Android tablets without a
-browser token, client versions, and email-client flags.
+browser token, client versions, and email-client flags. The Slice 2 residual
+suite adds nested-parenthesis Android models, leading vendor-word stripping
+across sixteen device families, Windows Phone nested-parenthesis models,
+reduced Android UAs, iOS Chrome/Firefox/Edge WebKit classification, malformed
+vendor-only and unbalanced-column inputs, and helper/parse agreement across
+hardened models.
 
 ## Attribution
 
