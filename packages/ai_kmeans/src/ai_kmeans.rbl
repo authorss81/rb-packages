@@ -8,6 +8,7 @@
 // running coordinate sum could overflow, so extreme finite inputs stay usable.
 module ai_kmeans
     constant AKM_SAFE_SQUARE to 1.0e100
+    constant AKM_SAFE_SQUARE_LOW to 1.0e-100
     constant AKM_MAX_SUM to 1.0e308
     constant AKM_MAX_VECTOR_LENGTH to 1048576
     to _akm_fail(reason)
@@ -361,6 +362,8 @@ module ai_kmeans
             end
             set akm_ik_scale to 1
             if akm_ik_peak > AKM_SAFE_SQUARE then
+                set akm_ik_scale to akm_ik_peak
+            else if akm_ik_peak > 0 and akm_ik_peak < AKM_SAFE_SQUARE_LOW then
                 set akm_ik_scale to akm_ik_peak
             end
             set akm_ik_weights to []

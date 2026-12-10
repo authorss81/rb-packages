@@ -51,16 +51,20 @@ Empty vectors, ragged point lists, non-numeric or non-finite coordinates,
 invalid `k` values, malformed assignments, and negative limits fail through
 Redblue's normal `try`/`catch` path. Euclidean distance uses a scaled norm for
 very large and very small coordinates, so extreme finite inputs neither
-overflow nor underflow to zero.
+overflow nor underflow to zero when the true distance is representable. A
+mathematical distance beyond the finite double range (for example between
+`1.0e308` and `-1.0e308`) fails catchably instead of leaking a non-finite
+value.
 
 Centroid computation uses an overflow-safe incremental mean when a running
 coordinate sum approaches the finite double limit, so huge but representable
 input coordinates still produce finite means. Farthest-first seeding compares
-distances directly, and k-means++ scales squared distances before sampling, so
-neither path squares a huge distance into an overflow. The test suite also
-covers deterministic large data sets, thousands of points, many centroids,
-high-dimensional points, duplicate points, signed zero, empty clusters, and
-option aliases.
+distances directly, and k-means++ scales squared distances before sampling in
+both the overflow and underflow directions, so huge distances do not square
+into an overflow and subnormal distances do not collapse all sampling weights
+to zero. The test suite also covers deterministic large data sets, thousands of
+points, many centroids, high-dimensional points, duplicate points, signed zero,
+empty clusters, and option aliases.
 
 ## Attribution
 

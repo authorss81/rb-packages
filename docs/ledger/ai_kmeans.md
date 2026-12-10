@@ -1,0 +1,92 @@
+# ai_kmeans — Slice 3 Hardening Ledger
+
+Package: `packages/ai_kmeans` (pkg-ai-158)
+Concept: `ai_ai_kmeans`
+Scope: extend the existing pure-Redblue K-Means package with edge-case
+hardening, malformed-input coverage, documented spec compliance, and bounded
+stress tests. The original public API, manifests, README contract, and original
+test suite are preserved. No C/Rust FFI, shim, placeholder, or TODO was added.
+
+## Public API (unchanged)
+
+`src/ai_kmeans.rbl` remains the canonical entry point and `src/ai_kmeans.rb` is
+kept byte-identical for legacy import resolution. The documented surface is
+unchanged:
+
+- `euclidean_dist(first, second)`
+- `assign_cluster(point, centroids)` / `assign_cluster_reversed(centroids, point)`
+- `assign_clusters(points, centroids)`
+- `compute_centroids(points, ...)`
+- `inertia(points, ...)`
+- `kmeans_fit(points, k, options)`
+- `predict(point, model)`
+- `silhouette_nearest(point, centroids)`
+
+Existing deterministic seeding, tie-breaking (lowest index), empty-cluster
+stability, option aliases, model aliases, and scikit-learn-style record fields
+are retained.
+
+## Source hardening
+
+- Added `AKM_SAFE_SQUARE_LOW = 1.0e-100` and extended k-means++ D² sampling to
+  rescale when the largest nearest-centroid distance is subnormal-scale as well
+  as when it is huge. Previously, distances around `1.0e-200` squared to `0`,
+  making every sampling weight zero and forcing the cyclic fallback instead of
+  the intended weighted pick. Tiny-coordinate k-means++ now selects the dominant
+  far point deterministically.
+- Kept the overflow-side scaling at `AKM_SAFE_SQUARE = 1.0e100`, so both huge
+  and tiny finite inputs normalize into a safe sampling range.
+- Kept all existing validation gates: finite-number checks before arithmetic,
+  non-empty vector and point-list checks, equal dimensions, integer-only `k`
+  and assignment indexes, range checks, 1,048,576-coordinate vector cap,
+  non-negative limits, record-only options, and catchable failures.
+- Kept the scaled Euclidean norm for very large and very small coordinates and
+  the overflow-safe incremental centroid mean. Distances whose true result
+  exceeds the finite double range (for example `1.0e308` to `-1.0e308`) fail
+  through the normal catch path instead of leaking a non-finite value.
+
+## Tests
+
+Existing suites preserved and passing:
+
+- `tests/ai_kmeans_test.rbl` — 80 original tests.
+- `tests/ai_kmeans_slice3_edge_cases_test.rbl` — 15 tests.
+- `tests/ai_kmeans_slice3_error_paths_test.rbl` — 9 tests.
+- `tests/ai_kmeans_slice3_spec_compliance_test.rbl` — 19 tests.
+- `tests/ai_kmeans_slice3_stress_test.rbl` — 8 tests.
+
+Added `tests/ai_kmeans_slice3_hardening_extra_test.rbl` — 12 tests covering:
+
+- subnormal-scale k-means++ sampling and deterministic tiny-coordinate fitting
+- subnormal nearest-centroid assignment and subnormal diagonal distances
+- high-dimensional `1.0e300` coordinates through the scaled norm
+- catchable failures for unrepresentable distances and inertia, followed by
+  fresh successful calls from the same module instance
+- alternating maximum-magnitude centroid means and stable huge previous
+  centroids for empty clusters
+- integral floating-point labels and negative-zero assignments
+- fractional labels just above a whole number rejected in both compute and
+  inertia paths
+- huge finite points with a representable spread producing exact inertia
+- malformed elements at the first, middle, and last vector position rejected
+  before arithmetic, with a successful call afterward
+
+The legacy `.rb` test mirror `tests/ai_kmeans_test.rb` is also preserved and
+passes.
+
+## Verification
+
+- `bash ops-core/verify.sh ai_kmeans target-repo`: exit 0,
+  `[PASS] Package 'ai_kmeans' passed delta verification (7 test file(s))`.
+- `rb test` on the seven `.rbl` test files: 143/143 passing.
+- `rb lint` passes for the canonical source, legacy source mirror, and the new
+  test file.
+
+No `[BLOCKED_BY_CORE]` items were encountered. The package never edits the
+shared `docs/OUT_OF_SCOPE_FINDINGS_LEDGER.md`.
+
+## Attribution
+
+K-Means semantics and convergence conventions follow scikit-learn `KMeans`
+(BSD-3-Clause, https://scikit-learn.org) and NumPy `linalg.norm`
+(BSD-3-Clause, https://numpy.org).
