@@ -113,6 +113,8 @@ rb test tests/math_fft_slice3_spec_test.rbl
 rb test tests/math_fft_slice3_stress_test.rbl
 rb test tests/math_fft_slice3_extended_hardening_test.rbl
 rb test tests/math_fft_slice3_hardening_extra_test.rbl
+rb test tests/math_fft_slice3_contract_test.rbl
+rb test tests/math_fft_slice3_helper_guard_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -140,4 +142,21 @@ scalar/pair/record equivalence for lengths one through twenty-four, exhaustive
 round trips for every length from forty-one through ninety-six, constant
 complex signals, inverse transforms of all-zero spectra, complex magnitude
 checks, malformed samples at every position with immutability assertions, and
-`fft_shift` composition over lengths one through twelve.
+`fft_shift` composition over lengths one through twelve. The Slice 3 extra
+hardening suite adds mixed representation checks, pair/record acceptance for
+`ifft` and `magnitude_spectrum`, singleton float round trips, signed-zero-like
+complex values, record-preserving shifts, malformed-sample immutability, and
+non-list rejection.
+
+The Slice 3 contract suite verifies that every transform bin exposes exactly
+`real` and `imag` fields, that repeated calls are deterministic, that the
+module stays usable after rejected inputs, and that the exported shape
+predicates classify pair and record samples correctly.
+
+The Slice 3 helper guard suite pins the internal numeric helpers: power-of-two
+classification rejects non-number forms without raising, `log2` and bit
+reversal reject malformed indices through the package error path, complex
+coercion normalizes scalar/pair/record forms, and the complex arithmetic
+helpers preserve their identities. It also confirms that direct arbitrary-value
+`fft_shift` reordering remains validation-free and that public transforms stay
+correct after a guarded helper failure.

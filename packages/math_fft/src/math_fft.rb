@@ -102,7 +102,22 @@ module math_fft
     to _fft_conjugate(value)
         give back {real: value.real, imag: 0 - value.imag}
     end
+    to _fft_is_nonneg_integer(value)
+        if not _fft_is_finite_number(value) then
+            give back no
+        end
+        if value < 0 then
+            give back no
+        end
+        if math.floor(value) is not value then
+            give back no
+        end
+        give back yes
+    end
     to _fft_is_power_of_two(value)
+        if not _fft_is_nonneg_integer(value) then
+            give back no
+        end
         if value < 1 then
             give back no
         end
@@ -116,6 +131,12 @@ module math_fft
         give back no
     end
     to _fft_log2(value)
+        if not _fft_is_nonneg_integer(value) then
+            give back _fft_fail("log2 value must be a non-negative integer")
+        end
+        if value < 1 then
+            give back _fft_fail("log2 value must be at least 1")
+        end
         set fft_lg_remaining to value
         set fft_lg_bits to 0
         while fft_lg_remaining > 1
@@ -125,6 +146,12 @@ module math_fft
         give back fft_lg_bits
     end
     to _fft_bit_reverse(index, bits)
+        if not _fft_is_nonneg_integer(index) then
+            give back _fft_fail("bit reverse index must be a non-negative integer")
+        end
+        if not _fft_is_nonneg_integer(bits) then
+            give back _fft_fail("bit reverse width must be a non-negative integer")
+        end
         set fft_br_source to index
         set fft_br_result to 0
         set fft_br_position to 0

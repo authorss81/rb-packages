@@ -5,15 +5,18 @@ Concept: `math_math_fft`
 
 Scope: Slice 3 hardening for edge cases, malformed inputs, specification
 compliance, and deterministic stress testing. All existing public APIs and all
-existing tests are preserved unchanged. The existing `.rb` source and test
-suites remain runnable and are not modified. New test files use the canonical
-`.rbl` extension. The package stays pure Redblue with no FFI, native shims,
-external processes, placeholders, or TODOs.
+existing tests are preserved unchanged. The existing `.rb` test suites remain
+runnable and are not modified; the source receives only additive internal
+guards. New test files use the canonical `.rbl` extension. The package stays
+pure Redblue with no FFI, native shims, external processes, placeholders, or
+TODOs.
 
 ## Source review
 
 `src/math_fft.rb` already provides the Slice 3 behavior required by the
-README contract, so no source changes were necessary:
+README contract. Slice 3 adds additive guards around the internal numeric
+helpers so direct helper calls fail through the package error path instead of
+leaking generic runtime errors:
 
 - Every sample is validated before any arithmetic: finite number, exactly
   two finite numeric parts, or a record with finite numeric `real` and `imag`
@@ -27,6 +30,10 @@ README contract, so no source changes were necessary:
   semantics, and `magnitude_spectrum` returns non-negative magnitudes.
 - Inputs are never mutated; transform outputs are fresh lists of `{real,
   imag}` records.
+- `_fft_is_power_of_two` returns `no` for non-number, negative, and
+  non-integer forms; `_fft_log2` and `_fft_bit_reverse` reject malformed
+  values through the package error path. Public transform behavior is
+  unchanged because these helpers are only reached with validated lengths.
 
 ## Tests
 
@@ -71,15 +78,48 @@ New Slice 3 suites (canonical `.rbl`):
     checks;
   - 1024-sample constant and impulse structure with flat magnitude spectra;
   - large even/odd spectrum shifts with roll permutation checks.
+- `tests/math_fft_slice3_extended_hardening_test.rbl` — 8 tests:
+  - nested malformed sample shapes rejected across every transform;
+  - defensive `_fft_is_finite_number` probes for every non-number kind;
+  - scalar/pair/record equivalence for lengths one through twenty-four;
+  - exhaustive round trips for every length from forty-one through ninety-six;
+  - constant complex signals, all-zero inverse spectra, and complex magnitude
+    checks;
+  - malformed samples at every position with immutability assertions;
+  - `fft_shift` composition over lengths one through twelve.
+- `tests/math_fft_slice3_hardening_extra_test.rbl` — 9 tests:
+  - mixed scalar/pair/record inputs; `ifft` and `magnitude_spectrum` accepting
+    pair and record forms;
+  - singleton negative/float round trips and signed-zero-like complex values;
+  - record-preserving shifts, malformed-sample immutability, and non-list
+    rejection at every entry point.
+- `tests/math_fft_slice3_contract_test.rbl` — 4 tests:
+  - every transform bin exposes exactly `real` and `imag` fields;
+  - repeated transforms are deterministic;
+  - the module remains usable after rejected inputs;
+  - exported shape predicates classify pair and record samples correctly.
+- `tests/math_fft_slice3_helper_guard_test.rbl` — 10 tests:
+  - power-of-two classification over valid lengths and non-power forms;
+  - malformed non-number probes return `no` without raising;
+  - exact `_fft_log2` results for powers of two and rejection of malformed
+    values;
+  - bit-reversal permutation vectors for widths zero through four plus
+    malformed index/width rejection;
+  - complex coercion for scalar, pair, and record forms and rejection of every
+    malformed form through the package error path;
+  - complex arithmetic helper identities for add, subtract, multiply, scale,
+    and double conjugation;
+  - arbitrary-value `fft_shift` reordering without validation or mutation;
+  - public transforms stay correct after guarded helper failures.
 
 ## Verification
 
 - `bash ops-core/verify.sh math_fft target-repo` (run from the ops workspace
   root): exit 0,
-  `[PASS] Package 'math_fft' passed delta verification (5 test file(s))`.
-- New suites: 12/12, 9/9, and 5/5 passing.
+  `[PASS] Package 'math_fft' passed delta verification (9 test file(s))`.
+- New suites: 12/12, 8/8, 9/9, 9/9, 5/5, 4/4, and 10/10 passing.
 - Preserved suites: 35/35 and 23/23 passing.
-- `rb lint` on the three new `.rbl` suites: exit 0.
+- `rb lint` on the modified source and new `.rbl` suites: exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 
 ## Attribution
