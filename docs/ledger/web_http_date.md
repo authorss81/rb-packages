@@ -31,7 +31,10 @@ placeholders, or TODOs.
 - `_whd_make_epoch()` now verifies that the computed UTC instant stays inside
   the supported `WHD_MIN_EPOCH`/`WHD_MAX_EPOCH` window. A local date such as
   `01 Jan 0000` with a positive offset, or `31 Dec 9999` with a negative offset,
-  can no longer parse into an epoch the formatter cannot represent.
+  can no longer parse into an epoch the formatter cannot represent. It also
+  revalidates the time-of-day and timezone minute offset supplied by any
+  internal caller against the documented `00-23`, `00-59`, and `+/-1439`
+  bounds, so the civil-date helpers cannot be driven outside their contract.
 - `format_http_date()` now rejects non-finite numbers with a package-prefixed
   message and uses the same explicit epoch bounds before civil-date conversion.
   Fractional finite epochs continue to floor exactly as before.
@@ -71,14 +74,32 @@ New Slice 2 suites:
   year 9999, a 200-sample arithmetic sweep across the full epoch range, all
   1,440 positive minute offsets, negative offset samples, overlong malformed
   inputs, 300 repeated failures, and a leap-day sweep across many centuries.
+- `tests/web_http_date_slice2_hardening_extra_test.rbl` — 12 additional
+  boundary tests covering empty/whitespace-only inputs, non-text collections,
+  signed-zero offsets, UTC day-boundary crossings, earliest/latest offset
+  boundaries, impossible month lengths, invalid time components, malformed
+  day/year widths, fractional formatting, formatter rejection paths,
+  parser-specific cross-format rejection, and post-failure round trips. The
+  offset vectors were independently checked against `calendar.timegm`; five
+  arithmetic expectations that had been written with the wrong sign or hour
+  delta were corrected so they now assert the true UTC instants.
+- `tests/web_http_date_slice2_edge_matrix_test.rbl` — 9 additional matrix
+  tests covering every 2023 and 2024 month-end, every following-month first
+  day, century leap rules for 1600/1700/1800/1900/2000/2100/2200/2300/2400,
+  all seven weekdays of a known week, full month names in all three forms,
+  leading/trailing/tab whitespace variants, small and extreme numeric offset
+  shapes, fractional epochs at both supported boundaries, and a check that
+  every parser rejection carries the `web_http_date:` prefix. Expected epochs
+  were frozen from Python `calendar.timegm`.
 
 ## Verification
 
-- `rb test` across the canonical `.rbl` suites: 60/60 passing
-  (15 + 12 + 13 + 11 + 9).
+- All package test files: 96/96 passing (15 preserved `.rb` + 15 canonical
+  `.rbl` mirror + 12 edge + 12 hardening-extra + 13 malformed + 11
+  spec-compliance + 9 stress + 9 edge-matrix).
 - Preserved `.rb` suite: 15/15 passing.
 - `bash ops-core/verify.sh web_http_date target-repo`: exit 0,
-  `[PASS] Package 'web_http_date' passed delta verification (6 test file(s)).`
+  `[PASS] Package 'web_http_date' passed delta verification (8 test file(s)).`
 - `rb lint` passes for the canonical source, the mirror, and every `.rbl`
   suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.

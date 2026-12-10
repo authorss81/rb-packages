@@ -26,6 +26,7 @@ module web_http_date
     constant WHD_MAX_INPUT_LENGTH to 256
     constant WHD_MIN_EPOCH to -62167219200
     constant WHD_MAX_EPOCH to 253402300799
+    constant WHD_MAX_OFFSET_MINUTES to 1439
     constant WHD_WHITESPACE to " \t"
     constant WHD_ALLOWED_INPUT to "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ,:+- \t"
     constant WHD_MONTH_NAMES to {jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12}
@@ -338,6 +339,18 @@ module web_http_date
         end
         if day < 1 or day > _whd_days_in_month(year, month) then
             _whd_fail("impossible calendar date")
+        end
+        if hour < 0 or hour > 23 then
+            _whd_fail("hour must be 00-23")
+        end
+        if minute < 0 or minute > 59 then
+            _whd_fail("minute must be 00-59")
+        end
+        if second < 0 or second > 59 then
+            _whd_fail("second must be 00-59")
+        end
+        if offset_minutes < -WHD_MAX_OFFSET_MINUTES or offset_minutes > WHD_MAX_OFFSET_MINUTES then
+            _whd_fail("timezone offset is out of range")
         end
         set whd_me_days to _whd_days_from_civil(year, month, day)
         set whd_me_weekday to _whd_mod(whd_me_days + 4, 7)

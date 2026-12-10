@@ -46,18 +46,18 @@ end
 
 test "slice2 extra: UTC day boundary crossings via offsets"
     import web_http_date to H
-    expect H.parse_http_date("Mon, 07 Nov 1994 00:49:37 +0100") to be 784140577
-    expect H.parse_http_date("Sun, 06 Nov 1994 23:49:37 -0100") to be 784140577
+    expect H.parse_http_date("Mon, 07 Nov 1994 00:49:37 +0100") to be 784165777
+    expect H.parse_http_date("Sun, 06 Nov 1994 23:49:37 -0100") to be 784169377
     expect H.parse_http_date("Mon, 07 Nov 1994 00:00:00 +0001") to be 784166340
-    expect H.parse_http_date("Sun, 06 Nov 1994 23:59:00 -0001") to be 784166340
+    expect H.parse_http_date("Sun, 06 Nov 1994 23:59:00 -0001") to be 784166400
 end
 
 test "slice2 extra: earliest and latest valid local-offset boundaries"
     import web_http_date to H
     expect H.parse_http_date("Sat, 01 Jan 0000 00:00:00 +0000") to be -62167219200
-    expect H.parse_http_date("Sat, 01 Jan 0000 00:01:00 -0001") to be -62167219200
+    expect H.parse_http_date("Sat, 01 Jan 0000 00:01:00 +0001") to be -62167219200
     expect H.parse_http_date("Fri, 31 Dec 9999 23:59:59 +0000") to be 253402300799
-    expect H.parse_http_date("Fri, 31 Dec 9999 23:58:59 +0001") to be 253402300799
+    expect H.parse_http_date("Fri, 31 Dec 9999 23:58:59 -0001") to be 253402300799
 end
 
 test "slice2 extra: impossible day-of-month per month is rejected"
