@@ -119,7 +119,9 @@ uppercase first type letter not in IHDR/PLTE/IDAT/IEND) are rejected, while
 unknown ancillary chunks are preserved in file order. tRNS is validated against
 the specification: at most one, before IDAT, forbidden for color types 4 and 6,
 exactly 2 bytes for grayscale, exactly 6 bytes for truecolor, and between 1 and
-the palette-entry count for indexed images after PLTE. A missing IEND or IDAT, a
+the palette-entry count for indexed images after PLTE. When a PLTE chunk is
+present it must precede tRNS, and grayscale/truecolor tRNS samples must fit the
+declared bit depth (for example, at most `15` for a 4-bit image). A missing IEND or IDAT, a
 truncated chunk, a palette/IDAT/tRNS ordering violation, or a CRC mismatch
 raises a Redblue runtime error. Bytes after the first IEND are ignored. Pass `no`
 as the second argument to collect chunks without failing on CRC mismatches; this
@@ -176,3 +178,6 @@ readers, zero-length and over-long tRNS payloads, PLTE eligibility for
 truecolor and alpha color types, the `2^31` envelope limit, malformed type
 bytes, multiple IDAT chunks with bytes after IEND, every accepted chunk-type
 input shape, and the ancillary/private/safe-to-copy flag bits.
+
+The specification suite adds PLTE-before-tRNS ordering for optional palettes
+and bit-depth sample-range checks for grayscale and truecolor tRNS chunks.

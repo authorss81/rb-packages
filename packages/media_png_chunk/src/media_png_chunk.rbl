@@ -287,6 +287,9 @@ module media_png_chunk
             end
             give back mpc_ct_record_text
         end
+        if not is_text(value) and not is_list(value) then
+            _mpc_fail("chunk type must be text or a list of byte values")
+        end
         set mpc_ct_start to _mpc_offset(offset, "offset", 0)
         if offset is nothing and length(value) is 4 then
             give back _mpc_type_text(_mpc_bytes(value, "chunk type"), "chunk type")
@@ -446,6 +449,15 @@ module media_png_chunk
         end
         give back "unknown"
     end
+    to _mpc_sample_max(bit_depth)
+        set mpc_sm_max to 1
+        set mpc_sm_step to 0
+        while mpc_sm_step < bit_depth
+            set mpc_sm_max to mpc_sm_max * 2
+            set mpc_sm_step to mpc_sm_step + 1
+        end
+        give back mpc_sm_max - 1
+    end
     to _mpc_ihdr_fields(chunk)
         if chunk.type is not "IHDR" then
             _mpc_fail("first PNG chunk must be IHDR, found '" + chunk.type + "'")
@@ -568,6 +580,9 @@ module media_png_chunk
                 if mpc_r_saw_idat is yes then
                     _mpc_fail("PLTE chunk must appear before IDAT")
                 end
+                if mpc_r_saw_trns is yes then
+                    _mpc_fail("PLTE chunk must appear before tRNS")
+                end
                 if mpc_r_chunk.length % 3 is not 0 then
                     _mpc_fail("PLTE chunk length must be a multiple of 3")
                 end
@@ -612,9 +627,20 @@ module media_png_chunk
                     if mpc_r_chunk.length is not 2 then
                         _mpc_fail("tRNS chunk for grayscale PNG must be 2 bytes, found " + to_text(mpc_r_chunk.length))
                     end
+                    set mpc_r_trns_gray to mpc_r_chunk.data[0] * 256 + mpc_r_chunk.data[1]
+                    if mpc_r_trns_gray > _mpc_sample_max(mpc_r_bit_depth) then
+                        _mpc_fail("tRNS grayscale sample " + to_text(mpc_r_trns_gray) + " exceeds bit depth " + to_text(mpc_r_bit_depth))
+                    end
                 else if mpc_r_color_type is 2 then
                     if mpc_r_chunk.length is not 6 then
                         _mpc_fail("tRNS chunk for truecolor PNG must be 6 bytes, found " + to_text(mpc_r_chunk.length))
+                    end
+                    set mpc_r_trns_red to mpc_r_chunk.data[0] * 256 + mpc_r_chunk.data[1]
+                    set mpc_r_trns_green to mpc_r_chunk.data[2] * 256 + mpc_r_chunk.data[3]
+                    set mpc_r_trns_blue to mpc_r_chunk.data[4] * 256 + mpc_r_chunk.data[5]
+                    set mpc_r_trns_limit to _mpc_sample_max(mpc_r_bit_depth)
+                    if mpc_r_trns_red > mpc_r_trns_limit or mpc_r_trns_green > mpc_r_trns_limit or mpc_r_trns_blue > mpc_r_trns_limit then
+                        _mpc_fail("tRNS truecolor sample exceeds bit depth " + to_text(mpc_r_bit_depth))
                     end
                 end
                 set mpc_r_saw_trns to yes

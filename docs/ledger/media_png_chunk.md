@@ -31,7 +31,8 @@ Exports (unchanged API):
 - `tRNS` is validated per the specification: at most one, before IDAT,
   forbidden for color types 4 and 6, exactly 2 bytes for grayscale, exactly
   6 bytes for truecolor, and between 1 and the PLTE entry count for indexed
-  images (after PLTE).
+  images (after PLTE). When a PLTE chunk is present for any color type it must
+  precede tRNS, and grayscale/truecolor samples must not exceed `2^bit_depth - 1`.
 - Palette boundaries are enforced for every indexed bit depth, including the
   256-entry/768-byte maximum and non-multiple-of-three rejection.
 - Existing checks remain: signature, envelope truncation, `2^31 - 1` length
@@ -54,7 +55,10 @@ Attribution and upstream references live in `rb.toml`.
 - `tests/media_png_chunk_edge_test.rbl` — additive edge suite (7 tests:
   strict/deferred CRC paths, zero-length tRNS, PLTE eligibility, envelope
   limits, trailing bytes after IEND, chunk-type input shapes, and flag bits).
+- `tests/media_png_chunk_spec_test.rbl` — additive specification suite (1 test:
+  PLTE-before-tRNS ordering for optional palettes and tRNS sample-range checks
+  for 4-bit, 8-bit and 16-bit grayscale/truecolor images).
 
-`ops-core/verify.sh media_png_chunk` runs all four suites and exits 0.
+`ops-core/verify.sh media_png_chunk` runs all five suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
