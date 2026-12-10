@@ -99,9 +99,10 @@ is_text_mime("garbage")                    // no
   `application/manifest+json`, `application/geo+json`, and
   `application/vnd.google-earth.kml+xml` resolve to their registered extensions
   before falling back to generic `+json`/`+xml`/`+yaml`/`+toml`/`+zip` suffixes.
-- NUL, C0 control bytes, and DEL are rejected in paths and extensions, so
-  header/query injection attempts fail closed. Media type parsing additionally
-  allows horizontal tab as RFC 9110 optional whitespace.
+- NUL, C0 control bytes, DEL, C1 controls (including NEL), and Unicode
+  line/paragraph separators are rejected in paths, extensions, and media types,
+  so header/query injection attempts fail closed. Media type parsing
+  additionally allows horizontal tab as RFC 9110 optional whitespace.
 - Semicolon parameters after an established filename extension are stripped even
   when they contain dots (`report.pdf;v.1` resolves to `application/pdf`), while
   `file;v=1.txt` remains extensionless.
@@ -148,6 +149,7 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_malformed_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_spec_compliance_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_stress_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_web_formats_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_unicode_controls_test.rbl
 ```
 
 The original `.rb` test remains supported and is mirrored byte-for-byte by the

@@ -406,9 +406,25 @@ module web_mime_sniff
     export extension_from_mime
     export is_text_mime
 
+    to has_extended_control_character(value)
+        set wms_controls to "\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f\u2028\u2029"
+        set wms_index to 0
+        while wms_index < length(value)
+            set wms_character to text.slice(value, wms_index, 1)
+            if text.index_of(wms_controls, wms_character) is not nothing then
+                give back yes
+            end
+            set wms_index to wms_index + 1
+        end
+        give back no
+    end
+
     to has_control_character(value)
         if type_of(value) is not "text" then
             give back no
+        end
+        if has_extended_control_character(value) then
+            give back yes
         end
         set wms_bytes to bytes.from_text(value)
         for each wms_byte in wms_bytes
@@ -425,6 +441,9 @@ module web_mime_sniff
     to has_media_control_character(value)
         if type_of(value) is not "text" then
             give back no
+        end
+        if has_extended_control_character(value) then
+            give back yes
         end
         set wms_bytes to bytes.from_text(value)
         for each wms_byte in wms_bytes
@@ -534,6 +553,9 @@ module web_mime_sniff
         if type_of(value) is not "text" then
             give back ""
         end
+        if has_extended_control_character(value) then
+            give back ""
+        end
         set wms_v to trim(value)
         if wms_v is "" then
             give back ""
@@ -583,6 +605,9 @@ module web_mime_sniff
 
     to extension_from_path(value)
         if type_of(value) is not "text" then
+            give back nothing
+        end
+        if has_extended_control_character(value) then
             give back nothing
         end
         set wms_v to trim(value)
@@ -686,6 +711,9 @@ module web_mime_sniff
 
     to normalize_media_type(value)
         if type_of(value) is not "text" then
+            give back nothing
+        end
+        if has_extended_control_character(value) then
             give back nothing
         end
         set wms_v to trim(value)
