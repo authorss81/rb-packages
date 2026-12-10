@@ -279,3 +279,85 @@ the ranking path, ties keep input order, and every function is pure.
   after the offending value is removed.
 
 No `[BLOCKED_BY_CORE]` condition blocked this package.
+
+## Slice 2 auto-remediation re-verification (pkg-ai-128)
+
+Scope: confirm the already-delivered package against
+`ops-core/verify.sh ai_cosine_similarity target-repo` and add only additive
+real-world edge coverage. No source, public API, manifest, README contract, or
+earlier test was deleted or weakened. No FFI, shim, placeholder, or TODO exists.
+
+Added `tests/ai_cosine_similarity_realworld_edge_test.rbl` with 6 additive
+tests:
+
+- proportional opposite vectors are anti-parallel at extreme tiny/large scales
+  in both argument orders, with `cosine_distance` staying at `2`;
+- cosine similarity is invariant under independent positive scaling of either
+  argument;
+- skipped `nothing` limit aliases still validate a later text, list, or boolean
+  alias value;
+- maximum-finite single components normalize to `±1`, keep their norm, and keep
+  cosine/`cosine_distance` identities;
+- maximum-finite mixed signs normalize symmetrically to `±sqrt(0.5)` with unit
+  length;
+- record `embedding` ranking preserves nested metadata, stable tie order, and
+  original positional indexes across repeated `top_k` calls without mutating the
+  corpus.
+
+Verification:
+
+- `rb test tests/ai_cosine_similarity_realworld_edge_test.rbl`: 6/6 passing,
+  exit 0.
+- `ops-core/verify.sh ai_cosine_similarity target-repo` from the ops root:
+  exit 0 (16 test files, 161 tests).
+
+## Slice 2 boundary hardening (pkg-ai-128, second pass)
+
+Scope: extend the already-passing package with finite-range boundary handling
+and additional failure-path coverage. No existing source function, public API,
+manifest field, README contract, or test was removed or weakened. The package
+remains pure Redblue with no FFI, native shims, external processes, placeholders,
+or TODOs. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+### Source hardening
+
+`src/ai_cosine_similarity.rbl`:
+
+- `_acs_sum_values` now checks the early fast-path total for finiteness before
+  returning it, so a runtime that produces a non-finite value from an
+  overflowing accumulation fails through the same catchable package error as
+  the partitioned path instead of leaking a non-finite dot product.
+- `_acs_scaled_dot` now validates the overflowing-term group total and the
+  combined scaled total before rescaling. Genuine overflow of a finite-product
+  sum such as `dot_product([1e308, 1e308, 1e308], [1, 1, 1])` is still rejected,
+  while finite near-maximum sums continue to flow through unchanged.
+
+### Additional tests
+
+`tests/ai_cosine_similarity_slice2_hardening_test.rbl` adds 9 tests:
+
+- finite products whose true sum overflows are rejected after the fallback, with
+  a normal call still succeeding afterwards;
+- near-maximum finite dot sums survive intermediate partial-sum overflow,
+  including mixed signs and an exact maximum cancellation;
+- huge-term cancellation keeps a subnormal or low-order residual after the
+  fallback, in both argument orders and with multiple low-order terms;
+- near-maximum finite norms are accepted, normalization stays unit length, and a
+  true norm above the finite range is rejected;
+- cosine similarity and cosine distance stay exact near maximum finite scale;
+- subnormal dot accumulation and normalization stay finite and directionally
+  correct;
+- 50 repeated near-maximum overflow failures remain isolated from ordinary dot
+  product and norm calls, followed by a successful near-maximum residual;
+- zero limits still validate malformed queries, candidate records, and later
+  limit aliases before returning an empty list;
+- near-maximum `embedding` ranking preserves metadata, stable ties, normalized
+  vectors, original indexes, repeated-call determinism, and corpus immutability.
+
+### Verification
+
+- `rb test tests/ai_cosine_similarity_slice2_hardening_test.rbl`: 9/9 passing,
+  exit 0.
+- `rb lint` passes for the modified source and the new test file.
+- `ops-core/verify.sh ai_cosine_similarity target-repo` from the ops root:
+  exit 0 (17 test files, 170 tests).

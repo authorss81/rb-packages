@@ -296,7 +296,11 @@ module ai_cosine_similarity
                 give back acs_sv_total
             end
             if acs_sv_max <= ACS_DOT_SUM_GUARD / length(acs_sv_remaining) then
-                give back acs_sv_total + _acs_fsum(acs_sv_remaining)
+                set acs_sv_total to acs_sv_total + _acs_fsum(acs_sv_remaining)
+                if not _acs_is_finite_number(acs_sv_total) then
+                    give back _acs_fail("dot product is outside the finite number range")
+                end
+                give back acs_sv_total
             end
             set acs_sv_scale to _acs_pow2_scale(acs_sv_max)
             set acs_sv_threshold to acs_sv_scale * ACS_DOT_SUM_SPLIT
@@ -362,6 +366,9 @@ module ai_cosine_similarity
             give back _acs_sum_values(acs_sd_finite)
         end
         set acs_sd_huge_total to _acs_fsum(acs_sd_huge)
+        if not _acs_is_finite_number(acs_sd_huge_total) then
+            give back _acs_fail("dot product is outside the finite number range")
+        end
         if acs_sd_huge_total is 0 then
             give back _acs_sum_values(acs_sd_finite)
         end
@@ -370,6 +377,9 @@ module ai_cosine_similarity
             append("acs_sd_finite_scaled", (acs_sd_finite_item * ACS_DOT_SCALE) * ACS_DOT_SCALE)
         end
         set acs_sd_combined to acs_sd_huge_total + _acs_fsum(acs_sd_finite_scaled)
+        if not _acs_is_finite_number(acs_sd_combined) then
+            give back _acs_fail("dot product is outside the finite number range")
+        end
         if acs_sd_combined is 0 then
             give back 0
         end
