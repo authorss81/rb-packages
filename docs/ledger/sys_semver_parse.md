@@ -198,3 +198,56 @@ ranges accepted by `node-semver` 7 and excluding the documented intentional
   `[PASS] Package 'sys_semver_parse' passed delta verification (3 test file(s))`.
 - `rb lint` and `rb format --check`: clean for source and new test files.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 2 completion: edge-case, spec-compliance, and stress coverage
+
+Re-verified the existing implementation with `ops-core/verify.sh` and preserved
+every existing public API, source file, and test. No spec or precedence defect
+remained; this pass adds a bounded prefix-scanning hardening plus regression
+coverage.
+
+Source hardening:
+
+- Replaced the repeated `starts_with`/`slice`/`trim` prefix loop in
+  `_ssp_parse_text` and `_ssp_parse_partial` with the single-pass
+  `_ssp_strip_version_prefix` and `_ssp_skip_whitespace` helpers. This keeps
+  the exact same accepted prefix grammar (`=`, `v`/`V`, interleaved ASCII
+  whitespace, at most one `v`) while making long runs of prefix characters
+  linear instead of quadratic. It also preserves the documented rejection of
+  values such as `vv1.2.3`, `v==v1.2.3`, and prefix-only inputs.
+
+Added `tests/sys_semver_parse_slice2_edge_test.rbl` (canonical `.rbl`, eight
+tests) covering:
+
+- common npm production ranges (caret, tilde, wildcard, hyphen, union and
+  intersections) with boundary accept/reject assertions;
+- pre-release admission parity and build-metadata invisibility across
+  pre-release identifiers;
+- precedence antisymmetry and transitivity over a mixed sample including
+  numeric pre-release ordering, build metadata, and safe-integer boundaries;
+- separator and control-byte smuggling (NUL, vertical tab, form feed, NBSP)
+  around versions and inside pre-release/build identifiers;
+- adversarial range spellings including doubled operators, non-trailing
+  wildcards, empty operator bodies, malformed hyphen ranges, and conveniences
+  that must remain accepted (`>=v1.2.3`, `v1.2.3`, `==1.2.3`, `~> 1.2.3`);
+- a bounded invariant/stress sweep tying `semver_parse`, `semver_compare`, and
+  `semver_satisfies` together;
+- repeated and interleaved prefix handling for both versions and range
+  comparators, including a 2,000-character run of `=` prefixes and rejection of
+  a second `v` (`vv1.2.3`, `v==v1.2.3`).
+
+Differential spot checks against `node-semver` 7 over 5,361 generated
+version/range satisfaction pairs and 6,000 comparison pairs produced zero
+differences. A second generated corpus of 15,000 well-formed range/version
+pairs, excluding stacked operator spellings that this package intentionally
+rejects, also matched `node-semver` with zero mismatches and zero unexpected
+errors.
+
+### Final verification
+
+- `rb test tests/sys_semver_parse_slice2_edge_test.rbl`: 8/8 passing.
+- Full suite (`rb test` over all five test files): 82/82 passing.
+- `bash ops-core/verify.sh sys_semver_parse target-repo`: exit 0,
+  `[PASS] Package 'sys_semver_parse' passed delta verification (5 test file(s))`.
+- `rb lint` and `rb format --check` on the source and new test file: clean.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

@@ -101,6 +101,38 @@ module sys_semver_parse
         end
         give back text.slice(value, ssp_ta_start, ssp_ta_end - ssp_ta_start)
     end
+    to _ssp_skip_whitespace(value, start)
+        set ssp_sw_index to start
+        while ssp_sw_index < length(value)
+            if not _ssp_is_whitespace(text.slice(value, ssp_sw_index, 1)) then
+                break
+            end
+            set ssp_sw_index to ssp_sw_index + 1
+        end
+        give back ssp_sw_index
+    end
+    to _ssp_strip_version_prefix(value)
+        set ssp_sp_index to _ssp_skip_whitespace(value, 0)
+        while ssp_sp_index < length(value)
+            if text.slice(value, ssp_sp_index, 1) is not "=" then
+                break
+            end
+            set ssp_sp_index to _ssp_skip_whitespace(value, ssp_sp_index + 1)
+        end
+        if ssp_sp_index < length(value) then
+            set ssp_sp_character to text.slice(value, ssp_sp_index, 1)
+            if ssp_sp_character is "v" or ssp_sp_character is "V" then
+                set ssp_sp_index to _ssp_skip_whitespace(value, ssp_sp_index + 1)
+            end
+        end
+        while ssp_sp_index < length(value)
+            if text.slice(value, ssp_sp_index, 1) is not "=" then
+                break
+            end
+            set ssp_sp_index to _ssp_skip_whitespace(value, ssp_sp_index + 1)
+        end
+        give back text.slice(value, ssp_sp_index, length(value) - ssp_sp_index)
+    end
     to _ssp_is_operator_character(character)
         if character is "" then
             give back no
@@ -284,16 +316,7 @@ module sys_semver_parse
         if length(ssp_parse_source) > SSP_MAX_VERSION_LENGTH then
             _ssp_fail("version must not exceed 4096 characters")
         end
-        set ssp_parse_work to _ssp_trim_ascii(ssp_parse_source)
-        while starts_with(ssp_parse_work, "=")
-            set ssp_parse_work to _ssp_trim_ascii(text.slice(ssp_parse_work, 1, length(ssp_parse_work) - 1))
-        end
-        if starts_with(ssp_parse_work, "v") or starts_with(ssp_parse_work, "V") then
-            set ssp_parse_work to _ssp_trim_ascii(text.slice(ssp_parse_work, 1, length(ssp_parse_work) - 1))
-        end
-        while starts_with(ssp_parse_work, "=")
-            set ssp_parse_work to _ssp_trim_ascii(text.slice(ssp_parse_work, 1, length(ssp_parse_work) - 1))
-        end
+        set ssp_parse_work to _ssp_strip_version_prefix(_ssp_trim_ascii(ssp_parse_source))
         if length(ssp_parse_work) is 0 then
             _ssp_fail("version must not be empty")
         end
@@ -348,15 +371,7 @@ module sys_semver_parse
         end
         set ssp_partial_work to _ssp_trim_ascii(ssp_partial_source)
         set ssp_partial_had_source to length(ssp_partial_work) > 0
-        while starts_with(ssp_partial_work, "=")
-            set ssp_partial_work to _ssp_trim_ascii(text.slice(ssp_partial_work, 1, length(ssp_partial_work) - 1))
-        end
-        if starts_with(ssp_partial_work, "v") or starts_with(ssp_partial_work, "V") then
-            set ssp_partial_work to _ssp_trim_ascii(text.slice(ssp_partial_work, 1, length(ssp_partial_work) - 1))
-        end
-        while starts_with(ssp_partial_work, "=")
-            set ssp_partial_work to _ssp_trim_ascii(text.slice(ssp_partial_work, 1, length(ssp_partial_work) - 1))
-        end
+        set ssp_partial_work to _ssp_strip_version_prefix(ssp_partial_work)
         if length(ssp_partial_work) is 0 then
             if ssp_partial_had_source then
                 _ssp_fail(label + " must include a version")

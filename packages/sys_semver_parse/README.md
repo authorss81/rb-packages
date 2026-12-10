@@ -182,6 +182,9 @@ Run from the package directory:
 ```bash
 rb test tests/sys_semver_parse_test.rb
 rb test tests/sys_semver_parse_hardening_test.rbl
+rb test tests/sys_semver_parse_slice2_edge_test.rbl
+rb test tests/sys_semver_parse_slice3_test.rbl
+rb test tests/sys_semver_parse_slice4_hardening_test.rbl
 ```
 
 ## Attribution
