@@ -221,3 +221,10 @@ The Slice 3 files extend the package further without modifying earlier tests:
   adversarial separator runs and separator-only colour specifications to
   confirm normalisation stays linear-time and malformed names still fail
   quickly with catchable runtime errors.
+- `tests/cli_ansi_color_slice3_catalog_stress_test.rbl` exhaustively catalogs
+  every standalone C0 control, every standalone C1 control and every C1
+  introducer family, verifies C0/C1 payload controls are removed inside OSC
+  strings, round-trips all 256 palette indexes with a multibyte payload, checks
+  the complete grayscale range across palette/list/record entry points, sweeps
+  the channel boundaries `0..2`, `126..129` and `253..255`, and confirms
+  malformed catalog inputs still raise catchable runtime errors.

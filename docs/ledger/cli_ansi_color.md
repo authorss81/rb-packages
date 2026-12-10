@@ -88,6 +88,13 @@ New canonical `.rbl` tests:
   error; and malformed colour structures (unknown names, misplaced
   underscores, bad hex prefixes and lengths) still fail after separator
   collapse.
+- `tests/cli_ansi_color_slice3_catalog_stress_test.rbl` (9 tests): exhaustive
+  catalogs for every standalone C0 control (except ESC), every standalone C1
+  control and every C1 introducer family (CSI/SS3/OSC/DCS/SOS/PM/APC), C0 and
+  C1 payload controls embedded in OSC strings, all 256 palette indexes with a
+  multibyte payload, the complete grayscale range across palette/list/record
+  entry points, a channel-boundary matrix, and malformed catalog inputs that
+  must fail cleanly. No existing test or public API was modified.
 
 ## Verification
 
