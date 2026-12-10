@@ -226,6 +226,44 @@ guard, numeric coercion, wrapper validation, version/variant classification,
 format helpers, and `uuid_equal` normalization already satisfy the edge-case
 and malformed-input matrix. No `[BLOCKED_BY_CORE]` items were encountered.
 
+## Slice 2 re-verification and additive edge coverage (pkg-data-126)
+
+Scope: re-verify the existing package against the delta gate and add only new
+edge-case coverage. No source behavior, public API, or existing test was
+removed, renamed, or weakened.
+
+### Source changes
+
+- None. The existing text-length guard, ASCII syntax gate, numeric coercion,
+  wrapper validation, per-position hyphen scan, version/variant classification,
+  nil/Max predicates, format helpers, and `uuid_equal` normalization already
+  satisfy the added cases. The canonical `.rbl` source and the legacy `.rb`
+  mirror remain byte-for-byte identical.
+
+### Tests
+
+- Added `tests/data_uuid_parse_slice2_edge_test.rbl` (7 tests) covering mixed
+  integer/float/decimal byte lists and the exact length of every rendering;
+  uppercase conversion of every individual hex position; single-byte equality
+  differences at all sixteen positions; transitive `uuid_equal` agreement
+  across canonical, compact, uppercase, braced, URN, and byte-list forms for 32
+  seeded UUIDs; version/variant agreement for all sixteen version nibbles in
+  every rendering; rejection of malformed wrapper combinations and acceptance
+  of `urn:uuid:{compact}`; and decimal-typed nil/Max recognition.
+- All pre-existing suites remain unchanged.
+
+### Verification
+
+- `rb test tests/data_uuid_parse_slice2_edge_test.rbl`: 7/7 passing.
+- `bash ops-core/verify.sh data_uuid_parse target-repo`: exit 0,
+  `[PASS] Package 'data_uuid_parse' passed delta verification (14 test
+  file(s)).`
+- `rb lint` passes for the new test file.
+- README test list now includes the new slice-2 edge suite and the previously
+  undocumented final-edge hardening suite.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
 ## Attribution
 
 The text forms, version nibble, variant bit layout, nil UUID, and Max UUID
