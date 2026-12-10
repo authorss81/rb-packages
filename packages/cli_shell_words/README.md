@@ -136,8 +136,9 @@ expect shell.split_command(shell.join_command(words)) to be words
 
 ## Slice 3 hardening
 
-The Slice 3 suite in `tests/cli_shell_words_slice3_test.rbl` and
-`tests/cli_shell_words_slice3_stress_test.rbl` locks in the full contract
+The Slice 3 suite in `tests/cli_shell_words_slice3_test.rbl`,
+`tests/cli_shell_words_slice3_stress_test.rbl` and
+`tests/cli_shell_words_slice3_hardening_test.rbl` locks in the full contract
 without changing any public signature or return shape:
 
 - Every non-NUL ASCII byte is exercised through `quote_arg`, `unquote_arg`, and
@@ -155,9 +156,13 @@ without changing any public signature or return shape:
   hostile words, chunk-boundary quote/escape state, repeated malformed input,
   and the word-list preflight boundary.
 
-`join_command` now preflights list element types before quoting, so a malformed
-entry fails with the same `argument must be text` error before any large output
-fragments are built. All previously accepted inputs and outputs are unchanged.
+`join_command` preflights every list element for text type, NUL bytes and the
+per-argument byte cap before quoting, so a malformed entry fails before any
+large output fragments are built. Additional hardening covers exhaustive short
+special-character combinations, scan-chunk boundaries for quote counting and
+escape state, deterministic fuzzing, real-world command corpora, and the exact
+quoted-empty-word split cap. All previously accepted inputs and outputs are
+unchanged.
 
 ## Attribution
 

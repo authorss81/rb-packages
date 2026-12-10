@@ -191,3 +191,55 @@ already handled these boundaries. The new file was verified independently with
 `rb test tests/cli_shell_words_slice3_edges_test.rbl` (3/3, exit 0) and through
 the full `ops-core/verify.sh cli_shell_words target-repo` gate (8 test files,
 71 tests, exit 0). No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 delimiter-boundary follow-up
+
+Added two more canonical `.rbl` files without touching the source or any
+existing test:
+
+- `tests/cli_shell_words_slice3_boundary_followup_test.rbl` — an otherwise
+  valid 1,048,574-byte body containing one unsafe character quotes to exactly
+  1,048,576 bytes and round-trips through `unquote_arg`, while one more byte is
+  rejected with the quoted-size error. It also covers continuation-only
+  commands (`[]`), doubled line continuations (`a\\\n\\\nb` → `ab`), an empty
+  quoted word formed only from quotes and continuations, and escaped space,
+  tab and CR handling outside and inside double quotes.
+- `tests/cli_shell_words_slice3_joincap_followup_test.rbl` — a 1,048,573-byte
+  safe word plus one empty word renders to exactly 1,048,576 bytes and splits
+  back to `[word, ""]`; one extra byte makes `join_command` reject the command
+  with the package-prefixed output-cap error.
+
+The heavy cases were split across files so each stays within the runtime's
+fixed VM step budget (OOS-002); splitting does not weaken the assertions. No
+source change was required because the existing implementation already handled
+these boundaries. Both files pass independently with exit 0 and through
+`ops-core/verify.sh cli_shell_words target-repo`. No new
+`[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 comprehensive hardening
+
+Added `tests/cli_shell_words_slice3_hardening_test.rbl` (8 tests) and tightened
+the existing source without changing any public signature or previously
+accepted output:
+
+- `_csw_require_words` now validates every word through `_csw_require_text`, so
+  `join_command` preflights text type, NUL bytes and the per-argument byte cap
+  before quoting. Error messages remain the same `cli_shell_words:` prefixed
+  messages used by `quote_arg`.
+- Exhaustive 10^3 combinations of hostile short atoms (quotes, backslashes,
+  whitespace, `$`, and a multi-byte character) round-trip through
+  `quote_arg`/`unquote_arg`/`split_command`.
+- Quote counting, single-quote state, double-quote backslash state, and a
+  backslash-newline continuation were each placed across the internal
+  250,000-byte scan chunk boundary.
+- 1,024 malformed quote/backslash strings confirm failures stay package-prefixed
+  instead of leaking runtime or panic text.
+- A deterministic 1,500-sample fuzz sweep mixes ASCII metacharacters, Unicode,
+  whitespace and newlines through quote/unquote/split.
+- Real-world command corpora (git, curl, docker, printf, sh -c, Windows paths,
+  globs, Unicode) round-trip through `join_command`/`split_command`.
+- The exact 100,000-word split cap is reached with quoted empty words (`'' `),
+  and one more word is rejected.
+
+All ten test files pass individually with exit 0. No `[BLOCKED_BY_CORE]`
+condition was encountered.

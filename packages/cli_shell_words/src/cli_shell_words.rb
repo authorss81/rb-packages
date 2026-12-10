@@ -57,9 +57,7 @@ module cli_shell_words
             _csw_fail("words must contain at most " + to_text(MAX_WORDS) + " entries")
         end
         for each csw_rw_word in words
-            if not is_text(csw_rw_word) then
-                _csw_fail("argument must be text")
-            end
+            _csw_require_text(csw_rw_word, "argument")
         end
         give back words
     end
