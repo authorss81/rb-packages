@@ -100,15 +100,24 @@ New Slice 2 suites:
     idempotence invariants;
   - 9,000 zero-width scalars with zero width, empty zero limit and full output
     at a positive limit.
+- `tests/sys_utf8_truncate_slice2_robustness_test.rbl` — 6 tests:
+  - C0 controls and DEL are zero width yet still count as scalars and bytes;
+  - lone variation selectors, joiners, zero-width spaces, BOM and tag
+    characters are measured and truncated predictably;
+  - subdivision tag flags remain valid UTF-8 at every byte limit;
+  - long combining chains and stacked emoji modifiers stay one cluster;
+  - repeated truncation is stable on mixed control, CJK, emoji and flag text;
+  - failed calls leave state clean and scalar boundary values are accepted.
 
 ## Verification
 
 - `bash ops-core/verify.sh sys_utf8_truncate target-repo`: exit 0,
-  `[PASS] Package 'sys_utf8_truncate' passed delta verification (8 test file(s)).`
+  `[PASS] Package 'sys_utf8_truncate' passed delta verification (9 test file(s)).`
 - `rb lint` on the canonical source and all new `.rbl` suites: clean. The
   pre-existing unused `sut_cw_prev_width` counter was removed after confirming
   it was only assigned and never read.
-- `rb format --check` on all new `.rbl` suites: clean.
+- `rb format --check` on the new Slice 2 edge, malformed, spec, stress and
+  robustness suites: clean.
 
 No FFI shims, placeholders, native extensions, or external processes were
 introduced. All implementation remains original pure Redblue.
