@@ -56,6 +56,21 @@ Day-of-week accepts both `0` and `7` for Sunday. Macros `@yearly`, `@annually`,
 - `next_after` is strictly greater than the supplied instant and searches the
   full Gregorian leap cycle, so sparse schedules such as 29 February work.
 
+## Errors and limits
+
+`parse_cron`, `matches_time`, `next_after`, and `next_after_components` raise a
+`sys_cron_parse:` runtime error on malformed input. `validate_cron` returns
+`no` instead of throwing. Attacker-controlled fragments are escaped in error
+messages so control, format, and separator code points are never emitted raw.
+
+Expressions are limited to 4096 characters, individual fields to 1024
+characters, list items to 256 entries, and time text to 256 characters. Numeric
+values and steps reject overflow instead of silently truncating. Time records
+reject conflicting `epoch` / `timestamp` or `utc_offset` / `offset_minutes`
+aliases, impossible calendar dates, fractional seconds, and offsets outside
+`-1439..1439` minutes. Parsed records are type checked, so hand-built records
+cannot bypass field range, ordering, day-restriction, or metadata validation.
+
 ## Example
 
 ```redblue

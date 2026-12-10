@@ -466,6 +466,46 @@ module sys_cron_parse
         if value.kind is not "cron" then
             give back no
         end
+        if "source" is in keys(value) and not is_text(value.source) then
+            give back no
+        end
+        if "raw" is in keys(value) and not is_text(value.raw) then
+            give back no
+        end
+        if "text" is in keys(value) and not is_text(value.text) then
+            give back no
+        end
+        if "expression" is in keys(value) and not is_text(value.expression) then
+            give back no
+        end
+        if "macro" is in keys(value) then
+            if value.macro is not nothing and not is_text(value.macro) then
+                give back no
+            end
+        end
+        if "fields" is in keys(value) and not is_list(value.fields) then
+            give back no
+        end
+        if "day_of_month_restricted" is in keys(value) then
+            if value.day_of_month_restricted is not yes and value.day_of_month_restricted is not no then
+                give back no
+            end
+        end
+        if "day_of_week_restricted" is in keys(value) then
+            if value.day_of_week_restricted is not yes and value.day_of_week_restricted is not no then
+                give back no
+            end
+        end
+        if "day_of_month_star" is in keys(value) then
+            if value.day_of_month_star is not yes and value.day_of_month_star is not no then
+                give back no
+            end
+        end
+        if "day_of_week_star" is in keys(value) then
+            if value.day_of_week_star is not yes and value.day_of_week_star is not no then
+                give back no
+            end
+        end
         if value.has_seconds is not yes and value.has_seconds is not no then
             give back no
         end
