@@ -217,13 +217,218 @@ module web_mime_sniff
         {media_type: "application/x-dvi", ext: "dvi"},
         {media_type: "application/x-httpd-php", ext: "php3"},
         {media_type: "application/x-httpd-php", ext: "php4"},
-        {media_type: "application/x-httpd-php", ext: "php5"}
+        {media_type: "application/x-httpd-php", ext: "php5"},
+        {media_type: "text/x-csharp", ext: "cs"},
+        {media_type: "text/x-vb", ext: "vb"},
+        {media_type: "text/x-swift", ext: "swift"},
+        {media_type: "text/x-kotlin", ext: "kt"},
+        {media_type: "text/x-kotlin", ext: "kts"},
+        {media_type: "text/x-scala", ext: "scala"},
+        {media_type: "text/x-clojure", ext: "clj"},
+        {media_type: "text/x-clojure", ext: "cljs"},
+        {media_type: "text/x-clojure", ext: "cljc"},
+        {media_type: "text/x-clojure", ext: "edn"},
+        {media_type: "text/x-haskell", ext: "hs"},
+        {media_type: "text/x-erlang", ext: "erl"},
+        {media_type: "text/x-erlang", ext: "hrl"},
+        {media_type: "text/x-elixir", ext: "ex"},
+        {media_type: "text/x-elixir", ext: "exs"},
+        {media_type: "text/x-julia", ext: "jl"},
+        {media_type: "text/x-r", ext: "r"},
+        {media_type: "text/x-dart", ext: "dart"},
+        {media_type: "text/x-groovy", ext: "groovy"},
+        {media_type: "text/x-zig", ext: "zig"},
+        {media_type: "text/x-nim", ext: "nim"},
+        {media_type: "text/x-lisp", ext: "lisp"},
+        {media_type: "text/x-lisp", ext: "lsp"},
+        {media_type: "text/x-scheme", ext: "scm"},
+        {media_type: "text/x-scheme", ext: "ss"},
+        {media_type: "text/x-fortran", ext: "f"},
+        {media_type: "text/x-fortran", ext: "f90"},
+        {media_type: "text/x-fortran", ext: "f95"},
+        {media_type: "text/x-fortran", ext: "f03"},
+        {media_type: "text/x-fortran", ext: "f08"},
+        {media_type: "text/x-fortran", ext: "for"},
+        {media_type: "text/x-pascal", ext: "pas"},
+        {media_type: "text/x-asm", ext: "asm"},
+        {media_type: "text/x-asm", ext: "s"},
+        {media_type: "text/x-vbscript", ext: "vbs"},
+        {media_type: "text/x-batch", ext: "bat"},
+        {media_type: "text/x-batch", ext: "cmd"},
+        {media_type: "text/x-powershell", ext: "ps1"},
+        {media_type: "text/x-powershell", ext: "psm1"},
+        {media_type: "text/x-powershell", ext: "psd1"},
+        {media_type: "text/x-solidity", ext: "sol"},
+        {media_type: "text/x-proto", ext: "proto"},
+        {media_type: "text/x-thrift", ext: "thrift"},
+        {media_type: "text/x-tcl", ext: "tcl"},
+        {media_type: "text/x-awk", ext: "awk"},
+        {media_type: "text/x-sed", ext: "sed"},
+        {media_type: "text/x-cmake", ext: "cmake"},
+        {media_type: "text/x-scss", ext: "scss"},
+        {media_type: "text/x-sass", ext: "sass"},
+        {media_type: "text/x-less", ext: "less"},
+        {media_type: "text/x-stylus", ext: "styl"},
+        {media_type: "text/x-handlebars-template", ext: "hbs"},
+        {media_type: "text/x-mustache-template", ext: "mustache"},
+        {media_type: "text/x-ejs", ext: "ejs"},
+        {media_type: "text/x-pug", ext: "pug"},
+        {media_type: "text/x-pug", ext: "jade"},
+        {media_type: "text/x-haml", ext: "haml"},
+        {media_type: "text/x-slim", ext: "slim"},
+        {media_type: "text/x-liquid", ext: "liquid"},
+        {media_type: "text/x-twig", ext: "twig"},
+        {media_type: "text/x-jinja", ext: "jinja"},
+        {media_type: "text/x-jinja", ext: "jinja2"},
+        {media_type: "text/x-erb", ext: "erb"},
+        {media_type: "text/x-bibtex", ext: "bib"},
+        {media_type: "text/x-org", ext: "org"},
+        {media_type: "text/x-asciidoc", ext: "adoc"},
+        {media_type: "text/x-asciidoc", ext: "asciidoc"},
+        {media_type: "text/x-textile", ext: "textile"},
+        {media_type: "text/x-mediawiki", ext: "wiki"},
+        {media_type: "application/x-ndjson", ext: "jsonl"},
+        {media_type: "application/x-hjson", ext: "hjson"},
+        {media_type: "application/x-plist", ext: "plist"},
+        {media_type: "application/x-desktop", ext: "desktop"},
+        {media_type: "application/x-registry", ext: "reg"},
+        {media_type: "application/vnd.sqlite3", ext: "sqlite"},
+        {media_type: "application/vnd.sqlite3", ext: "sqlite3"},
+        {media_type: "application/vnd.sqlite3", ext: "db"},
+        {media_type: "application/x-lz4", ext: "lz4"},
+        {media_type: "application/x-lzip", ext: "lz"},
+        {media_type: "application/x-lzh-compressed", ext: "lzh"},
+        {media_type: "application/x-lzh-compressed", ext: "lha"},
+        {media_type: "application/x-ace-compressed", ext: "ace"},
+        {media_type: "application/x-cpio", ext: "cpio"},
+        {media_type: "application/vnd.ms-cab-compressed", ext: "cab"},
+        {media_type: "application/x-msdownload", ext: "dll"},
+        {media_type: "application/x-ios-app", ext: "ipa"},
+        {media_type: "application/x-xpinstall", ext: "xpi"},
+        {media_type: "application/x-snap", ext: "snap"},
+        {media_type: "image/x-xbitmap", ext: "xbm"},
+        {media_type: "image/x-xpixmap", ext: "xpm"},
+        {media_type: "image/x-portable-pixmap", ext: "ppm"},
+        {media_type: "image/x-portable-graymap", ext: "pgm"},
+        {media_type: "image/x-portable-bitmap", ext: "pbm"},
+        {media_type: "image/x-portable-anymap", ext: "pnm"},
+        {media_type: "image/x-tga", ext: "tga"},
+        {media_type: "image/x-pcx", ext: "pcx"},
+        {media_type: "image/x-rgb", ext: "rgb"},
+        {media_type: "image/x-cmu-raster", ext: "ras"},
+        {media_type: "image/vnd.dds", ext: "dds"},
+        {media_type: "image/ktx", ext: "ktx"},
+        {media_type: "image/ktx2", ext: "ktx2"},
+        {media_type: "image/jp2", ext: "jp2"},
+        {media_type: "image/jpx", ext: "jpx"},
+        {media_type: "image/jpm", ext: "jpm"},
+        {media_type: "image/jxr", ext: "jxr"},
+        {media_type: "image/x-exr", ext: "exr"},
+        {media_type: "image/x-hdr", ext: "hdr"},
+        {media_type: "image/x-icns", ext: "icns"},
+        {media_type: "image/wmf", ext: "wmf"},
+        {media_type: "image/emf", ext: "emf"},
+        {media_type: "image/x-canon-cr2", ext: "cr2"},
+        {media_type: "image/x-nikon-nef", ext: "nef"},
+        {media_type: "image/x-sony-arw", ext: "arw"},
+        {media_type: "image/x-adobe-dng", ext: "dng"},
+        {media_type: "image/x-olympus-orf", ext: "orf"},
+        {media_type: "image/x-fujifilm-raf", ext: "raf"},
+        {media_type: "audio/x-aiff", ext: "aif"},
+        {media_type: "audio/x-aiff", ext: "aifc"},
+        {media_type: "audio/x-m4b", ext: "m4b"},
+        {media_type: "audio/x-ms-wax", ext: "wax"},
+        {media_type: "audio/x-musepack", ext: "mpc"},
+        {media_type: "audio/x-ape", ext: "ape"},
+        {media_type: "audio/x-wavpack", ext: "wv"},
+        {media_type: "audio/x-dsf", ext: "dsf"},
+        {media_type: "audio/x-dff", ext: "dff"},
+        {media_type: "audio/x-amr", ext: "amr"},
+        {media_type: "audio/x-au", ext: "au"},
+        {media_type: "audio/x-au", ext: "snd"},
+        {media_type: "audio/x-caf", ext: "caf"},
+        {media_type: "audio/x-matroska", ext: "mka"},
+        {media_type: "audio/x-pn-realaudio", ext: "ra"},
+        {media_type: "audio/x-pn-realaudio", ext: "ram"},
+        {media_type: "video/x-ms-asf", ext: "asf"},
+        {media_type: "video/x-ms-vob", ext: "vob"},
+        {media_type: "video/x-dv", ext: "dv"},
+        {media_type: "video/x-f4v", ext: "f4v"},
+        {media_type: "video/x-mng", ext: "mng"},
+        {media_type: "video/x-sgi-movie", ext: "movie"},
+        {media_type: "video/mp2t", ext: "m2ts"},
+        {media_type: "video/mp2t", ext: "mts"},
+        {media_type: "video/x-ogm+ogg", ext: "ogm"},
+        {media_type: "font/collection", ext: "ttc"},
+        {media_type: "application/x-mobipocket-ebook", ext: "mobi"},
+        {media_type: "application/x-mobipocket-ebook", ext: "prc"},
+        {media_type: "application/vnd.amazon.ebook", ext: "azw"},
+        {media_type: "application/vnd.amazon.ebook", ext: "azw3"},
+        {media_type: "application/x-fictionbook+xml", ext: "fb2"},
+        {media_type: "application/vnd.comicbook+zip", ext: "cbz"},
+        {media_type: "application/vnd.comicbook-rar", ext: "cbr"},
+        {media_type: "application/x-abiword", ext: "abw"},
+        {media_type: "application/vnd.visio", ext: "vsd"},
+        {media_type: "application/vnd.visio", ext: "vsdx"},
+        {media_type: "application/vnd.ms-project", ext: "mpp"},
+        {media_type: "application/vnd.ms-outlook", ext: "msg"},
+        {media_type: "application/vnd.apple.pages", ext: "pages"},
+        {media_type: "application/vnd.apple.numbers", ext: "numbers"},
+        {media_type: "application/vnd.apple.keynote", ext: "keynote"},
+        {media_type: "application/pkcs12", ext: "p12"},
+        {media_type: "application/pkcs12", ext: "pfx"},
+        {media_type: "application/pkcs7-signature", ext: "p7s"},
+        {media_type: "application/x-x509-ca-cert", ext: "crt"},
+        {media_type: "application/x-x509-ca-cert", ext: "der"},
+        {media_type: "application/x-pem-file", ext: "pem"},
+        {media_type: "application/pgp-signature", ext: "sig"},
+        {media_type: "application/pgp-keys", ext: "asc"},
+        {media_type: "application/gpg-keys", ext: "gpg"},
+        {media_type: "application/gpg-keys", ext: "pgp"},
+        {media_type: "application/vnd.tcpdump.pcap", ext: "pcap"},
+        {media_type: "application/vnd.tcpdump.pcap", ext: "cap"},
+        {media_type: "application/x-pcapng", ext: "pcapng"},
+        {media_type: "text/troff", ext: "man"}
     ]
 
     export mime_from_extension
     export mime_from_path
     export extension_from_mime
     export is_text_mime
+
+    to has_control_character(value)
+        if type_of(value) is not "text" then
+            give back no
+        end
+        set wms_bytes to bytes.from_text(value)
+        for each wms_byte in wms_bytes
+            if wms_byte < 32 then
+                give back yes
+            end
+            if wms_byte is 127 then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to has_media_control_character(value)
+        if type_of(value) is not "text" then
+            give back no
+        end
+        set wms_bytes to bytes.from_text(value)
+        for each wms_byte in wms_bytes
+            if wms_byte < 32 then
+                if wms_byte is not 9 then
+                    give back yes
+                end
+            end
+            if wms_byte is 127 then
+                give back yes
+            end
+        end
+        give back no
+    end
 
     to strip_query_and_fragment(value)
         set wms_v to value
@@ -282,9 +487,16 @@ module web_mime_sniff
         set wms_dot to text.last_index_of(value, ".")
         if wms_dot is not nothing then
             if wms_semi < wms_dot then
-                set wms_tail to text.slice(value, wms_semi, length(value) - wms_semi)
-                if text.index_of(wms_tail, "=") is nothing then
-                    give back value
+                set wms_head to text.slice(value, 0, wms_semi)
+                set wms_has_head_dot to no
+                if text.index_of(wms_head, ".") is not nothing then
+                    set wms_has_head_dot to yes
+                end
+                if wms_has_head_dot is no then
+                    set wms_tail to text.slice(value, wms_semi, length(value) - wms_semi)
+                    if text.index_of(wms_tail, "=") is nothing then
+                        give back value
+                    end
                 end
             end
         end
@@ -314,6 +526,9 @@ module web_mime_sniff
         end
         set wms_v to trim(value)
         if wms_v is "" then
+            give back ""
+        end
+        if has_control_character(wms_v) then
             give back ""
         end
         set wms_v to strip_query_and_fragment(wms_v)
@@ -364,6 +579,9 @@ module web_mime_sniff
         if wms_v is "" then
             give back nothing
         end
+        if has_control_character(wms_v) then
+            give back nothing
+        end
         set wms_v to strip_query_and_fragment(wms_v)
         set wms_v to strip_url_authority(wms_v)
         set wms_base to basename(wms_v)
@@ -395,7 +613,7 @@ module web_mime_sniff
 
     to split_semicolons(value)
         set wms_out to []
-        set wms_current to ""
+        set wms_current to []
         set wms_quoted to no
         set wms_escaped to no
         set wms_i to 0
@@ -404,36 +622,36 @@ module web_mime_sniff
             if wms_quoted then
                 if wms_escaped then
                     set wms_escaped to no
-                    set wms_current to wms_current + wms_ch
+                    set wms_current to push(wms_current, wms_ch)
                 else
                     if wms_ch is "\\" then
                         set wms_escaped to yes
-                        set wms_current to wms_current + wms_ch
+                        set wms_current to push(wms_current, wms_ch)
                     else
                         if wms_ch is "\"" then
                             set wms_quoted to no
-                            set wms_current to wms_current + wms_ch
+                            set wms_current to push(wms_current, wms_ch)
                         else
-                            set wms_current to wms_current + wms_ch
+                            set wms_current to push(wms_current, wms_ch)
                         end
                     end
                 end
             else
                 if wms_ch is "\"" then
                     set wms_quoted to yes
-                    set wms_current to wms_current + wms_ch
+                    set wms_current to push(wms_current, wms_ch)
                 else
                     if wms_ch is ";" then
-                        set wms_out to push(wms_out, wms_current)
-                        set wms_current to ""
+                        set wms_out to push(wms_out, text.join(wms_current, ""))
+                        set wms_current to []
                     else
-                        set wms_current to wms_current + wms_ch
+                        set wms_current to push(wms_current, wms_ch)
                     end
                 end
             end
             set wms_i to wms_i + 1
         end
-        set wms_out to push(wms_out, wms_current)
+        set wms_out to push(wms_out, text.join(wms_current, ""))
         give back wms_out
     end
 
@@ -462,6 +680,9 @@ module web_mime_sniff
         end
         set wms_v to trim(value)
         if wms_v is "" then
+            give back nothing
+        end
+        if has_media_control_character(wms_v) then
             give back nothing
         end
         set wms_chunks to split_semicolons(wms_v)
@@ -646,6 +867,9 @@ module web_mime_sniff
         end
         if ends_with(wms_subtype, "+toml") then
             give back "toml"
+        end
+        if ends_with(wms_subtype, "+zip") then
+            give back "zip"
         end
         give back nothing
     end

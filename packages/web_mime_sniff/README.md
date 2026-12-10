@@ -98,7 +98,18 @@ is_text_mime("garbage")                    // no
 - Structured media types such as `application/ld+json`,
   `application/manifest+json`, `application/geo+json`, and
   `application/vnd.google-earth.kml+xml` resolve to their registered extensions
-  before falling back to generic `+json`/`+xml` suffixes.
+  before falling back to generic `+json`/`+xml`/`+yaml`/`+toml`/`+zip` suffixes.
+- NUL, C0 control bytes, and DEL are rejected in paths and extensions, so
+  header/query injection attempts fail closed. Media type parsing additionally
+  allows horizontal tab as RFC 9110 optional whitespace.
+- Semicolon parameters after an established filename extension are stripped even
+  when they contain dots (`report.pdf;v.1` resolves to `application/pdf`), while
+  `file;v=1.txt` remains extensionless.
+- URL authorities, userinfo, ports, IPv6 hosts, protocol-relative URLs,
+  extensionless paths, and trailing separators are handled without treating the
+  authority as a filename.
+- Unicode filenames keep ASCII extension semantics; percent-encoded dots and
+  extensions are intentionally not decoded.
 
 ## Registry coverage
 
@@ -108,6 +119,15 @@ common extension aliases such as `htm`, `jpeg`, `jpe`, `tif`, `yml`, `mjs`,
 `cjs`, `mpg`, and `tgz`. Canonical entries for YAML, TOML, and RTF use
 `application/yaml`, `application/toml`, and `application/rtf` so extension and
 media type lookups round trip consistently.
+
+The Slice 3 registry extension adds modern source and markup formats (`scss`,
+`sass`, `less`, `tsx`-adjacent tooling, `ps1`, `bat`, `cs`, `swift`, `kt`,
+`scala`, `clj`, `hs`, `erl`, `ex`, `jl`, `r`, `dart`, `zig`, `nim`, `sol`,
+`proto`, templating languages), data and archive formats (`sqlite3`, `lz4`,
+`lzip`, `cpio`, `cab`, `pcap`, `pcapng`), e-books and office formats, camera raw
+images, additional fonts, and certificate/key extensions. New rows are appended
+after the original canonical rows, so existing mappings and round trips never
+change.
 
 ## Attribution
 
@@ -120,4 +140,13 @@ original pure Redblue.
 
 ```sh
 rb test packages/web_mime_sniff/tests/web_mime_sniff_test.rb
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_edge_cases_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_malformed_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_spec_compliance_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_stress_test.rbl
 ```
+
+The original `.rb` test remains supported. New Slice 3 tests use the canonical
+`.rbl` extension and cover edge cases, malformed input, RFC-style specification
+compliance, and deterministic bounded stress sweeps. See
+`docs/ledger/web_mime_sniff.md` for the hardening notes.

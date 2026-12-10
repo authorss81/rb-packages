@@ -4,7 +4,7 @@
   "description": "Pure Redblue MIME type detection from file extensions and paths.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/web_mime_sniff.rb",
+  "main": "src/web_mime_sniff.rbl",
   "concept_id": "web_web_mime_sniff",
   "keywords": [
     "redblue",
