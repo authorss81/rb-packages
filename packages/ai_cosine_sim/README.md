@@ -44,7 +44,11 @@ directly. A norm, dot product, or cosine result whose true value leaves the
 finite number range is rejected with a catchable package error instead of
 leaking a non-finite value. Dot products whose individual products would
 overflow are recomputed from magnitudes scaled per vector, so cancellation such
-as `[1e308, 1e308] · [1e308, -1e308]` returns `0` instead of overflowing.
+as `[1e308, 1e308] · [1e308, -1e308]` returns `0` instead of overflowing. The
+direct compensated accumulation is also guarded: if a partial sum overflows
+before later terms cancel, the same scale-aware path is used, so a finite result
+such as `[1e308, 1e308, 1e308] · [1.7, 1.7, -1.7]` returns `1.7e308` while a
+genuine overflow is still rejected.
 
 ## API
 
@@ -159,9 +163,10 @@ Run the package tests from this directory:
 rb test tests/ai_cosine_sim_test.rbl
 ```
 
-Additional hardening, edge-case, spec-compliance, and stress suites live beside
-it as `*_hardening_test.rbl`, `*_edge_cases_test.rbl`,
-`*_spec_compliance_test.rbl`, and `*_stress_test.rbl`.
+Additional hardening, edge-case, spec-compliance, extra recovery, and stress
+suites live beside it as `*_hardening_test.rbl`, `*_edge_cases_test.rbl`,
+`*_spec_compliance_test.rbl`, `*_extra_hardening_test.rbl`, and
+`*_stress_test.rbl`.
 
 ## Attribution
 

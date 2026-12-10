@@ -69,6 +69,14 @@ the ranking path, ties keep input order, and every function is pure.
 - Every internal failure path returns `_acs_fail(...)` directly instead of
   falling through, so a caught assertion cannot continue with a malformed
   vector, a mismatched pair, a zero scale, or a non-finite result.
+- The direct compensated dot-product accumulation is wrapped in a recoverable
+  `try`/`catch`. If a partial sum (or an intermediate product the pre-check did
+  not catch) leaves the finite range before later terms cancel, the scale-aware
+  path is used instead of surfacing a spurious error. Genuine overflow still
+  fails through `_acs_fail`. This recovers results such as
+  `dot_product([1e308, 1e308, 1e308], [1.7, 1.7, -1.7]) == 1.7e308` and
+  `dot_product([1e308, 1e308, 1e308, 1e308], [1.7, 1.7, -1.7, -1.7]) == 0`
+  while `dot_product([1e308, 1e308, 1e308], [1.7, 1.7, 1.7])` still raises.
 
 ## Tests
 
@@ -107,14 +115,23 @@ Additive hardening suites:
   8,192-component primitives with expected norm/dot values, 2,000-candidate
   stable ranking with top-k, 300 deterministic repeated calls,
   mixed-magnitude stability, and 200 alternating success/failure calls.
+- `tests/ai_cosine_sim_extra_hardening_test.rbl` — 7 additional recovery-focused
+  tests: finite results when partial sums overflow before later cancellation,
+  mixed positive/negative cancellation with large tails, genuine positive,
+  negative, and single-component overflow rejection, finite-maximum acceptance,
+  argument immutability across recovered and rejected calls, 50 alternating
+  recovered/normal/rejected dot products, zero/single-component/cross-scale
+  vectors under the fallback path, and norm/ranking extremes remaining
+  consistent with dot recovery.
 
 ## Verification
 
-- `rb test` across all six test files: 144/144 passing (51 original `.rb` + 51
+- `rb test` across all seven test files: 151/151 passing (51 original `.rb` + 51
   canonical `.rbl` mirror + 13 hardening + 12 edge cases + 12 spec compliance +
-  5 stress), exit 0.
+  5 stress + 7 extra hardening), exit 0.
+- `rb lint` passes for the source and the new extra-hardening test file.
 - `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
-  (6 test files).
+  (7 test files).
 
 ## Known limitations
 

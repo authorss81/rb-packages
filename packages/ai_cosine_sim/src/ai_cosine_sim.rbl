@@ -141,14 +141,23 @@ module ai_cosine_sim
             set acs_sd_small to acs_sd_second_scale
             set acs_sd_large to acs_sd_first_scale
         end
-        set acs_sd_value to acs_sd_small * acs_sd_total
-        if _acs_is_finite_number(acs_sd_value) then
-            set acs_sd_value to acs_sd_value * acs_sd_large
+        set acs_sd_value to nothing
+        set acs_sd_ok to no
+        try
+            set acs_sd_value to acs_sd_small * acs_sd_total
+            if _acs_is_finite_number(acs_sd_value) then
+                set acs_sd_value to acs_sd_value * acs_sd_large
+                set acs_sd_ok to yes
+            end
+        catch acs_sd_problem
+            set acs_sd_ok to no
         end
-        if not _acs_is_finite_number(acs_sd_value) then
-            _acs_fail("dot product is outside the finite number range")
+        if acs_sd_ok is yes then
+            if _acs_is_finite_number(acs_sd_value) then
+                give back acs_sd_value
+            end
         end
-        give back acs_sd_value
+        give back _acs_fail("dot product is outside the finite number range")
     end
 
     to _acs_dot_needs_scaling(first, second)
@@ -294,18 +303,25 @@ module ai_cosine_sim
         set acs_dp_total to 0
         set acs_dp_adjust to 0
         set acs_dp_index to 0
-        while acs_dp_index < length(acs_dp_first)
-            set acs_dp_product to acs_dp_first[acs_dp_index] * acs_dp_second[acs_dp_index]
-            set acs_dp_y to acs_dp_product - acs_dp_adjust
-            set acs_dp_next to acs_dp_total + acs_dp_y
-            set acs_dp_adjust to (acs_dp_next - acs_dp_total) - acs_dp_y
-            set acs_dp_total to acs_dp_next
-            set acs_dp_index to acs_dp_index + 1
+        set acs_dp_ok to yes
+        try
+            while acs_dp_index < length(acs_dp_first)
+                set acs_dp_product to acs_dp_first[acs_dp_index] * acs_dp_second[acs_dp_index]
+                set acs_dp_y to acs_dp_product - acs_dp_adjust
+                set acs_dp_next to acs_dp_total + acs_dp_y
+                set acs_dp_adjust to (acs_dp_next - acs_dp_total) - acs_dp_y
+                set acs_dp_total to acs_dp_next
+                set acs_dp_index to acs_dp_index + 1
+            end
+        catch acs_dp_problem
+            set acs_dp_ok to no
         end
-        if not _acs_is_finite_number(acs_dp_total) then
-            give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
+        if acs_dp_ok is yes then
+            if _acs_is_finite_number(acs_dp_total) then
+                give back acs_dp_total
+            end
         end
-        give back acs_dp_total
+        give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
     end
 
     to vector_norm(vector)
