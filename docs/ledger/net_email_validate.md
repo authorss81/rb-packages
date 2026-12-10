@@ -205,3 +205,35 @@ Verification after this addition:
   files pass (14 + 7 + 9 + 5 + 3 + 6 + 19 = 63 tests).
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Additional cross-limit run (2026-12-10)
+
+Added `tests/net_email_validate_slice2_limits_test.rbl` (4 tests) without
+modifying the source or any existing test. It extends coverage with:
+
+- Composition of the independent limits: a 252-octet domain with a one-octet
+  local part is accepted at exactly 254 octets, while the same domain with a
+  two-octet local part, or a valid 253-octet domain with any local part, is
+  rejected by the total-address limit.
+- A 64-octet local part against 189- and 190-octet domains, and a 64-octet
+  quoted local part at the total-address boundary, pinning that local, domain,
+  and total limits are enforced together rather than in isolation.
+- Escaped quotes inside quoted locals, including an escaped quote immediately
+  before an `@`, proving the separator scan keeps `@` inside the quoted local
+  while still selecting the last structural separator outside it.
+- Escaped space and dot inside quoted locals, plus quoted reserved separators
+  (`[`, `]`, `(`, `)`, `,`, `:`, `;`, `<`, `>`) that are legal only because
+  they are quoted.
+- Domain edge composition for interior hyphens, all-hyphen labels, hyphen
+  adjacent to a dot, numeric labels, and normalization of mixed-case domains.
+
+Verification after this addition:
+
+- `rb test tests/net_email_validate_slice2_limits_test.rbl`: 4/4 passing,
+  exit 0.
+- `rb lint` on both source files, the synced module copy, and the new test
+  file: exit 0 with no warnings.
+- `bash ops-core/verify.sh net_email_validate target-repo`: exit 0; all 8 test
+  files pass (6 + 14 + 4 + 7 + 9 + 5 + 3 + 19 = 67 tests).
+
+No `[BLOCKED_BY_CORE]` condition was encountered.

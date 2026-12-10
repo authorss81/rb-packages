@@ -148,10 +148,12 @@ ops-core/verify.sh net_email_validate target-repo
 
 The original `tests/net_email_validate_test.rb` suite is preserved unchanged.
 Slice 2 adds the canonical `tests/net_email_validate_test.rbl` smoke suite plus
-exhaustive hardening, specification, residual, and bounded-stress suites
-covering every printable ASCII byte in local parts and DNS labels, all
-C0/DEL/C1 controls, quoted-pair escaping, the exact length and raw-input
-boundaries, malformed separators, and oversized inputs.
+exhaustive hardening, specification, residual, edge-matrix, cross-limit,
+adversarial-composition, and bounded-stress suites covering every printable
+ASCII byte in local parts and DNS labels, all C0/DEL/C1 controls, quoted-pair
+escaping, every local/label length boundary, exact total-path boundaries,
+component-composition invariants, malformed separators and header injection,
+cross-limit composition, and oversized inputs.
 
 ## Attribution
 
