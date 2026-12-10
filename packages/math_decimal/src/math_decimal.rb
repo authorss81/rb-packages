@@ -47,6 +47,15 @@ module math_decimal
         give back no
     end
     to _md_zeros(count)
+        if not is_number(count) then
+            give back _md_fail("zero count must be a number")
+        end
+        if count is not math.floor(count) then
+            give back _md_fail("zero count must be a whole number")
+        end
+        if count < 0 then
+            give back _md_fail("zero count must not be negative")
+        end
         set md_z_text to ""
         set md_z_index to 0
         while md_z_index < count
@@ -74,9 +83,31 @@ module math_decimal
     to _md_digit_value(character)
         give back text.index_of("0123456789", character)
     end
+    to _md_is_digits(value)
+        if not is_text(value) then
+            give back no
+        end
+        if length(value) is 0 then
+            give back no
+        end
+        set md_id_index to 0
+        while md_id_index < length(value)
+            if _md_digit_value(text.slice(value, md_id_index, 1)) is nothing then
+                give back no
+            end
+            set md_id_index to md_id_index + 1
+        end
+        give back yes
+    end
+    to _md_require_digits(value, label)
+        if not _md_is_digits(value) then
+            give back _md_fail(label + " must be a non-empty digit string")
+        end
+        give back value
+    end
     to _md_big_compare(first, second)
-        set md_bc_first to _md_leading_zero_strip(first)
-        set md_bc_second to _md_leading_zero_strip(second)
+        set md_bc_first to _md_leading_zero_strip(_md_require_digits(first, "first compared value"))
+        set md_bc_second to _md_leading_zero_strip(_md_require_digits(second, "second compared value"))
         if length(md_bc_first) < length(md_bc_second) then
             give back -1
         end
@@ -98,8 +129,8 @@ module math_decimal
         give back 0
     end
     to _md_big_add(first, second)
-        set md_ba_first to _md_leading_zero_strip(first)
-        set md_ba_second to _md_leading_zero_strip(second)
+        set md_ba_first to _md_leading_zero_strip(_md_require_digits(first, "first addend"))
+        set md_ba_second to _md_leading_zero_strip(_md_require_digits(second, "second addend"))
         set md_ba_first_index to length(md_ba_first) - 1
         set md_ba_second_index to length(md_ba_second) - 1
         set md_ba_carry to 0
@@ -120,8 +151,11 @@ module math_decimal
         give back _md_leading_zero_strip(md_ba_result)
     end
     to _md_big_subtract(first, second)
-        set md_bs_first to _md_leading_zero_strip(first)
-        set md_bs_second to _md_leading_zero_strip(second)
+        set md_bs_first to _md_leading_zero_strip(_md_require_digits(first, "minuend"))
+        set md_bs_second to _md_leading_zero_strip(_md_require_digits(second, "subtrahend"))
+        if _md_big_compare(md_bs_first, md_bs_second) < 0 then
+            give back _md_fail("big subtraction would be negative")
+        end
         set md_bs_first_index to length(md_bs_first) - 1
         set md_bs_second_index to length(md_bs_second) - 1
         set md_bs_borrow to 0
@@ -144,7 +178,13 @@ module math_decimal
         give back _md_leading_zero_strip(md_bs_result)
     end
     to _md_big_multiply_single(value, digit)
-        set md_bms_value to _md_leading_zero_strip(value)
+        set md_bms_value to _md_leading_zero_strip(_md_require_digits(value, "multiplicand"))
+        if not is_number(digit) then
+            give back _md_fail("multiplier digit must be a number")
+        end
+        if digit is not math.floor(digit) or digit < 0 or digit > 9 then
+            give back _md_fail("multiplier digit must be a whole number from 0 to 9")
+        end
         if digit is 0 or md_bms_value is "0" then
             give back "0"
         end
@@ -163,8 +203,8 @@ module math_decimal
         give back _md_leading_zero_strip(md_bms_result)
     end
     to _md_big_multiply(first, second)
-        set md_bm_first to _md_leading_zero_strip(first)
-        set md_bm_second to _md_leading_zero_strip(second)
+        set md_bm_first to _md_leading_zero_strip(_md_require_digits(first, "first factor"))
+        set md_bm_second to _md_leading_zero_strip(_md_require_digits(second, "second factor"))
         if md_bm_first is "0" or md_bm_second is "0" then
             give back "0"
         end
@@ -184,12 +224,16 @@ module math_decimal
         give back _md_leading_zero_strip(md_bm_result)
     end
     to _md_big_divmod(dividend, divisor)
-        set md_bd_divisor to _md_leading_zero_strip(divisor)
+        set md_bd_dividend to _md_leading_zero_strip(_md_require_digits(dividend, "dividend"))
+        set md_bd_divisor to _md_leading_zero_strip(_md_require_digits(divisor, "divisor"))
+        if md_bd_divisor is "0" then
+            give back _md_fail("big division by zero")
+        end
         set md_bd_remainder to "0"
         set md_bd_quotient to ""
         set md_bd_index to 0
-        while md_bd_index < length(dividend)
-            set md_bd_digit to text.slice(dividend, md_bd_index, 1)
+        while md_bd_index < length(md_bd_dividend)
+            set md_bd_digit to text.slice(md_bd_dividend, md_bd_index, 1)
             if md_bd_remainder is "0" then
                 set md_bd_remainder to md_bd_digit
             else
@@ -222,11 +266,22 @@ module math_decimal
         give back value
     end
     to _md_pow10(places)
-        give back decimal.from_text("1" + _md_zeros(places))
+        set md_p10_places to _md_require_scale(places)
+        give back decimal.from_text("1" + _md_zeros(md_p10_places))
     end
     to _md_make(coefficient, scale)
         set md_mk_scale to _md_require_scale(scale)
-        set md_mk_coeff_text to decimal.to_text(coefficient)
+        set md_mk_coefficient to coefficient
+        if is_number(coefficient) then
+            try
+                set md_mk_coefficient to decimal.from_number(coefficient)
+            catch problem
+                give back _md_fail("coefficient cannot be represented as a decimal")
+            end
+        else if type_of(coefficient) is not "decimal" then
+            give back _md_fail("coefficient must be a number or decimal")
+        end
+        set md_mk_coeff_text to decimal.to_text(md_mk_coefficient)
         set md_mk_negative to no
         if text.slice(md_mk_coeff_text, 0, 1) is "-" then
             set md_mk_negative to yes
@@ -262,7 +317,7 @@ module math_decimal
         catch problem
             give back _md_fail("value exceeds the supported decimal range")
         end
-        set md_mk_coefficient_value to _md_coefficient_value(coefficient)
+        set md_mk_coefficient_value to _md_coefficient_value(md_mk_coefficient)
         give back {coefficient: md_mk_coefficient_value, units: md_mk_coefficient_value, mantissa: md_mk_coefficient_value, scale: md_mk_scale, value: md_mk_value, text: decimal.to_text(md_mk_value), fixed: md_mk_value_text, sign: md_mk_sign}
     end
     to _md_parse_text(value)

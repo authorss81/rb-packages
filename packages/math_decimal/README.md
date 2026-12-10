@@ -9,8 +9,9 @@ Concept id: `math_math_decimal`
 
 ## Install and import
 
-The package exposes the module `math_decimal` from `src/math_decimal.rb`, with
-an importable copy under `modules/`.
+The canonical package entry is `src/math_decimal.rbl`. The original
+`src/math_decimal.rb` is preserved as a byte-for-byte mirror, and the
+importable `modules/` entries resolve to the same source.
 
 ```redblue
 import math_decimal to D
@@ -166,19 +167,39 @@ expect D.is_zero_decimal("-0.00") to be yes
 - Values with more than roughly 39 significant digits are outside the host
   decimal range: parsing returns `nothing` and arithmetic raises.
 - Signed zero is accepted and always formats as zero.
+- Zero numerators divide cleanly to a scaled zero; every zero divisor raises,
+  including `-0`, signed-zero decimal records, and text such as `"0.000"`.
+- The exported big-integer helpers validate digit strings, reject negative
+  subtraction, reject non-digit multipliers, and reject zero divisors instead
+  of looping or returning truncated text.
 
 ## Tests
 
 Run from the package directory:
 
 ```bash
-rb test tests/math_decimal_test.rb
+rb test tests/math_decimal_test.rbl
 ```
 
-The suite covers nominal parsing and arithmetic, scale alignment, exact large
-values, 18/19-place and 39/40-digit boundaries, multiplication scale overflow,
-division rounding exactly at half, signs, signed zero, malformed text,
-unsupported records, invalid places, invalid operands, and division by zero.
+The original `.rb` suite remains runnable and is mirrored by
+`tests/math_decimal_test.rbl`. The Slice 2 suites add deterministic edge,
+malformed-input, specification, and stress coverage:
+
+- `tests/math_decimal_slice2_edge_test.rbl` — canonical spellings, whitespace,
+  leading-zero budgets, record precedence, scale preservation, rounding and
+  carry boundaries, signed zero, and maximum-scale additions.
+- `tests/math_decimal_slice2_malformed_test.rbl` — malformed text, Unicode
+  digits, unsupported top-level values, malformed coefficient/scale/value
+  records, every arithmetic/unary/format error path, zero divisors, invalid
+  place arguments, and big-integer helper guards.
+- `tests/math_decimal_slice2_spec_compliance_test.rbl` — frozen exact decimal
+  vectors for drift-free addition, large exact values, half-away-from-zero
+  rounding, division precision, scale limits, significant-digit boundaries,
+  canonical text, and representation equivalence.
+- `tests/math_decimal_slice2_stress_test.rbl` — two thousand cent updates, a
+  seeded Park–Miller sweep of addition/multiplication identities, distributive
+  multiplication, self-division, round trips across all 19 scales, comparison
+  antisymmetry/transitivity, zero/one identities, and large-value cycles.
 
 ## Attribution
 
