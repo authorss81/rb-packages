@@ -50,6 +50,13 @@ canonical `src/sys_bytesize.rbl`:
 - Extended duration records with `months` (30 days) and `years` (365 days) in
   addition to the existing week/day/hour/minute/second/subsecond fields and the
   `{ value, unit }` form. All previously accepted records keep their results.
+- Rejected consecutive bare numbers separated only by whitespace (for example
+  `1 000s`, `1 2m`, or `1 and 2`) as ambiguous digit-grouping instead of
+  silently summing them. A single trailing bare number after a unit, such as
+  `1h 2`, remains valid, and a single bare number still means seconds.
+- Added finite guards to size/duration `precision` and `max_units` option
+  normalization so non-finite numeric option values fail through the normal
+  catchable error path before rounding or Cartesian limits are applied.
 - Preserved SI/IEC byte units, SI/IEC bit units, plural and separator-insensitive
   long names, rounding promotion, negative values, compact/worded/clock/ISO
   duration parsing, and all duration formatting modes.
@@ -94,6 +101,18 @@ New canonical suites:
   bounds, duration abbreviation/plural aliases, lowercase/comma/fractional ISO
   forms, SI/IEC promotion boundaries, clock/ISO precision round-trips, and
   cross-shape comparison agreement.
+- `tests/sys_bytesize_slice3_adversarial_test.rbl` (10 tests): whitespace
+  digit-grouping rejection, size/duration numeric grammar edges, clock strict
+  ranges and non-final fractions, ISO order/uniqueness/week/fraction rules,
+  unit alias collisions and plural boundaries, record/option validation, BOM
+  placement, formatting boundaries, clock/ISO round-trips, and bounded
+  deterministic parse/format stress.
+- `tests/sys_bytesize_test.rbl` (7 tests): canonical nominal/edge coverage for
+  separator-insensitive size aliases, plural long names, explicit-unit
+  conflicts, malformed size tokens, month/year duration records and unit
+  aliases, ambiguous bare-number grouping, duration formatting modes and
+  options, BOM handling, lowercase ISO input, sign boundaries, and malformed
+  ISO/clock grammar.
 
 ## Canonical source mirror
 
@@ -113,10 +132,12 @@ point `main`/`entry` at the canonical `.rbl` file.
 - `rb test tests/sys_bytesize_slice3_hardening_test.rbl`: 7/7 passing.
 - `rb test tests/sys_bytesize_slice3_stress_test.rbl`: 4/4 passing.
 - `rb test tests/sys_bytesize_slice3_realworld_test.rbl`: 8/8 passing.
+- `rb test tests/sys_bytesize_slice3_adversarial_test.rbl`: 10/10 passing.
+- `rb test tests/sys_bytesize_test.rbl`: 7/7 passing.
 - `rb lint` and `rb format --check` on the source, canonical mirror, and all new
   test suites: clean.
 - `bash ops-core/verify.sh sys_bytesize target-repo`: exit 0,
-  `[PASS] Package 'sys_bytesize' passed delta verification (8 test file(s)).`
+  `[PASS] Package 'sys_bytesize' passed delta verification (9 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items were encountered. No FFI shims, placeholders,
 native extensions, or external processes were introduced.

@@ -167,6 +167,11 @@ Malformed text, unknown units, non-finite values, out-of-range results, and
 unsupported value types raise a catchable runtime error. Duration text is
 capped at 1,048,576 characters and unit names at 1,024 characters.
 
+Consecutive bare numbers separated only by whitespace, such as `1 000s` or
+`1 2m`, are rejected as ambiguous digit-grouping rather than being silently
+summed. Each component should carry its own unit (for example `1h 30m`), while
+a single bare number remains a seconds value.
+
 ### `format_duration(seconds, options)`
 
 The default compact form uses the largest useful units and omits zero

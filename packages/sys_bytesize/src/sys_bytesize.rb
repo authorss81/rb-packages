@@ -534,6 +534,9 @@ module sys_bytesize
         if not is_number(sbs_precision_value) then
             _sbs_fail("precision must be a number")
         end
+        if not _sbs_is_finite_number(sbs_precision_value) then
+            _sbs_fail("precision must be a finite number")
+        end
         if sbs_precision_value is not math.floor(sbs_precision_value) then
             _sbs_fail("precision must be a whole number")
         end
@@ -1143,11 +1146,15 @@ module sys_bytesize
         set sbd_pt_length to length(sbd_pt_working)
         set sbd_pt_total to 0
         set sbd_pt_seen to no
+        set sbd_pt_bare_unit to no
         while sbd_pt_index < sbd_pt_length
             set sbd_pt_character to text.slice(sbd_pt_working, sbd_pt_index, 1)
             if _sbd_is_separator(sbd_pt_character) then
                 set sbd_pt_index to sbd_pt_index + 1
             else
+                if sbd_pt_bare_unit then
+                    _sbd_fail("duration has an ambiguous unseparated number")
+                end
                 if sbd_pt_character is "+" or sbd_pt_character is "-" then
                     _sbd_fail("duration components must not contain signs")
                 end
@@ -1172,8 +1179,10 @@ module sys_bytesize
                 set sbd_pt_unit to text.slice(sbd_pt_working, sbd_pt_unit_start, sbd_pt_index - sbd_pt_unit_start)
                 if sbd_pt_unit is "" then
                     set sbd_pt_factor to 1
+                    set sbd_pt_bare_unit to yes
                 else
                     set sbd_pt_factor to _sbd_unit_seconds(sbd_pt_unit)
+                    set sbd_pt_bare_unit to no
                 end
                 set sbd_pt_total to sbd_pt_total + sbd_pt_parsed.value * sbd_pt_factor
                 set sbd_pt_seen to yes
@@ -1280,6 +1289,9 @@ module sys_bytesize
         if not is_number(sbd_prec_value) then
             _sbd_fail("precision must be a number")
         end
+        if not _sbs_is_finite_number(sbd_prec_value) then
+            _sbd_fail("precision must be a finite number")
+        end
         if sbd_prec_value is not math.floor(sbd_prec_value) then
             _sbd_fail("precision must be a whole number")
         end
@@ -1298,6 +1310,9 @@ module sys_bytesize
         end
         if not is_number(sbd_mu_value) then
             _sbd_fail("max_units must be a number")
+        end
+        if not _sbs_is_finite_number(sbd_mu_value) then
+            _sbd_fail("max_units must be a finite number")
         end
         if sbd_mu_value is not math.floor(sbd_mu_value) then
             _sbd_fail("max_units must be a whole number")
