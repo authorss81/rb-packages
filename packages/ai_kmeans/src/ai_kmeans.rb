@@ -592,6 +592,10 @@ module ai_kmeans
         set akm_in_dim to length(akm_in_points[0])
         set akm_in_centroids to nothing
         set akm_in_assignments to nothing
+        if first is nothing and _akm_is_vector_list(second) then
+            set first to second
+            set second to nothing
+        end
         if _akm_is_vector_list(first) then
             set akm_in_centroids to _akm_centroids(first, akm_in_dim, "centroids")
             if second is nothing then

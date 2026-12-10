@@ -48,6 +48,10 @@ are retained.
   accumulated inertia, so range overflow is reported as a deterministic,
   catchable `ai_kmeans:` failure even on runtimes that would otherwise carry a
   non-finite value silently.
+- `inertia` now accepts an explicit `nothing` sentinel for the omitted
+  assignments argument when centroids are supplied second. This is equivalent to
+  the existing auto-assignment form, while `nothing` without any centroids still
+  fails through the documented missing-centroid path.
 
 ## Tests
 
@@ -137,16 +141,45 @@ Added `tests/ai_kmeans_slice3_remediation_test.rbl` — 12 tests covering:
 - repeated malformed calls leaving a later fit deterministic
 - exact zero distances for equal extreme vectors
 
+Added `tests/ai_kmeans_slice3_robustness_extra_test.rbl` — 9 tests covering:
+
+- canonical option names taking precedence over their aliases for iterations,
+  tolerance, and explicit centroids
+- negative tolerance and fractional or negative iteration values rejected
+- ambiguous `inertia` input where both arguments look like vector lists rejected
+- `compute_centroids` and `inertia` leaving their point, assignment, centroid,
+  and previous-centroid inputs unmodified
+- `predict` rejecting an empty `centroids` field before later model aliases
+- `silhouette_nearest` handling three centroids with duplicates and lowest-index
+  own-centroid ties
+- integral floating-point `k` combined with previous centroids in `k` form
+
+Added `tests/ai_kmeans_slice3_contract_extra_test.rbl` — 13 tests covering:
+
+- the new `inertia` omitted-assignment `nothing` sentinel plus rejection when no
+  centroids are supplied
+- every documented init alias on a single-point data set
+- signed-zero tolerance and integral floating-point iteration limits
+- `nothing` values for every known option key rejected
+- an explicit `nothing` inferred-`k` slot in `compute_centroids`
+- deterministic fallback and previous-centroid retention for trailing empty
+  clusters
+- assignments-only inertia with a trailing cluster gap
+- one-cluster fitting back to the global mean for every init mode
+- `silhouette_nearest` selecting the nearest non-adjacent other centroid
+- deterministic fitting of one thousand points and stable assignment boundaries
+  over ten thousand points
+
 The legacy `.rb` test mirror `tests/ai_kmeans_test.rb` is also preserved and
 passes.
 
 ## Verification
 
 - `bash ops-core/verify.sh ai_kmeans target-repo`: exit 0,
-  `[PASS] Package 'ai_kmeans' passed delta verification (12 test file(s))`.
-- `rb test` on the eleven `.rbl` test files: 221/221 passing.
-- `rb lint` passes for the canonical source, legacy source mirror, and the new
-  test file.
+  `[PASS] Package 'ai_kmeans' passed delta verification (14 test file(s))`.
+- `rb test` on the thirteen `.rbl` test files: 243/243 passing.
+- `rb lint` passes for the canonical source, legacy source mirror, and both new
+  test files.
 
 No `[BLOCKED_BY_CORE]` items were encountered. The package never edits the
 shared `docs/OUT_OF_SCOPE_FINDINGS_LEDGER.md`.

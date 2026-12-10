@@ -13,7 +13,7 @@ points.
 | `assign_cluster_reversed(centroids, point)` | Explicit reversed-argument form of `assign_cluster`. |
 | `assign_clusters(points, centroids)` | Nearest-centroid index for every point. |
 | `compute_centroids(points, assignments, k)` | Mean vector for each of `k` clusters. Optional fourth argument supplies previous centroids so empty clusters remain stable; a supplied previous list must contain exactly `k` vectors. |
-| `inertia(points, centroids, assignments)` | Sum of squared distances from each point to its assigned centroid. Assignments may be omitted to auto-assign. |
+| `inertia(points, centroids, assignments)` | Sum of squared distances from each point to its assigned centroid. Assignments may be omitted (or passed as `nothing` when centroids are second) to auto-assign. |
 | `kmeans_fit(points, k, options)` | Fit `k` clusters and return `{k, centroids, cluster_centers, assignments, labels, inertia, iterations, converged}`. |
 | `predict(point, model)` | Assign a point using a fitted model record or a centroid list. |
 | `silhouette_nearest(point, centroids)` | Distance to the nearest centroid other than the point's own nearest centroid. Requires at least two centroids. |
