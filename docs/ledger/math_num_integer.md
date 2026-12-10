@@ -102,13 +102,31 @@ New Slice 2 suites:
   - exact `lcm` overflow boundaries just below and above the safe maximum;
   - canonical modular-inverse range and product identity for signed units and
     near-ceiling values, using exact decimal multiplication.
+- `tests/math_num_integer_slice2_hardening_test.rbl` — 7 tests:
+  - malformed argument matrices across every public API on both sides;
+  - fractional and out-of-range rejection with post-error recovery;
+  - zero-modulus and non-invertible modular-inverse failure paths;
+  - signed-zero and negative-modulus normalization;
+  - signed boundary Bezout identity using exact decimal reconstruction;
+  - `lcm` safe-boundary acceptance and overflow rejection;
+  - 30 rounds of interleaved failures confirming no result corruption.
+- `tests/math_num_integer_slice2_extra_test.rbl` — 6 tests:
+  - whole-number float inputs (`12.0`, `0 - 4.0`) accepted identically to
+    integers across every public entry point;
+  - negative unit modulus (`-1`) and near-ceiling negative moduli, including
+    exact canonical inverses modulo `-(2^53 - 1)`;
+  - large shared factors and exact `lcm` values near the safe ceiling;
+  - gcd associativity and the `gcd * lcm = |a| * |b|` identity for mixed signs;
+  - extreme signed Bezout reconstruction over ceiling neighbours;
+  - 25 rounds of interleaved boundary failures with clean recovery.
 
 ## Verification
 
 - `bash ops-core/verify.sh math_num_integer target-repo` (run from the ops
   workspace root): exit 0,
-  `[PASS] Package 'math_num_integer' passed delta verification (6 test file(s))`.
-- Canonical `.rbl` suites: 45/45, 15/15, 7/7, 5/5, and 5/5 passing.
+  `[PASS] Package 'math_num_integer' passed delta verification (8 test file(s))`.
+- Canonical `.rbl` suites: 45 (original mirror), 15 (hardening), 7 (slice2),
+  6 (extra), 7 (spec), 5 (stress), and 5 (edge) — all passing.
 - Preserved `.rb` suite: 45/45 passing.
 - `rb lint` on the canonical source and all `.rbl` suites: exit 0.
 - `rb format --check` on the canonical source and all `.rbl` suites: exit 0.
