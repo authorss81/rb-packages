@@ -597,3 +597,119 @@ test "two zero-length comments round-trip at the exact length-prefix boundary"
     expect parsed.trailing_length to be 0
     expect V.serialize_vorbis_comment(parsed) to be block
 end
+test "invalid UTF-8 in a later comment reports that comment's index"
+    import media_vorbis_comment to V
+    set block to [1, 0, 0, 0, 118, 2, 0, 0, 0, 3, 0, 0, 0, 65, 61, 49, 1, 0, 0, 0, 128]
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be no
+    expect parsed.error_code to be "invalid_comment_utf8"
+    expect parsed.stage to be "comment"
+    expect parsed.comment_index to be 1
+    expect parsed.offset to be 20
+    expect parsed.comment_length to be 1
+    expect parsed.utf8_error_code to be "invalid_utf8"
+end
+test "a later comment length past the buffer is rejected at its own index"
+    import media_vorbis_comment to V
+    set block to [1, 0, 0, 0, 118, 2, 0, 0, 0, 1, 0, 0, 0, 65, 10, 0, 0, 0]
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be no
+    expect parsed.error_code to be "comment_length_exceeds_buffer"
+    expect parsed.comment_index to be 1
+    expect parsed.comment_length to be 10
+    expect parsed.available to be 0
+    expect parsed.needed to be 10
+    expect parsed.offset to be 18
+end
+test "a zero-length comment at the exact count boundary parses cleanly"
+    import media_vorbis_comment to V
+    set block to [1, 0, 0, 0, 118, 1, 0, 0, 0, 0, 0, 0, 0]
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be yes
+    expect parsed.vendor to be "v"
+    expect parsed.comment_count to be 1
+    expect parsed.comments to be [""]
+    expect parsed.next to be length(block)
+    expect V.serialize_vorbis_comment(parsed) to be block
+end
+test "a vendor filling the whole buffer still needs a comment count"
+    import media_vorbis_comment to V
+    set block to [2, 0, 0, 0, 118, 118]
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be no
+    expect parsed.error_code to be "truncated_comment_count"
+    expect parsed.stage to be "comment_count"
+    expect parsed.offset to be 6
+    expect parsed.available to be 0
+    expect parsed.needed to be 4
+end
+test "a vendor length of the full u32 range is rejected without allocating"
+    import media_vorbis_comment to V
+    set block to [255, 255, 255, 255, 65, 66]
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be no
+    expect parsed.error_code to be "vendor_length_exceeds_buffer"
+    expect parsed.stage to be "vendor"
+    expect parsed.vendor_length to be 4294967295
+    expect parsed.available to be 2
+    expect parsed.needed to be 4294967295
+    expect parsed.offset to be 4
+end
+test "the supported comment limit itself is rejected when no length prefixes fit"
+    import media_vorbis_comment to V
+    set block to [1, 0, 0, 0, 118, 64, 66, 15, 0]
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be no
+    expect parsed.error_code to be "comment_count_overflow"
+    expect parsed.comment_count to be 1000000
+    expect parsed.needed to be 4000000
+    expect parsed.available to be 0
+    expect parsed.overflow to be yes
+    expect parsed.stage to be "comment_count"
+end
+test "a vendor string longer than 255 bytes uses a multi-byte length prefix"
+    import media_vorbis_comment to V
+    set vendor_bytes to []
+    set index to 0
+    while index < 300
+        set vendor_bytes to push(vendor_bytes, 97 + index % 26)
+        set index to index + 1
+    end
+    set block to V.serialize_vorbis_comment(vendor_bytes, ["A=1"])
+    expect V.read_little_u32(block) to be 300
+    expect block[0] to be 44
+    expect block[1] to be 1
+    expect block[2] to be 0
+    expect block[3] to be 0
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be yes
+    expect parsed.vendor_length to be 300
+    expect parsed.vendor to be V.decode_utf8(vendor_bytes)
+    expect parsed.comments to be ["A=1"]
+    expect V.serialize_vorbis_comment(parsed) to be block
+end
+test "invalid four-byte UTF-8 continuation in a later comment reports its index"
+    import media_vorbis_comment to V
+    set block to [1, 0, 0, 0, 118, 2, 0, 0, 0, 2, 0, 0, 0, 79, 75, 4, 0, 0, 0, 240, 159, 152, 65]
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be no
+    expect parsed.error_code to be "invalid_comment_utf8"
+    expect parsed.stage to be "comment"
+    expect parsed.comment_index to be 1
+    expect parsed.comment_length to be 4
+    expect parsed.offset to be 19
+    expect parsed.utf8_error_code to be "invalid_utf8"
+end
+test "duplicate user comment keys preserve insertion order and byte identity"
+    import media_vorbis_comment to V
+    set comments to ["TITLE=First", "TITLE=Second", "TITLE=First"]
+    set block to V.serialize_vorbis_comment("vendor", comments)
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be yes
+    expect parsed.comment_count to be 3
+    expect parsed.comments to be comments
+    expect parsed.comments[0] to be "TITLE=First"
+    expect parsed.comments[1] to be "TITLE=Second"
+    expect parsed.comments[2] to be "TITLE=First"
+    expect V.serialize_vorbis_comment(parsed) to be block
+end
