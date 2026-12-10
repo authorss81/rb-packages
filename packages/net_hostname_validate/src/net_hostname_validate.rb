@@ -50,16 +50,59 @@ module net_hostname_validate
 
     to nhv_char_code(cc_character)
         set cc_bytes to bytes_from_text(cc_character)
-        if length(cc_bytes) is 1 then
-            give back cc_bytes[0]
+        set cc_length to length(cc_bytes)
+        if cc_length is 1 then
+            if cc_bytes[0] < 128 then
+                give back cc_bytes[0]
+            end
+            give back -1
         end
-        if length(cc_bytes) is 2 then
+        if cc_length is 2 then
+            if cc_bytes[0] < 194 or cc_bytes[0] > 223 then
+                give back -1
+            end
+            if cc_bytes[1] < 128 or cc_bytes[1] > 191 then
+                give back -1
+            end
             give back (cc_bytes[0] - 192) * 64 + (cc_bytes[1] - 128)
         end
-        if length(cc_bytes) is 3 then
+        if cc_length is 3 then
+            if cc_bytes[0] < 224 or cc_bytes[0] > 239 then
+                give back -1
+            end
+            if cc_bytes[1] < 128 or cc_bytes[1] > 191 then
+                give back -1
+            end
+            if cc_bytes[2] < 128 or cc_bytes[2] > 191 then
+                give back -1
+            end
+            if cc_bytes[0] is 224 and cc_bytes[1] < 160 then
+                give back -1
+            end
+            if cc_bytes[0] is 237 and cc_bytes[1] > 159 then
+                give back -1
+            end
             give back (cc_bytes[0] - 224) * 4096 + (cc_bytes[1] - 128) * 64 + (cc_bytes[2] - 128)
         end
-        if length(cc_bytes) is 4 then
+        if cc_length is 4 then
+            if cc_bytes[0] < 240 or cc_bytes[0] > 244 then
+                give back -1
+            end
+            if cc_bytes[1] < 128 or cc_bytes[1] > 191 then
+                give back -1
+            end
+            if cc_bytes[2] < 128 or cc_bytes[2] > 191 then
+                give back -1
+            end
+            if cc_bytes[3] < 128 or cc_bytes[3] > 191 then
+                give back -1
+            end
+            if cc_bytes[0] is 240 and cc_bytes[1] < 144 then
+                give back -1
+            end
+            if cc_bytes[0] is 244 and cc_bytes[1] > 143 then
+                give back -1
+            end
             give back (cc_bytes[0] - 240) * 262144 + (cc_bytes[1] - 128) * 4096 + (cc_bytes[2] - 128) * 64 + (cc_bytes[3] - 128)
         end
         give back -1
@@ -111,7 +154,8 @@ module net_hostname_validate
     to nhv_is_ascii_text(iat_text)
         set iat_index to 0
         while iat_index < length(iat_text)
-            if nhv_char_code(text.slice(iat_text, iat_index, 1)) >= 128 then
+            set iat_code to nhv_char_code(text.slice(iat_text, iat_index, 1))
+            if iat_code < 0 or iat_code >= 128 then
                 give back no
             end
             set iat_index to iat_index + 1
@@ -295,7 +339,7 @@ module net_hostname_validate
 
     to nhv_all_ascii_codepoints(aac_codepoints)
         for each aac_code in aac_codepoints
-            if aac_code >= 128 then
+            if aac_code < 0 or aac_code >= 128 then
                 give back no
             end
         end

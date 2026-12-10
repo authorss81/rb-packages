@@ -1,4 +1,4 @@
-# net_hostname_validate — Slice 2 / Slice 3 Hardening Ledger
+# net_hostname_validate — Slice 2 / Slice 3 / Slice 3.1 Hardening Ledger
 
 Package: `packages/net_hostname_validate` (pkg-net-178)
 Concept: `net_net_hostname_validate`
@@ -9,6 +9,55 @@ compliance, and bounded stress testing. All earlier public APIs
 `hostname_to_ascii`) and every earlier test are preserved unchanged. The package
 remains pure Redblue with no FFI, native shims, external processes, or
 placeholder markers.
+
+## Slice 3.1 extra hardening record
+
+`src/net_hostname_validate.rb`:
+
+- Hardened UTF-8 scalar decoding in `nhv_char_code`. Lead bytes must be in the
+  correct range, every continuation byte must be `0x80..0xBF`, overlong `C0/C1`
+  forms are rejected, `ED` surrogate sequences are rejected, and `F0/F4`
+  overlong/out-of-range forms are rejected. Invalid code units return `-1`
+  instead of being decoded into a plausible LDH byte.
+- `nhv_is_ascii_text` and `nhv_all_ascii_codepoints` now treat negative decoded
+  code points as non-ASCII, closing the remaining path where an invalid byte
+  could be mistaken for ASCII.
+- No public signatures, return shapes, or documented valid inputs changed.
+
+`tests/net_hostname_validate_slice3_extra_test.rbl` (6 tests) adds:
+
+- Canonical A-labels that decode to raw format, bidi, private-use,
+  noncharacter, separator, compatibility, symbol, and combining code points,
+  asserting rejection by every public API.
+- Canonical A-labels for bidi/format controls (LRM, RLM, embeddings,
+  overrides, isolates, BOM, word joiner, ZWSP, ZWNJ, ZWJ) with a valid A-label
+  control case.
+- 63/64-octet hyphenated ASCII label boundaries with legal internal hyphen
+  positions, including append-one-octet rejection.
+- The exact 1,024/1,025-character padded raw-input boundary for leading and
+  trailing ASCII space, confirming `hostname_normalize` trims the in-limit case
+  while the over-limit case is rejected before scanning.
+- Unicode dot, fullwidth dot, halfwidth dot, one-dot leader, small fullwidth
+  full stop, slash, fraction slash, fullwidth slash, and fullwidth reverse
+  solidus injection at the start, middle, and end of labels.
+- Canonical uppercase round-tripping and trailing-dot handling at the
+  253-octet encoded-name limit, plus 254-octet rejection by every API.
+
+Slice 3.1 verification:
+
+- `rb test packages/net_hostname_validate/tests/net_hostname_validate_slice3_extra_test.rbl`:
+  6/6 passing, exit 0.
+- Full package: 9/9 (edge), 15/15 (hardening), 6/6 (slice 3 extra), 8/8
+  (slice 3 matrix), 10/10 (slice 3), and 22/22 (original) passing.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (6 test file(s)).`
+- `rb lint src/net_hostname_validate.rb` and
+  `rb lint tests/net_hostname_validate_slice3_extra_test.rbl`: exit 0 with no
+  warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
 
 ## Slice 3 source changes
 

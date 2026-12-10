@@ -121,6 +121,9 @@ net_hostname_validate.hostname_is_valid(" bad.example")      // no
   unbounded work.
 - Named constants enforce the 63-octet label and 253-octet name limits for
   both ASCII labels and encoded Unicode A-labels.
+- UTF-8 decoding validates lead and continuation bytes, rejects overlong
+  sequences and surrogate code points, and treats any invalid code unit as a
+  forbidden character instead of decoding it into an LDH byte.
 
 ## Tests
 
@@ -132,6 +135,7 @@ rb test tests/net_hostname_validate_hardening_test.rbl
 rb test tests/net_hostname_validate_edge_test.rbl
 rb test tests/net_hostname_validate_slice3_test.rbl
 rb test tests/net_hostname_validate_slice3_matrix_test.rbl
+rb test tests/net_hostname_validate_slice3_extra_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -151,6 +155,13 @@ The slice 3 matrix suite pins encoded-label and encoded-name octet boundaries
 round-tripping, reserved hyphen positions after Unicode mapping, numeric
 dotted host names, authority metacharacter and embedded-whitespace rejection,
 and a multi-label Unicode total-length stress case against all public APIs.
+
+The slice 3 extra suite decodes canonical A-labels for raw format, bidi,
+private-use, noncharacter, separator, compatibility, and symbol code points and
+verifies every public API rejects them. It also pins hyphenated 63/64-octet
+label boundaries, the exact 1,024/1,025-character padded raw-input boundary,
+Unicode dot/slash injection positions, and canonical uppercase round-tripping
+at the 253-octet encoded-name limit.
 
 ## License
 
