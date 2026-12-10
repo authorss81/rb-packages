@@ -290,6 +290,9 @@ module math_decimal
         if length(md_mk_coeff_text) is 0 then
             set md_mk_coeff_text to "0"
         end
+        if not _md_is_digits(md_mk_coeff_text) then
+            give back _md_fail("coefficient must be a whole number")
+        end
         set md_mk_digits to md_mk_coeff_text
         set md_mk_value_text to ""
         if md_mk_scale is 0 then
@@ -418,6 +421,18 @@ module math_decimal
                 set md_tr_scale to 0
                 if _md_has(value, "scale") then
                     set md_tr_scale to value.scale
+                end
+                if is_text(md_tr_coefficient) then
+                    set md_tr_coeff_probe to md_tr_coefficient
+                    if length(md_tr_coeff_probe) > 0 then
+                        set md_tr_coeff_first to text.slice(md_tr_coeff_probe, 0, 1)
+                        if md_tr_coeff_first is "+" or md_tr_coeff_first is "-" then
+                            set md_tr_coeff_probe to text.slice(md_tr_coeff_probe, 1, length(md_tr_coeff_probe) - 1)
+                        end
+                    end
+                    if not _md_is_digits(md_tr_coeff_probe) then
+                        give back _md_fail("coefficient must be a whole number")
+                    end
                 end
                 set md_tr_coeff_dec to _md_scalar_decimal(md_tr_coefficient, "coefficient")
                 if contains(decimal.to_text(md_tr_coeff_dec), ".") then

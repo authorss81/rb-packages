@@ -172,6 +172,9 @@ expect D.is_zero_decimal("-0.00") to be yes
 - The exported big-integer helpers validate digit strings, reject negative
   subtraction, reject non-digit multipliers, and reject zero divisors instead
   of looping or returning truncated text.
+- The internal record constructor requires a whole-number coefficient; a
+  fractional coefficient or an out-of-range scale raises a catchable error
+  rather than producing an inconsistent record.
 
 ## Tests
 
@@ -200,6 +203,11 @@ malformed-input, specification, and stress coverage:
   seeded Park–Miller sweep of addition/multiplication identities, distributive
   multiplication, self-division, round trips across all 19 scales, comparison
   antisymmetry/transitivity, zero/one identities, and large-value cycles.
+- `tests/math_decimal_slice2_adversarial_test.rbl` — integer coefficient
+  spellings with long zero runs, whitespace around `text`/`fixed` record fields,
+  half-away-from-zero division at low precision, large-operand division,
+  scale-preserving multiplication by one, huge integer formatting, maximum-scale
+  cancellation, and internal construction guards.
 
 ## Attribution
 
