@@ -1,6 +1,6 @@
 [package]
 name = "net_email_validate"
-version = "0.2.0"
+version = "0.2.1"
 description = "Pure Redblue email address validation, splitting, and normalization with RFC 5321/5322 local-part and DNS domain rules."
 license = "MIT"
 concept_id = 'net_net_email_validate'

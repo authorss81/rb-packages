@@ -228,11 +228,14 @@ module net_email_validate
         if not is_text(dpv_domain) then
             give back no
         end
-        if not ne_is_ascii_text(dpv_domain) then
-            give back no
-        end
+        // Reject out-of-limit lengths before the ASCII scan so a pathological
+        // caller cannot force an O(n) walk of a multi-megabyte domain that is
+        // already invalid. The accepted set is unchanged.
         set dpv_length to length(dpv_domain)
         if dpv_length < 1 or dpv_length > NE_MAX_DOMAIN_OCTETS then
+            give back no
+        end
+        if not ne_is_ascii_text(dpv_domain) then
             give back no
         end
         if starts_with(dpv_domain, ".") then

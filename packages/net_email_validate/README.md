@@ -62,6 +62,8 @@ import net_email_validate
 The package ships `modules/net_email_validate.rbl` and
 `modules/net_email_validate.rb`, either of which resolves
 `import net_email_validate` when tests or programs run from the package root.
+Both module files are kept byte-identical to the canonical source, so the
+hardened behavior is the same regardless of which extension is resolved.
 The repository-level `modules/` directory contains matching links for programs
 run from the workspace root.
 
@@ -146,9 +148,10 @@ ops-core/verify.sh net_email_validate target-repo
 
 The original `tests/net_email_validate_test.rb` suite is preserved unchanged.
 Slice 2 adds the canonical `tests/net_email_validate_test.rbl` smoke suite plus
-exhaustive hardening, specification, and bounded-stress suites covering every
-printable ASCII byte in local parts and DNS labels, all C0/DEL/C1 controls, the
-exact length boundaries, malformed separators, and oversized inputs.
+exhaustive hardening, specification, residual, and bounded-stress suites
+covering every printable ASCII byte in local parts and DNS labels, all
+C0/DEL/C1 controls, quoted-pair escaping, the exact length and raw-input
+boundaries, malformed separators, and oversized inputs.
 
 ## Attribution
 
