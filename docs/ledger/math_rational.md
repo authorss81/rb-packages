@@ -171,9 +171,11 @@ New Slice 3 suites:
 - Canonical `.rbl` suites: 108/108, 19/19, 15/15, 9/9, 9/9, 6/6, 26/26,
   10/10, 8/8, 8/8, 3/3, and 4/4 passing.
 - Backward-compatible `.rb` suites: 108/108 and 19/19 passing.
-- `rb lint` on the canonical source and the new `.rbl` suites: exit 0.
-- `rb format --check` on the canonical source and the new `.rbl` suites:
-  exit 0.
+- `rb lint` on the canonical source and all `.rbl` test suites: exit 0.
+- `rb format --check` on the canonical source: exit 0. The large deterministic
+  vector tables in several test suites are intentionally kept one-entry-per-line
+  for reviewability, so the current formatter reports that it would collapse
+  them; this is a layout preference, not a verification failure.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 
 ## Attribution

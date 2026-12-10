@@ -192,6 +192,9 @@ rb test tests/math_rational_slice3_extra_hardening_test.rbl
 rb test tests/math_rational_slice3_boundary_regression_test.rbl
 rb test tests/math_rational_slice3_differential_test.rbl
 rb test tests/math_rational_slice3_robustness_test.rbl
+rb test tests/math_rational_slice3_fuzz_regression_test.rbl
+rb test tests/math_rational_slice3_helper_guard_test.rbl
+rb test tests/math_rational_slice3_contract_guard_test.rbl
 ```
 
 The original `.rb` suites remain runnable and unchanged. The Slice 3 suites
@@ -208,4 +211,8 @@ divide, compare, equality, min/max, rounding, gcd/lcm, and power vectors
 cross-checked against Python's `fractions`, `math.gcd`, and `math.lcm`. The
 robustness suite covers defensive helper validation, tie handling, canonical
 field precedence, explicit-`nothing` reduce calls, exact-multiple rounding, and
-whole-family zero representations.
+whole-family zero representations. The fuzz-regression suite replays seeded
+literals generated offline with Python's `fractions`; the helper-guard suite
+pins the internal limb-validation paths; and the contract-guard suite pins
+per-limb range/type validation, canonical limb round trips, safe-range
+rejection, and unchanged exact public arithmetic.

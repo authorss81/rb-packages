@@ -98,6 +98,23 @@ module math_rational
         end
         give back mr_ut_out
     end
+    to _mr_udigits_validate(digits, label)
+        if not is_list(digits) then
+            give back _mr_fail(label + " limb input must be a list")
+        end
+        if length(digits) is 0 then
+            give back _mr_fail(label + " limb input must not be empty")
+        end
+        set mr_uv_index to 0
+        while mr_uv_index < length(digits)
+            set mr_uv_digit to _mr_require_whole(digits[mr_uv_index], label + " limb digit")
+            if mr_uv_digit < 0 or mr_uv_digit >= MR_LIMB_BASE then
+                give back _mr_fail(label + " limb digit must be between 0 and " + to_text(MR_LIMB_BASE - 1))
+            end
+            set mr_uv_index to mr_uv_index + 1
+        end
+        give back yes
+    end
     to _mr_udigits_compare(first, second)
         set mr_uc_a to _mr_udigits_trim(first)
         set mr_uc_b to _mr_udigits_trim(second)
@@ -262,6 +279,7 @@ module math_rational
         if length(limbs) is 0 then
             give back _mr_fail(label + " limb input must not be empty")
         end
+        _mr_udigits_validate(limbs, label)
         set mr_ln_digits to _mr_udigits_trim(limbs)
         set mr_ln_index to length(mr_ln_digits) - 1
         set mr_ln_value to 0
