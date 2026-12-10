@@ -92,12 +92,28 @@ New `tests/ai_edit_distance_slice3_additional_test.rbl` (6 tests):
   rejected via the fast-fail path with a truncated message, and unit-interval
   bounds for every metric over Unicode and empty text.
 
+## Follow-up hardening (reference vectors and unsafe character rendering)
+
+- Extended `AED_CONTROL_CHARS` and `_aed_display` to neutralize C1 controls
+  (U+0080–U+009F), line/paragraph separators (U+2028/U+2029), and bidi
+  embedding/isolate controls (U+202A–U+202E, U+2066–U+2069) in unknown-metric
+  errors. Normal Unicode text (CJK, emoji) is preserved and truncation remains
+  at exactly 40 code points before escaping.
+- Added `tests/ai_edit_distance_slice3_vectors_edge_test.rbl` (7 tests):
+  published Levenshtein/Damerau/Jaro-Winkler reference pairs, astral and
+  joined-emoji code-point semantics, control/format characters as ordinary
+  text data, escaping of C1 and bidi controls in metric errors, the exact
+  40-code-point display boundary, single-character/disjoint text, and
+  repeated-character reversals/transpositions.
+- No public API, manifests, or existing tests changed.
+
 ## Verification
 
 - `rb test` per file: original 65/65, spec 10/10, malformed 8/8, hardening
-  10/10, stress 5/5, additional 6/6 — all passing (104 total).
+  10/10, stress 5/5, additional 6/6, vectors/edge 7/7 — all passing (111
+  total).
 - `bash ops-core/verify.sh ai_edit_distance target-repo` (run from the ops
-  root): exit 0, 6 test files.
+  root): exit 0, 7 test files.
 - `rb lint` passes for the source and all new test files.
 
 ## Known limitation

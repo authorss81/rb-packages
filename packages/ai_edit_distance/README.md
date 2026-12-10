@@ -103,6 +103,13 @@ pair cannot bypass them. The limits keep untrusted input from exhausting CPU
 or retaining an unbounded Damerau-Levenshtein matrix. Use `try`/`catch` when
 input is untrusted.
 
+Unknown-metric errors render the rejected name with quotes and backslashes
+escaped, control characters replaced, over-long names truncated, and C1,
+line-separator, and bidi override characters neutralized so hostile names
+cannot forge or visually reorder log lines. Text arguments are never rewritten
+or normalized: NUL, control, combining, and astral code points are compared
+as ordinary code points.
+
 ```redblue
 set caught to no
 try
