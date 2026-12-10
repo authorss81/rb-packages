@@ -116,15 +116,36 @@ New canonical `.rbl` files:
     cap with exact-boundary acceptance and one-over omission;
   - bare value-required extras are omitted while flag and unknown extension
     tokens are preserved.
+- `tests/web_cookie_parse_slice3_audit_test.rbl` — 10 additional audit tests:
+  - quoted known attributes (`Max-Age`, `SameSite`, `Priority`, `Path`) are
+    unquoted, validated, and canonicalised while invalid quoted forms are
+    dropped;
+  - header labels are case-insensitive and tolerate whitespace around the
+    colon for request, response, and attribute-only entry points;
+  - duplicate cookie names keep their first position and the last value in both
+    text and list header forms;
+  - `SameSite=None` forces `Secure` even when `secure` is false, and invalid
+    `SameSite` values with `secure: yes` emit only `Secure`;
+  - numeric and textual option forms plus camelCase aliases normalise
+    consistently, and decimal `Max-Age` values are omitted;
+  - the exact 131,072-character header cap is accepted while 131,073 characters
+    are rejected entirely;
+  - parse-derived CR/LF bytes are percent-encoded on reserialization so hostile
+    attribute text cannot become a second header;
+  - unlabeled text is attribute-only for `cookie_attributes`, while labeled
+    request headers contribute nothing;
+  - list attribute sources normalise aliases and preserve later values;
+  - UTF-8 and literal `%` values remain stable and are never double-encoded
+    through parse and reserialization.
 
 ## Verification
 
 Run from the ops root:
 
 - `bash ops-core/verify.sh web_cookie_parse target-repo`: exit 0,
-  `[PASS] Package 'web_cookie_parse' passed delta verification (5 test file(s)).`
-  Test totals: 6 + 21 + 19 + 43 + 54 = 143 passing, 0 failed.
+  `[PASS] Package 'web_cookie_parse' passed delta verification (6 test file(s)).`
+  Test totals: 10 + 6 + 21 + 19 + 43 + 54 = 153 passing, 0 failed.
 - `rb lint src/web_cookie_parse.rb` and every file under `tests/`: exit 0.
-- `rb format --check` passes for the source and all three new `.rbl` test files.
+- `rb format --check` passes for the source and all four new `.rbl` test files.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.

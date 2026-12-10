@@ -868,6 +868,20 @@ module web_cookie_parse
                 if is_record(wcp_attrs_nested) then
                     give back wcp_attrs_nested
                 end
+                if is_list(wcp_attrs_nested) then
+                    give back _attributes_record(_attribute_entries_from_list(wcp_attrs_nested))
+                end
+                if is_text(wcp_attrs_nested) then
+                    if _header_label(wcp_attrs_nested) is "cookie" or length(wcp_attrs_nested) > wcp_max_header_length then
+                        give back collections.namedtuple([], [])
+                    end
+                    if _header_label(wcp_attrs_nested) is "set-cookie" then
+                        set wcp_attrs_nested_segments to _split_quoted(_header_value(wcp_attrs_nested), ";")
+                        give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_nested_segments, 1))
+                    end
+                    set wcp_attrs_nested_segments to _split_quoted(_header_value(wcp_attrs_nested), ";")
+                    give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_nested_segments, 0))
+                end
             end
             set wcp_attrs_entries to []
             for each wcp_attrs_key in keys(source)

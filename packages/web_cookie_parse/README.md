@@ -193,7 +193,11 @@ The test suite exercises large Cookie headers, thousands of duplicate names,
 20 KB values, hundreds of attributes, and large Set-Cookie lists. Slice 3 adds
 canonical `.rbl` suites for malformed attribute forms, quote and escape
 boundaries, control-byte injection, RFC 6265 attribute validation, exact size
-caps, attribute-count caps, and repeated round-trip stability.
+caps, attribute-count caps, and repeated round-trip stability. An additional
+audit suite covers quoted attribute validation, case-insensitive header labels,
+duplicate ordering, `SameSite=None` enforcement, option aliases, the exact
+131,072-character header boundary, and safe reserialization of hostile
+parse-derived text.
 
 ## Tests
 
@@ -206,6 +210,7 @@ rb test tests/web_cookie_parse_hardening_test.rb
 rb test tests/web_cookie_parse_slice3_test.rbl
 rb test tests/web_cookie_parse_slice3_extra_test.rbl
 rb test tests/web_cookie_parse_slice3_stress_test.rbl
+rb test tests/web_cookie_parse_slice3_audit_test.rbl
 ```
 
 ## License
