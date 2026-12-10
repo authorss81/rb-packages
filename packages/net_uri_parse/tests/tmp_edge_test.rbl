@@ -1,0 +1,4 @@
+test "tmp edge probes"
+    import net_uri_parse as U
+    expect U.normalize_uri("a/..//evil") to be "//evil"
+end

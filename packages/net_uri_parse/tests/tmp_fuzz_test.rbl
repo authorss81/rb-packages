@@ -1,0 +1,79 @@
+test "tmp fuzz invariants broad"
+    import net_uri_parse as U
+
+    set alphabet to ["a", "b", "A", "B", "z", "Z", "0", "1", "9", ":", "/", "?", "#", "@", "[", "]", "%", "2", "F", "f", ".", "-", "_", "~", "&", "=", "+", ";", ",", "!", "$", "'", "(", ")", "*", "|", "\\", "<", ">", "\"", "`", "{", "}", "^", " ", "\t", "é", "😀", bytes.text([0]), bytes.text([127]), bytes.text([11]), bytes.text([12])]
+    set seed to 8675309
+    set count to 0
+    set accepted to 0
+    set reports to 0
+    while count < 4000
+        set seed to (seed * 48271) % 2147483647
+        set size to seed % 40
+        set raw to ""
+        set index to 0
+        while index < size
+            set seed to (seed * 48271) % 2147483647
+            set raw to raw + alphabet[seed % length(alphabet)]
+            set index to index + 1
+        end
+        set parsed to nothing
+        set ok to no
+        try
+            set parsed to U.parse_uri(raw)
+            set ok to yes
+        catch error
+        end
+        if ok is yes then
+            set accepted to accepted + 1
+            if U.format_uri(parsed) is not parsed.href then
+                set reports to reports + 1
+            end
+            set reparsed to nothing
+            set rok to no
+            try
+                set reparsed to U.parse_uri(parsed.href)
+                set rok to yes
+            catch error
+            end
+            if rok is no then
+                set reports to reports + 1
+            end
+            if rok is yes then
+                if reparsed.href is not parsed.href then
+                    set reports to reports + 1
+                end
+            end
+            set once to nothing
+            set nok to no
+            try
+                set once to U.normalize_uri(raw)
+                set nok to yes
+            catch error
+            end
+            if nok is no then
+                set reports to reports + 1
+            end
+            if nok is yes then
+                set twice to nothing
+                set tok to no
+                try
+                    set twice to U.normalize_uri(once)
+                    set tok to yes
+                catch error
+                end
+                if tok is no then
+                    set reports to reports + 1
+                end
+                if tok is yes then
+                    if twice is not once then
+                        set reports to reports + 1
+                    end
+                end
+            end
+        end
+        set count to count + 1
+    end
+    expect count to be 4000
+    expect accepted is greater than 0 to be yes
+    expect reports to be 0
+end
