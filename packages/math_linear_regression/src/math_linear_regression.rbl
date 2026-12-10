@@ -43,6 +43,9 @@ module math_linear_regression
     end
 
     to _lr_has(record, field)
+        if not is_record(record) then
+            give back no
+        end
         if contains(keys(record), field) then
             give back yes
         end
@@ -442,9 +445,9 @@ module math_linear_regression
 
     to r_squared(first, second, third)
         if third is not nothing then
-            if _lr_is_model(first) then
+            if is_record(first) and _lr_is_model(first) then
                 set lr_rs_model to _lr_model(first)
-                if is_record(first) and _lr_has(first, "r_squared") and _lr_has(first, "xs") and _lr_has(first, "ys") then
+                if _lr_has(first, "r_squared") and _lr_has(first, "xs") and _lr_has(first, "ys") then
                     if second is first.xs and third is first.ys then
                         give back _lr_require_number(first.r_squared, "r_squared")
                     end
