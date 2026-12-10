@@ -201,6 +201,7 @@ Run from the package directory so the module search path finds
 rb test tests/web_cookie_parse_test.rb
 rb test tests/web_cookie_parse_hardening_test.rb
 rb test tests/web_cookie_parse_slice3_test.rbl
+rb test tests/web_cookie_parse_slice3_extra_test.rbl
 rb test tests/web_cookie_parse_slice3_stress_test.rbl
 ```
 

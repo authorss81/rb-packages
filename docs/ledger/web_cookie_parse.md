@@ -5,7 +5,8 @@ Concept: `web_web_cookie_parse`
 
 Scope: Slice 3 hardening for edge cases, malformed inputs, RFC 6265 attribute
 validation, and bounded stress testing. All existing public APIs and every
-existing test are preserved unchanged. The package remains pure Redblue with no
+existing test assertion are preserved (see Remediation for a source-only
+encoding cleanup in one test file). The package remains pure Redblue with no
 FFI, native shims, external processes, or placeholder markers.
 
 ## Source change
@@ -23,6 +24,16 @@ FFI, native shims, external processes, or placeholder markers.
   `cookie_attributes`.
 - No public signatures, return shapes, or documented valid-input behaviour were
   changed.
+
+## Remediation
+
+The slice 3 test file previously embedded raw control bytes (including NUL, VT,
+FF, US, DEL, and ESC) directly inside string literals. Git therefore classified
+`tests/web_cookie_parse_slice3_test.rbl` as binary. The same values are now built
+at runtime with `bytes.text([...])` and ordinary `\r`/`\n` escapes, so the file is
+plain UTF-8 text while every assertion and test count is preserved. This makes
+the test diff reviewable, keeps `rb lint` and `rb format --check` clean, and does
+not alter any public API or production source behaviour.
 
 ## Tests
 
@@ -74,17 +85,35 @@ New canonical `.rbl` files:
   - 600 full Set-Cookie lines with every supported attribute preserving order,
     values, and canonicalisation;
   - 1,000 serialize/parse/re-serialize round trips with stable output.
+- `tests/web_cookie_parse_slice3_extra_test.rbl` — 19 additional boundary and
+  API-contract tests:
+  - empty/missing names never produce an invalid Set-Cookie;
+  - missing or empty Set-Cookie names are rejected;
+  - empty values are preserved and round-trip;
+  - oversized headers are rejected before scanning;
+  - the cookie count cap is enforced across header lists;
+  - control bytes and NUL are encoded safely in values;
+  - non-text names and missing `get_cookie_value` sources are handled;
+  - Cookie-labeled lists are ignored by `cookie_attributes`;
+  - mixed text/record cookie header lists are accepted;
+  - whitespace, tabs, and value-less attributes are tolerated;
+  - invalid structured extras are skipped while valid ones are retained;
+  - non-text Set-Cookie inputs return empty records;
+  - the `format_set_cookie` alias remains stable for record form;
+  - oversized attribute values are dropped;
+  - bare Set-Cookie request input keeps only its first pair;
+  - unterminated quotes keep later recoverable attributes;
+  - explicit options override conflicting textual extras;
+  - `cookie_attributes` returns attributes of a parsed cookie record.
 
 ## Verification
 
 Run from the ops root:
 
 - `bash ops-core/verify.sh web_cookie_parse target-repo`: exit 0,
-  `[PASS] Package 'web_cookie_parse' passed delta verification (4 test file(s)).`
-  Test totals: 6 + 19 + 43 + 54 = 122 passing, 0 failed.
-- `rb lint src/web_cookie_parse.rb`,
-  `rb lint tests/web_cookie_parse_slice3_test.rbl`, and
-  `rb lint tests/web_cookie_parse_slice3_stress_test.rbl`: exit 0.
-- `rb format --check` passes for the source and both new `.rbl` test files.
+  `[PASS] Package 'web_cookie_parse' passed delta verification (5 test file(s)).`
+  Test totals: 6 + 19 + 19 + 43 + 54 = 141 passing, 0 failed.
+- `rb lint src/web_cookie_parse.rb` and every file under `tests/`: exit 0.
+- `rb format --check` passes for the source and all three new `.rbl` test files.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
