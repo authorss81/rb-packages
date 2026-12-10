@@ -12,14 +12,16 @@ Concept id: `cli_cli_esc_seq`
 
 ## Installation and imports
 
-The package exposes the module `cli_esc_seq`:
+The canonical implementation is `src/cli_esc_seq.rbl`; `src/cli_esc_seq.rb` is
+kept byte-identical for existing `.rb` consumers. The package exposes the
+module `cli_esc_seq`:
 
 ```redblue
 import cli_esc_seq as E
 ```
 
-Redblue resolves the module through `modules/cli_esc_seq.rb`, which points at
-the canonical implementation in `src/cli_esc_seq.rb`.
+Redblue resolves the module through `modules/cli_esc_seq.rbl` (or
+`modules/cli_esc_seq.rb`), which point at the canonical implementation.
 
 ## Functions
 
@@ -34,6 +36,12 @@ set esc to "\u001b"
 expect E.strip_ansi(esc + "[31mred" + esc + "[0m") to be "red"
 expect E.strip_ansi("café 世界") to be "café 世界"
 ```
+
+SS3 sequences accept only the ECMA-48 final-byte range `0x40`-`0x7E`, so a
+malformed `ESC O 0` leaves the `0` visible instead of swallowing it. CAN
+(`0x18`) and SUB (`0x1A`) abort an OSC/DCS/SOS/PM/APC control string and are
+then preserved as ordinary C0 controls, matching the documented C0-preserving
+contract.
 
 ### `has_ansi(text)`
 
@@ -77,12 +85,16 @@ expect E.ansi_length(esc + "[1m世界" + esc + "[0m") to be 2
 expect E.ansi_length("café") to be 4
 ```
 
+### `version()`
+
+Returns the package version string (`"0.2.0"`).
+
 ## Error behavior
 
-All four functions require text input. Passing a number, `nothing`, list, or
-record raises a Redblue runtime error whose message starts with
-`cli_esc_seq:`. Tests exercise these paths with typed `try`/`catch` and assert
-the validation message.
+All text-taking functions require text input. Passing a number, `nothing`,
+list, boolean, or record raises a Redblue runtime error whose message starts
+with `cli_esc_seq:`. Tests exercise these paths with typed `try`/`catch` and
+assert the validation message.
 
 ## Tests
 
@@ -90,15 +102,35 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/cli_esc_seq_test.rb
+rb test tests/cli_esc_seq_test.rbl
+rb test tests/cli_esc_seq_slice2_hardening_test.rbl
+rb test tests/cli_esc_seq_slice2_spec_test.rbl
+rb test tests/cli_esc_seq_slice2_stress_test.rbl
 ```
 
-The suite covers SGR and truecolor stripping (including colon subparameters),
-cursor/erase CSI, private-mode and intermediate CSI such as `?1049h`, `1 q` and
-`1;2$p`, SS3 (ESC O and C1 `U+008F`), OSC hyperlinks and titles terminated by ST
-or BEL (including OSC 8 parameters and C1 forms), BEL inside DCS/SOS/PM/APC
-remaining payload data, every residual C1 control, the boundary between
-`U+0080`-`U+009F` C1 controls and Latin-1 text, character-set designations,
-two-character escapes, malformed and trailing escapes (including C0/Unicode
-preservation after ESC), split token invariants with adjacent escapes and mixed
-Unicode, round-tripping, large-input performance, Unicode code-point lengths,
-and failure paths with message assertions.
+The original `.rb` suite is preserved unchanged. The canonical `.rbl` suite
+covers nominal, edge, and failure behavior. The Slice 2 suites add:
+
+- An exhaustive sweep of a stray ESC followed by every C0 control and DEL,
+  verifying the control stays visible and split round-trips, plus a standalone
+  C0/DEL preservation sweep and lone-ESC invariants.
+- CAN/SUB cancellation of every control-string family and inside CSI, plus C0
+  preservation outside escapes.
+- CSI parameter/intermediate/final boundaries, private markers, colon
+  subparameters, DEL, and truncated sequences.
+- OSC, DCS, SOS, PM and APC termination by BEL, `ESC \` and C1 ST, and the
+  BEL-is-not-a-terminator rule for non-OSC strings.
+- SS3 final-byte boundaries, including the tightened `0x40`-`0x7E` range.
+- Every C1 code from `U+0080` to `U+009F` at end of input, non-introducer C1
+  stripping, and the `U+007F`/`U+0080` and `U+009F`/`U+00A0` boundaries.
+- `split_ansi` structural invariants over a malformed-input corpus: odd token
+  count, alternating text/escape tokens, escape tokens stripping to empty, and
+  lossless joining.
+- A full non-text type matrix for every public function.
+- ECMA-48 specification vectors for SGR, cursor, erase, private, intermediate,
+  OSC, DCS, SOS, PM, APC, SS3, ESC Fp/Fe/Fs, and C1 forms.
+- Real-world coloured-log, hyperlink, clipboard, title, progress and sixel
+  snippets, plus Unicode code-point length semantics.
+- Bounded stress: 40k plain bytes, 3k coloured spans, 20k-character OSC payloads
+  and unterminated strings, 5k residual C1 controls, and a deterministic
+  300-iteration mixed-control corpus.

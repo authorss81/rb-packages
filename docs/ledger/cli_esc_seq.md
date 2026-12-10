@@ -1,0 +1,112 @@
+# cli_esc_seq — Slice 2 Hardening Ledger
+
+Package: `packages/cli_esc_seq` (pkg-cli-214)
+Concept: `cli_cli_esc_seq`
+
+Scope: Slice 2 hardening for edge cases, malformed inputs, ECMA-48 / xterm
+specification compliance, and bounded stress testing. All existing public APIs
+(`strip_ansi`, `has_ansi`, `split_ansi`, `ansi_length`) and the original 30
+tests in `tests/cli_esc_seq_test.rb` are preserved unchanged. The package stays
+pure Redblue with no FFI, native shims, external processes, or placeholder
+markers.
+
+## Layout changes
+
+- Added canonical `src/cli_esc_seq.rbl`. The original `src/cli_esc_seq.rb`
+  remains and is byte-identical to the canonical module, so both import paths
+  behave the same.
+- Added `modules/cli_esc_seq.rbl` (package) and repository-root
+  `modules/cli_esc_seq.rbl` links beside the existing `.rb` links, so
+  `import cli_esc_seq` resolves from both the package root and the workspace
+  root.
+- Updated `package.json` and `rb.toml` to version `0.2.0`, canonical entry
+  `src/cli_esc_seq.rbl`, and richer metadata/attribution.
+- Added a canonical `.rbl` test plus dedicated Slice 2 hardening,
+  specification, and stress suites. The original `.rb` test file is untouched.
+
+## Slice 2 source changes
+
+`src/cli_esc_seq.rbl` (mirrored byte-for-byte into `src/cli_esc_seq.rb`):
+
+- Tightened SS3 final-byte recognition to the ECMA-48 `0x40`-`0x7E` range.
+  Previously `_ces_skip_ss3` accepted the wider ESC final range `0x30`-`0x7E`,
+  so a malformed `ESC O 0` (or any `ESC O` followed by a digit/`;`/`?`) was
+  consumed and the following printable byte disappeared from `strip_ansi`.
+  Invalid SS3 tails now leave the byte visible while still removing the `ESC O`
+  introducer. Valid `ESC O A`-`~` and C1 SS3 forms are unchanged.
+- Made CAN (`0x18`) and SUB (`0x1A`) abort OSC/DCS/SOS/PM/APC control strings
+  per ECMA-48. The cancelling C0 control is left in the visible text instead of
+  being swallowed with the unterminated payload, matching the documented
+  C0-preserving contract and the behaviour of `cli_ansi_color`. CSI and
+  two-character escapes already preserved CAN/SUB.
+- Added explicit bounds guards to `_ces_skip_at` so the internal skip helpers
+  can never slice past the byte buffer if reached with an out-of-range index,
+  and return `start` for any non-ESC, non-C1-lead byte instead of skipping two
+  bytes (Redblue `export` is declarative only, so helpers remain callable).
+- Added a `VERSION` constant and additive `version()` accessor. No public
+  signature, return shape, or previously valid input was removed or altered.
+
+## Slice 2 tests
+
+Original `tests/cli_esc_seq_test.rb` (30 tests) is untouched and passes.
+
+- `tests/cli_esc_seq_test.rbl` (10 tests): canonical nominal, edge, and failure
+  coverage for all four functions plus `version()`, covering SGR/truecolor and
+  colon parameters, cursor/erase/private CSI, OSC hyperlinks and titles, DCS,
+  SOS, PM, APC, SS3, ESC Fs, C1 forms, malformed tails, Unicode preservation,
+  split round-tripping and the non-text error contract.
+- `tests/cli_esc_seq_slice2_hardening_test.rbl` (13 tests):
+  - A stray ESC followed by every C0 control (`0x00`-`0x1F`) and DEL, checking
+    that the control stays visible, length is correct and split round-trips.
+  - Standalone C0 controls and DEL stay visible, report no escape, and split
+    into a single text token, while a lone ESC is stripped and detected.
+  - CAN/SUB cancellation across every control-string family and inside CSI.
+  - CSI parameter/intermediate/final boundaries, private markers, colon
+    subparameters, DEL, and truncated sequences.
+  - Allowed terminators (BEL, `ESC \`, C1 ST) and the BEL-is-not-a-terminator
+    rule for non-OSC strings.
+  - SS3 final-byte boundaries including the tightened `0x40`-`0x7E` range.
+  - Every C1 code `U+0080`-`U+009F` at end of input, non-introducer C1
+    stripping, and the `U+007F`/`U+0080` and `U+009F`/`U+00A0` boundaries.
+  - `split_ansi` invariants over a malformed corpus (odd token count,
+    alternating text/escape tokens, empty strip of escape tokens, lossless
+    join) and grouping of adjacent escapes from different families.
+  - A full non-text type matrix (numbers, float, `nothing`, booleans, lists,
+    records) for every public function.
+  - Strip idempotence and absence of residual escapes.
+- `tests/cli_esc_seq_slice2_spec_test.rbl` (8 tests): ECMA-48 / xterm vectors
+  for SGR (named, 256-colour, truecolor, colon), cursor/erase, private and
+  intermediate CSI, OSC title/hyperlink/clipboard/shell-integration, DCS/SOS/
+  PM/APC, SS3, ESC Fp/Fe/Fs character-set designations, C1 introducers,
+  real-world coloured-log snippets, and code-point length semantics (combining
+  marks, ZWJ emoji, regional indicators, CJK, DEL, C1).
+- `tests/cli_esc_seq_slice2_stress_test.rbl` (6 tests): 40,000-byte plain input,
+  3,000 coloured spans, 20,000-character OSC payload, 20,000-character
+  unterminated OSC/DCS, 5,000 residual C1 controls, and a deterministic
+  300-iteration Park-Miller mixed-control corpus asserting only documented
+  invariants.
+
+## Verification
+
+- `rb test tests/cli_esc_seq_test.rb`: 30/30 passing, exit 0 (original suite
+  unchanged).
+- `rb test tests/cli_esc_seq_test.rbl`: 10/10 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_hardening_test.rbl`: 13/13 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_spec_test.rbl`: 8/8 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_stress_test.rbl`: 6/6 passing, exit 0.
+- `rb lint` on the canonical source, mirrored source, and all new `.rbl` tests:
+  exit 0.
+- `rb format --check` on the canonical source and all new `.rbl` tests: exit 0.
+- `ops-core/verify.sh cli_esc_seq target-repo`: exit 0,
+  `[PASS] Package 'cli_esc_seq' passed delta verification (5 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.
+
+## Attribution
+
+Behaviour and API design are informed by battle-tested MIT-licensed
+implementations: `ansi-split`, `strip-ansi`, `ansi-regex`, `slice-ansi`, and
+`splitans`, together with the ECMA-48 / xterm control-sequence reference. The
+implementation is original pure Redblue with no copied upstream source code, C
+shims, FFI, native extensions, placeholders, or external processes.

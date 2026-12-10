@@ -8,8 +8,11 @@
 // tokens, and measure visible character length. No host FFI, dependencies or
 // bytecode shims are used.
 module cli_esc_seq
+    constant VERSION to "0.2.0"
     constant ESC_BYTE to 27
     constant BEL_BYTE to 7
+    constant CAN_BYTE to 24
+    constant SUB_BYTE to 26
     constant BACKSLASH_BYTE to 92
     constant C1_LEAD_BYTE to 194
     constant C1_MIN_BYTE to 128
@@ -72,6 +75,9 @@ module cli_esc_seq
             if allow_bel and ces_ss_byte is BEL_BYTE then
                 give back ces_ss_index + 1
             end
+            if ces_ss_byte is CAN_BYTE or ces_ss_byte is SUB_BYTE then
+                give back ces_ss_index
+            end
             if ces_ss_byte is ESC_BYTE and ces_ss_index + 1 < count then
                 if source[ces_ss_index + 1] is BACKSLASH_BYTE then
                     give back ces_ss_index + 2
@@ -89,7 +95,7 @@ module cli_esc_seq
     to _ces_skip_ss3(source, start, count)
         if start < count then
             set ces_s3_byte to source[start]
-            if ces_s3_byte >= FINAL_MIN_BYTE and ces_s3_byte <= FINAL_MAX_BYTE then
+            if ces_s3_byte >= CSI_FINAL_MIN_BYTE and ces_s3_byte <= FINAL_MAX_BYTE then
                 give back start + 1
             end
         end
@@ -126,9 +132,18 @@ module cli_esc_seq
         give back count
     end
     to _ces_skip_at(source, start, count)
+        if start >= count then
+            give back count
+        end
         set ces_sa_byte to source[start]
         if ces_sa_byte is ESC_BYTE then
             give back _ces_skip_escape(source, start, count)
+        end
+        if ces_sa_byte is not C1_LEAD_BYTE then
+            give back start
+        end
+        if start + 1 >= count then
+            give back start
         end
         set ces_sa_next to source[start + 1]
         if ces_sa_next is C1_CSI_BYTE then
@@ -221,5 +236,8 @@ module cli_esc_seq
     to ansi_length(value)
         give back length(strip_ansi(value))
     end
-    export strip_ansi, has_ansi, split_ansi, ansi_length
+    to version()
+        give back VERSION
+    end
+    export strip_ansi, has_ansi, split_ansi, ansi_length, version
 end
