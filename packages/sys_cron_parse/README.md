@@ -63,6 +63,11 @@ Day-of-week accepts both `0` and `7` for Sunday. Macros `@yearly`, `@annually`,
 `no` instead of throwing. Attacker-controlled fragments are escaped in error
 messages so control, format, and separator code points are never emitted raw.
 
+Only ASCII space, tab, newline, and carriage return are treated as surrounding
+whitespace. Other control bytes and Unicode separator or format code points
+(for example vertical tab, form feed, NUL, non-breaking space, em space, and
+U+0085) are rejected instead of silently trimmed.
+
 Expressions are limited to 4096 characters, individual fields to 1024
 characters, list items to 256 entries, and time text to 256 characters. Numeric
 values and steps reject overflow instead of silently truncating. Time records
@@ -70,6 +75,10 @@ reject conflicting `epoch` / `timestamp` or `utc_offset` / `offset_minutes`
 aliases, impossible calendar dates, fractional seconds, and offsets outside
 `-1439..1439` minutes. Parsed records are type checked, so hand-built records
 cannot bypass field range, ordering, day-restriction, or metadata validation.
+The secondary alias arrays (`seconds`, `minutes`, `hours`, `days_of_month`,
+`dom`, `months`, `days_of_week`, and `dow`) are also range checked when present.
+When a parsed record carries a `fields` list it must contain five field records,
+or six when `has_seconds` is `yes`.
 
 ## Example
 

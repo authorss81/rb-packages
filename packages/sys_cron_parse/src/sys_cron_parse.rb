@@ -122,6 +122,15 @@ module sys_cron_parse
         if code is 6158 then
             give back yes
         end
+        if code is 160 then
+            give back yes
+        end
+        if code is 5760 then
+            give back yes
+        end
+        if code >= 8192 and code <= 8202 then
+            give back yes
+        end
         if code >= 8203 and code <= 8207 then
             give back yes
         end
@@ -131,10 +140,19 @@ module sys_cron_parse
         if code >= 8234 and code <= 8238 then
             give back yes
         end
+        if code is 8239 then
+            give back yes
+        end
         if code >= 8288 and code <= 8292 then
             give back yes
         end
         if code >= 8294 and code <= 8303 then
+            give back yes
+        end
+        if code is 8287 then
+            give back yes
+        end
+        if code is 12288 then
             give back yes
         end
         if code is 65279 then
@@ -267,6 +285,12 @@ module sys_cron_parse
         end
         give back yes
     end
+    to _scp_optional_values_valid(record, name, min_value, max_value)
+        if not (name is in keys(record)) then
+            give back yes
+        end
+        give back _scp_valid_values_array(collections.field(record, name), min_value, max_value)
+    end
     to _scp_mod(value, divisor)
         give back value - math.floor(value / divisor) * divisor
     end
@@ -295,8 +319,39 @@ module sys_cron_parse
         end
         give back scp_sw_result
     end
+    to _scp_trim(value)
+        if not is_text(value) then
+            give back value
+        end
+        set scp_tr_start to 0
+        set scp_tr_finish to length(value)
+        set scp_tr_scanning to yes
+        while scp_tr_scanning
+            if scp_tr_start >= scp_tr_finish then
+                set scp_tr_scanning to no
+            else if text.index_of(SCP_WHITESPACE, text.slice(value, scp_tr_start, 1)) is nothing then
+                set scp_tr_scanning to no
+            else
+                set scp_tr_start to scp_tr_start + 1
+            end
+        end
+        set scp_tr_scanning to yes
+        while scp_tr_scanning
+            if scp_tr_finish <= scp_tr_start then
+                set scp_tr_scanning to no
+            else if text.index_of(SCP_WHITESPACE, text.slice(value, scp_tr_finish - 1, 1)) is nothing then
+                set scp_tr_scanning to no
+            else
+                set scp_tr_finish to scp_tr_finish - 1
+            end
+        end
+        if scp_tr_start is scp_tr_finish then
+            give back ""
+        end
+        give back text.slice(value, scp_tr_start, scp_tr_finish - scp_tr_start)
+    end
     to _scp_macro_expand(value)
-        set scp_me_name to lowercase(text.trim(value))
+        set scp_me_name to lowercase(_scp_trim(value))
         if scp_me_name is "@yearly" or scp_me_name is "@annually" then
             give back {text: "0 0 1 1 *", has_seconds: no}
         end
@@ -324,11 +379,11 @@ module sys_cron_parse
         if scp_me_name is "@weekends" then
             give back {text: "0 0 * * 0,6", has_seconds: no}
         end
-        _scp_fail("unknown cron macro '" + _scp_sanitize_fragment(text.trim(value)) + "'")
+        _scp_fail("unknown cron macro '" + _scp_sanitize_fragment(_scp_trim(value)) + "'")
         give back nothing
     end
     to _scp_field_value(token, label, min_value, max_value, names)
-        set scp_fv_text to lowercase(text.trim(token))
+        set scp_fv_text to lowercase(_scp_trim(token))
         if scp_fv_text is "" then
             _scp_fail(label + " contains an empty value")
         end
@@ -365,7 +420,7 @@ module sys_cron_parse
         if not is_text(raw) then
             _scp_fail(label + " field must be text")
         end
-        set scp_pf_text to lowercase(text.trim(raw))
+        set scp_pf_text to lowercase(_scp_trim(raw))
         if scp_pf_text is "" then
             _scp_fail(label + " field must not be empty")
         end
@@ -386,7 +441,7 @@ module sys_cron_parse
             _scp_fail(label + " field has too many list items")
         end
         for each scp_pf_raw_part in scp_pf_parts
-            set scp_pf_part to text.trim(scp_pf_raw_part)
+            set scp_pf_part to _scp_trim(scp_pf_raw_part)
             if scp_pf_part is "" then
                 _scp_fail(label + " field contains an empty list item")
             end
@@ -509,6 +564,15 @@ module sys_cron_parse
         if value.has_seconds is not yes and value.has_seconds is not no then
             give back no
         end
+        if "fields" is in keys(value) then
+            if value.has_seconds is yes then
+                if length(value.fields) is not 6 then
+                    give back no
+                end
+            else if length(value.fields) is not 5 then
+                give back no
+            end
+        end
         if value.dom_restricted is not yes and value.dom_restricted is not no then
             give back no
         end
@@ -560,6 +624,30 @@ module sys_cron_parse
         if value.dow_restricted is no and length(value.day_of_week) is not 7 then
             give back no
         end
+        if not _scp_optional_values_valid(value, "seconds", 0, 59) then
+            give back no
+        end
+        if not _scp_optional_values_valid(value, "minutes", 0, 59) then
+            give back no
+        end
+        if not _scp_optional_values_valid(value, "hours", 0, 23) then
+            give back no
+        end
+        if not _scp_optional_values_valid(value, "days_of_month", 1, 31) then
+            give back no
+        end
+        if not _scp_optional_values_valid(value, "dom", 1, 31) then
+            give back no
+        end
+        if not _scp_optional_values_valid(value, "months", 1, 12) then
+            give back no
+        end
+        if not _scp_optional_values_valid(value, "days_of_week", 0, 6) then
+            give back no
+        end
+        if not _scp_optional_values_valid(value, "dow", 0, 6) then
+            give back no
+        end
         if "utc_offset" is in keys(value) then
             if not _scp_integer_in_range(value.utc_offset, 0 - SCP_MAX_OFFSET_MINUTES, SCP_MAX_OFFSET_MINUTES) then
                 give back no
@@ -581,7 +669,7 @@ module sys_cron_parse
         if length(expression) > SCP_MAX_EXPRESSION_LENGTH then
             _scp_fail("expression is too long")
         end
-        set scp_pt_source to text.trim(expression)
+        set scp_pt_source to _scp_trim(expression)
         if scp_pt_source is "" then
             _scp_fail("expression must not be empty")
         end
@@ -625,7 +713,7 @@ module sys_cron_parse
         set scp_pt_fields to push(scp_pt_fields, scp_pt_dom)
         set scp_pt_fields to push(scp_pt_fields, scp_pt_month)
         set scp_pt_fields to push(scp_pt_fields, scp_pt_dow)
-        give back {kind: "cron", source: text.trim(expression), raw: text.trim(expression), text: scp_pt_source, expression: scp_pt_expression, macro: scp_pt_macro, fields: scp_pt_fields, has_seconds: scp_pt_has_seconds, second: scp_pt_second.values, seconds: scp_pt_second.values, minute: scp_pt_minute.values, minutes: scp_pt_minute.values, hour: scp_pt_hour.values, hours: scp_pt_hour.values, day_of_month: scp_pt_dom.values, days_of_month: scp_pt_dom.values, dom: scp_pt_dom.values, month: scp_pt_month.values, months: scp_pt_month.values, day_of_week: scp_pt_dow.values, days_of_week: scp_pt_dow.values, dow: scp_pt_dow.values, second_field: scp_pt_second, minute_field: scp_pt_minute, hour_field: scp_pt_hour, day_of_month_field: scp_pt_dom, month_field: scp_pt_month, day_of_week_field: scp_pt_dow, dom_restricted: scp_pt_dom_restricted, dow_restricted: scp_pt_dow_restricted, day_of_month_restricted: scp_pt_dom_restricted, day_of_week_restricted: scp_pt_dow_restricted, dom_star: scp_pt_dom_star, dow_star: scp_pt_dow_star, day_of_month_star: scp_pt_dom_star, day_of_week_star: scp_pt_dow_star}
+        give back {kind: "cron", source: _scp_trim(expression), raw: _scp_trim(expression), text: scp_pt_source, expression: scp_pt_expression, macro: scp_pt_macro, fields: scp_pt_fields, has_seconds: scp_pt_has_seconds, second: scp_pt_second.values, seconds: scp_pt_second.values, minute: scp_pt_minute.values, minutes: scp_pt_minute.values, hour: scp_pt_hour.values, hours: scp_pt_hour.values, day_of_month: scp_pt_dom.values, days_of_month: scp_pt_dom.values, dom: scp_pt_dom.values, month: scp_pt_month.values, months: scp_pt_month.values, day_of_week: scp_pt_dow.values, days_of_week: scp_pt_dow.values, dow: scp_pt_dow.values, second_field: scp_pt_second, minute_field: scp_pt_minute, hour_field: scp_pt_hour, day_of_month_field: scp_pt_dom, month_field: scp_pt_month, day_of_week_field: scp_pt_dow, dom_restricted: scp_pt_dom_restricted, dow_restricted: scp_pt_dow_restricted, day_of_month_restricted: scp_pt_dom_restricted, day_of_week_restricted: scp_pt_dow_restricted, dom_star: scp_pt_dom_star, dow_star: scp_pt_dow_star, day_of_month_star: scp_pt_dom_star, day_of_week_star: scp_pt_dow_star}
     end
     to parse_cron(expression)
         if _scp_is_parsed(expression) then
@@ -704,7 +792,7 @@ module sys_cron_parse
         if not is_text(value) then
             _scp_fail("UTC offset must be text")
         end
-        set scp_po_text to text.trim(value)
+        set scp_po_text to _scp_trim(value)
         if length(scp_po_text) < 2 then
             _scp_fail("UTC offset is too short")
         end
@@ -753,7 +841,7 @@ module sys_cron_parse
         if length(value) > SCP_MAX_TIME_TEXT_LENGTH then
             _scp_fail("time text is too long")
         end
-        set scp_pid_text to text.trim(value)
+        set scp_pid_text to _scp_trim(value)
         if length(scp_pid_text) > SCP_MAX_TIME_TEXT_LENGTH then
             _scp_fail("time text is too long")
         end
