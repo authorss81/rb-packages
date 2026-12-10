@@ -52,10 +52,15 @@ Source (`src/data_levenshtein.rb`, mirrored through both module symlinks):
   inside its 1,000,000-cell boundary, both argument orders of an asymmetric
   threshold at that boundary, and a Damerau-Levenshtein pair with many
   distinct characters just below its row-history cache boundary.
+- `tests/data_levenshtein_edge_test.rbl` — 6 canonical `.rbl` edge tests
+  covering combining marks and astral/joined emoji across every public
+  function, Unicode Hamming length rejection in both argument orders, empty
+  and empty-side behavior, Damerau repeated-character vectors and symmetry,
+  and threshold agreement (including swapped operands) on curated boundaries.
 
 ## Verification
 
-- `rb test` for all three files: 39/39 passing.
+- `rb test` for all four test files: 45/45 passing.
 - `bash ops-core/verify.sh data_levenshtein` (run from the ops root): exit 0.
 - `rb lint` passes for the source and all test files.
 
