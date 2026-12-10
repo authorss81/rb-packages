@@ -10,9 +10,10 @@ shims, placeholders, or external processes are used.
 
 ## Public API
 
-Source: `src/crypto_crc32_checksum.rb` (mirrored through
-`modules/crypto_crc32_checksum.rb` and
-`packages/crypto_crc32_checksum/modules/crypto_crc32_checksum.rb`).
+Canonical source: `src/crypto_crc32_checksum.rbl` (the original
+`src/crypto_crc32_checksum.rb` is preserved unchanged for compatibility). Both
+the package-local and repository-root `modules/` trees expose the module
+through `.rbl` and `.rb` symlinks.
 
 - `crc32_ieee(data, initial)` / `crc32_bytes(data, initial)` — CRC-32 IEEE
   802.3 one-shot, optional finalized running checksum.
@@ -89,13 +90,22 @@ Source: `src/crypto_crc32_checksum.rb` (mirrored through
   fields, catchable `crc32_final` value validation, malformed expected text
   (internal spaces, signs, binary/octal prefixes, underscores, non-ASCII
   digits), and over-long expectation text that returns `no` without raising.
+- `tests/crypto_crc32_checksum_edge_cases_test.rbl` — 13 tests (additional
+  Slice 2 edge suite): NUL/escape/Latin-1/emoji text vectors, descending and
+  alternating byte-list vectors, four-way multi-byte UTF-8 streaming, decimal
+  initial and byte-value composition, alias/style/initial permutations, default
+  CRC-32 dispatch, zero-padded FNV decimal/hex expectations, extended malformed
+  expectation text, sanitized error messages that never echo caller payloads or
+  untrusted algorithm names, immutability of caller data and prior state,
+  uneven 1,024-byte streaming chunks, empty-input verification across every
+  algorithm, and alias-family separation.
 
 ## Verification
 
-- `rb test` for each test file: 33 + 21 + 7 + 20 = 81/81 passing, exit 0.
+- `rb test` for each test file: 33 + 21 + 7 + 20 + 13 = 94/94 passing, exit 0.
 - `rb lint` passes for the source and all test files.
 - `bash ops-core/verify.sh crypto_crc32_checksum ./target-repo` (run from the
-  ops root) exits 0 for all four test files.
+  ops root) exits 0 for all five test files.
 
 ## Known limitation (non-blocking)
 

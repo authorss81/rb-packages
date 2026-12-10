@@ -4,6 +4,8 @@ Pure Redblue CRC-32 IEEE 802.3 and CRC-32C Castagnoli checksums. Both CRC
 families are table-driven, streaming-capable, and use exact modulo 2^32
 arithmetic. The package also exposes Adler-32 and FNV-1a 64-bit helpers. There
 are no FFI shims, native extensions, external processes, or generated code.
+The canonical source is `src/crypto_crc32_checksum.rbl`; the original
+`src/crypto_crc32_checksum.rb` is preserved unchanged for compatibility.
 
 ## Install and import
 
