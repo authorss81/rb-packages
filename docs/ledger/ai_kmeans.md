@@ -44,6 +44,10 @@ are retained.
   the overflow-safe incremental centroid mean. Distances whose true result
   exceeds the finite double range (for example `1.0e308` to `-1.0e308`) fail
   through the normal catch path instead of leaking a non-finite value.
+- Added explicit finiteness guards around the Euclidean peak/result and the
+  accumulated inertia, so range overflow is reported as a deterministic,
+  catchable `ai_kmeans:` failure even on runtimes that would otherwise carry a
+  non-finite value silently.
 
 ## Tests
 
@@ -101,14 +105,46 @@ Added `tests/ai_kmeans_slice3_contract_matrix_test.rbl` — 13 tests covering:
 - empty and record previous-centroid values rejected in inferred-k form
 - a 40-point, 128-dimensional two-blob fit with stable labels
 
+Added `tests/ai_kmeans_slice3_final_hardening_test.rbl` — 10 tests covering:
+
+- malformed previous-centroid vectors rejected at the first, middle, and last
+  position
+- inertia centroid-dimension mismatches rejected in both argument orders
+- ragged data rejected before an explicit seed is honored
+- many-way assignment ties resolved to the lowest centroid index
+- silhouette point validation and dimension mismatch paths
+- malformed points rejected for every `predict` model alias
+- explicit centroids taking precedence over an unknown init name
+- first and last empty clusters preserved from previous centroids
+- inferred-k leading gaps replaced only for the empty clusters
+- controlled numeric failures leaving all entry points usable
+
+Added `tests/ai_kmeans_slice3_remediation_test.rbl` — 12 tests covering:
+
+- empty explicit centroid lists rejected in both `centroids` and `init` slots
+- missing options and an empty options record producing identical defaults
+- wrong-dimension previous centroids rejected in inferred-k form
+- empty centroid lists rejected by `inertia` in both argument orders
+- records with no usable centroid alias and empty alias lists rejected by
+  `predict`
+- a malformed final centroid rejected by `assign_clusters` without mutating
+  either input list
+- duplicate centroids resolving to the first index for `assign_cluster`
+- `silhouette_nearest` returning zero for duplicate centroids
+- non-finite previous centroids rejected in both the third and fourth argument
+  positions
+- empty points hidden inside an explicit seed rejected before fitting
+- repeated malformed calls leaving a later fit deterministic
+- exact zero distances for equal extreme vectors
+
 The legacy `.rb` test mirror `tests/ai_kmeans_test.rb` is also preserved and
 passes.
 
 ## Verification
 
 - `bash ops-core/verify.sh ai_kmeans target-repo`: exit 0,
-  `[PASS] Package 'ai_kmeans' passed delta verification (10 test file(s))`.
-- `rb test` on the nine `.rbl` test files: 199/199 passing.
+  `[PASS] Package 'ai_kmeans' passed delta verification (12 test file(s))`.
+- `rb test` on the eleven `.rbl` test files: 221/221 passing.
 - `rb lint` passes for the canonical source, legacy source mirror, and the new
   test file.
 

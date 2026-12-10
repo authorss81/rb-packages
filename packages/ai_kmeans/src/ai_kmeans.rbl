@@ -254,6 +254,9 @@ module ai_kmeans
             end
             set akm_ed_index to akm_ed_index + 1
         end
+        if not _akm_is_finite_number(akm_ed_peak) then
+            _akm_fail("distance exceeds the finite numeric range")
+        end
         if akm_ed_peak is 0 then
             give back 0
         end
@@ -265,14 +268,22 @@ module ai_kmeans
                 set akm_ed_total to akm_ed_total + akm_ed_scaled * akm_ed_scaled
                 set akm_ed_index to akm_ed_index + 1
             end
-            give back math.sqrt(akm_ed_total) * akm_ed_peak
+            set akm_ed_result to math.sqrt(akm_ed_total) * akm_ed_peak
+            if not _akm_is_finite_number(akm_ed_result) then
+                _akm_fail("distance exceeds the finite numeric range")
+            end
+            give back akm_ed_result
         end
         while akm_ed_index < length(akm_ed_first)
             set akm_ed_delta to akm_ed_first[akm_ed_index] - akm_ed_second[akm_ed_index]
             set akm_ed_total to akm_ed_total + akm_ed_delta * akm_ed_delta
             set akm_ed_index to akm_ed_index + 1
         end
-        give back math.sqrt(akm_ed_total)
+        set akm_ed_result to math.sqrt(akm_ed_total)
+        if not _akm_is_finite_number(akm_ed_result) then
+            _akm_fail("distance exceeds the finite numeric range")
+        end
+        give back akm_ed_result
     end
     to assign_cluster(point, centroids)
         set akm_ac_point to _akm_vector(point, "point")
@@ -606,6 +617,9 @@ module ai_kmeans
             set akm_in_cluster to akm_in_assignments[akm_in_index]
             set akm_in_distance to euclidean_dist(akm_in_points[akm_in_index], akm_in_centroids[akm_in_cluster])
             set akm_in_total to akm_in_total + akm_in_distance * akm_in_distance
+            if not _akm_is_finite_number(akm_in_total) then
+                _akm_fail("inertia exceeds the finite numeric range")
+            end
             set akm_in_index to akm_in_index + 1
         end
         give back akm_in_total
