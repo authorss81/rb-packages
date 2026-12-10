@@ -151,6 +151,11 @@ names containing brackets or newlines are rejected.
 
 `stringify` also accepts a plain nested record. Record-valued fields become
 sections and scalar fields become root keys. Empty section names are rejected.
+A manually built canonical config is validated before emission: `order` must
+list every section exactly once, each ordered name must map to a record in
+`sections`, every `sections` entry must be ordered, and an explicit `options`
+field must be a record. Inconsistent input raises instead of silently dropping
+sections.
 
 When `strip_quotes` is enabled, text values that would otherwise lose
 surrounding whitespace, tabs, matching outer quote pairs, or inline comment

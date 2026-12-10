@@ -24,9 +24,15 @@ Source (`src/data_ini_config.rb`, mirrored byte-for-byte to
   document that happens to contain `[options]`) therefore serializes with
   default `=` delimiters and no hidden option leakage. Keying parser options
   still works through the second argument of `parse_ini`, as before.
+- `stringify` now validates canonical consistency before emitting: `order`
+  must be a list of unique text section names, every ordered name must map to a
+  record in `sections`, every `sections` entry must appear in `order`, and an
+  explicit `options` field must be a record. Previously a malformed manual
+  canonical config with a missing, extra, duplicate, or non-record section
+  silently dropped data or emitted a document that could not be parsed back.
 - No public signatures, return shapes, or previously documented behavior were
-  changed. Both fixes make plain-record handling match the existing README
-  contract.
+  changed. These fixes make plain-record and malformed manual-config handling
+  match the existing README contract and fail safely instead of losing data.
 
 ## Tests
 
@@ -59,6 +65,21 @@ New canonical-Redblue suites:
   section merging over 300 sections, 25 repeated round-trips, 200 unicode
   sections with five keys each, 500 no-value root keys with inline comments,
   and 500 CRLF sections compared against the LF document.
+- `tests/data_ini_config_slice3_hardening_extra_test.rbl` — 12 tests: BOM-only
+  and whitespace-only documents, CR/mixed newline normalization, empty and
+  delimiter-only values, tab-separated inline comments, inline comments at the
+  start of a value, custom-delimiter no-value round-trips, safe lookups on bad
+  inputs, rejected unsafe values with no partial mutation, malformed manual
+  configs, case-folded mutation, plain-record mutation, and non-text list
+  elements.
+- `tests/data_ini_config_slice3_roundtrip_hardening_test.rbl` — 6 tests:
+  rejection of inconsistent canonical configs (missing/extra/duplicate/non-record
+  sections, non-text order entries, non-record options), deterministic output
+  for consistent manual configs with and without options, tricky
+  `strip_quotes` values under inline comments (whitespace, tabs, quote pairs,
+  backslashes, markers, delimiters, unicode), no-value inline-comment safety
+  boundaries, disabled full-line comment marker keys, and multibyte delimiter
+  round-trips.
 
 ## Verification
 
@@ -66,8 +87,12 @@ New canonical-Redblue suites:
 - `rb test tests/data_ini_config_slice3_edge_test.rbl`: 14/14 passing, exit 0.
 - `rb test tests/data_ini_config_slice3_spec_test.rbl`: 12/12 passing, exit 0.
 - `rb test tests/data_ini_config_slice3_stress_test.rbl`: 8/8 passing, exit 0.
+- `rb test tests/data_ini_config_slice3_hardening_extra_test.rbl`: 12/12 passing,
+  exit 0.
+- `rb test tests/data_ini_config_slice3_roundtrip_hardening_test.rbl`: 6/6
+  passing, exit 0. Total: 142/142 across six suites.
 - `bash ops-core/verify.sh data_ini_config target-repo`: exit 0,
-  `[PASS] Package 'data_ini_config' passed delta verification (4 test file(s))`.
+  `[PASS] Package 'data_ini_config' passed delta verification (6 test file(s))`.
 - `rb lint src/data_ini_config.rb` and `rb format --check src/data_ini_config.rb`:
   clean, exit 0.
 - No `[BLOCKED_BY_CORE]` items.
