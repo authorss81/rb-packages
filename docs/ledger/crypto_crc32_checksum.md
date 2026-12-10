@@ -52,6 +52,11 @@ guards now split the type check from the numeric comparison:
 - `_ccc_parse_expected64` likewise separates the whole-number check from the
   negative-range check for defensive consistency.
 
+The 32-bit hexadecimal parser `_ccc_hex_to_number` also caps its input at the
+eight digits that can fit in a `u32`. All public callers already trim leading
+zeros and enforce that width, but the internal guard now prevents a future
+caller from accumulating a hex value past the exact integer range.
+
 These are internal changes only; every public return value, error condition,
 and existing test remains compatible.
 
@@ -91,7 +96,7 @@ Existing suites (preserved unchanged, 102 tests):
   chunks; empty-input verification across every algorithm; and alias-family
   separation.
 
-New Slice 3 suites (canonical `.rbl`, 24 tests):
+New Slice 3 suites (canonical `.rbl`, 34 tests):
 
 - `tests/crypto_crc32_checksum_slice3_edge_cases_test.rbl` — 9 tests:
   all 256 byte values in plain and decimal form across every hash; a 12-entry
@@ -123,16 +128,32 @@ New Slice 3 suites (canonical `.rbl`, 24 tests):
 - `tests/crypto_crc32_checksum_slice3_stream_castagnoli_test.rbl` — 1 test: a
   40,000-byte Castagnoli payload split across a cap-sized chunk and a
   remainder.
+- `tests/crypto_crc32_checksum_slice3_hardening_test.rbl` — 5 tests: expected
+  checksum text boundaries at 1,024 and 1,025 characters; the exact streaming
+  `length` maximum and overflow rejection; the complete IEEE, Castagnoli,
+  Adler-32, and FNV-1a alias matrix; reversed verifier argument orders; and
+  control-character algorithm names plus damaged state records.
+- `tests/crypto_crc32_checksum_slice3_cap_utf8_test.rbl` — 1 test: 8,192 emoji
+  code points (exactly 32,768 UTF-8 bytes) are accepted while one more code
+  point is rejected across six APIs.
+- `tests/crypto_crc32_checksum_slice3_cap_ascii_test.rbl` — 1 test: 32,768
+  ASCII characters (exactly the byte cap) match reference CRC-32, CRC-32C, and
+  Adler-32 values, while one additional character is rejected across six APIs.
+- `tests/crypto_crc32_checksum_slice3_decimal_edge_test.rbl` — 3 tests:
+  malformed decimal byte lists and initials are rejected catchably across nine
+  data-consuming APIs; out-of-range decimal expectations for CRC, Adler-32, and
+  FNV-1a return `no` without raising; and decimal streaming lengths, algorithm
+  overrides, and final-state values are validated exactly.
 
 The cap-sized hashing stress cases live in separate files so each one stays
 inside the fixed interpreter step budget.
 
 ## Verification
 
-- `rb test` for all 13 test files: 126/126 passing, exit 0.
+- `rb test` for all 17 test files: 136/136 passing, exit 0.
 - `rb lint` passes for the source and the new Slice 3 test files.
-- `bash ops-core/verify.sh crypto_crc32_checksum ./target-repo` (run from the
-  ops root) exits 0 for all 13 test files.
+- `bash ops-core/verify.sh crypto_crc32_checksum .` (run from the target repo)
+  exits 0 for all 17 test files.
 
 ## Known limitation (non-blocking)
 

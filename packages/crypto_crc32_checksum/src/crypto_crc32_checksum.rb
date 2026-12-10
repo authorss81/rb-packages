@@ -342,7 +342,7 @@ module crypto_crc32_checksum
     end
 
     to _ccc_hex_to_number(value)
-        if length(value) > _ccc_max_expected_chars or not _ccc_is_hex_text(value) then
+        if length(value) > 8 or not _ccc_is_hex_text(value) then
             give back nothing
         end
         set ccc_hn_value to 0
