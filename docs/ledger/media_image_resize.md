@@ -240,3 +240,36 @@ removing or changing any public API or existing test:
 - `bash ops-core/verify.sh media_image_resize target-repo` continues to exit 0
   with all suites passing.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 continuation: helper hardening and boundary coverage
+
+A further pass hardened two private helpers and added one focused suite without
+removing or changing any public API, source file, or existing test:
+
+- `src/media_image_resize.rbl` (mirrored byte-for-byte to the preserved `.rb`
+  file) now factors rotation-background validation into
+  `_mir_validate_background(image, background)`. Both the public
+  `rotate_image` path and the directly reachable `_mir_rotate_free` helper use
+  it, so a direct helper call with a mismatched channel count, empty list,
+  non-finite value, or over-cap magnitude raises the same package-prefixed
+  error instead of producing a malformed output pixel. Public results for
+  valid backgrounds are unchanged.
+- `_mir_bilinear_pixel` now clamps the lower bounds of the `x1`/`y1`
+  neighborhood indices as well as the upper bounds. Public sampling already
+  clamps coordinates before reaching this helper, so valid results are
+  unchanged; the guard only prevents a direct helper call with a deeply
+  negative coordinate from indexing before the first row or column.
+- `tests/media_image_resize_slice3_hardening_test.rbl` — 8 tests: direct
+  helper background validation for scalar, single-channel list, and RGB
+  images; negative bilinear neighborhoods returning edge pixels; oversized
+  source areas rejected before payload allocation across all four operations;
+  oversized target and direct validation areas rejected; maximum-size crops
+  clipping correctly at every origin in a 5×4 image; subnormal-scale samples
+  interpolating finitely; empty and non-list rows rejected by every operation;
+  and right-angle rotations validating but ignoring their background argument.
+- `README.md` lists the new suite in the test commands.
+- `bash ops-core/verify.sh media_image_resize target-repo`: exit 0 with all 13
+  suite files passing. Canonical `.rbl` suites total 141 tests and the
+  preserved `.rb` suites total 76 tests, for 217 passing tests overall.
+- `rb lint` passes for the source, the mirror, and the new suite.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

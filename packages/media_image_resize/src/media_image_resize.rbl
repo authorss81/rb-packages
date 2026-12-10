@@ -111,6 +111,21 @@ module media_image_resize
         end
         give back 1
     end
+    to _mir_validate_background(image, background)
+        if background is nothing then
+            give back nothing
+        end
+        if not _mir_pixel_is_valid(background) then
+            _mir_fail("rotation background must be a number or a non-empty list of finite numbers")
+        end
+        if _mir_pixel_width(background) is not _mir_pixel_width(image.pixels[0]) then
+            _mir_fail("rotation background must match the image channel count")
+        end
+        if not _mir_pixel_in_range(background) then
+            _mir_fail("rotation background channels must have magnitude at most " + to_text(MIR_MAX_SAMPLE_MAGNITUDE))
+        end
+        give back background
+    end
     to _mir_copy_pixel(pixel)
         if not is_list(pixel) then
             give back pixel
@@ -334,6 +349,12 @@ module media_image_resize
         if mir_y0 > image.height - 1 then
             set mir_y0 to image.height - 1
         end
+        if mir_x1 < 0 then
+            set mir_x1 to 0
+        end
+        if mir_y1 < 0 then
+            set mir_y1 to 0
+        end
         if mir_x1 > image.width - 1 then
             set mir_x1 to image.width - 1
         end
@@ -457,6 +478,7 @@ module media_image_resize
         if not (expand is yes or expand is no) then
             _mir_fail("expand must be yes or no")
         end
+        set background to _mir_validate_background(image, background)
         set mir_radians to angle * MIR_PI / 180
         set mir_cos to math.cos(mir_radians)
         set mir_sin to math.sin(mir_radians)
@@ -606,15 +628,7 @@ module media_image_resize
             set mir_expand to expand
         end
         if background is not nothing then
-            if not _mir_pixel_is_valid(background) then
-                _mir_fail("rotation background must be a number or a non-empty list of finite numbers")
-            end
-            if _mir_pixel_width(background) is not _mir_pixel_width(mir_image.pixels[0]) then
-                _mir_fail("rotation background must match the image channel count")
-            end
-            if not _mir_pixel_in_range(background) then
-                _mir_fail("rotation background channels must have magnitude at most " + to_text(MIR_MAX_SAMPLE_MAGNITUDE))
-            end
+            set background to _mir_validate_background(mir_image, background)
         end
         if mir_angle is 0 then
             give back _mir_copy_image(mir_image)
