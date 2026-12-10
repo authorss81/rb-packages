@@ -113,3 +113,22 @@ test "slice3 edge: repeated-character transpositions and reversals"
     expect D.hamming("aaaa", "bbbb") to be 4
     expect D.normalized_distance("aaaa", "bbbb", "levenshtein") to be 1
 end
+test "slice3 edge: metric errors escape quotes and backslashes"
+    import ai_edit_distance to D
+    set aed_s3v_quoted to "bad\"name\\end"
+    set aed_s3v_caught to no
+    set aed_s3v_message to ""
+    try
+        D.normalized_distance("a", "b", aed_s3v_quoted)
+    catch error of Runtime failure
+        set aed_s3v_caught to yes
+        set aed_s3v_message to failure.message
+    end
+    expect aed_s3v_caught to be yes
+    expect contains(aed_s3v_message, "ai_edit_distance:") to be yes
+    expect contains(aed_s3v_message, "unknown distance metric") to be yes
+    expect contains(aed_s3v_message, "\\\"") to be yes
+    expect contains(aed_s3v_message, "\\\\") to be yes
+    expect contains(aed_s3v_message, "bad\"name") to be no
+    expect contains(aed_s3v_message, "name\\end") to be no
+end

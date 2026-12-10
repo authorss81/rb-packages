@@ -170,3 +170,32 @@ alone can miss:
 The package intentionally does not normalize Unicode (NFC/NFD), so composed and
 decomposed spellings remain distinct. No `[BLOCKED_BY_CORE]` condition was hit;
 all required runtime primitives are available in Redblue v0.16.1.
+
+## Follow-up hardening (quoted metric rendering)
+
+- `_aed_display` now also escapes double-quote characters (`"` -> `\"`) in
+  unknown-metric errors, matching the README contract that rejected names are
+  rendered with quotes and backslashes escaped. Existing backslash doubling,
+  NUL/CR/LF/TAB names, control replacement, and 40-code-point truncation are
+  unchanged.
+- Extended `tests/ai_edit_distance_slice3_vectors_edge_test.rbl` with one test
+  (8 total in that file) asserting quote and backslash escaping and that the
+  raw quoted text and raw `name\end` sequence never leak into the message.
+
+## Follow-up hardening (display escape inventory)
+
+Added `tests/ai_edit_distance_slice3_display_test.rbl` (3 tests) to pin the
+remaining renderer contract around unknown metric names:
+
+- LF, CR, TAB, and NUL are rendered as the literal escape tokens `\n`, `\r`,
+  `\t`, and `\0`; no raw control byte survives in the error message.
+- DEL (U+007F), the C1 range (U+0080/U+009F), the line separator U+2028, and
+  the right-to-left override U+202E are all replaced with `?` so hostile names
+  cannot forge or reorder log output.
+- The 40-code-point truncation is applied before escaping, so an escape token
+  at the boundary is followed immediately by `...` and the untrusted tail of
+  the name never appears in the message.
+
+No source, manifest, README, or earlier test change was required for these
+cases; the existing hardened renderer already satisfies them. Verification
+re-run after adding the file: 10 test files, 125 tests, exit 0.

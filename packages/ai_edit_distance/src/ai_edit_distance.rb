@@ -42,6 +42,8 @@ module ai_edit_distance
                 set aed_display_out to aed_display_out + "\\0"
             else if aed_display_char is "\\" then
                 set aed_display_out to aed_display_out + "\\\\"
+            else if aed_display_char is "\"" then
+                set aed_display_out to aed_display_out + "\\\""
             else if text.index_of(AED_CONTROL_CHARS, aed_display_char) is not nothing then
                 set aed_display_out to aed_display_out + "?"
             else
