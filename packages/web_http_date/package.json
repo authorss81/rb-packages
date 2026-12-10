@@ -1,10 +1,10 @@
 {
   "name": "web_http_date",
-  "version": "0.1.0",
-  "description": "Pure Redblue RFC 7231 HTTP-date parsing and formatting with IMF-fixdate, RFC 850, and asctime support.",
+  "version": "0.2.0",
+  "description": "Pure Redblue RFC 7231 HTTP-date parsing and formatting with IMF-fixdate, RFC 850, and asctime support, hardened for malformed input, boundaries, and stress.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/web_http_date.rb",
+  "main": "src/web_http_date.rbl",
   "concept_id": "web_web_http_date",
   "keywords": [
     "redblue",

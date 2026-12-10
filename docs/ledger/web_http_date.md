@@ -1,0 +1,102 @@
+# web_http_date — Slice 2 Hardening Ledger
+
+Package: `packages/web_http_date` (pkg-web-216)
+Concept: `web_web_http_date`
+
+Scope: Slice 2 hardening for edge cases, malformed inputs, RFC 7231
+compliance, and deterministic stress. All existing public APIs, documented
+valid-input behavior, and the original 15-test `.rb` suite are preserved. The
+package remains pure Redblue with no FFI, native shims, external processes,
+placeholders, or TODOs.
+
+## Canonical `.rbl` entry
+
+- `src/web_http_date.rbl` is the canonical package entry; `package.json` and
+  `rb.toml` now point `main`/`entry` at it.
+- `src/web_http_date.rb` is preserved as a byte-for-byte mirror for existing
+  callers and the existing `.rb` test suite.
+- `modules/web_http_date.rbl` and `modules/web_http_date.rb` resolve to the
+  canonical source and the mirror respectively.
+- The original `tests/web_http_date_test.rb` is preserved unchanged. A `.rbl`
+  mirror of its 15 tests was added for the canonical toolchain.
+
+## Source changes (`src/web_http_date.rbl`, mirrored to `src/web_http_date.rb`)
+
+- `_whd_tokenize()` now enforces the previously unused
+  `WHD_MAX_INPUT_LENGTH` bound of 256 characters and rejects any byte outside
+  the visible HTTP-date character set before tokenizing. Embedded NUL, CR, LF,
+  vertical controls, DEL, non-ASCII text, and similar garbage now raise a
+  package-prefixed catchable error. Leading and trailing spaces and tabs remain
+  accepted.
+- `_whd_make_epoch()` now verifies that the computed UTC instant stays inside
+  the supported `WHD_MIN_EPOCH`/`WHD_MAX_EPOCH` window. A local date such as
+  `01 Jan 0000` with a positive offset, or `31 Dec 9999` with a negative offset,
+  can no longer parse into an epoch the formatter cannot represent.
+- `format_http_date()` now rejects non-finite numbers with a package-prefixed
+  message and uses the same explicit epoch bounds before civil-date conversion.
+  Fractional finite epochs continue to floor exactly as before.
+- No public function names, signatures, return shapes, or valid-input behavior
+  were removed or changed.
+
+## Tests
+
+Existing suite preserved:
+
+- `tests/web_http_date_test.rb` — original 15 tests unchanged.
+- `tests/web_http_date_test.rbl` — 15-test canonical mirror.
+
+New Slice 2 suites:
+
+- `tests/web_http_date_slice2_edge_test.rbl` — 12 tests covering tabs,
+  surrounding and repeated whitespace, all month names, short and full weekday
+  names, mixed-case RFC 850 names, asctime single-digit days and optional
+  zones, Gregorian leap centuries, year `0000` leap day and epoch boundaries,
+  numeric and colon offset limits, the exact 256-character input cap boundary,
+  every named zone alias, fractional and negative epochs, and
+  parser-specific format rejection.
+- `tests/web_http_date_slice2_malformed_test.rbl` — 13 rejection matrices for
+  the 256-character cap, unsupported control and non-ASCII bytes, empty and
+  wrong field counts, malformed IMF-fixdate/RFC 850/asctime structures,
+  impossible dates, weekday mismatches, unknown or malformed zones, extra
+  numeric offset shapes, offsets leaving the UTC epoch window, non-text parser
+  inputs, out-of-range and non-number formatter inputs, and catchable failure
+  paths that leave later calls usable.
+- `tests/web_http_date_slice2_spec_compliance_test.rbl` — 11 tests using
+  frozen RFC 7231, RFC 850, asctime, and README vectors, the 69/68 two-digit
+  year pivot, case-insensitive tokens, offset equivalence, RFC 822 named zones,
+  exact zero-padded 29-character GMT rendering, asctime padding, parser-specific
+  grammars, and the package's documented rejection of leap-second `60`.
+- `tests/web_http_date_slice2_stress_test.rbl` — 9 deterministic tests covering
+  500 sequential days, every day of leap year 2024, the reverse sweep across
+  year 9999, a 200-sample arithmetic sweep across the full epoch range, all
+  1,440 positive minute offsets, negative offset samples, overlong malformed
+  inputs, 300 repeated failures, and a leap-day sweep across many centuries.
+
+## Verification
+
+- `rb test` across the canonical `.rbl` suites: 60/60 passing
+  (15 + 12 + 13 + 11 + 9).
+- Preserved `.rb` suite: 15/15 passing.
+- `bash ops-core/verify.sh web_http_date target-repo`: exit 0,
+  `[PASS] Package 'web_http_date' passed delta verification (6 test file(s)).`
+- `rb lint` passes for the canonical source, the mirror, and every `.rbl`
+  suite.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Known limitation (non-blocking)
+
+Pure Redblue cannot construct a non-finite numeric value: integer and float
+division by zero raise eagerly, `to_number("nan")`/`to_number("inf")` reject the
+text, and non-finite literals are refused by the parser. The formatter still
+contains an explicit finite-number guard as defence in depth, but the Slice 2
+suite cannot feed such a value through the public API. This matches the
+runtime's own contract and does not affect HTTP-date behavior.
+
+## Attribution
+
+Grammar and behavior continue to follow RFC 7231 section 7.1.1.1, RFC 850, and
+asctime. Parsing and formatting behavior remains informed by Go `net/http` and
+`time` (BSD-3-Clause), Python `email.utils` (PSF-2.0), the Rust `httpdate` crate
+(MIT OR Apache-2.0), and Howard Hinnant's era-based civil-date algorithm. This
+package remains an original pure Redblue implementation with no copied upstream
+source and no FFI shims.

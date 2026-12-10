@@ -27,6 +27,7 @@ module web_http_date
     constant WHD_MIN_EPOCH to -62167219200
     constant WHD_MAX_EPOCH to 253402300799
     constant WHD_WHITESPACE to " \t"
+    constant WHD_ALLOWED_INPUT to "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ,:+- \t"
     constant WHD_MONTH_NAMES to {jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12}
     constant WHD_WEEKDAY_NAMES to {sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, weds: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6}
     constant WHD_ZONE_NAMES to {gmt: 0, utc: 0, ut: 0, z: 0, est: -300, edt: -240, cst: -360, cdt: -300, mst: -420, mdt: -360, pst: -480, pdt: -420, cet: 60, cest: 120, eet: 120, eest: 180, wet: 0, west: 60, bst: 60, jst: 540, kst: 540, ist: 330, aest: 600, aedt: 660, acst: 570, acdt: 630, awst: 480, nzst: 720, nzdt: 780}
@@ -37,6 +38,19 @@ module web_http_date
     to _whd_fail(reason)
         assert(no, "web_http_date: " + reason)
         give back nothing
+    end
+
+    to _whd_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
     end
 
     to _whd_is_digit(character)
@@ -98,6 +112,16 @@ module web_http_date
     to _whd_tokenize(value)
         if not is_text(value) then
             _whd_fail("input must be text")
+        end
+        if length(value) > WHD_MAX_INPUT_LENGTH then
+            _whd_fail("input must be at most " + to_text(WHD_MAX_INPUT_LENGTH) + " characters")
+        end
+        set whd_tok_check to 0
+        while whd_tok_check < length(value)
+            if text.index_of(WHD_ALLOWED_INPUT, text.slice(value, whd_tok_check, 1)) is nothing then
+                _whd_fail("input contains an unsupported character")
+            end
+            set whd_tok_check to whd_tok_check + 1
         end
         set whd_tok_text to text.trim(value)
         set whd_tok_tokens to []
@@ -321,7 +345,11 @@ module web_http_date
             _whd_fail("weekday does not match the calendar date")
         end
         set whd_me_local to whd_me_days * WHD_SECONDS_PER_DAY + hour * 3600 + minute * 60 + second
-        give back whd_me_local - offset_minutes * 60
+        set whd_me_epoch to whd_me_local - offset_minutes * 60
+        if whd_me_epoch < WHD_MIN_EPOCH or whd_me_epoch > WHD_MAX_EPOCH then
+            _whd_fail("date is outside the supported 0000-9999 range in UTC")
+        end
+        give back whd_me_epoch
     end
 
     to _whd_parse_day(token, label)
@@ -468,7 +496,13 @@ module web_http_date
         if not is_number(epoch) then
             _whd_fail("epoch seconds must be a number")
         end
+        if not _whd_is_finite_number(epoch) then
+            _whd_fail("epoch seconds must be a finite number")
+        end
         set whd_fmt_epoch to math.floor(epoch)
+        if whd_fmt_epoch < WHD_MIN_EPOCH or whd_fmt_epoch > WHD_MAX_EPOCH then
+            _whd_fail("epoch is outside the supported 0000-9999 year range")
+        end
         set whd_fmt_days to math.floor(whd_fmt_epoch / WHD_SECONDS_PER_DAY)
         set whd_fmt_remainder to whd_fmt_epoch - whd_fmt_days * WHD_SECONDS_PER_DAY
         set whd_fmt_civil to _whd_civil_from_days(whd_fmt_days)

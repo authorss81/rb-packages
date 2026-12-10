@@ -1,7 +1,9 @@
 # web_http_date
 
 Pure Redblue RFC 7231 HTTP-date parsing and formatting. The package has no
-native dependencies, FFI shims, external processes, or timezone database.
+native dependencies, FFI shims, external processes, or timezone database. The
+canonical entry point is `src/web_http_date.rbl`; `src/web_http_date.rb` is
+kept as a mirror for existing callers.
 
 `format_http_date` always emits the preferred IMF-fixdate form in GMT, with a
 zero-padded day, hour, minute, and second and a four-digit year:
@@ -95,8 +97,12 @@ Malformed input raises a catchable Redblue runtime failure with a
 - out-of-range time fields such as `24:00:00`, minute `60`, or second `60`
 - unknown or malformed timezone offsets
 - trailing garbage, missing fields, and extra fields
+- unsupported control or non-ASCII characters and inputs longer than 256
+  characters
 - non-text input to the parsers and non-number input to the formatter
 - epochs outside the supported year range `0000` through `9999`
+- offsets that would move a valid local date outside the supported UTC epoch
+  range
 
 ## Boundaries
 
@@ -106,18 +112,26 @@ Malformed input raises a catchable Redblue runtime failure with a
 - Negative epoch seconds and the Unix epoch boundary round trip exactly.
 - `format_http_date(parse_http_date(text))` is stable for every valid date in
   the supported range.
+- Numeric offsets accept `+HH`, `+HHMM`, and `+HH:MM`; hours are limited to
+  `00`-`23` and minutes to `00`-`59`.
+- Fractional epoch inputs are floored before formatting; non-finite values are
+  rejected.
 
 ## Tests
 
 Run from the package directory:
 
 ```bash
+rb test tests/web_http_date_test.rbl
 rb test tests/web_http_date_test.rb
 ```
 
-The suite covers nominal parsing and formatting, all three legacy forms,
-case-insensitive tokens, weekday validation, leap days, year boundaries,
-timezone offsets, trailing garbage, and typed failure paths.
+The original `.rb` suite is preserved unchanged. The canonical `.rbl` suite and
+the Slice 2 edge, malformed, spec-compliance, and stress suites add coverage
+for whitespace and tabs, all months and weekdays, leap centuries, year `0000`,
+offset limits, named zones, non-ASCII and control bytes, overlong inputs,
+catchable failure paths, frozen epoch vectors, and deterministic sweeps across
+the supported range.
 
 ## Attribution
 
