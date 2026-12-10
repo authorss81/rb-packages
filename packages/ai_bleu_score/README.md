@@ -135,7 +135,12 @@ limits fail through the same catchable package errors as malformed input.
 - token lists: at most 1,000,000 tokens
 - n-gram order: at least 1 and at most 1024
 - references: at most 100,000 entries
-- n-gram generation: at most 50,000,000 `(windows * order)` elements per call
+- n-gram generation: at most 50,000,000 `(windows * order)` elements per call.
+  For `bleu_score` this budget is cumulative across all weighted orders and
+  across both the candidate and every reference, so a high `max_n` over a long
+  candidate or a long/hostile reference list fails fast instead of doing
+  quadratic work. `modified_precision` applies the same candidate+reference
+  budget to its single order.
 
 Numeric `brevity_penalty` values are also checked for finiteness. If the length
 ratio would overflow or produce a non-finite value, the penalty is `0` rather

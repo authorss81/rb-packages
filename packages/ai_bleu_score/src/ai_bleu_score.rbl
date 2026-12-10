@@ -155,6 +155,68 @@ module ai_bleu_score
         give back nothing
     end
 
+    to _bleu_range_work(total, first_order, last_order, weights)
+        set bleu_rg_work to 0
+        set bleu_rg_stop to last_order
+        if total < bleu_rg_stop then
+            set bleu_rg_stop to total
+        end
+        if bleu_rg_stop < first_order then
+            give back 0
+        end
+        set bleu_rg_order to first_order
+        while bleu_rg_order <= bleu_rg_stop
+            if weights[bleu_rg_order - first_order] > 0 then
+                set bleu_rg_work to bleu_rg_work + (total - bleu_rg_order + 1) * bleu_rg_order
+                if bleu_rg_work > MAX_NGRAM_WORK then
+                    _bleu_fail("cumulative n-gram work exceeds the limit of " + to_text(MAX_NGRAM_WORK))
+                end
+            end
+            set bleu_rg_order to bleu_rg_order + 1
+        end
+        give back bleu_rg_work
+    end
+
+    to _bleu_planned_work(total, max_n, weights)
+        give back _bleu_range_work(total, 1, max_n, weights)
+    end
+
+    to _bleu_reference_work(reference_tokens_list, candidate_length, first_order, last_order, weights)
+        set bleu_rw_work to 0
+        set bleu_rw_stop to last_order
+        if candidate_length < bleu_rw_stop then
+            set bleu_rw_stop to candidate_length
+        end
+        if bleu_rw_stop < first_order then
+            give back 0
+        end
+        for each bleu_rw_ref in reference_tokens_list
+            set bleu_rw_total to length(bleu_rw_ref)
+            set bleu_rw_order to first_order
+            while bleu_rw_order <= bleu_rw_stop
+                if weights[bleu_rw_order - first_order] > 0 then
+                    if bleu_rw_order <= bleu_rw_total then
+                        set bleu_rw_work to bleu_rw_work + (bleu_rw_total - bleu_rw_order + 1) * bleu_rw_order
+                        if bleu_rw_work > MAX_NGRAM_WORK then
+                            _bleu_fail("cumulative n-gram work exceeds the limit of " + to_text(MAX_NGRAM_WORK))
+                        end
+                    end
+                end
+                set bleu_rw_order to bleu_rw_order + 1
+            end
+        end
+        give back bleu_rw_work
+    end
+
+    to _bleu_guard_total_work(candidate_length, reference_tokens_list, first_order, last_order, weights)
+        set bleu_tw_candidate to _bleu_range_work(candidate_length, first_order, last_order, weights)
+        set bleu_tw_reference to _bleu_reference_work(reference_tokens_list, candidate_length, first_order, last_order, weights)
+        if bleu_tw_candidate + bleu_tw_reference > MAX_NGRAM_WORK then
+            _bleu_fail("cumulative n-gram work exceeds the limit of " + to_text(MAX_NGRAM_WORK))
+        end
+        give back bleu_tw_candidate + bleu_tw_reference
+    end
+
     to _bleu_tokens(value, options, label)
         set bleu_t_opts to _bleu_options(options)
         set bleu_t_lower to _bleu_lowercase(bleu_t_opts)
@@ -477,6 +539,7 @@ module ai_bleu_score
         set bleu_mp_opts to _bleu_options(bleu_mp_opts)
         set bleu_mp_candidate to _bleu_tokens(candidate, bleu_mp_opts, "candidate")
         set bleu_mp_refs to _bleu_references(references, bleu_mp_opts)
+        _bleu_guard_total_work(length(bleu_mp_candidate), bleu_mp_refs, bleu_mp_order, bleu_mp_order, [1])
         set bleu_mp_counts to _bleu_precision_counts(bleu_mp_candidate, bleu_mp_refs, bleu_mp_order)
         if bleu_mp_counts.total is 0 then
             give back 0
@@ -503,6 +566,7 @@ module ai_bleu_score
         set bleu_b_candidate to _bleu_tokens(candidate, bleu_b_opts, "candidate")
         set bleu_b_refs to _bleu_references(references, bleu_b_opts)
         set bleu_b_candidate_length to length(bleu_b_candidate)
+        _bleu_guard_total_work(bleu_b_candidate_length, bleu_b_refs, 1, bleu_b_max_n, bleu_b_weights)
         set bleu_b_reference_length to _bleu_reference_length(bleu_b_candidate_length, bleu_b_refs)
         set bleu_b_penalty to _bleu_bp(bleu_b_candidate_length, bleu_b_reference_length)
         if bleu_b_candidate_length is 0 then

@@ -44,6 +44,21 @@ preserved. `src/ai_bleu_score.rbl` is the canonical source and
   `_bleu_guard_work`. Both n-gram-key generation and display n-gram generation
   fail fast before allocating when the product of windows and order would
   exceed the bound. A single call can no longer drive an unbounded allocation.
+- Added `_bleu_planned_work`, a cumulative budget check used by `bleu_score`.
+  The per-order guard only bounded a single order; a long candidate with a high
+  `max_n` could still walk every individually in-limit order and perform
+  quadratic total work. The score now sums the weighted `windows * order` work
+  up front and fails fast once the total exceeds `MAX_NGRAM_WORK`. Zero-weight
+  orders are not counted, so selective-weight high-order scoring still works.
+- Extended the cumulative budget to reference n-grams via `_bleu_range_work`,
+  `_bleu_reference_work`, and `_bleu_guard_total_work`. The previous per-call
+  guard bounded each reference independently, so a long reference list could
+  still multiply reference work across entries. `bleu_score` now charges the
+  weighted candidate and reference `windows * order` work to one shared budget,
+  and `modified_precision` charges its single order the same way. Orders above
+  the candidate length are skipped because no reference work is performed for
+  them, so short candidates with high orders still return `0` instead of being
+  rejected for work they never do.
 - Token lists are length-checked against `MAX_TOKENS` before the copy loop, so
   an over-limit list is rejected immediately rather than duplicated first.
 - Numeric brevity penalties are now overflow-safe. The length ratio and
@@ -130,6 +145,30 @@ preserved. `src/ai_bleu_score.rbl` is the canonical source and
   reference list, followed by a successful call
 - 200 alternating rejected/accepted calls
 
+`tests/ai_bleu_score_slice3_regression_test.rbl` (9 tests):
+
+- control-whitespace (`\r`, `\n`, `\t`) tokenization and text/token agreement
+- exact matches scoring `1` for every order from 1 through 8
+- multi-reference clipping holding at orders 1 through 6 on a repeated corpus
+- option aliases (`max_order`, `n`, `weight`, `sep`) and numeric-string weights
+- custom and empty n-gram display separators
+- zero/non-zero brevity boundaries and finite sub-unit penalties
+- 50 rounds of varied failures across different shapes, each followed by a
+  successful call to prove the module remains usable
+- cumulative-work fast rejection for a 1,000-token candidate at `max_n` 1024,
+  plus successful selective-weight order-1000 scoring on the same input
+- maximum order 8 with an equal-length candidate and a 1025 rejection
+
+`tests/ai_bleu_score_slice3_reference_budget_test.rbl` (3 tests):
+
+- 20 long references at maximum order exceed the shared candidate+reference
+  budget and fail through both `bleu_score` (selective weight) and
+  `modified_precision`, followed by a successful call
+- 2,000 short references stay inside the shared budget and still score exactly
+  through `bleu_score`, `modified_precision`, and `brevity_penalty`
+- a one-token candidate at order 1024 with ten long references returns `0`
+  without charging reference work for orders that are never evaluated
+
 ## Slice 2 follow-up
 
 `tests/ai_bleu_score_slice2_edge_test.rbl` (6 tests) closes a few remaining
@@ -150,7 +189,7 @@ paths not covered by the earlier suites:
 
 - `rb lint` passes for the source files and all new `.rbl` test files.
 - `ops-core/verify.sh ai_bleu_score target-repo` (run from the ops root):
-  exit 0, 11 test files, 127 tests passing — 80 preserved plus 47 new.
+  exit 0, 13 test files, 139 tests passing — 80 preserved plus 59 new.
 - Existing `.rb` and `.rbl` source files remain byte-identical after the change.
 
 ## Known limitations
