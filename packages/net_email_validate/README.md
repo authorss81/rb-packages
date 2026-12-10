@@ -6,6 +6,10 @@ no C, Rust, or other FFI shims.
 
 Concept id: `net_net_email_validate`
 
+The canonical source is `src/net_email_validate.rbl`. The original
+`src/net_email_validate.rb` remains supported and is kept byte-compatible with
+the canonical module.
+
 ## Scope
 
 - An address is `local-part "@" domain`.
@@ -24,14 +28,42 @@ Concept id: `net_net_email_validate`
   converter such as `net_hostname_validate` before validating an
   internationalized domain.
 
+## Hardening and limits
+
+Slice 2 hardening keeps every earlier API and test while making malformed
+input handling explicit and bounded:
+
+- Every public function rejects non-text input (`nothing`, numbers, booleans,
+  lists, and records) without error.
+- `is_email` rejects C0 controls, DEL, C1 controls, Unicode whitespace, format
+  characters, and non-ASCII bytes anywhere in the raw input before trimming.
+  Only ASCII space padding at the edges is ignored.
+- `local_part_valid` accepts the complete RFC 5322 dot-atom `atext` set and
+  quoted strings built from printable ASCII plus `\` quoted-pairs. Bare
+  quotes, incomplete quoted-pairs, empty quoted strings, and non-printable
+  quoted content are rejected.
+- `domain_part_valid` accepts only LDH labels with legal interior hyphens.
+  Empty labels, leading or trailing dots, consecutive dots, leading or trailing
+  hyphens, underscores, and non-ASCII labels are rejected.
+- Limits are exact: 64 octets for a local part, 63 octets per DNS label, 253
+  octets for the domain, and 254 octets for the complete address.
+- `is_email` and `split_email` reject raw text longer than 65,536 characters
+  before repeated scanning. This is far above any legal address and any
+  practical ASCII padding, but keeps pathological multi-megabyte inputs from
+  doing unbounded work. `split_email` remains a structural helper and continues
+  to trim with Unicode-aware `text.trim`.
+
 ## Import
 
 ```redblue
 import net_email_validate
 ```
 
-The package ships `modules/net_email_validate.rb`, which resolves
+The package ships `modules/net_email_validate.rbl` and
+`modules/net_email_validate.rb`, either of which resolves
 `import net_email_validate` when tests or programs run from the package root.
+The repository-level `modules/` directory contains matching links for programs
+run from the workspace root.
 
 ## API
 
@@ -66,7 +98,8 @@ returns `{local: ..., domain: ...}`, or `nothing` when there is no local part
 or no domain. This is a structural split; use `is_email` for validation.
 Surrounding whitespace is trimmed with Redblue's Unicode-aware `text.trim`, so
 `split_email` is intentionally more permissive than `is_email`: it does not
-enforce ASCII-only input or reject control characters.
+enforce ASCII-only input or reject control characters. Raw input longer than
+65,536 characters is rejected with `nothing` before scanning.
 
 ```redblue
 net_email_validate.split_email("user@example.com")  // {local: "user", domain: "example.com"}
@@ -95,6 +128,27 @@ domain separately.
 net_email_validate.domain_part_valid("sub.example.com")  // yes
 net_email_validate.domain_part_valid("-example.com")     // no
 ```
+
+## Tests
+
+Run the canonical suite from the package root:
+
+```sh
+rb test tests/net_email_validate_test.rbl
+```
+
+The delta gate runs every `tests/*.rbl`, `tests/*.redblue`, and `tests/*.rb`
+file:
+
+```sh
+ops-core/verify.sh net_email_validate target-repo
+```
+
+The original `tests/net_email_validate_test.rb` suite is preserved unchanged.
+Slice 2 adds the canonical `tests/net_email_validate_test.rbl` smoke suite plus
+exhaustive hardening, specification, and bounded-stress suites covering every
+printable ASCII byte in local parts and DNS labels, all C0/DEL/C1 controls, the
+exact length boundaries, malformed separators, and oversized inputs.
 
 ## Attribution
 

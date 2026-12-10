@@ -11,6 +11,18 @@
 module net_email_validate
     constant NE_ATEXT to "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-/=?^_`{|}~"
 
+    // RFC 5321 path limits and RFC 1035 hostname limits. Named constants keep
+    // the boundary checks in one place and make the hardening tests readable.
+    constant NE_MAX_LOCAL_OCTETS to 64
+    constant NE_MAX_DOMAIN_OCTETS to 253
+    constant NE_MAX_LABEL_OCTETS to 63
+    constant NE_MAX_ADDRESS_OCTETS to 254
+
+    // Bound the raw text a caller can hand to the scanning helpers. A valid
+    // address is at most 254 octets; this leaves ample room for ASCII padding
+    // while preventing multi-megabyte inputs from being scanned repeatedly.
+    constant NE_MAX_RAW_INPUT_CHARS to 65536
+
     to ne_char_code(cc_character)
         set cc_bytes to bytes_from_text(cc_character)
         if length(cc_bytes) is 1 then
@@ -72,6 +84,9 @@ module net_email_validate
 
     to split_email(se_address)
         if not is_text(se_address) then
+            give back nothing
+        end
+        if length(se_address) > NE_MAX_RAW_INPUT_CHARS then
             give back nothing
         end
         set se_text to text.trim(se_address)
@@ -168,7 +183,7 @@ module net_email_validate
         if length(lpv_local) < 1 then
             give back no
         end
-        if length(lpv_local) > 64 then
+        if length(lpv_local) > NE_MAX_LOCAL_OCTETS then
             give back no
         end
         if not ne_is_ascii_text(lpv_local) then
@@ -182,7 +197,7 @@ module net_email_validate
 
     to ne_label_valid(lv_label)
         set lv_length to length(lv_label)
-        if lv_length < 1 or lv_length > 63 then
+        if lv_length < 1 or lv_length > NE_MAX_LABEL_OCTETS then
             give back no
         end
         if starts_with(lv_label, "-") then
@@ -217,7 +232,7 @@ module net_email_validate
             give back no
         end
         set dpv_length to length(dpv_domain)
-        if dpv_length < 1 or dpv_length > 253 then
+        if dpv_length < 1 or dpv_length > NE_MAX_DOMAIN_OCTETS then
             give back no
         end
         if starts_with(dpv_domain, ".") then
@@ -241,6 +256,9 @@ module net_email_validate
         if not is_text(ie_address) then
             give back no
         end
+        if length(ie_address) > NE_MAX_RAW_INPUT_CHARS then
+            give back no
+        end
         if ne_has_control_text(ie_address) then
             give back no
         end
@@ -251,7 +269,7 @@ module net_email_validate
         if length(ie_trimmed) is 0 then
             give back no
         end
-        if length(ie_trimmed) > 254 then
+        if length(ie_trimmed) > NE_MAX_ADDRESS_OCTETS then
             give back no
         end
         if not ne_is_ascii_text(ie_trimmed) then
