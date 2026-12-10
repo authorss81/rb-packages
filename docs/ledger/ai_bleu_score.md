@@ -130,11 +130,27 @@ preserved. `src/ai_bleu_score.rbl` is the canonical source and
   reference list, followed by a successful call
 - 200 alternating rejected/accepted calls
 
+## Slice 2 follow-up
+
+`tests/ai_bleu_score_slice2_edge_test.rbl` (6 tests) closes a few remaining
+paths not covered by the earlier suites:
+
+- integral floating-point orders (`2.0`, `3.0`) behaving exactly like the
+  corresponding integers across counting, precision, and scoring
+- text and token-list forms agreeing for the brevity penalty, including empty
+  candidates and closest-length selection with mixed reference lengths
+- the `weight` text alias with surrounding whitespace, plus zero-weight orders
+- opt-in lowercase folding applied to token-list candidates against text
+  references
+- per-reference clipping using the maximum single-reference count across mixed
+  reference lengths
+- `nothing` options falling back to defaults on every public entry point
+
 ## Verification
 
-- `rb lint` passes for the source files and all four new `.rbl` test files.
+- `rb lint` passes for the source files and all new `.rbl` test files.
 - `ops-core/verify.sh ai_bleu_score target-repo` (run from the ops root):
-  exit 0, 10 test files, 121 tests passing — 80 preserved plus 41 new.
+  exit 0, 11 test files, 127 tests passing — 80 preserved plus 47 new.
 - Existing `.rb` and `.rbl` source files remain byte-identical after the change.
 
 ## Known limitations
