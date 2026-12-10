@@ -33,6 +33,12 @@ even when the true norm exceeds the representable number range. A dot product or
 norm whose true result leaves the finite number range is rejected with a
 catchable error instead of leaking a non-finite value.
 
+`dot_product` first evaluates the direct compensated sum. If an intermediate
+product or partial sum overflows while the true sum is still finite, it retries
+with per-vector scaling, so extreme cancellation such as
+`dot_product([1e308, 1e308], [2, -1])` returns `1e308` instead of failing.
+A dot product whose true value leaves the finite range is still rejected.
+
 ## API
 
 ### `dot_product(first, second)`
@@ -143,6 +149,9 @@ rb test tests/ai_cosine_similarity_hardening_test.rbl
 rb test tests/ai_cosine_similarity_extra_hardening_test.rbl
 rb test tests/ai_cosine_similarity_edge_cases_test.rbl
 rb test tests/ai_cosine_similarity_spec_compliance_test.rbl
+rb test tests/ai_cosine_similarity_slice3_hardening_test.rbl
+rb test tests/ai_cosine_similarity_slice3_edge_test.rbl
+rb test tests/ai_cosine_similarity_slice3_stress_test.rbl
 rb test tests/ai_cosine_similarity_stress_test.rbl
 ```
 

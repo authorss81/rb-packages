@@ -1,12 +1,77 @@
-# ai_cosine_similarity — Slice 2 Hardening Ledger
+# ai_cosine_similarity — Slice 3 Hardening Ledger
 
-Package: `packages/ai_cosine_similarity` (pkg-ai-128)
+Package: `packages/ai_cosine_similarity` (pkg-ai-181)
 Concept: `ai_ai_cosine_similarity`
 
-Scope: implement and harden the pure-Redblue vector cosine similarity package
-with edge-case handling, malformed-input rejection, spec-compliance coverage,
-and bounded stress tests. No C/Rust FFI, host process, placeholder, or TODO was
-introduced.
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and bounded stress testing. Every existing public API, source
+function, and test assertion from the Slice 2 snapshot is preserved unchanged.
+The package remains pure Redblue with no FFI, native shims, external processes,
+placeholders, or TODOs. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 source change
+
+`src/ai_cosine_similarity.rbl`:
+
+- `dot_product` now falls back to a scale-aware computation when the direct
+  compensated loop raises a finite-range overflow on an intermediate product or
+  partial sum. The new `_acs_scaled_dot` helper normalizes each vector by its
+  largest component magnitude, accumulates the normalized dot with Kahan
+  compensation, and tries three multiplication orders before declaring true
+  overflow. Ordinary in-range inputs still use the original direct path, so
+  exact results such as `dot_product([1, 2, 3], [4, 5, 6]) is 32` are unchanged.
+- This recovers finite true sums that previously failed because only an
+  intermediate product overflowed. For example
+  `dot_product([1e308, 1e308], [2, -1])` now returns `1e308`,
+  `dot_product([1e308, 1e308], [1e308, -1e308])` returns `0`, and
+  `dot_product([1e308, 1e308], [2, -2])` returns `0`.
+- Genuine overflow is still rejected with the same catchable package error:
+  `dot_product([1e308, 1e308], [2, 2])`,
+  `dot_product([-1e308, -1e308], [2, 2])`, and
+  `dot_product([1.7e308], [2])` all raise.
+- Validation order is unchanged: non-list, empty, oversized, malformed, and
+  length-mismatched vectors still fail before any numeric work.
+
+## Slice 3 tests
+
+- `tests/ai_cosine_similarity_slice3_hardening_test.rbl` — 13 additive tests:
+  extreme-scale cancellation recovery; finite results when only intermediate
+  products overflow; commutativity of the fallback; genuine overflow rejection
+  for positive, negative, and single-component cases; malformed-input ordering
+  around the fallback; vector-mode ranking ignoring pre-scored candidate fields;
+  candidate length mismatches at first/middle/last positions; raw-score limit
+  validation with empty input; recognized limit-alias precedence and rejected
+  list/record alias values; unknown option fields not masking invalid aliases;
+  empty/nested candidate vectors; extreme normalization and cosine-distance
+  identities; and failure isolation after a recovered overflow attempt.
+- `tests/ai_cosine_similarity_slice3_stress_test.rbl` — 3 bounded stress tests:
+  4,000-component catastrophic-cancellation dot product in both argument orders
+  plus a finite nonzero mixed-magnitude dot; 200 repeated fallback calls
+  alternating with expected overflow failures; and deterministic top-k ranking
+  over 600 extreme-magnitude candidates.
+- `tests/ai_cosine_similarity_slice3_edge_test.rbl` — 10 additional edge tests:
+  empty options and negative-zero limits; positional ranking indexes staying
+  independent of record metadata; a valid earlier candidate alias winning over
+  invalid later aliases; positive fractional subnormal limit rejection for both
+  vector and raw-score modes; subnormal and maximum-finite direction/identity
+  checks; maximum-finite raw-score truncation with stable ties; independent
+  limit/query validation on an empty corpus; limit-alias precedence that skips
+  `nothing` but honors zero; candidate alias fallback past `nothing`; and
+  vector-mode rejection of score-only records while ignoring pre-scored vector
+  records.
+
+## Verification
+
+- `rb test` for all nine test files: 113/113 passing (38 main + 12 hardening +
+  7 extra hardening + 13 edge cases + 5 stress + 12 spec compliance + 13 Slice 3
+  hardening + 3 Slice 3 stress + 10 Slice 3 edge), exit 0.
+- `rb lint` passes for the source and the new test files.
+- `ops-core/verify.sh ai_cosine_similarity target-repo` from the ops root:
+  exit 0 (9 test files).
+
+## Slice 2 baseline
+
+The following records the Slice 2 state that Slice 3 preserves.
 
 ## Repository state found
 

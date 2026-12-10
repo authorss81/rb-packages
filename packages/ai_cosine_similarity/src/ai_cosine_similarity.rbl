@@ -230,6 +230,73 @@ module ai_cosine_similarity
         give back _acs_truncate(acs_rs_ranked, acs_rs_limit)
     end
 
+    to _acs_scaled_dot(first, second)
+        set acs_sd_first_scale to _acs_max_abs(first)
+        set acs_sd_second_scale to _acs_max_abs(second)
+        if acs_sd_first_scale is 0 then
+            give back 0
+        end
+        if acs_sd_second_scale is 0 then
+            give back 0
+        end
+        set acs_sd_total to 0
+        set acs_sd_adjust to 0
+        set acs_sd_index to 0
+        while acs_sd_index < length(first)
+            set acs_sd_left to first[acs_sd_index] / acs_sd_first_scale
+            set acs_sd_right to second[acs_sd_index] / acs_sd_second_scale
+            set acs_sd_product to acs_sd_left * acs_sd_right
+            set acs_sd_y to acs_sd_product - acs_sd_adjust
+            set acs_sd_next to acs_sd_total + acs_sd_y
+            set acs_sd_adjust to (acs_sd_next - acs_sd_total) - acs_sd_y
+            set acs_sd_total to acs_sd_next
+            set acs_sd_index to acs_sd_index + 1
+        end
+        if acs_sd_total is 0 then
+            give back 0
+        end
+        set acs_sd_candidate to nothing
+        set acs_sd_ok to no
+        try
+            set acs_sd_candidate to (acs_sd_first_scale * acs_sd_second_scale) * acs_sd_total
+            set acs_sd_ok to yes
+        catch acs_sd_problem
+            set acs_sd_ok to no
+        end
+        if acs_sd_ok is yes then
+            if _acs_is_finite_number(acs_sd_candidate) then
+                give back acs_sd_candidate
+            end
+        end
+        set acs_sd_candidate to nothing
+        set acs_sd_ok to no
+        try
+            set acs_sd_candidate to (acs_sd_first_scale * acs_sd_total) * acs_sd_second_scale
+            set acs_sd_ok to yes
+        catch acs_sd_problem
+            set acs_sd_ok to no
+        end
+        if acs_sd_ok is yes then
+            if _acs_is_finite_number(acs_sd_candidate) then
+                give back acs_sd_candidate
+            end
+        end
+        set acs_sd_candidate to nothing
+        set acs_sd_ok to no
+        try
+            set acs_sd_candidate to (acs_sd_second_scale * acs_sd_total) * acs_sd_first_scale
+            set acs_sd_ok to yes
+        catch acs_sd_problem
+            set acs_sd_ok to no
+        end
+        if acs_sd_ok is yes then
+            if _acs_is_finite_number(acs_sd_candidate) then
+                give back acs_sd_candidate
+            end
+        end
+        give back _acs_fail("dot product is outside the finite number range")
+    end
+
     to dot_product(first, second)
         set acs_dp_pair to _acs_pair(first, second)
         set acs_dp_first to acs_dp_pair[0]
@@ -237,18 +304,25 @@ module ai_cosine_similarity
         set acs_dp_total to 0
         set acs_dp_adjust to 0
         set acs_dp_index to 0
-        while acs_dp_index < length(acs_dp_first)
-            set acs_dp_product to acs_dp_first[acs_dp_index] * acs_dp_second[acs_dp_index]
-            set acs_dp_y to acs_dp_product - acs_dp_adjust
-            set acs_dp_next to acs_dp_total + acs_dp_y
-            set acs_dp_adjust to (acs_dp_next - acs_dp_total) - acs_dp_y
-            set acs_dp_total to acs_dp_next
-            set acs_dp_index to acs_dp_index + 1
+        set acs_dp_ok to yes
+        try
+            while acs_dp_index < length(acs_dp_first)
+                set acs_dp_product to acs_dp_first[acs_dp_index] * acs_dp_second[acs_dp_index]
+                set acs_dp_y to acs_dp_product - acs_dp_adjust
+                set acs_dp_next to acs_dp_total + acs_dp_y
+                set acs_dp_adjust to (acs_dp_next - acs_dp_total) - acs_dp_y
+                set acs_dp_total to acs_dp_next
+                set acs_dp_index to acs_dp_index + 1
+            end
+        catch acs_dp_problem
+            set acs_dp_ok to no
         end
-        if not _acs_is_finite_number(acs_dp_total) then
-            give back _acs_fail("dot product is outside the finite number range")
+        if acs_dp_ok is yes then
+            if _acs_is_finite_number(acs_dp_total) then
+                give back acs_dp_total
+            end
         end
-        give back acs_dp_total
+        give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
     end
 
     to vector_norm(vector)
