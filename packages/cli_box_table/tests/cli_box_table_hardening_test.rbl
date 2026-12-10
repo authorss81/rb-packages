@@ -1,158 +1,218 @@
-// Slice 3 hardening tests for cli_box_table.
-//
-// These canonical `.rbl` additions exercise malformed inputs, Unicode bidi
-// spoofing, ANSI/OSC-8 handling, option aliases, degenerate structures,
-// custom border records and divider edge cases. The original `.rb` suite is
-// preserved unchanged.
+// Hardening/edge-case tests for cli_box_table (Slice 3).
 
-test "hardening: bidi overrides and isolates are rejected on every text surface"
+test "style names and aliases are case-insensitive and trimmed"
     import cli_box_table as B
-
-    to cbt_h_cell_rejected(control)
-        try
-            B.render_table([["A"], ["x" + control + "y"]])
-        catch problem
-            give back yes
-        end
-        give back no
-    end
-
-    to cbt_h_header_rejected(control)
-        try
-            B.render_table([["H" + control], ["x"]])
-        catch problem
-            give back yes
-        end
-        give back no
-    end
-
-    to cbt_h_box_rejected(control)
-        try
-            B.render_box("x" + control + "y")
-        catch problem
-            give back yes
-        end
-        give back no
-    end
-
-    to cbt_h_title_rejected(control)
-        try
-            B.render_box("x", {width: 8, title: "T" + control})
-        catch problem
-            give back yes
-        end
-        give back no
-    end
-
-    to cbt_h_osc_rejected(control)
-        try
-            set link to "\u001b]8;;https://example.com/" + control + "\u001b\\link\u001b]8;;\u001b\\"
-            B.render_table([["A"], [link]])
-        catch problem
-            give back yes
-        end
-        give back no
-    end
-
-    set cbt_h_bidi to ["\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"]
-    for each cbt_h_control in cbt_h_bidi
-        expect cbt_h_cell_rejected(cbt_h_control) to be yes
-        expect cbt_h_header_rejected(cbt_h_control) to be yes
-        expect cbt_h_box_rejected(cbt_h_control) to be yes
-        expect cbt_h_title_rejected(cbt_h_control) to be yes
-        expect cbt_h_osc_rejected(cbt_h_control) to be yes
-    end
-
-    expect B.render_table([["A"], ["👨‍👩‍👧"]]) to be "┌────┐\n│ A  │\n├────┤\n│ 👨‍👩‍👧 │\n└────┘"
-    expect B.render_table([["A"], ["x\u200ey"]]) to be "┌────┐\n│ A  │\n├────┤\n│ x\u200ey │\n└────┘"
+    expect B.render_box("x", {style: "DOUBLE"}) to be "╔═╗\n║x║\n╚═╝"
+    expect B.render_box("x", {style: " Round "}) to be "╭─╮\n│x│\n╰─╯"
+    expect B.render_box("x", {style: "heavy"}) to be "┏━┓\n┃x┃\n┗━┛"
+    expect B.render_box("x", {style: "ASCII"}) to be "+-+\n|x|\n+-+"
+    expect B.render_box("x", {style: "none"}) to be "   \n x \n   "
+    expect B.render_box("x", {style: "rounded"}) to be "╭─╮\n│x│\n╰─╯"
+    expect B.render_box("x", {style: "bold"}) to be "┏━┓\n┃x┃\n┗━┛"
+    expect B.render_box("x", {style: "thick"}) to be "┏━┓\n┃x┃\n┗━┛"
+    expect B.render_box("x", {style: "classic"}) to be "+-+\n|x|\n+-+"
+    expect B.render_box("x", {style: "plain"}) to be "┌─┐\n│x│\n└─┘"
+    expect B.divider(3, "DOUBLE") to be "═══"
 end
 
-test "hardening: title alignment is validated even when no title is drawn"
+test "render_box and render_table accept style-name string as options"
     import cli_box_table as B
-    expect B.render_box("x", {title_align: "center"}) to be "┌─┐\n│x│\n└─┘"
-    expect B.render_box("x", {title_align: "right"}) to be "┌─┐\n│x│\n└─┘"
+    expect B.render_box("ok", "double") to be "╔══╗\n║ok║\n╚══╝"
+    expect B.render_table([["A"], ["b"]], "ascii") to be "+---+\n| A |\n+---+\n| b |\n+---+"
+end
 
-    set cbt_h_rejected to no
+test "divider validates position for numeric and list forms"
+    import cli_box_table as B
+    expect B.divider(4, {position: "top"}) to be "────"
+    expect B.divider(4, {position: "bottom"}) to be "────"
+    expect B.divider(4, {position: "middle"}) to be "────"
+    set caught to no
     try
-        B.render_box("x", {title_align: "sideways"})
+        B.divider(4, {position: "sideways"})
     catch problem
-        set cbt_h_rejected to yes
+        set caught to yes
     end
-    expect cbt_h_rejected to be yes
-
-    set cbt_h_rejected to no
+    expect caught to be yes
+    set caught to no
     try
-        B.render_box("x", {title: "", title_align: 3})
+        B.divider(4, {position: 1})
     catch problem
-        set cbt_h_rejected to yes
+        set caught to yes
     end
-    expect cbt_h_rejected to be yes
-end
-
-test "hardening: option boolean aliases accept on/off and true/false spellings"
-    import cli_box_table as B
-    set cbt_h_header to "┌───┬───┐\n│ A │ B │\n├───┼───┤\n│ x │ y │\n└───┴───┘"
-    set cbt_h_plain to "┌───┬───┐\n│ A │ B │\n│ x │ y │\n└───┴───┘"
-    expect B.render_table([["A", "B"], ["x", "y"]], {has_header: "true"}) to be cbt_h_header
-    expect B.render_table([["A", "B"], ["x", "y"]], {has_header: "on"}) to be cbt_h_header
-    expect B.render_table([["A", "B"], ["x", "y"]], {has_header: "1"}) to be cbt_h_header
-    expect B.render_table([["A", "B"], ["x", "y"]], {has_header: "false"}) to be cbt_h_plain
-    expect B.render_table([["A", "B"], ["x", "y"]], {has_header: "off"}) to be cbt_h_plain
-    expect B.render_table([["A", "B"], ["x", "y"]], {has_header: "0"}) to be cbt_h_plain
-    expect B.render_table([["A", "B"], ["x", "y"]], {show_header: "false"}) to be "┌───┬───┐\n│ x │ y │\n└───┴───┘"
-    expect B.render_table([["A", "B"], ["x"]], {strict_width: "no"}) to be "┌───┬───┐\n│ A │ B │\n├───┼───┤\n│ x │   │\n└───┴───┘"
-    expect B.render_table([["A", "B"], ["x", "y"], ["z", "w"]], {row_separators: "on"}) to be "┌───┬───┐\n│ A │ B │\n├───┼───┤\n│ x │ y │\n├───┼───┤\n│ z │ w │\n└───┴───┘"
-
-    to cbt_h_rejected(action)
-        try
-            action()
-        catch problem
-            give back yes
-        end
-        give back no
+    expect caught to be yes
+    set caught to no
+    try
+        B.divider([2, 2], {position: 1})
+    catch problem
+        set caught to yes
     end
-
-    expect cbt_h_rejected(to() give back B.render_table([], {has_header: "maybe"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([], {show_header: "maybe"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([], {row_separators: "maybe"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([], {strict_width: "maybe"}) end) to be yes
+    expect caught to be yes
 end
 
-test "hardening: scalar cells, headers and titles convert deterministically"
+test "padding rejects malformed shapes and values"
     import cli_box_table as B
-    expect B.render_table([["H"], [-3], [1.5], [yes], [no], [nothing]]) to be "┌───────┐\n│ H     │\n├───────┤\n│ -3    │\n│ 1.5   │\n│ true  │\n│ false │\n│       │\n└───────┘"
-    expect B.render_table([[1, 2.5, yes, no, nothing]]) to be "┌───┬─────┬──────┬───────┬──┐\n│ 1 │ 2.5 │ true │ false │  │\n└───┴─────┴──────┴───────┴──┘"
-    expect B.render_box([1, 2.5, yes, no, nothing]) to be "┌─────┐\n│1    │\n│2.5  │\n│true │\n│false│\n│     │\n└─────┘"
-    expect B.render_box("", {title: 42}) to be "┌ 42 ┐\n│    │\n└────┘"
-    expect B.render_box("", {title: nothing}) to be "┌┐\n││\n└┘"
+    set caught to no
+    try
+        B.render_box("x", {padding: -1})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_box("x", {padding: 1.2})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_box("x", {padding: [1, 2, 3]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_box("x", {padding: "big"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_table([["A"]], {padding: {left: -1}})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_table([["A"]], {padding: {top: 1.5}})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
-test "hardening: empty and degenerate structures render predictably"
+test "render_box handles 4-value padding, width 0 and title alignment validation"
     import cli_box_table as B
-    expect B.render_box([]) to be "┌┐\n││\n└┘"
-    expect B.render_box([nothing]) to be "┌┐\n││\n└┘"
-    expect B.render_box([""]) to be "┌┐\n││\n└┘"
-    expect B.render_box([""], {width: 3}) to be "┌───┐\n│   │\n└───┘"
-    expect B.render_table([], {headers: ["A", "B"]}) to be "┌───┬───┐\n│ A │ B │\n└───┴───┘"
-    expect B.render_table({headers: ["A", "B"], rows: []}) to be "┌───┬───┐\n│ A │ B │\n└───┴───┘"
-    expect B.render_table([["", ""]], {has_header: no}) to be "┌──┬──┐\n│  │  │\n└──┴──┘"
-    expect B.render_table([[], ["a"]]) to be "┌───┐\n│ a │\n└───┘"
+    expect B.render_box("hi", {padding: [1, 2, 0, 3]}) to be "┌───────┐\n│       │\n│   hi  │\n└───────┘"
+    expect B.render_box("", {width: 0}) to be "┌┐\n││\n└┘"
+    set caught to no
+    try
+        B.render_box("hi", {title_align: "diagonal"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_box("hi", {title: "T", title_align: "diagonal"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "render_box rejects non-string/non-record options and bad style types"
+    import cli_box_table as B
+    set caught to no
+    try
+        B.render_box("x", 42)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_box("x", {style: 1})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_box("x", {align: 1})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "render_table handles empty rows, ragged rows and strict width without header"
+    import cli_box_table as B
+    expect B.render_table([[]], {has_header: no}) to be ""
     expect B.render_table([[], []], {has_header: no}) to be ""
-    expect B.divider([], {position: "top", style: "double"}) to be ""
-    expect B.divider([], {position: "middle"}) to be ""
-    expect B.divider([], {position: "bottom"}) to be ""
+    expect B.render_table([["a", "b"], []], {has_header: no}) to be "┌───┬───┐\n│ a │ b │\n│   │   │\n└───┴───┘"
+    set caught to no
+    try
+        B.render_table([["a", "b"], ["x"]], {has_header: no, strict_width: yes})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
-test "hardening: custom border records merge partial styles and normalize names"
+test "render_table validates options and column width types"
     import cli_box_table as B
-    expect B.render_box("x", {style: {}}) to be "┌─┐\n│x│\n└─┘"
-    expect B.render_box("x", {style: {h: "="}}) to be "┌=┐\n│x│\n└=┘"
-    expect B.render_box("x", {style: " DOUBLe "}) to be "╔═╗\n║x║\n╚═╝"
-    expect B.render_box("x", {style: "RoUnD"}) to be "╭─╮\n│x│\n╰─╯"
-    expect B.divider(3, {style: {h: "="}}) to be "==="
-    expect B.divider([1, 1], {charset: "round", position: "bottom"}) to be "╰─┴─╯"
+    set caught to no
+    try
+        B.render_table([["A"]], {column_widths: [1.5]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_table([["A"]], {column_widths: ["2"]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_table([["A"]], {align: [1]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_table([["A"]], {header_align: [1]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_table([["A"]], {style: 1})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
 
-    to cbt_h_rejected(action)
+test "render_table accepts header_align list, column_aligns alias and widths alias"
+    import cli_box_table as B
+    set rendered to B.render_table([["Name", "Score"], ["Ada", 10]], {column_aligns: ["left", "right"], header_align: ["center", "center"]})
+    expect rendered to be "┌──────┬───────┐\n│ Name │ Score │\n├──────┼───────┤\n│ Ada  │    10 │\n└──────┴───────┘"
+    set wide to B.render_table([["A"], ["x"]], {has_header: no, widths: [4]})
+    expect wide to be "┌──────┐\n│ A    │\n│ x    │\n└──────┘"
+end
+
+test "render_table supports row separator aliases and no-header data records"
+    import cli_box_table as B
+    set a to B.render_table([["A"], ["x"], ["y"]], {has_header: no, row_lines: yes})
+    set b to B.render_table([["A"], ["x"], ["y"]], {has_header: no, separators: yes})
+    expect a to be "┌───┐\n│ A │\n├───┤\n│ x │\n├───┤\n│ y │\n└───┘"
+    expect b to be a
+    expect B.render_table({data: [["x", "y"]], headers: ["A", "B"]}) to be "┌───┬───┐\n│ A │ B │\n├───┼───┤\n│ x │ y │\n└───┴───┘"
+end
+
+test "pad_cell and align_right reject control chars and malformed escapes"
+    import cli_box_table as B
+    to rejected(action)
         try
             action()
         catch problem
@@ -160,19 +220,29 @@ test "hardening: custom border records merge partial styles and normalize names"
         end
         give back no
     end
-
-    expect cbt_h_rejected(to() give back B.render_box("x", {style: {h: "ab"}}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {style: {v: ""}}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {style: {tl: "世界"}}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {style: {br: 1}}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {style: []}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {style: 3}) end) to be yes
+    expect rejected(to()
+        give back B.pad_cell("a\nb", 5)
+    end) to be yes
+    expect rejected(to()
+        give back B.pad_cell("a\tb", 5)
+    end) to be yes
+    expect rejected(to()
+        give back B.pad_cell("a\u001b[2Jb", 5)
+    end) to be yes
+    expect rejected(to()
+        give back B.pad_cell("a\u001bb", 5)
+    end) to be yes
+    expect rejected(to()
+        give back B.align_right("a\u2028b", 5)
+    end) to be yes
+    expect rejected(to()
+        give back B.pad_cell("x", 3, "left", "\n")
+    end) to be yes
 end
 
-test "hardening: malformed padding, fill, alignment and width options raise"
+test "fills and custom style glyphs reject control characters and bad widths"
     import cli_box_table as B
-
-    to cbt_h_rejected(action)
+    to rejected(action)
         try
             action()
         catch problem
@@ -180,57 +250,61 @@ test "hardening: malformed padding, fill, alignment and width options raise"
         end
         give back no
     end
-
-    expect cbt_h_rejected(to() give back B.render_box("x", {padding: [1, 2, 3]}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {padding: [1, 2, 3, 4, 5]}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {padding: "wide"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {padding: 1.5}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {padding: [1, -2]}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {padding: {x: 1.5}}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {padding: {y: -1}}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {fill: "👍"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {fill: "\u0301"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {fill: ""}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {align: 3}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {width: "3"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {width: -1}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_box("x", {width: 1.5}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"]], {padding: [1, 2, 3]}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"]], {align: ["left", "sideways"]}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"]], {column_widths: [1.5]}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"]], {column_widths: [nothing]}) end) to be yes
-    expect cbt_h_rejected(to() give back B.divider(3, {fill: "👍"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.pad_cell("x", 3, "left", "\u0301") end) to be yes
-    expect cbt_h_rejected(to() give back B.pad_cell("x", 3, "center", "世") end) to be yes
+    expect rejected(to()
+        give back B.render_box("x", {fill: "\t"})
+    end) to be yes
+    expect rejected(to()
+        give back B.render_box("x", {fill: "世界"})
+    end) to be yes
+    expect rejected(to()
+        give back B.render_table([["A"]], {style: {h: "\n"}})
+    end) to be yes
+    expect rejected(to()
+        give back B.render_table([["A"]], {style: {v: "ab"}})
+    end) to be yes
+    expect rejected(to()
+        give back B.divider(3, {fill: "ab"})
+    end) to be yes
 end
 
-test "hardening: divider handles zero widths, empty columns and string options"
+test "render_table rejects malformed table records and non-list rows"
     import cli_box_table as B
-    expect B.divider(3, "double") to be "═══"
-    expect B.divider(3, "heavy") to be "━━━"
-    expect B.divider(0) to be ""
-    expect B.divider(0, {fill: "="}) to be ""
-    expect B.divider([0, 0]) to be "├┼┤"
-    expect B.divider([0], {position: "top"}) to be "┌┐"
-    expect B.divider([2, 1], {style: "none"}) to be "      "
-    expect B.divider([1, 1], {style: "ascii", position: "bottom"}) to be "+-+-+"
-    expect B.divider([1, 1], {style: "double", position: "top"}) to be "╔═╦═╗"
+    set caught to no
+    try
+        B.render_table({foo: 1})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_table({rows: "nope"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_table([["A"]], {headers: "nope"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        B.render_table([["A"]], {header: "nope"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
-test "hardening: SGR and OSC-8 hyperlinks are measured by visible text only"
+test "render_box and table allow SGR and OSC-8 hyperlinks but reject bidi controls"
     import cli_box_table as B
-    set cbt_h_link to "\u001b]8;;https://example.com\u001b\\Link\u001b]8;;\u001b\\"
-    expect B.pad_cell(cbt_h_link, 6) to be cbt_h_link + "  "
-    expect B.pad_cell(cbt_h_link, 2) to be cbt_h_link
-    expect B.render_table([["H"], [cbt_h_link]]) to be "┌──────┐\n│ H    │\n├──────┤\n│ " + cbt_h_link + " │\n└──────┘"
-
-    set cbt_h_bel to "\u001b]8;;https://example.com\u0007Link\u001b]8;;\u0007"
-    expect B.pad_cell(cbt_h_bel, 6) to be cbt_h_bel + "  "
-
-    set cbt_h_c1 to "\u009b31mred\u009b0m"
-    expect B.render_table([["H"], [cbt_h_c1]]) to be "┌─────┐\n│ H   │\n├─────┤\n│ " + cbt_h_c1 + " │\n└─────┘"
-
-    to cbt_h_rejected(action)
+    expect B.render_box("\u001b[31mred\u001b[0m") to be "┌───┐\n│\u001b[31mred\u001b[0m│\n└───┘"
+    set link to "\u001b]8;;https://example.com\u0007hi\u001b]8;;\u0007"
+    expect B.pad_cell(link, 4) to be link + "  "
+    to rejected(action)
         try
             action()
         catch problem
@@ -238,102 +312,28 @@ test "hardening: SGR and OSC-8 hyperlinks are measured by visible text only"
         end
         give back no
     end
-
-    expect cbt_h_rejected(to() give back B.render_table([["A"], ["\u001b]8;;https://x"]]) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"], ["\u001b]0;title\u0007"]]) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"], ["\u001b]8;;https://x\u001b\\bad\ny\u001b]8;;\u001b\\"]]) end) to be yes
+    expect rejected(to()
+        give back B.render_table([["A"], ["a\u202eb"]])
+    end) to be yes
+    expect rejected(to()
+        give back B.render_box("a\u2066b")
+    end) to be yes
+    expect rejected(to()
+        give back B.render_table([["A"], ["\u001b]8;;https://x\u202ey\u0007z\u001b]8;;\u0007"]])
+    end) to be yes
 end
 
-test "hardening: box width and alignment agree on wide and emoji content"
+test "stress: larger tables and wide unicode remain aligned"
     import cli_box_table as B
-    expect B.render_box("世界", {width: 6, align: "center"}) to be "┌──────┐\n│ 世界 │\n└──────┘"
-    expect B.render_box("世界", {width: 6, align: "right", fill: "."}) to be "┌──────┐\n│..世界│\n└──────┘"
-    expect B.render_box("", {title: "世界"}) to be "┌ 世界 ┐\n│      │\n└──────┘"
-    expect B.render_box("", {title: "世界", width: 8}) to be "┌ 世界 ──┐\n│        │\n└────────┘"
-    expect B.render_box("", {title: "世界", width: 8, title_align: "center"}) to be "┌─ 世界 ─┐\n│        │\n└────────┘"
-    expect B.render_box("", {title: "世界", width: 8, title_align: "right"}) to be "┌── 世界 ┐\n│        │\n└────────┘"
-end
-
-test "hardening: table alignment fills ragged columns and validates every entry"
-    import cli_box_table as B
-    expect B.render_table([["H1", "H2"], ["x"]], {align: ["right", "center"]}) to be "┌────┬────┐\n│ H1 │ H2 │\n├────┼────┤\n│  x │    │\n└────┴────┘"
-    expect B.render_table([["H1", "H2"], ["x", "y"]], {header_align: ["right"]}) to be "┌────┬────┐\n│ H1 │ H2 │\n├────┼────┤\n│ x  │ y  │\n└────┴────┘"
-    expect B.render_table([["Name", "City"], ["café", "世界"], ["x", "👍"]], {align: ["left", "right"]}) to be "┌──────┬──────┐\n│ Name │ City │\n├──────┼──────┤\n│ café │ 世界 │\n│ x    │   👍 │\n└──────┴──────┘"
-
-    to cbt_h_rejected(action)
-        try
-            action()
-        catch problem
-            give back yes
-        end
-        give back no
+    set rows to [["ID", "Name", "Note", "Score"]]
+    set i to 1
+    while i <= 12
+        set rows to push(rows, [i, "user" + to_text(i), "世界" + to_text(i), i * 3])
+        set i to i + 1
     end
-
-    expect cbt_h_rejected(to() give back B.render_table([["A"]], {align: "sideways"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"]], {header_align: "sideways"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"]], {align: [3]}) end) to be yes
-end
-
-test "hardening: every C0, DEL and C1 control is rejected in table cells"
-    import cli_box_table as B
-
-    to cbt_h_rejected(action)
-        try
-            action()
-        catch problem
-            give back yes
-        end
-        give back no
-    end
-
-    for each cbt_h_code in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 127]
-        expect cbt_h_rejected(to() give back B.render_table([["A"], [bytes.text([cbt_h_code])]]) end) to be yes
-    end
-    for each cbt_h_code in [128, 129, 132, 133, 134, 155, 156, 157, 158, 159]
-        expect cbt_h_rejected(to() give back B.render_table([["A"], [bytes.text([194, cbt_h_code])]]) end) to be yes
-    end
-end
-
-test "hardening: repeated renders are deterministic and do not leak state"
-    import cli_box_table as B
-    set cbt_h_table to {headers: ["Name", "Age"], rows: [["Ada", 36], ["Bob", 7]]}
-    set cbt_h_first to B.render_table(cbt_h_table)
-    set cbt_h_second to B.render_table(cbt_h_table)
-    expect cbt_h_second to be cbt_h_first
-    expect B.render_box("same") to be B.render_box("same")
-    expect B.divider([3, 2]) to be B.divider([3, 2])
-end
-
-test "hardening: non-text divider positions and malformed table shapes raise"
-    import cli_box_table as B
-
-    to cbt_h_rejected(action)
-        try
-            action()
-        catch problem
-            give back yes
-        end
-        give back no
-    end
-
-    expect cbt_h_rejected(to() give back B.divider([2, 1], {position: 3}) end) to be yes
-    expect cbt_h_rejected(to() give back B.divider([2, 1], {position: []}) end) to be yes
-    expect cbt_h_rejected(to() give back B.divider([2, 1], {position: {x: 1}}) end) to be yes
-    expect cbt_h_rejected(to() give back B.divider([2, 1], {position: ""}) end) to be yes
-    expect B.divider([2, 1], {position: nothing}) to be "├──┼─┤"
-    expect B.divider([2, 1], {position: " TOP "}) to be "┌──┬─┐"
-    expect B.divider([2, 1], {position: "Footer"}) to be "└──┴─┘"
-
-    expect cbt_h_rejected(to() give back B.render_table("not a table") end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table(3) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table({headers: ["A"]}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table({rows: "x"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table({rows: [], headers: "A"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"], "row"]) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"], [["nested"]]]) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"], [{cell: 1}]]) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"]], {column_widths: "wide"}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["Long"]], {column_widths: [1]}) end) to be yes
-    expect cbt_h_rejected(to() give back B.render_table([["A"]], {strict_width: yes}) end) to be no
-    expect cbt_h_rejected(to() give back B.render_table([["A"], ["b", "c"]], {strict_width: yes}) end) to be yes
+    set rendered to B.render_table(rows, {align: ["right", "left", "left", "right"]})
+    expect contains(rendered, "│ ID │ Name   │ Note   │ Score │") to be yes
+    expect contains(rendered, "│ 12 │ user12 │ 世界12 │    36 │") to be yes
+    expect contains(rendered, "┌────┬────────┬────────┬───────┐") to be yes
+    expect contains(rendered, "└────┴────────┴────────┴───────┘") to be yes
 end

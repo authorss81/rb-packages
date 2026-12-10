@@ -184,18 +184,40 @@ remaining interaction coverage:
 - 512-column dividers and boxes stay bounded with the expected line count,
   width and corner glyphs.
 
+New canonical `tests/cli_box_table_slice3_guard_test.rbl` (8 tests) closes the
+remaining interaction gaps found while re-auditing the hardened source:
+
+- Titles that exactly fill the frame, right/left titles with no spare columns,
+  odd centre padding biasing to the right, natural title width, rejection of a
+  title wider than the content, and `title_align` validation without a title.
+- Numeric dividers still validate `position`/`where` while honouring `fill`
+  precedence and case/space-normalized `top`/`row` aliases; list positions,
+  numeric positions, unknown `where` and boolean widths fail catchably.
+- Explicit headers render alongside untouched data rows when `has_header` is
+  off, `show_header: no` hides them again, and header-only tables keep vertical
+  padding rows around the header.
+- Content made only of zero-width spaces or empty SGR sequences keeps a
+  zero-column frame, and a zero-width table with `padding: 0` stays aligned.
+- Box content rejects tab, vertical tab, form feed and DEL in both scalar and
+  list form, complementing the cell-level control sweep.
+- Column widths shorter than the table fall back to natural widths, while a
+  later undersized entry still fails, and alignment names normalize case and
+  whitespace with short lists falling back per column.
+- Malformed box/table containers, scalar record rows, non-list headers, record
+  fills and multi-character style glyphs all fail catchably.
+
 ## Verification
 
 - `bash ops-core/verify.sh cli_box_table target-repo` (run from the ops root):
-  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (10 test
-  file(s))` with 109/109 tests passing (40 original + 13 edge/spec + 14
+  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (11 test
+  file(s))` with 117/117 tests passing (40 original + 13 edge/spec + 14
   hardening + 5 more hardening + 7 stress + 3 slice3 hardening + 5 slice3 edge
-  + 7 slice3 paths + 5 slice3 remediation + 10 slice3 final). This `rb` build
-  takes a test file path rather than a tests directory, so the gate invokes
-  every suite file individually.
+  + 7 slice3 paths + 5 slice3 remediation + 10 slice3 final + 8 slice3 guard).
+  This `rb` build takes a test file path rather than a tests directory, so the
+  gate invokes every suite file individually.
 - `rb lint packages/cli_box_table/src/cli_box_table.rb` exits 0.
 - `rb lint` exits 0 for every canonical `.rbl` test file, including the new
-  `tests/cli_box_table_slice3_final_test.rbl`.
+  `tests/cli_box_table_slice3_guard_test.rbl`.
 
 No `[BLOCKED_BY_CORE]` items.
 
