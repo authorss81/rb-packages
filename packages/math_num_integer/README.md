@@ -132,6 +132,8 @@ rb test tests/math_num_integer_edge_test.rbl
 rb test tests/math_num_integer_slice2_hardening_test.rbl
 rb test tests/math_num_integer_slice2_extra_test.rbl
 rb test tests/math_num_integer_slice2_compliance_test.rbl
+rb test tests/math_num_integer_slice2_final_edge_test.rbl
+rb test tests/math_num_integer_slice2_matrix_edge_test.rbl
 rb test tests/math_num_integer_slice3_edge_test.rbl
 rb test tests/math_num_integer_slice3_hardening_extra_test.rbl
 rb test tests/math_num_integer_slice3_malformed_test.rbl
@@ -147,6 +149,16 @@ zero orientations, exact near-ceiling Bezout reconstruction, safe-ceiling lcm
 factor acceptance and overflow rejection, composite-modulus inverse references
 with signed residues, malformed boundary and fractional rejection across every
 entry point, and interleaved failure recovery.
+
+The Slice 2 final-edge suite covers zero operands that still validate both
+argument slots, ceiling zero/unit identities, negative-pair Bezout signs,
+reduce-then-overflow lcm rejection with a large shared factor, and pinned
+full-range and composite-modulus inverses with decimal-exact round trips.
+
+The Slice 2 matrix-edge suite pins signed-zero identities across every entry
+point, inverse-of-inverse round trips under signed moduli, the lcm overflow
+matrix across both orders and sign combinations with clean recovery, signed
+Bezout units at the safe ceiling, and zero/non-invertible modulus rejection.
 
 The Slice 3 suites add safe-ceiling factorisation, power-of-two,
 lcm accept/reject, negation-identity, modular-inverse range, malformed-payload,

@@ -353,3 +353,89 @@ https://github.com/rust-num/num-integer. Reference inverses and Bezout
 coefficients were independently generated with Python's `math.gcd` and an
 independent extended-Euclid implementation. This package remains an original
 pure Redblue implementation with no copied upstream source code and no FFI.
+
+# math_num_integer — Slice 2 Final Edge Addendum
+
+Package: `packages/math_num_integer` (pkg-math-186)
+Concept: `math_math_num_integer`
+
+Scope: final Slice 2 hardening pass. The existing canonical `.rbl` source and
+`.rb` mirror were re-verified and left unchanged; no public API, valid-input
+result, error path, or earlier test file was removed or weakened. The package
+remains pure Redblue with no C/Rust FFI, native shims, external processes,
+placeholders, or TODOs.
+
+## New test suite
+
+`tests/math_num_integer_slice2_final_edge_test.rbl` — 5 tests:
+
+- zero operands still validate BOTH argument slots across `gcd`, `lcm`,
+  `extended_gcd`, and `gcd_lcm`, with valid zero identities afterwards;
+- safe-ceiling zero and unit identities for `gcd`, `lcm`, `extended_gcd`, and
+  `mod_inverse`, including `gcd(0, 0)`-adjacent orientations;
+- negative-pair Bezout signs for `(-240, -46)` and the ceiling neighbours
+  `(-(2^53 - 1), -(2^53 - 2))`, plus pinned composite and full-range inverses
+  with decimal-exact product identities;
+- a reduce-then-overflow `lcm` path where `gcd(3 * 2^51, 2 * 2^52)` is large
+  but the final multiple exceeds the safe ceiling, checked through `lcm` and
+  `gcd_lcm` on both argument orders and sign combinations;
+- pinned inverses for `2^53 - 3` and `2^53 - 2` modulo `2^53 - 1`, inverse-of-
+  inverse round trips, unit-residue cases, and rejection of a shared-factor
+  value.
+
+## Verification (Slice 2 Final Edge)
+
+- `bash ops-core/verify.sh math_num_integer target-repo` (run from the ops
+  workspace root): exit 0,
+  `[PASS] Package 'math_num_integer' passed delta verification (17 test file(s))`.
+- `rb lint` and `rb format --check` on the new suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution (Slice 2 Final Edge)
+
+The gcd, lcm, and extended-gcd semantics continue to follow the battle-proven
+`num-integer` crate (MIT OR Apache-2.0),
+https://github.com/rust-num/num-integer. Reference inverses were independently
+generated with Python's `math.gcd` and an independent extended-Euclid
+implementation. This package remains an original pure Redblue implementation
+with no copied upstream source code and no FFI.
+
+# math_num_integer — Slice 2 Matrix Edge Addendum
+
+Package: `packages/math_num_integer` (pkg-math-186)
+Concept: `math_math_num_integer`
+
+Scope: additional Slice 2 edge hardening. Existing source, mirrors, and test
+files were preserved unchanged; this pass is purely additive and introduces no
+FFI, shims, placeholders, or TODOs.
+
+## New test suite
+
+`tests/math_num_integer_slice2_matrix_edge_test.rbl` — 5 tests:
+
+- signed-zero and zero identities across `gcd`, `lcm`, `extended_gcd`,
+  `gcd_lcm`, and `is_coprime`, including the `extended_gcd(0, 0)` record;
+- modular inverse round trips under both positive and negative moduli, with
+  canonical range assertions and decimal-exact residue products;
+- an lcm overflow matrix covering both argument orders and sign combinations
+  through `lcm` and `gcd_lcm`, followed by accepted boundary recovery;
+- signed unit Bezout reconstruction for `±1` pairs and ceiling-neighbour pairs;
+- zero-modulus and non-invertible-modulus matrix rejection with post-error
+  recovery and canonical inverse results.
+
+## Verification (Slice 2 Matrix Edge)
+
+- `bash ops-core/verify.sh math_num_integer target-repo` (run from the ops
+  workspace root): exit 0,
+  `[PASS] Package 'math_num_integer' passed delta verification (18 test file(s))`.
+- `rb lint` and `rb format --check` on the new suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution (Slice 2 Matrix Edge)
+
+The gcd, lcm, and extended-gcd semantics continue to follow the battle-proven
+`num-integer` crate (MIT OR Apache-2.0),
+https://github.com/rust-num/num-integer. Reference inverses were independently
+generated with Python's `math.gcd` and an independent extended-Euclid
+implementation. This package remains an original pure Redblue implementation
+with no copied upstream source code and no FFI.
