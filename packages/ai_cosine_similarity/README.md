@@ -160,6 +160,8 @@ rb test tests/ai_cosine_similarity_spec_compliance_test.rbl
 rb test tests/ai_cosine_similarity_slice3_hardening_test.rbl
 rb test tests/ai_cosine_similarity_slice3_edge_test.rbl
 rb test tests/ai_cosine_similarity_slice3_residual_test.rbl
+rb test tests/ai_cosine_similarity_slice3_contract_test.rbl
+rb test tests/ai_cosine_similarity_slice3_invariants_test.rbl
 rb test tests/ai_cosine_similarity_slice3_stress_test.rbl
 rb test tests/ai_cosine_similarity_stress_test.rbl
 ```

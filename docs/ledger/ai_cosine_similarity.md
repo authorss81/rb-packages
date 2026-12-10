@@ -96,14 +96,30 @@ iterations with isolation back to ordinary calls.
   vector-mode rejection of score-only records while ignoring pre-scored vector
   records.
 
+- `tests/ai_cosine_similarity_slice3_contract_test.rbl` — 8 additional contract
+  tests: empty query rejection before an empty corpus returns; zero-limit calls
+  still validating queries, candidates, and raw scores; raw score records with
+  vector payloads ranking by score rather than vector mode; maximum-finite norm
+  acceptance and true norm/dot overflow rejection; zero-vector failures under a
+  zero limit; candidate and limit alias precedence independent of record key
+  order; and single-component maximum/subnormal sign and cosine identities.
+
+- `tests/ai_cosine_similarity_slice3_invariants_test.rbl` — 3 additional
+  invariant tests over deterministically generated finite vectors: 40 mixed
+  decimal-scale vectors checking unit norm, self-cosine, and dot/cosine
+  symmetry; extreme mixed maximum/subnormal directions checking range bounds and
+  unit length; and a 60-candidate ranking check for non-increasing scores,
+  normalized candidate vectors, preserved metadata, and top-k prefix stability.
+
 ## Verification
 
-- `rb test` for all ten test files: 119/119 passing (38 main + 12 hardening +
+- `rb test` for all twelve test files: 130/130 passing (38 main + 12 hardening +
   7 extra hardening + 13 edge cases + 5 stress + 12 spec compliance + 13 Slice 3
-  hardening + 3 Slice 3 stress + 10 Slice 3 edge + 6 Slice 3 residual), exit 0.
+  hardening + 3 Slice 3 stress + 10 Slice 3 edge + 6 Slice 3 residual + 8 Slice 3
+  contract + 3 Slice 3 invariants), exit 0.
 - `rb lint` passes for the source and the new test files.
 - `ops-core/verify.sh ai_cosine_similarity target-repo` from the ops root:
-  exit 0 (10 test files).
+  exit 0 (12 test files).
 
 ## Slice 2 baseline
 
