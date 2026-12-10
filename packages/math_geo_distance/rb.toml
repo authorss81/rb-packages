@@ -5,12 +5,13 @@ description = "Pure Redblue geographic distance and bearing calculations using h
 license = "MIT"
 concept_id = "math_math_geo_distance"
 authors = ["authorss81"]
-entry = "src/math_geo_distance.rb"
+main = "src/math_geo_distance.rbl"
+entry = "src/math_geo_distance.rbl"
 
 [package.metadata]
 domain = "math"
 category = "geospatial"
-entrypoint = "src/math_geo_distance.rb"
+entrypoint = "src/math_geo_distance.rbl"
 
 [package.metadata.upstream]
 source = "https://github.com/mapado/haversine, https://github.com/geopy/geopy"

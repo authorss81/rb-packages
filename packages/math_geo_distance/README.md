@@ -7,6 +7,9 @@ dependency.
 
 Concept id: `math_math_geo_distance`
 
+The canonical module entry is `src/math_geo_distance.rbl`; a byte-identical
+`src/math_geo_distance.rb` is kept for legacy import resolution.
+
 ## Install and import
 
 ```redblue
@@ -19,7 +22,14 @@ set km to Geo.haversine_distance(48.8566, 2.3522, 51.5074, -0.1278)
 
 Coordinates are decimal degrees: latitude in `[-90, 90]`, longitude in
 `[-180, 180]`. Longitudes outside this range are not normalized; inputs are
-validated and invalid values raise a runtime error.
+validated and invalid values raise a runtime error. Non-number, non-finite,
+and out-of-range values are rejected before any arithmetic, and the module
+remains usable after a caught error.
+
+Equivalent bearings are normalized modulo `360` before projection, so
+`-90`, `270`, `450`, and `-270` produce the same destination. Longitude
+differences are normalized across the antimeridian, and destination longitudes
+are always returned in `(-180, 180]` with signed zero mapped to `0`.
 
 ## API
 

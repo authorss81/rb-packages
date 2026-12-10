@@ -18,17 +18,14 @@ module math_geo_distance
         assert(no, "math_geo_distance: " + message)
         give back nothing
     end
-    to _geo_abs(value)
-        if value < 0 then
-            give back 0 - value
-        end
-        give back value
-    end
     to _geo_is_finite_number(value)
         if not is_number(value) then
             give back no
         end
         if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
             give back no
         end
         give back yes
@@ -38,6 +35,16 @@ module math_geo_distance
             give back _geo_fail(label + " must be a finite number")
         end
         give back value
+    end
+    to _geo_abs(value)
+        set geo_v to _geo_require_number(value, "abs input")
+        if geo_v is 0 then
+            give back 0
+        end
+        if geo_v < 0 then
+            give back 0 - geo_v
+        end
+        give back geo_v
     end
     to _geo_require_lat(value, label)
         set geo_v to _geo_require_number(value, label)
@@ -54,19 +61,23 @@ module math_geo_distance
         give back geo_v
     end
     to _geo_deg_to_rad(value)
-        give back value * _geo_pi() / 180
+        give back _geo_require_number(value, "degrees") * _geo_pi() / 180
     end
     to _geo_rad_to_deg(value)
-        give back value * 180 / _geo_pi()
+        give back _geo_require_number(value, "radians") * 180 / _geo_pi()
     end
     to _geo_clamp_unit(value)
-        if value > 1 then
+        set geo_v to _geo_require_number(value, "clamp input")
+        if geo_v > 1 then
             give back 1
         end
-        if value < -1 then
+        if geo_v < -1 then
             give back -1
         end
-        give back value
+        if geo_v is 0 then
+            give back 0
+        end
+        give back geo_v
     end
     to _geo_atan(x)
         set geo_x to _geo_require_number(x, "atan input")
@@ -145,12 +156,15 @@ module math_geo_distance
         give back _geo_atan2(math.sqrt(geo_one_minus), geo_v)
     end
     to _geo_normalize_lon(value)
-        set geo_lon to value
-        while geo_lon > 180
+        set geo_lon to _geo_require_number(value, "longitude") % 360
+        if geo_lon > 180 then
             set geo_lon to geo_lon - 360
         end
-        while geo_lon <= -180
+        if geo_lon <= -180 then
             set geo_lon to geo_lon + 360
+        end
+        if geo_lon is 0 then
+            give back 0
         end
         give back geo_lon
     end
@@ -167,12 +181,15 @@ module math_geo_distance
         give back no
     end
     to _geo_normalize_bearing(value)
-        set geo_b to value % 360
+        set geo_b to _geo_require_number(value, "bearing") % 360
         if geo_b < 0 then
             set geo_b to geo_b + 360
         end
         if geo_b >= 360 then
             set geo_b to 0
+        end
+        if geo_b is 0 then
+            give back 0
         end
         give back geo_b
     end
@@ -215,6 +232,7 @@ module math_geo_distance
         set geo_lat to _geo_require_lat(lat, "lat")
         set geo_lon to _geo_require_lon(lon, "lon")
         set geo_bearing to _geo_require_number(bearing_deg, "bearing_deg")
+        set geo_bearing to _geo_normalize_bearing(geo_bearing)
         set geo_distance to _geo_require_number(distance_m, "distance_m")
         if geo_distance < 0 then
             give back _geo_fail("distance_m must not be negative")
@@ -222,7 +240,7 @@ module math_geo_distance
         set geo_phi1 to _geo_deg_to_rad(geo_lat)
         set geo_lambda1 to _geo_deg_to_rad(geo_lon)
         set geo_theta to _geo_deg_to_rad(geo_bearing)
-        set geo_delta to geo_distance / _geo_earth_radius()
+        set geo_delta to (geo_distance / _geo_earth_radius()) % (2 * _geo_pi())
         set geo_sin_phi1 to math.sin(geo_phi1)
         set geo_cos_phi1 to math.cos(geo_phi1)
         set geo_sin_delta to math.sin(geo_delta)
@@ -255,7 +273,7 @@ module math_geo_distance
         set geo_cos_u1 to math.cos(geo_u1)
         set geo_sin_u2 to math.sin(geo_u2)
         set geo_cos_u2 to math.cos(geo_u2)
-        set geo_l to _geo_deg_to_rad(geo_lon2 - geo_lon1)
+        set geo_l to _geo_deg_to_rad(_geo_normalize_lon(geo_lon2 - geo_lon1))
         set geo_lambda to geo_l
         set geo_lambda_prev to geo_l
         set geo_iter to 0
