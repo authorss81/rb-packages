@@ -5,17 +5,19 @@ description = "Pure Redblue ordinary least squares linear regression with fittin
 license = "MIT"
 concept_id = 'math_math_linear_regression'
 authors = ["authorss81"]
-entry = "src/math_linear_regression.rb"
+language = "0.4"
+entry = "src/math_linear_regression.rbl"
+main = "src/math_linear_regression.rbl"
 attribution = "Ordinary least squares, linear prediction, and rSquared semantics follow simple-statistics (ISC) and numpy.polyfit (BSD-3-Clause); original pure Redblue implementation with no upstream source code or FFI."
 
 [package.metadata]
 domain = "math"
 category = "statistics"
-entrypoint = "src/math_linear_regression.rb"
+entrypoint = "src/math_linear_regression.rbl"
 
 [package.metadata.upstream]
 source = "https://github.com/simple-statistics/simple-statistics"
 original_project = "simple-statistics"
 original_license = "ISC"
 original_authors = ["Tom MacWright", "simple-statistics contributors"]
-port_notes = "Fits y = slope * x + intercept by ordinary least squares using centered sums, matching the linearRegression and rSquared results of simple-statistics and the least-squares semantics of numpy.polyfit. Accepts separate x and y lists, point lists, point records, or a record of x/y lists. Reimplemented from scratch in pure Redblue with no FFI or C shim."
+port_notes = "Fits y = slope * x + intercept by ordinary least squares, matching the linearRegression and rSquared results of simple-statistics and the least-squares semantics of numpy.polyfit. Accepts separate x and y lists, point lists, point records, or a record of x/y lists. Slice 2 hardening adds finiteness checks, origin-shifted and component-scaled variance sums so very large offsets and magnitudes stay in range, scale-invariant rSquared accumulation, non-recursive input unpacking, and catchable errors for malformed shapes, invalid models, and degenerate x sequences. Reimplemented from scratch in pure Redblue with no FFI or C shim."

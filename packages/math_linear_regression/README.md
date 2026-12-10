@@ -10,7 +10,8 @@ Concept id: `math_math_linear_regression`
 ## Install and import
 
 The package exposes the module `math_linear_regression` from
-`src/math_linear_regression.rb` with an importable copy under `modules/`.
+`src/math_linear_regression.rbl` with importable copies under `modules/`. The
+legacy `.rb` entry point remains present and byte-for-byte compatible.
 
 ```redblue
 import math_linear_regression to L
@@ -26,9 +27,20 @@ Every data-taking function accepts either of these forms:
 - a list of points, where each point is `[x, y]` or `{x, y}`;
 - a record `{xs: [...], ys: [...]}` or `{x: [...], y: [...]}`.
 
-At least two points are required. Every coordinate must be a Redblue number.
-When all x values are equal the line is not identifiable, so fitting raises a
-runtime error instead of returning a misleading slope.
+At least two points are required. Every coordinate and model coefficient must
+be a finite Redblue number. When all x values are equal the line is not
+identifiable, so fitting raises a runtime error instead of returning a
+misleading slope. The record form additionally accepts `{points: [...]}`.
+
+## Hardening
+
+Fits use an origin shift and per-axis scaling before squaring, so large offsets
+and unusually large magnitudes do not overflow the variance sums. `r_squared`
+accumulates normalized residuals and deviations, making it scale invariant for
+very large or very small values. Constant x, constant y, duplicate x values,
+unsorted points, and two-point datasets are all handled explicitly. Malformed
+lists, records, points, models, and prediction targets fail through the normal
+`assert` / `try` / `catch` path.
 
 ## API
 
@@ -99,10 +111,10 @@ expect coefficients.intercept to be 0
 
 ## Error behavior
 
-Unmatched list lengths, fewer than two points, non-numeric coordinates, an
-empty or malformed point, a zero-variance x sequence, and invalid models raise
-a Redblue runtime error through `assert`. Tests exercise these cases with
-`try` / `catch`.
+Unmatched list lengths, fewer than two points, non-numeric or non-finite
+coordinates, an empty or malformed point, a zero-variance x sequence, invalid
+models, and malformed three-argument `r_squared` calls raise a Redblue runtime
+error through `assert`. Tests exercise these cases with `try` / `catch`.
 
 ## Attribution
 
@@ -115,8 +127,16 @@ implementation.
 
 ## Tests
 
-Run the package tests from this directory:
+Run the canonical suite from this directory:
 
 ```bash
-rb test tests/math_linear_regression_test.rb
+rb test tests/math_linear_regression_test.rbl
+```
+
+The suite includes nominal, edge-case, malformed-input, specification, and
+deterministic stress files. The original `.rb` test file is preserved and still
+passes alongside the `.rbl` files. Run every file from this directory with:
+
+```bash
+for f in tests/*.rbl tests/*.rb; do rb test "$f" || exit 1; done
 ```
