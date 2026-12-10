@@ -114,7 +114,8 @@ Redblue.
 The canonical source is `src/web_url_encode.rbl`; `src/web_url_encode.rb` is a
 byte-for-byte mirror for existing callers. The original `.rb` suites are
 preserved, mirrored to `.rbl`, and extended by Slice 3 edge-case, malformed
-input, specification-compliance, and deterministic stress suites.
+input, specification-compliance, deterministic stress, and exhaustive
+two-byte UTF-8 suites.
 
 ```sh
 rb test packages/web_url_encode/tests/web_url_encode_test.rbl
@@ -122,7 +123,9 @@ rb test packages/web_url_encode/tests/web_url_encode_hardening_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_stress_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_additional_edge_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_edge_cases_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_exhaustive_edge_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_extra_hardening_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_final_hardening_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_malformed_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_spec_compliance_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_stress_test.rbl

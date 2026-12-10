@@ -115,6 +115,13 @@ Redblue with no FFI, native shims, external processes, placeholders, or TODOs.
   keys and values continue to raise the package error path.
 - No public function names, signatures, return shapes, encoding tables, or
   documented behavior for valid inputs were removed or changed.
+- `percent_encode()` and `percent_decode()` wrap `bytes.from_text()` so any
+  text-to-byte failure is routed through the package `refuse()` error path
+  instead of leaking a raw VM failure.
+- `entries_to_record()` wraps `collections.namedtuple()` so an unsupported
+  decoded field name also raises a catchable package error. All previously
+  accepted field names, including empty, numeric-leading, punctuation-heavy,
+  Unicode, NUL-containing, and runtime-name keys, still build records.
 
 ## Tests
 
@@ -141,6 +148,17 @@ New Slice 3 suites:
   separators inside keys and values, malformed escape boundaries, nested
   builder values, Unicode/NUL round trips, and numeric/boolean/`nothing`
   builder scalars.
+- `tests/web_url_encode_slice3_final_hardening_test.rbl` — 8 tests covering
+  invalid UTF-8 through both decoders and parse paths, exact plus/space/percent
+  semantics, delimiter-bearing keys and values, Unicode/NUL/control round
+  trips, boundary query shapes, mixed scalar builder inputs, malformed builder
+  rejection, and deterministic mixed-payload stress.
+- `tests/web_url_encode_slice3_exhaustive_edge_test.rbl` — 6 tests covering
+  every valid two-byte UTF-8 scalar (leads `0xC2`–`0xDF`, trails
+  `0x80`–`0xBF`), runtime-name and punctuation-heavy field names, builder input
+  immutability and repeatability, a broad malformed-escape atlas across both
+  decoders and the form parser, delimiter/control payload round trips, and
+  nested-container rejection in every builder slot.
 - `tests/web_url_encode_slice3_malformed_test.rbl` — 6 rejection matrices for
   invalid escapes, invalid UTF-8 (overlong, surrogate, truncated, out of
   range), non-text parse input, malformed builder containers, boolean keys,
@@ -159,13 +177,13 @@ New Slice 3 suites:
 
 ## Verification
 
-- `rb test` across the canonical `.rbl` suites: 90/90 passing
-  (25 + 15 + 8 + 7 + 9 + 6 + 6 + 7 + 7).
+- `rb test` across the canonical `.rbl` suites: 104/104 passing
+  (25 + 15 + 8 + 7 + 9 + 6 + 8 + 6 + 6 + 7 + 7).
 - Preserved `.rb` suites: 54/54 passing (25 + 15 + 8 + 6), including the
   existing extra-hardening mirror.
 - `bash ops-core/verify.sh web_url_encode target-repo` (run from the ops
   workspace root): exit 0, `[PASS] Package 'web_url_encode' passed delta
-  verification (13 test file(s))`.
+  verification (15 test file(s))`.
 - `rb lint` passes for the canonical source and every `.rbl` suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 

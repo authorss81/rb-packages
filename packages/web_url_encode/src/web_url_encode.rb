@@ -92,8 +92,14 @@ module web_url_encode
         else
             set wue_encode_text to value
         end
+        set wue_encode_bytes to nothing
+        try
+            set wue_encode_bytes to bytes.from_text(wue_encode_text)
+        catch error
+            refuse("input text is not valid UTF-8")
+        end
         set wue_encode_parts to []
-        for each wue_encode_byte in bytes.from_text(wue_encode_text)
+        for each wue_encode_byte in wue_encode_bytes
             if wue_encode_byte is 32 and space_as_plus then
                 set wue_encode_parts to push(wue_encode_parts, "+")
             else if is_unreserved(wue_encode_byte) then
@@ -119,7 +125,12 @@ module web_url_encode
         else
             set wue_decode_text to value
         end
-        set wue_decode_bytes to bytes.from_text(wue_decode_text)
+        set wue_decode_bytes to nothing
+        try
+            set wue_decode_bytes to bytes.from_text(wue_decode_text)
+        catch error
+            refuse("input text is not valid UTF-8")
+        end
         set wue_decode_output to []
         set wue_decode_index to 0
         set wue_decode_total to length(wue_decode_bytes)
@@ -218,7 +229,13 @@ module web_url_encode
             set wue_record_names to push(wue_record_names, wue_record_entry.key)
             set wue_record_values to push(wue_record_values, wue_record_entry.value)
         end
-        give back collections.namedtuple(wue_record_names, wue_record_values)
+        set wue_record_result to nothing
+        try
+            set wue_record_result to collections.namedtuple(wue_record_names, wue_record_values)
+        catch error
+            refuse("cannot build a form record from decoded field names")
+        end
+        give back wue_record_result
     end
 
     to form_urlencoded_parse(query)
