@@ -115,6 +115,12 @@ net_hostname_validate.hostname_is_valid(" bad.example")      // no
 - Raw C0, DEL, C1, format, private-use, noncharacter, and bidi control code
   points are rejected inside labels. Unicode dot and slash look-alikes are not
   treated as separators.
+- Punycode decoding bounds the accumulated delta and continuation weight. A
+  valid A-label only represents code points in `0..0x10FFFF`, so crafted
+  deeply nested digit runs cannot overflow the integer arithmetic or force
+  unbounded work.
+- Named constants enforce the 63-octet label and 253-octet name limits for
+  both ASCII labels and encoded Unicode A-labels.
 
 ## Tests
 
@@ -124,6 +130,8 @@ Run from the package directory:
 rb test tests/net_hostname_validate_test.rb
 rb test tests/net_hostname_validate_hardening_test.rbl
 rb test tests/net_hostname_validate_edge_test.rbl
+rb test tests/net_hostname_validate_slice3_test.rbl
+rb test tests/net_hostname_validate_slice3_matrix_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -132,6 +140,17 @@ digit-context rules, Unicode dash/punctuation/symbol and control/format
 rejection, trailing-dot handling for IDNs, normalization idempotence, and
 multi-label Unicode stress against the 253-octet total-name limit.
 
+The slice 3 suite adds label/name boundary matrices (including the maximum
+127-label name), reserved-hyphen and A-label canonicality checks, Punycode
+overflow/long-suffix resistance, combining-mark and non-NFC rejection, URL and
+authority metacharacter rejection, bidi digit-class edges, sigma
+canonicalization, and raw-input size guards across every public API.
+
+The slice 3 matrix suite pins encoded-label and encoded-name octet boundaries
+(63/64 and 253/254 after Punycode), canonical versus non-canonical A-label
+round-tripping, reserved hyphen positions after Unicode mapping, numeric
+dotted host names, authority metacharacter and embedded-whitespace rejection,
+and a multi-label Unicode total-length stress case against all public APIs.
 
 ## License
 

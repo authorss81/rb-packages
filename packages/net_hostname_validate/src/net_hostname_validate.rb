@@ -10,7 +10,15 @@
 
 module net_hostname_validate
     constant NHV_MAX_INPUT_TEXT to 1024
+    constant NHV_MAX_LABEL_OCTETS to 63
+    constant NHV_MAX_NAME_OCTETS to 253
     constant NHV_ASCII_WHITESPACE to " \t\n\r"
+    // Bounds for Punycode arithmetic. A valid A-label can only represent a
+    // code point in 0..0x10FFFF, so an accumulated delta above this bound can
+    // never decode to a valid label. Gauging these keeps crafted, deeply
+    // nested digit runs from overflowing the integer arithmetic.
+    constant NHV_PUNY_MAX_INDEX to 1000000000
+    constant NHV_PUNY_MAX_WEIGHT to 1000000000000000
 
     to nhv_is_ascii_whitespace(iw_character)
         if iw_character is "" then
@@ -662,18 +670,27 @@ module net_hostname_validate
                 if pd_position >= length(pd_input) then
                     give back nothing
                 end
+                if pd_input[pd_position] >= 128 then
+                    give back nothing
+                end
                 set pd_character to bytes_text([pd_input[pd_position]])
                 set pd_digit to nhv_puny_decode_digit(pd_character)
                 if pd_digit < 0 then
                     give back nothing
                 end
                 set pd_index to pd_index + pd_digit * pd_weight
+                if pd_index < 0 or pd_index > NHV_PUNY_MAX_INDEX then
+                    give back nothing
+                end
                 set pd_t to nhv_puny_threshold(pd_k, pd_bias)
                 set pd_position to pd_position + 1
                 if pd_digit < pd_t then
                     set pd_more to no
                 else
                     set pd_weight to pd_weight * (36 - pd_t)
+                    if pd_weight < 1 or pd_weight > NHV_PUNY_MAX_WEIGHT then
+                        give back nothing
+                    end
                     set pd_k to pd_k + 36
                 end
             end
@@ -695,7 +712,7 @@ module net_hostname_validate
 
     to nhv_ascii_label_valid(alv_label)
         set alv_length to length(alv_label)
-        if alv_length < 1 or alv_length > 63 then
+        if alv_length < 1 or alv_length > NHV_MAX_LABEL_OCTETS then
             give back no
         end
         set alv_codes to nhv_codepoints(alv_label)
@@ -838,7 +855,7 @@ module net_hostname_validate
         end
         if nhv_is_ascii_text(lta_label) then
             set lta_lower to text.lowercase(lta_label)
-            if length(lta_lower) > 63 then
+            if length(lta_lower) > NHV_MAX_LABEL_OCTETS then
                 give back nothing
             end
             if starts_with(lta_lower, "xn--") then
@@ -923,7 +940,7 @@ module net_hostname_validate
             give back nothing
         end
         set lta_ascii to "xn--" + lta_encoded
-        if length(lta_ascii) > 63 then
+        if length(lta_ascii) > NHV_MAX_LABEL_OCTETS then
             give back nothing
         end
         give back lta_ascii
@@ -977,7 +994,7 @@ module net_hostname_validate
             set hta_labels to push(hta_labels, hta_ascii)
         end
         set hta_body to join(hta_labels, ".")
-        if length(hta_body) > 253 then
+        if length(hta_body) > NHV_MAX_NAME_OCTETS then
             give back nothing
         end
         if hta_parts.trailing then
@@ -1024,7 +1041,7 @@ module net_hostname_validate
             set hsl_labels to push(hsl_labels, hsl_ascii)
         end
         set hsl_body to join(hsl_labels, ".")
-        if length(hsl_body) > 253 then
+        if length(hsl_body) > NHV_MAX_NAME_OCTETS then
             give back nothing
         end
         give back hsl_labels
