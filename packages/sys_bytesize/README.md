@@ -29,7 +29,9 @@ Sizes are stored as bytes. Both common unit systems are accepted:
 
 Unit matching is case-insensitive, ignores spaces, underscores, and hyphens,
 and accepts singular or plural long names such as `kilobyte`, `kilobytes`, and
-`kibibytes`. Plain numbers are always interpreted as bytes.
+`kibibytes`. A unit made entirely of separators (for example `-` or `_`) is
+rejected rather than being treated as a missing byte unit. Plain numbers are
+always interpreted as bytes.
 
 ### `parse_size(size)`
 
@@ -48,8 +50,9 @@ expect sys_bytesize.parse_size(4096) to be 4096
 
 Numeric text accepts an optional leading sign, a decimal point with digits on
 both sides when present (`.5` is also accepted), and scientific notation with
-a digit-bearing exponent. Malformed numbers such as `1.`, `1..2`, `1e`, or
-`1e+` are rejected. An optional UTF-8 BOM at the start of the text is ignored.
+a digit-bearing exponent. Malformed numbers such as `1.`, `1..2`, `1e`, `1e+`,
+or `1e-` are rejected. An optional UTF-8 BOM at the start of the text is
+ignored.
 
 Malformed text, unknown units, non-finite numbers, out-of-range conversions,
 and non-text/non-number values raise a catchable runtime error. Size text is
@@ -210,9 +213,11 @@ expect sys_bytesize.format_duration(5400, { unit: "h", space: yes }) to be "1.5 
 Slice 3 hardening keeps the public API and all original behaviour intact while
 adding strict numeric-token validation, optional BOM tolerance, finite and
 range guards, plain-number clock components, month/year duration record fields,
-and bounded text/unit lengths. Both unit systems, all bit forms, plural and
-separator-insensitive names, negative values, rounding promotion, long/clock/ISO
-duration modes, and option records remain supported.
+and bounded text/unit lengths. Incomplete exponent markers such as `1e-` are
+rejected instead of being reinterpreted as unit text, and separator-only units
+are rejected rather than silently becoming bytes. Both unit systems, all bit
+forms, plural and separator-insensitive names, negative values, rounding
+promotion, long/clock/ISO duration modes, and option records remain supported.
 
 The canonical source is `src/sys_bytesize.rbl`; the existing
 `src/sys_bytesize.rb` file and module links remain supported and mirror the same

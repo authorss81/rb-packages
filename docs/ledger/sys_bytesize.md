@@ -23,6 +23,18 @@ canonical `src/sys_bytesize.rbl`:
   exponents, stacked signs, and trailing punctuation now fail deterministically
   with package-prefixed errors instead of relying on `to_number` fallback
   behaviour.
+- Reject a bare trailing exponent marker that sits directly against the number
+  (for example `1e` or `1E`) instead of letting it fall through to the
+  single-letter exabyte unit alias. Incomplete exponent markers such as `1e-`,
+  `1e+`, `1e_`, and `1e -` are rejected too, while a spaced alias (`1 e`),
+  adjacent `eB`/`EB`, and actual `EiB` unit spellings still parse as exabyte
+  units.
+- Reject size units made entirely of ignored separators (for example `-`, `_`,
+  or `---`) instead of normalizing them to an empty unit and silently treating
+  the value as bytes. Separators remain ignored inside real units such as
+  `kilo-byte` and `K-i-B`.
+- Extended finite/range guards to record-based and explicit-unit `to_bytes` and
+  `to_bits` conversions, so every size conversion path checks its final result.
 - Added finite-number and range guards around parsed values, unit products, and
   duration conversions. Non-finite inputs and overflowing conversions are
   rejected through the normal catchable error path.
@@ -51,11 +63,12 @@ Existing suites remain untouched and pass:
 
 New canonical suites:
 
-- `tests/sys_bytesize_slice3_edge_test.rbl` (5 tests): malformed size numbers,
-  malformed duration numbers, unknown/oversized units, BOM tolerance, finite
-  guards, clock strictness, ISO order/fraction rejection, invalid option
-  records, invalid precision/max-unit/base values, explicit-unit conflicts,
-  and month/year record fields.
+- `tests/sys_bytesize_slice3_edge_test.rbl` (5 tests): malformed size numbers
+  (including bare trailing and incomplete `e`/`E` exponent markers), malformed
+  duration numbers, unknown/oversized units, BOM tolerance, finite guards,
+  clock strictness, ISO order/fraction rejection, invalid option records,
+  invalid precision/max-unit/base values, explicit-unit conflicts, and
+  month/year record fields.
 - `tests/sys_bytesize_slice3_spec_test.rbl` (9 tests): full SI/IEC byte and bit
   unit tables, round-trip conversion/formatting, case and separator aliases,
   plural long names, precision/spacing/base/units options, promotion at
@@ -66,11 +79,21 @@ New canonical suites:
   precedence and input immutability, unitless byte/second defaults, negative
   zero handling, explicit unit alias conversions, duration mode aliases, and
   uniform rejection of invalid value/option shapes.
+- `tests/sys_bytesize_slice3_hardening_test.rbl` (7 tests): invalid comparison
+  operands, non-finite numeric inputs across the public API, unknown/typed
+  duration record fields, size record shape validation, whitespace/BOM and
+  digit-separator edge cases, format option precedence and unit conflicts, and
+  negative/fractional duration formatting round-trips.
 - `tests/sys_bytesize_slice3_stress_test.rbl` (4 tests): 4,000 repeated
   parse/format cycles, 5,000-component mixed duration strings, 2,000-component
   compact duration strings, oversized unit and text rejection, 1.1M-character
   input caps, extreme finite values at maximum precision, and 3,000 comparison
   cycles.
+- `tests/sys_bytesize_slice3_realworld_test.rbl` (8 tests): incomplete exponent
+  markers, separator-only units, record conversion precedence and large finite
+  bounds, duration abbreviation/plural aliases, lowercase/comma/fractional ISO
+  forms, SI/IEC promotion boundaries, clock/ISO precision round-trips, and
+  cross-shape comparison agreement.
 
 ## Canonical source mirror
 
@@ -87,11 +110,13 @@ point `main`/`entry` at the canonical `.rbl` file.
 - `rb test tests/sys_bytesize_slice3_edge_test.rbl`: 5/5 passing.
 - `rb test tests/sys_bytesize_slice3_spec_test.rbl`: 9/9 passing.
 - `rb test tests/sys_bytesize_slice3_contract_test.rbl`: 6/6 passing.
+- `rb test tests/sys_bytesize_slice3_hardening_test.rbl`: 7/7 passing.
 - `rb test tests/sys_bytesize_slice3_stress_test.rbl`: 4/4 passing.
+- `rb test tests/sys_bytesize_slice3_realworld_test.rbl`: 8/8 passing.
 - `rb lint` and `rb format --check` on the source, canonical mirror, and all new
   test suites: clean.
 - `bash ops-core/verify.sh sys_bytesize target-repo`: exit 0,
-  `[PASS] Package 'sys_bytesize' passed delta verification (6 test file(s)).`
+  `[PASS] Package 'sys_bytesize' passed delta verification (8 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items were encountered. No FFI shims, placeholders,
 native extensions, or external processes were introduced.

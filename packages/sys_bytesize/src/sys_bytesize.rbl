@@ -116,6 +116,20 @@ module sys_bytesize
         end
         give back no
     end
+    to _sbs_is_letter(character)
+        if is_text(character) then
+            if length(character) is 1 then
+                give back text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", character) is not nothing
+            end
+        end
+        give back no
+    end
+    to _sbs_checked_size(value)
+        if not _sbs_is_finite_number(value) then
+            _sbs_fail("size is out of range")
+        end
+        give back value
+    end
     to _sbs_info(kind, factor, symbol)
         give back {kind: kind, bytes: factor, bits: factor * 8, symbol: symbol}
     end
@@ -127,6 +141,7 @@ module sys_bytesize
             _sbs_fail("unit name is too long")
         end
         set sbs_u to lowercase(trim(unit))
+        set sbs_u_trimmed to sbs_u
         set sbs_u to text.replace(sbs_u, " ", "")
         set sbs_u to text.replace(sbs_u, "_", "")
         set sbs_u to text.replace(sbs_u, "-", "")
@@ -138,7 +153,13 @@ module sys_bytesize
                 end
             end
         end
-        if sbs_u is "" or sbs_u is "b" or sbs_u is "byte" then
+        if sbs_u is "" then
+            if sbs_u_trimmed is not "" then
+                _sbs_fail("unknown size unit '" + trim(unit) + "'")
+            end
+            give back _sbs_info("byte", 1, "B")
+        end
+        if sbs_u is "b" or sbs_u is "byte" then
             give back _sbs_info("byte", 1, "B")
         end
         if sbs_u is "k" or sbs_u is "kb" or sbs_u is "kilobyte" then
@@ -320,6 +341,18 @@ module sys_bytesize
         if not _sbs_is_finite_number(sbs_number_value) then
             _sbs_fail("size must contain a valid number")
         end
+        if sbs_index < sbs_total then
+            set sbs_trailing_marker to text.slice(sbs_source, sbs_index, 1)
+            if sbs_trailing_marker is "e" or sbs_trailing_marker is "E" then
+                if sbs_index is sbs_total - 1 then
+                    _sbs_fail("size must contain a valid number")
+                end
+                set sbs_exponent_tail to text.slice(sbs_source, sbs_index + 1, 1)
+                if not _sbs_is_letter(sbs_exponent_tail) then
+                    _sbs_fail("size must contain a valid number")
+                end
+            end
+        end
         set sbs_unit_text to trim(text.slice(sbs_source, sbs_index, sbs_total - sbs_index))
         give back {value: sbs_number_value, unit: sbs_unit_text}
     end
@@ -349,7 +382,7 @@ module sys_bytesize
             if _sbs_has_unit(unit) then
                 set sbs_target_unit to _sbs_unit_info(unit)
                 if sbs_parts.unit is "" then
-                    give back sbs_parts.value * sbs_target_unit.bytes
+                    give back _sbs_checked_size(sbs_parts.value * sbs_target_unit.bytes)
                 end
                 set sbs_text_unit to _sbs_unit_info(sbs_parts.unit)
                 if sbs_text_unit.symbol is not sbs_target_unit.symbol then
@@ -363,13 +396,13 @@ module sys_bytesize
                 if not is_number(value.bits) then
                     _sbs_fail("bits field must be a number")
                 end
-                give back value.bits / 8
+                give back _sbs_checked_size(value.bits / 8)
             end
             if "bytes" is in keys(value) then
                 if not is_number(value.bytes) then
                     _sbs_fail("bytes field must be a number")
                 end
-                give back value.bytes
+                give back _sbs_checked_size(value.bytes)
             end
             if "value" is in keys(value) then
                 set sbs_record_unit to ""
@@ -381,12 +414,12 @@ module sys_bytesize
                         _sbs_fail("value field must be a number")
                     end
                     set sbs_record_info to _sbs_unit_info(sbs_record_unit)
-                    give back value.value * sbs_record_info.bytes
+                    give back _sbs_checked_size(value.value * sbs_record_info.bytes)
                 end
                 if not is_number(value.value) then
                     _sbs_fail("value field must be a number when no unit is given")
                 end
-                give back value.value
+                give back _sbs_checked_size(value.value)
             end
             _sbs_fail("size record needs a bytes or value field")
         end
@@ -395,9 +428,9 @@ module sys_bytesize
         end
         if _sbs_has_unit(unit) then
             set sbs_target_unit to _sbs_unit_info(unit)
-            give back value * sbs_target_unit.bytes
+            give back _sbs_checked_size(value * sbs_target_unit.bytes)
         end
-        give back value
+        give back _sbs_checked_size(value)
     end
     to to_bits(value, unit)
         if is_text(value) then
@@ -405,7 +438,7 @@ module sys_bytesize
             if _sbs_has_unit(unit) then
                 set sbs_target_unit to _sbs_unit_info(unit)
                 if sbs_parts.unit is "" then
-                    give back sbs_parts.value * sbs_target_unit.bits
+                    give back _sbs_checked_size(sbs_parts.value * sbs_target_unit.bits)
                 end
                 set sbs_text_unit to _sbs_unit_info(sbs_parts.unit)
                 if sbs_text_unit.symbol is not sbs_target_unit.symbol then
@@ -419,13 +452,13 @@ module sys_bytesize
                 if not is_number(value.bits) then
                     _sbs_fail("bits field must be a number")
                 end
-                give back value.bits
+                give back _sbs_checked_size(value.bits)
             end
             if "bytes" is in keys(value) then
                 if not is_number(value.bytes) then
                     _sbs_fail("bytes field must be a number")
                 end
-                give back value.bytes * 8
+                give back _sbs_checked_size(value.bytes * 8)
             end
             if "value" is in keys(value) then
                 set sbs_record_unit to ""
@@ -437,12 +470,12 @@ module sys_bytesize
                         _sbs_fail("value field must be a number")
                     end
                     set sbs_record_info to _sbs_unit_info(sbs_record_unit)
-                    give back value.value * sbs_record_info.bits
+                    give back _sbs_checked_size(value.value * sbs_record_info.bits)
                 end
                 if not is_number(value.value) then
                     _sbs_fail("value field must be a number when no unit is given")
                 end
-                give back value.value * 8
+                give back _sbs_checked_size(value.value * 8)
             end
             _sbs_fail("size record needs a bits, bytes, or value field")
         end
@@ -451,9 +484,9 @@ module sys_bytesize
         end
         if _sbs_has_unit(unit) then
             set sbs_target_unit to _sbs_unit_info(unit)
-            give back value * sbs_target_unit.bits
+            give back _sbs_checked_size(value * sbs_target_unit.bits)
         end
-        give back value * 8
+        give back _sbs_checked_size(value * 8)
     end
     to compare_sizes(left, right)
         set sbs_left_bytes to to_bytes(left, nothing)

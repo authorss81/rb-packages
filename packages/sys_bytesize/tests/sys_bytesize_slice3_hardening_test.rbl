@@ -125,14 +125,10 @@ test "slice3 hardening: whitespace, BOM, and separator edge cases"
         end
         give back no
     end
-    expect B.parse_size("	1 KB	") to be 1000
-    expect B.parse_size("
-1 KB
-") to be 1000
-    expect B.parse_duration("	1h	") to be 3600
-    expect B.parse_duration("
-1h 2m
-") to be 3720
+    expect B.parse_size("\t1 KB\t") to be 1000
+    expect B.parse_size("\n1 KB\n") to be 1000
+    expect B.parse_duration("\t1h\t") to be 3600
+    expect B.parse_duration("\n1h 2m\n") to be 3720
     expect B.parse_duration("1 day, 2 hours, 3 minutes") to be 93780
     expect sbs_h_raises(to ()
         B.parse_duration("1,000s")
