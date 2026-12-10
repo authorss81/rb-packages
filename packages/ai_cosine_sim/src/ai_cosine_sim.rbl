@@ -27,6 +27,11 @@
 module ai_cosine_sim
     constant ACS_MAX_VECTOR_LENGTH to 131072
     constant ACS_MAX_FINITE to 1.7976931348623157e308
+    constant ACS_DOT_SCALE to math.pow(2, 0 - 600)
+    constant ACS_DOT_UNSCALE to math.pow(2, 600)
+    constant ACS_DOT_SUM_GUARD to math.pow(10, 308)
+    constant ACS_DOT_SUM_SPLIT to math.pow(2, 0 - 600)
+    constant ACS_DOT_MAX_POW2 to math.pow(2, 1023)
 
     to _acs_fail(reason)
         assert(no, "ai_cosine_sim: " + reason)
@@ -110,71 +115,158 @@ module ai_cosine_sim
         give back value
     end
 
+    to _acs_pow2_scale(value)
+        if value > ACS_DOT_MAX_POW2 then
+            give back ACS_DOT_MAX_POW2
+        end
+        set acs_p2_unit to 1
+        if value > 1 then
+            while acs_p2_unit < value
+                set acs_p2_unit to acs_p2_unit * 2
+            end
+            give back acs_p2_unit
+        end
+        while acs_p2_unit > value
+            set acs_p2_unit to acs_p2_unit / 2
+        end
+        if acs_p2_unit < value then
+            set acs_p2_unit to acs_p2_unit * 2
+        end
+        give back acs_p2_unit
+    end
+
+    to _acs_fsum_insert(partials, value)
+        set acs_fs_out to []
+        set acs_fs_left to value
+        for each acs_fs_part in partials
+            if math.abs(acs_fs_left) < math.abs(acs_fs_part) then
+                set acs_fs_swap to acs_fs_left
+                set acs_fs_left to acs_fs_part
+                set acs_fs_part to acs_fs_swap
+            end
+            set acs_fs_high to acs_fs_left + acs_fs_part
+            set acs_fs_low to acs_fs_part - (acs_fs_high - acs_fs_left)
+            if acs_fs_low is not 0 then
+                append("acs_fs_out", acs_fs_low)
+            end
+            set acs_fs_left to acs_fs_high
+        end
+        append("acs_fs_out", acs_fs_left)
+        give back acs_fs_out
+    end
+
+    to _acs_fsum(values)
+        set acs_fsum_partials to []
+        for each acs_fsum_item in values
+            set acs_fsum_partials to _acs_fsum_insert(acs_fsum_partials, acs_fsum_item)
+        end
+        set acs_fsum_total to 0
+        for each acs_fsum_part in acs_fsum_partials
+            set acs_fsum_total to acs_fsum_total + acs_fsum_part
+        end
+        give back acs_fsum_total
+    end
+
+    to _acs_sum_values(values)
+        set acs_sv_remaining to values
+        set acs_sv_total to 0
+        while length(acs_sv_remaining) > 0
+            set acs_sv_max to _acs_max_abs(acs_sv_remaining)
+            if acs_sv_max is 0 then
+                give back acs_sv_total
+            end
+            if acs_sv_max <= ACS_DOT_SUM_GUARD / length(acs_sv_remaining) then
+                give back acs_sv_total + _acs_fsum(acs_sv_remaining)
+            end
+            set acs_sv_scale to _acs_pow2_scale(acs_sv_max)
+            set acs_sv_threshold to acs_sv_scale * ACS_DOT_SUM_SPLIT
+            set acs_sv_high to []
+            set acs_sv_low to []
+            for each acs_sv_item in acs_sv_remaining
+                if math.abs(acs_sv_item) >= acs_sv_threshold then
+                    append("acs_sv_high", acs_sv_item)
+                else
+                    append("acs_sv_low", acs_sv_item)
+                end
+            end
+            set acs_sv_normalized to []
+            for each acs_sv_high_item in acs_sv_high
+                append("acs_sv_normalized", acs_sv_high_item / acs_sv_scale)
+            end
+            set acs_sv_high_sum to _acs_fsum(acs_sv_normalized) * acs_sv_scale
+            if not _acs_is_finite_number(acs_sv_high_sum) then
+                _acs_fail("dot product is outside the finite number range")
+            end
+            set acs_sv_total to acs_sv_total + acs_sv_high_sum
+            if not _acs_is_finite_number(acs_sv_total) then
+                _acs_fail("dot product is outside the finite number range")
+            end
+            set acs_sv_remaining to acs_sv_low
+        end
+        give back acs_sv_total
+    end
+
     to _acs_scaled_dot(first, second)
-        set acs_sd_first_scale to _acs_max_abs(first)
-        set acs_sd_second_scale to _acs_max_abs(second)
-        if acs_sd_first_scale is 0 then
-            give back 0
-        end
-        if acs_sd_second_scale is 0 then
-            give back 0
-        end
-        set acs_sd_total to 0
-        set acs_sd_adjust to 0
+        set acs_sd_finite to []
+        set acs_sd_huge to []
         set acs_sd_index to 0
         while acs_sd_index < length(first)
-            set acs_sd_left to first[acs_sd_index] / acs_sd_first_scale
-            set acs_sd_right to second[acs_sd_index] / acs_sd_second_scale
-            set acs_sd_product to acs_sd_left * acs_sd_right
-            set acs_sd_y to acs_sd_product - acs_sd_adjust
-            set acs_sd_next to acs_sd_total + acs_sd_y
-            set acs_sd_adjust to (acs_sd_next - acs_sd_total) - acs_sd_y
-            set acs_sd_total to acs_sd_next
+            set acs_sd_product to nothing
+            set acs_sd_ok to no
+            try
+                set acs_sd_product to first[acs_sd_index] * second[acs_sd_index]
+                set acs_sd_ok to yes
+            catch acs_sd_problem
+                set acs_sd_ok to no
+            end
+            set acs_sd_is_finite_product to no
+            if acs_sd_ok is yes then
+                if _acs_is_finite_number(acs_sd_product) then
+                    set acs_sd_is_finite_product to yes
+                end
+            end
+            if acs_sd_is_finite_product is yes then
+                append("acs_sd_finite", acs_sd_product)
+            else
+                set acs_sd_left to first[acs_sd_index] * ACS_DOT_SCALE
+                set acs_sd_right to second[acs_sd_index] * ACS_DOT_SCALE
+                set acs_sd_scaled to acs_sd_left * acs_sd_right
+                if not _acs_is_finite_number(acs_sd_scaled) then
+                    _acs_fail("dot product is outside the finite number range")
+                end
+                append("acs_sd_huge", acs_sd_scaled)
+            end
             set acs_sd_index to acs_sd_index + 1
         end
-        if acs_sd_total is 0 then
+        if length(acs_sd_huge) is 0 then
+            give back _acs_sum_values(acs_sd_finite)
+        end
+        set acs_sd_huge_total to _acs_fsum(acs_sd_huge)
+        if acs_sd_huge_total is 0 then
+            give back _acs_sum_values(acs_sd_finite)
+        end
+        set acs_sd_finite_scaled to []
+        for each acs_sd_finite_item in acs_sd_finite
+            append("acs_sd_finite_scaled", (acs_sd_finite_item * ACS_DOT_SCALE) * ACS_DOT_SCALE)
+        end
+        set acs_sd_combined to acs_sd_huge_total + _acs_fsum(acs_sd_finite_scaled)
+        if acs_sd_combined is 0 then
             give back 0
         end
-        set acs_sd_small to acs_sd_first_scale
-        set acs_sd_large to acs_sd_second_scale
-        if acs_sd_small > acs_sd_large then
-            set acs_sd_small to acs_sd_second_scale
-            set acs_sd_large to acs_sd_first_scale
-        end
-        set acs_sd_value to nothing
+        set acs_sd_candidate to nothing
         set acs_sd_ok to no
         try
-            set acs_sd_value to acs_sd_small * acs_sd_total
-            if _acs_is_finite_number(acs_sd_value) then
-                set acs_sd_value to acs_sd_value * acs_sd_large
-                set acs_sd_ok to yes
-            end
+            set acs_sd_candidate to (acs_sd_combined * ACS_DOT_UNSCALE) * ACS_DOT_UNSCALE
+            set acs_sd_ok to yes
         catch acs_sd_problem
             set acs_sd_ok to no
         end
         if acs_sd_ok is yes then
-            if _acs_is_finite_number(acs_sd_value) then
-                give back acs_sd_value
+            if _acs_is_finite_number(acs_sd_candidate) then
+                give back acs_sd_candidate
             end
         end
         give back _acs_fail("dot product is outside the finite number range")
-    end
-
-    to _acs_dot_needs_scaling(first, second)
-        set acs_dns_index to 0
-        while acs_dns_index < length(first)
-            set acs_dns_left to math.abs(first[acs_dns_index])
-            set acs_dns_right to math.abs(second[acs_dns_index])
-            if acs_dns_left >= 1 then
-                if acs_dns_right >= 1 then
-                    if acs_dns_left > ACS_MAX_FINITE / acs_dns_right then
-                        give back yes
-                    end
-                end
-            end
-            set acs_dns_index to acs_dns_index + 1
-        end
-        give back no
     end
 
     to _acs_limit_value(value)
@@ -297,9 +389,6 @@ module ai_cosine_sim
         set acs_dp_pair to _acs_pair(first, second)
         set acs_dp_first to acs_dp_pair[0]
         set acs_dp_second to acs_dp_pair[1]
-        if _acs_dot_needs_scaling(acs_dp_first, acs_dp_second) then
-            give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
-        end
         set acs_dp_total to 0
         set acs_dp_adjust to 0
         set acs_dp_index to 0
@@ -318,6 +407,9 @@ module ai_cosine_sim
         end
         if acs_dp_ok is yes then
             if _acs_is_finite_number(acs_dp_total) then
+                if acs_dp_total is 0 then
+                    give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
+                end
                 give back acs_dp_total
             end
         end

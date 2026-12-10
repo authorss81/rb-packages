@@ -144,3 +144,89 @@ Additive hardening suites:
   after the offending value is removed.
 
 No core compiler or stdlib blocker affected this package.
+
+# ai_cosine_sim — Slice 3 Hardening Ledger
+
+Package: `packages/ai_cosine_sim` (pkg-ai-201)
+Concept: `ai_ai_cosine_sim`
+
+Scope: extend the Slice 2 package with residual-preserving dot products,
+ranking contract ordering, alias precedence, oversized-input rejection, and
+bounded stress coverage. All earlier public APIs, manifests, source files, and
+tests are preserved. No C/Rust FFI, shim, placeholder, or TODO was added.
+
+## Source hardening
+
+- Replaced the scale-per-vector dot fallback with the residual-preserving
+  algorithm already proven in the sibling `ai_cosine_similarity` package:
+  finite products are kept exactly, products that would overflow are multiplied
+  in a power-of-two scaled domain, and groups are combined with a non-overflowing
+  partial-sum accumulator.
+- Direct compensated accumulation now falls back to the scale-aware path when
+  its finite result is exactly zero, so a low-order residual is recovered after
+  a huge exact cancellation. Examples:
+  `dot_product([1e308, 5e-324, -1e308], [1, 1, 1]) == 5e-324`,
+  `dot_product([1e308, 1e-300, -1e308], [1e308, 1e308, 1e308]) == 1e8`, and
+  `dot_product([1e308, 2e-300, 3e-300, -1e308], [1, 1, 1, 1]) == 5e-300`.
+- Genuine dot-product overflow is still rejected, exact-zero identities still
+  return plain `0`, and every earlier finite-cancellation and maximum-finite
+  case continues to pass.
+- Added the power-of-two scaling, expansion-sum, and overflow-threshold helpers
+  used by the residual-preserving path. Public APIs, validation rules, ranking
+  stability, metadata preservation, and catchable error behavior are unchanged.
+- `src/ai_cosine_sim.rbl` remains the canonical entry point and
+  `src/ai_cosine_sim.rb` is kept byte-identical for legacy import resolution.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice3_hardening_test.rbl` with 15 additive tests:
+
+- subnormal residual recovery and multiple low-order terms after huge
+  cancellation
+- finite residuals that survive alongside overflowing product groups, including
+  mirrored and reordered inputs
+- exact-zero and maximum-finite dot identities plus genuine overflow rejection
+- maximum-finite and negative-zero limits, exact/oversized boundaries, and
+  fractional subnormal limit rejection in vector and raw-score modes
+- empty and zero-vector query rejection before empty-corpus returns
+- zero-limit validation of queries, candidates, raw scores, and zero candidates
+- raw-score records that also carry vector payloads, plus maximum-finite stable
+  raw-score truncation
+- candidate and limit alias precedence independent of record key order
+- oversized query/candidate rejection and dimension mismatches at every corpus
+  position
+- signed-zero/subnormal normalization and dot identities
+- deterministic generated-vector invariants and generated ranking invariants
+- bounded cancellation/ranking stress with overflow isolation
+
+Added `tests/ai_cosine_sim_edge_paths_test.rbl` with 8 more additive tests:
+
+- candidate aliases fall through `nothing` to the next valid field independent
+  of record key order
+- invalid option shapes and values (text, fractional, negative, boolean, list,
+  nested records, non-numeric aliases) are rejected while empty/unknown records
+  remain unlimited
+- vector and raw-score result shapes expose the documented `{index, score,
+  vector, value}` and `{index, score, value}` fields
+- raw-score maximum/zero/minimum extremes keep stable descending order under
+  truncation
+- maximum-finite normalization stays unit length and cosine stays clamped at
+  `-1`/`1` with a zero orthogonal result
+- limit alias validation and precedence hold for `limit`, `top_k`, `topk`, and
+  `k`, including skipped `nothing` values
+- record-candidate dimension mismatches fail at the first, middle, and last
+  corpus position and for the query
+- 200 alternating successful/failing ranking calls keep inputs immutable and
+  leave the module usable
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice3_hardening_test.rbl`: 15/15 passing.
+- `rb test tests/ai_cosine_sim_edge_paths_test.rbl`: 8/8 passing.
+- Full package `rb test` set: 174/174 passing, exit 0 (151 previous tests + 15
+  Slice 3 tests + 8 edge-path tests).
+- `rb lint` passes for the source and the new Slice 3 and edge-path test files.
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (9 test files).
+
+No core compiler or stdlib blocker affected this slice.
