@@ -168,3 +168,26 @@ placeholder, or TODO was introduced.
   new tests intentionally keep explicit `\u0000`/Unicode escapes rather than
   literal control characters.)
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 boundary follow-up (pkg-cli-173)
+
+Added `tests/cli_shell_words_slice3_edges_test.rbl` (3 canonical tests) to
+isolate boundaries the earlier Slice 3 suites did not:
+
+- A three-byte `日` character is positioned so its UTF-8 bytes straddle the
+  internal 250,000-byte scan chunk. Plain, single-quoted, double-quoted, and
+  escaped forms all round-trip through `split_command`/`unquote_arg` with the
+  multi-byte character intact.
+- The exact 100,000-word cap is rebuilt from empty arguments: joining produces
+  299,999 bytes (`''` per word plus `n - 1` separators), `split_command`
+  returns all 100,000 empty words, and adding word 100,001 is rejected with the
+  package-prefixed entry-cap error.
+- The byte-exact quote-output cap is re-checked with multi-byte text: a
+  1,048,574-byte body quotes to exactly 1,048,576 bytes and round-trips, while
+  one more byte (ASCII or wide) is rejected with the quoted-size error.
+
+No source change was required; the existing byte-oriented implementation
+already handled these boundaries. The new file was verified independently with
+`rb test tests/cli_shell_words_slice3_edges_test.rbl` (3/3, exit 0) and through
+the full `ops-core/verify.sh cli_shell_words target-repo` gate (8 test files,
+71 tests, exit 0). No `[BLOCKED_BY_CORE]` condition was encountered.
