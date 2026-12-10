@@ -164,6 +164,18 @@ escape state, deterministic fuzzing, real-world command corpora, and the exact
 quoted-empty-word split cap. All previously accepted inputs and outputs are
 unchanged.
 
+`tests/cli_shell_words_slice3_reference_test.rbl` adds an independent
+character-level reference model of the documented tokenizer. Every raw string
+of up to four characters from a hostile alphabet (spaces, tabs, newlines,
+quotes, backslashes, and a multi-byte character) must produce exactly the same
+`split_command` words, `unquote_arg` text, or malformed-input failure as the
+model. A deterministic 500-sample fuzz sweep repeats the comparison for longer
+mixed ASCII/Unicode tokens and verifies the `quote_arg`/`unquote_arg`,
+`split_command`, and `join_command` round trips. The same suite pins rejection
+order for overlength-plus-NUL, overlength-plus-unterminated-quote,
+word-count-plus-element-error, and per-element cap-versus-type inputs, so the
+first documented error remains stable and package-prefixed.
+
 ## Attribution
 
 Behavior and API design are informed by battle-tested MIT, Apache-2.0, BSD and

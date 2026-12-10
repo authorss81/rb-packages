@@ -311,3 +311,38 @@ introduced.
 - `bash ops-core/verify.sh cli_shell_words target-repo`: exit 0,
   `[PASS] Package 'cli_shell_words' passed delta verification (14 test file(s))`.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 reference-model and rejection-order hardening (pkg-cli-173)
+
+Added `tests/cli_shell_words_slice3_reference_test.rbl` (4 canonical tests)
+without modifying the source, removing any earlier test, or changing any public
+signature, constant, or accepted output. No FFI, shim, placeholder, or TODO was
+introduced.
+
+- An independent character-level reference model implements the documented
+  tokenizer rules a second time, outside the package. Every raw string of length
+  zero through four over a hostile alphabet (`a`, space, tab, newline, single
+  quote, double quote, backslash, and `日`) is compared against
+  `split_command` and `unquote_arg`. The test requires the same words, the same
+  unquoted text, or the same malformed-input failure for all 4,681 inputs.
+- A deterministic 500-sample fuzz sweep extends the comparison to raw tokens up
+  to 23 characters mixing ASCII metacharacters, whitespace, CR, `$`, backtick,
+  CJK text, and emoji. Each valid sample also round-trips through
+  `quote_arg`/`unquote_arg`, `split_command(quote_arg(x))`, and
+  `join_command([x])`.
+- Rejection order is pinned: the byte cap wins over an embedded NUL or an
+  unterminated quote, the word-count cap wins over element type errors, and the
+  first word's byte cap wins over later non-text or NUL entries. Every failure
+  remains catchable and prefixed with `cli_shell_words:`.
+- The safe-character set is re-checked byte by byte against `quote_arg` output
+  shape, `unquote_arg`, `split_command`, and `join_command`.
+
+### Verification
+
+- `rb test tests/cli_shell_words_slice3_reference_test.rbl`: 4/4, exit 0.
+- `bash ops-core/verify.sh cli_shell_words .`: exit 0,
+  `[PASS] Package 'cli_shell_words' passed delta verification (15 test file(s))`
+  with 102 total tests.
+- No new `[BLOCKED_BY_CORE]` condition was encountered. The reference model and
+  all package tests run on the stock Redblue v0.16.1 compiler and standard
+  library.
