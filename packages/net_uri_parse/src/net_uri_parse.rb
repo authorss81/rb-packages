@@ -208,6 +208,12 @@ module net_uri_parse
         if code_point is 173 or code_point is 1564 or code_point is 1757 or code_point is 1807 or code_point is 2274 or code_point is 6158 then
             give back yes
         end
+        if code_point is greater than or equal to 1536 and code_point is less than or equal to 1541 then
+            give back yes
+        end
+        if code_point is greater than or equal to 2192 and code_point is less than or equal to 2193 then
+            give back yes
+        end
         if code_point is greater than or equal to 8203 and code_point is less than or equal to 8207 then
             give back yes
         end

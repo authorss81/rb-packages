@@ -24,6 +24,11 @@ symlink):
   (U+2000..U+200A), NARROW NO-BREAK SPACE (U+202F), MEDIUM MATHEMATICAL SPACE
   (U+205F), and IDEOGRAPHIC SPACE (U+3000). Existing C0/C1, DEL, format
   control, line-separator, and paragraph-separator rejections are unchanged.
+- Completed the Unicode Cf format-control rejection set by adding the ARABIC
+  NUMBER SIGN through ARABIC NUMBER MARK ABOVE run (U+0600..U+0605) and the
+  ARABIC POUND MARK ABOVE / ARABIC PIASTRE MARK ABOVE pair (U+0890..U+0891).
+  These were the remaining Unicode format controls that could previously pass
+  through a raw path, query, fragment, or user-info component.
 - Vertical tab (U+000B) and form feed (U+000C) are no longer trimmed at the
   edges; because they are C0 controls they now reach the component validators
   and are rejected. Leading/trailing ASCII space, tab, CR, and LF continue to
@@ -109,6 +114,41 @@ Additional canonical test file `tests/net_uri_parse_hardening_test.rbl`
 - Bounded stress: 1,000 mixed dot-segment cycles, 2,000 percent escapes, 1,000
   clamped parent segments, and 2,000 query pairs with a duplicate key.
 
+Additional canonical test file `tests/net_uri_parse_slice3_test.rbl` (4 tests)
+added during the Slice 3 re-verification pass:
+
+- Percent-decoded query keys that are not valid record identifiers (spaces,
+  digits, dots, dashes, colons, plus, slash, and non-ASCII) still populate
+  `query_pairs`, `query_params`, `keys`, and the `href` round trip, and
+  normalize idempotently without decoding reserved or non-ASCII escapes.
+- Valid escapes that decode to control bytes (NUL, tab, DEL) are preserved in
+  `query_pairs`, while invalid UTF-8 sequences decode lossily to U+FFFD and
+  never fail record construction or `format_uri`.
+- Scheme boundary cases (`+`, `-`, `.` in the tail; leading digit, underscore,
+  and dash rejected as scheme starts; empty authority in `http:///x`) and
+  reserved/non-ASCII query normalization.
+- 1,200-duplicate non-identifier query key stress proving keys remain grouped,
+  ordered by first appearance, and stable through normalize/parse round trips.
+
+Additional canonical test file `tests/net_uri_parse_test.rbl` (5 tests) added
+during the Slice 3 canonical-layout pass:
+
+- Nominal API contract covering every field of `parse_uri`, duplicate query
+  last-value semantics, `format_uri` round trips, normalization, reference
+  joining with a replaced fragment, and `query_pairs` including `nothing`.
+- Empty-component and authority boundaries (`//`, `///`, empty host, empty
+  username/password, empty and max ports, empty IPv6 port) plus opaque schemes
+  and relative first-segment colon handling.
+- A malformed-input corpus for bad percent escapes, raw `@`, IPv6/IPvFuture and
+  zone failures, oversized/signed ports, spaces, controls, backslashes, double
+  `#`, and bracketed path/query text, with all five public entry points
+  rejecting non-text arguments.
+- Rejection of the additional Unicode Cf controls (U+0600..U+0605,
+  U+0890..U+0891) at both edges and inside paths, while valid `café` text still
+  parses.
+- Bounded stress: 300 dot-segment cycles stay idempotent, and a 501-pair query
+  keeps parse/format/normalize stable.
+
 ## Verification
 
 - `rb test packages/net_uri_parse/tests/net_uri_parse_test.rb`: 110/110 passing,
@@ -117,8 +157,12 @@ Additional canonical test file `tests/net_uri_parse_hardening_test.rbl`
   passing, exit 0.
 - `rb test packages/net_uri_parse/tests/net_uri_parse_hardening_test.rbl`:
   12/12 passing, exit 0.
+- `rb test packages/net_uri_parse/tests/net_uri_parse_slice3_test.rbl`:
+  4/4 passing, exit 0.
+- `rb test packages/net_uri_parse/tests/net_uri_parse_test.rbl`:
+  5/5 passing, exit 0.
 - `bash ops-core/verify.sh net_uri_parse target-repo`: exit 0,
-  `[PASS] Package 'net_uri_parse' passed delta verification (3 test file(s)).`
+  `[PASS] Package 'net_uri_parse' passed delta verification (5 test file(s)).`
 - Differential fuzzing against an independent RFC 3986 reference matched
   1,200 randomized `join_uri` cases and 1,200 randomized root-relative
   normalization cases; relative-path normalization was also idempotent across
@@ -128,8 +172,10 @@ Additional canonical test file `tests/net_uri_parse_hardening_test.rbl`
   intentional authority-free `//` guard (`x:/..//a` stays
   `x:/.//a`, not `x://a`).
 - `rb lint src/net_uri_parse.rb`, `rb lint
-  tests/net_uri_parse_edge_test.rbl`, and `rb lint
-  tests/net_uri_parse_hardening_test.rbl`: exit 0 with no warnings.
+  tests/net_uri_parse_edge_test.rbl`, `rb lint
+  tests/net_uri_parse_hardening_test.rbl`, `rb lint
+  tests/net_uri_parse_slice3_test.rbl`, and `rb lint
+  tests/net_uri_parse_test.rbl`: exit 0 with no warnings.
 - `rb format --check` reports that the files would be reformatted. This is the
   same pre-existing behavior as the original source and test files (the local
   formatter rewrites `import ... as` to `to`, collapses array literals, and
