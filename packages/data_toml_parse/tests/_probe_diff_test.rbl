@@ -2689,17 +2689,19 @@ test "probe case 206 struct valid 20"
     expect accepted to be yes
 end
 
-test "probe case 207 struct valid 21"
+test "probe case 207 struct valid 21 BOM at document start"
     import data_toml_parse as T
     set src to bytes.text([239,187,191,97,32,61,32,49,10])
     set accepted to no
     try
-        T.parse_toml(src)
-        set accepted to yes
+        set parsed to T.parse_toml(src)
+        if T.toml_get(parsed, "a") is 1 then
+            set accepted to yes
+        end
     catch problem
         set accepted to no
     end
-    expect accepted to be no
+    expect accepted to be yes
 end
 
 test "probe case 208 struct invalid 0"

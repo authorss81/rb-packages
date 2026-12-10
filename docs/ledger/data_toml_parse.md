@@ -181,3 +181,29 @@ Source (`src/data_toml_parse.rb`, mirrored by the existing symlink):
 - Re-ran the full `toml-test` corpus acceptance probe (776 UTF-8 cases) and
   the 5,000-case mutation differential against CPython `tomllib`: no new
   mismatches; the only differences remain the intentional TOML 1.1 rejects.
+
+# data_toml_parse — Slice 3 Verification Remediation
+
+Package: `packages/data_toml_parse` (pkg-data-164)
+
+Scope: re-run the delta verification gate after the accumulated Slice 3 probe
+suites and correct only stale probe expectations. No source, public API, or
+supported-behaviour changes were made.
+
+## Changes
+
+- `tests/_probe_diff_test.rbl` case 207 now asserts the package's documented
+  behaviour: a UTF-8 BOM is accepted only at the document start, stripped, and
+  the remaining document is parsed normally.
+- `tests/_probe_utf8_test.rbl` now performs the invalid UTF-8 byte construction
+  inside the catchable path. Redblue text cannot contain invalid UTF-8, so the
+  test asserts rejection whether it occurs while materialising the text or
+  while parsing it.
+
+## Verification
+
+- `bash ops-core/verify.sh data_toml_parse`: exit 0, 16 test file(s).
+- `rb lint` on the source and both corrected probe files: exit 0.
+- Re-ran the TOML 1.0.0 `toml-test` acceptance corpus: 708/708 pass.
+- Re-ran valid-document `parse -> stringify -> parse -> stringify` stability:
+  208/208 pass.
