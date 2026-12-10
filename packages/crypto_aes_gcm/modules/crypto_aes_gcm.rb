@@ -421,7 +421,10 @@ module crypto_aes_gcm
         give back _ag_xor16(ag_tag_mask, ag_tag_s)
     end
     to _ag_tags_equal(expected, supplied)
-        if length(supplied) < 1 or length(supplied) > length(expected) then
+        if length(expected) < 12 then
+            give back no
+        end
+        if length(supplied) < 12 or length(supplied) > length(expected) then
             give back no
         end
         set ag_te_difference to 0
