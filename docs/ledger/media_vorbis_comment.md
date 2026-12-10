@@ -43,7 +43,7 @@ trigger unbounded list allocation.
 
 ## Tests
 
-`tests/media_vorbis_comment_test.rbl` — 28 tests covering:
+`tests/media_vorbis_comment_test.rbl` — 33 tests covering:
 
 - `read_little_u32` at every byte position, text input, offsets, the full
   32-bit boundary, truncation, negative offsets, and malformed bytes.
@@ -73,11 +73,17 @@ trigger unbounded list allocation.
   encodes an empty vendor and zero comments, an offset exactly at the buffer
   end, 64 ordered comments through a full round-trip, and truncated comment
   length prefixes at every short length (0–3 bytes).
+- Exact-fit comments, trailing framing bytes after a zero-comment block, the
+  maximum UTF-8 code point U+10FFFF, surrogate and truncated-sequence
+  rejection, structured `try_parse_vorbis_comment` failures that never raise,
+  NUL rejection for text serializer fields, missing record comments defaulting
+  to an empty list, and two zero-length comments at the exact length-prefix
+  boundary.
 
 ## Verification
 
 - `rb test tests/media_vorbis_comment_test.rbl` from the package directory:
-  28/28 passing, exit 0.
+  33/33 passing, exit 0.
 - `ops-core/verify.sh media_vorbis_comment` exits 0.
 - No `[BLOCKED_BY_CORE]` items. No FFI, native shims, placeholders, or TODOs.
 

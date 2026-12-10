@@ -31,6 +31,12 @@ test "read_little_u32 rejects truncated, negative, and malformed input"
     set negative to V.try_read_little_u32([1, 2, 3, 4], -1)
     expect negative.ok to be no
     expect negative.error_code to be "bad_offset"
+    set beyond to V.try_read_little_u32([1, 2, 3, 4], 5)
+    expect beyond.ok to be no
+    expect beyond.error_code to be "truncated_length"
+    expect beyond.offset to be 5
+    expect beyond.available to be 0
+    expect beyond.needed to be 4
     set malformed to V.try_read_little_u32([1, 2, 3, 256])
     expect malformed.ok to be no
     expect malformed.error_code to be "bad_type"
@@ -509,4 +515,85 @@ test "truncated comment length prefixes report available bytes at every short le
         expect parsed.available to be expected_available[position]
         set position to position + 1
     end
+end
+test "an exact-fit comment consumes the buffer while trailing framing bytes stay unconsumed"
+    import media_vorbis_comment to V
+    set exact to [1, 0, 0, 0, 118, 1, 0, 0, 0, 3, 0, 0, 0, 65, 66, 67]
+    set parsed to V.parse_vorbis_comment(exact)
+    expect parsed.ok to be yes
+    expect parsed.comments to be ["ABC"]
+    expect parsed.next to be 16
+    expect parsed.size to be 16
+    expect parsed.trailing to be []
+    expect parsed.trailing_length to be 0
+    set framed to [0, 0, 0, 0, 0, 0, 0, 0, 1]
+    set zero to V.parse_vorbis_comment(framed)
+    expect zero.ok to be yes
+    expect zero.comments to be []
+    expect zero.comment_count to be 0
+    expect zero.next to be 8
+    expect zero.trailing to be [1]
+    expect zero.framing_offset to be 8
+    expect V.serialize_vorbis_comment(zero) to be [0, 0, 0, 0, 0, 0, 0, 0]
+end
+test "UTF-8 validation accepts U+10FFFF and rejects surrogates and truncated sequences"
+    import media_vorbis_comment to V
+    expect V.validate_utf8([244, 143, 191, 191]) to be yes
+    set detail to V.try_validate_utf8([244, 143, 191, 191])
+    expect detail.ok to be yes
+    expect detail.codepoints to be [1114111]
+    expect V.validate_utf8([237, 160, 128]) to be no
+    expect V.validate_utf8([226, 130]) to be no
+    set block to [1, 0, 0, 0, 118, 1, 0, 0, 0, 3, 0, 0, 0, 237, 160, 128]
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be no
+    expect parsed.error_code to be "invalid_comment_utf8"
+    expect parsed.utf8_error_code to be "surrogate_utf8"
+end
+test "try_parse_vorbis_comment returns structured errors instead of raising"
+    import media_vorbis_comment to V
+    set empty to V.try_parse_vorbis_comment([])
+    expect empty.ok to be no
+    expect empty.error_code to be "truncated_vendor_length"
+    set missing to V.try_parse_vorbis_comment(nothing)
+    expect missing.ok to be no
+    expect missing.error_code to be "bad_type"
+    set bad_offset to V.try_parse_vorbis_comment([0, 0, 0, 0], -5)
+    expect bad_offset.ok to be no
+    expect bad_offset.error_code to be "bad_offset"
+    set overflow to V.try_parse_vorbis_comment([1, 0, 0, 0, 118, 255, 255, 255, 255])
+    expect overflow.ok to be no
+    expect overflow.error_code to be "comment_count_overflow"
+    set good to V.try_parse_vorbis_comment(V.serialize_vorbis_comment("v", ["A=1"]))
+    expect good.ok to be yes
+    expect good.comments to be ["A=1"]
+end
+test "serializer rejects NUL text and defaults missing record comments to empty"
+    import media_vorbis_comment to V
+    set nul_vendor to no
+    try
+        V.serialize_vorbis_comment("a" + bytes.text([0]) + "b", [])
+    catch problem
+        set nul_vendor to yes
+    end
+    expect nul_vendor to be yes
+    set nul_comment to no
+    try
+        V.serialize_vorbis_comment("v", ["A" + bytes.text([0])])
+    catch problem
+        set nul_comment to yes
+    end
+    expect nul_comment to be yes
+    expect V.serialize_vorbis_comment({vendor: "v"}) to be V.serialize_vorbis_comment("v", [])
+end
+test "two zero-length comments round-trip at the exact length-prefix boundary"
+    import media_vorbis_comment to V
+    set block to [1, 0, 0, 0, 118, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set parsed to V.parse_vorbis_comment(block)
+    expect parsed.ok to be yes
+    expect parsed.comment_count to be 2
+    expect parsed.comments to be ["", ""]
+    expect parsed.next to be length(block)
+    expect parsed.trailing_length to be 0
+    expect V.serialize_vorbis_comment(parsed) to be block
 end

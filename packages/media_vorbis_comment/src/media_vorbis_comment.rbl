@@ -125,12 +125,15 @@ module media_vorbis_comment
         give back mvc_o_result.value
     end
     to _mvc_read_u32(data, offset)
-        set mvc_r_available to length(data) - offset
         if offset < 0 then
             set mvc_r_bad to _mvc_error("bad_offset", "little-endian u32 offset must not be negative")
             set mvc_r_bad.offset to offset
-            set mvc_r_bad.available to mvc_r_available
+            set mvc_r_bad.available to 0
             give back mvc_r_bad
+        end
+        set mvc_r_available to length(data) - offset
+        if mvc_r_available < 0 then
+            set mvc_r_available to 0
         end
         if mvc_r_available < MVC_U32_BYTES then
             set mvc_r_short to _mvc_error("truncated_length", "little-endian u32 requires four bytes at byte " + to_text(offset) + " but only " + to_text(mvc_r_available) + " remain")
