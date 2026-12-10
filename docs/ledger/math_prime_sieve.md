@@ -160,7 +160,15 @@ name, signature, return shape, or documented valid-input behavior:
   unchanged.
 - `_mps_small_primes` validates its limit through `_mps_require_whole`, so a
   malformed direct call fails through the package error path while negative
-  whole limits still return the empty list.
+  whole limits still return the empty list. It now also enforces the same
+  `1,000,000` ceiling as `prime_sieve`, so a direct call with an oversized
+  limit raises the package-prefixed cap error instead of attempting an
+  unbounded scan.
+- `_mps_miller_rabin` validates its input through `_mps_require_whole` and
+  returns `no` for values below `2`, matching the public `is_prime` contract.
+  A direct call with `0`, `1`, or a negative whole value no longer reports a
+  spurious prime, and malformed or unsafe values fail through the same
+  package-prefixed validation path as the public entry points.
 - `_mps_pollard_rho` validates its input and requires at least `2`, so a direct
   call with `1`, `nothing`, text, or an out-of-range value raises a
   package-prefixed error instead of leaking arithmetic errors. Valid
@@ -216,15 +224,38 @@ New Slice 3 suites (canonical `.rbl`):
     prime;
   - a deterministic 120-value Lehmer-style factorization sweep checking
     primality, ordering, product reconstruction, and largest-factor agreement.
+- `tests/math_prime_sieve_slice3_helper_hardening_test.rbl` — 4 tests:
+  - `_mps_miller_rabin` handling for `0`, `1`, negatives, small primes,
+    Carmichael numbers, above-boundary primes, and the safe ceiling, plus
+    package-prefixed rejection for text, `nothing`, and unsafe values;
+  - `_mps_small_primes` tiny/negative limits, the first 25 primes, the
+    `1,000,000` work cap at `1,000,001` and the safe maximum, and
+    package-prefixed whole-number and type rejections;
+  - boundary primality, factorization, successor, and twin-prime checks around
+    `2^32`, `10^12`, `10^12 + 39`, and the largest safe prime;
+  - whole-float and negative-zero equivalence for primality, sieve, count,
+    successor, factorization, twin-prime, and largest-factor paths.
+- `tests/math_prime_sieve_slice3_adversarial_test.rbl` — 5 tests:
+  - `count_primes`, `prime_sieve`/`sieve_primes`, and `nth_prime` agreement
+    across empty, tiny, and seven-thousand-scale limits;
+  - a forty-step `next_prime` walk proving every successor is prime and every
+    gap past `2` is an even number of at least two;
+  - exact factorization and reconstruction for composites built from the
+    largest sub-`10^12` prime and the first prime above `10^12`;
+  - direct modular-helper checks for `_mps_add_mod`, `_mps_mul_mod`,
+    `_mps_pow_mod`, and `_mps_gcd`, including zero and modulus-reduction
+    cases;
+  - a successor/twin-predicate consistency sweep from `-20` through `400`.
 
 ## Verification
 
 - `bash ops-core/verify.sh math_prime_sieve target-repo` (run from the ops
   workspace root): exit 0,
-  `[PASS] Package 'math_prime_sieve' passed delta verification (11 test file(s))`.
-- New Slice 3 suites: `8/8`, `7/7`, and `5/5` passing.
+  `[PASS] Package 'math_prime_sieve' passed delta verification (14 test file(s))`.
+- New Slice 3 suites: `8/8`, `7/7`, `5/5`, `4/4`, and `5/5` passing.
 - Preserved `.rbl` and `.rb` suites remain passing.
-- `rb lint` on all three new `.rbl` suites: exit 0.
+- `rb lint` and `rb format --check` on the canonical source and all four new
+  `.rbl` suites: exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 
 ## Attribution

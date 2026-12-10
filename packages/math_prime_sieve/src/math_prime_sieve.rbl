@@ -68,6 +68,9 @@ module math_prime_sieve
     end
     to _mps_small_primes(limit)
         set mps_sp_limit to _mps_require_whole(limit, "limit")
+        if mps_sp_limit > MPS_MAX_SIEVE_LIMIT then
+            _mps_fail("limit must be at most " + to_text(MPS_MAX_SIEVE_LIMIT))
+        end
         set mps_sp_primes to []
         if mps_sp_limit < 2 then
             give back mps_sp_primes
@@ -148,8 +151,12 @@ module math_prime_sieve
         give back yes
     end
     to _mps_miller_rabin(value)
+        set mps_mrb_value to _mps_require_whole(value, "value")
+        if mps_mrb_value < 2 then
+            give back no
+        end
         for each mps_mrb_base in MPS_MR_BASES
-            if _mps_mr_witness(value, mps_mrb_base) then
+            if _mps_mr_witness(mps_mrb_value, mps_mrb_base) then
                 give back no
             end
         end
