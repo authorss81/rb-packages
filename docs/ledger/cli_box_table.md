@@ -155,16 +155,47 @@ New canonical `tests/cli_box_table_edge_spec_test.rbl` (13 tests):
 - A 64-column zero-width table and a 32-column empty row-separator table keep
   every line and junction aligned at scale.
 
+New canonical `tests/cli_box_table_slice3_final_test.rbl` (10 tests) adds the
+remaining interaction coverage:
+
+- Vertical padding (`top`/`bottom`) wraps the header and every data row around
+  row separators in the documented order, and separators are suppressed for a
+  single data row.
+- Partial custom-style records fall back to single-line glyphs per position;
+  numeric dividers still prefer an explicit `fill` over the style's horizontal
+  glyph, and positional junctions use their own glyphs (`tm`/`bm`), not `mm`.
+- Zero-width columns render valid double-line frames and separators, and a
+  custom style's `mm` is only used by middle junction lines.
+- ANSI SGR text stays measured by visible width under right alignment on both
+  boxes and tables with explicit column widths and `header_align`.
+- C1 OSC-8 hyperlinks (U+009D/U+009C) are accepted and measured by visible
+  width, while bidi payloads inside OSC-8 parameters and non-link OSC commands
+  are rejected.
+- Box fill, alignment, title alignment and an ASCII custom style combine in a
+  single render, and list content mixing embedded newlines with scalars expands
+  to one bordered line per logical line.
+- Boolean/numeric/`nothing` headers and cells convert deterministically,
+  including a `nothing` header cell widened by a numeric data cell.
+- Malformed column widths, padding records, style containers, divider
+  positions, boolean options, titles and fills all fail catchably.
+- A 50-row ragged table with row separators keeps all 101 lines the same width
+  and the correct corners and values, including rows spanning all three shape
+  branches.
+- 512-column dividers and boxes stay bounded with the expected line count,
+  width and corner glyphs.
+
 ## Verification
 
 - `bash ops-core/verify.sh cli_box_table target-repo` (run from the ops root):
-  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (8 test
-  file(s))` with 94/94 tests passing (40 original + 14 hardening + 5 more
-  hardening + 7 stress + 13 edge/spec + 3 slice3 hardening + 5 slice3 edge +
-  7 slice3 paths). This `rb` build takes a test file path rather than a tests
-  directory, so the gate invokes every suite file individually.
+  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (10 test
+  file(s))` with 109/109 tests passing (40 original + 13 edge/spec + 14
+  hardening + 5 more hardening + 7 stress + 3 slice3 hardening + 5 slice3 edge
+  + 7 slice3 paths + 5 slice3 remediation + 10 slice3 final). This `rb` build
+  takes a test file path rather than a tests directory, so the gate invokes
+  every suite file individually.
 - `rb lint packages/cli_box_table/src/cli_box_table.rb` exits 0.
-- `rb lint` exits 0 for all three canonical `.rbl` test files.
+- `rb lint` exits 0 for every canonical `.rbl` test file, including the new
+  `tests/cli_box_table_slice3_final_test.rbl`.
 
 No `[BLOCKED_BY_CORE]` items.
 

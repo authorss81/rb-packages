@@ -231,6 +231,7 @@ rb test tests/cli_box_table_slice3_hardening_test.rbl
 rb test tests/cli_box_table_slice3_edge_test.rbl
 rb test tests/cli_box_table_slice3_paths_test.rbl
 rb test tests/cli_box_table_slice3_remediation_test.rbl
+rb test tests/cli_box_table_slice3_final_test.rbl
 ```
 
 The suites cover padding, alignment, dividers, every built-in border style,
@@ -243,4 +244,6 @@ position validation, ANSI/OSC-8 measurement, scalar box content, titles and
 headers, combining/joiner/keycap/flag/fullwidth widths, zero-width format
 marks, line-separator normalization, control-free fills and border glyphs,
 degenerate structures, long dividers and boxes, 200-row tables and 64-column
-layouts.
+layouts, vertical padding around row separators, partial custom-style glyph
+fallbacks, C1 OSC-8 links, ANSI right alignment, 50-row ragged tables and
+512-column dividers and boxes.
