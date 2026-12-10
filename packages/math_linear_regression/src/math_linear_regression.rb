@@ -43,6 +43,9 @@ module math_linear_regression
     end
 
     to _lr_has(record, field)
+        if not is_record(record) then
+            give back no
+        end
         if contains(keys(record), field) then
             give back yes
         end
@@ -282,6 +285,9 @@ module math_linear_regression
             end
             set lr_r2_index to lr_r2_index + 1
         end
+        if not _lr_is_finite(lr_r2_scale) then
+            give back _lr_fail("r_squared values are too far apart")
+        end
         if lr_r2_scale is 0 then
             give back 1
         end
@@ -292,7 +298,7 @@ module math_linear_regression
             set lr_r2_sum_deviation to lr_r2_sum_deviation + (lr_r2_actual - lr_r2_origin) / lr_r2_scale
             set lr_r2_index to lr_r2_index + 1
         end
-        set lr_r2_mean to lr_r2_sum_deviation / lr_r2_n
+        set lr_r2_mean to _lr_require_result(lr_r2_sum_deviation / lr_r2_n, "r_squared mean")
         set lr_r2_ss_res to 0
         set lr_r2_ss_tot to 0
         set lr_r2_index to 0
@@ -395,9 +401,9 @@ module math_linear_regression
         if lr_fd_max_dy is not 0 then
             set lr_fd_slope to (lr_fd_covariance / lr_fd_variance) * lr_fd_max_dy / lr_fd_max_dx
         end
-        set lr_fd_mean_x to lr_fd_x0 + lr_fd_max_dx * lr_fd_mean_u
-        set lr_fd_mean_y to lr_fd_y0 + lr_fd_max_dy * lr_fd_mean_v
-        set lr_fd_intercept to lr_fd_y0 + lr_fd_max_dy * lr_fd_mean_v - lr_fd_slope * lr_fd_mean_x
+        set lr_fd_mean_x to _lr_require_result(lr_fd_x0 + lr_fd_max_dx * lr_fd_mean_u, "mean x")
+        set lr_fd_mean_y to _lr_require_result(lr_fd_y0 + lr_fd_max_dy * lr_fd_mean_v, "mean y")
+        set lr_fd_intercept to lr_fd_mean_y - lr_fd_slope * lr_fd_mean_x
         set lr_fd_slope to _lr_require_result(lr_fd_slope, "slope")
         set lr_fd_intercept to _lr_require_result(lr_fd_intercept, "intercept")
         set lr_fd_predicted to []
@@ -436,15 +442,18 @@ module math_linear_regression
             set lr_pr_intercept to _lr_require_number(x, "intercept")
             give back _lr_apply(lr_pr_slope, lr_pr_intercept, extra)
         end
+        if extra is not nothing then
+            give back _lr_fail("predict with a model takes only one x value")
+        end
         set lr_pr_model to _lr_model(model)
         give back _lr_apply(lr_pr_model.slope, lr_pr_model.intercept, x)
     end
 
     to r_squared(first, second, third)
         if third is not nothing then
-            if _lr_is_model(first) then
+            if is_record(first) and _lr_is_model(first) then
                 set lr_rs_model to _lr_model(first)
-                if is_record(first) and _lr_has(first, "r_squared") and _lr_has(first, "xs") and _lr_has(first, "ys") then
+                if _lr_has(first, "r_squared") and _lr_has(first, "xs") and _lr_has(first, "ys") then
                     if second is first.xs and third is first.ys then
                         give back _lr_require_number(first.r_squared, "r_squared")
                     end

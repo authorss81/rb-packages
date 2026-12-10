@@ -1,34 +1,35 @@
-# math_linear_regression — Slice 2 Hardening Ledger
+# math_linear_regression — Slice 2 & Slice 3 Hardening Ledger
 
-Package: `packages/math_linear_regression` (pkg-math-187)
+Package: `packages/math_linear_regression` (pkg-math-197)
 Concept: `math_math_linear_regression`
 
-Scope: Slice 2 hardening for edge cases, malformed inputs, specification
-compliance, and deterministic stress testing. The existing public API, the
-canonical `.rbl` source, the mirrored `.rb` source, and every existing test
-are preserved unchanged. All new files use the canonical `.rbl` extension. The
-package remains pure Redblue with no C/Rust FFI, native shims, external
-processes, placeholders, or TODOs.
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress testing. The Slice 2 API, canonical
+`.rbl` source, mirrored `.rb` source, and every existing test are preserved.
+All new files use the canonical `.rbl` extension. The package remains pure
+Redblue with no C/Rust FFI, native shims, external processes, placeholders, or
+unfinished markers.
 
-## Source review
+## Source review and Slice 3 changes
 
-`src/math_linear_regression.rbl` already implements the Slice 2 contract, so
-no behavioural source change was required for this remediation pass:
+`src/math_linear_regression.rbl` already carried the Slice 2 contract:
+finiteness checks on coordinates and coefficients, origin-shifted and
+component-scaled variance sums, scale-invariant `r_squared`, non-recursive
+input unpacking, and catchable errors for malformed shapes, invalid models,
+and degenerate x sequences. Slice 3 adds three small defensive changes in both
+the canonical `.rbl` source and the mirrored `.rb` source:
 
-- Every coordinate and model coefficient is checked for finiteness before
-  arithmetic; NaN and infinity are rejected through the package error path.
-- Fitting uses an origin shift plus per-axis scaling before squaring, so large
-  offsets and magnitudes do not overflow the variance sums. `r_squared`
-  accumulates normalized residuals and deviations, keeping the score scale
-  invariant.
-- All documented input shapes are accepted: separate `x`/`y` lists, a list of
-  `[x, y]` or `{x, y}` points, `{xs, ys}`, `{x, y}`, and `{points}` records.
-- Malformed lists, mismatched lengths, fewer than two points, non-numeric or
-  non-finite values, constant-x sequences, invalid models, and malformed
-  prediction targets raise catchable errors.
-- Model aliases `m`/`b`, list models `[slope, intercept]`, prediction over
-  scalars, point records, and mixed point lists, and the model-only,
-  model-plus-values, and direct `r_squared` forms are supported.
+- fitted `mean_x` and `mean_y` are validated as finite before the model is
+  assembled, and `intercept` is derived from the validated `mean_y`;
+- `r_squared` validates its normalization scale and normalized mean as finite
+  before computing residual and total sums;
+- `predict` rejects a stray third argument when a model record or model list is
+  supplied, instead of silently ignoring it.
+
+The public API and all prior behaviour are unchanged except for the new
+malformed-call rejection. All documented input forms remain supported:
+separate `x`/`y` lists, a list of `[x, y]` or `{x, y}` points, `{xs, ys}`,
+`{x, y}`, and `{points}` records.
 
 ## Tests
 
@@ -42,25 +43,34 @@ Existing suites (preserved unchanged, all passing):
 - `tests/math_linear_regression_more_hardening_test.rbl` — 27 tests.
 - `tests/math_linear_regression_spec_compliance_test.rbl` — 7 tests.
 - `tests/math_linear_regression_stress_test.rbl` — 5 tests.
+- `tests/math_linear_regression_deep_edge_test.rbl` — 14 tests.
+- `tests/math_linear_regression_slice2_hardening_test.rbl` — 31 tests.
 
-New Slice 2 suite:
+New Slice 3 suites:
 
-- `tests/math_linear_regression_deep_edge_test.rbl` — 14 tests:
-  - direct coverage of `_lr_has` and `_lr_number_list`, including falsey
-    fields, empty lists, and non-list/non-numeric elements;
-  - a flat fit with a huge x offset keeps slope `0`, intercept exact, and
-    prediction bounded;
-  - a huge y offset with small representable steps keeps a perfect score and
-    finite coefficients;
-  - tiny variance around one still recovers the exact slope;
-  - duplicate x values with constant y fit a zero slope;
-  - `{points: ...}` records mixing list and record points;
-  - the slope/intercept prediction triple over point records and nested lists;
-  - scalar prediction reading only the `x` field of a point record;
-  - `r_squared` three-argument and model-only paths through the `m`/`b` alias,
-    including recomputation and stored-score branches;
-  - malformed stored `predicted`, `xs`, and `ys` model fields are rejected;
-  - `slope` and `intercept` tolerate extra record fields and remain correct.
+- `tests/math_linear_regression_slice3_hardening_test.rbl` — 30 tests:
+  - flat lines over varied x, steep and shallow two-point lines, negative zero,
+    and repeated coordinates;
+  - record alias precedence, points-record metadata, x-only prediction records,
+    mixed prediction lists, and reflected/offset `r_squared` invariance;
+  - two-element `r_squared` edge cases, stored-score, predicted-value, and
+    three-argument model branches;
+  - mean metadata and intercept identity, zero residual sum, and residual
+    orthogonality to centered x;
+  - shift/scale transformations of slope, intercept, and `r_squared`;
+  - malformed single lists, point coordinates, points records, primary alias
+    records with fallbacks, stray prediction arguments, malformed x records,
+    malformed point lists, stored models, model data branches, three-argument
+    data, model helpers, and direct `r_squared` pairs.
+- `tests/math_linear_regression_slice3_stress_test.rbl` — 6 tests:
+  - a 10,000-point perfect line;
+  - a 300-dataset LCG sweep with finite metadata, score range, length, and
+    prediction/recompute agreement;
+  - reverse and stride permutation invariance over 211 points;
+  - `r_squared` stability across `1e-150` through `1e150` scales and a large
+    offset with a representable unit;
+  - 3,000 points in duplicate x groups;
+  - a 100-dataset affine-transform sweep preserving coefficient relationships.
 
 ## Verification
 
@@ -70,4 +80,4 @@ No `[BLOCKED_BY_CORE]` findings apply. From the ops workspace:
 ops-core/verify.sh math_linear_regression target-repo
 ```
 
-exits `0` after running all `.rbl` and `.rb` test files.
+exits `0` after running all 12 `.rbl` and `.rb` test files (255 tests).

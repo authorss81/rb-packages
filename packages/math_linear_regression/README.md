@@ -40,7 +40,12 @@ accumulates normalized residuals and deviations, making it scale invariant for
 very large or very small values. Constant x, constant y, duplicate x values,
 unsorted points, and two-point datasets are all handled explicitly. Malformed
 lists, records, points, models, and prediction targets fail through the normal
-`assert` / `try` / `catch` path.
+`assert` / `try` / `catch` path. Slice 3 hardening adds permutation- and
+affine-invariance stress sweeps, validates that fitted means and the
+`r_squared` normalization scale stay finite, and rejects a stray third argument
+when predicting with a model. The least-squares identities (zero residual sum
+and residuals orthogonal to centered x) are asserted directly against the
+fitted model.
 
 ## API
 
@@ -113,8 +118,9 @@ expect coefficients.intercept to be 0
 
 Unmatched list lengths, fewer than two points, non-numeric or non-finite
 coordinates, an empty or malformed point, a zero-variance x sequence, invalid
-models, and malformed three-argument `r_squared` calls raise a Redblue runtime
-error through `assert`. Tests exercise these cases with `try` / `catch`.
+models, malformed three-argument `r_squared` calls, and a model prediction with
+a stray extra argument raise a Redblue runtime error through `assert`. Tests
+exercise these cases with `try` / `catch`.
 
 ## Attribution
 
@@ -134,8 +140,11 @@ rb test tests/math_linear_regression_test.rbl
 ```
 
 The suite includes nominal, edge-case, malformed-input, specification, and
-deterministic stress files. The original `.rb` test file is preserved and still
-passes alongside the `.rbl` files. Run every file from this directory with:
+deterministic stress files. The Slice 3 additions are
+`tests/math_linear_regression_slice3_hardening_test.rbl` and
+`tests/math_linear_regression_slice3_stress_test.rbl`. The original `.rb` test
+file is preserved and still passes alongside the `.rbl` files. Run every file
+from this directory with:
 
 ```bash
 for f in tests/*.rbl tests/*.rb; do rb test "$f" || exit 1; done
