@@ -499,6 +499,9 @@ module ai_kmeans
                 set akm_cc_k to _akm_k(second, length(akm_cc_points), "k")
                 set akm_cc_previous to third
             else if _akm_is_vector_list(second) then
+                if third is not nothing then
+                    _akm_fail("unexpected fourth argument when previous centroids are supplied third")
+                end
                 set akm_cc_previous to _akm_centroids(second, akm_cc_dim, "previous centroids")
                 set akm_cc_k to length(akm_cc_previous)
             else if second is nothing then

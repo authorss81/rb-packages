@@ -50,12 +50,12 @@ are retained.
 Existing suites preserved and passing:
 
 - `tests/ai_kmeans_test.rbl` — 80 original tests.
+- `tests/ai_kmeans_edge_test.rbl` — 31 edge tests.
 - `tests/ai_kmeans_slice3_edge_cases_test.rbl` — 15 tests.
 - `tests/ai_kmeans_slice3_error_paths_test.rbl` — 9 tests.
 - `tests/ai_kmeans_slice3_spec_compliance_test.rbl` — 19 tests.
 - `tests/ai_kmeans_slice3_stress_test.rbl` — 8 tests.
-
-Added `tests/ai_kmeans_slice3_hardening_extra_test.rbl` — 12 tests covering:
+- `tests/ai_kmeans_slice3_hardening_extra_test.rbl` — 12 tests covering:
 
 - subnormal-scale k-means++ sampling and deterministic tiny-coordinate fitting
 - subnormal nearest-centroid assignment and subnormal diagonal distances
@@ -71,14 +71,44 @@ Added `tests/ai_kmeans_slice3_hardening_extra_test.rbl` — 12 tests covering:
 - malformed elements at the first, middle, and last vector position rejected
   before arithmetic, with a successful call afterward
 
+Added `tests/ai_kmeans_slice3_additional_hardening_test.rbl` — 12 tests covering:
+
+- non-finite iteration and tolerance options rejected
+- near-integer and negative-zero `k` values rejected
+- non-text/non-list `init` values and mismatched init centroid lists rejected
+- integral floating-point iteration and tolerance options accepted
+- empty and non-vector previous-centroid lists rejected
+- silhouette ties resolved through the lowest own-centroid index
+- assignment gaps inferred with a deterministic empty-cluster fallback
+- empty nested point vectors rejected
+- every init mode handling identical points with `k` equal to the point count
+- failures across multiple entry points leaving the module fully usable
+
+Added `tests/ai_kmeans_slice3_contract_matrix_test.rbl` — 13 tests covering:
+
+- rejecting a silently ignored fourth argument when a previous-centroid list is
+  supplied as the third argument
+- previous centroids replacing only empty clusters and leaving populated means
+  untouched
+- `predict` precedence when `centroids` is valid while later aliases are invalid
+- one-dimensional fits recovering ordered cluster means and labels
+- scaled Euclidean norms across 256 huge and 256 tiny dimensions
+- text, record, and boolean point values rejected by every data-set entry point
+- integral floating-point and signed-zero assignment labels accepted
+- malformed inertia centroid dimensions and assignment containers rejected
+- zero-tolerance convergence with explicit stable centroids
+- huge finite silhouette distances kept finite
+- empty and record previous-centroid values rejected in inferred-k form
+- a 40-point, 128-dimensional two-blob fit with stable labels
+
 The legacy `.rb` test mirror `tests/ai_kmeans_test.rb` is also preserved and
 passes.
 
 ## Verification
 
 - `bash ops-core/verify.sh ai_kmeans target-repo`: exit 0,
-  `[PASS] Package 'ai_kmeans' passed delta verification (7 test file(s))`.
-- `rb test` on the seven `.rbl` test files: 143/143 passing.
+  `[PASS] Package 'ai_kmeans' passed delta verification (10 test file(s))`.
+- `rb test` on the nine `.rbl` test files: 199/199 passing.
 - `rb lint` passes for the canonical source, legacy source mirror, and the new
   test file.
 

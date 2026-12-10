@@ -48,8 +48,8 @@ say K.assign_cluster([9, 9], model.centroids)
 ## Validation
 
 Empty vectors, ragged point lists, non-numeric or non-finite coordinates,
-invalid `k` values, malformed assignments, and negative limits fail through
-Redblue's normal `try`/`catch` path. Euclidean distance uses a scaled norm for
+invalid `k` values, malformed assignments, unexpected extra arguments, and
+negative limits fail through Redblue's normal `try`/`catch` path. Euclidean distance uses a scaled norm for
 very large and very small coordinates, so extreme finite inputs neither
 overflow nor underflow to zero when the true distance is representable. A
 mathematical distance beyond the finite double range (for example between
