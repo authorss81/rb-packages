@@ -1,7 +1,30 @@
+// ai_kmeans - pure Redblue K-Means clustering primitives.
+//
+// Points are non-empty lists of finite numbers and a data set is a non-empty
+// list of equally sized points. Validation, malformed input, deterministic
+// seeding, empty-cluster handling, and sqrt-scaled distance computation keep
+// the public surface stable for edge cases. Farthest-first seeding compares
+// distances directly and centroid means switch to an incremental form when a
+// running coordinate sum could overflow, so extreme finite inputs stay usable.
 module ai_kmeans
+    constant AKM_SAFE_SQUARE to 1.0e100
+    constant AKM_MAX_SUM to 1.0e308
+    constant AKM_MAX_VECTOR_LENGTH to 1048576
     to _akm_fail(reason)
         assert(no, "ai_kmeans: " + reason)
         give back nothing
+    end
+    to _akm_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
     end
     to _akm_is_vector(value)
         if not is_list(value) then
@@ -10,8 +33,11 @@ module ai_kmeans
         if length(value) is 0 then
             give back no
         end
+        if length(value) > AKM_MAX_VECTOR_LENGTH then
+            give back no
+        end
         for each akm_iv_item in value
-            if not is_number(akm_iv_item) then
+            if not _akm_is_finite_number(akm_iv_item) then
                 give back no
             end
         end
@@ -79,7 +105,7 @@ module ai_kmeans
         give back akm_c_out
     end
     to _akm_int(value, label)
-        if not is_number(value) then
+        if not _akm_is_finite_number(value) then
             _akm_fail(label + " must be a whole number")
         end
         if value % 1 is not 0 then
@@ -88,7 +114,7 @@ module ai_kmeans
         give back value
     end
     to _akm_number(value, label)
-        if not is_number(value) then
+        if not _akm_is_finite_number(value) then
             _akm_fail(label + " must be a number")
         end
         give back value
@@ -305,9 +331,8 @@ module ai_kmeans
             set akm_ifa_index to 0
             while akm_ifa_index < length(points)
                 set akm_ifa_distance to _akm_nearest_distance(points[akm_ifa_index], akm_ifa_out)
-                set akm_ifa_candidate to akm_ifa_distance * akm_ifa_distance
-                if akm_ifa_candidate > akm_ifa_score then
-                    set akm_ifa_score to akm_ifa_candidate
+                if akm_ifa_distance > akm_ifa_score then
+                    set akm_ifa_score to akm_ifa_distance
                     set akm_ifa_best to akm_ifa_index
                 end
                 set akm_ifa_index to akm_ifa_index + 1
@@ -325,13 +350,28 @@ module ai_kmeans
         set akm_ik_seed to 42
         while length(akm_ik_out) < k
             set akm_ik_seed to akm_ik_seed * 16807 % 2147483647
-            set akm_ik_weights to []
-            set akm_ik_total to 0
+            set akm_ik_distances to []
+            set akm_ik_peak to 0
             for each akm_ik_point in points
                 set akm_ik_distance to _akm_nearest_distance(akm_ik_point, akm_ik_out)
-                set akm_ik_weight to akm_ik_distance * akm_ik_distance
+                if akm_ik_distance > akm_ik_peak then
+                    set akm_ik_peak to akm_ik_distance
+                end
+                set akm_ik_distances to push(akm_ik_distances, akm_ik_distance)
+            end
+            set akm_ik_scale to 1
+            if akm_ik_peak > AKM_SAFE_SQUARE then
+                set akm_ik_scale to akm_ik_peak
+            end
+            set akm_ik_weights to []
+            set akm_ik_total to 0
+            set akm_ik_index to 0
+            while akm_ik_index < length(points)
+                set akm_ik_normalized to akm_ik_distances[akm_ik_index] / akm_ik_scale
+                set akm_ik_weight to akm_ik_normalized * akm_ik_normalized
                 set akm_ik_weights to push(akm_ik_weights, akm_ik_weight)
                 set akm_ik_total to akm_ik_total + akm_ik_weight
+                set akm_ik_index to akm_ik_index + 1
             end
             set akm_ik_pick to length(akm_ik_out) % length(points)
             if akm_ik_total > 0 then
@@ -417,6 +457,29 @@ module ai_kmeans
         end
         give back akm_dv_out
     end
+    to _akm_update_mean(mean, count, point)
+        set akm_um_out to []
+        set akm_um_new_count to count + 1
+        set akm_um_old_weight to count / akm_um_new_count
+        set akm_um_new_weight to 1 / akm_um_new_count
+        set akm_um_index to 0
+        while akm_um_index < length(mean)
+            set akm_um_value to mean[akm_um_index] * akm_um_old_weight + point[akm_um_index] * akm_um_new_weight
+            set akm_um_out to push(akm_um_out, akm_um_value)
+            set akm_um_index to akm_um_index + 1
+        end
+        give back akm_um_out
+    end
+    to _akm_sum_safe(sum_vector, point)
+        set akm_ss_index to 0
+        while akm_ss_index < length(sum_vector)
+            if math.abs(sum_vector[akm_ss_index]) > AKM_MAX_SUM - math.abs(point[akm_ss_index]) then
+                give back no
+            end
+            set akm_ss_index to akm_ss_index + 1
+        end
+        give back yes
+    end
     to compute_centroids(points, first, second, third)
         set akm_cc_points to _akm_points(points)
         set akm_cc_dim to length(akm_cc_points[0])
@@ -462,17 +525,30 @@ module ai_kmeans
         end
         set akm_cc_sums to []
         set akm_cc_counts to []
+        set akm_cc_means to []
+        set akm_cc_modes to []
         set akm_cc_cluster to 0
         while akm_cc_cluster < akm_cc_k
             set akm_cc_sums to push(akm_cc_sums, _akm_zero_vector(akm_cc_dim))
             set akm_cc_counts to push(akm_cc_counts, 0)
+            set akm_cc_means to push(akm_cc_means, _akm_zero_vector(akm_cc_dim))
+            set akm_cc_modes to push(akm_cc_modes, no)
             set akm_cc_cluster to akm_cc_cluster + 1
         end
         set akm_cc_index to 0
         while akm_cc_index < length(akm_cc_points)
             set akm_cc_cluster to akm_cc_assignments[akm_cc_index]
-            set akm_cc_sums to _akm_list_set(akm_cc_sums, akm_cc_cluster, _akm_vector_sum(akm_cc_sums[akm_cc_cluster], akm_cc_points[akm_cc_index]))
-            set akm_cc_counts to _akm_list_set(akm_cc_counts, akm_cc_cluster, akm_cc_counts[akm_cc_cluster] + 1)
+            set akm_cc_count to akm_cc_counts[akm_cc_cluster]
+            if akm_cc_modes[akm_cc_cluster] then
+                set akm_cc_means to _akm_list_set(akm_cc_means, akm_cc_cluster, _akm_update_mean(akm_cc_means[akm_cc_cluster], akm_cc_count, akm_cc_points[akm_cc_index]))
+            else if akm_cc_count is 0 or _akm_sum_safe(akm_cc_sums[akm_cc_cluster], akm_cc_points[akm_cc_index]) then
+                set akm_cc_sums to _akm_list_set(akm_cc_sums, akm_cc_cluster, _akm_vector_sum(akm_cc_sums[akm_cc_cluster], akm_cc_points[akm_cc_index]))
+            else
+                set akm_cc_base to _akm_divide_vector(akm_cc_sums[akm_cc_cluster], akm_cc_count)
+                set akm_cc_means to _akm_list_set(akm_cc_means, akm_cc_cluster, _akm_update_mean(akm_cc_base, akm_cc_count, akm_cc_points[akm_cc_index]))
+                set akm_cc_modes to _akm_list_set(akm_cc_modes, akm_cc_cluster, yes)
+            end
+            set akm_cc_counts to _akm_list_set(akm_cc_counts, akm_cc_cluster, akm_cc_count + 1)
             set akm_cc_index to akm_cc_index + 1
         end
         set akm_cc_out to []
@@ -485,6 +561,8 @@ module ai_kmeans
                     set akm_cc_fallback to akm_cc_cluster % length(akm_cc_points)
                     set akm_cc_out to push(akm_cc_out, _akm_copy_vector(akm_cc_points[akm_cc_fallback]))
                 end
+            else if akm_cc_modes[akm_cc_cluster] then
+                set akm_cc_out to push(akm_cc_out, _akm_copy_vector(akm_cc_means[akm_cc_cluster]))
             else
                 set akm_cc_out to push(akm_cc_out, _akm_divide_vector(akm_cc_sums[akm_cc_cluster], akm_cc_counts[akm_cc_cluster]))
             end

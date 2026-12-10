@@ -5,5 +5,6 @@ description = "Pure Redblue K-Means clustering: centroid assignment, fitting, ce
 license = "MIT"
 concept_id = 'ai_ai_kmeans'
 authors = ["authorss81"]
-entry = "src/ai_kmeans.rb"
+main = "src/ai_kmeans.rbl"
+entry = "src/ai_kmeans.rbl"
 attribution = "K-Means semantics and convergence conventions follow scikit-learn KMeans (BSD-3-Clause, https://scikit-learn.org) and NumPy linalg.norm (BSD-3-Clause, https://numpy.org)."

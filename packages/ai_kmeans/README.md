@@ -1,7 +1,8 @@
 # ai_kmeans
 
 Pure Redblue K-Means clustering and centroid assignment. Points are non-empty
-lists of numbers; a data set is a non-empty list of equally sized points.
+lists of finite numbers; a data set is a non-empty list of equally sized
+points.
 
 ## Functions
 
@@ -46,12 +47,20 @@ say K.assign_cluster([9, 9], model.centroids)
 
 ## Validation
 
-Empty vectors, ragged point lists, non-numeric coordinates, invalid `k`
-values, malformed assignments, and negative limits fail through Redblue's
-normal `try`/`catch` path. Euclidean distance uses a scaled norm for very large
-and very small coordinates, so extreme finite inputs neither overflow nor
-underflow to zero. The test suite also covers deterministic large data sets,
-high-dimensional points, duplicate points, empty clusters, and option aliases.
+Empty vectors, ragged point lists, non-numeric or non-finite coordinates,
+invalid `k` values, malformed assignments, and negative limits fail through
+Redblue's normal `try`/`catch` path. Euclidean distance uses a scaled norm for
+very large and very small coordinates, so extreme finite inputs neither
+overflow nor underflow to zero.
+
+Centroid computation uses an overflow-safe incremental mean when a running
+coordinate sum approaches the finite double limit, so huge but representable
+input coordinates still produce finite means. Farthest-first seeding compares
+distances directly, and k-means++ scales squared distances before sampling, so
+neither path squares a huge distance into an overflow. The test suite also
+covers deterministic large data sets, thousands of points, many centroids,
+high-dimensional points, duplicate points, signed zero, empty clusters, and
+option aliases.
 
 ## Attribution
 
