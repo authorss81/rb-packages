@@ -158,6 +158,48 @@ completed Slice 3 delivery. No public API was added, removed, or renamed.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
 
+## Slice 3 final hardening — spec matrix and coverage consolidation
+
+Scope: complete the Slice 3 hardening pass with RFC 9562 reference vectors,
+wrapper acceptance/rejection matrices, cross-representation equality, numeric
+coercion boundaries, and extended bounded stress. The public API and all
+previous tests remain unchanged; no source behavior was removed or renamed.
+
+### Source changes
+
+- No source changes were required in this pass. The existing ASCII syntax
+  gate, negative-zero normalization, text-length guard, byte-list validation,
+  variant/version classification, and `uuid_equal` normalization already
+  satisfy the added cases. Both the canonical `.rbl` file and the legacy `.rb`
+  mirror remain byte-for-byte equivalent.
+
+### Tests
+
+- Added `tests/data_uuid_parse_slice3_spec_test.rbl` (8 tests) covering RFC
+  9562 versions 1 through 8 including the version-6 and version-8 reference
+  layouts; nil/Max stability across canonical, compact, uppercase, braced, URN,
+  and byte-list forms; an exact wrapper accept/reject matrix; variant boundary
+  bytes `0, 127, 128, 191, 192, 223, 224, 255`; whole-decimal and negative-zero
+  byte normalization at all sixteen positions with per-position rejection of
+  fractional, out-of-range, textual, boolean, null, and nested elements; a
+  complete cross-representation `uuid_equal` matrix; longest-form and
+  64/65-character guard boundaries with deeply padded input; and 300
+  deterministic UUID round trips across every rendering and predicate.
+- Existing `tests/data_uuid_parse_slice3_extra_test.rbl` (6) and
+  `tests/data_uuid_parse_slice3_final_hardening_test.rbl` (7) are retained and
+  now documented in the README test list.
+
+### Verification
+
+- `rb test packages/data_uuid_parse/tests/data_uuid_parse_slice3_spec_test.rbl`:
+  8/8 passing.
+- `bash ops-core/verify.sh data_uuid_parse target-repo`: exit 0,
+  `[PASS] Package 'data_uuid_parse' passed delta verification (9 test
+  file(s))`.
+- `rb lint` passes for the new test file.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
 ## Attribution
 
 The text forms, version nibble, variant bit layout, nil UUID, and Max UUID
