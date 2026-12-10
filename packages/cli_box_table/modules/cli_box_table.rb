@@ -1188,7 +1188,11 @@ module cli_box_table
         set cbt_div_style to _style(_field(cbt_div_options, "style", _field(cbt_div_options, "charset", "single")))
         if is_number(width) then
             set cbt_div_width to _index(width, "divider width")
-            set cbt_div_fill to _fill(_field(cbt_div_options, "fill", cbt_div_style.h))
+            set cbt_div_fill_value to _field(cbt_div_options, "fill", cbt_div_style.h)
+            if cbt_div_fill_value is nothing then
+                set cbt_div_fill_value to cbt_div_style.h
+            end
+            set cbt_div_fill to _fill(cbt_div_fill_value)
             set cbt_div_position to _field(cbt_div_options, "position", _field(cbt_div_options, "where", "middle"))
             set cbt_div_position to _rule_position(cbt_div_position)
             give back _repeat(cbt_div_fill, cbt_div_width)
@@ -1197,6 +1201,9 @@ module cli_box_table
             set cbt_div_widths to []
             for each cbt_div_item in width
                 set cbt_div_widths to push(cbt_div_widths, _index(cbt_div_item, "divider column width"))
+            end
+            if _has(cbt_div_options, "fill") then
+                _fill(_field(cbt_div_options, "fill", nothing))
             end
             set cbt_div_position to _field(cbt_div_options, "position", _field(cbt_div_options, "where", "middle"))
             give back _rule(cbt_div_widths, cbt_div_style, cbt_div_position)

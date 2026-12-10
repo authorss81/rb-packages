@@ -28,6 +28,12 @@ backwards-compatible ways:
   position parser is shared by the numeric and column-list forms, so unknown
   positions such as `"diagonal"` and empty strings fail for both while
   `nothing` still means `middle`.
+- Divider `fill` handling is now consistent across forms. A numeric divider
+  with an explicit `fill: nothing` falls back to the style's horizontal glyph
+  (for example `divider(3, {style: "double", fill: nothing})` returns `"═══"`),
+  matching the documented default. The column-list form validates a supplied
+  `fill` exactly like the numeric form, but continues to draw columns with the
+  style's horizontal glyph.
 - `pad_cell`/`align_right` now reject raw C0/C1 controls, U+2028/U+2029,
   bidi overrides and truncated/malformed escape sequences, matching the
   validation already applied to table cells and box titles. Valid SGR and
@@ -206,18 +212,44 @@ remaining interaction gaps found while re-auditing the hardened source:
 - Malformed box/table containers, scalar record rows, non-list headers, record
   fills and multi-character style glyphs all fail catchably.
 
+New canonical `tests/cli_box_table_slice3_adversarial_test.rbl` (8 tests) adds
+the final adversarial edge cases:
+
+- Column-list dividers validate a supplied `fill` (rejecting empty, control,
+  multi-character, wide and multibyte SGR values) while still ignoring it for
+  output, and numeric dividers prefer an explicit fill over the style glyph.
+- C1 SGR sequences (U+009B) and C1 OSC-8 hyperlinks (U+009D/U+009C) are accepted
+  and measured by visible width in `pad_cell`, boxes and tables, while C1
+  non-SGR CSI, truncated CSI, non-link OSC and C1 DCS payloads are rejected.
+- Explicit `nothing` option values fall back to documented defaults across
+  boxes, tables and dividers, including default header consumption and
+  option-level `headers: nothing` suppressing a record header.
+- Empty column-width lists keep natural widths, while `nothing` or boolean
+  width entries and boolean alignment entries fail catchably; `nothing`
+  alignment entries default to left.
+- Titles containing zero-width marks size the frame by visible width, with and
+  without padding.
+- Regional flags, keycap sequences, combining accents and fullwidth letters stay
+  aligned under explicit column widths, mixed alignment and tight padding.
+- Zero-width numeric and column-list dividers render their junctions, empty
+  column lists render nothing, and negative or fractional widths fail
+  catchably in both divider forms.
+- Zero-column boxes render a valid empty frame, titles wider than an explicit
+  width fail, and truncated ESC, CSI and OSC payloads are rejected across
+  `pad_cell`, boxes and table cells.
+
 ## Verification
 
 - `bash ops-core/verify.sh cli_box_table target-repo` (run from the ops root):
-  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (11 test
-  file(s))` with 117/117 tests passing (40 original + 13 edge/spec + 14
+  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (12 test
+  file(s))` with 126/126 tests passing (40 original + 13 edge/spec + 14
   hardening + 5 more hardening + 7 stress + 3 slice3 hardening + 5 slice3 edge
-  + 7 slice3 paths + 5 slice3 remediation + 10 slice3 final + 8 slice3 guard).
-  This `rb` build takes a test file path rather than a tests directory, so the
-  gate invokes every suite file individually.
+  + 7 slice3 paths + 5 slice3 remediation + 10 slice3 final + 8 slice3 guard
+  + 8 slice3 adversarial). This `rb` build takes a test file path rather than a
+  tests directory, so the gate invokes every suite file individually.
 - `rb lint packages/cli_box_table/src/cli_box_table.rb` exits 0.
 - `rb lint` exits 0 for every canonical `.rbl` test file, including the new
-  `tests/cli_box_table_slice3_guard_test.rbl`.
+  `tests/cli_box_table_slice3_adversarial_test.rbl`.
 
 No `[BLOCKED_BY_CORE]` items.
 

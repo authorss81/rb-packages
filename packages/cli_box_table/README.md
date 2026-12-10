@@ -202,8 +202,11 @@ widths and padding, unknown alignment or style names, invalid or non-text
 divider positions (for both numeric and column-list dividers), fills that are
 not one terminal column, explicit widths smaller than the content, titles wider
 than the box, titles containing line breaks, and `strict_width` row mismatches.
-`pad_cell` and `align_right` reject raw controls and malformed escape sequences
-in the same way as table cells and box titles.
+A `fill` supplied to the column-list divider form is validated even though that
+form uses the style's horizontal glyph. For numeric dividers, `fill: nothing`
+falls back to the style's horizontal glyph. `pad_cell` and `align_right` reject
+raw controls and malformed escape sequences in the same way as table cells and
+box titles.
 
 Cells and titles reject C0/C1 control characters, U+2028/U+2029 line and
 paragraph separators, Unicode bidi embeddings, overrides and isolates
@@ -233,6 +236,7 @@ rb test tests/cli_box_table_slice3_paths_test.rbl
 rb test tests/cli_box_table_slice3_remediation_test.rbl
 rb test tests/cli_box_table_slice3_final_test.rbl
 rb test tests/cli_box_table_slice3_guard_test.rbl
+rb test tests/cli_box_table_slice3_adversarial_test.rbl
 ```
 
 The suites cover padding, alignment, dividers, every built-in border style,
