@@ -206,3 +206,73 @@ modified.
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.
+
+## Slice 2 edge-matrix hardening (auto-remediation)
+
+The existing Slice 2/Slice 3 source, public API (`find_in_path`, `which`,
+`is_executable`), manifests, module links and every earlier test suite were
+preserved unchanged. `ops-core/verify.sh sys_which` passed before this pass and
+no correctness blocker was found, so no source change was required.
+
+### New canonical test suite
+
+- `tests/sys_which_slice2_edge_matrix_test.rbl` — 10 additive tests covering
+  direct commands that normalize to bare or root spellings, sparse parent
+  directories and the root PATH entry, scalar record-map values (`yes`/`no`,
+  numeric and text modes) with integral float modes, a near-miss malformed
+  metadata matrix, `:` separator runs and empty PATH entries, wrapper
+  precedence that ignores invalid sibling fields, record-map symlink targets
+  pinned to the map key, trailing separators in text snapshot entries,
+  intermediate symlink targets ending in a separator or dot segment, and mixed
+  alias, empty-entry, long-name and symlink-depth stress inputs.
+
+No existing test, public API, manifest or module entry point was removed or
+modified.
+
+### Verification
+
+- `rb test tests/sys_which_slice2_edge_matrix_test.rbl`: 10/10 passing, exit 0.
+- `rb lint tests/sys_which_slice2_edge_matrix_test.rbl`: exit 0.
+- `rb format --check tests/sys_which_slice2_edge_matrix_test.rbl`: exit 0.
+- `rb lint src/sys_which.rbl`: exit 0.
+- `rb format --check src/sys_which.rbl`: exit 0.
+- All earlier suites remain passing unchanged.
+- `ops-core/verify.sh sys_which`: exit 0,
+  `[PASS] Package 'sys_which' passed delta verification (17 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.
+
+## Slice 2 final audit hardening (auto-remediation)
+
+The existing Slice 2/Slice 3 source, public API (`find_in_path`, `which`,
+`is_executable`), manifests, module links and every earlier test suite were
+preserved unchanged. `ops-core/verify.sh sys_which` passed before this pass and
+no remaining blocker was found, so no source change was required.
+
+### New canonical test suite
+
+- `tests/sys_which_slice2_audit_test.rbl` — 8 additive tests covering
+  `PATH`/`Path`/`path` alias precedence where only the winning alias is
+  validated, record-map metadata pinned to its key while sibling path aliases
+  are ignored, text snapshot entries with dot segments and trailing separators,
+  PATH entries that are regular files or symlinks to files, symlink targets
+  with duplicate separators and root-clamped `..` segments, direct-path
+  isolation from malformed and NUL-bearing PATH shapes while command and
+  snapshot validation still apply, scalar record-map mode prefix/range
+  boundaries, and a combined alias/empty-entry/symlink-chain stress case.
+
+No existing test, public API, manifest or module entry point was removed or
+modified.
+
+### Verification
+
+- `rb test tests/sys_which_slice2_audit_test.rbl`: 8/8 passing, exit 0.
+- `rb lint tests/sys_which_slice2_audit_test.rbl`: exit 0.
+- `rb format --check tests/sys_which_slice2_audit_test.rbl`: exit 0.
+- All earlier suites remain passing unchanged.
+- `ops-core/verify.sh sys_which`: exit 0,
+  `[PASS] Package 'sys_which' passed delta verification (18 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.

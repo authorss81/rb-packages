@@ -227,6 +227,8 @@ rb test tests/sys_which_slice2_spec_test.rbl
 rb test tests/sys_which_edge_test.rbl
 rb test tests/sys_which_slice2_extra_test.rbl
 rb test tests/sys_which_slice2_remediation_test.rbl
+rb test tests/sys_which_slice2_edge_matrix_test.rbl
+rb test tests/sys_which_slice2_audit_test.rbl
 rb test tests/sys_which_slice3_edge_test.rbl
 rb test tests/sys_which_slice3_malformed_test.rbl
 rb test tests/sys_which_slice3_spec_test.rbl
@@ -259,6 +261,22 @@ a root, whitespace and `0o`/`0O` mode text boundaries, special-file kinds,
 wrapper versus single-entry versus record-map precedence, environment alias
 precedence, case-sensitive normalized map keys, duplicate-path first-wins
 behavior and long empty-entry PATH runs.
+
+The Slice 2 edge-matrix suite adds direct paths that normalize to bare or root
+spellings, sparse and root PATH resolution, scalar record-map values, integral
+float modes, near-miss malformed metadata, PATH separator runs, wrapper
+precedence with ignored sibling fields, key-pinned symlink targets, trailing
+separators in text snapshot entries, intermediate symlink targets ending in a
+separator or dot segment, and mixed alias/empty-run/long-name/symlink-depth
+stress cases.
+
+The Slice 2 audit suite adds PATH/`Path`/`path` alias precedence where only
+the winning alias is validated, record-map metadata pinned to its key while
+ignoring sibling path aliases, text snapshot entries with dot segments and
+trailing separators, PATH entries that are files or links to files, symlink
+targets with duplicate separators and root-clamped `..` segments, direct-path
+isolation from malformed and NUL-bearing PATH shapes, scalar map mode prefix and
+range boundaries, and a combined alias/empty-entry/symlink-chain stress case.
 
 The Slice 2 differential suite stores 240 deterministic vectors generated offline
 with a Python model of POSIX lexical normalization and `ENOTDIR` handling. The
