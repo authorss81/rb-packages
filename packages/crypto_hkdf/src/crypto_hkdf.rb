@@ -3,6 +3,8 @@ module crypto_hkdf
     set _sx_h0 to [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
     set _sx_pow2s to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
     set _sx_xor4_table_cache to []
+    set _hk_max_input_bytes to 1048576
+    set _hk_max_output_bytes to 8160
     to _sx_fail(reason)
         assert(no, "crypto_hkdf: " + reason)
     end
@@ -200,6 +202,36 @@ module crypto_hkdf
         if not ("hash" is in keys(state)) or not ("buffer" is in keys(state)) or not ("length" is in keys(state)) then
             _sx_fail("state is missing required fields")
         end
+        if not is_list(state.hash) or length(state.hash) is not 8 then
+            _sx_fail("state hash must be a list of eight 32-bit words")
+        end
+        set sx_sg_index to 0
+        while sx_sg_index < 8
+            set sx_sg_word to state.hash[sx_sg_index]
+            if not is_number(sx_sg_word) or sx_sg_word is not math.floor(sx_sg_word) or sx_sg_word < 0 or sx_sg_word > 4294967295 then
+                _sx_fail("state hash must be a list of eight 32-bit words")
+            end
+            set sx_sg_index to sx_sg_index + 1
+        end
+        if not is_list(state.buffer) then
+            _sx_fail("state buffer must be a list of bytes")
+        end
+        if length(state.buffer) >= 64 then
+            _sx_fail("state buffer must be shorter than one SHA-256 block")
+        end
+        set sx_sg_index to 0
+        while sx_sg_index < length(state.buffer)
+            if not _sx_is_byte(state.buffer[sx_sg_index]) then
+                _sx_fail("state buffer must be a list of bytes")
+            end
+            set sx_sg_index to sx_sg_index + 1
+        end
+        if not is_number(state.length) or state.length is not math.floor(state.length) or state.length < 0 then
+            _sx_fail("state length must be a non-negative whole number")
+        end
+        if state.length % 64 is not length(state.buffer) then
+            _sx_fail("state length is inconsistent with the buffered bytes")
+        end
         give back state
     end
     to _sx_hash_bytes(hash)
@@ -276,6 +308,19 @@ module crypto_hkdf
     to sha256_hex(data)
         give back hex.encode(sha256_digest(data))
     end
+    to _hk_input(value, label)
+        if is_text(value) and length(value) > _hk_max_input_bytes then
+            _sx_fail(label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
+        end
+        if is_list(value) and length(value) > _hk_max_input_bytes then
+            _sx_fail(label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
+        end
+        set hk_i_bytes to _sx_to_bytes(value)
+        if length(hk_i_bytes) > _hk_max_input_bytes then
+            _sx_fail(label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
+        end
+        give back hk_i_bytes
+    end
     to _hk_require_length(value, label)
         if not is_number(value) then
             _sx_fail(label + " must be a number")
@@ -285,6 +330,9 @@ module crypto_hkdf
         end
         if value < 0 then
             _sx_fail(label + " must not be negative")
+        end
+        if value > _hk_max_output_bytes then
+            _sx_fail(label + " must not exceed " + to_text(_hk_max_output_bytes) + " bytes (255 * HashLen)")
         end
         give back value
     end
@@ -314,6 +362,7 @@ module crypto_hkdf
         give back _hk_hmac_prepared(_hk_hmac_prepare(key), message)
     end
     to hkdf_extract(salt, ikm)
+        set hk_e_ikm to _hk_input(ikm, "ikm")
         set hk_e_salt to salt
         if hk_e_salt is nothing then
             set hk_e_salt to []
@@ -322,11 +371,13 @@ module crypto_hkdf
                 set hk_e_salt to push(hk_e_salt, 0)
                 set hk_e_index to hk_e_index + 1
             end
+        else
+            set hk_e_salt to _hk_input(hk_e_salt, "salt")
         end
-        give back _hk_hmac_sha256(hk_e_salt, ikm)
+        give back _hk_hmac_sha256(hk_e_salt, hk_e_ikm)
     end
     to hkdf_expand(prk, info, output_length)
-        set hk_x_prk to _sx_to_bytes(prk)
+        set hk_x_prk to _hk_input(prk, "prk")
         if length(hk_x_prk) is 0 then
             _sx_fail("prk must not be empty")
         end
@@ -334,11 +385,11 @@ module crypto_hkdf
         if hk_x_info is nothing then
             set hk_x_info to []
         else
-            set hk_x_info to _sx_to_bytes(hk_x_info)
+            set hk_x_info to _hk_input(hk_x_info, "info")
         end
         set hk_x_length to _hk_require_length(output_length, "output length")
-        if hk_x_length > 8160 then
-            _sx_fail("output length must not exceed 8160 bytes (255 * HashLen)")
+        if hk_x_length > _hk_max_output_bytes then
+            _sx_fail("output length must not exceed " + to_text(_hk_max_output_bytes) + " bytes (255 * HashLen)")
         end
         set hk_x_okm to []
         set hk_x_previous to []
