@@ -43,6 +43,13 @@ copies):
   malformed direct helper call fails through the package's own error path
   instead of a generic comparison/subtraction failure. Valid inputs produce
   identical results.
+- `_mr_udigits` now validates its value with `_mr_require_whole` before taking
+  the absolute value, so a direct call with text, booleans, `nothing`, a
+  decimal, or an out-of-range number raises the package error path instead of
+  reaching the numeric loop with a malformed value. `_mr_udigits_trim` rejects
+  non-list and empty limb vectors, and `_mr_limbs_to_number` rejects non-list
+  and empty limb containers. Internal callers always pass canonical safe
+  values, so valid arithmetic is unchanged.
 - No public function names, signatures, return shapes, canonical-form rules,
   safe-range behavior, or documented error semantics were removed or changed.
   Valid inputs continue to produce identical results.
@@ -143,17 +150,30 @@ New Slice 3 suites:
   `-1`, min/max ties, canonical field precedence, explicit-`nothing` reduce
   calls, exact-multiple rounding, large shared-denominator cancellation, and
   all zero representations.
+- `tests/math_rational_slice3_fuzz_regression_test.rbl` — 3 deterministic
+  batches of frozen vectors generated offline with Python's `fractions`,
+  covering 90 mixed-scale arithmetic/comparison tuples, 80 rounding/accessor/
+  predicate/text tuples, and 60 gcd/lcm plus 70 integer-power tuples. The
+  suite is seeded and literal-only, so it is reproducible without runtime
+  randomness.
+- `tests/math_rational_slice3_helper_guard_test.rbl` — 4 tests pinning the new
+  limb-helper guards: `_mr_udigits` rejects malformed values and keeps the
+  canonical limb encoding for zero, negative, and multi-limb inputs;
+  `_mr_udigits_trim` rejects non-list/empty vectors while trimming trailing
+  zeros; `_mr_limbs_to_number` rejects malformed containers and converts
+  multi-limb values; and public arithmetic stays exact beside those guards.
 
 ## Verification
 
 - `bash ops-core/verify.sh math_rational target-repo` (run from the ops
   workspace root): exit 0,
-  `[PASS] Package 'math_rational' passed delta verification (12 test file(s))`.
+  `[PASS] Package 'math_rational' passed delta verification (14 test file(s))`.
 - Canonical `.rbl` suites: 108/108, 19/19, 15/15, 9/9, 9/9, 6/6, 26/26,
-  10/10, 8/8, and 8/8 passing.
+  10/10, 8/8, 8/8, 3/3, and 4/4 passing.
 - Backward-compatible `.rb` suites: 108/108 and 19/19 passing.
-- `rb lint` on the canonical source and every `.rbl` suite: exit 0.
-- `rb format --check src/math_rational.rbl`: exit 0.
+- `rb lint` on the canonical source and the new `.rbl` suites: exit 0.
+- `rb format --check` on the canonical source and the new `.rbl` suites:
+  exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 
 ## Attribution

@@ -64,7 +64,7 @@ module math_rational
         give back mr_ls_out
     end
     to _mr_udigits(value)
-        set mr_ud_remaining to _mr_abs(value)
+        set mr_ud_remaining to _mr_abs(_mr_require_whole(value, "limb value"))
         set mr_ud_out to []
         if mr_ud_remaining is 0 then
             give back [0]
@@ -77,6 +77,12 @@ module math_rational
         give back mr_ud_out
     end
     to _mr_udigits_trim(digits)
+        if not is_list(digits) then
+            give back _mr_fail("limb digits must be a list")
+        end
+        if length(digits) is 0 then
+            give back _mr_fail("limb digits must not be empty")
+        end
         set mr_ut_size to length(digits)
         while mr_ut_size > 1
             if digits[mr_ut_size - 1] is not 0 then
@@ -250,6 +256,12 @@ module math_rational
         give back {quotient: mr_dp_quotient, remainder: mr_dp_remainder}
     end
     to _mr_limbs_to_number(limbs, label)
+        if not is_list(limbs) then
+            give back _mr_fail(label + " limb input must be a list")
+        end
+        if length(limbs) is 0 then
+            give back _mr_fail(label + " limb input must not be empty")
+        end
         set mr_ln_digits to _mr_udigits_trim(limbs)
         set mr_ln_index to length(mr_ln_digits) - 1
         set mr_ln_value to 0
