@@ -107,13 +107,62 @@ New `tests/ai_edit_distance_slice3_additional_test.rbl` (6 tests):
   repeated-character reversals/transpositions.
 - No public API, manifests, or existing tests changed.
 
+## Auto-remediation audit (contract boundaries)
+
+Re-ran `bash ops-core/verify.sh ai_edit_distance target-repo` from the ops root
+and confirmed the package already exits 0. The hardened source was also
+cross-checked against independent reference implementations over every pair of
+strings up to length four on a three-letter alphabet plus published/Unicode
+vectors (14,658 pairs, 43,974 assertions); Levenshtein, unrestricted
+Damerau-Levenshtein, and Jaro-Winkler matched. No source or manifest change was
+needed in this pass.
+
+Added `tests/ai_edit_distance_slice3_contracts_test.rbl` (6 tests) for the
+remaining contract boundaries:
+
+- Metric validation still rejects a bad or non-text metric even when the two
+  texts are identical and would otherwise take the identity fast path.
+- A non-square work pair accepts exactly 250000 comparison cells (625×400) and
+  rejects 250400 cells (626×400) for Levenshtein, Damerau, and normalized
+  distance in both argument orders.
+- Equal-length Hamming one code point above the ceiling reports the exact
+  `4096 codepoints` cap for both `hamming` and normalized Hamming.
+- Every documented alias returns `0` for over-limit identical text, including
+  the over-4096 Hamming case.
+- Two independently constructed but value-equal 5000-code-point texts still use
+  the constant-space identity fast path across every metric.
+- A 64-code-point unknown metric (the fast-fail threshold itself) is rendered
+  with the `...` truncation and never leaks the full name.
+
+## Property and over-threshold regression tests
+
+Added `tests/ai_edit_distance_slice3_property_test.rbl` (4 tests) to sweep a
+fixed 21-text corpus and pin cross-metric invariants that reference vectors
+alone can miss:
+
+- Every ordered corpus pair keeps Levenshtein and Damerau non-negative,
+  Damerau `<=` Levenshtein, Levenshtein `<=` the longer length, Jaro-Winkler
+  inside `[0, 1]`, and Levenshtein, Damerau and Jaro-Winkler symmetric.
+- Normalized Levenshtein and Damerau equal their raw distance divided by the
+  longer length (zero for the both-empty pair), Jaro-Winkler distance stays in
+  `[0, 1]`, and equal-length Hamming pairs are non-negative, bounded by the
+  length, symmetric, and equal to the differing-position ratio.
+- Every corpus text is an exact identity across all five public functions and
+  all ten documented metric aliases, including astral, composed and decomposed
+  spellings.
+- A 65-code-point metric (one over `AED_MAX_METRIC_LENGTH`) is rejected through
+  the fast-fail path before case folding, including a hostile variant with NUL,
+  C1, and bidi override characters embedded in the first 40 code points. The
+  message is truncated, NUL/C1/bidi characters are neutralized to `?`, and the
+  full name never leaks.
+
 ## Verification
 
 - `rb test` per file: original 65/65, spec 10/10, malformed 8/8, hardening
-  10/10, stress 5/5, additional 6/6, vectors/edge 7/7 — all passing (111
-  total).
+  10/10, stress 5/5, additional 6/6, vectors/edge 7/7, contracts 6/6,
+  property 4/4 — all passing (121 total).
 - `bash ops-core/verify.sh ai_edit_distance target-repo` (run from the ops
-  root): exit 0, 7 test files.
+  root): exit 0, 9 test files.
 - `rb lint` passes for the source and all new test files.
 
 ## Known limitation
