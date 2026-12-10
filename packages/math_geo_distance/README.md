@@ -80,4 +80,6 @@ set p to Geo.destination_point(0, 0, 90, 111195.08)
 - Distances are meters.
 - Haversine and destination use spherical radius `6371008.8 m`.
 - Vincenty uses WGS-84 (`a=6378137.0`, `f=1/298.257223563`, `b=6356752.314245`).
+- Vincenty reduced latitudes use `atan2` internally so exact and near-polar
+  inputs do not divide by a near-zero cosine.
 - Inverse trig is implemented locally (no `atan2`/`asin`/`acos` in Redblue math).
