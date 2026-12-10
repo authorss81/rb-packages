@@ -237,3 +237,36 @@ Verification after this addition:
   files pass (6 + 14 + 4 + 7 + 9 + 5 + 3 + 19 = 67 tests).
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Additional supplementary edge run (2026-12-10)
+
+Added `tests/net_email_validate_slice2_supplement_test.rbl` (5 tests) with no
+source changes and no changes to any earlier assertion. It closes remaining
+gaps that the earlier suites did not pin explicitly:
+
+- `split_email` leaves non-White_Space C0 controls (U+001C file separator and
+  U+001F unit separator) in place instead of trimming them, while `is_email`
+  and `normalize_email` still reject those same raw inputs.
+- Unicode compatibility look-alikes are rejected by the ASCII field checks:
+  fullwidth `a`, fullwidth `@`, mathematical bold `a`, and the ideographic
+  space are rejected in local parts, domains, and full addresses, while
+  `split_email` still trims only the documented Unicode whitespace.
+- At the exact 254-octet address boundary, legal ASCII space padding on both
+  sides is still ignored and normalization lowercases only the domain; the
+  255-octet form remains rejected even with padding.
+- A 64-octet quoted local part survives normalization and structural splitting
+  unchanged, while an over-limit quoted local (124 octets) is rejected.
+- Escaped backslash and escaped quote pairs immediately before an `@` keep the
+  separator inside the quoted local part; an extra unquoted `@` still makes the
+  whole address invalid.
+
+Verification after this addition:
+
+- `rb test tests/net_email_validate_slice2_supplement_test.rbl`: 5/5 passing,
+  exit 0.
+- `rb lint` on both source files, the synced module copy, and the new test
+  file: exit 0 with no warnings.
+- `bash ops-core/verify.sh net_email_validate`: exit 0; all 10 test files pass
+  (9 + 6 + 14 + 4 + 7 + 9 + 5 + 5 + 3 + 19 = 81 tests).
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
