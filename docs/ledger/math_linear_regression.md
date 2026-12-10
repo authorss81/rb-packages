@@ -62,6 +62,26 @@ New Slice 3 suites:
     records with fallbacks, stray prediction arguments, malformed x records,
     malformed point lists, stored models, model data branches, three-argument
     data, model helpers, and direct `r_squared` pairs.
+- `tests/math_linear_regression_slice3_overflow_affine_test.rbl` — 9 tests:
+  - non-representable x/y spreads and overflowing scalar, list, record, and
+    triple predictions reject through the normal catch path;
+  - `r_squared` rejects deviations and residuals that overflow;
+  - arbitrary affine transforms of both actual and predicted lists preserve the
+    score, and mean-only predictions score exactly zero;
+  - y reflection/offset and x scaling transform coefficients predictably;
+  - duplicated x pairs keep the supplied sample count, and prediction preserves
+    order and affine steps for extreme x values.
+- `tests/math_linear_regression_slice3_spec_edge_test.rbl` — 9 tests:
+  - fitting separate lists, point lists, and points records leaves caller data
+    unmutated;
+  - a record model prefers `slope`/`intercept` over stale `m`/`b` aliases and
+    ignores unrelated metadata;
+  - a stored `r_squared` score is reused only for the identical y list and is
+    recomputed for different data;
+  - empty/singleton models and empty/singleton data pairs reject through
+    `try`/`catch`, as do nested, string, nothing, and missing-field prediction
+    targets;
+  - two-point rising and falling lines stay exact.
 - `tests/math_linear_regression_slice3_stress_test.rbl` — 6 tests:
   - a 10,000-point perfect line;
   - a 300-dataset LCG sweep with finite metadata, score range, length, and
@@ -80,4 +100,4 @@ No `[BLOCKED_BY_CORE]` findings apply. From the ops workspace:
 ops-core/verify.sh math_linear_regression target-repo
 ```
 
-exits `0` after running all 12 `.rbl` and `.rb` test files (255 tests).
+exits `0` after running all 18 `.rbl` and `.rb` test files (326 tests).
