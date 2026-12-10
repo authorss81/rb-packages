@@ -211,3 +211,13 @@ The Slice 3 files extend the package further without modifying earlier tests:
   250000-byte boundary sweeps, the complete named-colour table, palette/hex/
   RGB/record equivalence across entry points, `hex_to_ansi` switch handling,
   and non-text/malformed failure paths for every textual entry point.
+- `tests/cli_ansi_color_slice3_final_edge_test.rbl` covers default and nested
+  background-record fallbacks, textual/numeric `is_tty` switches, numeric
+  `CLICOLOR`/`CLICOLOR_FORCE` coercion, DEL and non-C1 high bytes around
+  aborted escapes, every Unicode separator, and a deterministic 2000-case
+  fuzz sweep for strip idempotence, `visible_len` consistency and no ESC/C1
+  leakage.
+- `tests/cli_ansi_color_slice3_linear_normalization_test.rbl` stresses
+  adversarial separator runs and separator-only colour specifications to
+  confirm normalisation stays linear-time and malformed names still fail
+  quickly with catchable runtime errors.

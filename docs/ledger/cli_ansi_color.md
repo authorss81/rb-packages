@@ -22,6 +22,11 @@ in backwards-compatible ways:
   to the documented colours. The same normalisation is used when a colour
   argument is hexadecimal, so separator-padded values such as `"--#0f0--"`
   work.
+- Separator detection and collapsing now happen in a single regular-expression
+  pass over the name instead of repeatedly scanning and replacing runs of
+  separators. Long or hostile separator runs (for example thousands of
+  interleaved hyphens and Unicode spaces) normalise in linear time rather than
+  quadratic time, while preserving the exact previous results.
 - RGB channel validation now rejects non-finite numbers explicitly through a
   shared `_is_finite_number` guard, matching the defensive checks used by the
   numeric packages in this repository. Fractional and out-of-range checks and
@@ -70,6 +75,19 @@ New canonical `.rbl` tests:
   palette/hex/RGB/record equivalence across entry points, `hex_to_ansi`
   switch handling and non-text/malformed failure paths for every textual
   entry point.
+- `tests/cli_ansi_color_slice3_final_edge_test.rbl` (6 tests): default and
+  nested background-record fallbacks, every accepted textual/numeric `is_tty`
+  switch, numeric `CLICOLOR`/`CLICOLOR_FORCE` coercion, DEL and non-C1 high
+  bytes around aborted escapes, all 26 Unicode separator characters, and a
+  deterministic 2000-case fuzz sweep asserting strip idempotence,
+  `visible_len` consistency and the absence of leaked ESC/C1 bytes.
+- `tests/cli_ansi_color_slice3_linear_normalization_test.rbl` (3 tests):
+  adversarial runs of hyphens, ASCII whitespace and Unicode separators around
+  valid colour names and hexadecimal text normalise correctly within a strict
+  time bound; separator-only names fail quickly with a catchable runtime
+  error; and malformed colour structures (unknown names, misplaced
+  underscores, bad hex prefixes and lengths) still fail after separator
+  collapse.
 
 ## Verification
 

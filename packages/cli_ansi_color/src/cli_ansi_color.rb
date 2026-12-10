@@ -9,7 +9,7 @@ module cli_ansi_color
     constant ESC to "\u001b"
     constant RESET to "\u001b[0m"
     constant HEX_DIGITS to "0123456789abcdef"
-    constant COLOR_SEPARATORS to [" ", "-", "\t", "\n", "\r", "\u000b", "\u000c", "\u0085", "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000"]
+    constant COLOR_SEPARATOR_PATTERN to "[ \t\n\r\u000b\u000c\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000_-]+"
     constant ESC_BYTE to 27
     constant BEL_BYTE to 7
     constant CAN_BYTE to 24
@@ -210,14 +210,7 @@ module cli_ansi_color
 
     to _normalize_color(cfc_nc_value)
         set cfc_nc_name to text.lowercase(text.trim(cfc_nc_value))
-        for each cfc_nc_separator in COLOR_SEPARATORS
-            set cfc_nc_name to text.replace(cfc_nc_name, cfc_nc_separator, "_")
-        end
-        set cfc_nc_previous to ""
-        while cfc_nc_previous is not cfc_nc_name
-            set cfc_nc_previous to cfc_nc_name
-            set cfc_nc_name to text.replace(cfc_nc_name, "__", "_")
-        end
+        set cfc_nc_name to regex.replace(cfc_nc_name, COLOR_SEPARATOR_PATTERN, "_")
         while starts_with(cfc_nc_name, "_")
             set cfc_nc_name to text.slice(cfc_nc_name, 1, length(cfc_nc_name) - 1)
         end
