@@ -555,7 +555,17 @@ module ai_tiktoken
 
     to _tk_is_whitespace_pattern(pattern)
         set tk_wp_hit to no
-        set tk_wp_samples to [" ", "  ", "   ", "    ", "\t", "\t\t", "\t\t\t", "\n", "\n\n", "\n\n\n", "\r", "\r\r", "\r\r\r", " \t", "\r\n", "\r\n\r\n", "\u000b", "\u000b\u000b", "\u000c", "\u000c\u000c", "\u0085", "\u0085\u0085", "\u00a0\u00a0", "\u2003\u2003", "\u2028\u2028", "\u2029\u2029"]
+        set tk_wp_samples to [" \t", "\t ", " \t ", "\r\n", "\r\n\r\n", "\r\n\t", "\t\r\n"]
+        set tk_wp_units to [" ", "\t", "\n", "\r", "\u000b", "\u000c", "\u0085", "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000"]
+        for each tk_wp_unit in tk_wp_units
+            set tk_wp_run to ""
+            set tk_wp_n to 0
+            while tk_wp_n < 12
+                set tk_wp_run to tk_wp_run + tk_wp_unit
+                append("tk_wp_samples", tk_wp_run)
+                set tk_wp_n to tk_wp_n + 1
+            end
+        end
         for each tk_wp_sample in tk_wp_samples
             set tk_wp_match to regex.match(tk_wp_sample, pattern)
             if tk_wp_match is not nothing then

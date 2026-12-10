@@ -181,10 +181,12 @@ are easy to get wrong:
   patterns and pattern lists are accepted by `encode_bpe` alongside records.
 - Whitespace separator patterns with quantifiers such as `\s{2,}`, `[ ]{2,}`,
   `\t{2,}`, and `\n{2,}` are auto-detected as separators, while an explicit
-  `match` mode still returns the matched delimiters. Detection probes space,
-  tab, newline, carriage-return, CRLF, vertical-tab, form-feed, NEL, and other
-  Unicode whitespace runs, so longer quantifiers such as `\s{4,}`, `\t{3,}`,
-  and `\n{3,}` also work.
+  `match` mode still returns the matched delimiters. Detection probes runs of
+  every Unicode `White_Space` character (space, tab, newline, carriage return,
+  CRLF, vertical tab, form feed, NEL, NBSP, ogham space, en/em and other
+  typographic spaces, line/paragraph separators, narrow and medium no-break
+  spaces, ideographic space), so longer quantifiers such as `\s{5,}`,
+  `\u202f{2,}`, and `\u3000{3,}` also work.
 - When an option record supplies several aliases, `split` wins over
   `pre_tokenize`, `byte_level` wins over `bytes`, and `pattern` wins over
   `split_pattern` and then `token_pattern`.
@@ -221,8 +223,10 @@ rb test tests/ai_tiktoken_slice3_edgecases_test.rbl
 rb test tests/ai_tiktoken_slice3_stress_test.rbl
 rb test tests/ai_tiktoken_slice3_spec_test.rbl
 rb test tests/ai_tiktoken_slice3_contract_test.rbl
+rb test tests/ai_tiktoken_slice3_extra_test.rbl
+rb test tests/ai_tiktoken_slice3_bpe_algorithm_test.rbl
 ```
 
 The suite includes the original `.rb` contract tests plus canonical `.rbl`
-pre-tokenization, hardening, stress, edge-case, spec-compliance, and extended
-contract tests (89 tests total).
+pre-tokenization, hardening, stress, edge-case, spec-compliance, extended
+contract, invalid-input, and BPE-algorithm tests (104 tests total).

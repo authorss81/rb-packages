@@ -117,3 +117,25 @@ test "whitespace delimiters keep interior empty fields"
     expect T.split_pattern("  a  b  ", "\\s{2,}") to be ["a", "b"]
     expect T.split_pattern("a:b:c", ":") to be ["a", "b", "c"]
 end
+
+test "every Unicode whitespace family works as a quantifier separator"
+    import ai_tiktoken to T
+    expect T.split_pattern("a\u1680\u1680b", "\u1680{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2000\u2000b", "\u2000{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2001\u2001b", "\u2001{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2002\u2002b", "\u2002{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2003\u2003b", "\u2003{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2004\u2004b", "\u2004{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2005\u2005b", "\u2005{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2006\u2006b", "\u2006{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2007\u2007b", "\u2007{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2008\u2008b", "\u2008{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u2009\u2009b", "\u2009{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u200a\u200ab", "\u200a{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u202f\u202fb", "\u202f{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u205f\u205fb", "\u205f{2,}") to be ["a", "b"]
+    expect T.split_pattern("a\u3000\u3000b", "\u3000{2,}") to be ["a", "b"]
+    expect T.split_pattern("a     b", "\\s{5,}") to be ["a", "b"]
+    expect T.split_pattern("a\t\t\t\t\t\tb", "\\t{6,}") to be ["a", "b"]
+    expect T.split_pattern("a\u202f\u202f\u202fb", "\u202f{3,}", {mode: "match"}) to be ["\u202f\u202f\u202f"]
+end

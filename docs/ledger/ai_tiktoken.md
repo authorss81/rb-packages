@@ -47,12 +47,14 @@ decode lossiness are unchanged.
   values together covered all sentinels even when neither side alone formed the
   full alphabet, contradicting the documented "complete 256-token alphabet"
   rule. A union-only record is now correctly rejected as non-byte-level.
-- Whitespace auto-detection now probes whitespace runs of several lengths
-  (spaces, tabs, newlines, carriage returns) plus CRLF, vertical tab, form
-  feed, NEL, NBSP, em space, and Unicode line/paragraph separators instead of
-  only one space. This lets quantifier separators such as `\s{2,}`,
-  `\s{4,}`, `[ ]{2,}`, `\t{3,}`, `\n{3,}`, `\r{2,}`, and `\r?\n` be recognized
-  as separators, while the non-whitespace probe set (including an astral code
+- Whitespace auto-detection now generates probe runs from every Unicode
+  `White_Space` character (space, tab, newline, carriage return, vertical tab,
+  form feed, NEL, NBSP, ogham space, U+2000–U+200A typographic spaces,
+  line/paragraph separators, narrow and medium no-break spaces, and ideographic
+  space) at lengths one through twelve, plus mixed CRLF/tab runs. This lets
+  quantifier separators such as `\s{2,}`, `\s{5,}`, `\u202f{2,}`, `\u3000{3,}`,
+  `[ ]{2,}`, `\t{6,}`, `\n{3,}`, `\r{2,}`, and `\r?\n` be recognized as
+  separators, while the non-whitespace probe set (including an astral code
   point) still forces mixed patterns into match mode. An explicit
   `{mode: "match"}` override is preserved.
 - Option-alias precedence is now exercised explicitly: `split` over
@@ -112,8 +114,9 @@ Added canonical `.rbl` suites:
   subpart lossy UTF-8 recovery at boundary code points, missing-token errors
   after a merge, text-options rejection in `split_pattern`, and reordered or
   duplicated sentinels in byte-level detection.
-- `tests/ai_tiktoken_slice3_spec_test.rbl` (8 tests) — whitespace quantifier
-  separators versus explicit match mode, option-alias precedence across
+- `tests/ai_tiktoken_slice3_spec_test.rbl` (9 tests) — whitespace quantifier
+  separators versus explicit match mode, every Unicode whitespace family as a
+  quantifier separator, option-alias precedence across
   `split`/`pre_tokenize`, `byte_level`/`bytes`, and
   `pattern`/`split_pattern`/`token_pattern`, NEL and other Unicode whitespace
   families in the default split, empty-vocabulary behavior, space/tab/NUL and
@@ -127,8 +130,17 @@ Added canonical `.rbl` suites:
   specs; control/Unicode default-codec round trips; malformed `count_tokens`
   list entries; pattern-list validation and empty-list code-point splits; and
   case-insensitive `mode`/`by` aliases.
+- `tests/ai_tiktoken_slice3_extra_test.rbl` (8 tests) — invalid option and
+  value types across all public entry points, empty-pattern-list handling,
+  byte-level token validation, and repeated-failure state isolation.
+- `tests/ai_tiktoken_slice3_bpe_algorithm_test.rbl` (6 tests) — repeated
+  adjacent merge pairs, re-queued merges formed at a later rank, the
+  lowest-ranked overlapping merge winning, missing merged-token errors with
+  clean recovery, Unicode whitespace run auto-detection (`\u202f`, `\u3000`,
+  `\u2000`, `\u1680`, `\u205f`, NEL, line separator) versus explicit match
+  mode, and whitespace-only/control-only byte-level round trips.
 
-Total: 89 tests across the original and new suites.
+Total: 104 tests across the original and new suites.
 
 ## Known limitation
 
