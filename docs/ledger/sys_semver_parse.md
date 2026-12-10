@@ -153,3 +153,48 @@ identifiers above the safe integer ceiling).
   `[PASS] Package 'sys_semver_parse' passed delta verification (2 test file(s))`.
 - `rb lint` and `rb format --check`: clean for all source and test files.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 completion: record text validation and final regression coverage
+
+Preserved every existing public API, source path, and test. Added one further
+malformed-input path and a new canonical `.rbl` regression suite.
+
+### Source changes
+
+- `_ssp_record_to_version` now honours a record's `text` field, matching the
+  parsed-record shape returned by `semver_parse`. A non-empty `text` is parsed
+  and validated first; an empty `text` falls back to the structured fields.
+- A non-text `text` field now raises the usual package-prefixed error instead
+  of being silently ignored. This closes a type-confusion path where malformed
+  record metadata could bypass validation.
+
+### Tests
+
+Added `tests/sys_semver_parse_slice3_test.rbl` with seven tests covering:
+
+- record `text` precedence, empty-text fallback, non-text rejection, and
+  malformed text rejection through both `semver_parse` and `semver_compare`;
+- every SemVer 2.0.0 specification example accepted by the safe-integer policy,
+  plus a large set of near-miss malformed versions;
+- hyphen endpoints using wildcard operands and wildcard tokens mixed with
+  concrete comparators;
+- pre-release admission across intersections and any-branch unions;
+- bump ceiling rejection and truncation of oversized unknown bump parts;
+- exact 4096-character version/metadata and 16384-character range boundaries;
+- a 2,000-iteration parse/compare/satisfies stress sweep.
+
+### Differential verification
+
+A generated corpus of 37,368 version/range satisfaction pairs, restricted to
+ranges accepted by `node-semver` 7 and excluding the documented intentional
+`==` acceptance, matched `node-semver` exactly with zero differences.
+
+### Final verification
+
+- `rb test tests/sys_semver_parse_test.rb`: 52/52 passing.
+- `rb test tests/sys_semver_parse_hardening_test.rbl`: 6/6 passing.
+- `rb test tests/sys_semver_parse_slice3_test.rbl`: 7/7 passing.
+- `bash ops-core/verify.sh sys_semver_parse target-repo`: exit 0,
+  `[PASS] Package 'sys_semver_parse' passed delta verification (3 test file(s))`.
+- `rb lint` and `rb format --check`: clean for source and new test files.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

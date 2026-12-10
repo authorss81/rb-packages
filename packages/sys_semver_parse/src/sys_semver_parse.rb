@@ -757,6 +757,15 @@ module sys_semver_parse
         give back ssp_range_sets
     end
     to _ssp_record_to_version(value)
+        if "text" is in keys(value) then
+            set ssp_record_text_value to value.text
+            if not is_text(ssp_record_text_value) then
+                _ssp_fail("version text must be text")
+            end
+            if ssp_record_text_value is not "" then
+                give back _ssp_parse_text(ssp_record_text_value)
+            end
+        end
         if not ("major" is in keys(value)) then
             _ssp_fail("version record must have a major field")
         end

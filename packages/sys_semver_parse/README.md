@@ -42,7 +42,10 @@ by the specification.
 
 Parses a SemVer 2.0.0 text into a version record. Surrounding whitespace is
 ignored, and a leading `v`, `V`, or `=` is accepted for convenience. A version
-record may also be passed in to normalise and validate it.
+record may also be passed in to normalise and validate it. When a record carries
+a non-empty `text` field, that text is parsed and validated and the remaining
+fields are ignored; an empty `text` field falls back to the structured fields.
+A non-text `text` field raises an error instead of being silently skipped.
 
 ```redblue
 set release to sys_semver_parse.semver_parse("1.2.3")
