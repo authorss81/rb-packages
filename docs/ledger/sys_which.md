@@ -168,3 +168,41 @@ entry point was removed or modified.
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.
+
+## Slice 3 hardening (auto-remediation)
+
+The existing Slice 2/Slice 3 source, public API (`find_in_path`, `which`,
+`is_executable`), manifests, module links and every earlier test suite were
+preserved unchanged. `ops-core/verify.sh sys_which` passed before this pass and
+no correctness blocker was found, so no source change was required.
+
+### New canonical test suite
+
+- `tests/sys_which_slice3_remediation_test.rbl` — 11 additive tests covering
+  normalized record-map key collisions with first-wins shadowing; numeric and
+  textual `exists` spellings plus invalid existence values; validation of
+  ignored `exists: no` entries; wrapper `entries` precedence over sibling
+  fields; `entries` map keys that are ordinary files; nested wrapper/map
+  shapes; PATH ordering across directories, non-executable shadows and
+  executable files; literal punctuation, colon, hidden-file and `...` command
+  names; relative, absolute, mixed-dot, trailing-separator, `..` and root
+  symlink targets; whitespace, `0o`/`0O` prefix and near-miss mode text;
+  special-file kinds with explicit executable flags; direct paths through
+  symlinked parents including `..` traversal; current-directory PATH spellings;
+  path-pinned map values, case-sensitive normalized keys and non-record map
+  values.
+
+No existing test, public API, manifest or module entry point was removed or
+modified.
+
+### Verification
+
+- `rb test tests/sys_which_slice3_remediation_test.rbl`: 11/11 passing, exit 0.
+- `rb lint tests/sys_which_slice3_remediation_test.rbl`: exit 0.
+- `rb format --check tests/sys_which_slice3_remediation_test.rbl`: exit 0.
+- All earlier suites remain passing unchanged.
+- `ops-core/verify.sh sys_which`: exit 0,
+  `[PASS] Package 'sys_which' passed delta verification (16 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.
