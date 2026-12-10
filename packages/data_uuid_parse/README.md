@@ -186,6 +186,7 @@ rb test tests/data_uuid_parse_slice3_extra_test.rbl
 rb test tests/data_uuid_parse_slice3_adversarial_test.rbl
 rb test tests/data_uuid_parse_slice3_extra_hardening_test.rbl
 rb test tests/data_uuid_parse_slice3_final_hardening_test.rbl
+rb test tests/data_uuid_parse_slice3_gap_hardening_test.rbl
 rb test tests/data_uuid_parse_slice3_numeric_hardening_test.rbl
 rb test tests/data_uuid_parse_slice3_spec_test.rbl
 rb test tests/data_uuid_parse_stress_test.rbl
