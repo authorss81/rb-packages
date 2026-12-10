@@ -155,12 +155,15 @@ expect C.fnv1a_64_hex("abc") to be "e71fa2190541574b"
 - Inputs larger than 32,768 bytes are refused with a catchable error. Text
   whose character count already exceeds the cap is refused before conversion;
   UTF-8 text is otherwise converted first and then refused if its encoded byte
-  length exceeds the cap. Byte lists are refused before scanning. Stream large
+  length exceeds the cap. The boundary is measured in bytes, so 8,192 emoji
+  code points (32,768 encoded bytes) are accepted while one more is refused
+  after conversion. Byte lists are refused before scanning. Stream large
   payloads in bounded chunks with `crc32_update` when needed.
 - Running checksums must be whole numbers from `0` to `4294967295`. A
   streaming state record whose `length` field is not a whole number from `0` to
   `9007199254740991` is refused with a catchable error, and an update that
-  would make the length exceed that limit is also refused.
+  would make the length exceed that limit is also refused. A state may reach
+  exactly `9007199254740991`, but adding another byte to that state is rejected.
 - Unknown algorithm names are rejected without echoing untrusted caller text,
   and over-long algorithm names are rejected before matching. Algorithm
   matching is case-insensitive and accepts catalogue-style spellings such as
