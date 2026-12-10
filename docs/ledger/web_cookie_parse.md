@@ -24,6 +24,13 @@ FFI, native shims, external processes, or placeholder markers.
   `cookie_attributes`.
 - No public signatures, return shapes, or documented valid-input behaviour were
   changed.
+- Structured extra attributes supplied as `[name, value]` pairs, `{name, value}`
+  records, or option records now honour the same 16,384-character value cap as
+  textual extras, so no extra form can emit an oversized attribute.
+- A bare known attribute that requires a value (`Path`, `Domain`, `Expires`,
+  `Max-Age`, `SameSite`, `Priority`) in a textual extra is now omitted instead
+  of emitting an invalid valueless attribute. Bare flags (`Secure`, `HttpOnly`,
+  `Partitioned`) and unknown extension tokens are still preserved.
 
 ## Remediation
 
@@ -85,7 +92,7 @@ New canonical `.rbl` files:
   - 600 full Set-Cookie lines with every supported attribute preserving order,
     values, and canonicalisation;
   - 1,000 serialize/parse/re-serialize round trips with stable output.
-- `tests/web_cookie_parse_slice3_extra_test.rbl` — 19 additional boundary and
+- `tests/web_cookie_parse_slice3_extra_test.rbl` — 21 additional boundary and
   API-contract tests:
   - empty/missing names never produce an invalid Set-Cookie;
   - missing or empty Set-Cookie names are rejected;
@@ -104,7 +111,11 @@ New canonical `.rbl` files:
   - bare Set-Cookie request input keeps only its first pair;
   - unterminated quotes keep later recoverable attributes;
   - explicit options override conflicting textual extras;
-  - `cookie_attributes` returns attributes of a parsed cookie record.
+  - `cookie_attributes` returns attributes of a parsed cookie record;
+  - structured pair, record, and named extras honour the 16,384-character value
+    cap with exact-boundary acceptance and one-over omission;
+  - bare value-required extras are omitted while flag and unknown extension
+    tokens are preserved.
 
 ## Verification
 
@@ -112,7 +123,7 @@ Run from the ops root:
 
 - `bash ops-core/verify.sh web_cookie_parse target-repo`: exit 0,
   `[PASS] Package 'web_cookie_parse' passed delta verification (5 test file(s)).`
-  Test totals: 6 + 19 + 19 + 43 + 54 = 141 passing, 0 failed.
+  Test totals: 6 + 21 + 19 + 43 + 54 = 143 passing, 0 failed.
 - `rb lint src/web_cookie_parse.rb` and every file under `tests/`: exit 0.
 - `rb format --check` passes for the source and all three new `.rbl` test files.
 

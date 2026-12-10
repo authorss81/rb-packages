@@ -204,3 +204,41 @@ test "slice3 extra: cookie_attributes on parsed cookie record returns attributes
     expect attrs.http_only to be yes
     expect attrs.same_site to be "Lax"
 end
+test "slice3 extra: structured extras respect the attribute length cap"
+    import web_cookie_parse to W
+    set chunk to ""
+    set index to 0
+    while index < 256
+        set chunk to chunk + "abcd"
+        set index to index + 1
+    end
+    set big to ""
+    set big_index to 0
+    while big_index < 16
+        set big to big + chunk
+        set big_index to big_index + 1
+    end
+    expect length(big) to be 16384
+    expect W.serialize_cookie("a", "b", {attributes: [["X", big]]}) to be "a=b; X=" + big
+    expect W.serialize_cookie("a", "b", {attributes: [["X", big + "x"]]}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {attributes: {X: big}}) to be "a=b; X=" + big
+    expect W.serialize_cookie("a", "b", {attributes: {X: big + "x"}}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {attributes: [{name: "Path", value: big}]}) to be "a=b; Path=" + big
+    expect W.serialize_cookie("a", "b", {attributes: [{name: "Path", value: big + "x"}]}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {attributes: [{name: "X-Key", value: big + "x"}]}) to be "a=b"
+end
+test "slice3 extra: bare value-required extras are omitted but flags and unknown tokens survive"
+    import web_cookie_parse to W
+    set header to W.serialize_cookie("a", "b", {attributes: ["Path", "Domain", "Expires", "Max-Age", "SameSite", "Priority", "Secure", "HttpOnly", "Partitioned", "X-Bare"]})
+    expect header to be "a=b; Secure; HttpOnly; Partitioned; X-Bare"
+    expect W.serialize_cookie("a", "b", {attributes: ["Path", "Secure"]}) to be "a=b; Secure"
+    set parsed to W.parse_set_cookie(header)
+    expect parsed.secure to be yes
+    expect parsed.http_only to be yes
+    expect parsed.partitioned to be yes
+    expect parsed.path is nothing to be yes
+    expect parsed.max_age is nothing to be yes
+    expect parsed.same_site is nothing to be yes
+    expect parsed.priority is nothing to be yes
+    expect parsed.attributes.x_bare to be yes
+end

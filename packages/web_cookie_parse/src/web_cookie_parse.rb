@@ -948,10 +948,14 @@ module web_cookie_parse
         if value is nothing then
             give back ""
         end
+        set wcp_render_value_text to _as_text(value, "")
+        if length(wcp_render_value_text) > wcp_max_attribute_length then
+            give back ""
+        end
         if wcp_render_key is "max_age" then
             set wcp_render_text to _max_age_text(value)
         else
-            set wcp_render_text to _encode_attribute(_as_text(value, ""))
+            set wcp_render_text to _encode_attribute(wcp_render_value_text)
         end
         if wcp_render_text is "" then
             give back ""
@@ -986,6 +990,12 @@ module web_cookie_parse
         if wcp_extra_equals is nothing then
             set wcp_extra_key to _attribute_key(wcp_extra_text)
             if wcp_extra_key is "" or _has_name(emitted, wcp_extra_key) then
+                give back [output, emitted]
+            end
+            // A bare value-required attribute such as Path or SameSite would be
+            // an invalid header. Only flags and unknown extension tokens may be
+            // emitted without a value.
+            if _is_known_attribute(wcp_extra_key) and not _is_flag_attribute(wcp_extra_key) then
                 give back [output, emitted]
             end
             give back _append_rendered_attribute(output, wcp_extra_key, _encode_attribute(wcp_extra_text), emitted)

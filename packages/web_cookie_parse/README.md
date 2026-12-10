@@ -169,8 +169,9 @@ Specific behaviours:
 - Headers longer than 131,072 characters are rejected entirely. Parsing also
   caps a header at 32,768 cookies and each Set-Cookie at 1,024 attributes;
   names over 1,024 characters and values over 65,536 characters are dropped.
-  Serialization omits individual `Path`, `Domain`, `Expires`, or textual extra
-  attributes longer than 16,384 characters.
+  Serialization omits individual `Path`, `Domain`, `Expires`, or extra attribute
+  values longer than 16,384 characters, in textual, pair, record, and option
+  record forms.
 - Empty headers, attribute-only Set-Cookie text, non-text list entries, and
   headers without `=` produce empty records. A request `Cookie:` label is never
   parsed as a Set-Cookie value.
@@ -185,6 +186,8 @@ Specific behaviours:
   omits whitespace-only values, validates textual extra attributes, and stops
   textual extras from duplicating an explicitly emitted option. Repeated extras
   keep the first valid value for a key, and explicit options take precedence.
+  Bare value-required extras are omitted; bare flags and unknown extension
+  tokens are kept.
 
 The test suite exercises large Cookie headers, thousands of duplicate names,
 20 KB values, hundreds of attributes, and large Set-Cookie lists. Slice 3 adds
