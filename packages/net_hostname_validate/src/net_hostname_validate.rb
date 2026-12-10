@@ -17,6 +17,9 @@ module net_hostname_validate
     // can only produce an A-label above the 63-octet limit. Rejecting it up
     // front bounds Punycode work on very long Unicode labels.
     constant NHV_MAX_PUNY_INPUT_CHARS to 59
+    // A 63-octet A-label is "xn--" plus at most 59 Punycode suffix octets.
+    // The encoder rejects a longer suffix before it can be held as text.
+    constant NHV_MAX_PUNY_OUTPUT_CHARS to 59
     constant NHV_ASCII_WHITESPACE to " \t\n\r"
     // Bounds for Punycode arithmetic. A valid A-label can only represent a
     // code point in 0..0x10FFFF, so an accumulated delta above this bound can
@@ -619,6 +622,9 @@ module net_hostname_validate
             end
         end
         set pe_handled to pe_basic
+        if length(pe_output) > NHV_MAX_PUNY_OUTPUT_CHARS then
+            give back nothing
+        end
         if pe_basic > 0 then
             set pe_output to push(pe_output, 45)
         end
@@ -654,11 +660,17 @@ module net_hostname_validate
                                 set pe_more to no
                             else
                                 set pe_output to push(pe_output, nhv_puny_digit_value(pe_t + (pe_q - pe_t) % (36 - pe_t)))
+                                if length(pe_output) > NHV_MAX_PUNY_OUTPUT_CHARS then
+                                    give back nothing
+                                end
                                 set pe_q to math.floor((pe_q - pe_t) / (36 - pe_t))
                                 set pe_k to pe_k + 36
                             end
                         end
                         set pe_output to push(pe_output, nhv_puny_digit_value(pe_q))
+                        if length(pe_output) > NHV_MAX_PUNY_OUTPUT_CHARS then
+                            give back nothing
+                        end
                         set pe_bias to nhv_puny_adapt(pe_delta, pe_handled + 1, pe_handled is pe_basic)
                         set pe_delta to 0
                         set pe_handled to pe_handled + 1
@@ -667,6 +679,9 @@ module net_hostname_validate
             end
             set pe_delta to pe_delta + 1
             set pe_n to pe_n + 1
+        end
+        if length(pe_output) > NHV_MAX_PUNY_OUTPUT_CHARS then
+            give back nothing
         end
         give back bytes_text(pe_output)
     end

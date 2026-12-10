@@ -148,6 +148,8 @@ rb test tests/net_hostname_validate_slice3_6_boundary_test.rbl
 rb test tests/net_hostname_validate_slice3_7_test.rbl
 rb test tests/net_hostname_validate_slice3_8_test.rbl
 rb test tests/net_hostname_validate_slice3_9_test.rbl
+rb test tests/net_hostname_validate_slice3_10_test.rbl
+rb test tests/net_hostname_validate_slice3_11_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -226,6 +228,28 @@ four-character `xn--` suffix fuzzing, RTL digit-class and bidi matrices,
 the exact 1,024/1,025-character padded raw-input boundary, and a cross-API
 idempotence corpus spanning ASCII, IDN, astral, RTL, numeric, and A-label
 inputs.
+
+The slice 3.10 suite pins a real-world IDN corpus (CJK, Hangul, Cyrillic,
+Arabic, Hebrew, Greek, Latin, Georgian, Armenian, Ethiopic, Cherokee,
+Canadian Aboriginal, Thai, Lao, and Runic) to canonical A-labels, checks
+RFC 3492 encode vectors and malformed A-label suffixes, locks the exact
+63/64-octet numeric and hyphenated label boundaries, rejects URL/authority
+injection forms (scheme, userinfo, port, path, query, fragment, IPv6
+brackets, percent escapes, and CRLF/NUL injection), verifies that
+separator-adjacent controls and Unicode dot/slash look-alikes never split
+labels, and stresses multi-kilobyte inputs, 640-dot runs, and 500-label
+names through every public API.
+
+The slice 3.11 suite adds a strict-versus-normalizing padding matrix around
+ASCII, Unicode, and root names plus rejection of non-trimmable whitespace
+look-alikes; a hyphen and reserved-position matrix; cross-API invariants for a
+broad international letter corpus with the documented combining-mark rejection
+cases; pinned bidi digit-ending A-labels and mixed-direction rejection; atomic
+malformed A-label placement in every label position; explicit astral 4-byte
+boundary encodings for valid and forbidden code points; the exact
+1,024/1,025-character padded raw-input guard; the exact 127-label (253-octet)
+boundary with dot-form checks; and a deterministic 400-case cross-API fuzz over
+separators, controls, astral letters, and international text.
 
 ## License
 

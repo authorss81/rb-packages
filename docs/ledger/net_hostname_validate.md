@@ -1,4 +1,4 @@
-# net_hostname_validate — Slice 2 / Slice 3 / Slice 3.9 Hardening Ledger
+# net_hostname_validate — Slice 2 / Slice 3 / Slice 3.11 Hardening Ledger
 
 Package: `packages/net_hostname_validate` (pkg-net-178)
 Concept: `net_net_hostname_validate`
@@ -9,6 +9,119 @@ compliance, and bounded stress testing. All earlier public APIs
 `hostname_to_ascii`) and every earlier test are preserved unchanged. The package
 remains pure Redblue with no FFI, native shims, external processes, or
 placeholder markers.
+
+## Slice 3.11 padding, matrix, boundary, and fuzz record
+
+Auto-remediation run: `ops-core/verify.sh net_hostname_validate target-repo`
+already passed before this slice, so every existing API, source path, and test
+suite was preserved unchanged. This slice adds one defense-in-depth encoder
+bound plus a new canonical `.rbl` suite and metadata updates.
+
+`src/net_hostname_validate.rb`:
+
+- Added `NHV_MAX_PUNY_OUTPUT_CHARS` (59), the maximum Punycode suffix that can
+  fit after the four-octet `xn--` prefix in a 63-octet label. `nhv_puny_encode`
+  now returns `nothing` as soon as the growing suffix would exceed that bound,
+  instead of building an oversized string only for `nhv_label_to_ascii` to
+  reject it afterward. Public results are unchanged: every caller already
+  enforced the same 63-octet A-label limit, and a decoded A-label suffix can
+  never exceed 59 octets. This bounds the memory and work done on crafted
+  labels while keeping every accepted input identical.
+
+`tests/net_hostname_validate_slice3_11_test.rbl` (9 tests) adds:
+
+- A hyphen and reserved-position matrix: leading, trailing, bare, doubled, and
+  reserved positions 3/4 rejected in every label position, while legal interior
+  forms (`a-b`, `a--b`, `a-b--c`, `a--bc`, `0--9`, `z9-0z`) stay canonical and
+  case-insensitive with trailing-dot stability.
+- A strict-versus-normalizing padding matrix: `hostname_normalize` trims only
+  ASCII space, tab, CR, and LF while the three strict APIs reject the padded
+  name, and non-trimmable whitespace look-alikes (NBSP, vertical tab, form feed,
+  OGHAM space, EN QUAD, line/paragraph separators, IDEOGRAPHIC space, NNBSP) are
+  rejected by every API including normalization.
+- Cross-API invariants for a broad international letter corpus (Greek, Cyrillic,
+  Chinese, Korean, Arabic, Hebrew, Devanagari, Bengali, Tamil, Telugu, Kannada,
+  Malayalam, Gujarati, Gurmukhi, Odia, Sinhala, Thai, Lao, Georgian, Armenian,
+  Ethiopic, Cherokee, Canadian Aboriginal, Deseret, Gothic, and CJK Extension
+  B), plus the documented combining-mark rejection cases for vowel-signed Indic
+  words.
+- Pinned bidi digit-ending A-labels (Arabic-Indic, extended Arabic-Indic, and
+  European endings, with and without an interior hyphen) and rejection of
+  leading-digit, mixed RTL/LTR, and mixed Arabic-Indic/European digit forms.
+- Atomic malformed A-label placement: `xn--` truncations, empty and trailing
+  hyphen suffixes, reserved `--`, leading/trailing hyphens, and empty-label
+  bodies rejected as a single label, in trailing/leading/interior positions, and
+  in multi-label names, with canonical uppercase round-tripping kept valid.
+- Explicit astral 4-byte boundary encodings for valid Deseret, Gothic, and CJK
+  Extension B code points and for emoji, private-use, and noncharacter code
+  points rejected alone, embedded, at label edges, and inside `xn--` suffixes.
+- The exact 1,024/1,025-character padded raw-input guard for leading and
+  trailing ASCII padding, and the exact 127-label (253-octet) boundary with
+  128-label rejection, plus relative, absolute, and empty-label dot forms.
+- A deterministic 400-case cross-API fuzz over separators, controls, astral
+  letters, RTL text, digits, and international letters, asserting uniform
+  rejection or idempotent, splittable, normalizable acceptance across every
+  public API.
+
+Slice 3.11 verification:
+
+- `rb test tests/net_hostname_validate_slice3_11_test.rbl`: 9/9 passing, exit 0.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (18 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3.10 real-world IDN, RFC 3492 vector, authority, and stress record
+
+Auto-remediation run: `ops-core/verify.sh net_hostname_validate target-repo`
+already passed before this slice, so every existing API, source path, and test
+suite was preserved unchanged. No source change was required; this slice adds a
+new canonical `.rbl` suite plus metadata updates that exercise the remaining
+real-world and adversarial intersections.
+
+`tests/net_hostname_validate_slice3_10_test.rbl` (6 tests) adds:
+
+- A pinned real-world IDN corpus (Simplified/Traditional Chinese, Hong Kong,
+  Korean, Russian, Egyptian/Jordanian/Omani/Pakistani Arabic, Hebrew, Greek,
+  Czech, French, Portuguese, Romanian, Bulgarian, Ukrainian, Kazakh, Georgian,
+  Armenian, Ethiopic, Cherokee, Canadian Aboriginal, Thai, Lao, and Runic)
+  checked for canonical A-label output, validity, label splitting,
+  normalization, uppercase A-label round-tripping, and trailing-dot stability
+  across every public API.
+- RFC 3492 encode vectors (`bücher`, `mañana`, `例え`, `日本語`, `例子`, `中国`,
+  `ß`, `é`, `münchen`) pinned to their A-labels, uppercase canonicalization,
+  and rejection of malformed suffixes (`xn--`, `xn---`, `xn--a`, `xn--0`,
+  `xn--a-`, `xn--ab--`, `xn--a0`, `xn--zz`, `xn--abc`, trailing-hyphen
+  variants, emoji, and a symbol A-label) uniformly across all four APIs and
+  inside a multi-label name.
+- Exact 63/64-octet boundaries for all-digit and internally hyphenated labels,
+  plus numeric/version-like host names (`0`, `00`, `007`, `3com.com`,
+  `1e100.net`, `0x7f.1`, IPv4-shaped, and multi-part numeric names) and
+  rejection of hyphen-edged, empty-label, port, slash, and percent variants.
+- URL/authority injection rejection: scheme, userinfo, port, path, query,
+  fragment, backslash, IPv6 brackets, wildcard, SRV underscore, percent
+  escapes, CRLF/NUL injection, embedded punycode sigil, and embedded spaces.
+  ASCII edge padding keeps the documented strict-versus-normalizing split.
+- Separator-adjacent control and look-alike placement: C0 NUL/US, DEL, NEL,
+  NBSP, zero-width/joiner characters, line/paragraph separators, and Unicode
+  dot/slash/fraction-slash look-alikes never split or hide a label, while
+  ordinary ASCII, hyphenated, and IDN names remain valid.
+- Deep pathological stress: 5,120/5,121-character inputs, 640-dot runs at the
+  start/middle, 500-label names with and without a leading label, and the
+  documented root-versus-dot-run semantics, all rejected without label
+  splitting and within the normal raw-input guard.
+
+Slice 3.10 verification:
+
+- `rb test tests/net_hostname_validate_slice3_10_test.rbl`: 6/6 passing, exit 0.
+- `rb lint tests/net_hostname_validate_slice3_10_test.rbl` and
+  `rb lint src/net_hostname_validate.rb`: exit 0 with no warnings.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (17 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
 
 ## Slice 3.9 mapping-equivalence, C1, RTL digit, and idempotence record
 
