@@ -4,7 +4,7 @@
   "description": "Pure Redblue User-Agent parser for browser, engine, operating system, device type, and device model.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/web_user_agent_parse.rb",
+  "main": "src/web_user_agent_parse.rbl",
   "concept_id": "web_web_user_agent_parse",
   "keywords": [
     "redblue",

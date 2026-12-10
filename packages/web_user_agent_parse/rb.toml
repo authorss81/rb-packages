@@ -6,8 +6,8 @@ license = "MIT"
 concept_id = 'web_web_user_agent_parse'
 authors = ["authorss81"]
 language = "0.4"
-entry = "src/web_user_agent_parse.rb"
-main = "src/web_user_agent_parse.rb"
+entry = "src/web_user_agent_parse.rbl"
+main = "src/web_user_agent_parse.rbl"
 attribution = "Token vocabulary and matching order informed by ua-parser/uap-core (Apache-2.0), ua-parser-js (MIT), and Python user-agents (MIT). The parser is an original pure Redblue implementation using ordered substring matching instead of regular expressions."
 
 [package.metadata]

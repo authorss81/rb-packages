@@ -5,9 +5,10 @@ version, rendering engine, operating system, device class, and common device
 brand/model from a raw user-agent string.
 
 No capabilities, filesystem access, network access, regular-expression engine,
-or host-language calls are required. The package ships both
-`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`, so
-`import web_user_agent_parse` resolves when tests or programs run from the
+or host-language calls are required. The canonical entry is
+`src/web_user_agent_parse.rbl`, with a byte-for-byte `.rb` mirror for existing
+callers. `modules/web_user_agent_parse.rbl` and the `.rb` module mirror let
+`import web_user_agent_parse` resolve when tests or programs run from the
 package root.
 
 ## Import
@@ -54,6 +55,11 @@ fields for callers that prefer grouped data. `browser_info` contains `name`,
 Unknown browsers and operating systems are reported as `"Unknown"`. An empty,
 missing, or non-text input produces a valid record with `"Unknown"` names and
 `device_type` set to `"unknown"`; the parser does not raise for bad input.
+Token matching treats horizontal tabs and line breaks as optional whitespace,
+uses word boundaries so ordinary words such as `appcache`, `charm`, and
+`microphone` are not mistaken for CPU or device tokens, and caps the scanned
+header at 16 KiB while returning the original text unchanged in
+`user_agent`/`ua`/`raw`/`string`.
 
 ```redblue
 set parsed to web_user_agent_parse.parse_user_agent(
@@ -115,7 +121,9 @@ social and AI crawlers, including Googlebot, Bingbot, YandexBot, DuckDuckBot,
 Applebot, AhrefsBot, SemrushBot, GPTBot, ClaudeBot, CCBot, Bytespider,
 Facebook, Twitterbot, LinkedInBot, Slackbot, Discordbot, TelegramBot, and
 WhatsApp, plus command-line clients such as curl, Wget, Python Requests,
-aiohttp, HTTPX, Go HTTP Client, OkHttp, Postman Runtime, and Axios.
+aiohttp, HTTPX, Go HTTP Client, OkHttp, Postman Runtime, and Axios. Additional
+crawler tokens cover Yahoo! Slurp, SeznamBot, Qwantify, Exabot, APIs-Google,
+FeedFetcher-Google, GoogleOther, and FacebookBot.
 
 Operating systems include Windows, Windows Phone, Windows Mobile, iOS, macOS,
 Android, Chrome OS, Ubuntu, Debian, Fedora, Linux, FreeBSD, OpenBSD, NetBSD,
@@ -125,23 +133,32 @@ Linux, and Chrome OS before Linux.
 
 Device models are extracted for iPhone, iPad, iPod, Apple Watch, Mac,
 PlayStation, Xbox, Nintendo, Kindle, Chromebook, and common Android phones and
-tablets. Android brands include Google, Samsung, Huawei, Honor, Xiaomi,
-OnePlus, OPPO, vivo, Motorola, LG, Sony, HTC, Nokia, Lenovo, Asus, Realme,
-Nothing, Amazon, and NVIDIA.
+tablets. Android brands include Google (including Nexus), Samsung (including
+GT/SCH/SGH/SPH codes), Huawei, Honor, Xiaomi, OnePlus, OPPO, vivo, Motorola,
+LG, Sony, HTC, Nokia, Lenovo, Asus, Realme, Nothing, Amazon (including KF/AFT
+media devices), and NVIDIA. Tizen, webOS, KaiOS, and Symbian devices are
+reported as mobile even when the header omits a `Mobile` token.
 
 ## Tests
 
 Run from the package directory:
 
 ```sh
-rb test tests/web_user_agent_parse_test.rb
+rb test tests/web_user_agent_parse_test.rbl
+rb test tests/web_user_agent_parse_slice2_edge_cases_test.rbl
+rb test tests/web_user_agent_parse_slice2_malformed_test.rbl
+rb test tests/web_user_agent_parse_slice2_spec_compliance_test.rbl
+rb test tests/web_user_agent_parse_slice2_stress_test.rbl
 ```
 
-The suite covers nominal desktop, mobile, tablet, TV, console, wearable, bot,
-and command-line clients, plus empty, non-text, whitespace-only, malformed, and
-unusual version inputs. It also checks token-boundary false positives, record
-input containing only `ua`, CPU architecture branches, version components, and
-each exported helper directly.
+The original 47-test `.rb` suite remains unchanged and is mirrored to
+`tests/web_user_agent_parse_test.rbl`. The Slice 2 suites add nominal desktop,
+mobile, tablet, TV, console, wearable, bot, and command-line coverage plus
+empty, non-text, whitespace-only, malformed, control-byte, and unusual version
+inputs; token-boundary false positives; modern Android model codes; record
+aliases; engine and OS precedence; nested-record mirroring; bounded long-input
+behaviour; repeated-token floods; locale-heavy comments; and a deterministic
+fuzz sweep. Every exported helper is exercised directly.
 
 ## Attribution
 

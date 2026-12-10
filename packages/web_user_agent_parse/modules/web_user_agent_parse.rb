@@ -15,6 +15,12 @@ module web_user_agent_parse
     constant WUA_UNKNOWN to "Unknown"
     constant WUA_DIGITS to "0123456789"
 
+    // Real User-Agent values are a few hundred bytes. Cap the portion used for
+    // token matching so a malicious or corrupted header cannot force the
+    // parser to scan an unbounded string. The original text is still returned
+    // unchanged in the user_agent/ua/raw/string fields.
+    constant WUA_MAX_SCAN to 16384
+
     // Two-letter language codes used to recognise locale fields such as
     // "en-US" that appear inside Android user agents but are never models.
     constant WUA_LANGUAGES to [
@@ -70,7 +76,16 @@ module web_user_agent_parse
         {token: "seokicks", name: "SEOkicks"},
         {token: "ia_archiver", name: "Alexa"},
         {token: "archive.org_bot", name: "Archive.org"},
-        {token: "nutch", name: "Nutch"}
+        {token: "nutch", name: "Nutch"},
+        {token: "yahoo! slurp", name: "Yahoo! Slurp"},
+        {token: "seznambot", name: "SeznamBot"},
+        {token: "qwantify", name: "Qwantify"},
+        {token: "exabot", name: "Exabot"},
+        {token: "apis-google", name: "APIs-Google"},
+        {token: "feedfetcher-google", name: "FeedFetcher-Google"},
+        {token: "googleother", name: "GoogleOther"},
+        {token: "facebookbot", name: "Facebook"},
+        {token: "facebot", name: "Facebook"}
     ]
 
     // Command-line and library HTTP clients are not browsers. They are still
@@ -257,8 +272,26 @@ module web_user_agent_parse
         give back ""
     end
 
+    // Bounded view of the input used for every token scan and model lookup.
+    // Keeping the limit here means all public helpers inherit the same guard.
+    to _wua_scan_raw(value)
+        set wua_scan_text to _wua_input(value)
+        // RFC 9110 optional whitespace is SP / HTAB. Normalise HTAB, CR, LF,
+        // FF, and VT to a single space before length capping so tokens remain
+        // detectable without letting line breaks split a header value.
+        set wua_scan_text to text.replace(wua_scan_text, "\t", " ")
+        set wua_scan_text to text.replace(wua_scan_text, "\r", " ")
+        set wua_scan_text to text.replace(wua_scan_text, "\n", " ")
+        set wua_scan_text to text.replace(wua_scan_text, bytes.text([11]), " ")
+        set wua_scan_text to text.replace(wua_scan_text, bytes.text([12]), " ")
+        if length(wua_scan_text) > WUA_MAX_SCAN then
+            give back text.slice(wua_scan_text, 0, WUA_MAX_SCAN)
+        end
+        give back wua_scan_text
+    end
+
     to _wua_lower(value)
-        give back lowercase(_wua_input(value))
+        give back lowercase(_wua_scan_raw(value))
     end
 
     to _wua_is_digit(character)
@@ -295,7 +328,7 @@ module web_user_agent_parse
                         break
                     end
                 end
-                while ends_with(wua_ver_output, ".") or ends_with(wua_ver_output, "_")
+                while ends_with(wua_ver_output, ".") or ends_with(wua_ver_output, "_") or ends_with(wua_ver_output, "-") or ends_with(wua_ver_output, "+")
                     set wua_ver_output to text.slice(wua_ver_output, 0, length(wua_ver_output) - 1)
                 end
                 if wua_ver_output is not "" then
@@ -555,16 +588,16 @@ module web_user_agent_parse
         if _wua_is_bot(lower) then
             give back "bot"
         end
-        if _wua_has_any(lower, ["smarttv", "smart-tv", "smart tv", "hbbtv", "netcast", "roku", "appletv", "apple tv", "googletv", "google tv", "crkey", "aftb", "aftm", "afts", "aftt", "fire tv", "bravia", "viera", "android tv", "opera tv", "tizen tv", "webos tv", "philips tv", "samsung tv", "lg tv"]) then
+        if _wua_has_any(lower, ["smarttv", "smart-tv", "smart tv", "hbbtv", "netcast", "appletv", "apple tv", "googletv", "google tv", "crkey", "aftb", "aftm", "afts", "aftt", "fire tv", "bravia", "viera", "android tv", "opera tv", "tizen tv", "webos tv", "philips tv", "samsung tv", "lg tv"]) or _wua_has_token(lower, "roku") or starts_with(lower, "roku") or text.contains(lower, "roku/") or text.contains(lower, "roku ") then
             give back "tv"
         end
-        if _wua_has_any(lower, ["playstation", "xbox", "nintendo", "switch"]) then
+        if _wua_has_any(lower, ["playstation", "xbox", "nintendo"]) or _wua_has_token(lower, "switch") then
             give back "console"
         end
-        if _wua_has_any(lower, ["wear os", "wearos", "apple watch", "watch os", "watchos", "gear s", "sm-r", "watch/"]) then
+        if _wua_has_any(lower, ["wear os", "wearos", "apple watch", "watch os", "watchos", "smartwatch", "smart watch", "gear s", "sm-r", "watch/"]) then
             give back "wearable"
         end
-        if _wua_has_any(lower, ["ipad", "tablet", "playbook", "kindle", "silk/", "nexus 7", "nexus 9", "nexus 10", "sm-t", "gt-p", "lenovo tab", "tab2", "tab3", "tab4", "mediapad", "matepad"]) then
+        if _wua_has_any(lower, ["ipad", "tablet", "playbook", "kindle", "silk/", "nexus 7", "nexus 9", "nexus 10", "sm-t", "gt-p", "lenovo tab", "mediapad", "matepad"]) or _wua_has_token(lower, "tab2") or _wua_has_token(lower, "tab3") or _wua_has_token(lower, "tab4") then
             give back "tablet"
         end
         // Desktop-mode iPadOS advertises Macintosh plus Mobile, so it must be
@@ -573,12 +606,17 @@ module web_user_agent_parse
             give back "tablet"
         end
         if text.contains(lower, "android") then
-            if text.contains(lower, "mobile") or text.contains(lower, "dalvik/") or browser is WUA_UNKNOWN or _wua_has_any(lower, ["opera mini", "opera mobi", "windows phone", "windows mobile", "iemobile"]) then
+            if _wua_has_token(lower, "mobile") or text.contains(lower, "dalvik/") or browser is WUA_UNKNOWN or _wua_has_any(lower, ["opera mini", "opera mobi", "windows phone", "windows mobile", "iemobile"]) then
                 give back "mobile"
             end
             give back "tablet"
         end
-        if _wua_has_any(lower, ["iphone", "ipod", "windows phone", "windows mobile", "iemobile", "blackberry", "bb10", "opera mini", "opera mobi", "mobile", "phone", "mobi"]) then
+        if _wua_has_any(lower, ["windows phone", "windows mobile", "iemobile", "opera mini", "opera mobi", "smartphone"]) or _wua_has_token(lower, "iphone") or _wua_has_token(lower, "ipod") or _wua_has_token(lower, "blackberry") or _wua_has_token(lower, "bb10") or _wua_has_token(lower, "mobile") or _wua_has_token(lower, "phone") or _wua_has_token(lower, "mobi") then
+            give back "mobile"
+        end
+        // Mobile operating systems do not always repeat a "Mobile" token. Treat
+        // them as phones so they are not left as unknown or desktop devices.
+        if os is "Tizen" or os is "webOS" or os is "KaiOS" or os is "Symbian" or os is "Windows Phone" or os is "Windows Mobile" then
             give back "mobile"
         end
         if os is "Windows" or os is "macOS" or os is "Linux" or os is "Ubuntu" or os is "Debian" or os is "Fedora" or os is "Chrome OS" or os is "FreeBSD" or os is "OpenBSD" or os is "NetBSD" or os is "Solaris" or os is "AIX" or os is "HP-UX" then
@@ -694,19 +732,35 @@ module web_user_agent_parse
 
     to _wua_brand_for_model(model)
         set wua_bm_model to lowercase(model)
-        if starts_with(wua_bm_model, "sm-") or text.contains(wua_bm_model, "samsung") then
+        if starts_with(wua_bm_model, "sm-") or starts_with(wua_bm_model, "gt-") or starts_with(wua_bm_model, "sch-") or starts_with(wua_bm_model, "sgh-") or starts_with(wua_bm_model, "sph-") or text.contains(wua_bm_model, "samsung") then
             give back "Samsung"
         end
-        if starts_with(wua_bm_model, "pixel") or text.contains(wua_bm_model, "google") then
+        if starts_with(wua_bm_model, "pixel") or text.contains(wua_bm_model, "google") or text.contains(wua_bm_model, "nexus") then
             give back "Google"
         end
         if text.contains(wua_bm_model, "huawei") or starts_with(wua_bm_model, "hwa") then
             give back "Huawei"
         end
+        for each wua_hw_prefix in ["els-", "lya-", "vog-", "ane-", "mar-", "ele-", "pot-", "pra-", "tel-", "jny-", "was-", "sne-", "hma-", "clt-", "bla-", "eml-", "lon-", "mha-", "vtr-", "fig-", "lld-", "stk-", "jat-", "hry-", "hdy-", "noh-", "nxt-", "pct-"]
+            if starts_with(wua_bm_model, wua_hw_prefix) then
+                give back "Huawei"
+            end
+        end
         if text.contains(wua_bm_model, "honor") then
             give back "Honor"
         end
+        for each wua_hn_prefix in ["duk-", "bvl-", "any-", "eli-", "rea-", "crt-", "rky-", "tna-", "bmh-", "fne-", "mrg-", "bkl-", "bnd-", "abr-", "agr-", "brq-", "crr-"]
+            if starts_with(wua_bm_model, wua_hn_prefix) then
+                give back "Honor"
+            end
+        end
         if text.contains(wua_bm_model, "xiaomi") or starts_with(wua_bm_model, "mi ") or text.contains(wua_bm_model, "redmi") or text.contains(wua_bm_model, "poco") then
+            give back "Xiaomi"
+        end
+        if starts_with(wua_bm_model, "m2") and length(wua_bm_model) >= 6 then
+            give back "Xiaomi"
+        end
+        if (starts_with(wua_bm_model, "20") or starts_with(wua_bm_model, "21") or starts_with(wua_bm_model, "22") or starts_with(wua_bm_model, "23")) and length(wua_bm_model) >= 8 then
             give back "Xiaomi"
         end
         if text.contains(wua_bm_model, "oneplus") or starts_with(wua_bm_model, "le2") or starts_with(wua_bm_model, "ne2") then
@@ -721,16 +775,16 @@ module web_user_agent_parse
         if text.contains(wua_bm_model, "motorola") or starts_with(wua_bm_model, "moto") or starts_with(wua_bm_model, "xt") then
             give back "Motorola"
         end
-        if starts_with(wua_bm_model, "lg-") or starts_with(wua_bm_model, "lg") then
+        if starts_with(wua_bm_model, "lg-") or starts_with(wua_bm_model, "lg") or starts_with(wua_bm_model, "lm-") then
             give back "LG"
         end
-        if text.contains(wua_bm_model, "sony") or starts_with(wua_bm_model, "xperia") then
+        if text.contains(wua_bm_model, "sony") or starts_with(wua_bm_model, "xperia") or starts_with(wua_bm_model, "xq-") then
             give back "Sony"
         end
         if text.contains(wua_bm_model, "htc") then
             give back "HTC"
         end
-        if text.contains(wua_bm_model, "nokia") then
+        if text.contains(wua_bm_model, "nokia") or starts_with(wua_bm_model, "ta-") then
             give back "Nokia"
         end
         if starts_with(wua_bm_model, "lumia") then
@@ -742,13 +796,13 @@ module web_user_agent_parse
         if text.contains(wua_bm_model, "asus") then
             give back "Asus"
         end
-        if text.contains(wua_bm_model, "realme") then
+        if text.contains(wua_bm_model, "realme") or starts_with(wua_bm_model, "rmx") then
             give back "Realme"
         end
-        if text.contains(wua_bm_model, "nothing") then
+        if text.contains(wua_bm_model, "nothing") or starts_with(wua_bm_model, "a063") then
             give back "Nothing"
         end
-        if text.contains(wua_bm_model, "amazon") or text.contains(wua_bm_model, "kindle") then
+        if text.contains(wua_bm_model, "amazon") or text.contains(wua_bm_model, "kindle") or (starts_with(wua_bm_model, "kf") and length(wua_bm_model) >= 4) or (starts_with(wua_bm_model, "aft") and length(wua_bm_model) >= 4) then
             give back "Amazon"
         end
         if text.contains(wua_bm_model, "nvidia") or text.contains(wua_bm_model, "shield") then
@@ -844,15 +898,40 @@ module web_user_agent_parse
         }
     end
 
+    // CPU detection uses token boundaries so ordinary words such as
+    // "appcache", "charm", or "alarm" are not mistaken for ppc/arm.
+    to _wua_cpu_arch(lower)
+        if _wua_has_token(lower, "arm64") or _wua_has_token(lower, "aarch64") or _wua_has_token(lower, "armv8") then
+            give back "arm64"
+        end
+        if _wua_has_token(lower, "arm") or _wua_has_token(lower, "aarch32") or text.contains(lower, "armv7") or text.contains(lower, "armv6") or text.contains(lower, "armv5") or text.contains(lower, "armeabi") then
+            give back "arm"
+        end
+        if _wua_has_token(lower, "x86_64") or _wua_has_token(lower, "x64") or _wua_has_token(lower, "win64") or _wua_has_token(lower, "amd64") or _wua_has_token(lower, "wow64") or text.contains(lower, "x86-64") then
+            give back "amd64"
+        end
+        if _wua_has_token(lower, "i386") or _wua_has_token(lower, "i486") or _wua_has_token(lower, "i586") or _wua_has_token(lower, "i686") or _wua_has_token(lower, "x86") then
+            give back "x86"
+        end
+        if _wua_has_token(lower, "ia64") then
+            give back "ia64"
+        end
+        if _wua_has_token(lower, "ppc") or text.contains(lower, "ppc64") or text.contains(lower, "powerpc") then
+            give back "ppc"
+        end
+        give back ""
+    end
+
     to parse_user_agent(value)
         set wua_parse_raw to _wua_input(value)
-        set wua_parse_lower to lowercase(wua_parse_raw)
+        set wua_parse_scan to _wua_scan_raw(value)
+        set wua_parse_lower to lowercase(wua_parse_scan)
         set wua_parse_browser to _wua_browser_info(wua_parse_lower)
         set wua_parse_os to _wua_os_info(wua_parse_lower)
         set wua_parse_browser_name to _wua_field(wua_parse_browser, "name", WUA_UNKNOWN)
         set wua_parse_os_name to _wua_field(wua_parse_os, "name", WUA_UNKNOWN)
         set wua_parse_device_type to _wua_device_type_from(wua_parse_lower, wua_parse_os_name, wua_parse_browser_name)
-        set wua_parse_device to _wua_device_info(wua_parse_lower, wua_parse_raw, wua_parse_device_type, wua_parse_os_name)
+        set wua_parse_device to _wua_device_info(wua_parse_lower, wua_parse_scan, wua_parse_device_type, wua_parse_os_name)
         set wua_parse_bot to _wua_is_bot(wua_parse_lower)
         set wua_parse_browser_version to _wua_field(wua_parse_browser, "version", "")
         set wua_parse_engine to _wua_field(wua_parse_browser, "engine", WUA_UNKNOWN)
@@ -864,21 +943,7 @@ module web_user_agent_parse
         set wua_parse_os_major to _wua_field(wua_parse_os, "major", "")
         set wua_parse_os_minor to _wua_field(wua_parse_os, "minor", "")
         set wua_parse_os_patch to _wua_field(wua_parse_os, "patch", "")
-        set wua_parse_cpu to ""
-
-        if _wua_has_any(wua_parse_lower, ["arm64", "aarch64", "armv8"]) then
-            set wua_parse_cpu to "arm64"
-        else if _wua_has_any(wua_parse_lower, ["arm", "aarch32"]) then
-            set wua_parse_cpu to "arm"
-        else if _wua_has_any(wua_parse_lower, ["x86_64", "x64", "win64", "amd64", "wow64"]) then
-            set wua_parse_cpu to "amd64"
-        else if _wua_has_any(wua_parse_lower, ["i386", "i486", "i586", "i686", "x86"]) then
-            set wua_parse_cpu to "x86"
-        else if text.contains(wua_parse_lower, "ia64") then
-            set wua_parse_cpu to "ia64"
-        else if text.contains(wua_parse_lower, "ppc") then
-            set wua_parse_cpu to "ppc"
-        end
+        set wua_parse_cpu to _wua_cpu_arch(wua_parse_lower)
 
         set wua_parse_is_mobile to wua_parse_device_type is "mobile"
         set wua_parse_is_tablet to wua_parse_device_type is "tablet"
@@ -987,7 +1052,7 @@ module web_user_agent_parse
     end
 
     to device_brand(value)
-        set wua_db_raw to _wua_input(value)
+        set wua_db_raw to _wua_scan_raw(value)
         set wua_db_lower to lowercase(wua_db_raw)
         set wua_db_type to device_type(wua_db_raw)
         set wua_db_os to os_name(wua_db_raw)
@@ -995,7 +1060,7 @@ module web_user_agent_parse
     end
 
     to device_model(value)
-        set wua_dm_raw to _wua_input(value)
+        set wua_dm_raw to _wua_scan_raw(value)
         set wua_dm_lower to lowercase(wua_dm_raw)
         set wua_dm_type to device_type(wua_dm_raw)
         set wua_dm_os to os_name(wua_dm_raw)

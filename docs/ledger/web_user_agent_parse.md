@@ -1,0 +1,122 @@
+# web_user_agent_parse — Slice 2 Hardening Ledger
+
+Package: `packages/web_user_agent_parse` (pkg-web-184)
+Concept: `web_web_user_agent_parse`
+
+Scope: Slice 2 hardening for edge cases, malformed inputs, RFC 9110-style
+product-token compliance, and deterministic bounded stress. All existing public
+APIs and all 47 original test assertions are preserved. The package remains
+pure Redblue with no FFI, native shims, external processes, placeholders, or
+TODOs.
+
+## Canonical `.rbl` entry
+
+- `src/web_user_agent_parse.rbl` is now the canonical package entry;
+  `package.json` `main` and `rb.toml` `entry`/`main` point at it.
+- `src/web_user_agent_parse.rb` remains as a byte-for-byte mirror so existing
+  `.rb` callers keep working.
+- `modules/web_user_agent_parse.rbl` resolves to the canonical source, and
+  `modules/web_user_agent_parse.rb` is refreshed from the same source.
+- The original `tests/web_user_agent_parse_test.rb` is untouched and mirrored
+  byte-for-byte to `tests/web_user_agent_parse_test.rbl`.
+
+## Source changes
+
+`src/web_user_agent_parse.rb` (mirrored to `.rbl` and the modules copies):
+
+- Added `WUA_MAX_SCAN` (16,384 characters) and `_wua_scan_raw`. Token matching,
+  helper functions, and device-model extraction all use the bounded view, so a
+  corrupted or maliciously oversized header cannot force an unbounded scan.
+  The original text is still returned unchanged in `user_agent`, `ua`, `raw`,
+  and `string`.
+- `_wua_scan_raw` normalises HTAB, CR, LF, FF, and VT to a single space before
+  capping. RFC 9110 optional whitespace includes HTAB, and normalising line
+  breaks prevents a header value from being split across apparent lines while
+  keeping the scan length aligned with the raw text.
+- `_wua_version_after` now trims trailing `-` and `+` as well as `.` and `_`,
+  so malformed versions such as `Chrome/120.0.0.0-` or `Firefox/121.0+` return
+  the clean numeric prefix instead of a trailing separator.
+- Added `_wua_cpu_arch`, which uses token boundaries instead of raw substring
+  checks. Ordinary words such as `appcache`, `charm`, `alarm`, and `warm` no
+  longer produce false `ppc`/`arm` results, while `armv7`, `aarch32`,
+  `aarch64`, `arm64-v8a`, `x86_64`, `x86-64`, `i686`, `ia64`, `ppc64le`, and
+  `PowerPC` still map to their documented architecture.
+- Device-class classification now applies boundaries to `roku`, `switch`,
+  `tab2`/`tab3`/`tab4`, `phone`, `mobi`, and `mobile`. False positives such as
+  `karokuk` (TV), `switchboard` (console), `notab2` (tablet), and `microphone`
+  (mobile) are gone, while real Roku prefixes, Nintendo Switch, and mobile
+  tokens remain classified. `smartwatch`/`smart watch` were added to wearable
+  detection.
+- Android brand mapping was extended for modern model codes: Realme `RMX`,
+  Xiaomi `M`/`20`/`21`/`22`/`23` numeric codes, Sony `XQ-`, Nokia `TA-`, LG
+  `LM-`, Honor prefixes such as `DUK-`/`BVL-`/`ANY-`/`TNA-`/`BMH-`, Nothing
+  `A063`, Samsung `GT-`/`SCH-`/`SGH-`/`SPH-`, Google Nexus, Amazon `KF`/`AFT`
+  media devices, and common Huawei prefixes such as `ELS-`, `LYA-`, `VOG-`,
+  `ANE-`, `MAR-`, `HMA-`, `CLT-`, `BLA-`, `EML-`, `LON-`, `MHA-`, `VTR-`,
+  `FIG-`, `LLD-`, `STK-`, `JAT-`, `ELE-`, `POT-`, `PRA-`, `TEL-`, `JNY-`,
+  `WAS-`, and `SNE-`.
+- Tizen, webOS, KaiOS, Symbian, Windows Phone, and Windows Mobile user agents
+  are classified as `mobile` even when they omit an explicit `Mobile` token,
+  so phone traffic is not left as `unknown` or `desktop`.
+- Additional well-known crawlers are recognised: Yahoo! Slurp, SeznamBot,
+  Qwantify, Exabot, APIs-Google, FeedFetcher-Google, GoogleOther, and
+  FacebookBot, while the existing crawler-before-browser precedence is kept.
+- No public function names, signatures, return shapes, documented valid-input
+  results, or fail-soft Unknown contract were removed or changed.
+
+## Tests
+
+Existing suite (preserved unchanged):
+
+- `tests/web_user_agent_parse_test.rb` — 47 tests.
+- `tests/web_user_agent_parse_test.rbl` — byte-for-byte mirror, 47 tests.
+
+New canonical `.rbl` suites:
+
+- `tests/web_user_agent_parse_slice2_edge_cases_test.rbl` — 15 tests:
+  mixed-case and HTAB/whitespace normalisation, ordinary-word false positives,
+  token-bounded CPU architectures, trailing-version separators, modern Android
+  model/brand matrix including Samsung/Huawei/Honor/Xiaomi/Amazon/Google
+  codes, mobile Tizen/webOS/KaiOS/Symbian classification, additional crawler
+  recognition, wearable/TV/console distinctions, every record alias,
+  helper/parse agreement across 12 samples, Unicode and emoji, crawler/client
+  precedence, engine inference with an unknown browser, and OS precedence.
+- `tests/web_user_agent_parse_slice2_malformed_test.rbl` — 8 tests:
+  junk values across every exported helper, empty/whitespace/control-only
+  inputs, broken version and delimiter shapes, truncated comments, near-miss
+  tokens, embedded NUL and CRLF bytes, record alias precedence and wrong nested
+  shapes, and a control-byte helper-safety sweep.
+- `tests/web_user_agent_parse_slice2_spec_compliance_test.rbl` — 8 tests:
+  case-insensitive product tokens, version component splitting (including
+  `16.0.18-g`), OS precedence (iOS/Android/Chrome OS/Windows Phone/BlackBerry/
+  KaiOS/Tizen/webOS/Linux/macOS), engine families, device flags and aliases,
+  crawler-over-browser precedence, nested record mirroring, and the complete
+  Unknown contract.
+- `tests/web_user_agent_parse_slice2_stress_test.rbl` — 6 tests:
+  a 20-round mixed corpus sweep, long-input cap and raw preservation, repeated
+  bot/Chrome/Gecko token floods, a 400-iteration deterministic LCG ASCII fuzz,
+  500 repeated record-alias parses, and a locale-heavy Android comment plus a
+  4,000-character version value.
+
+Total: 131 tests across 6 files.
+
+## Verification
+
+Run from the operations root:
+
+```sh
+bash ops-core/verify.sh web_user_agent_parse target-repo
+```
+
+Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
+(6 test file(s))`. `rb lint` passes for the canonical source, the `.rb` mirror,
+the module copies, and every new test file. No `[BLOCKED_BY_CORE]` items were
+encountered.
+
+## Attribution
+
+Token vocabulary and matching order remain informed by
+ua-parser/uap-core (Apache-2.0), ua-parser-js (MIT), and Python user-agents
+(MIT). This package is an original pure Redblue implementation using ordered
+token matching, with no copied upstream source, regex engine, C/Rust shim, or
+FFI.
