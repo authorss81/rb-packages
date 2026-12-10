@@ -431,3 +431,50 @@ pure Redblue with no FFI, shims, placeholders, or TODOs.
   seventeen test files passing (245 total tests including preserved `.rb`
   suites and canonical `.rbl` mirrors).
 - No `[BLOCKED_BY_CORE]` items.
+
+---
+
+# media_audio_resample — Slice 3 Residual Contract Hardening
+
+Package: `packages/media_audio_resample` (pkg-media-172)
+Scope: residual edge-case contract hardening after the helper-validation pass.
+All existing public APIs, `.rb` suites, canonical `.rbl` mirrors, and prior
+Slice 3 suites are preserved unchanged. The package remains pure Redblue with
+no FFI, shims, placeholders, or TODOs.
+
+## Source changes
+
+`src/media_audio_resample.rbl` (mirrored byte-for-byte to
+`src/media_audio_resample.rb` and `modules/media_audio_resample.rb`):
+
+- `_mar_convert_frame_raw` now checks the frame container, emptiness, and
+  `MAR_MAX_CHANNELS` source width before copying or traversing sample values.
+  Over-cap source frames are rejected with the existing channel-cap message
+  without first copying every element, while valid frames and all previously
+  asserted rejection messages for malformed frames, empty frames, and invalid
+  target channel counts are unchanged.
+- No public function names, signatures, return shapes, output-length rules,
+  caps, or results for previously valid inputs were removed or changed.
+
+## Tests
+
+- `tests/media_audio_resample_slice3_contract_test.rbl` — 8 new tests:
+  windowed-sinc kernel values at zero, integer crossings, half crossings, and
+  the radius boundary plus malformed distance/radius/argument rejection;
+  over-cap raw-frame rejection before sample inspection with exact-cap
+  identity; rounded output-length parity across a count/rate matrix with the
+  one-sample floor; signed and uneven channel conversion layouts; single-sample
+  frame round trips through linear, sinc, conversion, and duration; malformed
+  container rejection across every public entry point; duration width inference
+  and explicit-channel mismatch rejection; and independent equal-rate copies
+  for flat and frame shapes.
+- Existing suites and mirrors are untouched.
+
+## Verification
+
+- `rb test packages/media_audio_resample/tests/media_audio_resample_slice3_contract_test.rbl`:
+  8/8 passing.
+- `bash ops-core/verify.sh media_audio_resample target-repo`: exit 0, all
+  eighteen test files passing (253 total tests including preserved `.rb`
+  suites and canonical `.rbl` mirrors).
+- No `[BLOCKED_BY_CORE]` items.

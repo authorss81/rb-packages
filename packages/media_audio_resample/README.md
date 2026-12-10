@@ -210,3 +210,9 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   `_mar_copy` behavior (malformed containers, hostile sample values, magnitude
   cap, independent copies), hostile-value predicate classification, frame-width
   hint shape/channel-cap validation, and large independent-copy stress.
+- `media_audio_resample_slice3_contract_test.rbl` — windowed-sinc kernel value
+  boundaries, cheap over-cap frame rejection before sample inspection, rounded
+  output-length parity across a rate/count matrix, signed and uneven channel
+  layouts, single-sample frame round trips, malformed-container matrices,
+  duration width inference and mismatch rejection, and independent equal-rate
+  copies for flat and frame shapes.

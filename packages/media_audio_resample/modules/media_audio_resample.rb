@@ -391,15 +391,18 @@ module media_audio_resample
         give back _mar_resample_sinc_mono_raw(_mar_samples(samples, "samples"), mar_rs_source, mar_rs_target, mar_rs_radius)
     end
     to _mar_convert_frame_raw(frame, target_channels)
-        set mar_cf_values to _mar_samples(frame, "frame")
-        if length(mar_cf_values) is 0 then
+        if not is_list(frame) then
+            _mar_fail("frame must be a list")
+        end
+        set mar_cf_source to length(frame)
+        if mar_cf_source is 0 then
             _mar_fail("frame must contain at least one sample")
         end
         set mar_cf_target to _mar_bounded_count(target_channels, "target_channels", MAR_MAX_CHANNELS)
-        set mar_cf_source to length(mar_cf_values)
         if mar_cf_source > MAR_MAX_CHANNELS then
             _mar_fail("frame must use at most " + to_text(MAR_MAX_CHANNELS) + " channels")
         end
+        set mar_cf_values to _mar_samples(frame, "frame")
         set mar_cf_out to []
         if mar_cf_target is mar_cf_source then
             for each mar_cf_item in mar_cf_values
