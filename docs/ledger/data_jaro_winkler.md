@@ -83,7 +83,14 @@ cap of four, scaling `0.1`, and threshold `0.7` respectively.
   cap measured in code points for CJK and emoji, inclusive scaling boundaries,
   explicit out-of-range errors, inclusive threshold matching, and symmetric
   bounded panic-free Unicode scores.
-- `bash ops-core/verify.sh data_jaro_winkler target-repo`: exit 0 (5 test files).
+- `rb test packages/data_jaro_winkler/tests/data_jaro_winkler_reference_test.rbl`:
+  3/3 passing, independent-reference pairs for repeated-letter windows,
+  common-prefix variation, and transposition-heavy inputs
+  (`PENNSYLVANIA`/`PENNSILVANIA`, `AGCA`/`AGC`, `ab`/`aab`, `aaab`/`baaa`,
+  `banana`/`ananas`, `lexical`/`lexicality`, `test`/`tset`,
+  `abcdef`/`badcfe`, `abcd`/`dcba`), plus symmetry, bounds, and inclusive
+  threshold checks over those pairs.
+- `bash ops-core/verify.sh data_jaro_winkler target-repo`: exit 0 (6 test files).
 - `rb lint` passes for the source and all test files.
 
 No `[BLOCKED_BY_CORE]` findings.
