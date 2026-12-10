@@ -87,11 +87,7 @@ module media_audio_resample
         give back mar_s_out
     end
     to _mar_copy(samples)
-        set mar_c_out to []
-        for each mar_c_item in samples
-            set mar_c_out to push(mar_c_out, mar_c_item)
-        end
-        give back mar_c_out
+        give back _mar_samples(samples, "samples")
     end
     to _mar_is_frames(value)
         if not is_list(value) then
@@ -153,11 +149,14 @@ module media_audio_resample
             end
             give back count
         end
-        set mar_ol_limit to MAR_MAX_OUTPUT / count
-        if mar_ol_target > mar_ol_source * mar_ol_limit then
+        set mar_ol_scaled to count * mar_ol_target / mar_ol_source
+        if not _mar_is_finite(mar_ol_scaled) then
             _mar_fail("output length must be at most " + to_text(MAR_MAX_OUTPUT) + " samples")
         end
-        set mar_ol_value to math.round(count * (mar_ol_target / mar_ol_source))
+        set mar_ol_value to math.round(mar_ol_scaled)
+        if not _mar_is_finite(mar_ol_value) then
+            _mar_fail("output length must be at most " + to_text(MAR_MAX_OUTPUT) + " samples")
+        end
         if mar_ol_value > MAR_MAX_OUTPUT then
             _mar_fail("output length must be at most " + to_text(MAR_MAX_OUTPUT) + " samples")
         end
@@ -398,6 +397,9 @@ module media_audio_resample
         end
         set mar_cf_target to _mar_bounded_count(target_channels, "target_channels", MAR_MAX_CHANNELS)
         set mar_cf_source to length(mar_cf_values)
+        if mar_cf_source > MAR_MAX_CHANNELS then
+            _mar_fail("frame must use at most " + to_text(MAR_MAX_CHANNELS) + " channels")
+        end
         set mar_cf_out to []
         if mar_cf_target is mar_cf_source then
             for each mar_cf_item in mar_cf_values

@@ -121,10 +121,11 @@ counts, and over-cap radii fail with package-prefixed runtime errors instead of
 reaching arithmetic or indexing.
 
 The raw frame converter `_mar_convert_frame_raw` is also exported by
-`export all`, so it validates its own frame contents and target channel width
-before any duplication, averaging, or grouping arithmetic. Direct calls with
-empty frames, non-numeric samples, zero channels, fractional channels, or
-over-cap channels raise package-prefixed runtime errors.
+`export all`, so it validates its own frame contents, source frame width, and
+target channel width before any duplication, averaging, or grouping
+arithmetic. Direct calls with empty frames, non-numeric samples, zero channels,
+fractional channels, or over-cap source or target channels raise
+package-prefixed runtime errors.
 
 The exported raw resampling helpers `_mar_resample_linear_mono_raw` and
 `_mar_resample_sinc_mono_raw` likewise validate their own samples, rates, and
@@ -137,8 +138,12 @@ The remaining exported validation helpers are also self-checking. Frame counts
 reject zero, fractional, or over-cap channel widths; output-length and
 total-output helpers reject malformed counts, rates, and widths; sinc-work
 checks reject malformed output counts, radii, and widths; and the sinc kernel
-helpers reject non-numeric arguments and invalid radii. This keeps every
-reachable helper from surfacing a raw VM arithmetic or indexing error.
+helpers reject non-numeric arguments and invalid radii. The exported
+`_mar_copy` helper validates that its argument is a list of finite numeric
+samples within the magnitude cap before returning an independent copy, so
+direct calls can no longer copy arbitrary values or non-finite magnitudes.
+This keeps every reachable helper from surfacing a raw VM arithmetic or
+indexing error.
 
 ## Attribution
 
@@ -197,3 +202,11 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   rejection of malformed counts, widths, rates, radii, and kernel arguments;
   input immutability on rejected public calls; resampler length parity across
   a rate matrix; and frame-count preservation across channel widths.
+- `media_audio_resample_slice3_remediation_test.rbl` — exact output-length cap
+  behavior when rate ratios do not divide evenly, total-output cap enforcement,
+  and raw frame-converter source-width validation at and beyond the channel
+  cap.
+- `media_audio_resample_slice3_helper_validation_test.rbl` — self-validating
+  `_mar_copy` behavior (malformed containers, hostile sample values, magnitude
+  cap, independent copies), hostile-value predicate classification, frame-width
+  hint shape/channel-cap validation, and large independent-copy stress.

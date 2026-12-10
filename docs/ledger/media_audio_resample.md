@@ -386,3 +386,48 @@ no FFI, shims, placeholders, or TODOs.
   fifteen test files passing (236 total tests including preserved `.rb`
   suites and canonical `.rbl` mirrors).
 - No `[BLOCKED_BY_CORE]` items.
+
+---
+
+# media_audio_resample — Slice 3 Helper Validation Hardening
+
+Package: `packages/media_audio_resample` (pkg-media-172)
+Scope: close the last exported-helper validation gap found during the Slice 3
+remediation pass. All public APIs, existing `.rb` suites, canonical `.rbl`
+mirrors, and prior Slice 3 suites are preserved unchanged. The package remains
+pure Redblue with no FFI, shims, placeholders, or TODOs.
+
+## Source changes
+
+`src/media_audio_resample.rbl` (mirrored byte-for-byte to
+`src/media_audio_resample.rb` and `modules/media_audio_resample.rb`):
+
+- `_mar_copy` is exported by `export all`, but previously trusted its caller
+  and silently copied arbitrary values. Direct calls with a non-list raised a
+  raw VM container error, and lists of strings, booleans, objects, or
+  over-cap/non-finite magnitudes were copied unchanged.
+- `_mar_copy` now delegates to `_mar_samples` with the `samples` label, so it
+  rejects non-list containers, non-numeric samples, non-finite samples, and
+  magnitudes above `MAR_MAX_SAMPLE_MAGNITUDE` with package-prefixed runtime
+  errors while still returning a fresh independent list for valid input.
+- Internal equal-rate callers already validate their inputs before copying, so
+  public outputs, shapes, ordering, caps, and numeric results for every valid
+  input are unchanged.
+
+## Tests
+
+- `tests/media_audio_resample_slice3_helper_validation_test.rbl` — 6 new tests:
+  validated independent `_mar_copy` copies including magnitude-cap boundaries;
+  rejection of malformed containers and hostile sample values; agreement with
+  equal-rate linear/sinc and raw resampling; predicate-helper classification of
+  hostile values without raising; frame-width-hint shape and channel-cap
+  validation; and 2048-sample copy independence plus equal-rate identity.
+
+## Verification
+
+- `rb test packages/media_audio_resample/tests/media_audio_resample_slice3_helper_validation_test.rbl`:
+  6/6 passing.
+- `bash ops-core/verify.sh media_audio_resample target-repo`: exit 0, all
+  seventeen test files passing (245 total tests including preserved `.rb`
+  suites and canonical `.rbl` mirrors).
+- No `[BLOCKED_BY_CORE]` items.
