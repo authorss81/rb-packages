@@ -21,6 +21,7 @@ packages/media_qr_encode/
   tests/media_qr_encode_slice2_hardening_test.rbl
   tests/media_qr_encode_slice2_spec_compliance_test.rbl
   tests/media_qr_encode_slice2_stress_test.rbl
+  tests/media_qr_encode_slice2_edge_cases_test.rbl
 ```
 
 The canonical source is `src/media_qr_encode.rbl`; the original `.rb` source is
@@ -108,6 +109,13 @@ or weakening any existing test:
 - `media_qr_encode_slice2_stress_test.rbl` runs repeated deterministic encodes,
   published byte-capacity boundary sweeps for every version/ECC pair, mixed
   byte-list/text payloads, and monotonic version growth.
+- `media_qr_encode_slice2_edge_cases_test.rbl` pins automatic mask selection
+  against Project Nayuki's `qrcodegen` (MIT) reference, verifies that absent
+  options equal an empty options record, checks auto-mask
+  `qr_matrix`/`qr_encode` equivalence, covers a single-module quiet zone,
+  confirms forced-mask helpers still validate payloads, exercises explicit
+  null options through every entry point, and checks the version 10
+  sixteen-bit byte-count boundary.
 
 ## Compatibility
 

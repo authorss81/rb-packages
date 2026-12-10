@@ -58,6 +58,12 @@ module media_qr_encode
     end
 
     to _qr_is_integer(value)
+        if value is yes then
+            give back no
+        end
+        if value is no then
+            give back no
+        end
         if not is_number(value) then
             give back no
         end
