@@ -198,3 +198,19 @@ center-mapping and clamping rules and cross-checked with independent Python
 calculations using half-away-from-zero rounding. This package remains an
 original pure Redblue implementation with no copied upstream source, no C/Rust
 shims, and no FFI.
+
+## Slice 3 continuation: contract coverage
+
+A follow-up audit re-ran the full delta gate and added one contract suite
+without changing the source or removing any existing test:
+
+- `tests/media_image_resize_slice3_contract_test.rbl` — 8 tests: whole-number
+  float dimensions and crop offsets match the integer calls; right-angle
+  rotations ignore the `expand` flag; extreme finite angles stay finite and
+  bounded; 256-channel pixels survive nearest, bilinear, crop, and rotation;
+  single-row and single-column images survive every transform; row-list inputs
+  are never mutated; scalar and list rotation backgrounds keep their shapes;
+  and flat pixel lists win when the flat count matches `width * height`.
+- The suite documents the existing ambiguity rule for `pixels` fields whose
+  flat length equals the pixel count and confirms the preferred interpretation.
+- No behavior changed and no `[BLOCKED_BY_CORE]` condition was encountered.
