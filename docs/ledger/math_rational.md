@@ -29,12 +29,20 @@ copies):
   already rejects NaN and infinity at the core boundary, but the package now
   applies the same explicit finite-number rule before whole-number and
   safe-range checks in one place. This matches the defensive pattern used by
-  the hardened `math_prime_sieve` package.
+  the hardened `math_prime_sieve` package. `_mr_is_finite` also rejects
+  non-number values directly, so a hostile direct helper call returns `no`
+  instead of reaching numeric subtraction.
 - `_mr_udigits_divmod_by_number` now validates its divisor with
   `_mr_require_whole` before taking the absolute value. Internal callers only
   pass safe whole factors, but a direct helper call with a fractional, unsafe,
   text, or `nothing` divisor now fails cleanly instead of entering the limb
   division loop with a malformed divisor.
+- `_mr_safe_mul`, `_mr_mul_fits`, and `_mr_add_fits` now validate both
+  arguments with `_mr_require_whole` before any sign or magnitude probe.
+  Internal callers already pass canonical safe parts; the change ensures a
+  malformed direct helper call fails through the package's own error path
+  instead of a generic comparison/subtraction failure. Valid inputs produce
+  identical results.
 - No public function names, signatures, return shapes, canonical-form rules,
   safe-range behavior, or documented error semantics were removed or changed.
   Valid inputs continue to produce identical results.
@@ -117,15 +125,34 @@ New Slice 3 suites:
   - a 250-iteration mixed-representation sweep proving record, short-record,
     and list inputs reduce to the same canonical value, text spelling, and
     integer/zero predicates.
+- `tests/math_rational_slice3_hardening_test.rbl` — 9 cross-reduction, gcd/lcm,
+  rounding, power, malformed-shape, min/max tie, overflow, and internal-helper
+  regression tests.
+- `tests/math_rational_slice3_extra_hardening_test.rbl` — 9 malformed-input,
+  zero-division, safe-boundary, power, predicate, and canonical-spelling tests.
+- `tests/math_rational_slice3_boundary_regression_test.rbl` — 6 tests pinning
+  exact cancellation and reduction at the safe ceiling, overflow rejection,
+  gcd/lcm boundary values, power units, and boundary rounding/conversion.
+- `tests/math_rational_slice3_differential_test.rbl` — 26 deterministic
+  batches replaying add, subtract, multiply, divide, compare, equality,
+  min/max, floor, ceil, truncate, gcd, lcm, and power vectors cross-checked
+  against Python's `fractions`, `math.gcd`, and `math.lcm`.
+- `tests/math_rational_slice3_robustness_test.rbl` — 10 tests covering direct
+  helper validation of `_mr_is_finite`, `_mr_safe_mul`, `_mr_mul_fits`, and
+  `_mr_add_fits`, fit-probe sign/ceiling combinations, negative safe powers of
+  `-1`, min/max ties, canonical field precedence, explicit-`nothing` reduce
+  calls, exact-multiple rounding, large shared-denominator cancellation, and
+  all zero representations.
 
 ## Verification
 
 - `bash ops-core/verify.sh math_rational target-repo` (run from the ops
   workspace root): exit 0,
-  `[PASS] Package 'math_rational' passed delta verification (7 test file(s))`.
-- Canonical `.rbl` suites: 108/108, 19/19, 15/15, 8/8, and 8/8 passing.
+  `[PASS] Package 'math_rational' passed delta verification (12 test file(s))`.
+- Canonical `.rbl` suites: 108/108, 19/19, 15/15, 9/9, 9/9, 6/6, 26/26,
+  10/10, 8/8, and 8/8 passing.
 - Backward-compatible `.rb` suites: 108/108 and 19/19 passing.
-- `rb lint` on the canonical source and all five `.rbl` suites: exit 0.
+- `rb lint` on the canonical source and every `.rbl` suite: exit 0.
 - `rb format --check src/math_rational.rbl`: exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 

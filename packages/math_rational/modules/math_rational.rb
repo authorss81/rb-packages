@@ -24,6 +24,9 @@ module math_rational
         give back value
     end
     to _mr_is_finite(value)
+        if not is_number(value) then
+            give back no
+        end
         if value is not value then
             give back no
         end
@@ -308,18 +311,20 @@ module math_rational
         give back mr_ed_parts.quotient
     end
     to _mr_safe_mul(first, second, label)
-        if first is 0 or second is 0 then
+        set mr_sm_first to _mr_require_whole(first, "first")
+        set mr_sm_second to _mr_require_whole(second, "second")
+        if mr_sm_first is 0 or mr_sm_second is 0 then
             give back 0
         end
-        set mr_sm_limit to _mr_udivmod_positive(MR_SAFE_MAX, _mr_abs(second))
-        if _mr_abs(first) > mr_sm_limit.quotient then
+        set mr_sm_limit to _mr_udivmod_positive(MR_SAFE_MAX, _mr_abs(mr_sm_second))
+        if _mr_abs(mr_sm_first) > mr_sm_limit.quotient then
             give back _mr_fail(label + " exceeds the safe integer range")
         end
-        give back first * second
+        give back mr_sm_first * mr_sm_second
     end
     to _mr_mul_fits(first, second)
-        set mr_mf_a to _mr_abs(first)
-        set mr_mf_b to _mr_abs(second)
+        set mr_mf_a to _mr_abs(_mr_require_whole(first, "first"))
+        set mr_mf_b to _mr_abs(_mr_require_whole(second, "second"))
         if mr_mf_a is 0 or mr_mf_b is 0 then
             give back yes
         end
@@ -330,8 +335,8 @@ module math_rational
         give back yes
     end
     to _mr_add_fits(first, second)
-        set mr_af_a to _mr_abs(first)
-        set mr_af_b to _mr_abs(second)
+        set mr_af_a to _mr_abs(_mr_require_whole(first, "first"))
+        set mr_af_b to _mr_abs(_mr_require_whole(second, "second"))
         if first >= 0 and second >= 0 or first <= 0 and second <= 0 then
             if mr_af_a > MR_SAFE_MAX - mr_af_b then
                 give back no

@@ -188,6 +188,10 @@ rb test tests/math_rational_edge_cases_test.rbl
 rb test tests/math_rational_spec_compliance_test.rbl
 rb test tests/math_rational_stress_test.rbl
 rb test tests/math_rational_slice3_hardening_test.rbl
+rb test tests/math_rational_slice3_extra_hardening_test.rbl
+rb test tests/math_rational_slice3_boundary_regression_test.rbl
+rb test tests/math_rational_slice3_differential_test.rbl
+rb test tests/math_rational_slice3_robustness_test.rbl
 ```
 
 The original `.rb` suites remain runnable and unchanged. The Slice 3 suites
@@ -195,4 +199,13 @@ add canonical-form tables, specification vectors cross-checked against Python's
 `fractions` module, malformed-input matrices for every public entry point,
 safe-boundary cancellation cases, slow-path limb-fallback vectors,
 deterministic arithmetic/identity sweeps, extended gcd/lcm and rounding
-vectors, power vectors, and additional malformed-operation error paths.
+vectors, power vectors, and additional malformed-operation error paths. The
+boundary regression suite pins exact cancellation and reduction at the safe
+integer ceiling, confirms overflowing arithmetic raises instead of returning a
+corrupted value, and checks power units, rounding, and numeric conversion at the
+boundary. The differential suite replays deterministic add, subtract, multiply,
+divide, compare, equality, min/max, rounding, gcd/lcm, and power vectors
+cross-checked against Python's `fractions`, `math.gcd`, and `math.lcm`. The
+robustness suite covers defensive helper validation, tie handling, canonical
+field precedence, explicit-`nothing` reduce calls, exact-multiple rounding, and
+whole-family zero representations.
