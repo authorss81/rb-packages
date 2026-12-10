@@ -96,14 +96,18 @@ module math_prime_sieve
         give back mps_sp_primes
     end
     to _mps_add_mod(first, second, modulus)
+        set mps_am_first to first
+        if mps_am_first >= modulus then
+            set mps_am_first to mps_am_first % modulus
+        end
         set mps_am_second to second
         if mps_am_second >= modulus then
             set mps_am_second to mps_am_second % modulus
         end
-        if first >= modulus - mps_am_second then
-            give back first - (modulus - mps_am_second)
+        if mps_am_first >= modulus - mps_am_second then
+            give back mps_am_first - (modulus - mps_am_second)
         end
-        give back first + mps_am_second
+        give back mps_am_first + mps_am_second
     end
     to _mps_mul_mod(first, second, modulus)
         set mps_mm_product to decimal.from_number(first % modulus) * decimal.from_number(second % modulus)

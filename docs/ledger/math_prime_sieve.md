@@ -414,3 +414,75 @@ uncovered boundary classes while staying inside the interpreter step budget.
 - `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
   `[PASS] Package 'math_prime_sieve' passed delta verification (19 test file(s))`.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_prime_sieve — Slice 3 Auto-Remediation Modular Hardening
+
+Scope: additive Slice 3 auto-remediation followed by a full
+`ops-core/verify.sh` re-verification. No existing source, public API, or prior
+test was removed or weakened. The only source change is a behavior-preserving
+guard in an internal helper; the rest is new test coverage.
+
+## Source change
+
+`src/math_prime_sieve.rbl` (kept byte-for-byte identical to the preserved
+`src/math_prime_sieve.rb` mirror):
+
+- `_mps_add_mod` now reduces `first` modulo `modulus` before adding when
+  `first >= modulus`, mirroring the existing `second` reduction. Internal rho
+  callers already pass `first < modulus`, so their behavior and performance are
+  unchanged; a direct helper call with both operands at or above the modulus
+  now returns the true residue in `[0, modulus)` instead of an unreduced value.
+
+## Tests
+
+- `tests/math_prime_sieve_slice3_autoremediation_test.rbl` — 3 tests:
+  - `_mps_add_mod` cross-checked against `(left + right) % modulus` for a
+    deterministic operand matrix spanning values above the modulus, plus
+    safe-ceiling operands and a large-prime-modulus residue;
+  - `_mps_mul_mod`, `_mps_pow_mod`, and `_mps_gcd` operand reduction and
+    iterative consistency, including operands equal to and above the modulus
+    and zero-argument GCD cases;
+  - whole-float inputs produced by `math.sqrt` across `is_prime`,
+    `prime_sieve`, `count_primes`, `nth_prime`, and `prime_factors`, plus the
+    safe-ceiling prime/composite split and negative safe-extreme successor and
+    twin-boundary behavior.
+
+## Verification (auto-remediation)
+
+- New suite: `3/3` passing.
+- All preserved `.rbl` and `.rb` suites remain passing.
+- `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
+  `[PASS] Package 'math_prime_sieve' passed delta verification (20 test file(s))`.
+- `rb lint` on the canonical source and the new suite: exit 0.
+- `rb format --check` on the new suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_prime_sieve — Slice 3 Finalization Addendum
+
+Scope: auto-remediated Slice 3 verification follow-up for `pkg-math-180`. The
+package was re-verified with `ops-core/verify.sh`; all preserved source entry
+points and prior suites passed with no remaining blocker. One additive
+canonical `.rbl` suite was appended without modifying or removing any existing
+source, public API, or test.
+
+- `tests/math_prime_sieve_slice3_finalization_test.rbl` — 4 tests:
+  - the exact `1,000,000` sieve cap with 78,498 primes, the `999,979` and
+    `999,983` endpoints, strict ascending order, and the package-prefixed cap
+    rejection;
+  - `count_primes` boundary values plus `count_primes(611953) = 50000` and the
+    `611,951`/`611,953` primality split, with the package-prefixed count cap;
+  - exact modular identities for `_mps_add_mod`, `_mps_mul_mod`,
+    `_mps_pow_mod`, and `_mps_gcd`, including zero, modulus-equal,
+    Fermat-exponent, and coprime-prime cases;
+  - prime-square and neighbouring-prime behavior around one million using
+    `999,983` and `1,000,003`, covering syzygy products, exact factor lists,
+    largest-factor agreement, and `next_prime` successors.
+
+## Verification (finalization)
+
+- New suite: `4/4` passing.
+- All preserved `.rbl` and `.rb` suites remain passing.
+- `bash ops-core/verify.sh math_prime_sieve target-repo`: exit 0,
+  `[PASS] Package 'math_prime_sieve' passed delta verification (21 test file(s))`.
+- `rb lint` and `rb format --check` on the new suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
