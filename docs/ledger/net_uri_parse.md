@@ -28,6 +28,13 @@ symlink):
   edges; because they are C0 controls they now reach the component validators
   and are rejected. Leading/trailing ASCII space, tab, CR, and LF continue to
   be accepted and trimmed.
+- Replaced relative-path dot removal with the uriparser-compatible segment
+  algorithm. This preserves trailing separators after a final `..`
+  (`a/b/..` -> `a/`, `a//b/..` -> `a//`), keeps essential leading `.` segments
+  so relative references cannot become rooted or acquire a scheme
+  (`.//evil` -> `.//evil`, `./a:b` -> `./a:b`), and clamps `..` at the root of
+  rootless scheme paths (`urn:../a` -> `urn:a`, `urn:a/b/..` -> `urn:a/`)
+  without weakening the existing authority-free `//` guard.
 
 No public signatures, return shapes, or documented valid inputs were removed.
 Valid UTF-8 text (for example `café` and emoji paths), percent escapes,
@@ -70,16 +77,59 @@ New canonical test file `tests/net_uri_parse_edge_test.rbl` (11 tests):
   re-serializes and reparses to a stable `href`, and every accepted
   normalization is idempotent.
 
+Additional canonical test file `tests/net_uri_parse_hardening_test.rbl`
+(12 tests) added during the re-verification pass:
+
+- The complete RFC 3986 section 5.4 reference-resolution corpus, including the
+  abnormal cases `../../../g`, `../../../../g`, `g..`, `..g`, `./../g`,
+  `g;x=1/../y`, and strict `http:g`.
+- Default-port removal for every supported scheme (`http`, `https`, `ftp`,
+  `ws`, `wss`), non-default ports preserved, uppercase schemes folded, and
+  leading-zero ports canonicalized.
+- IPv4-looking reg-names (`1.2.3.999`, `01.2.3.4`, `1.2.3.4.5`) remain valid
+  reg-names instead of being forced through IPv4 validation.
+- Embedded IPv4 tails counted as two IPv6 groups, including `::`-compressed
+  and full eight-group forms, with leading-zero and over-range octets rejected.
+- Percent-escape case folding and unreserved decoding across host, user-info,
+  path, query, fragment, and the `%2541` double-escape case.
+- Query separators (`;`, `?`, `#`) stay literal unless percent-encoded, with
+  empty names, bare names, and mixed `+`/`%20`/`%2B` decoding covered.
+- Malformed IPv6/IPvFuture/zone literals and port spellings fail closed.
+- Non-text arguments are rejected by `parse_uri`, `normalize_uri`,
+  `query_pairs`, `format_uri`, and both `join_uri` arguments, while
+  `query_pairs(nothing)` remains the documented empty result.
+- Empty-component round trips (`//`, `///`, `?`, `#`, `http://@`, `http://:@`,
+  opaque `urn:` references, empty IPv6 ports) plus `format_uri` double-slash
+  guards.
+- Relative normalization regressions for trailing separators after `..`,
+  empty-root collapse, essential leading `.` segments, colon-bearing leading
+  segments, and idempotence of the repaired outputs.
+- Rootless scheme normalization regressions proving `..` clamps at the path
+  root while authority-free `//` paths still gain the protective `.` segment.
+- Bounded stress: 1,000 mixed dot-segment cycles, 2,000 percent escapes, 1,000
+  clamped parent segments, and 2,000 query pairs with a duplicate key.
+
 ## Verification
 
 - `rb test packages/net_uri_parse/tests/net_uri_parse_test.rb`: 110/110 passing,
   exit 0 (original suite unchanged).
 - `rb test packages/net_uri_parse/tests/net_uri_parse_edge_test.rbl`: 11/11
   passing, exit 0.
+- `rb test packages/net_uri_parse/tests/net_uri_parse_hardening_test.rbl`:
+  12/12 passing, exit 0.
 - `bash ops-core/verify.sh net_uri_parse target-repo`: exit 0,
-  `[PASS] Package 'net_uri_parse' passed delta verification (2 test file(s)).`
-- `rb lint src/net_uri_parse.rb` and `rb lint tests/net_uri_parse_edge_test.rbl`:
-  exit 0 with no warnings.
+  `[PASS] Package 'net_uri_parse' passed delta verification (3 test file(s)).`
+- Differential fuzzing against an independent RFC 3986 reference matched
+  1,200 randomized `join_uri` cases and 1,200 randomized root-relative
+  normalization cases; relative-path normalization was also idempotent across
+  1,500 randomized inputs.
+- Differential normalization against PHP 8.5.4 `Uri\Rfc3986\Uri::toString()`
+  matched 1,498 of 1,499 randomized references; the only difference is the
+  intentional authority-free `//` guard (`x:/..//a` stays
+  `x:/.//a`, not `x://a`).
+- `rb lint src/net_uri_parse.rb`, `rb lint
+  tests/net_uri_parse_edge_test.rbl`, and `rb lint
+  tests/net_uri_parse_hardening_test.rbl`: exit 0 with no warnings.
 - `rb format --check` reports that the files would be reformatted. This is the
   same pre-existing behavior as the original source and test files (the local
   formatter rewrites `import ... as` to `to`, collapses array literals, and

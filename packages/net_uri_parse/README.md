@@ -56,7 +56,7 @@ Applies RFC 3986 syntax-based normalization to a text URI or to a record returne
 - canonicalizes percent-encoded reg-name hosts the same way as `parse_uri`;
 - removes the default port for `http`, `https`, `ftp`, `ws`, and `wss`;
 - decodes percent-encoded unreserved characters and uppercases remaining escapes;
-- removes `.` and `..` path segments while preserving leading `../` and trailing separators in relative paths;
+- removes `.` and `..` path segments while preserving leading `../`, essential leading `./` segments, and trailing separators in relative paths, and clamps `..` at the root of rootless scheme paths;
 - guards a normalized path that would begin with `//` when no authority is present by inserting a leading `.` segment, so `normalize_uri("urn:/a/..//x")` returns `urn:/.//x` and reparsing cannot mistake the path for an authority;
 - applies the same forbidden raw character checks as `parse_uri`;
 

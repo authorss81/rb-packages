@@ -747,57 +747,70 @@ module net_uri_parse
         give back nup_dli_result
     end
 
-    to normalize_relative_path(path)
+    to normalize_path(path, relative, absolute, has_host)
         if path is "" then
             give back ""
         end
-        set nup_nrp_parts to text.split(path, "/")
-        set nup_nrp_segments to []
-        set nup_nrp_parents to []
-        set nup_nrp_top to -1
-        set nup_nrp_index to 0
-        set nup_nrp_total to length(nup_nrp_parts)
-        while nup_nrp_index is less than nup_nrp_total
-            set nup_nrp_segment to nup_nrp_parts[nup_nrp_index]
-            set nup_nrp_is_last to nup_nrp_index is nup_nrp_total - 1
-            if nup_nrp_segment is "." then
-                if nup_nrp_is_last then
-                    append("nup_nrp_segments", "")
-                    append("nup_nrp_parents", nup_nrp_top)
-                    set nup_nrp_top to length(nup_nrp_segments) - 1
-                end
-            else if nup_nrp_segment is ".." then
-                set nup_nrp_can_cancel to no
-                if nup_nrp_top is greater than or equal to 0 then
-                    if nup_nrp_segments[nup_nrp_top] is not ".." then
-                        set nup_nrp_can_cancel to yes
+        set nup_np_parts to text.split(path, "/")
+        set nup_np_index to 0
+        if absolute is yes then
+            set nup_np_index to 1
+        end
+        set nup_np_output to []
+        set nup_np_total to length(nup_np_parts)
+        while nup_np_index is less than nup_np_total
+            set nup_np_segment to nup_np_parts[nup_np_index]
+            set nup_np_is_last to nup_np_index is nup_np_total - 1
+            if nup_np_segment is "." then
+                set nup_np_keep to no
+                if length(nup_np_output) is 0 and nup_np_is_last is no then
+                    set nup_np_next to nup_np_parts[nup_np_index + 1]
+                    if nup_np_next is "" and has_host is no then
+                        set nup_np_keep to yes
+                    else if relative is yes then
+                        if text.index_of(nup_np_next, ":") is not nothing then
+                            set nup_np_keep to yes
+                        end
                     end
                 end
-                if nup_nrp_can_cancel is yes then
-                    if nup_nrp_is_last is no or nup_nrp_segments[nup_nrp_top] is not "" then
-                        set nup_nrp_top to nup_nrp_parents[nup_nrp_top]
+                if nup_np_keep is yes then
+                    append("nup_np_output", ".")
+                else if nup_np_is_last then
+                    append("nup_np_output", "")
+                end
+            else if nup_np_segment is ".." then
+                set nup_np_remove to yes
+                if relative is yes then
+                    if length(nup_np_output) is 0 then
+                        set nup_np_remove to no
+                    else if nup_np_output[length(nup_np_output) - 1] is ".." then
+                        set nup_np_remove to no
+                    end
+                end
+                if nup_np_remove is yes then
+                    if length(nup_np_output) is greater than 0 then
+                        set nup_np_output to drop_last_item(nup_np_output)
+                    end
+                    if nup_np_is_last then
+                        append("nup_np_output", "")
                     end
                 else
-                    append("nup_nrp_segments", "..")
-                    append("nup_nrp_parents", nup_nrp_top)
-                    set nup_nrp_top to length(nup_nrp_segments) - 1
+                    append("nup_np_output", "..")
                 end
             else
-                append("nup_nrp_segments", nup_nrp_segment)
-                append("nup_nrp_parents", nup_nrp_top)
-                set nup_nrp_top to length(nup_nrp_segments) - 1
+                append("nup_np_output", nup_np_segment)
             end
-            set nup_nrp_index to nup_nrp_index + 1
+            set nup_np_index to nup_np_index + 1
         end
-        set nup_nrp_output to reconstruct_segments(nup_nrp_segments, nup_nrp_parents, nup_nrp_top)
-        give back join(nup_nrp_output, "/")
-    end
-
-    to normalize_path(path)
-        if starts_with(path, "/") then
-            give back remove_dot_segments(path)
+        if absolute is yes then
+            give back "/" + join(nup_np_output, "/")
         end
-        give back normalize_relative_path(path)
+        if length(nup_np_output) is 1 then
+            if nup_np_output[0] is "" and has_host is no then
+                set nup_np_output to []
+            end
+        end
+        give back join(nup_np_output, "/")
     end
 
     to parse_port(value)
@@ -1261,6 +1274,14 @@ module net_uri_parse
 
         validate_percent_encoding(nup_parse_text, "path")
         set nup_parse_path to nup_parse_text
+        if nup_parse_authority is not nothing then
+            if nup_parse_path is not "" and not starts_with(nup_parse_path, "/") then
+                refuse("a URI with an authority must have an empty or absolute path")
+            end
+        end
+        if nup_parse_authority is nothing and starts_with(nup_parse_path, "//") then
+            refuse("a URI without an authority cannot start its path with '//'")
+        end
         if nup_parse_query is nothing then
             set nup_parse_pairs to []
             set nup_parse_params to entries_to_record([])
@@ -1350,7 +1371,15 @@ module net_uri_parse
         set nup_norm_path to nup_norm_parsed.path
         if nup_norm_path is not nothing then
             set nup_norm_path to percent_normalize(nup_norm_path)
-            set nup_norm_path to normalize_path(nup_norm_path)
+            set nup_norm_path_absolute to starts_with(nup_norm_path, "/")
+            set nup_norm_path_relative to no
+            if nup_norm_parsed.scheme is nothing and nup_norm_parsed.authority is nothing then
+                if nup_norm_path_absolute is no then
+                    set nup_norm_path_relative to yes
+                end
+            end
+            set nup_norm_path_has_host to nup_norm_parsed.authority is not nothing
+            set nup_norm_path to normalize_path(nup_norm_path, nup_norm_path_relative, nup_norm_path_absolute, nup_norm_path_has_host)
         end
 
         set nup_norm_query to nup_norm_parsed.query
