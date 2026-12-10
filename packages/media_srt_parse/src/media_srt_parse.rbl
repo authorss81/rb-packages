@@ -420,6 +420,19 @@ module media_srt_parse
         end
         give back msp_itl_ok
     end
+    to _msp_safe_text_lines(value, label)
+        set msp_safelines to _msp_split_text_lines(value)
+        set msp_safelines_index to 0
+        while msp_safelines_index + 1 < length(msp_safelines)
+            if _msp_all_digits(text.trim(msp_safelines[msp_safelines_index])) then
+                if _msp_is_timing_line(msp_safelines[msp_safelines_index + 1]) then
+                    _msp_fail(label + " text must not contain a numeric line followed by a timing line")
+                end
+            end
+            set msp_safelines_index to msp_safelines_index + 1
+        end
+        give back msp_safelines
+    end
     to parse_srt(value)
         if not is_text(value) then
             _msp_fail("subtitle source must be text")
@@ -513,13 +526,14 @@ module media_srt_parse
                 _msp_fail(msp_fs_label + " ends before it starts")
             end
             set msp_fs_text to _msp_cue_text(msp_fs_cue, msp_fs_label)
+            set msp_fs_text_lines to _msp_safe_text_lines(msp_fs_text, msp_fs_label)
             set msp_fs_settings to _msp_cue_settings(msp_fs_cue, msp_fs_label)
             set msp_fs_timing to format_timestamp(msp_fs_start) + " --> " + format_timestamp(msp_fs_end)
             if msp_fs_settings is not "" then
                 set msp_fs_timing to msp_fs_timing + " " + msp_fs_settings
             end
             set msp_fs_lines to [to_text(msp_fs_position), msp_fs_timing]
-            for each msp_fs_text_line in _msp_split_text_lines(msp_fs_text)
+            for each msp_fs_text_line in msp_fs_text_lines
                 append("msp_fs_lines", msp_fs_text_line)
             end
             append("msp_fs_blocks", text.join(msp_fs_lines, msp_fs_ending))
@@ -580,6 +594,7 @@ module media_srt_parse
                 set msp_sh_end to msp_sh_start
             end
             set msp_sh_text to _msp_cue_text(msp_sh_cue, msp_sh_label)
+            _msp_safe_text_lines(msp_sh_text, msp_sh_label)
             set msp_sh_settings to _msp_cue_settings(msp_sh_cue, msp_sh_label)
             set msp_sh_index to _msp_cue_index(msp_sh_cue, msp_sh_position)
             append("msp_sh_out", _msp_make_cue(msp_sh_index, msp_sh_start, msp_sh_end, msp_sh_text, msp_sh_settings))
@@ -638,7 +653,9 @@ module media_srt_parse
             if msp_mc_end < msp_mc_start then
                 _msp_fail(msp_mc_label + " ends before it starts")
             end
-            append("msp_mc_normalized", {index: _msp_cue_index(msp_mc_cue, msp_mc_position), start: msp_mc_start, finish: msp_mc_end, text: _msp_cue_text(msp_mc_cue, msp_mc_label), settings: _msp_cue_settings(msp_mc_cue, msp_mc_label)})
+            set msp_mc_text to _msp_cue_text(msp_mc_cue, msp_mc_label)
+            _msp_safe_text_lines(msp_mc_text, msp_mc_label)
+            append("msp_mc_normalized", {index: _msp_cue_index(msp_mc_cue, msp_mc_position), start: msp_mc_start, finish: msp_mc_end, text: msp_mc_text, settings: _msp_cue_settings(msp_mc_cue, msp_mc_label)})
         end
         set msp_mc_sorted to sort(msp_mc_normalized, "start")
         set msp_mc_merged to []
@@ -699,6 +716,8 @@ module media_srt_parse
         set msp_mc_ordinal to 0
         for each msp_mc_item in msp_mc_merged
             set msp_mc_ordinal to msp_mc_ordinal + 1
+            set msp_mc_merged_label to "merged cue " + to_text(msp_mc_ordinal)
+            set msp_mc_merged_lines to _msp_safe_text_lines(msp_mc_item.text, msp_mc_merged_label)
             append("msp_mc_out", _msp_make_cue(msp_mc_ordinal, msp_mc_item.start, msp_mc_item.finish, msp_mc_item.text, msp_mc_item.settings))
         end
         give back msp_mc_out

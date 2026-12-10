@@ -5,13 +5,13 @@ description = "Pure Redblue SubRip (SRT) subtitle parser with cue parsing, seria
 license = "MIT"
 concept_id = 'media_media_srt_parse'
 authors = ["authorss81"]
-entry = "src/media_srt_parse.rb"
+entry = "src/media_srt_parse.rbl"
 attribution = "SubRip parsing and serialization semantics are modelled on the npm srt package (MIT) and go-astisub (MIT); this is an original pure Redblue implementation with no copied source code and no FFI."
 
 [package.metadata]
 domain = "media"
 category = "subtitles"
-entrypoint = "src/media_srt_parse.rb"
+entrypoint = "src/media_srt_parse.rbl"
 
 [package.metadata.upstream]
 source = "https://github.com/asticode/go-astisub"

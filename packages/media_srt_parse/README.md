@@ -9,7 +9,8 @@ Concept id: `media_media_srt_parse`
 ## Install and import
 
 The package exposes the module `media_srt_parse` from
-`src/media_srt_parse.rb`.
+`src/media_srt_parse.rbl`. The original `src/media_srt_parse.rb` is preserved
+for compatibility.
 
 ```redblue
 import media_srt_parse to S
@@ -74,7 +75,11 @@ in output order. `options` is optional and must be a record when supplied. It
 supports `line_ending`, which defaults to `"\n"` and may be set to exactly
 `"\n"` or `"\r\n"`; any other value is rejected. Cue text must not contain
 blank (or whitespace-only) lines, because a blank line would serialize as a cue
-separator and enable SRT injection.
+separator and enable SRT injection. It must also not contain a numeric line
+immediately followed by a valid timing line, because the parser accepts cues
+without a blank separator and that sequence would be read back as an extra cue.
+`shift_timing` and `merge_cues` enforce the same text-safety rule, including
+when merging two individually safe cues would create an unsafe combined text.
 
 ```redblue
 set cues to [{start_ms: 0, end_ms: 1500, text: "Hi"}]
@@ -160,9 +165,10 @@ missing or non-numeric times, negative or out-of-range timestamps, blank lines
 in cue text, invalid offsets, negative merge gaps, malformed nested tracks, and
 invalid option types raise a Redblue runtime error. `format_srt` requires
 `options` to be a record when supplied and only accepts `"\n"` or `"\r\n"` for
-`line_ending`. Cue text must not contain blank lines, and cue settings must not
-contain line breaks, so neither can inject extra cues during serialization.
-Tests exercise these paths with `try` / `catch`.
+`line_ending`. Cue text must not contain blank lines or a numeric line followed
+by a timing line, and cue settings must not contain line breaks or `-->`, so
+neither can inject extra cues during serialization. Tests exercise these paths
+with `try` / `catch`.
 
 ## Attribution
 
@@ -176,5 +182,6 @@ Redblue implementation and contains no copied upstream source code.
 Run the package tests from this directory:
 
 ```bash
+rb test tests/media_srt_parse_test.rbl
 rb test tests/media_srt_parse_test.rb
 ```
