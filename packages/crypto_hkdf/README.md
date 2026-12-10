@@ -79,6 +79,11 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
 - An empty pseudorandom key is refused with a runtime error.
 - Byte lists must contain whole numbers in `0` to `255`; invalid text/list
   inputs are refused with a runtime error.
+- Each salt, ikm, info, and PRK field is capped at 1,048,576 bytes. Over-limit
+  text and list inputs are refused before hashing instead of exhausting the
+  interpreter step budget.
+- Successful calls never mutate the caller's byte lists.
+- Every byte value from `0` to `255` is accepted in salt, ikm, and info.
 - Salts longer than the 64-byte HMAC block size are hashed first, as required by
   HMAC.
 - Salt, pseudorandom-key, and input-keying-material lengths around the 64-byte
@@ -89,8 +94,10 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   returns the exact prefix of a longer expansion with the same PRK and info.
 - Text and byte-list inputs are interchangeable for salt, ikm, info, and PRK;
   text is always processed as its UTF-8 bytes.
-- A stress case with a 1024-byte ikm, 128-byte salt, 64-byte info, and a
-  512-byte output is covered in the test suite.
+- Stress cases cover a 1024-byte ikm with a 128-byte salt, 64-byte info, and
+  512-byte output; multi-block ikm, salt, and info with 1024- and 4080-byte
+  outputs; repeated deterministic derivations with independent reference
+  hashes; and a 2048-byte ASCII text input.
 - All arithmetic is pure Redblue. Since Redblue has no bitwise operators, XOR
   is implemented with exact integer arithmetic and SHA-256 rotations use
   division and multiplication by powers of two.
@@ -102,8 +109,13 @@ package directory:
 
 ```sh
 rb test tests/crypto_hkdf_test.rb
+rb test tests/crypto_hkdf_slice3_spec_test.rbl
+rb test tests/crypto_hkdf_slice3_malformed_test.rbl
+rb test tests/crypto_hkdf_slice3_stress_test.rbl
 ```
 
 The suite covers RFC 5869 test cases 1, 2, and 3 end to end, block-boundary
-inputs, maximum output length, prefix stability, and runtime errors for
-malformed salt, ikm, info, PRK, and output-length arguments.
+inputs, maximum output length, prefix stability, every-byte and text/list
+equivalence, input immutability, and runtime errors for malformed salt, ikm,
+info, PRK, and output-length arguments. The Slice 3 files add independent
+cross-checks, boundary sweeps, malformed-type coverage, and bounded stress.

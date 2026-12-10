@@ -309,6 +309,9 @@ module crypto_hkdf
         give back hex.encode(sha256_digest(data))
     end
     to _hk_input(value, label)
+        if not is_text(value) and not is_list(value) then
+            _sx_fail(label + " must be text or a list of byte values")
+        end
         if is_text(value) and length(value) > _hk_max_input_bytes then
             _sx_fail(label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
         end
@@ -361,56 +364,69 @@ module crypto_hkdf
     to _hk_hmac_sha256(key, message)
         give back _hk_hmac_prepared(_hk_hmac_prepare(key), message)
     end
+    to _hk_salt_bytes(salt)
+        if salt is nothing then
+            set hk_sb_bytes to []
+            set hk_sb_index to 0
+            while hk_sb_index < 32
+                set hk_sb_bytes to push(hk_sb_bytes, 0)
+                set hk_sb_index to hk_sb_index + 1
+            end
+            give back hk_sb_bytes
+        end
+        give back _hk_input(salt, "salt")
+    end
+    to _hk_info_bytes(info)
+        if info is nothing then
+            give back []
+        end
+        give back _hk_input(info, "info")
+    end
+    to _hk_extract_bytes(salt_bytes, ikm_bytes)
+        give back _hk_hmac_sha256(salt_bytes, ikm_bytes)
+    end
+    to _hk_expand_bytes(prk_bytes, info_bytes, output_length)
+        set hk_eb_okm to []
+        set hk_eb_previous to []
+        set hk_eb_counter to 1
+        set hk_eb_prepared to _hk_hmac_prepare(prk_bytes)
+        while length(hk_eb_okm) < output_length
+            if hk_eb_counter > 255 then
+                _sx_fail("output length exceeds the RFC 5869 block counter limit")
+            end
+            set hk_eb_input to chain(hk_eb_previous, info_bytes)
+            set hk_eb_input to push(hk_eb_input, hk_eb_counter)
+            set hk_eb_previous to _hk_hmac_prepared(hk_eb_prepared, hk_eb_input)
+            set hk_eb_index to 0
+            while hk_eb_index < length(hk_eb_previous) and length(hk_eb_okm) < output_length
+                set hk_eb_okm to push(hk_eb_okm, hk_eb_previous[hk_eb_index])
+                set hk_eb_index to hk_eb_index + 1
+            end
+            set hk_eb_counter to hk_eb_counter + 1
+        end
+        give back hk_eb_okm
+    end
     to hkdf_extract(salt, ikm)
         set hk_e_ikm to _hk_input(ikm, "ikm")
-        set hk_e_salt to salt
-        if hk_e_salt is nothing then
-            set hk_e_salt to []
-            set hk_e_index to 0
-            while hk_e_index < 32
-                set hk_e_salt to push(hk_e_salt, 0)
-                set hk_e_index to hk_e_index + 1
-            end
-        else
-            set hk_e_salt to _hk_input(hk_e_salt, "salt")
-        end
-        give back _hk_hmac_sha256(hk_e_salt, hk_e_ikm)
+        set hk_e_salt to _hk_salt_bytes(salt)
+        give back _hk_extract_bytes(hk_e_salt, hk_e_ikm)
     end
     to hkdf_expand(prk, info, output_length)
         set hk_x_prk to _hk_input(prk, "prk")
         if length(hk_x_prk) is 0 then
             _sx_fail("prk must not be empty")
         end
-        set hk_x_info to info
-        if hk_x_info is nothing then
-            set hk_x_info to []
-        else
-            set hk_x_info to _hk_input(hk_x_info, "info")
-        end
+        set hk_x_info to _hk_info_bytes(info)
         set hk_x_length to _hk_require_length(output_length, "output length")
-        if hk_x_length > _hk_max_output_bytes then
-            _sx_fail("output length must not exceed " + to_text(_hk_max_output_bytes) + " bytes (255 * HashLen)")
-        end
-        set hk_x_okm to []
-        set hk_x_previous to []
-        set hk_x_counter to 1
-        set hk_x_prepared to _hk_hmac_prepare(hk_x_prk)
-        while length(hk_x_okm) < hk_x_length
-            set hk_x_input to chain(hk_x_previous, hk_x_info)
-            set hk_x_input to push(hk_x_input, hk_x_counter)
-            set hk_x_previous to _hk_hmac_prepared(hk_x_prepared, hk_x_input)
-            set hk_x_index to 0
-            while hk_x_index < length(hk_x_previous) and length(hk_x_okm) < hk_x_length
-                set hk_x_okm to push(hk_x_okm, hk_x_previous[hk_x_index])
-                set hk_x_index to hk_x_index + 1
-            end
-            set hk_x_counter to hk_x_counter + 1
-        end
-        give back hk_x_okm
+        give back _hk_expand_bytes(hk_x_prk, hk_x_info, hk_x_length)
     end
     to hkdf_derive(ikm, salt, info, output_length)
-        set hk_d_prk to hkdf_extract(salt, ikm)
-        give back hkdf_expand(hk_d_prk, info, output_length)
+        set hk_d_ikm to _hk_input(ikm, "ikm")
+        set hk_d_salt to _hk_salt_bytes(salt)
+        set hk_d_info to _hk_info_bytes(info)
+        set hk_d_length to _hk_require_length(output_length, "output length")
+        set hk_d_prk to _hk_extract_bytes(hk_d_salt, hk_d_ikm)
+        give back _hk_expand_bytes(hk_d_prk, hk_d_info, hk_d_length)
     end
     to hkdf_sha256(ikm, salt, info, output_length)
         give back hkdf_derive(ikm, salt, info, output_length)
