@@ -1,4 +1,4 @@
-# data_uuid_parse — Slice 2 Hardening Ledger
+# data_uuid_parse — Hardening Ledger (Slices 2–3)
 
 Package: `packages/data_uuid_parse` (pkg-data-126)
 Scope: Slice 2 hardening: edge cases, malformed inputs, RFC 9562 spec
@@ -64,6 +64,61 @@ Source (`src/data_uuid_parse.rb`, reached through the existing
   `[PASS] Package 'data_uuid_parse' passed delta verification (3 test
   file(s))`.
 - `rb lint` passes for the source and all three test files.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 (pkg-data-179)
+
+Scope: final hardening for edge cases, malformed inputs, ASCII/RFC syntax
+boundaries, representation equality, and bounded stress. All Slice 2 APIs and
+tests remain unchanged; no public function was removed or renamed.
+
+### Source changes
+
+- Added an explicit ASCII syntax gate (`_dup_is_ascii`) before URN prefix,
+  brace, hyphen, and hex scanning. It compares the UTF-8 byte length with the
+  character length, so fullwidth digits, Arabic-Indic digits, BOMs, zero-width
+  characters, emoji, and other non-ASCII bytes can never participate in UUID
+  syntax. The existing surrounding-whitespace trimming still happens first, so
+  valid text padded with ASCII or Unicode whitespace still parses.
+- Added negative-zero normalization in `_dup_try_number`, so `-0.0` becomes the
+  integer byte `0` before rendering and comparison instead of relying on host
+  formatting behavior.
+- Added `uuid_equal(left, right)`, which normalizes both arguments through the
+  same text/list validation path and compares all sixteen bytes. It returns
+  `yes` only when both inputs are valid and equal, and `no` when they differ or
+  either input is malformed.
+- Kept the documented sentinel contract unchanged: parse/format/version/variant
+  helpers return `nothing` on bad input, while predicates return `no`.
+- Kept the canonical `.rbl` source and the legacy `.rb` source identical.
+
+### Tests
+
+- `tests/data_uuid_parse_slice3_test.rbl` — 12 new tests covering non-ASCII
+  lookalikes at the start, middle, and end of canonical, compact, URN, and
+  braced values; every trim-able surrounding whitespace class; the longest
+  accepted wrapper and the 64/65-character text guard; whole-decimal and
+  negative-zero byte normalization; nested, textual, boolean, null, wrong-arity,
+  fractional, negative, and oversized byte elements; all 128 case permutations
+  of the `urn:uuid:` prefix; all 16 version nibbles paired with all 8 variant
+  boundary bytes; nil/max stability plus every single-byte deviation; equality
+  across all accepted representations; deletion/insertion/replacement mutations
+  at every canonical position; a 200-UUID deterministic round-trip stress; and
+  documented sentinels for adversarial values.
+- Existing `tests/data_uuid_parse_test.rb` (15), hardening (12), more-edge (7),
+  and stress (7) tests were preserved and continue to pass.
+
+### Verification
+
+- `rb test tests/data_uuid_parse_test.rb`: 15/15 passing.
+- `rb test tests/data_uuid_parse_hardening_test.rbl`: 12/12 passing.
+- `rb test tests/data_uuid_parse_more_edge_test.rbl`: 7/7 passing.
+- `rb test tests/data_uuid_parse_slice3_test.rbl`: 12/12 passing.
+- `rb test tests/data_uuid_parse_stress_test.rbl`: 7/7 passing.
+- `bash ops-core/verify.sh data_uuid_parse target-repo`: exit 0,
+  `[PASS] Package 'data_uuid_parse' passed delta verification (5 test
+  file(s))`.
+- `rb lint` passes for both source files and all five test files.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
 

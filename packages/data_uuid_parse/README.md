@@ -91,6 +91,19 @@ say data_uuid_parse.uuid_is_valid("550e8400e29b41d4a716446655440000") // yes
 say data_uuid_parse.uuid_is_valid("550e8400-e29b-41d4-a716-44665544000G") // no
 ```
 
+### `uuid_equal(left, right)`
+
+Normalizes both arguments, then compares the sixteen bytes. Any accepted text
+form or sixteen-byte list may be compared with any other accepted form. Returns
+`yes` when both values are valid and equal, and `no` when they differ or either
+value is invalid.
+
+```redblue
+say data_uuid_parse.uuid_equal("550e8400e29b41d4a716446655440000", "urn:uuid:550E8400-E29B-41D4-A716-446655440000") // yes
+say data_uuid_parse.uuid_equal([85, 14, 132, 0, 226, 155, 65, 212, 167, 22, 68, 102, 85, 68, 0, 0], "550e8400-e29b-41d4-a716-446655440000") // yes
+say data_uuid_parse.uuid_equal("550e8400-e29b-41d4-a716-446655440000", "not-a-uuid") // no
+```
+
 ### `uuid_variant(value)`
 
 Classifies the variant bits in byte 8 as `ncs`, `rfc9562`, `microsoft`, or
@@ -148,14 +161,17 @@ say data_uuid_parse.uuid_format_urn("00112233-4455-6677-8899-aabbccddeeff")
   braces and duplicate URN prefixes are rejected.
 - Uppercase hex digits and an uppercase `URN:UUID:` prefix are accepted.
 - Unmatched braces, unknown prefixes, embedded spaces, NUL bytes, non-ASCII
-  characters, and stray separators are rejected.
+  characters, and stray separators are rejected. Text must be ASCII before the
+  URN prefix, braces, hyphens, and hex digits are scanned, so Unicode lookalike
+  digits, letters, BOMs, zero-width characters, and non-ASCII whitespace inside
+  a value can never be treated as UUID syntax.
 - Trailing or leading whitespace is trimmed before validation. Text longer than
   64 characters after trimming is rejected before hex scanning; valid text is
   at most 47 characters including the URN prefix and braces.
 - An empty value, `nothing`, or a non-text/non-list value is rejected.
 - `uuid_parse`, `uuid_format`, the format helpers, `uuid_hex`, `uuid_version`,
   and `uuid_variant` return `nothing` for invalid input. `uuid_is_valid`,
-  `uuid_is_nil`, and `uuid_is_max` return `no` for invalid input.
+  `uuid_equal`, `uuid_is_nil`, and `uuid_is_max` return `no` for invalid input.
 
 ## Tests
 
@@ -164,6 +180,8 @@ Run from the package directory:
 ```bash
 rb test tests/data_uuid_parse_test.rb
 rb test tests/data_uuid_parse_hardening_test.rbl
+rb test tests/data_uuid_parse_more_edge_test.rbl
+rb test tests/data_uuid_parse_slice3_test.rbl
 rb test tests/data_uuid_parse_stress_test.rbl
 ```
 

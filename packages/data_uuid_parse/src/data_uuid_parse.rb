@@ -6,9 +6,11 @@
 // text or a byte list and always returns lowercase canonical text, while
 // uuid_hex and the format helper functions expose compact, uppercase, braced,
 // and URN renderings. uuid_version reads the 4-bit version field,
-// uuid_variant classifies byte 8, and uuid_is_nil / uuid_is_max distinguish
-// the RFC 9562 special UUIDs. uuid_is_valid reports whether a value is any
-// accepted text form or a valid sixteen-byte list.
+// uuid_variant classifies byte 8, uuid_is_nil / uuid_is_max distinguish the
+// RFC 9562 special UUIDs, uuid_is_valid reports whether a value is any accepted
+// text form or a valid sixteen-byte list, and uuid_equal compares two values
+// after normalization. Only ASCII text is accepted, so Unicode lookalike
+// digits, whitespace, and letters can never be mistaken for UUID syntax.
 //
 // The layout follows RFC 9562 (which obsoletes RFC 4122) and the parsing
 // behaviour is informed by Python's uuid module, Go's google/uuid package,
@@ -20,6 +22,10 @@ module data_uuid_parse
 
     to _dup_hex_value(character)
         give back text.index_of(DUP_HEX, character)
+    end
+
+    to _dup_is_ascii(value)
+        give back length(bytes.from_text(value)) is length(value)
     end
 
     to _dup_try_number(value)
@@ -48,6 +54,9 @@ module data_uuid_parse
         if value is not math.floor(value) then
             give back nothing
         end
+        if value is 0 then
+            give back 0
+        end
         give back math.floor(value)
     end
 
@@ -60,6 +69,9 @@ module data_uuid_parse
             give back nothing
         end
         if length(dup_body) > DUP_MAX_TEXT then
+            give back nothing
+        end
+        if not _dup_is_ascii(dup_body) then
             give back nothing
         end
         set dup_lower to lowercase(dup_body)
@@ -255,6 +267,25 @@ module data_uuid_parse
         give back yes
     end
 
+    to uuid_equal(left, right)
+        set dup_equal_left to _dup_normalize_bytes(left)
+        if dup_equal_left is nothing then
+            give back no
+        end
+        set dup_equal_right to _dup_normalize_bytes(right)
+        if dup_equal_right is nothing then
+            give back no
+        end
+        set dup_equal_index to 0
+        while dup_equal_index < 16
+            if dup_equal_left[dup_equal_index] is not dup_equal_right[dup_equal_index] then
+                give back no
+            end
+            set dup_equal_index to dup_equal_index + 1
+        end
+        give back yes
+    end
+
     to uuid_is_nil(value)
         set dup_nil_bytes to _dup_normalize_bytes(value)
         if dup_nil_bytes is nothing then
@@ -283,5 +314,5 @@ module data_uuid_parse
 
     export uuid_parse, uuid_format, uuid_version, uuid_is_nil
     export uuid_hex, uuid_format_upper, uuid_format_compact, uuid_format_braced, uuid_format_urn
-    export uuid_variant, uuid_is_valid, uuid_is_max
+    export uuid_variant, uuid_is_valid, uuid_equal, uuid_is_max
 end
