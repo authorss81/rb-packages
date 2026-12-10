@@ -181,8 +181,40 @@ module net_ipv4_cidr
         give back fallback
     end
 
+    to ncid_record_fields_consistent(record)
+        set ncid_rfc_cidr to ncid_field_any(record, ["cidr"], nothing)
+        set ncid_rfc_prefix to ncid_field_any(record, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
+        if ncid_rfc_prefix is nothing then
+            if ncid_rfc_cidr is nothing then
+                give back yes
+            end
+            if ncid_cidr_field_prefix(ncid_rfc_cidr) is nothing then
+                give back no
+            end
+            give back yes
+        end
+        set ncid_rfc_prefix_value to ncid_prefix_value(ncid_rfc_prefix)
+        if ncid_rfc_prefix_value is nothing then
+            give back no
+        end
+        if ncid_rfc_cidr is nothing then
+            give back yes
+        end
+        set ncid_rfc_cidr_prefix to ncid_cidr_field_prefix(ncid_rfc_cidr)
+        if ncid_rfc_cidr_prefix is nothing then
+            give back yes
+        end
+        if ncid_rfc_cidr_prefix is not ncid_rfc_prefix_value then
+            give back no
+        end
+        give back yes
+    end
+
     to ncid_ip_to_u32(value)
         if is_record(value) then
+            if not ncid_record_fields_consistent(value) then
+                give back nothing
+            end
             set ncid_record_ip to ncid_field_any(value, ["ip", "address", "octets", "addr", "host", "network", "network_addr"], nothing)
             if ncid_record_ip is nothing then
                 give back nothing
@@ -739,6 +771,13 @@ module net_ipv4_cidr
             if is_list(value) then
                 if length(value) is 2 then
                     set ncid_pi_effective_prefix to ncid_prefix_or_mask_value(value[1])
+                end
+            end
+        end
+        if ncid_pi_effective_prefix is nothing then
+            for each ncid_pi_plain_cidr_value in ncid_pi_record_cidr_values
+                if ncid_cidr_field_prefix(ncid_pi_plain_cidr_value) is nothing then
+                    give back nothing
                 end
             end
         end

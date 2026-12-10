@@ -533,3 +533,46 @@ Verification:
   `rb lint tests/net_ipv4_cidr_slice3_stress_test.rbl`: exit 0 with no warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 remediation: record field consistency in derived address helpers
+
+The delta gate was failing on `tests/net_ipv4_cidr_slice3_final_edge_test.rbl`
+because `format_ip` and `ip_to_u32` still extracted an address from a record
+without checking the record's `cidr`/`prefix` fields. For example,
+`format_ip({ip: "1.2.3.4", cidr: "1.2.3.0/24", prefix: 16})`,
+`format_ip({ip: "1.2.3.4", cidr: "255.0.255.0"})`, and
+`format_ip({ip: "1.2.3.4", cidr: "garbage"})` all returned text instead of
+failing closed. A plain-address record with only a malformed `cidr` field also
+let `parse_ip` return its octets. No existing API, test, or documented valid
+input was removed.
+
+Source changes in `src/net_ipv4_cidr.rb`:
+
+- Added `ncid_record_fields_consistent`, which validates a record's
+  `prefix`/`prefix_len`/`prefix_length`/`bits` field and requires a resolvable
+  `cidr` field to agree with that prefix. When a valid record prefix is present,
+  a malformed `cidr` field is still ignored as before; when no prefix is
+  present, a `cidr` field must itself be resolvable. `ncid_ip_to_u32` now
+  consults it before reading the address field, so `format_ip`, `ip_to_u32`,
+  `mask_to_prefix`, `contains`, and `parse_ip` inherit the check for record
+  inputs.
+- `parse_ip` now rejects a plain address record that has no effective prefix
+  (explicit, record, embedded suffix, or list prefix) but carries a malformed
+  `cidr` field. The documented leniency is preserved whenever a valid effective
+  prefix exists: malformed `cidr` fields beside an embedded suffix, a record
+  prefix, or a two-element list prefix are still ignored, and valid `cidr`
+  fields alone still resolve normally.
+- Canonical blocks and records with matching `prefix` and `cidr` fields are
+  unaffected, because their derived prefixes agree.
+
+Verification:
+
+- `rb test packages/net_ipv4_cidr/tests/net_ipv4_cidr_slice3_final_edge_test.rbl`:
+  5/5 passing, exit 0.
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (11 test file(s)).`
+  All 11 test files pass, including the 45-test original suite.
+- `rb lint src/net_ipv4_cidr.rb` and the updated test file: exit 0 with no
+  warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
