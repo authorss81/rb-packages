@@ -341,3 +341,46 @@ below.
 - `rb lint` on the new test file and the unchanged source: clean.
 
 No `[BLOCKED_BY_CORE]` findings were encountered.
+
+## Slice 3 hardening extension (final spec-parity remediation)
+
+The auto-remediated pass re-ran the delta gate against the existing hardened
+source and confirmed no source or behaviour changes were required. Every
+existing public API, default, return shape and test remains byte-for-byte
+unchanged and passing; the source stays synced across `src/`, the package
+`modules/` copy and the repository-root `modules/cli_progress_bar.rb` copy.
+
+### Tests
+
+- `tests/cli_progress_bar_slice3_spec_parity_test.rbl` — 7 canonical tests:
+  - `format_progress` rejects malformed field types for `width`, `decimals`,
+    `show_counts`, `show_percent`, `label` and every bar glyph/decoration
+    option, with a package-prefixed `width must be a number` message.
+  - signed half-away-from-zero percentage rounding (`2.5 → 3%`,
+    `-2.5 → -3%`, `99.95 → 100.0%`, `-99.95 → -100.0%`,
+    `0.049 → 0.05%`) and ratio-mode equivalents including the carry
+    `0.999995 → 100.000%`.
+  - narrow bars at widths `1..4` with wide head/fill glyphs, asserting the
+    exact column budget, head replacement while partial and the
+    `fill must fit within width` error.
+  - spinner record `frames` precedence over an invalid `style`, rejection of
+    mixed non-text frame lists, empty `frames` rejection and caller-list
+    immutability after failures.
+  - ETA `long` pluralisation for one/many hours, minutes and seconds plus
+    compact carries at `59.5`, `3599.5` and `86399.5` seconds.
+  - `clamp_ratio` preserving tiny in-range fractions and saturating the nearest
+    representable values above one and below zero.
+  - a 300-iteration deterministic mixed-call sweep across `render_bar`,
+    `format_percent`, `format_progress` and `spinner_frame`, checking exact
+    codepoint column budgets, repeated-call equality, count suffixes and
+    spinner periodicity.
+
+### Verification
+
+- `rb test tests/cli_progress_bar_slice3_spec_parity_test.rbl`: 7/7 passing.
+- All prior 15 test files still pass unchanged.
+- `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
+  `[PASS] Package 'cli_progress_bar' passed delta verification (16 test file(s))`.
+- `rb lint` on the new test file and the unchanged source: clean.
+
+No `[BLOCKED_BY_CORE]` findings were encountered.
