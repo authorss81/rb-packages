@@ -193,6 +193,8 @@ rb test tests/sys_glob_match_slice3_hardening4_test.rbl
 rb test tests/sys_glob_match_slice3_hardening5_test.rbl
 rb test tests/sys_glob_match_slice3_hardening6_test.rbl
 rb test tests/sys_glob_match_slice3_hardening7_test.rbl
+rb test tests/sys_glob_match_slice3_hardening9_test.rbl
+rb test tests/sys_glob_match_slice3_hardening10_test.rbl
 ```
 
 The original suite covers wildcards, embedded newlines, path separators,
@@ -249,6 +251,21 @@ zero directories just like its recorded `a**/b` alternative. It also pins
 literal brace tails and escaped closing braces, bracket delimiter edges,
 escaped separators, repeated globstars, multi-group star bridges, list-shape
 error paths, and empty list filtering.
+
+The round-10 hardening suite (`hardening9`) adds globstar/empty-brace path
+interactions such as `a**{,}/b`, `{a,}**/b`, `a{}/**` and `{a/**,b}/*`;
+left-to-right character-class range parsing for `[a-c-e]`, `[--a]` and
+`[a--c]`; the six-character POSIX name boundary with unknown-name fallback;
+positive and negated slash-bearing classes in path mode; real-world hidden-file
+and globstar path shapes; and builder-style record normalization with stale
+metadata, NUL-bearing regex fields, and duplicate mixed pattern lists.
+
+The round-11 hardening suite (`hardening10`) adds collating/equivalence-style
+bracket fallbacks, nested and leading-`]` bracket forms, escaped class
+delimiters, escaped and reversed hyphen/Unicode range endpoints, POSIX classes
+adjacent to hyphens, duplicate-separator globstar anchoring, brace-before-class
+precedence on path patterns, a 120-round path-mode brace direct-versus-record
+property check, and extra record/NUL error paths including nil metadata fields.
 
 The canonical `sys_glob_match_test.rbl` suite adds a round-9 acceptance pass:
 nominal wildcard/class/globstar/brace behavior, star merges through empty brace
