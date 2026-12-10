@@ -111,6 +111,7 @@ rb test tests/math_fft_hardening_test.rb
 rb test tests/math_fft_slice3_edge_test.rbl
 rb test tests/math_fft_slice3_spec_test.rbl
 rb test tests/math_fft_slice3_stress_test.rbl
+rb test tests/math_fft_slice3_extended_hardening_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -131,3 +132,11 @@ DC/Nyquist sums, single-bin inverse exponentials, odd-length conjugate
 symmetry, complex round trips for lengths eighteen through forty, selected
 lengths up to 512, a 120-signal deterministic Lehmer sweep, 1024-sample
 constant/impulse structure, and large even/odd spectrum shifts.
+
+The Slice 3 extended hardening suite adds nested malformed sample shapes,
+defensive `_fft_is_finite_number` probes for every non-number kind,
+scalar/pair/record equivalence for lengths one through twenty-four, exhaustive
+round trips for every length from forty-one through ninety-six, constant
+complex signals, inverse transforms of all-zero spectra, complex magnitude
+checks, malformed samples at every position with immutability assertions, and
+`fft_shift` composition over lengths one through twelve.
