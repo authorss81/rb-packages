@@ -225,6 +225,7 @@ rb test tests/sys_which_test.rb
 rb test tests/sys_which_slice2_hardening_test.rbl
 rb test tests/sys_which_slice2_spec_test.rbl
 rb test tests/sys_which_edge_test.rbl
+rb test tests/sys_which_slice2_extra_test.rbl
 ```
 
 The original suite covers mode and explicit-flag handling, shadowed PATH
@@ -253,3 +254,8 @@ The additional edge suite pins whitespace-significant command names, root and
 separator-only commands, execute-flag precedence with validation of overridden
 modes and kinds, whitespace and empty record-map keys, empty PATH alias values,
 normalized duplicate entries, and direct-path snapshot validation.
+
+The supplemental edge suite pins high permission bits (sticky/setuid/setgid),
+textual `exists` spellings, relative-path symbolic links and chains, PATH
+trailing and duplicate separators, and the interaction between wrapper and
+single-entry snapshots and symlink resolution.

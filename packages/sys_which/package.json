@@ -4,5 +4,5 @@
   "description": "Pure Redblue executable path resolver with PATH search, executable permission checks and symbolic-link resolution over caller-supplied file system snapshots",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/sys_which.rb"
+  "main": "src/sys_which.rbl"
 }

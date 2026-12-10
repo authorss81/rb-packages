@@ -5,8 +5,8 @@ description = "Pure Redblue executable path resolver with PATH search, executabl
 license = "MIT"
 concept_id = 'sys_sys_which'
 authors = ["authorss81"]
-entry = "src/sys_which.rb"
-main = "src/sys_which.rb"
+entry = "src/sys_which.rbl"
+main = "src/sys_which.rbl"
 attribution = "PATH search, empty-entry and direct-path behavior follow Python shutil.which (PSF-2.0, https://docs.python.org/3/library/shutil.html), the Rust which crate (MIT, https://docs.rs/which), Go os/exec.LookPath (BSD-3-Clause, https://pkg.go.dev/os/exec), Node which (ISC, https://www.npmjs.com/package/which), and POSIX.1-2017 execvp pathname search. Permission-bit checks follow the Unix mode layout documented for stat(2) and implemented by the MIT licensed sys_perm_mode package in this repository. The implementation is original pure Redblue and uses no FFI."
 
 [package.metadata]

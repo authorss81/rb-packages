@@ -47,6 +47,10 @@ according to the documented POSIX/`shutil.which`/`which`-style semantics.
   validation of overridden modes and kinds, whitespace and empty record-map
   keys, empty PATH alias values, normalized duplicate entries, and direct-path
   snapshot validation.
+- `tests/sys_which_slice2_extra_test.rbl` — 4 supplemental tests pinning high
+  permission bits (sticky/setuid/setgid), textual `exists` spellings,
+  relative-path symbolic links and chains, PATH trailing and duplicate
+  separators, and wrapper/single-entry snapshot interaction with symlinks.
 
 The original `tests/sys_which_test.rb` suite and all public APIs were kept.
 
@@ -56,13 +60,15 @@ The original `tests/sys_which_test.rb` suite and all public APIs were kept.
 - `rb test tests/sys_which_slice2_hardening_test.rbl`: 12/12 passing, exit 0.
 - `rb test tests/sys_which_slice2_spec_test.rbl`: 4/4 passing, exit 0.
 - `rb test tests/sys_which_edge_test.rbl`: 6/6 passing, exit 0.
+- `rb test tests/sys_which_slice2_extra_test.rbl`: 4/4 passing, exit 0.
 - `rb lint src/sys_which.rb`: exit 0.
 - `rb lint tests/sys_which_slice2_hardening_test.rbl`: exit 0.
 - `rb lint tests/sys_which_slice2_spec_test.rbl`: exit 0.
 - `rb lint tests/sys_which_edge_test.rbl`: exit 0.
+- `rb lint tests/sys_which_slice2_extra_test.rbl`: exit 0.
 - `rb format --check` on the source and all new test suites: exit 0.
 - `ops-core/verify.sh sys_which`: exit 0,
-  `[PASS] Package 'sys_which' passed delta verification (4 test file(s)).`
+  `[PASS] Package 'sys_which' passed delta verification (5 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.
