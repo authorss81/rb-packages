@@ -1,0 +1,104 @@
+# sys_bytesize — Slice 3 Hardening Ledger
+
+Package: `packages/sys_bytesize` (pkg-sys-202)
+Concept: `sys_sys_bytesize`
+Scope: Slice 3 hardening (edge cases, malformed inputs, unit/grammar spec
+compliance, and bounded stress coverage). The existing public API
+(`parse_size`, `format_size`, `to_bytes`, `to_bits`, `compare_sizes`,
+`parse_duration`, `format_duration`), manifests, README contract, and all 35
+original tests in `tests/sys_bytesize_test.rb` and
+`tests/sys_bytesize_edge_cases_test.rb` are preserved unchanged. New canonical
+files use the `.rbl` extension; the existing `.rb` source, tests, and module
+links remain supported.
+
+## Source changes
+
+`src/sys_bytesize.rb` was extended and then mirrored byte-for-byte to the
+canonical `src/sys_bytesize.rbl`:
+
+- Added strict numeric-token validation shared by size and duration parsing.
+  The grammar permits an optional leading sign, digits before or after a single
+  decimal point (`.5` is accepted, `1.` is not), and an optional `e`/`E`
+  exponent with a digit-bearing exponent. Duplicate decimal points, bare
+  exponents, stacked signs, and trailing punctuation now fail deterministically
+  with package-prefixed errors instead of relying on `to_number` fallback
+  behaviour.
+- Added finite-number and range guards around parsed values, unit products, and
+  duration conversions. Non-finite inputs and overflowing conversions are
+  rejected through the normal catchable error path.
+- Added optional UTF-8 BOM tolerance at the start of size and duration text,
+  after surrounding whitespace, while retaining existing trim behaviour.
+- Added bounded input limits: size and duration text at 1,048,576 characters,
+  and size/duration unit names at 1,024 characters. Oversized attacker-supplied
+  text fails before unbounded scanning or normalization.
+- Hardened clock notation: hours and minutes must be whole plain numbers, the
+  final seconds component may be fractional, and exponent markers or signs
+  inside any component are rejected. The existing `MM:SS`, `HH:MM:SS`, range
+  checks, and leading whole-duration sign behaviour are unchanged.
+- Extended duration records with `months` (30 days) and `years` (365 days) in
+  addition to the existing week/day/hour/minute/second/subsecond fields and the
+  `{ value, unit }` form. All previously accepted records keep their results.
+- Preserved SI/IEC byte units, SI/IEC bit units, plural and separator-insensitive
+  long names, rounding promotion, negative values, compact/worded/clock/ISO
+  duration parsing, and all duration formatting modes.
+
+## Tests
+
+Existing suites remain untouched and pass:
+
+- `tests/sys_bytesize_test.rb`: 14/14 passing.
+- `tests/sys_bytesize_edge_cases_test.rb`: 21/21 passing.
+
+New canonical suites:
+
+- `tests/sys_bytesize_slice3_edge_test.rbl` (5 tests): malformed size numbers,
+  malformed duration numbers, unknown/oversized units, BOM tolerance, finite
+  guards, clock strictness, ISO order/fraction rejection, invalid option
+  records, invalid precision/max-unit/base values, explicit-unit conflicts,
+  and month/year record fields.
+- `tests/sys_bytesize_slice3_spec_test.rbl` (9 tests): full SI/IEC byte and bit
+  unit tables, round-trip conversion/formatting, case and separator aliases,
+  plural long names, precision/spacing/base/units options, promotion at
+  boundaries, negative values, conversion/comparison agreement, compact and
+  worded duration grammar, clock boundaries and fractional seconds, ISO 8601
+  durations, and clock/ISO/default/long format round-trips.
+- `tests/sys_bytesize_slice3_contract_test.rbl` (6 tests): record field
+  precedence and input immutability, unitless byte/second defaults, negative
+  zero handling, explicit unit alias conversions, duration mode aliases, and
+  uniform rejection of invalid value/option shapes.
+- `tests/sys_bytesize_slice3_stress_test.rbl` (4 tests): 4,000 repeated
+  parse/format cycles, 5,000-component mixed duration strings, 2,000-component
+  compact duration strings, oversized unit and text rejection, 1.1M-character
+  input caps, extreme finite values at maximum precision, and 3,000 comparison
+  cycles.
+
+## Canonical source mirror
+
+`src/sys_bytesize.rbl` is the canonical entry point and is an identical mirror
+of the hardened `src/sys_bytesize.rb`. Package-level
+`modules/sys_bytesize.rbl` and repository-level `modules/sys_bytesize.rbl`
+symlinks mirror the existing `.rb` module links. `package.json` and `rb.toml`
+point `main`/`entry` at the canonical `.rbl` file.
+
+## Verification
+
+- `rb test tests/sys_bytesize_test.rb`: 14/14 passing.
+- `rb test tests/sys_bytesize_edge_cases_test.rb`: 21/21 passing.
+- `rb test tests/sys_bytesize_slice3_edge_test.rbl`: 5/5 passing.
+- `rb test tests/sys_bytesize_slice3_spec_test.rbl`: 9/9 passing.
+- `rb test tests/sys_bytesize_slice3_contract_test.rbl`: 6/6 passing.
+- `rb test tests/sys_bytesize_slice3_stress_test.rbl`: 4/4 passing.
+- `rb lint` and `rb format --check` on the source, canonical mirror, and all new
+  test suites: clean.
+- `bash ops-core/verify.sh sys_bytesize target-repo`: exit 0,
+  `[PASS] Package 'sys_bytesize' passed delta verification (6 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` items were encountered. No FFI shims, placeholders,
+native extensions, or external processes were introduced.
+
+## Attribution
+
+Unit semantics continue to follow the MIT-licensed JavaScript `bytes` package,
+Python `humanfriendly`, and Rust `humansize` projects, the BSD-3-Clause Go
+`time.ParseDuration` grammar, and ISO 8601 duration notation. The implementation
+remains original pure Redblue with no copied upstream source and no FFI.

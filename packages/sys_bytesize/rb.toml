@@ -5,11 +5,12 @@ description = "Human-readable byte sizes and duration parsing/formatting with SI
 license = "MIT"
 concept_id = 'sys_sys_bytesize'
 authors = ["authorss81"]
-entry = "src/sys_bytesize.rb"
+entry = "src/sys_bytesize.rbl"
+main = "src/sys_bytesize.rbl"
 
 [package.metadata]
 domain = "sys"
 category = "units"
 upstream = "JS bytes (MIT), Python humanfriendly (MIT), Rust humansize (MIT), Go time.ParseDuration (BSD-3-Clause), and ISO 8601 duration notation"
 upstream_license = "MIT AND BSD-3-Clause"
-port_notes = "Unit semantics, duration grammar, and formatting rules reimplemented from scratch in pure Redblue; no upstream source code or FFI is used."
+port_notes = "Unit semantics, duration grammar, and formatting rules reimplemented from scratch in pure Redblue; no upstream source code or FFI is used. Slice 3 hardening adds strict numeric token validation, optional UTF-8 BOM tolerance, non-finite and out-of-range guards, plain-number clock components, month/year duration record fields, and bounded text/unit length caps."

@@ -12,9 +12,101 @@ module sys_bytesize
     constant SI_BIT_UNITS to ["bit", "Kbit", "Mbit", "Gbit", "Tbit", "Pbit", "Ebit", "Zbit", "Ybit"]
     constant IEC_BIT_UNITS to ["bit", "Kibit", "Mibit", "Gibit", "Tibit", "Pibit", "Eibit", "Zibit", "Yibit"]
     constant SBS_LONG_UNIT_NAMES to ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte", "exabyte", "zettabyte", "yottabyte", "kibibyte", "mebibyte", "gibibyte", "tebibyte", "pebibyte", "exbibyte", "zebibyte", "yobibyte", "bit", "kilobit", "megabit", "gigabit", "terabit", "petabit", "exabit", "zettabit", "yottabit", "kibibit", "mebibit", "gibibit", "tebibit", "pebibit", "exbibit", "zebibit", "yobibit"]
+    constant SBS_MAX_TEXT_LENGTH to 1048576
+    constant SBS_MAX_UNIT_LENGTH to 1024
     to _sbs_fail(reason)
         assert(no, "sys_bytesize: " + reason)
         give back nothing
+    end
+    to _sbs_strip_bom(text_value)
+        if not is_text(text_value) then
+            give back text_value
+        end
+        if starts_with(text_value, "﻿") then
+            give back text.slice(text_value, 1, length(text_value) - 1)
+        end
+        give back text_value
+    end
+    to _sbs_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        set sbs_isf_zero to value * 0
+        if sbs_isf_zero is not 0 then
+            give back no
+        end
+        give back yes
+    end
+    to _sbs_number_text_is_valid(source)
+        if not is_text(source) then
+            give back no
+        end
+        set sbs_nv_total to length(source)
+        if sbs_nv_total is 0 then
+            give back no
+        end
+        set sbs_nv_index to 0
+        set sbs_nv_first to text.slice(source, 0, 1)
+        if sbs_nv_first is "+" or sbs_nv_first is "-" then
+            set sbs_nv_index to 1
+        end
+        set sbs_nv_digits_before to 0
+        while sbs_nv_index < sbs_nv_total
+            if _sbs_is_digit(text.slice(source, sbs_nv_index, 1)) then
+                set sbs_nv_digits_before to sbs_nv_digits_before + 1
+                set sbs_nv_index to sbs_nv_index + 1
+            else
+                break
+            end
+        end
+        set sbs_nv_digits_after to 0
+        if sbs_nv_index < sbs_nv_total then
+            if text.slice(source, sbs_nv_index, 1) is "." then
+                set sbs_nv_index to sbs_nv_index + 1
+                while sbs_nv_index < sbs_nv_total
+                    if _sbs_is_digit(text.slice(source, sbs_nv_index, 1)) then
+                        set sbs_nv_digits_after to sbs_nv_digits_after + 1
+                        set sbs_nv_index to sbs_nv_index + 1
+                    else
+                        break
+                    end
+                end
+                if sbs_nv_digits_after is 0 then
+                    give back no
+                end
+            end
+        end
+        if sbs_nv_digits_before is 0 and sbs_nv_digits_after is 0 then
+            give back no
+        end
+        if sbs_nv_index < sbs_nv_total then
+            set sbs_nv_exponent_marker to text.slice(source, sbs_nv_index, 1)
+            if sbs_nv_exponent_marker is "e" or sbs_nv_exponent_marker is "E" then
+                set sbs_nv_index to sbs_nv_index + 1
+                if sbs_nv_index < sbs_nv_total then
+                    set sbs_nv_exponent_sign to text.slice(source, sbs_nv_index, 1)
+                    if sbs_nv_exponent_sign is "+" or sbs_nv_exponent_sign is "-" then
+                        set sbs_nv_index to sbs_nv_index + 1
+                    end
+                end
+                set sbs_nv_exponent_digits to 0
+                while sbs_nv_index < sbs_nv_total
+                    if _sbs_is_digit(text.slice(source, sbs_nv_index, 1)) then
+                        set sbs_nv_exponent_digits to sbs_nv_exponent_digits + 1
+                        set sbs_nv_index to sbs_nv_index + 1
+                    else
+                        break
+                    end
+                end
+                if sbs_nv_exponent_digits is 0 then
+                    give back no
+                end
+            end
+        end
+        give back sbs_nv_index is sbs_nv_total
     end
     to _sbs_is_digit(character)
         if is_text(character) then
@@ -30,6 +122,9 @@ module sys_bytesize
     to _sbs_unit_info(unit)
         if not is_text(unit) then
             _sbs_fail("unit must be text")
+        end
+        if length(unit) > SBS_MAX_UNIT_LENGTH then
+            _sbs_fail("unit name is too long")
         end
         set sbs_u to lowercase(trim(unit))
         set sbs_u to text.replace(sbs_u, " ", "")
@@ -150,14 +245,21 @@ module sys_bytesize
     end
     to _sbs_parse_parts(source)
         if is_number(source) then
+            if not _sbs_is_finite_number(source) then
+                _sbs_fail("size must be a finite number")
+            end
             give back {value: source, unit: ""}
         end
         if not is_text(source) then
             _sbs_fail("size must be text or a number")
         end
-        set sbs_source to trim(source)
+        set sbs_source to _sbs_strip_bom(trim(source))
+        set sbs_source to trim(sbs_source)
         if length(sbs_source) is 0 then
             _sbs_fail("size must not be empty")
+        end
+        if length(sbs_source) > SBS_MAX_TEXT_LENGTH then
+            _sbs_fail("size text is too long")
         end
         set sbs_total to length(sbs_source)
         set sbs_index to 0
@@ -211,8 +313,11 @@ module sys_bytesize
         if length(sbs_number_text) is 0 then
             _sbs_fail("size must start with a number")
         end
+        if not _sbs_number_text_is_valid(sbs_number_text) then
+            _sbs_fail("size must contain a valid number")
+        end
         set sbs_number_value to to_number(sbs_number_text)
-        if not is_number(sbs_number_value) then
+        if not _sbs_is_finite_number(sbs_number_value) then
             _sbs_fail("size must contain a valid number")
         end
         set sbs_unit_text to trim(text.slice(sbs_source, sbs_index, sbs_total - sbs_index))
@@ -221,7 +326,11 @@ module sys_bytesize
     to parse_size(source)
         set sbs_parts to _sbs_parse_parts(source)
         set sbs_unit to _sbs_unit_info(sbs_parts.unit)
-        give back sbs_parts.value * sbs_unit.bytes
+        set sbs_result to sbs_parts.value * sbs_unit.bytes
+        if not _sbs_is_finite_number(sbs_result) then
+            _sbs_fail("size is out of range")
+        end
+        give back sbs_result
     end
     to _sbs_has_unit(unit)
         if unit is nothing then
@@ -580,7 +689,9 @@ module sys_bytesize
     constant SBD_SUBSECOND_SHORT to ["s", "ms", "us", "ns"]
     constant SBD_SUBSECOND_SINGULAR to ["second", "millisecond", "microsecond", "nanosecond"]
     constant SBD_SUBSECOND_PLURAL to ["seconds", "milliseconds", "microseconds", "nanoseconds"]
-    constant SBD_RECORD_UNITS to ["weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds"]
+    constant SBD_RECORD_UNITS to ["weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds", "months", "years"]
+    constant SBD_MAX_TEXT_LENGTH to 1048576
+    constant SBD_MAX_UNIT_LENGTH to 1024
     to _sbd_fail(reason)
         assert(no, "sys_bytesize: " + reason)
         give back nothing
@@ -629,6 +740,9 @@ module sys_bytesize
     to _sbd_unit_seconds(unit)
         if not is_text(unit) then
             _sbd_fail("duration unit must be text")
+        end
+        if length(unit) > SBD_MAX_UNIT_LENGTH then
+            _sbd_fail("duration unit name is too long")
         end
         set sbd_du to lowercase(trim(unit))
         set sbd_du to text.replace(sbd_du, " ", "")
@@ -749,8 +863,11 @@ module sys_bytesize
         if starts_with(sbd_pn_text, "+") then
             set sbd_pn_text to text.slice(sbd_pn_text, 1, length(sbd_pn_text) - 1)
         end
+        if not _sbs_number_text_is_valid(sbd_pn_text) then
+            _sbd_fail("duration contains an invalid number")
+        end
         set sbd_pn_value to to_number(sbd_pn_text)
-        if not is_number(sbd_pn_value) then
+        if not _sbs_is_finite_number(sbd_pn_value) then
             _sbd_fail("duration contains an invalid number")
         end
         give back {value: sbd_pn_value, finish: sbd_pn_index}
@@ -913,6 +1030,14 @@ module sys_bytesize
             if starts_with(sbd_pc_raw, "+") or starts_with(sbd_pc_raw, "-") then
                 _sbd_fail("clock duration parts must not contain signs")
             end
+            if contains(sbd_pc_raw, "e") or contains(sbd_pc_raw, "E") then
+                _sbd_fail("clock duration parts must be plain numbers")
+            end
+            if sbd_pc_index < sbd_pc_count - 1 then
+                if contains(sbd_pc_raw, ".") then
+                    _sbd_fail("clock duration hours and minutes must be whole numbers")
+                end
+            end
             set sbd_pc_part to _sbd_plain_number(sbd_pc_parts[sbd_pc_index])
             if sbd_pc_part is nothing then
                 _sbd_fail("clock duration contains an invalid number")
@@ -938,9 +1063,13 @@ module sys_bytesize
         give back sbd_pc_values[0] * 3600 + sbd_pc_values[1] * 60 + sbd_pc_values[2]
     end
     to _sbd_parse_text(source)
-        set sbd_pt_body to trim(source)
+        set sbd_pt_body to _sbs_strip_bom(trim(source))
+        set sbd_pt_body to trim(sbd_pt_body)
         if sbd_pt_body is "" then
             _sbd_fail("duration must not be empty")
+        end
+        if length(sbd_pt_body) > SBD_MAX_TEXT_LENGTH then
+            _sbd_fail("duration text is too long")
         end
         set sbd_pt_negative to no
         set sbd_pt_first to text.slice(sbd_pt_body, 0, 1)
@@ -1061,13 +1190,24 @@ module sys_bytesize
     end
     to parse_duration(source, unit)
         if is_number(source) then
-            if _sbs_has_unit(unit) then
-                give back source * _sbd_unit_seconds(unit)
+            if not _sbs_is_finite_number(source) then
+                _sbd_fail("duration must be a finite number")
             end
-            give back source
+            set sbd_pd_result to source
+            if _sbs_has_unit(unit) then
+                set sbd_pd_result to source * _sbd_unit_seconds(unit)
+            end
+            if not _sbs_is_finite_number(sbd_pd_result) then
+                _sbd_fail("duration is out of range")
+            end
+            give back sbd_pd_result
         end
         if is_record(source) then
-            give back _sbd_parse_record(source)
+            set sbd_pd_result to _sbd_parse_record(source)
+            if not _sbs_is_finite_number(sbd_pd_result) then
+                _sbd_fail("duration is out of range")
+            end
+            give back sbd_pd_result
         end
         if not is_text(source) then
             _sbd_fail("duration must be text, a number, or a duration record")
@@ -1075,10 +1215,18 @@ module sys_bytesize
         if _sbs_has_unit(unit) then
             set sbd_pd_plain to _sbd_plain_number(source)
             if sbd_pd_plain is not nothing then
-                give back sbd_pd_plain * _sbd_unit_seconds(unit)
+                set sbd_pd_result to sbd_pd_plain * _sbd_unit_seconds(unit)
+                if not _sbs_is_finite_number(sbd_pd_result) then
+                    _sbd_fail("duration is out of range")
+                end
+                give back sbd_pd_result
             end
         end
-        give back _sbd_parse_text(source)
+        set sbd_pd_result to _sbd_parse_text(source)
+        if not _sbs_is_finite_number(sbd_pd_result) then
+            _sbd_fail("duration is out of range")
+        end
+        give back sbd_pd_result
     end
     to _sbd_round(value, precision)
         set sbd_rnd_factor to math.pow(10, precision)

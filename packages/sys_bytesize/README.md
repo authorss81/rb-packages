@@ -46,8 +46,14 @@ expect sys_bytesize.parse_size("1 Kbit") to be 125
 expect sys_bytesize.parse_size(4096) to be 4096
 ```
 
-Malformed text, unknown units, and non-text/non-number values raise a
-catchable runtime error.
+Numeric text accepts an optional leading sign, a decimal point with digits on
+both sides when present (`.5` is also accepted), and scientific notation with
+a digit-bearing exponent. Malformed numbers such as `1.`, `1..2`, `1e`, or
+`1e+` are rejected. An optional UTF-8 BOM at the start of the text is ignored.
+
+Malformed text, unknown units, non-finite numbers, out-of-range conversions,
+and non-text/non-number values raise a catchable runtime error. Size text is
+capped at 1,048,576 characters and unit names at 1,024 characters.
 
 ### `format_size(size, options)`
 
@@ -121,7 +127,8 @@ accepts numbers, text, and records. The duration grammar accepts:
 - Spaced or worded components: `"1 hour 30 minutes"`, `"2 days, 3 hours"`,
   `"1 day and 2 hours"`.
 - Clock notation: `"MM:SS"` or `"HH:MM:SS"`, for example `"1:30"` and
-  `"01:30:05"`.
+  `"01:30:05"`. Hours and minutes must be whole numbers; the final seconds
+  component may be fractional, as in `"1:30.5"`.
 - ISO 8601 durations: `"P1DT2H3M4S"`, `"PT0.5S"`, `"P2W"`.
 
 Supported units include nanoseconds (`ns`), microseconds (`us`, `µs`, `μs`),
@@ -143,10 +150,19 @@ expect sys_bytesize.parse_duration("01:30:05") to be 5405
 expect sys_bytesize.parse_duration("-1h30m") to be -5400
 expect sys_bytesize.parse_duration(2, "h") to be 7200
 expect sys_bytesize.parse_duration({ minutes: 2, seconds: 30 }) to be 150
+expect sys_bytesize.parse_duration({ months: 1, years: 1 }) to be 34128000
 ```
 
-Malformed text, unknown units, and unsupported value types raise a catchable
-runtime error.
+Duration records recognise `weeks`, `days`, `hours`, `minutes`, `seconds`,
+`milliseconds`, `microseconds`, `nanoseconds`, `months` (30 days), and `years`
+(365 days), plus the `{ value, unit }` form. An optional UTF-8 BOM at the start
+of text is ignored. Clock hours/minutes and scientific notation inside clock
+parts are rejected; ISO component order, uniqueness, week isolation, and
+fraction placement are validated.
+
+Malformed text, unknown units, non-finite values, out-of-range results, and
+unsupported value types raise a catchable runtime error. Duration text is
+capped at 1,048,576 characters and unit names at 1,024 characters.
 
 ### `format_duration(seconds, options)`
 
@@ -188,6 +204,19 @@ expect sys_bytesize.format_duration(90, { precision: 0 }) to be "1m 30s"
 expect sys_bytesize.format_duration(90, "m") to be "1.5m"
 expect sys_bytesize.format_duration(5400, { unit: "h", space: yes }) to be "1.5 h"
 ```
+
+## Hardening and limits
+
+Slice 3 hardening keeps the public API and all original behaviour intact while
+adding strict numeric-token validation, optional BOM tolerance, finite and
+range guards, plain-number clock components, month/year duration record fields,
+and bounded text/unit lengths. Both unit systems, all bit forms, plural and
+separator-insensitive names, negative values, rounding promotion, long/clock/ISO
+duration modes, and option records remain supported.
+
+The canonical source is `src/sys_bytesize.rbl`; the existing
+`src/sys_bytesize.rb` file and module links remain supported and mirror the same
+implementation.
 
 ## Attribution
 
