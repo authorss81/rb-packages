@@ -114,6 +114,49 @@ stress pass kept within the Redblue step budget:
 - Determinism of repeated encryption/sealing and no mutation of caller-supplied
   key, nonce, plaintext, or AAD lists.
 
+New `tests/crypto_aes_gcm_slice3_hardening_extra_test.rbl` (7 tests) adds:
+
+- Record shape rejection when `ciphertext` is absent or misspelled and when a
+  conflicting explicit tag is supplied alongside an inline record tag.
+- Wrong key, nonce, AAD, and tag-length fail-closed checks for truncated
+  combined output.
+- Empty nonce rejection and empty-plaintext support with a stable 16-byte tag.
+- Non-byte list elements rejected for key, nonce, plaintext, AAD, tag, and
+  sealed data.
+- Byte-by-byte ciphertext tampering across AES-128/192/256.
+- Non-96-bit nonce plus Unicode AAD seal/open round trip and tamper detection.
+
+New `tests/crypto_aes_gcm_slice3_boundary_test.rbl` (5 tests) adds independent
+limit coverage:
+
+- Known answers for 128- and 129-byte nonces (GHASH-derived `J0`) across
+  AES-128 and AES-256, including empty and non-block-aligned payloads.
+- Empty-ciphertext authentication vectors across AES-128/192/256 with 12- and
+  16-byte nonces.
+- AES key-length acceptance at 16/24/32 bytes and rejection at every adjacent
+  size (15, 17, 23, 25, 31, 33).
+- A 16-byte AAD passed in the tag position fails closed for both inline-tag and
+  `{tag: nothing}` records.
+- `tag_length` validation ordering for `seal`, `open`, and `decrypt` across
+  malformed numeric, fractional, text, boolean, record, and list values.
+
+New `tests/crypto_aes_gcm_slice3_spec_test.rbl` (5 tests) pins the low-level
+SP 800-38D block-format invariants that higher-level round trips can mask:
+
+- The GCTR counter increments only its final 32-bit word, carries through
+  0x000000ff, 0x0000ffff, and 0x7fffffff, and wraps 0xffffffff back to zero
+  without touching the 96-bit prefix.
+- The 64-bit length encoding is big-endian at 0, 1, 255, 256, 65536,
+  0xffffffff, 0x100000000, and 0x100000001.
+- Padding leaves empty and already-block-aligned input unchanged and pads one
+  byte and 17-byte inputs with exactly the missing zeros.
+- GHASH of empty and zero blocks is zero, GF(2^128) multiplication by zero is
+  zero in either position, and XOR with the same value or zero behaves as an
+  identity.
+- Combined `seal`/`open` without an explicit tag length is byte-identical to
+  the explicit 16-byte path across AES-128/192/256 and 8-, 12-, and 13-byte
+  nonces, while 15- and 17-byte tags fail closed.
+
 ## Verification
 
 `rb test tests/crypto_aes_gcm_test.rb` → 50/50 passed.
@@ -127,6 +170,12 @@ stress pass kept within the Redblue step budget:
 `rb test tests/crypto_aes_gcm_slice3_edge_test.rbl` → 6/6 passed.
 
 `rb test tests/crypto_aes_gcm_slice3_stress_test.rbl` → 4/4 passed.
+
+`rb test tests/crypto_aes_gcm_slice3_hardening_extra_test.rbl` → 7/7 passed.
+
+`rb test tests/crypto_aes_gcm_slice3_boundary_test.rbl` → 5/5 passed.
+
+`rb test tests/crypto_aes_gcm_slice3_spec_test.rbl` → 5/5 passed.
 
 `ops-core/verify.sh crypto_aes_gcm` exits 0.
 
