@@ -17,7 +17,7 @@ test "ai_bleu_score stress: repeated token stream"
     expect collections.field(counts, "a") to be 5000
     expect length(keys(counts)) to be 1
     expect math.abs(B.bleu_score(tokens, [tokens]) - 1) < 0.000000001 to be yes
-    expect B.modified_precision(tokens, [[tokens]], 4) to be 1
+    expect B.modified_precision(tokens, [tokens], 4) to be 1
 end
 
 test "ai_bleu_score stress: long repeated text"
