@@ -147,4 +147,5 @@ Run the package tests from this directory:
 ```sh
 rb test tests/data_jaro_winkler_test.rb
 rb test tests/data_jaro_winkler_hardening_test.rb
+rb test tests/data_jaro_winkler_edge_test.rbl
 ```

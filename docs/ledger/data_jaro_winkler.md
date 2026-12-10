@@ -42,7 +42,7 @@ cap of four, scaling `0.1`, and threshold `0.7` respectively.
   implementations. Scaling must be finite and in `0..=0.25`, which bounds the
   boost by `1 - base` and keeps the final score at or below `1`.
 - Prefix lengths above four are clamped to four; negative, fractional, and
-  non-numeric prefix lengths raise catchable package errors. Redblue v0.15.1
+  non-numeric prefix lengths raise catchable package errors. Redblue v0.16.1
   refuses to materialize NaN or infinity (overflowing literals and invalid math
   results raise catchably), so the finite-number checks on prefix, scaling, and
   threshold are defensive; the hardening suite verifies that non-finite
@@ -66,7 +66,13 @@ cap of four, scaling `0.1`, and threshold `0.7` respectively.
   1000000-cell inclusive boundaries, over-limit guards for every entry point,
   the identical/empty-side exemptions, odd-transposition flooring, strsim
   reference pairs, and Unicode boundary code points.
-- `bash ops-core/verify.sh data_jaro_winkler target-repo`: exit 0.
-- `rb lint` passes for the source and test files.
+- `rb test packages/data_jaro_winkler/tests/data_jaro_winkler_edge_test.rbl`:
+  10/10 passing, canonical `.rbl` coverage for the MARTHA/MARHTA reference
+  scores, empty and one-sided extremes, zero-overlap pairs, the four-code-point
+  prefix cap, inclusive `0` and `0.25` scaling, out-of-range scaling and prefix
+  errors, validation-before-identical ordering, the inclusive match threshold,
+  and symmetric bounded Unicode scores.
+- `bash ops-core/verify.sh data_jaro_winkler target-repo`: exit 0 (3 test files).
+- `rb lint` passes for the source and all test files.
 
 No `[BLOCKED_BY_CORE]` findings.
