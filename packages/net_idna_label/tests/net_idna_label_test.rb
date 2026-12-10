@@ -510,3 +510,269 @@ test "oversized hostname input is rejected before per-label conversion"
     expect net_idna_label.to_ascii(host) to be nothing
     expect net_idna_label.to_unicode(host) to be nothing
 end
+
+test "control characters and whitespace are rejected everywhere"
+    import net_idna_label
+    expect net_idna_label.validate_label("a\u0000b") to be no
+    expect net_idna_label.validate_label("a\u001Fb") to be no
+    expect net_idna_label.validate_label("a\u007Fb") to be no
+    expect net_idna_label.validate_label("a\u0080b") to be no
+    expect net_idna_label.validate_label("a\u009Fb") to be no
+    expect net_idna_label.validate_label("a b") to be no
+    expect net_idna_label.validate_label("a\tb") to be no
+    expect net_idna_label.validate_label("a\nb") to be no
+    expect net_idna_label.validate_label("a\rb") to be no
+    expect net_idna_label.validate_label("a\u00A0b") to be no
+    expect net_idna_label.validate_label("a\u2003b") to be no
+    expect net_idna_label.validate_label("a\u3000b") to be no
+    expect net_idna_label.to_ascii("a\u0000b") to be nothing
+    expect net_idna_label.to_ascii("a\u007Fb") to be nothing
+    expect net_idna_label.to_ascii("a\u0085b") to be nothing
+    expect net_idna_label.to_ascii("a b") to be nothing
+    expect net_idna_label.to_ascii("a\tb") to be nothing
+    expect net_idna_label.to_ascii("a\nb") to be nothing
+    expect net_idna_label.to_ascii("a\rb") to be nothing
+    expect net_idna_label.to_unicode("a\u0000b") to be nothing
+    expect net_idna_label.to_unicode("a b") to be nothing
+    expect net_idna_label.normalize_label("a\u0000b") to be nothing
+    expect net_idna_label.normalize_label("a b") to be nothing
+end
+
+test "noncharacter and invisible separator code points are rejected"
+    import net_idna_label
+    expect net_idna_label.validate_label("a\uFDD0b") to be no
+    expect net_idna_label.validate_label("a\uFDEFb") to be no
+    expect net_idna_label.validate_label("a\uFFFEb") to be no
+    expect net_idna_label.validate_label("a\uFFFFb") to be no
+    expect net_idna_label.validate_label("a\u200Bb") to be no
+    expect net_idna_label.validate_label("a\u200Cb") to be no
+    expect net_idna_label.validate_label("a\u200Db") to be no
+    expect net_idna_label.validate_label("a\u2060b") to be no
+    expect net_idna_label.validate_label("a\uFEFFb") to be no
+    expect net_idna_label.to_ascii("a\uFDD0b") to be nothing
+    expect net_idna_label.to_ascii("a\uFFFEb") to be nothing
+    expect net_idna_label.to_ascii("a\u200Bb") to be nothing
+    expect net_idna_label.to_ascii("a\u2060b") to be nothing
+    expect net_idna_label.to_unicode("a\uFEFFb") to be nothing
+end
+
+test "hyphen placement and reserved prefix rules are enforced"
+    import net_idna_label
+    expect net_idna_label.validate_label("-") to be no
+    expect net_idna_label.validate_label("--") to be no
+    expect net_idna_label.validate_label("a-") to be no
+    expect net_idna_label.validate_label("-a") to be no
+    expect net_idna_label.validate_label("a--") to be no
+    expect net_idna_label.validate_label("--a") to be no
+    expect net_idna_label.validate_label("ab--") to be no
+    expect net_idna_label.validate_label("ab--cd") to be no
+    expect net_idna_label.validate_label("xy--zz") to be no
+    expect net_idna_label.validate_label("a--b") to be yes
+    expect net_idna_label.validate_label("a-b-c") to be yes
+    expect net_idna_label.validate_label("0--0") to be yes
+    expect net_idna_label.to_ascii("-") to be nothing
+    expect net_idna_label.to_ascii("--") to be nothing
+    expect net_idna_label.to_ascii("a--b") to be "a--b"
+    expect net_idna_label.to_ascii("ab--cd") to be nothing
+    expect net_idna_label.to_ascii("ab--") to be nothing
+    expect net_idna_label.to_ascii("--ab") to be nothing
+    expect net_idna_label.to_unicode("a--b") to be "a--b"
+    expect net_idna_label.normalize_label("a--b") to be "a--b"
+    expect net_idna_label.normalize_label("ab--cd") to be nothing
+end
+
+test "punycode and A-label malformed inputs are rejected"
+    import net_idna_label
+    expect net_idna_label.to_ascii("xn--") to be nothing
+    expect net_idna_label.to_ascii("XN--") to be nothing
+    expect net_idna_label.to_ascii("xn---") to be nothing
+    expect net_idna_label.to_ascii("xn--a-") to be nothing
+    expect net_idna_label.to_ascii("xn--a--") to be nothing
+    expect net_idna_label.to_ascii("xn--*") to be nothing
+    expect net_idna_label.to_ascii("xn--ä") to be nothing
+    expect net_idna_label.to_unicode("xn--") to be nothing
+    expect net_idna_label.to_unicode("XN--") to be nothing
+    expect net_idna_label.to_unicode("xn---") to be nothing
+    expect net_idna_label.to_unicode("xn--a-") to be nothing
+    expect net_idna_label.to_unicode("xn--*") to be nothing
+    expect net_idna_label.validate_label("xn--") to be no
+    expect net_idna_label.validate_label("xn---") to be no
+    expect net_idna_label.validate_label("xn--*") to be no
+    expect net_idna_label.normalize_label("xn--") to be nothing
+    expect net_idna_label.normalize_label("xn--*") to be nothing
+end
+
+test "dot-equivalent separators are hostname delimiters but invalid as labels"
+    import net_idna_label
+    expect net_idna_label.to_ascii("。") to be "."
+    expect net_idna_label.to_ascii("．") to be "."
+    expect net_idna_label.to_ascii("｡") to be "."
+    expect net_idna_label.to_ascii("a。b") to be "a.b"
+    expect net_idna_label.to_ascii("a．b") to be "a.b"
+    expect net_idna_label.to_ascii("a｡b") to be "a.b"
+    expect net_idna_label.to_ascii("a。b。") to be "a.b."
+    expect net_idna_label.to_unicode("a。b。") to be "a.b."
+    expect net_idna_label.validate_label("。") to be no
+    expect net_idna_label.validate_label("．") to be no
+    expect net_idna_label.validate_label("｡") to be no
+    expect net_idna_label.validate_label("a。b") to be no
+    expect net_idna_label.normalize_label("。") to be nothing
+    expect net_idna_label.normalize_label("a。b") to be nothing
+end
+
+test "hostname and label structural edge cases are rejected"
+    import net_idna_label
+    expect net_idna_label.to_ascii(".") to be "."
+    expect net_idna_label.to_unicode(".") to be "."
+    expect net_idna_label.to_ascii("..") to be nothing
+    expect net_idna_label.to_unicode("..") to be nothing
+    expect net_idna_label.to_ascii("a..b") to be nothing
+    expect net_idna_label.to_unicode("a..b") to be nothing
+    expect net_idna_label.to_ascii(".a") to be nothing
+    expect net_idna_label.to_unicode(".a") to be nothing
+    expect net_idna_label.to_ascii("a.") to be "a."
+    expect net_idna_label.to_unicode("a.") to be "a."
+    expect net_idna_label.to_ascii("a.b..") to be nothing
+    expect net_idna_label.to_unicode("a.b..") to be nothing
+    expect net_idna_label.to_ascii("a.b.c") to be "a.b.c"
+    expect net_idna_label.to_unicode("a.b.c") to be "a.b.c"
+    expect net_idna_label.to_ascii("A.B.C") to be "a.b.c"
+    expect net_idna_label.to_unicode("A.B.C") to be "a.b.c"
+    expect net_idna_label.validate_label("a.b") to be no
+    expect net_idna_label.normalize_label("a.b") to be nothing
+end
+
+test "ASCII case mapping and trimming boundaries"
+    import net_idna_label
+    expect net_idna_label.to_ascii("LOCALHOST") to be "localhost"
+    expect net_idna_label.to_ascii("MiXeD123") to be "mixed123"
+    expect net_idna_label.to_unicode("LOCALHOST") to be "localhost"
+    expect net_idna_label.normalize_label("LOCALHOST") to be "localhost"
+    expect net_idna_label.normalize_label("\tLOCALHOST\n") to be "localhost"
+    expect net_idna_label.normalize_label("  münchen  ") to be "xn--mnchen-3ya"
+    expect net_idna_label.normalize_label("   ") to be nothing
+    expect net_idna_label.to_ascii(" leading") to be nothing
+    expect net_idna_label.to_ascii("trailing ") to be nothing
+    expect net_idna_label.to_unicode(" leading") to be nothing
+    expect net_idna_label.validate_label(" leading") to be no
+end
+
+test "numeric and alphanumeric label boundaries"
+    import net_idna_label
+    expect net_idna_label.validate_label("0") to be yes
+    expect net_idna_label.validate_label("9") to be yes
+    expect net_idna_label.validate_label("0-9") to be yes
+    expect net_idna_label.validate_label("123456") to be yes
+    expect net_idna_label.validate_label("000") to be yes
+    expect net_idna_label.to_ascii("0") to be "0"
+    expect net_idna_label.to_ascii("123-456") to be "123-456"
+    expect net_idna_label.to_unicode("123-456") to be "123-456"
+    expect net_idna_label.normalize_label("123-456") to be "123-456"
+    expect net_idna_label.validate_label("63octetlabel012345678901234567890123456789012345678901234567") to be yes
+end
+
+test "unicode casefold and canonicalization edge cases"
+    import net_idna_label
+    expect net_idna_label.to_ascii("ß") to be "xn--zca"
+    expect net_idna_label.to_unicode("xn--zca") to be "ß"
+    expect net_idna_label.to_ascii("ẞ") to be "xn--zca"
+    expect net_idna_label.to_ascii("ς") to be "xn--3xa"
+    expect net_idna_label.to_ascii("Σ") to be "xn--4xa"
+    expect net_idna_label.to_ascii("σ") to be "xn--4xa"
+    expect net_idna_label.to_unicode("xn--3xa") to be "ς"
+    expect net_idna_label.to_unicode("xn--4xa") to be "σ"
+    expect net_idna_label.validate_label("ß") to be yes
+    expect net_idna_label.validate_label("ẞ") to be yes
+    expect net_idna_label.validate_label("ς") to be yes
+    expect net_idna_label.normalize_label("ẞ") to be "xn--zca"
+    expect net_idna_label.normalize_label("ß") to be "xn--zca"
+end
+
+test "invalid compatibility and punctuation-like code points are rejected"
+    import net_idna_label
+    expect net_idna_label.to_ascii("ﬁ") to be nothing
+    expect net_idna_label.to_ascii("ﬀ") to be nothing
+    expect net_idna_label.to_ascii("Ⅰ") to be nothing
+    expect net_idna_label.to_ascii("ⓐ") to be nothing
+    expect net_idna_label.to_ascii("⒈") to be nothing
+    expect net_idna_label.to_ascii("。label") to be nothing
+    expect net_idna_label.to_ascii("label。") to be "label."
+    expect net_idna_label.validate_label("ﬁ") to be no
+    expect net_idna_label.validate_label("Ⅰ") to be no
+    expect net_idna_label.validate_label("ⓐ") to be no
+    expect net_idna_label.normalize_label("ﬁ") to be nothing
+end
+
+test "type and empty-input error paths"
+    import net_idna_label
+    expect net_idna_label.validate_label("") to be no
+    expect net_idna_label.validate_label(nothing) to be no
+    expect net_idna_label.validate_label(0) to be no
+    expect net_idna_label.validate_label(yes) to be no
+    expect net_idna_label.to_ascii("") to be nothing
+    expect net_idna_label.to_ascii(nothing) to be nothing
+    expect net_idna_label.to_ascii(0) to be nothing
+    expect net_idna_label.to_ascii(no) to be nothing
+    expect net_idna_label.to_unicode("") to be nothing
+    expect net_idna_label.to_unicode(nothing) to be nothing
+    expect net_idna_label.to_unicode(1) to be nothing
+    expect net_idna_label.to_unicode(yes) to be nothing
+    expect net_idna_label.normalize_label("") to be nothing
+    expect net_idna_label.normalize_label(nothing) to be nothing
+    expect net_idna_label.normalize_label(1) to be nothing
+    expect net_idna_label.normalize_label(no) to be nothing
+end
+
+test "hostname length boundaries around 253 ASCII octets"
+    import net_idna_label
+    set h63 to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    set h62 to text.slice(h63, 0, 62)
+    set h61 to text.slice(h63, 0, 61)
+    set name253 to h63 + "." + h63 + "." + h63 + "." + h61
+    set name254 to h63 + "." + h63 + "." + h63 + "." + h62
+    set name255 to h63 + "." + h63 + "." + h63 + "." + h63
+    expect length(name253) to be 253
+    expect length(name254) to be 254
+    expect length(name255) to be 255
+    expect net_idna_label.to_ascii(name253) to be name253
+    expect net_idna_label.to_ascii(name253 + ".") to be name253 + "."
+    expect net_idna_label.to_unicode(name253) to be name253
+    expect net_idna_label.to_unicode(name253 + ".") to be name253 + "."
+    expect net_idna_label.to_ascii(name254) to be nothing
+    expect net_idna_label.to_unicode(name254) to be nothing
+    expect net_idna_label.to_ascii(name255) to be nothing
+    expect net_idna_label.to_unicode(name255) to be nothing
+end
+
+test "unicode hostnames enforce ASCII length after IDNA encoding"
+    import net_idna_label
+    set u_label to "bücher"
+    set u_name to u_label + "." + u_label + "." + u_label + "." + u_label
+    set u_ascii to net_idna_label.to_ascii(u_name)
+    expect u_ascii to be "xn--bcher-kva.xn--bcher-kva.xn--bcher-kva.xn--bcher-kva"
+    expect net_idna_label.to_unicode(u_ascii) to be "bücher.bücher.bücher.bücher"
+    set long63 to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    set long61 to text.slice(long63, 0, 61)
+    set unicode_tail to "münchen"
+    set unicode_name_253 to long63 + "." + long63 + "." + long63 + "." + long61
+    expect net_idna_label.to_ascii(unicode_name_253) to be unicode_name_253
+    set encoded_tail to net_idna_label.to_ascii(unicode_tail)
+    set unicode_name_ascii to long63 + "." + long63 + "." + long63 + "." + encoded_tail
+    expect net_idna_label.to_ascii(long63 + "." + long63 + "." + long63 + "." + unicode_tail) to be unicode_name_ascii
+    expect length(unicode_name_ascii) < 253 to be yes
+    expect net_idna_label.to_unicode(unicode_name_ascii) to be long63 + "." + long63 + "." + long63 + "." + unicode_tail
+end
+
+test "mixed-script and symbol labels are rejected"
+    import net_idna_label
+    expect net_idna_label.validate_label("latin\u05D0") to be no
+    expect net_idna_label.validate_label("hello\u30FC") to be yes
+    expect net_idna_label.to_ascii("hello\u30FC") to be "xn--hello-614d"
+    expect net_idna_label.validate_label("1\u0661") to be no
+    expect net_idna_label.validate_label("\u2603") to be no
+    expect net_idna_label.validate_label("\u2764") to be no
+    expect net_idna_label.to_ascii("latin\u05D0") to be nothing
+    expect net_idna_label.to_ascii("1\u0661") to be nothing
+    expect net_idna_label.to_unicode("latin\u05D0") to be nothing
+    expect net_idna_label.normalize_label("latin\u05D0") to be nothing
+end
