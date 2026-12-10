@@ -1,11 +1,73 @@
+// ai_bleu_score — pure Redblue BLEU (Bilingual Evaluation Understudy) metric.
+//
+// The public surface is ngram_counts, modified_precision, brevity_penalty,
+// bleu_score, and sentence_bleu. BLEU semantics follow Papineni et al. (2002)
+// and the conventions used by NLTK nltk.translate.bleu_score (Apache-2.0) and
+// sacrebleu (Apache-2.0). Every helper local is prefixed so a nested call
+// cannot overwrite a caller binding.
+//
+// Hardening:
+//   * All numeric inputs are checked for finiteness before any comparison,
+//     division, logarithm, or exponentiation, so NaN and infinity are rejected
+//     instead of leaking through the metric.
+//   * n-gram orders and lists are bounded so a single call cannot drive an
+//     unbounded allocation.
+//   * Internal n-gram matching uses length-prefixed canonical keys, so token
+//     lists whose tokens contain the display separator cannot collide and
+//     produce a false precision match.
+//   * Empty or malformed references fail through Redblue's try/catch path
+//     rather than silently degrading a score.
 module ai_bleu_score
     constant SPLIT_PATTERN to "\\s+"
     constant DEFAULT_MAX_N to 4
     constant FLOOR_EPSILON to 0.000000001
+    constant MAX_ORDER to 1024
+    constant MAX_TOKENS to 1000000
+    constant MAX_TEXT_CHARS to 16000000
 
     to _bleu_fail(reason)
         assert(no, "ai_bleu_score: " + reason)
         give back nothing
+    end
+
+    to _bleu_is_finite(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _bleu_number(value, label)
+        if is_number(value) then
+            if not _bleu_is_finite(value) then
+                _bleu_fail(label + " must be a finite number")
+            end
+            give back value
+        end
+        if is_text(value) then
+            set bleu_n_ok to no
+            set bleu_n_out to 0
+            try
+                set bleu_n_out to to_number(value)
+                set bleu_n_ok to yes
+            catch problem
+                set bleu_n_ok to no
+            end
+            if bleu_n_ok then
+                if _bleu_is_finite(bleu_n_out) then
+                    give back bleu_n_out
+                end
+            end
+            _bleu_fail(label + " must be a finite number")
+        end
+        _bleu_fail(label + " must be a number")
+        give back 0
     end
 
     to _bleu_options(value)
@@ -53,11 +115,8 @@ module ai_bleu_score
     end
 
     to _bleu_order(value, label)
-        if value is nothing then
-            _bleu_fail(label + " must be a whole number")
-        end
-        if not is_number(value) then
-            _bleu_fail(label + " must be a whole number")
+        if not _bleu_is_finite(value) then
+            _bleu_fail(label + " must be a finite whole number")
         end
         if value % 1 is not 0 then
             _bleu_fail(label + " must be a whole number")
@@ -65,12 +124,15 @@ module ai_bleu_score
         if value < 1 then
             _bleu_fail(label + " must be at least 1")
         end
+        if value > MAX_ORDER then
+            _bleu_fail(label + " must be at most " + to_text(MAX_ORDER))
+        end
         give back value
     end
 
     to _bleu_length(value, label)
-        if not is_number(value) then
-            _bleu_fail(label + " must be a number")
+        if not _bleu_is_finite(value) then
+            _bleu_fail(label + " must be a finite number")
         end
         if value < 0 then
             _bleu_fail(label + " must not be negative")
@@ -83,6 +145,9 @@ module ai_bleu_score
         set bleu_t_lower to _bleu_lowercase(bleu_t_opts)
         set bleu_t_raw to []
         if is_text(value) then
+            if length(value) > MAX_TEXT_CHARS then
+                _bleu_fail(label + " must be at most " + to_text(MAX_TEXT_CHARS) + " characters")
+            end
             set bleu_t_raw to regex.split(value, SPLIT_PATTERN)
         else if is_list(value) then
             for each bleu_t_item in value
@@ -93,6 +158,9 @@ module ai_bleu_score
             end
         else
             _bleu_fail(label + " must be text or a list of text tokens")
+        end
+        if length(bleu_t_raw) > MAX_TOKENS then
+            _bleu_fail(label + " must contain at most " + to_text(MAX_TOKENS) + " tokens")
         end
         set bleu_t_out to []
         for each bleu_t_token in bleu_t_raw
@@ -110,7 +178,11 @@ module ai_bleu_score
     to _bleu_references(value, options)
         set bleu_r_opts to _bleu_options(options)
         if is_text(value) then
-            give back [_bleu_tokens(value, bleu_r_opts, "reference")]
+            set bleu_r_tokens to _bleu_tokens(value, bleu_r_opts, "reference")
+            if length(bleu_r_tokens) is 0 then
+                _bleu_fail("reference must not be empty")
+            end
+            give back [bleu_r_tokens]
         end
         if not is_list(value) then
             _bleu_fail("references must be text or a list of references")
@@ -134,9 +206,21 @@ module ai_bleu_score
         end
         set bleu_r_out to []
         for each bleu_r_item in value
-            set bleu_r_out to push(bleu_r_out, _bleu_tokens(bleu_r_item, bleu_r_opts, "reference"))
+            set bleu_r_tokens to _bleu_tokens(bleu_r_item, bleu_r_opts, "reference")
+            if length(bleu_r_tokens) is 0 then
+                _bleu_fail("reference must not be empty")
+            end
+            set bleu_r_out to push(bleu_r_out, bleu_r_tokens)
         end
         give back bleu_r_out
+    end
+
+    to _bleu_ngram_key(parts)
+        set bleu_k_key to ""
+        for each bleu_k_part in parts
+            set bleu_k_key to bleu_k_key + to_text(length(bleu_k_part)) + ":" + bleu_k_part + "|"
+        end
+        give back bleu_k_key
     end
 
     to _bleu_ngram_list(tokens, size, joiner)
@@ -162,6 +246,29 @@ module ai_bleu_score
         give back bleu_ng_out
     end
 
+    to _bleu_ngram_keys(tokens, size)
+        set bleu_nk_out to []
+        set bleu_nk_total to length(tokens)
+        if size < 1 then
+            give back bleu_nk_out
+        end
+        if size > bleu_nk_total then
+            give back bleu_nk_out
+        end
+        set bleu_nk_index to 0
+        while bleu_nk_index + size <= bleu_nk_total
+            set bleu_nk_parts to []
+            set bleu_nk_offset to 0
+            while bleu_nk_offset < size
+                set bleu_nk_parts to push(bleu_nk_parts, tokens[bleu_nk_index + bleu_nk_offset])
+                set bleu_nk_offset to bleu_nk_offset + 1
+            end
+            set bleu_nk_out to push(bleu_nk_out, _bleu_ngram_key(bleu_nk_parts))
+            set bleu_nk_index to bleu_nk_index + 1
+        end
+        give back bleu_nk_out
+    end
+
     to _bleu_count_map(ngrams)
         set bleu_cm_counts to collections.defaultdict(0)
         for each bleu_cm_gram in ngrams
@@ -174,7 +281,7 @@ module ai_bleu_score
     to _bleu_max_reference_counts(reference_tokens_list, size)
         set bleu_mr_max to collections.defaultdict(0)
         for each bleu_mr_ref in reference_tokens_list
-            set bleu_mr_counts to _bleu_count_map(_bleu_ngram_list(bleu_mr_ref, size, " "))
+            set bleu_mr_counts to _bleu_count_map(_bleu_ngram_keys(bleu_mr_ref, size))
             for each bleu_mr_entry in bleu_mr_counts.entries
                 set bleu_mr_existing to collections.get(bleu_mr_max, bleu_mr_entry[0])
                 if bleu_mr_entry[1] > bleu_mr_existing.value then
@@ -186,7 +293,7 @@ module ai_bleu_score
     end
 
     to _bleu_precision_counts(candidate_tokens, reference_tokens_list, size)
-        set bleu_pc_candidate to _bleu_ngram_list(candidate_tokens, size, " ")
+        set bleu_pc_candidate to _bleu_ngram_keys(candidate_tokens, size)
         set bleu_pc_total to length(bleu_pc_candidate)
         if bleu_pc_total is 0 then
             give back {matches: 0, total: 0}
@@ -268,18 +375,15 @@ module ai_bleu_score
         end
         set bleu_w_total to 0
         for each bleu_w_item in bleu_w_raw
-            set bleu_w_value to bleu_w_item
-            if is_text(bleu_w_value) then
-                set bleu_w_value to to_number(bleu_w_value)
-            end
-            if not is_number(bleu_w_value) then
-                _bleu_fail("weights must be numbers")
-            end
+            set bleu_w_value to _bleu_number(bleu_w_item, "weights")
             if bleu_w_value < 0 then
                 _bleu_fail("weights must not be negative")
             end
             set bleu_w_out to push(bleu_w_out, bleu_w_value)
             set bleu_w_total to bleu_w_total + bleu_w_value
+        end
+        if not _bleu_is_finite(bleu_w_total) then
+            _bleu_fail("weights must sum to a finite positive value")
         end
         if bleu_w_total <= 0 then
             _bleu_fail("weights must sum to a positive value")
