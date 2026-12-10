@@ -183,3 +183,74 @@ during the Slice 3 canonical-layout pass:
   package style rather than being swept.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Re-verification pass (Slice 3 hardening)
+
+The pre-existing Slice 3 source and suites were re-run through
+`ops-core/verify.sh net_uri_parse target-repo` from the ops workspace root:
+every original test file passed unchanged, so no source behavior was modified
+and nothing was deleted. One additional canonical `.rbl` suite was added to
+close remaining coverage gaps:
+
+- `tests/net_uri_parse_slice3_additional_test.rbl` (9 tests, exit 0):
+  - query decoding of empty names and values, empty-key record entries,
+    bare-value `=`, literal `;`, embedded `=`, repeated `&`, and `+` versus
+    `%2B` distinctions;
+  - percent canonicalization across scheme-relative hosts, user-info, path,
+    query, fragment, double-encoded `%2541`, and uppercase reserved escapes;
+  - default-port folding with leading-zero spellings for every supported
+    scheme (`http`, `https`, `ftp`, `ws`, `wss`), port `0`, and non-default
+    ports preserved;
+  - IPv6 embedded IPv4 with a zone identifier, full eight-group embedded
+    forms, IPvFuture punctuation, and malformed zone/IPv4/IPvFuture failures;
+  - present-but-empty `?`/`#` components staying distinct from absent ones and
+    surviving normalization;
+  - reference-join replacement/inheritance ordering, empty path merge,
+    fragment-only, absolute replacement, and root clamping over relative bases;
+  - `normalize_uri` accepting a parsed record with the same result as text and
+    staying idempotent;
+  - two deterministic seeded fuzzers (400 parse/normalize cases and 300 join
+    cases) asserting accepted results reparse to a stable `href`, normalize
+    idempotently, and reuse a fixed Park-Miller generator with no failures.
+
+Verification for this pass:
+
+- `bash ops-core/verify.sh net_uri_parse target-repo`: exit 0,
+  `[PASS] Package 'net_uri_parse' passed delta verification (6 test file(s)).`
+- `rb lint tests/net_uri_parse_slice3_additional_test.rbl`: exit 0.
+- No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Final Slice 3 hardening pass
+
+The package was re-inspected and the full existing suite re-run without
+modifying or deleting any working source behavior. One more canonical `.rbl`
+suite closed the remaining coverage gaps:
+
+- `tests/net_uri_parse_slice3_final_test.rbl` (8 tests, exit 0):
+  - percent-encoded control and invalid-UTF-8 bytes in paths stay encoded,
+    parse and round-trip unchanged, uppercase consistently on normalization,
+    and remain idempotent; unreserved and dot-segment escapes still decode and
+    collapse;
+  - query decoding of NUL, tab/CR/LF, multi-byte Unicode, nested `%25`
+    escapes, reserved separators, and mixed bare/empty/duplicate names;
+  - 400-zero leading port spellings at `0`, `65535`, empty, and out-of-range
+    `65536`/`99999` boundaries for both reg-name and IPv6 authorities;
+  - reference joining that replaces fragments, inherits queries, distinguishes
+    empty `?`/`#`, applies authority replacement, and clamps excess parents;
+  - scheme grammar boundaries for empty opaque paths, embedded colons,
+    colon-only or colon-bearing relative paths, and relative normalization;
+  - IPv6 embedded IPv4 with zone identifiers, empty ports, case folding, and
+    rejection of truncated or punctuated zones;
+  - `format_uri` on partial records, raw-authority precedence, the
+    double-slash guard, scheme-only output, and the empty record;
+  - a 500-case deterministic Park-Miller fuzz corpus asserting every accepted
+    parse re-serializes and reparses to a stable `href`, and normalization is
+    idempotent.
+
+Verification for this pass:
+
+- `bash ops-core/verify.sh net_uri_parse target-repo`: exit 0,
+  `[PASS] Package 'net_uri_parse' passed delta verification (7 test file(s)).`
+  (156 tests across all suites: 11 + 12 + 9 + 8 + 4 + 5 + 110, all passing.)
+- `rb test tests/net_uri_parse_slice3_final_test.rbl`: 8/8 passing, exit 0.
+- No `[BLOCKED_BY_CORE]` items were encountered.
