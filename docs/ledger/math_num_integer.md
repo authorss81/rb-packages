@@ -281,3 +281,75 @@ extended-Euclid implementation, the Fibonacci gcd identity, and the prime
 factorisation `2^53 - 1 = 6361 * 69431 * 20394401`. This package remains an
 original pure Redblue implementation with no copied upstream source code and
 no FFI.
+
+# math_num_integer — Slice 2 Compliance Addendum
+
+Package: `packages/math_num_integer` (pkg-math-186)
+Concept: `math_math_num_integer`
+
+Scope: additional Slice 2 hardening for remaining edge cases, malformed
+inputs, specification compliance, and deterministic stress. No earlier test
+file, public API, valid-input result, or documented error path was removed or
+weakened. The package remains pure Redblue with no C/Rust FFI, native shims,
+external processes, placeholders, or TODOs.
+
+## Source change
+
+`src/math_num_integer.rbl` (mirrored byte-for-byte by
+`src/math_num_integer.rb`) now hardens the internal decimal-to-number
+conversion used by `lcm`, `gcd_lcm`, and `extended_gcd`:
+
+- after the existing safe-range check, the converted number is passed through
+  `_mni_is_finite`;
+- the converted number is required to be a whole number before being returned;
+- the returned value is normalised so a negative zero can never escape the
+  conversion boundary.
+
+The guards are defensive and do not change any result for valid safe-range
+integers or any previously documented failure diagnostic. The new checks only
+run after the existing range check, so overflow messages are unchanged.
+
+## New test suite
+
+`tests/math_num_integer_slice2_compliance_test.rbl` — 8 tests:
+
+- modulus `1` and `-1` always return `0`, modulus `2` accepts only odd
+  residues, and all even residues are rejected;
+- unit and zero identities at both safe-range boundaries for `gcd`, `lcm`,
+  `gcd_lcm`, and `is_coprime`;
+- extended-gcd orientation for `(1, 0)`, `(0, 1)`, `(-1, 0)`, `(0, -1)`, and
+  `(0, 0)`, plus exact decimal Bezout reconstruction for `(1, 1)`;
+- exact decimal Bezout reconstruction over near-ceiling signed pairs,
+  including pinned coefficients for `(2^53 - 1, 7)` and `(2^53 - 1, -3)`;
+- safe-ceiling lcm factor acceptance for `6361`, `69431`, and `20394401`,
+  overflow rejection for the ceiling/even and ceiling-neighbour products, and
+  acceptance of exact high shared-power multiples;
+- composite-modulus inverse references for `120`, `1000`, and `1009`, signed
+  residue round trips, negative-modulus equivalence, product identity, and
+  non-invertible/zero-modulus rejection;
+- out-of-range and fractional rejection through all six public entry points
+  with post-error recovery;
+- 25 rounds of interleaved lcm-overflow, non-invertible-inverse, and
+  fractional-gcd failures followed by valid results, confirming no state
+  corruption.
+
+## Verification
+
+- `bash ops-core/verify.sh math_num_integer target-repo` (run from the ops
+  workspace root): exit 0,
+  `[PASS] Package 'math_num_integer' passed delta verification (16 test file(s))`.
+- Test totals: 177/177 passing across the original 45-test `.rb` suite, its
+  canonical 45-test `.rbl` mirror, the preserved Slice 2/Slice 3 suites, and
+  the 8 new compliance tests.
+- `rb lint` on the canonical source and all `.rbl` suites: exit 0.
+- `rb format --check` on the canonical source and all `.rbl` suites: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution (Slice 2 Compliance)
+
+The gcd, lcm, and extended-gcd semantics continue to follow the battle-proven
+`num-integer` crate (MIT OR Apache-2.0),
+https://github.com/rust-num/num-integer. Reference inverses and Bezout
+coefficients were independently generated with Python's `math.gcd` and an
+independent extended-Euclid implementation. This package remains an original
+pure Redblue implementation with no copied upstream source code and no FFI.

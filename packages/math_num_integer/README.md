@@ -131,6 +131,7 @@ rb test tests/math_num_integer_stress_test.rbl
 rb test tests/math_num_integer_edge_test.rbl
 rb test tests/math_num_integer_slice2_hardening_test.rbl
 rb test tests/math_num_integer_slice2_extra_test.rbl
+rb test tests/math_num_integer_slice2_compliance_test.rbl
 rb test tests/math_num_integer_slice3_edge_test.rbl
 rb test tests/math_num_integer_slice3_hardening_extra_test.rbl
 rb test tests/math_num_integer_slice3_malformed_test.rbl
@@ -139,6 +140,13 @@ rb test tests/math_num_integer_slice3_stress_test.rbl
 rb test tests/math_num_integer_slice3_adversarial_test.rbl
 rb test tests/math_num_integer_slice3_contract_test.rbl
 ```
+
+The Slice 2 compliance suite adds modulus-one and modulus-two inverse
+semantics, unit and zero identities at the safe ceiling, extended-gcd unit and
+zero orientations, exact near-ceiling Bezout reconstruction, safe-ceiling lcm
+factor acceptance and overflow rejection, composite-modulus inverse references
+with signed residues, malformed boundary and fractional rejection across every
+entry point, and interleaved failure recovery.
 
 The Slice 3 suites add safe-ceiling factorisation, power-of-two,
 lcm accept/reject, negation-identity, modular-inverse range, malformed-payload,

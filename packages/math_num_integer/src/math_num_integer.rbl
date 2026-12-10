@@ -67,7 +67,14 @@ module math_num_integer
         if value > _mni_dec_safe_max or value < _mni_dec_zero - _mni_dec_safe_max then
             _mni_fail(label + " exceeds the safe integer range")
         end
-        give back decimal.to_number(value)
+        set mni_dtn_number to decimal.to_number(value)
+        if not _mni_is_finite(mni_dtn_number) then
+            _mni_fail(label + " must be a finite number")
+        end
+        if mni_dtn_number is not math.floor(mni_dtn_number) then
+            _mni_fail(label + " must be a whole number")
+        end
+        give back _mni_normalize_zero(mni_dtn_number)
     end
     to _mni_gcd_positive(first, second)
         set mni_gp_a to _mni_abs(first)
