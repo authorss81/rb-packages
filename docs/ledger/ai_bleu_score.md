@@ -263,6 +263,38 @@ paths not covered by the earlier suites:
 - No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
   needed.
 
+## Fifth pass (final edge audit)
+
+- Added `tests/ai_bleu_score_slice3_fifth_pass_test.rbl` (8 tests, additive).
+  The suite pins remaining input-shape paths not exercised by the earlier
+  suites:
+  - omitted and explicit `nothing` n-gram orders falling back to unigrams for
+    both `ngram_counts` and `modified_precision`, including the options-record
+    overload and the fourth-argument options form
+  - canonical option keys (`max_n`, `weights`) taking precedence over their
+    aliases even when the canonical key holds `nothing`, so the documented
+    default wins instead of a sibling alias
+  - separators that look like regular-expression syntax (`$`, `.`, `|+*`)
+    being joined literally at display time and not affecting internal
+    length-prefixed precision keys
+  - token-list entries containing internal spaces or tabs staying single
+    tokens after edge trimming, and therefore not matching two separate tokens
+  - token-only options (`lowercase`, `separator`, `smoothing`, `max_n`) being
+    accepted and ignored on the numeric `brevity_penalty` fast path
+  - the full smoothing spelling table (`0`/`1`/`2`, `method0`/`method1`/
+    `method2`, `addone`, mixed case/whitespace) plus rejection of decimal,
+    negative, exponent, and spaced numeric spellings
+  - tokens shaped like internal canonical keys (`1:a`, `2:b|`) counting and
+    matching exactly without colliding
+  - signed-zero (`-0.0`) numeric brevity lengths behaving exactly like zero
+- No source behavior changed in this pass; both byte-identical source files
+  remain untouched.
+- Final gate: `ops-core/verify.sh ai_bleu_score target-repo` exits 0 with
+  17 test files and 170 tests passing. `rb lint` passes for the source and the
+  new test file.
+- No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
+  needed.
+
 ## Known limitations
 
 - `ngram_counts` displays n-grams by joining tokens with the configured
