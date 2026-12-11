@@ -199,3 +199,42 @@ adds defense-in-depth checks around A-label decoding and another canonical
   `[PASS] Package 'net_idna_label' passed delta verification (5 test file(s)).`
 
 Version bumped to `0.2.2`. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Auto-remediation residual verification
+
+The auto-remediation pass re-ran `ops-core/verify.sh` against the committed
+Slice 2 work. The source, all four public APIs, and every earlier test already
+passed, so no working code or expectation was removed or rewritten. One
+canonical `.rbl` suite was added to lock in residual separator, hyphen, case
+mapping, mixed-name, and trimming behavior that the earlier suites covered only
+indirectly.
+
+`tests/net_idna_label_slice2_residual_edge_test.rbl` (5 tests) adds:
+
+- UTS46 dot-equivalent separators adjacent to a root dot, including ideographic
+  and fullwidth separators, mixed ASCII/fullwidth names, trailing-root
+  preservation, and uniform rejection of leading, doubled, and mixed empty
+  labels.
+- Hyphen and reserved positions 3 and 4 around Unicode labels and A-labels,
+  including uppercase reserved forms, interior `--` acceptance, and rejection of
+  non-canonical `xn--` hyphen variants and mixed names.
+- Greek sigma final/non-final UTS46 case mapping (`Σ`, `σ`, `ς`) with canonical
+  A-label round-tripping, normalization, and hostname composition, plus
+  rejection of the Turkish dotted capital `İ`, which maps through a combining
+  mark.
+- Mixed A-label/U-label hostnames with mixed case, dot-equivalent separators,
+  and trailing roots, checked for idempotent `to_ascii` and
+  `ascii -> unicode -> ascii` stability.
+- Surrounding-whitespace trimming for sigma and international labels while
+  embedded whitespace, embedded separators, and zero-width controls remain
+  rejected.
+
+### Verification
+
+- `rb test tests/net_idna_label_slice2_residual_edge_test.rbl`: 5/5 passing,
+  exit 0.
+- `rb lint tests/net_idna_label_slice2_residual_edge_test.rbl`: exit 0.
+- `bash ops-core/verify.sh net_idna_label target-repo`: exit 0,
+  `[PASS] Package 'net_idna_label' passed delta verification (6 test file(s)).`
+
+Version bumped to `0.2.3`. No `[BLOCKED_BY_CORE]` condition was encountered.
