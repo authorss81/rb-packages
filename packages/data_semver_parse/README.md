@@ -154,7 +154,9 @@ expect data_semver_parse.semver_max_satisfying(["1.2.3"], "^2") to be nothing
 - Exactly three core components are required for a version; ranges accept
   partial versions and wildcard components.
 - A version may be at most 4096 characters, a range at most 16384 characters,
-  and a comparator set at most 1024 tokens or 1024 expanded comparators.
+  and a range may expand to at most 1024 comparators in total across all
+  `||` branches (each comparator set is also limited to 1024 tokens).
+- Pre-release and build metadata each contain at most 1024 identifiers.
 - `semver_sort` and `semver_max_satisfying` accept at most 100000 versions and
   at most 131072 characters in total; larger lists raise a catchable error
   before any version is parsed. Every list entry, including numeric record
@@ -162,11 +164,15 @@ expect data_semver_parse.semver_max_satisfying(["1.2.3"], "^2") to be nothing
   scanning and cached pre-release bytes so long identifiers stay linear rather
   than quadratic.
 - A version record's expanded `prerelease` and `build` lists must join to at
-  most 4096 characters and contain at most 4096 list entries; expansion is
+  most 4096 characters and contain at most 1024 list entries; expansion is
   bounded before the joined text is built.
 - Comparator operators are strict: `==1.2.3` and `=1.2.3` are accepted, but
   doubled operator forms such as `<==1.2.3`, `>==1.2.3`, and `===1.2.3` are
-  rejected.
+  rejected, as are mixed spellings such as `~=1.2.3` and `^=1.2.3`.
+- Partial upper bounds follow npm and carry an implicit `-0` pre-release
+  ceiling, so `<1.2` expands to `<1.2.0-0`. A `||` union containing an
+  any-version branch (`*`, `x`, `X`, or an empty branch) collapses to that
+  unconstrained branch, which does not admit pre-release versions by itself.
 - Pre-release identifiers may contain ASCII letters, digits, and hyphens, but
   no empty identifiers or leading zeros in numeric identifiers.
 - Build metadata follows the same character rules and is ignored by

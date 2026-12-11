@@ -5,6 +5,7 @@ module data_semver_parse
     constant DSP_MAX_RANGE_LENGTH to 16384
     constant DSP_MAX_COMPARATORS to 1024
     constant DSP_MAX_VERSION_LENGTH to 4096
+    constant DSP_MAX_IDENTIFIERS to 1024
     constant DSP_MAX_VERSION_LIST to 100000
     constant DSP_MAX_VERSION_LIST_CHARS to 131072
     to _dsp_fail(reason)
@@ -66,6 +67,12 @@ module data_semver_parse
             give back yes
         end
         if byte is 45 then
+            give back yes
+        end
+        give back no
+    end
+    to _dsp_is_operator_byte(byte)
+        if byte is 61 or byte is 60 or byte is 62 or byte is 126 or byte is 94 then
             give back yes
         end
         give back no
@@ -257,6 +264,9 @@ module data_semver_parse
     end
     to _dsp_parse_prerelease(value)
         set dsp_prerelease_parts to text.split(value, ".")
+        if length(dsp_prerelease_parts) > DSP_MAX_IDENTIFIERS then
+            _dsp_fail("prerelease must not have more than 1024 identifiers")
+        end
         set dsp_prerelease_texts to []
         set dsp_prerelease_values to []
         set dsp_prerelease_numeric to []
@@ -286,6 +296,9 @@ module data_semver_parse
     end
     to _dsp_parse_build(value)
         set dsp_build_parts to text.split(value, ".")
+        if length(dsp_build_parts) > DSP_MAX_IDENTIFIERS then
+            _dsp_fail("build metadata must not have more than 1024 identifiers")
+        end
         set dsp_build_texts to []
         for each dsp_build_part in dsp_build_parts
             if dsp_build_part is "" then
@@ -370,8 +383,8 @@ module data_semver_parse
         give back {major: _dsp_number_if_safe(dsp_parse_major_text), minor: _dsp_number_if_safe(dsp_parse_minor_text), patch: _dsp_number_if_safe(dsp_parse_patch_text), major_text: dsp_parse_major_text, minor_text: dsp_parse_minor_text, patch_text: dsp_parse_patch_text, prerelease: dsp_parse_prerelease_texts, prerelease_ids: dsp_parse_prerelease_values, prerelease_numeric: dsp_parse_prerelease_numeric, prerelease_bytes: dsp_parse_prerelease_bytes, prerelease_text: dsp_parse_split.prerelease_text, build: dsp_parse_build_texts, build_text: dsp_parse_split.build_text, original: dsp_parse_source, text: dsp_parse_canonical, version: dsp_parse_canonical}
     end
     to _dsp_record_join_identifiers(items, label)
-        if length(items) > DSP_MAX_VERSION_LENGTH then
-            _dsp_fail(label + " must not exceed 4096 characters")
+        if length(items) > DSP_MAX_IDENTIFIERS then
+            _dsp_fail(label + " must not have more than 1024 identifiers")
         end
         set dsp_rji_parts to []
         set dsp_rji_chars to 0
@@ -729,8 +742,16 @@ module data_semver_parse
         set dsp_lower_prerelease to ""
         if _dsp_partial_is_full(partial) then
             set dsp_lower_prerelease to partial.prerelease_text
+        else if op is "<" then
+            set dsp_lower_prerelease to "0"
         end
         give back _dsp_comparator(op, partial.major, dsp_lower_minor, dsp_lower_patch, dsp_lower_prerelease)
+    end
+    to _dsp_bound_prerelease(op)
+        if op is "<" then
+            give back "0"
+        end
+        give back ""
     end
     to _dsp_impossible_comparator()
         give back {op: "impossible", version: _dsp_full_version("0", "0", "0", "")}
@@ -748,11 +769,11 @@ module data_semver_parse
             end
             give back nothing
         end
-        give back _dsp_comparator(op, _dsp_increment_text(major), "0", "0", "")
+        give back _dsp_comparator(op, _dsp_increment_text(major), "0", "0", _dsp_bound_prerelease(op))
     end
     to _dsp_next_minor_comparator(op, major, minor)
         if minor is not DSP_U64_MAX_TEXT then
-            give back _dsp_comparator(op, major, _dsp_increment_text(minor), "0", "")
+            give back _dsp_comparator(op, major, _dsp_increment_text(minor), "0", _dsp_bound_prerelease(op))
         end
         if major is DSP_U64_MAX_TEXT then
             if op is ">=" then
@@ -760,14 +781,14 @@ module data_semver_parse
             end
             give back nothing
         end
-        give back _dsp_comparator(op, _dsp_increment_text(major), "0", "0", "")
+        give back _dsp_comparator(op, _dsp_increment_text(major), "0", "0", _dsp_bound_prerelease(op))
     end
     to _dsp_next_patch_comparator(op, major, minor, patch)
         if patch is not DSP_U64_MAX_TEXT then
-            give back _dsp_comparator(op, major, minor, _dsp_increment_text(patch), "")
+            give back _dsp_comparator(op, major, minor, _dsp_increment_text(patch), _dsp_bound_prerelease(op))
         end
         if minor is not DSP_U64_MAX_TEXT then
-            give back _dsp_comparator(op, major, _dsp_increment_text(minor), "0", "")
+            give back _dsp_comparator(op, major, _dsp_increment_text(minor), "0", _dsp_bound_prerelease(op))
         end
         if major is DSP_U64_MAX_TEXT then
             if op is ">=" then
@@ -775,7 +796,7 @@ module data_semver_parse
             end
             give back nothing
         end
-        give back _dsp_comparator(op, _dsp_increment_text(major), "0", "0", "")
+        give back _dsp_comparator(op, _dsp_increment_text(major), "0", "0", _dsp_bound_prerelease(op))
     end
     to _dsp_expand_comparator(op, partial)
         if _dsp_partial_is_any(partial) then
@@ -925,8 +946,9 @@ module data_semver_parse
             set dsp_token_body to text.slice(token, 1, length(token) - 1)
         end
         set dsp_token_body to _dsp_trim_ascii(dsp_token_body)
-        if starts_with(dsp_token_body, "=") then
-            if dsp_token_op is "<=" or dsp_token_op is ">=" or dsp_token_op is "=" then
+        if length(dsp_token_body) > 0 then
+            set dsp_token_body_bytes to bytes.from_text(dsp_token_body)
+            if _dsp_is_operator_byte(dsp_token_body_bytes[0]) then
                 _dsp_fail("range comparator '" + _dsp_error_token(token) + "' has an invalid operator")
             end
         end
@@ -1089,14 +1111,24 @@ module data_semver_parse
             give back [dsp_range_set]
         end
         set dsp_range_sets to []
+        set dsp_range_comparator_count to 0
         for each dsp_range_part in dsp_range_parts
             set dsp_range_set to _dsp_parse_comparator_set(dsp_range_part)
+            set dsp_range_comparator_count to dsp_range_comparator_count + length(dsp_range_set)
+            if dsp_range_comparator_count > DSP_MAX_COMPARATORS then
+                _dsp_fail("range must not contain more than 1024 comparators")
+            end
             if _dsp_branch_is_consistent(dsp_range_set) then
                 append("dsp_range_sets", dsp_range_set)
             end
         end
         if length(dsp_range_sets) is 0 then
             _dsp_fail("range is contradictory")
+        end
+        for each dsp_range_any_set in dsp_range_sets
+            if length(dsp_range_any_set) is 0 then
+                give back [[]]
+            end
         end
         give back dsp_range_sets
     end
