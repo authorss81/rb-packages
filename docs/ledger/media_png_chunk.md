@@ -108,6 +108,11 @@ Attribution and upstream references live in `rb.toml`.
   indexed palette/tRNS capacity at 8-bit and 16-entry capacity at 4-bit, a
   corrupt IDAT CRC under strict and deferred modes, and a corrupt IHDR CRC
   across default, strict and deferred header/file parsing).
+- `tests/media_png_chunk_slice3_ascii_boundary_test.rbl` — additive Slice 3
+  ASCII boundary suite (3 tests: every ASCII letter in each legal chunk-type
+  position, rejection of every lowercase reserved-bit letter and every boundary
+  non-letter byte at each position, and a CRC-validated chunk carrying all 256
+  byte values through both the envelope decoder and the whole-file reader).
 
 Two assertions in the Slice 3 hardening suite were corrected to exercise real
 failure paths: a lowercase third type byte (`IHdR`) for the reserved-bit check
@@ -118,6 +123,6 @@ mis-resolve a local function name that is redefined across several `test`
 blocks in one file, so the tRNS suite avoids reusing `mpc_r_chunk`. This is a
 test-authoring workaround only; the package API and behaviour are unchanged.
 
-`ops-core/verify.sh media_png_chunk` runs all fourteen suites and exits 0.
+`ops-core/verify.sh media_png_chunk` runs all fifteen suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

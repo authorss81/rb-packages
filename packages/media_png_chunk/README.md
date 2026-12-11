@@ -217,6 +217,12 @@ matrix, all eight legal chunk flag combinations, wrong-typed argument rejection
 across every export, and CRC-validated 703-chunk, 100-segment IDAT, and 32 KiB
 IDAT stress gates.
 
+The Slice 3 ASCII boundary suite covers every ASCII letter in each legal
+chunk-type position, rejects every lowercase reserved-bit letter and every
+boundary non-letter byte at each position, and checks a CRC-validated chunk
+carrying all 256 possible byte values through both the envelope decoder and the
+whole-file reader.
+
 The Slice 4 edge suite checks declared chunk lengths at the exact `2^31`
 boundary, explicit offsets and out-of-range positions, isolation of bytes after
 IEND, the full 256-entry indexed palette/tRNS capacity at 8-bit and 16-entry
