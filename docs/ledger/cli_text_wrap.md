@@ -632,3 +632,57 @@ Follow-up behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
 (MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
 original pure Redblue with no copied upstream source, C shims, FFI, native
 extensions, placeholders, or external processes.
+
+# cli_text_wrap — Slice 3 Final Verification Follow-up
+
+Package: `packages/cli_text_wrap` (pkg-cli-200)
+Concept: `cli_cli_text_wrap`
+
+Scope: final Slice 3 confirmation pass after the earlier hardening follow-ups.
+No source defect remains: `ops-core/verify.sh cli_text_wrap` exits 0 and every
+existing file, public function, constant, and test is preserved unchanged.
+
+## Audit
+
+A deterministic fuzz pass over 2,500 mixed samples (C0/C1 controls, malformed
+CSI/OSC/DCS tails, zero-width and combining characters, keycaps, regional
+indicators, ZWJ emoji, wide text) found no wrap, wrap_words, truncate, or indent
+idempotence or width-bound regressions. No source change was required, so
+`src/cli_text_wrap.rbl` and its byte-identical `src/cli_text_wrap.rb` mirror are
+untouched.
+
+## Tests
+
+New additive `tests/cli_text_wrap_slice3_final_edge_test.rbl` (4 tests):
+
+- Pathological zero-width-only streams (ZWSP, ZWJ, combining marks, keycap and
+  variation selectors) stay one bounded line at width 1, including a 1,800-code
+  point all-zero-width word, and truncate exactly at widths 0 and 1.
+- A malformed C1 DCS payload containing a hard break stays atomic while the
+  visible text after its terminator still wraps and truncates correctly, and
+  wrapping is idempotent.
+- OSC 8 hyperlink state is reopened/closed deterministically across wrapping
+  and truncation, with truncate idempotent at the boundary width.
+- A deterministic 200-iteration corpus over controls, malformed C1/CSI/OSC
+  sequences, zero-width characters, wide text and emoji keeps wrap, wrap_words,
+  truncate and indent stable.
+
+## Verification
+
+- New final-edge suite: 4/4 passing, exit 0.
+- Original `tests/cli_text_wrap_test.rb`: 25/25 passing, exit 0 (unchanged).
+- All prior canonical, Slice 2, Slice 3, Slice 4, and Slice 5 suites remain
+  passing.
+- `bash ops-core/verify.sh cli_text_wrap target-repo`: exit 0,
+  `[PASS] Package 'cli_text_wrap' passed delta verification (20 test file(s)).`
+- `cmp` confirms the canonical `.rbl` source and `.rb` mirror remain identical.
+
+No core blocker was encountered, so no `[BLOCKED_BY_CORE]` entry is required.
+
+## Attribution
+
+Behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
+`textwrap` (MIT/Apache-2.0), Go `muesli/reflow/wordwrap` (MIT), npm `wordwrap`
+(MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
+original pure Redblue with no copied upstream source, C shims, FFI, native
+extensions, placeholders, or external processes.
