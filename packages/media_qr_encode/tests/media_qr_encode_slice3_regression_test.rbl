@@ -21,9 +21,25 @@ test "slice3 regression automatic selection agrees for L versions 1 through 5"
         set version to version + 1
     end
 end
-test "slice3 regression automatic selection agrees for L versions 6 through 10"
+test "slice3 regression automatic selection agrees for L versions 6 through 8"
     import media_qr_encode to Q
     set version to 6
+    while version <= 8
+        set opts to {ecc: "L", version: version, quiet: version % 2}
+        set res to Q.qr_encode("", opts)
+        set forced to Q.qr_matrix("", {ecc: "L", version: version, mask: res.mask})
+        expect res.version to be version
+        expect res.ecc to be "L"
+        expect res.size to be version * 4 + 17
+        expect forced to be res.matrix
+        expect res.modules to be res.matrix
+        expect res.quiet to be version % 2
+        set version to version + 1
+    end
+end
+test "slice3 regression automatic selection agrees for L versions 9 through 10"
+    import media_qr_encode to Q
+    set version to 9
     while version <= 10
         set opts to {ecc: "L", version: version, quiet: version % 2}
         set res to Q.qr_encode("", opts)
@@ -53,9 +69,25 @@ test "slice3 regression automatic selection agrees for M versions 1 through 5"
         set version to version + 1
     end
 end
-test "slice3 regression automatic selection agrees for M versions 6 through 10"
+test "slice3 regression automatic selection agrees for M versions 6 through 8"
     import media_qr_encode to Q
     set version to 6
+    while version <= 8
+        set opts to {ecc: "M", version: version, quiet: version % 2}
+        set res to Q.qr_encode("", opts)
+        set forced to Q.qr_matrix("", {ecc: "M", version: version, mask: res.mask})
+        expect res.version to be version
+        expect res.ecc to be "M"
+        expect res.size to be version * 4 + 17
+        expect forced to be res.matrix
+        expect res.modules to be res.matrix
+        expect res.quiet to be version % 2
+        set version to version + 1
+    end
+end
+test "slice3 regression automatic selection agrees for M versions 9 through 10"
+    import media_qr_encode to Q
+    set version to 9
     while version <= 10
         set opts to {ecc: "M", version: version, quiet: version % 2}
         set res to Q.qr_encode("", opts)
@@ -85,9 +117,25 @@ test "slice3 regression automatic selection agrees for Q versions 1 through 5"
         set version to version + 1
     end
 end
-test "slice3 regression automatic selection agrees for Q versions 6 through 10"
+test "slice3 regression automatic selection agrees for Q versions 6 through 8"
     import media_qr_encode to Q
     set version to 6
+    while version <= 8
+        set opts to {ecc: "Q", version: version, quiet: version % 2}
+        set res to Q.qr_encode("", opts)
+        set forced to Q.qr_matrix("", {ecc: "Q", version: version, mask: res.mask})
+        expect res.version to be version
+        expect res.ecc to be "Q"
+        expect res.size to be version * 4 + 17
+        expect forced to be res.matrix
+        expect res.modules to be res.matrix
+        expect res.quiet to be version % 2
+        set version to version + 1
+    end
+end
+test "slice3 regression automatic selection agrees for Q versions 9 through 10"
+    import media_qr_encode to Q
+    set version to 9
     while version <= 10
         set opts to {ecc: "Q", version: version, quiet: version % 2}
         set res to Q.qr_encode("", opts)
@@ -117,9 +165,25 @@ test "slice3 regression automatic selection agrees for H versions 1 through 5"
         set version to version + 1
     end
 end
-test "slice3 regression automatic selection agrees for H versions 6 through 10"
+test "slice3 regression automatic selection agrees for H versions 6 through 8"
     import media_qr_encode to Q
     set version to 6
+    while version <= 8
+        set opts to {ecc: "H", version: version, quiet: version % 2}
+        set res to Q.qr_encode("", opts)
+        set forced to Q.qr_matrix("", {ecc: "H", version: version, mask: res.mask})
+        expect res.version to be version
+        expect res.ecc to be "H"
+        expect res.size to be version * 4 + 17
+        expect forced to be res.matrix
+        expect res.modules to be res.matrix
+        expect res.quiet to be version % 2
+        set version to version + 1
+    end
+end
+test "slice3 regression automatic selection agrees for H versions 9 through 10"
+    import media_qr_encode to Q
+    set version to 9
     while version <= 10
         set opts to {ecc: "H", version: version, quiet: version % 2}
         set res to Q.qr_encode("", opts)

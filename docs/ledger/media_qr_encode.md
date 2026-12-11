@@ -59,6 +59,15 @@ Canonical source (`src/media_qr_encode.rbl`):
   byte alphabet at version 10 L, non-coercible/null/fractional/out-of-range data
   rejection through all four entry points, ECC spelling normalization, and
   quiet-zone boundary plus signed-zero normalization.
+- `tests/media_qr_encode_slice3_regression_test.rbl` — 16 tests covering
+  automatic-selection versus forced re-encoding for every version and ECC
+  level, automatic version growth across the L and H capacity ranges,
+  pre-scan rejection of oversized valid lists through all four entry points,
+  finder/timing/alignment/dark-module structure for every version, and durable
+  recovery after malformed payload and option failures. The version 6-10 loops
+  are intentionally split into separate `6-8` and `9-10` cases so no individual
+  test exceeds the VM step budget; every original version and assertion is
+  retained.
 
 ## Slice 2 Follow-up Hardening
 
@@ -95,8 +104,9 @@ source changes were required for this pass.
 - `rb test` for the Slice 2 follow-up file: 7/7 passing.
 - `rb test` for the additional Slice 3 edge-case file: 5/5 passing.
 - `rb test` for the final Slice 3 edge-case file: 5/5 passing.
+- `rb test` for the Slice 3 regression file: 16/16 passing.
 - `bash ops-core/verify.sh media_qr_encode target-repo`: exit 0, `[PASS]
-  Package 'media_qr_encode' passed delta verification (16 test file(s))`.
+  Package 'media_qr_encode' passed delta verification (17 test file(s))`.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution

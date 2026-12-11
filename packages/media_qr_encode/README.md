@@ -30,6 +30,8 @@ packages/media_qr_encode/
   tests/media_qr_encode_slice3_stress_test.rbl
   tests/media_qr_encode_slice3_extra_edge_cases_test.rbl
   tests/media_qr_encode_slice3_additional_edge_cases_test.rbl
+  tests/media_qr_encode_slice3_final_edge_cases_test.rbl
+  tests/media_qr_encode_slice3_regression_test.rbl
 ```
 
 The canonical source is `src/media_qr_encode.rbl`; the original `.rb` source is
@@ -170,6 +172,18 @@ specification, and stress coverage:
   text/SVG bounds at the maximum 1024-module quiet zone, forced-capacity
   rejection for additional mid-range and high versions, and mask-helper
   stability across quiet-zone extremes.
+- `media_qr_encode_slice3_final_edge_cases_test.rbl` proves empty-list versus
+  empty-text equivalence at every ECC level, encodes the complete 0..255 byte
+  alphabet at version 10, rejects non-coercible/null/fractional/out-of-range
+  data through all four entry points, normalizes ECC spellings, and checks
+  quiet-zone boundary plus signed-zero normalization.
+- `media_qr_encode_slice3_regression_test.rbl` verifies automatic selection
+  against forced re-encoding for every version and ECC level, sweeps automatic
+  version growth across L and H capacity ranges, rejects oversized valid lists
+  before scanning, validates finder/timing/alignment/dark-module structure for
+  every version, and confirms malformed payloads leave the encoder reusable.
+  The high-version sweeps are split into separate test cases so each stays
+  below the VM step budget without dropping any version or assertion.
 
 The canonical source additionally rejects non-finite numeric values explicitly
 before any `math.floor()` call, so the package raises its own assertion instead
