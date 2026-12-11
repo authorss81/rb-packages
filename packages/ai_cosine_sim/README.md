@@ -169,7 +169,8 @@ slice-3 residual, final hardening, and stress suites live beside it as
 `*_hardening_test.rbl`, `*_edge_cases_test.rbl`, `*_edge_paths_test.rbl`,
 `*_spec_compliance_test.rbl`, `*_extra_hardening_test.rbl`,
 `*_slice3_hardening_test.rbl`, `*_slice3_final_hardening_test.rbl`,
-`*_slice3_malformed_property_test.rbl`, and `*_stress_test.rbl`.
+`*_slice3_malformed_property_test.rbl`, `*_slice3_remediation_test.rbl`,
+`*_slice3_residual_edge_test.rbl`, and `*_stress_test.rbl`.
 
 ## Attribution
 

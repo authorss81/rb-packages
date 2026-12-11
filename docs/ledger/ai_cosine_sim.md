@@ -485,3 +485,108 @@ tests:
   (14 test files).
 
 No core compiler or stdlib blocker affected this slice.
+
+# ai_cosine_sim — Slice 3 Auto-Remediation Verification (pkg-ai-201)
+
+Scope: re-run the single-target delta gate against the delivered Slice 3
+package and fix only the remaining spec-compliance gap found by the added
+edge-case suite. No existing source, manifest, README contract, or test was
+removed or weakened. No C/Rust FFI, shim, placeholder, or TODO was added.
+
+## Source fix
+
+The cosine denominator was computed as two independent square roots:
+`sqrt(first_total) * sqrt(second_total)`. For equal-direction vectors such as
+`[1, 0, 2]` this could round to `0.9999999999999998` even though the vectors are
+identical, violating the documented "parallel vectors return 1" contract. The
+denominator now uses the algebraically equivalent, better-rounded
+`sqrt(first_total * second_total)`. Each scaled total is at least `1` and at
+most the vector-length cap, so the product can neither underflow nor overflow.
+Identical and opposite vectors now return exact `1` and `-1`, including
+non-power-of-two and scalar-multiple inputs, while all earlier scores and
+tolerances remain unchanged.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice3_remediation_test.rbl` with 12 additive tests:
+
+- semantic search with zero query/candidate components, exact parallel and
+  opposite cosine values, negative scaling, and normalized zero components
+- direction-based ranking across scaled duplicates and orthogonal candidates
+  with exact ties, truncation, normalized outputs, and metadata preservation
+- finite residuals after huge cancellation, maximum-finite norms, and genuine
+  overflow rejection
+- maximum-finite candidate aliases (`vector`, then `embedding`, then `vec`)
+  keeping exact `1`, `0`, and `-1` scores and original metadata
+- limit boundary forms (`-0.0`, `0.0`, `2.0`, `1e308`, all-`nothing` plus a
+  valid alias, and a whole-float raw-score limit)
+- three-way candidate alias precedence plus rejection of an invalid earlier
+  non-`nothing` alias
+- mixed raw numbers and pre-scored records ranked stably under a `top_k` limit
+- malformed shapes rejected across every primitive and both ranking modes
+- a mid-corpus failure leaving the corpus untouched and the module reusable
+- 64 deterministic generated vector rounds checking dot commutativity, cosine
+  symmetry/bounds, norm-square identity, and normalization invariants
+- 100 generated mixed-scale candidates whose ranked scores match direct cosine
+  and whose normalized vectors stay unit length
+- 3,000-candidate deterministic ranking under `top_k` with stable indexes,
+  stable scores, and an immutable corpus
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice3_remediation_test.rbl`: 12/12 passing.
+- `rb lint src/ai_cosine_sim.rbl`: exit 0.
+- `rb lint tests/ai_cosine_sim_slice3_remediation_test.rbl`: exit 0.
+- Full package `rb test` set: 248/248 passing (236 previous assertions + 12
+  additive).
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (15 test files).
+
+No core compiler or stdlib blocker affected this slice.
+
+# ai_cosine_sim — Slice 3 Residual Edge Verification (pkg-ai-201)
+
+Scope: re-run the single-target delta gate against the delivered Slice 3
+package and add one final additive suite for single-component finite-range
+boundaries, signed maximum-finite normalization, reciprocal extreme magnitudes,
+and cross-path ranking contracts. No existing source, manifest, README
+contract, or test was removed, weakened, or reordered. The already-delivered
+`cosine_similarity` denominator fix remains the only source change. No C/Rust
+FFI, shim, placeholder, or TODO was added.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice3_residual_edge_test.rbl` with 11 additive
+tests:
+
+- a single maximum-finite component stays exact in `dot_product` under `1` and
+  `-1`, while multiplying it by `1.1` in either sign is rejected
+- single signed maximum-finite and minimum-subnormal components produce positive
+  norms and exact `1`/`-1` normalization
+- reciprocal tiny/huge cosine pairs keep exact `1` and `-1`, and mixed-axis
+  extreme pairs stay orthogonal
+- raw-score ranking orders maximum-finite, zero, minimum-finite, and duplicate
+  maximum values stably, including under truncation
+- maximum-finite record candidates return exact `1`, `0`, and `-1` scores with
+  normalized vectors and preserved metadata
+- a valid `vector` alias ignores malformed later `embedding`/`vec` aliases,
+  while an invalid first alias still fails even when later aliases are valid
+- first valid limit-alias precedence holds for whole floats, `-0.0`, skipped
+  `nothing` aliases, and a later invalid alias
+- rejected negative and fractional limits leave the corpus untouched and the
+  module usable
+- a zero limit still validates zero candidates, malformed candidate records,
+  and malformed raw-score rows before truncating
+- 100 alternating maximum-finite and malformed calls stay isolated, leaving
+  primitives, aliases, and ranking usable
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice3_residual_edge_test.rbl`: 11/11 passing.
+- `rb lint tests/ai_cosine_sim_slice3_residual_edge_test.rbl`: exit 0.
+- Full package `rb test` set: 259/259 passing (248 previous assertions + 11
+  additive).
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (16 test files).
+
+No core compiler or stdlib blocker affected this slice.

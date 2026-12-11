@@ -523,7 +523,7 @@ module ai_cosine_sim
             set acs_cs_second_total to acs_cs_right_next
             set acs_cs_index to acs_cs_index + 1
         end
-        set acs_cs_denominator to math.sqrt(acs_cs_first_total) * math.sqrt(acs_cs_second_total)
+        set acs_cs_denominator to math.sqrt(acs_cs_first_total * acs_cs_second_total)
         if acs_cs_denominator is 0 then
             _acs_fail("cosine similarity is undefined for a zero vector")
         end
