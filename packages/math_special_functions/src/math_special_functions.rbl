@@ -42,6 +42,13 @@ module math_special_functions
         give back nothing
     end
 
+    to _msf_finite_result(value, label)
+        if not _msf_is_finite(value) then
+            give back _msf_fail_overflow(label)
+        end
+        give back value
+    end
+
     to _msf_is_finite(value)
         if not is_number(value) then
             give back no
@@ -78,7 +85,8 @@ module math_special_functions
             if msf_lgp_sine is 0 then
                 give back _msf_fail_domain("gamma has a pole at a non-positive integer")
             end
-            give back MSF_LN_PI - math.log(math.abs(msf_lgp_sine)) - _msf_ln_gamma_positive(1 - x)
+            set msf_lgp_reflected to MSF_LN_PI - math.log(math.abs(msf_lgp_sine)) - _msf_ln_gamma_positive(1 - x)
+            give back _msf_finite_result(msf_lgp_reflected, "ln_gamma result")
         end
         if x > MSF_MAX_SAFE_INPUT then
             give back _msf_fail_overflow("ln_gamma result")
@@ -91,7 +99,8 @@ module math_special_functions
             set msf_lgp_index to msf_lgp_index + 1
         end
         set msf_lgp_t to msf_lgp_z + MSF_LANCZOS_G + 0.5
-        give back (msf_lgp_z + 0.5) * math.log(msf_lgp_t) - msf_lgp_t + MSF_LN_SQRT_2PI + math.log(msf_lgp_series)
+        set msf_lgp_result to (msf_lgp_z + 0.5) * math.log(msf_lgp_t) - msf_lgp_t + MSF_LN_SQRT_2PI + math.log(msf_lgp_series)
+        give back _msf_finite_result(msf_lgp_result, "ln_gamma result")
     end
 
     to ln_gamma(x)
@@ -106,7 +115,8 @@ module math_special_functions
         if msf_lg_sine is 0 then
             give back _msf_fail_domain("ln_gamma has a pole at a non-positive integer")
         end
-        give back MSF_LN_PI - math.log(math.abs(msf_lg_sine)) - _msf_ln_gamma_positive(1 - msf_lg_x)
+        set msf_lg_result to MSF_LN_PI - math.log(math.abs(msf_lg_sine)) - _msf_ln_gamma_positive(1 - msf_lg_x)
+        give back _msf_finite_result(msf_lg_result, "ln_gamma result")
     end
 
     to gamma(x)
@@ -300,12 +310,13 @@ module math_special_functions
                 give back _msf_fail_domain("digamma has a pole at a non-positive integer")
             end
             set msf_d_cot to math.cos(MSF_PI * msf_d_x) / msf_d_sine
-            give back _msf_digamma_positive(1 - msf_d_x) - MSF_PI * msf_d_cot
+            set msf_d_reflected to _msf_digamma_positive(1 - msf_d_x) - MSF_PI * msf_d_cot
+            give back _msf_finite_result(msf_d_reflected, "digamma result")
         end
         if msf_d_x < 1e-307 then
             give back _msf_fail_overflow("digamma result")
         end
-        give back _msf_digamma_positive(msf_d_x)
+        give back _msf_finite_result(_msf_digamma_positive(msf_d_x), "digamma result")
     end
 
     export all
