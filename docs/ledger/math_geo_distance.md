@@ -202,3 +202,71 @@ additive only:
   file(s))`, 216/216 tests passing.
 - The `.rb` and module mirrors are byte-for-byte copies of the canonical source.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 hardening run (2026-12-11)
+
+Package: `packages/math_geo_distance` (pkg-math-220)
+Concept: `math_math_geo_distance`
+
+Existing APIs, source paths, and tests were preserved. This pass adds defensive
+output guards plus a comprehensive Slice 3 edge/failure/spec/stress suite.
+
+### Source changes
+
+`src/math_geo_distance.rbl` (mirrored byte-for-byte into
+`src/math_geo_distance.rb` and `modules/math_geo_distance.rb`):
+
+- `destination_point` now clamps the computed latitude to `[-90, 90]` before
+  returning. The projection already produced in-range values for all tested
+  inputs, so this only guards against floating-point drift at the poles and
+  cannot change ordinary results.
+- `vincenty_distance` now falls back to `haversine_distance` if the computed
+  ellipsoidal distance is non-finite or negative. Converged, ordinary
+  coordinates are unchanged; degenerate numeric results remain finite,
+  nonnegative, and consistent with the documented fallback behavior.
+
+No public function names, signatures, return shapes, validation rules, or
+ordinary-coordinate results changed.
+
+### Tests
+
+New additive suite: `tests/math_geo_distance_slice3_hardening_test.rbl`
+(12 tests):
+
+- malformed-type rejection in every argument position of all four public
+  functions, using empty, numeric-looking, boolean, null, array, and record
+  values;
+- negative-infinity rejection in every argument position of all four public
+  functions;
+- package-prefixed validation messages naming every offending field
+  (`lat1`, `lon1`, `lat2`, `lon2`, `lat`, `lon`, `bearing_deg`,
+  `distance_m`);
+- integer versus floating-point argument equivalence for all four functions;
+- authoritative geodesic reference ranges for NYC-London, JFK-LHR,
+  Paris-Berlin, one degree east at 60N, one degree east at the equator,
+  one degree north at the equator, and one degree north at 45N;
+- bounded destination projections over eight ordinary, polar, and
+  antimeridian starts crossed with cardinal, negative, full-turn, and extreme
+  finite bearings and distances from zero through `1e308`;
+- destination round trips within 5 cm from ordinary, polar, and antimeridian
+  starts over a deterministic distance/bearing sweep;
+- a Vincenty boundary grid covering both poles, the antimeridian, and the
+  equator, asserting finiteness, nonnegativity, forward/reverse symmetry, and
+  upper bounds;
+- a near-antipodal Vincenty sweep asserting finite positive results within 3
+  percent of haversine and symmetric in both directions;
+- inverse-trig, degree/radian round-trip, clamp, longitude, bearing, and
+  same-point helper contracts;
+- extreme finite inputs (`1e308` through `5e-324`, both signs) never leaking
+  non-finite projection or normalization results;
+- forty rounds of mixed failures followed by success checks across every public
+  function, including exact zero-distance identity at the antimeridian.
+
+### Verification
+
+- `bash ops-core/verify.sh math_geo_distance target-repo`: exit 0,
+  `[PASS] Package 'math_geo_distance' passed delta verification (13 test
+  file(s))`, 228/228 tests passing.
+- `rb lint` passes for the canonical source and the new Slice 3 test file.
+- The `.rb` and module mirrors are byte-for-byte copies of the canonical source.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

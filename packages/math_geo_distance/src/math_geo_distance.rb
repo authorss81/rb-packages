@@ -254,6 +254,12 @@ module math_geo_distance
         set geo_x to geo_cos_delta - geo_sin_phi1 * geo_sin_phi2
         set geo_lambda2 to geo_lambda1 + _geo_atan2(geo_y, geo_x)
         set geo_lat2 to _geo_rad_to_deg(geo_phi2)
+        if geo_lat2 > 90 then
+            set geo_lat2 to 90
+        end
+        if geo_lat2 < -90 then
+            set geo_lat2 to -90
+        end
         set geo_lon2 to _geo_normalize_lon(_geo_rad_to_deg(geo_lambda2))
         give back {latitude: geo_lat2, longitude: geo_lon2}
     end
@@ -325,6 +331,12 @@ module math_geo_distance
         set geo_b_coeff to geo_u_sq / 1024 * (256 + geo_u_sq * ((0 - 128) + geo_u_sq * (74 - 47 * geo_u_sq)))
         set geo_delta_sigma to geo_b_coeff * geo_sin_sigma * (geo_cos2_sigma_m + geo_b_coeff / 4 * (geo_cos_sigma * ((0 - 1) + 2 * geo_cos2_sigma_m * geo_cos2_sigma_m) - geo_b_coeff / 6 * geo_cos2_sigma_m * ((0 - 3) + 4 * geo_sin_sigma * geo_sin_sigma) * ((0 - 3) + 4 * geo_cos2_sigma_m * geo_cos2_sigma_m)))
         set geo_s to geo_b * geo_a_coeff * (geo_sigma - geo_delta_sigma)
+        if not _geo_is_finite_number(geo_s) then
+            give back haversine_distance(lat1, lon1, lat2, lon2)
+        end
+        if geo_s < 0 then
+            give back haversine_distance(lat1, lon1, lat2, lon2)
+        end
         give back geo_s
     end
 end

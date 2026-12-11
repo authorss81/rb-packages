@@ -47,7 +47,8 @@ set d to Geo.haversine_distance(0, 0, 0, 1)
 Geodesic distance in meters on the WGS-84 ellipsoid using Vincenty's inverse
 formula. More accurate than haversine over long distances and near-polar
 routes. For nearly antipodal points where the iterative formula does not
-converge, it falls back to the haversine distance.
+converge, or if the computed ellipsoidal result is non-finite or negative, it
+falls back to the haversine distance.
 
 ```redblue
 set d to Geo.vincenty_distance(48.8566, 2.3522, 51.5074, -0.1278)
