@@ -1,0 +1,334 @@
+// Tests for the ai_softmax package.
+
+test "softmax of one two three returns a normalized distribution"
+    import ai_softmax to S
+    set probabilities to S.softmax([1, 2, 3])
+    expect length(probabilities) to be 3
+    expect math.abs(probabilities[0] - 0.09003057317038046) < 0.000000000001 to be yes
+    expect math.abs(probabilities[1] - 0.24472847105479764) < 0.000000000001 to be yes
+    expect math.abs(probabilities[2] - 0.6652409557748219) < 0.000000000001 to be yes
+    set total to 0
+    set index to 0
+    while index < 3
+        expect probabilities[index] >= 0 to be yes
+        expect probabilities[index] <= 1 to be yes
+        set total to total + probabilities[index]
+        set index to index + 1
+    end
+    expect math.abs(total - 1) < 0.000000000001 to be yes
+end
+
+test "softmax is invariant to a constant score shift"
+    import ai_softmax to S
+    set base to S.softmax([0, 1, 2, 3])
+    set shifted to S.softmax([1000, 1001, 1002, 1003])
+    set negative_shifted to S.softmax([-1000, -999, -998, -997])
+    set index to 0
+    while index < 4
+        expect math.abs(base[index] - shifted[index]) < 0.000000000001 to be yes
+        expect math.abs(base[index] - negative_shifted[index]) < 0.000000000001 to be yes
+        set index to index + 1
+    end
+end
+
+test "softmax of equal scores is uniform"
+    import ai_softmax to S
+    set probabilities to S.softmax([7, 7, 7, 7])
+    expect length(probabilities) to be 4
+    set index to 0
+    while index < 4
+        expect math.abs(probabilities[index] - 0.25) < 0.000000000001 to be yes
+        set index to index + 1
+    end
+end
+
+test "softmax of large equal scores does not overflow"
+    import ai_softmax to S
+    expect S.softmax([1000, 1000]) to be [0.5, 0.5]
+    expect S.softmax([1e308, 1e308]) to be [0.5, 0.5]
+    expect S.softmax([0 - 1e308, 0 - 1e308]) to be [0.5, 0.5]
+end
+
+test "softmax of a single score is one"
+    import ai_softmax to S
+    expect S.softmax([5]) to be [1]
+    expect S.softmax([0 - 5]) to be [1]
+    expect S.softmax([1e308]) to be [1]
+end
+
+test "softmax handles extreme mixed magnitudes"
+    import ai_softmax to S
+    expect S.softmax([1e308, 0 - 1e308]) to be [1, 0]
+    expect S.softmax([0 - 1e308, 1e308]) to be [0, 1]
+    set mixed to S.softmax([1e308, 0, 0 - 1e308])
+    expect mixed[0] to be 1
+    expect mixed[1] to be 0
+    expect mixed[2] to be 0
+end
+
+test "softmax keeps tiny probabilities finite and ordered"
+    import ai_softmax to S
+    set probabilities to S.softmax([0, 0 - 1, 0 - 10, 0 - 100])
+    expect probabilities[0] > probabilities[1] to be yes
+    expect probabilities[1] > probabilities[2] to be yes
+    expect probabilities[2] > probabilities[3] to be yes
+    expect probabilities[3] >= 0 to be yes
+    set total to 0
+    set index to 0
+    while index < 4
+        set total to total + probabilities[index]
+        set index to index + 1
+    end
+    expect math.abs(total - 1) < 0.000000000001 to be yes
+end
+
+test "softmax sums to one for long vectors"
+    import ai_softmax to S
+    set values to []
+    set index to 0
+    while index < 1000
+        append("values", index % 31 - 15)
+        set index to index + 1
+    end
+    set probabilities to S.softmax(values)
+    expect length(probabilities) to be 1000
+    set total to 0
+    set index to 0
+    while index < 1000
+        expect probabilities[index] >= 0 to be yes
+        expect probabilities[index] <= 1 to be yes
+        set total to total + probabilities[index]
+        set index to index + 1
+    end
+    expect math.abs(total - 1) < 0.000000000001 to be yes
+end
+
+test "softmax does not modify its input"
+    import ai_softmax to S
+    set values to [1, 2, 3]
+    set probabilities to S.softmax(values)
+    expect values to be [1, 2, 3]
+    expect length(probabilities) to be 3
+end
+
+test "softmax rejects empty malformed and non-numeric vectors"
+    import ai_softmax to S
+    set empty to S.softmax([])
+    expect is_record(empty) to be yes
+    expect empty.ok to be no
+    expect empty.valid to be no
+    expect empty.kind to be "empty_input"
+    set non_list to S.softmax("scores")
+    expect non_list.ok to be no
+    expect non_list.kind to be "not_a_list"
+    set scalar to S.softmax(3)
+    expect scalar.ok to be no
+    set nested to S.softmax([[1, 2], [3, 4]])
+    expect nested.ok to be no
+    expect nested.kind to be "non_finite_input"
+    expect nested.index to be 0
+    set text_item to S.softmax([1, "2", 3])
+    expect text_item.ok to be no
+    expect text_item.index to be 1
+    set boolean_item to S.softmax([1, yes])
+    expect boolean_item.ok to be no
+    set nothing_item to S.softmax([nothing])
+    expect nothing_item.ok to be no
+end
+
+test "a failed softmax call leaves the module usable"
+    import ai_softmax to S
+    set failed to S.softmax([])
+    expect failed.ok to be no
+    set recovered to S.softmax([1000, 1000])
+    expect recovered to be [0.5, 0.5]
+    expect S.softmax([1, 2, 3])[2] > 0.5 to be yes
+end
+
+test "log_softmax matches the logarithm of softmax"
+    import ai_softmax to S
+    set probabilities to S.softmax([1, 2, 3])
+    set logs to S.log_softmax([1, 2, 3])
+    expect length(logs) to be 3
+    set index to 0
+    while index < 3
+        expect math.abs(logs[index] - math.log(probabilities[index])) < 0.000000000001 to be yes
+        set index to index + 1
+    end
+end
+
+test "log_softmax exponentiates back to a distribution"
+    import ai_softmax to S
+    set logs to S.log_softmax([1, 2, 3, 4])
+    set total to 0
+    set index to 0
+    while index < 4
+        set total to total + math.exp(logs[index])
+        set index to index + 1
+    end
+    expect math.abs(total - 1) < 0.000000000001 to be yes
+end
+
+test "log_softmax of equal large scores is stable"
+    import ai_softmax to S
+    set logs to S.log_softmax([1000, 1000])
+    expect length(logs) to be 2
+    expect math.abs(logs[0] + math.log(2)) < 0.000000000001 to be yes
+    expect math.abs(logs[1] + math.log(2)) < 0.000000000001 to be yes
+end
+
+test "log_softmax survives extreme mixed magnitudes"
+    import ai_softmax to S
+    set logs to S.log_softmax([1e308, 0 - 1e308])
+    expect length(logs) to be 2
+    expect math.abs(logs[0]) < 0.000000000001 to be yes
+    expect logs[1] < 0 - 700 to be yes
+    expect logs[1] >= 0 - 1.7976931348623157e308 to be yes
+end
+
+test "log_softmax rejects invalid vectors"
+    import ai_softmax to S
+    set empty to S.log_softmax([])
+    expect empty.ok to be no
+    expect empty.kind to be "empty_input"
+    set non_list to S.log_softmax(nothing)
+    expect non_list.ok to be no
+    set bad_item to S.log_softmax([1, nothing])
+    expect bad_item.ok to be no
+    expect bad_item.index to be 1
+end
+
+test "softmax_temperature one matches plain softmax"
+    import ai_softmax to S
+    set plain to S.softmax([1, 2, 3])
+    set scaled to S.softmax_temperature([1, 2, 3], 1)
+    set index to 0
+    while index < 3
+        expect math.abs(plain[index] - scaled[index]) < 0.000000000001 to be yes
+        set index to index + 1
+    end
+end
+
+test "softmax_temperature scales logits by the reciprocal temperature"
+    import ai_softmax to S
+    set probabilities to S.softmax_temperature([1, 2, 3], 2)
+    expect math.abs(probabilities[0] - 0.1863237232258476) < 0.000000000001 to be yes
+    expect math.abs(probabilities[1] - 0.3071958857184984) < 0.000000000001 to be yes
+    expect math.abs(probabilities[2] - 0.506480391055654) < 0.000000000001 to be yes
+end
+
+test "softmax_temperature respects omitted temperature as one"
+    import ai_softmax to S
+    set plain to S.softmax([1, 2, 3])
+    set defaulted to S.softmax_temperature([1, 2, 3])
+    set index to 0
+    while index < 3
+        expect math.abs(plain[index] - defaulted[index]) < 0.000000000001 to be yes
+        set index to index + 1
+    end
+end
+
+test "softmax_temperature rejects zero negative and non-numeric values"
+    import ai_softmax to S
+    set zero to S.softmax_temperature([1, 2, 3], 0)
+    expect zero.ok to be no
+    expect zero.kind to be "bad_temperature"
+    set negative to S.softmax_temperature([1, 2, 3], 0 - 2)
+    expect negative.ok to be no
+    expect negative.kind to be "bad_temperature"
+    set text to S.softmax_temperature([1, 2, 3], "hot")
+    expect text.ok to be no
+    expect text.kind to be "bad_temperature"
+    set boolean to S.softmax_temperature([1, 2, 3], yes)
+    expect boolean.ok to be no
+end
+
+test "softmax_temperature extreme scales stay stable"
+    import ai_softmax to S
+    set sharp to S.softmax_temperature([1, 2, 3], 0.000000000001)
+    expect math.abs(sharp[0]) < 0.000000000001 to be yes
+    expect math.abs(sharp[1]) < 0.000000000001 to be yes
+    expect math.abs(sharp[2] - 1) < 0.000000000001 to be yes
+    set flat to S.softmax_temperature([1, 2, 3], 1e308)
+    expect math.abs(flat[0] - 0.3333333333333333) < 0.000000000001 to be yes
+    expect math.abs(flat[1] - 0.3333333333333333) < 0.000000000001 to be yes
+    expect math.abs(flat[2] - 0.3333333333333333) < 0.000000000001 to be yes
+    set mixed to S.softmax_temperature([1e308, 0 - 1e308], 1e308)
+    expect math.abs(mixed[0] + mixed[1] - 1) < 0.000000000001 to be yes
+    expect mixed[0] >= 0 to be yes
+    expect mixed[1] >= 0 to be yes
+end
+
+test "softmax_inplace returns a distribution and preserves the input"
+    import ai_softmax to S
+    set values to [1, 2, 3]
+    set probabilities to S.softmax_inplace(values)
+    expect length(probabilities) to be 3
+    expect math.abs(probabilities[2] - 0.6652409557748219) < 0.000000000001 to be yes
+    expect values to be [1, 2, 3]
+    set empty to S.softmax_inplace([])
+    expect empty.ok to be no
+end
+
+test "softmax_batch normalizes every vector independently"
+    import ai_softmax to S
+    set batch to S.softmax_batch([[1, 2, 3], [1000, 1000], [-1, -1]])
+    expect length(batch) to be 3
+    expect math.abs(batch[0][0] - 0.09003057317038046) < 0.000000000001 to be yes
+    expect batch[1] to be [0.5, 0.5]
+    expect batch[2] to be [0.5, 0.5]
+    set total to 0
+    set index to 0
+    while index < 3
+        set total to total + batch[0][index]
+        set index to index + 1
+    end
+    expect math.abs(total - 1) < 0.000000000001 to be yes
+end
+
+test "softmax_batch accepts an optional temperature"
+    import ai_softmax to S
+    set batch to S.softmax_batch([[1, 2, 3]], 2)
+    expect length(batch) to be 1
+    expect math.abs(batch[0][2] - 0.506480391055654) < 0.000000000001 to be yes
+    set invalid to S.softmax_batch([[1, 2, 3]], 0)
+    expect invalid.ok to be no
+    expect invalid.kind to be "bad_temperature"
+end
+
+test "softmax_batch handles an empty batch"
+    import ai_softmax to S
+    expect S.softmax_batch([]) to be []
+end
+
+test "softmax_batch reports the failing item index"
+    import ai_softmax to S
+    set empty_item to S.softmax_batch([[1, 2], []])
+    expect empty_item.ok to be no
+    expect empty_item.index to be 1
+    expect empty_item.kind to be "empty_input"
+    set bad_item to S.softmax_batch([[1, 2], [1, "2"]])
+    expect bad_item.ok to be no
+    expect bad_item.index to be 1
+    expect bad_item.kind to be "non_finite_input"
+    set non_list to S.softmax_batch("batch")
+    expect non_list.ok to be no
+    expect non_list.kind to be "not_a_list"
+end
+
+test "softmax probabilities stay bounded across varied vectors"
+    import ai_softmax to S
+    set cases to [[0], [-1, 0, 1], [1e100, 1e100], [-1e100, -1e100], [1e308, 1e307, 0], [0, -745, -746, -1000]]
+    for each values in cases
+        set probabilities to S.softmax(values)
+        set total to 0
+        set index to 0
+        while index < length(probabilities)
+            expect probabilities[index] >= 0 to be yes
+            expect probabilities[index] <= 1 to be yes
+            set total to total + probabilities[index]
+            set index to index + 1
+        end
+        expect math.abs(total - 1) < 0.000000000001 to be yes
+    end
+end
