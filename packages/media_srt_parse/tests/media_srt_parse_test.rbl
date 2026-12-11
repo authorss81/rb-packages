@@ -580,3 +580,42 @@ test "stress shift and merge large deterministic inputs"
     expect merged_disjoint[1499].start_ms to be 2998000
     expect merged_disjoint[1499].text to be "n1499"
 end
+
+test "final newline, separator, and unicode boundary probes"
+    import media_srt_parse to S
+    set no_newline to S.parse_srt("1\n00:00:01,000 --> 00:00:02,000\nA")
+    expect length(no_newline) to be 1
+    expect no_newline[0].text to be "A"
+    set after_blank_bom to S.parse_srt("\uFEFF\n\n1\n00:00:01,000 --> 00:00:02,000\nA\n")
+    expect length(after_blank_bom) to be 1
+    expect after_blank_bom[0].text to be "A"
+    to msp_probe_ts_rejects(value)
+        try
+            S.parse_timestamp(value)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set bad_timestamps to ["00:00:01.2.3", "00:00:01,", "00:00:01 , 0 0 0", "00:00:01,2.3", "00:00:01..2"]
+    set failures to 0
+    for each value in bad_timestamps
+        if msp_probe_ts_rejects(value) is not yes then
+            set failures to failures + 1
+        end
+    end
+    expect failures to be 0
+    to msp_probe_fmt_rejects(cues)
+        try
+            S.format_srt(cues)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect msp_probe_fmt_rejects([{start_ms: 0, end_ms: 1000, text: "A\u2028\u2028B"}]) to be yes
+    expect msp_probe_fmt_rejects([{start_ms: 0, end_ms: 1000, text: "A\u2029\u2029B"}]) to be yes
+    expect msp_probe_fmt_rejects([{start_ms: 0, end_ms: 1000, text: "A", settings: "a\u2029b"}]) to be yes
+    expect S.format_timestamp(1000.4) to be "00:00:01,000"
+    expect S.merge_cues([[], []]) to be []
+end

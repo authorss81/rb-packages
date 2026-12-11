@@ -38,7 +38,7 @@ removed.
 ## Tests
 
 - `tests/media_srt_parse_test.rb` — preserved original suite (35 tests).
-- `tests/media_srt_parse_test.rbl` — canonical Slice 2 suite (25 tests):
+- `tests/media_srt_parse_test.rbl` — canonical Slice 2 suite (26 tests):
   nominal field/round-trip coverage; BOM and mixed line endings; optional,
   padded, zero, and large indexes; multiline text and settings; empty and
   BOM-only documents; missing blank separators; malformed document matrices;
@@ -46,12 +46,13 @@ removed.
   `format_srt` aliases, lists, CRLF, empty text, malformed cues, malformed
   options, and injection guards; shift offset forms, clamping, and failures;
   merge overlap, gap, sorting, tracks, duplicates, empty text, zero-length
-  cues, malformed inputs, and cross-cue injection; plus 1,000-cue parse/format
-  and 1,500-cue shift/merge stress gates.
+  cues, malformed inputs, and cross-cue injection; final-newline and
+  separator/Unicode boundary probes; plus 1,000-cue parse/format and
+  1,500-cue shift/merge stress gates.
 
 ## Verification
 
-- `rb test tests/media_srt_parse_test.rbl`: 25/25 passing, exit 0.
+- `rb test tests/media_srt_parse_test.rbl`: 26/26 passing, exit 0.
 - `rb test tests/media_srt_parse_test.rb`: 35/35 passing, exit 0.
 - `bash ops-core/verify.sh media_srt_parse target-repo`: exit 0,
   `[PASS] Package 'media_srt_parse' passed delta verification (2 test file(s)).`
