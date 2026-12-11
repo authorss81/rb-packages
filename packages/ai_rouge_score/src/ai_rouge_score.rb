@@ -325,6 +325,44 @@ module ai_rouge_score
         give back "single"
     end
 
+    to _ars_guard_reference_batch(references)
+        set ars_grb_total_chars to 0
+        set ars_grb_total_entries to 0
+        for each ars_grb_item in references
+            if is_text(ars_grb_item) then
+                if length(ars_grb_item) > ARS_MAX_INPUT_CHARS then
+                    _ars_fail("reference must contain at most " + to_text(ARS_MAX_INPUT_CHARS) + " characters")
+                end
+                set ars_grb_total_chars to ars_grb_total_chars + length(ars_grb_item)
+            else if is_list(ars_grb_item) then
+                if length(ars_grb_item) > ARS_MAX_TOKENS then
+                    _ars_fail("reference must contain at most " + to_text(ARS_MAX_TOKENS) + " tokens")
+                end
+                set ars_grb_item_chars to 0
+                for each ars_grb_token in ars_grb_item
+                    if not is_text(ars_grb_token) then
+                        _ars_fail("references must contain text or token lists")
+                    end
+                    set ars_grb_item_chars to ars_grb_item_chars + length(ars_grb_token)
+                    if ars_grb_item_chars > ARS_MAX_INPUT_CHARS then
+                        _ars_fail("reference must contain at most " + to_text(ARS_MAX_INPUT_CHARS) + " characters")
+                    end
+                end
+                set ars_grb_total_chars to ars_grb_total_chars + ars_grb_item_chars
+                set ars_grb_total_entries to ars_grb_total_entries + length(ars_grb_item)
+            else
+                _ars_fail("references must contain text or token lists")
+            end
+            if ars_grb_total_chars > ARS_MAX_INPUT_CHARS * ARS_MAX_REFERENCES then
+                _ars_fail("references must contain at most " + to_text(ARS_MAX_INPUT_CHARS * ARS_MAX_REFERENCES) + " characters")
+            end
+            if ars_grb_total_entries > ARS_MAX_TOKENS * ARS_MAX_REFERENCES then
+                _ars_fail("references must contain at most " + to_text(ARS_MAX_TOKENS * ARS_MAX_REFERENCES) + " tokens")
+            end
+        end
+        give back nothing
+    end
+
     to _ars_references(value, options)
         set ars_r_mode to _ars_reference_mode(value, options)
         if ars_r_mode is "single" then
@@ -336,6 +374,7 @@ module ai_rouge_score
         if length(value) > ARS_MAX_REFERENCES then
             _ars_fail("references must contain at most " + to_text(ARS_MAX_REFERENCES) + " references")
         end
+        _ars_guard_reference_batch(value)
         set ars_r_out to []
         for each ars_r_item in value
             set ars_r_out to push(ars_r_out, _ars_tokens(ars_r_item, options, "reference"))

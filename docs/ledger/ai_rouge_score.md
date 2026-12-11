@@ -101,12 +101,40 @@ produce n-grams on either side.
 - token-count and token-length boundaries at `1024`/`1025` tokens and
   `4096`/`4097` characters, plus Unicode whitespace tokenization
 
+## Additional contract hardening pass
+
+- Added `_ars_guard_reference_batch` to preflight multi-reference members before
+  per-reference tokenization. It validates text/list shapes, per-reference token
+  and character limits, and aggregate reference character/token budgets using
+  the same package-controlled error messages as `_ars_tokens`. Malformed nested
+  members therefore fail before any scoring work, and the guard never rejects an
+  input that the existing per-reference limits would have accepted.
+- Added `tests/ai_rouge_score_slice2_contract_test.rbl` (14 tests) covering:
+  - all public aliases (`rouge`, `rouge_n_score`, `rouge_l_score`) including
+    options, detail records, and shared error paths
+  - boolean, numeric-string, list, record, NaN, infinity, out-of-range, and
+    wrong-type values for every option alias
+  - the numeric `rouge_l` beta overload at `-0.0`, `0.0`, `1e-300`, `2`, and
+    `1000000`, plus non-finite and non-numeric rejection
+  - canonical option precedence, `nothing` alias skipping, and unknown keys
+  - Unicode line/paragraph separators, control characters, NUL, and ngram key
+    isolation for colon and control-character delimiters
+  - forced multi-reference empty members at 2, 64, and 65 references through
+    both `rouge_l` and `rouge_n`
+  - deterministic automatic reference detection for token lists and spaced or
+    tabbed text references, plus forced single-token-list behavior
+  - preflight rejection of 1,025-token nested members and 65 references
+  - detail `p`/`r`/`f` aliases for per-call, max, mean, and nested score records
+  - exact `score` max/mean/top-level aggregates with an empty reference member
+  - 20 rounds of mixed failures across all entry points followed by successful
+    recovery, and malformed candidates/references for every exported function
+
 ## Verification
 
-- `rb test` passes for all five test files.
+- `rb test` passes for all seven test files (96 tests).
 - `ops-core/verify.sh ai_rouge_score target-repo` (run from the ops root):
-  exit 0, 5 test files, 75 tests passing — 52 preserved plus 23 new.
-- `rb lint` passes for the changed source and all new test files.
+  exit 0, 7 test files, 96 tests passing — every pre-existing test preserved
+  plus the Slice 2 edge, malformed, stress, extra, and contract additions.
 - `src/ai_rouge_score.rb` and `src/ai_rouge_score.rbl` remain byte-identical.
 - No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
   needed.
