@@ -590,3 +590,62 @@ tests:
   (16 test files).
 
 No core compiler or stdlib blocker affected this slice.
+
+# ai_cosine_sim — Slice 3 Auto-Remediation Final Verification (pkg-ai-201)
+
+Scope: re-run the single-target delta gate against the delivered Slice 3
+package and add one final additive suite that cross-checks residual-preserving
+dot products, reciprocal extreme scaling, signed maximum-finite normalization,
+raw-score versus vector-path separation, malformed option/alias shapes, and
+failure isolation. No existing source, manifest, README contract, or test was
+removed, weakened, or reordered. The verification gate already passed, so no
+source change was needed. No C/Rust FFI, shim, placeholder, or TODO was added.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice3_autoremediation_test.rbl` with 15 additive
+tests:
+
+- realistic semantic search across numeric, `embedding`, and `vec` candidates
+  ranks by direction, normalizes outputs, keeps metadata, and leaves the corpus
+  untouched
+- finite products whose naive sum overflows keep their residual in both operand
+  orders, including maximum-finite cancellation and exact-zero identities
+- crossing low-order residuals survive alongside overflowing product groups
+- cosine similarity is symmetric and invariant under reciprocal `1e-150` /
+  `1e150` independent scaling while staying anti-parallel at extreme scales
+- maximum-finite mixed-sign and uniform vectors normalize to unit length with
+  the expected component values, and true norm overflow is rejected
+- raw-score mode ignores invalid `vector`/`embedding`/`vec` payloads, preserves
+  metadata, and leaves original records unchanged
+- skipped `nothing` limit aliases still reject later boolean, list, text, and
+  record values while unknown-only records stay unlimited
+- vector mode rejects scalar, boolean, `nothing`, empty, empty-vector-alias,
+  zero-vector, and malformed-element candidates, and a mid-corpus mismatch
+  leaves every nested vector intact
+- candidate alias precedence is independent of record key order, a valid
+  `vector` ignores malformed later aliases, and an invalid first alias fails
+- raw-score ties stay stable across interleaved numbers and pre-scored records
+  under a `top_k` limit
+- maximum-finite raw extremes with a positive subnormal truncate in strict
+  descending order
+- signed zero and subnormal components keep plain directions and unit length
+- oversized vectors are rejected by every primitive and by `vector`,
+  `embedding`, and `vec` aliases before scoring, leaving the module usable
+- 100 alternating recovered-residual and genuine-overflow dot products stay
+  isolated, deterministic, and do not mutate their arguments
+- limit extremes (`-0.0`, zero, whole floats, `1e308`), empty corpora, and empty
+  queries validate before truncation or failure
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice3_autoremediation_test.rbl`: 15/15 passing.
+- `rb lint src/ai_cosine_sim.rbl`: exit 0.
+- `rb lint tests/ai_cosine_sim_slice3_autoremediation_test.rbl`: exit 0.
+- Full package `rb test` set: 274/274 passing (259 previous assertions + 15
+  additive).
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (17 test files).
+
+No core compiler or stdlib blocker affected this slice.
+
