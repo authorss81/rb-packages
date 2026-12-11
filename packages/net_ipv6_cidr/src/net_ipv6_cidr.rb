@@ -653,7 +653,11 @@ module net_ipv6_cidr
                 set nic_tc_record_address to _nic_field_any(nic_tc_value, ["address", "addr", "host", "ip", "groups", "octets", "network_addr", "network", "first"], nothing)
                 if nic_tc_record_address is nothing then
                     if is_text(nic_tc_ctext) then
+                        set nic_tc_ctext_prefix to _nic_field_any(nic_tc_value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
                         set nic_tc_value to nic_tc_ctext
+                        if not (nic_tc_ctext_prefix is nothing) then
+                            set nic_tc_prefix_arg to nic_tc_ctext_prefix
+                        end
                         set nic_tc_depth to nic_tc_depth + 1
                     else
                         give back _nic_err("invalid_record", "record does not contain an IPv6 address or CIDR field")
@@ -661,6 +665,7 @@ module net_ipv6_cidr
                 else
                     set nic_tc_record_prefix to _nic_field_any(nic_tc_value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
                     if nic_tc_record_prefix is nothing then
+                        set nic_tc_prefix_resolved to no
                         if is_text(nic_tc_ctext) then
                             if contains(nic_tc_ctext, "/") then
                                 set nic_tc_inner to _nic_try_parse_cidr6(nic_tc_ctext, nothing)
@@ -668,27 +673,31 @@ module net_ipv6_cidr
                                     give back nic_tc_inner
                                 end
                                 set nic_tc_record_prefix to nic_tc_inner.cidr.prefix
-                            else
-                                set nic_tc_record_prefix to 128
+                                set nic_tc_prefix_resolved to yes
                             end
-                        else if is_text(nic_tc_record_address) then
-                            if contains(nic_tc_record_address, "/") then
-                                set nic_tc_inner_address to _nic_try_parse_cidr6(nic_tc_record_address, nothing)
-                                if not nic_tc_inner_address.ok then
-                                    give back nic_tc_inner_address
+                        end
+                        if not nic_tc_prefix_resolved then
+                            if is_text(nic_tc_record_address) then
+                                if contains(nic_tc_record_address, "/") then
+                                    set nic_tc_inner_address to _nic_try_parse_cidr6(nic_tc_record_address, nothing)
+                                    if not nic_tc_inner_address.ok then
+                                        give back nic_tc_inner_address
+                                    end
+                                    set nic_tc_record_prefix to nic_tc_inner_address.cidr.prefix
+                                else
+                                    set nic_tc_record_prefix to 128
                                 end
-                                set nic_tc_record_prefix to nic_tc_inner_address.cidr.prefix
+                            else if is_list(nic_tc_record_address) then
+                                if length(nic_tc_record_address) is 2 then
+                                    set nic_tc_record_prefix to nic_tc_record_address[1]
+                                else
+                                    set nic_tc_record_prefix to 128
+                                end
+                            else if is_record(nic_tc_record_address) then
+                                set nic_tc_record_prefix to nothing
                             else
                                 set nic_tc_record_prefix to 128
                             end
-                        else if is_list(nic_tc_record_address) then
-                            if length(nic_tc_record_address) is 2 then
-                                set nic_tc_record_prefix to nic_tc_record_address[1]
-                            else
-                                set nic_tc_record_prefix to 128
-                            end
-                        else
-                            set nic_tc_record_prefix to 128
                         end
                     end
                     set nic_tc_value to nic_tc_record_address
@@ -848,19 +857,42 @@ module net_ipv6_cidr
         end
         give back format_ipv6(_nic_host_mask_groups(nic_hm_prefix))
     end
+    to _nic_declares_cidr(value, depth)
+        if depth >= NIC_MAX_NESTING then
+            give back no
+        end
+        if not is_record(value) then
+            give back no
+        end
+        if not (_nic_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing) is nothing) then
+            give back yes
+        end
+        set nic_dc_cidr to _nic_field_of(value, "cidr", nothing)
+        if is_text(nic_dc_cidr) then
+            if contains(nic_dc_cidr, "/") then
+                give back yes
+            end
+        end
+        set nic_dc_address to _nic_field_any(value, ["address", "addr", "host", "ip", "groups", "octets", "network_addr", "network", "first"], nothing)
+        if is_text(nic_dc_address) then
+            if contains(nic_dc_address, "/") then
+                give back yes
+            end
+        else if is_list(nic_dc_address) then
+            if length(nic_dc_address) is 2 then
+                give back yes
+            end
+        else if is_record(nic_dc_address) then
+            give back _nic_declares_cidr(nic_dc_address, depth + 1)
+        end
+        give back no
+    end
     to normalize(value)
         if is_record(value) then
-            set nic_norm_cidr to _nic_field_of(value, "cidr", nothing)
-            set nic_norm_prefix to _nic_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
-            set nic_norm_has_slash to no
-            if is_text(nic_norm_cidr) then
-                if contains(nic_norm_cidr, "/") then
-                    set nic_norm_has_slash to yes
-                end
-            end
-            if not (nic_norm_prefix is nothing) or nic_norm_has_slash then
+            if _nic_declares_cidr(value, 0) then
                 give back parse_cidr6(value).cidr
             end
+            set nic_norm_cidr to _nic_field_of(value, "cidr", nothing)
             set nic_norm_address to _nic_field_any(value, ["address", "addr", "host", "ip", "groups", "octets", "network_addr", "network", "first"], nothing)
             if nic_norm_address is nothing and is_text(nic_norm_cidr) then
                 give back format_ipv6(nic_norm_cidr)

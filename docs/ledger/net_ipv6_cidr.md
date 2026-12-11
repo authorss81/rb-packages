@@ -39,10 +39,28 @@ external processes, or placeholder markers.
   wrapper, instead of defaulting such records to `/128`. An explicit record
   prefix field and an explicit/suffixed `cidr` field still take precedence.
   Malformed embedded addresses propagate their typed error.
+- A record with only a `cidr` text field and an explicit `prefix`/`bits` field
+  now applies that explicit prefix instead of silently parsing the CIDR text as
+  `/128`. This also applies when the `cidr` text itself carries a suffix, so
+  `{cidr: "2001:db8::1/48", prefix: 64}` resolves to `/64`.
+- Nested address records now propagate their own CIDR prefix. For example,
+  `{address: {cidr: "2001:db8::1/48"}}` and
+  `{address: {address: [[8193, 3512, 0, 0, 0, 0, 0, 1], 64]}}` derive `/48`
+  and `/64` respectively instead of falling back to `/128`.
+- `normalize` now detects CIDR-bearing record address fields, including an
+  embedded `/prefix` suffix, a `[address, prefix]` wrapper, and nested record
+  wrappers, and returns the canonical network/prefix form. Plain address
+  records and bare `cidr` fields without a prefix still normalize to a bare
+  address. `contains` inherits the same corrected record-prefix handling.
 - No public signature, return shape, or previously documented valid input was
   removed.
 
 ## Tests
+
+All earlier suites are preserved: `tests/net_ipv6_cidr_test.rb` (27 tests) and
+`tests/net_ipv6_cidr_slice2_extra_test.rbl` (13 tests) still run unchanged.
+New canonical tests cover the original hardening pass plus the record/CIDR
+edge cases below.
 
 New canonical `tests/net_ipv6_cidr_slice2_hardening_test.rbl` (11 tests):
 
@@ -78,16 +96,41 @@ New canonical `tests/net_ipv6_cidr_slice2_hardening_test.rbl` (11 tests):
   overlong prefixes, and deep list/record nesting bounded by
   `nesting_too_deep`.
 
+New canonical `tests/net_ipv6_cidr_edge_test.rbl` (7 tests):
+
+- CIDR-only records (`{cidr: ..., prefix: ...}`), explicit-prefix override of
+  an embedded CIDR suffix, and record prefix derivation through nested
+  `address` records and `[address, prefix]` wrappers.
+- Canonical `normalize` output for record address suffixes, address aliases,
+  list wrappers, nested records, explicit prefixes, and plain address records.
+- `contains` with CIDR-only record prefixes and nested record blocks, including
+  fail-closed invalid-prefix queries.
+- Record prefix precedence matrix covering explicit prefix, suffixed `cidr`,
+  embedded address suffix, explicit argument, and padded prefix strings.
+- Additional compressed literal placements, single-zero non-compression, full
+  eight-hextet IPv4-tail boundaries, and malformed IPv4-tail/CIDR kinds.
+- A 120-iteration deterministic stress loop over nested
+  `{address: {cidr: "address/prefix"}}` wrappers checking canonical, first,
+  last, normalization, and containment invariants against direct records.
+- Malformed nested CIDR records for invalid prefixes, leading-zero prefixes,
+  multiple compression, bad nested addresses, and overlong wrapper prefixes,
+  all failing closed across result, `try_`, `normalize`, and `contains` APIs.
+
 ## Verification
 
 - `rb test tests/net_ipv6_cidr_test.rb`: 27/27 passing, exit 0 (original suite
   unchanged).
+- `rb test tests/net_ipv6_cidr_slice2_extra_test.rbl`: 13/13 passing, exit 0.
 - `rb test tests/net_ipv6_cidr_slice2_hardening_test.rbl`: 11/11 passing,
   exit 0.
+- `rb test tests/net_ipv6_cidr_edge_test.rbl`: 7/7 passing, exit 0.
 - `bash ops-core/verify.sh net_ipv6_cidr target-repo`: exit 0,
-  `[PASS] Package 'net_ipv6_cidr' passed delta verification (2 test file(s)).`
-- `rb lint src/net_ipv6_cidr.rb` and `rb lint` on both test files: exit 0 with
-  no warnings. `rb format --check src/net_ipv6_cidr.rb` and
-  `rb format --check tests/net_ipv6_cidr_slice2_hardening_test.rbl`: exit 0.
+  `[PASS] Package 'net_ipv6_cidr' passed delta verification (4 test file(s)).`
+- `rb lint src/net_ipv6_cidr.rb` and `rb lint` on all test files: exit 0 with
+  no warnings. `rb format --check src/net_ipv6_cidr.rb`,
+  `tests/net_ipv6_cidr_test.rb`, `tests/net_ipv6_cidr_slice2_hardening_test.rbl`,
+  and `tests/net_ipv6_cidr_edge_test.rbl`: exit 0. The preserved
+  `tests/net_ipv6_cidr_slice2_extra_test.rbl` was not reformatted so its
+  existing line layout remains byte-for-byte unchanged.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.

@@ -57,7 +57,9 @@ with fields including `address`, `groups`, `prefix`, `network`, `first`, `last`,
 rejected with typed errors. A record without a prefix field derives its prefix
 from an embedded `/prefix` in its address text or from a `[address, prefix]`
 address wrapper; an explicit prefix field or `cidr` field still takes
-precedence.
+precedence. A record with only a `cidr` text field plus an explicit prefix
+field applies that prefix, and nested address records keep their own CIDR
+prefix instead of falling back to `/128`.
 
 ```redblue
 set block to net_ipv6_cidr.parse_cidr6("2001:db8::1/64")
@@ -97,7 +99,10 @@ say net_ipv6_cidr.prefix_mask(128) // ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 ### `normalize(value)`
 
 Returns canonical text for an address or canonical `network/prefix` text for a
-CIDR value.
+CIDR value. CIDR-bearing record address fields, including an embedded
+`/prefix`, a `[address, prefix]` wrapper, or a nested record wrapper, normalize
+to the network form; plain address records and bare `cidr` fields without a
+prefix stay as bare addresses.
 
 ```redblue
 say net_ipv6_cidr.normalize("::FFFF:C0A8:010A")
@@ -111,13 +116,15 @@ say net_ipv6_cidr.normalize("2001:DB8::1/64")
 
 ```bash
 rb test tests/net_ipv6_cidr_test.rb
+rb test tests/net_ipv6_cidr_slice2_extra_test.rbl
 rb test tests/net_ipv6_cidr_slice2_hardening_test.rbl
+rb test tests/net_ipv6_cidr_edge_test.rbl
 ```
 
-The original suite pins the nominal API, and the Slice 2 suite adds RFC 5952
+The original suite pins the nominal API, and the Slice 2 suites add RFC 5952
 compression and tie-breaking, ASCII-only trimming, CIDR-aware formatting,
 record prefix derivation, typed malformed-input errors, every prefix length,
-and deterministic stress invariants.
+nested CIDR record wrappers, and deterministic stress invariants.
 
 ## Attribution
 
