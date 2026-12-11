@@ -213,7 +213,15 @@ corpora. An adversarial suite also covers attribute-state boundaries, Unicode
 and delimiter URL-scheme obfuscation, encoded `data:`/`srcset`/`ping`
 candidates, abrupt comments and nested declarations, raw-text close
 separators, entity contexts, option/predicate coercions, and bounded stress
-with idempotence and active-markup assertions.
+with idempotence and active-markup assertions. A compliance matrix enumerates
+every HTML 4 named reference, every semicolon-less legacy reference, and the
+legacy attribute-context guard. A deep-edge suite additionally covers entity
+terminators at EOF and in attributes, Unicode and control-separated URL
+schemes, data-image parameter/media boundaries, `srcset` empty-candidate and
+comma separators, `ping` whitespace/comma boundaries, quoted DOCTYPE internal
+subsets, tokenizer-level attribute grammar, scalar and option coercion error
+paths, `strip_tags` decode boundaries, idempotence, and bounded stress across
+the entity, `srcset`, `ping`, and attribute paths.
 
 ## License
 

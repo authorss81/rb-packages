@@ -75,7 +75,7 @@ copy contain the hardened implementation:
 
 ## Tests
 
-Twenty-one suites (261 tests) are kept and extended; no previous test was deleted:
+Twenty-three suites (275 tests) are kept and extended; no previous test was deleted:
 
 - `tests/web_html_sanitize_test.rb` (26 tests): original nominal suite.
 - `tests/web_html_sanitize_slice2_hardening_test.rbl` (22 tests).
@@ -170,6 +170,17 @@ Twenty-one suites (261 tests) are kept and extended; no previous test was delete
   unsupported-container errors, idempotence with no-active-markup assertions,
   and bounded stress over duplicate attributes, closing-tag runs, `srcset`
   candidates, and encoded schemes.
+- `tests/web_html_sanitize_slice3_compliance_test.rbl` (3 tests): the complete
+  252-name HTML 4 named-reference matrix, the complete 106-name semicolon-less
+  legacy reference matrix, and the attribute-context guard for every legacy
+  name both terminated and followed by an alphanumeric character.
+- `tests/web_html_sanitize_slice3_deep_test.rbl` (11 tests): entity terminators
+  at EOF and in attribute context, Unicode and C1-control-separated URL
+  schemes, data-image parameter/media boundaries, `srcset` comma/empty-candidate
+  separators, `ping` whitespace/comma boundaries, quoted DOCTYPE internal
+  subsets, tokenizer-level attribute grammar, option and scalar coercion error
+  paths, `strip_tags` decode boundaries, idempotence for the new shapes, and
+  bounded stress across entity, `srcset`, `ping`, and attribute paths.
 
 ## Slice 3 Stress Extension (pkg-web-206)
 
@@ -222,11 +233,16 @@ Twenty-one suites (261 tests) are kept and extended; no previous test was delete
 ## Verification
 
 - `ops-core/verify.sh web_html_sanitize target-repo` exits 0 and reports
-  `[PASS] Package 'web_html_sanitize' passed delta verification (21 test
-  file(s)).` All 21 suites pass with 261/261 tests. The wrapper is the same
+  `[PASS] Package 'web_html_sanitize' passed delta verification (23 test
+  file(s)).` All 23 suites pass with 275/275 tests. The wrapper is the same
   discovery/execution path as the earlier manual per-file run; the new
   `slice3_edgecases` suite adds 9 tests for newer embedded-content elements
-  and additional malformed/entity/stress edges.
+  and additional malformed/entity/stress edges, the new
+  `slice3_compliance` suite exhaustively covers the HTML 4 and legacy named
+  reference sets plus the legacy attribute-context guard, and the new
+  `slice3_deep` suite adds 11 entity, URL, data-image, candidate-list,
+  DOCTYPE, attribute-grammar, option/error, `strip_tags`, idempotence, and
+  bounded-stress edge tests.
 - `rb lint packages/web_html_sanitize/src/web_html_sanitize.rbl` exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_realworld_test.rbl`
   exits 0.
@@ -249,6 +265,10 @@ Twenty-one suites (261 tests) are kept and extended; no previous test was delete
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_final_test.rbl`
   exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_edgecases_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_compliance_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_deep_test.rbl`
   exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
