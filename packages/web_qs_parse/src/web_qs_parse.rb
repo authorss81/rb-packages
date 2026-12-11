@@ -475,7 +475,7 @@ module web_qs_parse
                 set sp_parent to root
             else
                 set sp_prefix to _qs_prefix(path, sp_depth)
-                if sp_prefix[length(sp_prefix) - 1] is "" then
+                if sp_depth > 1 and sp_prefix[length(sp_prefix) - 1] is "" then
                     set sp_parent to _qs_new_container(sp_key)
                 else
                     set sp_parent to _qs_get_path(root, sp_prefix)
