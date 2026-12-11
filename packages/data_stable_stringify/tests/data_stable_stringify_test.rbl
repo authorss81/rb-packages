@@ -484,3 +484,111 @@ test "slice2: unsupported values are refused at every nesting position"
         stable.canonicalize({bad: time.duration(9)})
     end) to be yes
 end
+
+test "slice2: RFC 8785 numeric edge vectors match ECMAScript rendering"
+    import data_stable_stringify as stable
+    expect stable.stable_stringify(1e23) to be "1e+23"
+    expect stable.stable_stringify(9.999999999999997e22) to be "9.999999999999997e+22"
+    expect stable.stable_stringify(1.0000000000000001e23) to be "1.0000000000000001e+23"
+    expect stable.stable_stringify(295147905179352830000) to be "295147905179352830000"
+    expect stable.stable_stringify(4.5e-7) to be "4.5e-7"
+    expect stable.stable_stringify(0.0000012345) to be "0.0000012345"
+    expect stable.stable_stringify(1e100) to be "1e+100"
+    expect stable.stable_stringify(-1e100) to be "-1e+100"
+    expect stable.stable_stringify(1e-100) to be "1e-100"
+    expect stable.stable_stringify(2.2250738585072014e-308) to be "2.2250738585072014e-308"
+    expect stable.stable_stringify(1.5e-320) to be "1.5e-320"
+    expect stable.stable_stringify(-9007199254740992) to be "-9007199254740992"
+end
+
+test "slice2: non-finite numbers are refused with catchable errors"
+    import data_stable_stringify as stable
+    to ds_h_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+
+    expect ds_h_raises(to
+        stable.stable_stringify(0.0 / 0.0)
+    end) to be yes
+    expect ds_h_raises(to
+        stable.stable_stringify(1.0 / 0.0)
+    end) to be yes
+    expect ds_h_raises(to
+        stable.stable_stringify(-1.0 / 0.0)
+    end) to be yes
+    expect ds_h_raises(to
+        stable.stable_stringify({nested: [0.0 / 0.0]})
+    end) to be yes
+end
+
+test "slice2: keys sort by raw UTF-16 units before escaping"
+    import data_stable_stringify as stable
+    set keyed to collections.namedtuple(["\n", "\\", "\"", "a", "A", "0"], [0, 1, 2, 3, 4, 5])
+    set expected_keys to ["\n", "\"", "0", "A", "\\", "a"]
+    expect keys(stable.sort_keys(keyed)) to be expected_keys
+    set encoded to stable.stable_stringify(keyed)
+    expect encoded to be "{\"\\n\":0,\"\\\"\":2,\"0\":5,\"A\":4,\"\\\\\":1,\"a\":3}"
+    expect keys(json.parse(encoded)) to be expected_keys
+end
+
+test "slice2: key prefixes and BMP boundaries sort deterministically"
+    import data_stable_stringify as stable
+    set keyed to collections.namedtuple(["a", "aa", "ab", "b", "", "\u0000", "\uD7FF", "\uE000"], [1, 2, 3, 4, 5, 6, 7, 8])
+    set expected_keys to ["", "\u0000", "a", "aa", "ab", "b", "\uD7FF", "\uE000"]
+    expect keys(stable.sort_keys(keyed)) to be expected_keys
+    expect keys(json.parse(stable.stable_stringify(keyed))) to be expected_keys
+end
+
+test "slice2: depth guard boundary applies to nested records too"
+    import data_stable_stringify as stable
+    to ds_h_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+
+    set allowed to "leaf"
+    set count to 0
+    while count is less than 512
+        set allowed to {k: allowed}
+        set count to count + 1
+    end
+    expect text.contains(stable.stable_stringify(allowed), "leaf") to be yes
+    expect is_record(stable.sort_keys(allowed)) to be yes
+
+    set blocked to {k: allowed}
+    expect ds_h_raises(to
+        stable.stable_stringify(blocked)
+    end) to be yes
+    expect ds_h_raises(to
+        stable.canonicalize(blocked)
+    end) to be yes
+    expect ds_h_raises(to
+        stable.sort_keys(blocked)
+    end) to be yes
+end
+
+test "slice2: long text escapes specials and round-trips losslessly"
+    import data_stable_stringify as stable
+    set raw to ""
+    set count to 0
+    while count is less than 2000
+        set raw to raw + "a"
+        set count to count + 1
+    end
+    set raw to raw + "\"\\\n\t\u000D\u0008\u000C" + "\u0000" + "\u001f" + "é😀"
+    set literal to stable.escape_json_string(raw)
+    expect text.starts_with(literal, "\"aaaa") to be yes
+    expect text.contains(literal, "\\u0000") to be yes
+    expect text.contains(literal, "\\u001f") to be yes
+    expect text.contains(literal, "é😀") to be yes
+    expect json.parse(literal) to be raw
+end

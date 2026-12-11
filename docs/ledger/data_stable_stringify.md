@@ -23,12 +23,14 @@ Source (`src/data_stable_stringify.rbl`, with a byte-identical
   unbounded copy for adversarial nesting.
 - Escaping, number formatting, array preservation, negative-zero handling, and
   the existing public API are otherwise unchanged.
+- `modules/data_stable_stringify.rbl` is linked to the canonical source so
+  imports resolve the hardened `.rbl` implementation from the package root.
 
 ## Tests
 
 - `tests/data_stable_stringify_test.rb` — original 13 tests preserved and
   passing.
-- `tests/data_stable_stringify_test.rbl` — 33 canonical tests covering the
+- `tests/data_stable_stringify_test.rbl` — 39 canonical tests covering the
   nominal API plus UTF-16 key ordering, astral/high-BMP key order, every C0
   control escape, JSON round-trips for empty/NUL/escaped keys, extreme finite
   number boundaries, negative zero, non-JSON and non-text rejection, the exact
@@ -39,6 +41,11 @@ Source (`src/data_stable_stringify.rbl`, with a byte-identical
   `sort_keys`, prototype-shadowing key names, numeric and mixed-case key
   ordering, canonical round-trip idempotence, a 1000-element array stress
   case, and unsupported values rejected at every nesting position.
+  A final edge pass adds RFC 8785 extreme finite-number vectors (including
+  `1e23`, `1e100`, `1e-100`, and subnormal values), NaN/infinity rejection at
+  top level and nested positions, raw UTF-16 ordering of escaped key
+  characters, key-prefix and BMP-boundary ordering, the record-shaped depth
+  guard boundary, and a long-text escape/round-trip stress case.
 
 ## Verification
 
