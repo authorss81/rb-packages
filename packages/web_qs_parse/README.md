@@ -48,6 +48,9 @@ empty value.
 
 List values expand into repeated keys. Records nested inside records or lists
 use bracket notation, and an array of records uses numeric bracket indices.
+A list containing `nothing` holes (as produced by sparse bracket indexes in
+`parse_nested`) switches to numeric bracket indices and omits only the holes,
+so the positions of the remaining values survive a later parse.
 
 Options is an optional record:
 
@@ -161,7 +164,9 @@ public API and documented valid-input behavior unchanged while adding:
 ```sh
 rb test packages/web_qs_parse/tests/web_qs_parse_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_edge_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice2_hardening_extra_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_malformed_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice2_sparse_oracle_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_spec_compliance_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_stress_test.rbl
 ```

@@ -39,6 +39,11 @@ placeholders, or TODOs.
 - Percent-decoded byte sequences are validated through a guarded `bytes.text`
   call. Invalid UTF-8 now raises a package-prefixed catchable error instead of
   leaking the raw VM failure.
+- Sparse lists that contain `nothing` holes now stringify with numeric bracket
+  indices while omitting only the holes. This preserves the positions of the
+  remaining values through a parse/build/parse cycle and prevents phantom empty
+  values. Dense scalar lists still expand into repeated keys by default, and a
+  top-level `nothing` value still becomes an empty value.
 - No public function names, signatures, return shapes, documented encoding
   rules, or valid-input behavior were removed or changed.
 
@@ -76,15 +81,19 @@ New Slice 2 suites:
   escape-dense and Unicode runs, a 100-level bracket path, 300-key merges with
   overlapping overlays, 100 seeded fuzz round trips, and stable duplicate
   parse-build cycles.
+- `tests/web_qs_parse_slice2_sparse_oracle_test.rbl` — 6 tests covering sparse
+  list stringification and round trips, leading/trailing/all-hole lists, dense
+  scalar-list defaults, 12 frozen flat form vectors compared as canonical
+  sorted pairs, and nested normal-key parse/build idempotence.
 
 ## Verification
 
-- `rb test` across the canonical `.rbl` suites: 122/122 passing
-  (40 + 14 + 10 + 9 + 9).
+- `rb test` across the canonical `.rbl` suites: 96/96 passing
+  (40 + 14 + 8 + 10 + 9 + 9 + 6).
 - Preserved `.rb` suite: 40/40 passing.
 - `bash ops-core/verify.sh web_qs_parse target-repo` (run from the ops
   workspace root): exit 0, `[PASS] Package 'web_qs_parse' passed delta
-  verification (6 test file(s))`.
+  verification (8 test file(s))`.
 - `rb lint` passes for the canonical source and every `.rbl` suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 

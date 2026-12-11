@@ -711,13 +711,20 @@ module web_qs_parse
                 end
             else if is_list(sv_task.value) then
                 set sv_has_container to no
+                set sv_has_hole to no
                 for each sv_item in sv_task.value
                     if is_record(sv_item) or is_list(sv_item) then
                         set sv_has_container to yes
                     end
+                    if sv_item is nothing then
+                        set sv_has_hole to yes
+                    end
                 end
                 set sv_use_indices to no
                 if sv_has_container is yes then
+                    set sv_use_indices to yes
+                end
+                if sv_has_hole is yes then
                     set sv_use_indices to yes
                 end
                 if sv_task.force_indices is yes then
@@ -729,12 +736,14 @@ module web_qs_parse
                 set sv_index to length(sv_task.value) - 1
                 while sv_index is greater than or equal to 0
                     set sv_item to sv_task.value[sv_index]
-                    if sv_use_indices is yes then
-                        set sv_item_key to sv_task.key + "[" + to_text(sv_index) + "]"
-                    else
-                        set sv_item_key to sv_task.key
+                    if sv_item is not nothing then
+                        if sv_use_indices is yes then
+                            set sv_item_key to sv_task.key + "[" + to_text(sv_index) + "]"
+                        else
+                            set sv_item_key to sv_task.key
+                        end
+                        set sv_stack to push(sv_stack, {key: sv_item_key, value: sv_item, force_indices: sv_use_indices})
                     end
-                    set sv_stack to push(sv_stack, {key: sv_item_key, value: sv_item, force_indices: sv_use_indices})
                     set sv_index to sv_index - 1
                 end
             else
