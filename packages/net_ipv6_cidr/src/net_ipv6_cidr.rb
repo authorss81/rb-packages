@@ -291,11 +291,78 @@ module net_ipv6_cidr
         end
         return _nic_parse_groups(nic_tp_body)
     end
+    to _nic_record_field_check(record)
+        set nic_rfc_prefix_field to _nic_field_any(record, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
+        if not (nic_rfc_prefix_field is nothing) then
+            if _nic_prefix_value(nic_rfc_prefix_field) is nothing then
+                give back _nic_err("invalid_prefix", "CIDR prefix must be a decimal integer between 0 and 128")
+            end
+            give back _nic_ok(nothing)
+        end
+        set nic_rfc_address_field to _nic_field_any(record, ["address", "addr", "host", "ip", "groups", "octets", "network_addr", "network", "first"], nothing)
+        if is_text(nic_rfc_address_field) then
+            if contains(nic_rfc_address_field, "/") then
+                give back _nic_ok(nothing)
+            end
+        else if is_list(nic_rfc_address_field) then
+            if length(nic_rfc_address_field) is 2 then
+                give back _nic_ok(nothing)
+            end
+        else if is_record(nic_rfc_address_field) then
+            give back _nic_ok(nothing)
+        end
+        set nic_rfc_cidr_field to _nic_field_of(record, "cidr", nothing)
+        if nic_rfc_cidr_field is nothing then
+            give back _nic_ok(nothing)
+        end
+        if not is_text(nic_rfc_cidr_field) then
+            give back _nic_err("invalid_record", "record cidr field must be address or CIDR text")
+        end
+        if length(nic_rfc_cidr_field) > NIC_MAX_RAW_TEXT then
+            give back _nic_err("input_too_long", "CIDR text is too long")
+        end
+        set nic_rfc_cidr_text to _nic_trim_ascii(nic_rfc_cidr_field)
+        if length(nic_rfc_cidr_text) is 0 then
+            give back _nic_err("invalid_record", "record cidr field must not be empty")
+        end
+        set nic_rfc_slash to text.index_of(nic_rfc_cidr_text, "/")
+        if nic_rfc_slash is nothing then
+            set nic_rfc_address_result to _nic_try_parse_ipv6(nic_rfc_cidr_text)
+            if not nic_rfc_address_result.ok then
+                give back nic_rfc_address_result
+            end
+            give back _nic_ok(nothing)
+        end
+        set nic_rfc_rest to text.slice(nic_rfc_cidr_text, nic_rfc_slash + 1, length(nic_rfc_cidr_text) - nic_rfc_slash - 1)
+        if text.index_of(nic_rfc_rest, "/") is not nothing then
+            give back _nic_err("invalid_cidr", "CIDR text may contain only one '/'")
+        end
+        set nic_rfc_address_text to _nic_trim_ascii(text.slice(nic_rfc_cidr_text, 0, nic_rfc_slash))
+        set nic_rfc_prefix_text to _nic_trim_ascii(nic_rfc_rest)
+        if length(nic_rfc_address_text) is 0 then
+            give back _nic_err("invalid_cidr", "CIDR address part must not be empty")
+        end
+        if length(nic_rfc_prefix_text) is 0 then
+            give back _nic_err("invalid_cidr", "CIDR prefix part must not be empty")
+        end
+        if _nic_prefix_value(nic_rfc_prefix_text) is nothing then
+            give back _nic_err("invalid_prefix", "CIDR prefix must be a decimal integer between 0 and 128")
+        end
+        set nic_rfc_address_result to _nic_try_parse_ipv6(nic_rfc_address_text)
+        if not nic_rfc_address_result.ok then
+            give back nic_rfc_address_result
+        end
+        give back _nic_ok(nothing)
+    end
     to _nic_try_groups_from_value(value)
         set nic_gfv_value to value
         set nic_gfv_depth to 0
         while nic_gfv_depth < NIC_MAX_NESTING
             if is_record(nic_gfv_value) then
+                set nic_gfv_fields to _nic_record_field_check(nic_gfv_value)
+                if not nic_gfv_fields.ok then
+                    give back nic_gfv_fields
+                end
                 set nic_gfv_record to _nic_field_any(nic_gfv_value, ["address", "addr", "host", "ip", "groups", "octets", "network_addr", "network", "first"], nothing)
                 if nic_gfv_record is nothing then
                     set nic_gfv_cidr_text to _nic_field_of(nic_gfv_value, "cidr", nothing)
@@ -649,6 +716,10 @@ module net_ipv6_cidr
                 give back {ok: yes, cidr: _nic_make_cidr(nic_tc_groups.groups, nic_tc_prefix)}
             end
             if is_record(nic_tc_value) then
+                set nic_tc_fields to _nic_record_field_check(nic_tc_value)
+                if not nic_tc_fields.ok then
+                    give back nic_tc_fields
+                end
                 set nic_tc_ctext to _nic_field_of(nic_tc_value, "cidr", nothing)
                 set nic_tc_record_address to _nic_field_any(nic_tc_value, ["address", "addr", "host", "ip", "groups", "octets", "network_addr", "network", "first"], nothing)
                 if nic_tc_record_address is nothing then
