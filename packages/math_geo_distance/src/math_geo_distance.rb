@@ -254,6 +254,12 @@ module math_geo_distance
         set geo_x to geo_cos_delta - geo_sin_phi1 * geo_sin_phi2
         set geo_lambda2 to geo_lambda1 + _geo_atan2(geo_y, geo_x)
         set geo_lat2 to _geo_rad_to_deg(geo_phi2)
+        if not _geo_is_finite_number(geo_lat2) then
+            give back _geo_fail("destination latitude is not finite")
+        end
+        if not _geo_is_finite_number(geo_lambda2) then
+            give back _geo_fail("destination longitude is not finite")
+        end
         if geo_lat2 > 90 then
             set geo_lat2 to 90
         end
