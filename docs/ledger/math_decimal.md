@@ -312,3 +312,49 @@ FFI, native shims, external processes, placeholders, or TODOs.
 - `rb lint` and `rb format --check` on the canonical source, the `.rb` mirror,
   and the new suite: exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_decimal — Slice 2 Hardening Round 4 (final edge coverage)
+
+Package: `packages/math_decimal` (pkg-math-209)
+Concept: `math_math_decimal`
+
+Scope: final non-destructive Slice 2 hardening pass over the signed 128-bit
+decimal boundary, maximum-precision carry/rounding, extended malformed input,
+record precedence, and deterministic long-running update/recovery loops. All
+existing source files, public APIs, tests, manifests, and attribution are
+preserved. The package remains pure Redblue with no C/Rust FFI, native shims,
+external processes, placeholders, or TODOs.
+
+## Source review
+
+No production source change was required. The existing implementation already
+normalizes signed zero, validates malformed text/records and helper arguments,
+rejects scale/precision and signed 128-bit coefficient overflow, rounds half
+away from zero, preserves fixed-point scale, and recovers cleanly after a
+rejected call. Boundary probes confirmed that `170141183460469231731687303715884105727`
+and `-170141183460469231731687303715884105728` parse and round-trip exactly,
+while the next integer, 39 nines, 40-digit values, and overflow-producing
+arithmetic/formatting paths are rejected through the documented error path.
+
+## Added test suite
+
+- `tests/math_decimal_slice2_final_edge_test.rbl` — 11 tests covering the
+  signed 128-bit maximum/minimum parse and arithmetic boundary, overflow
+  rejection for addition/subtraction/multiplication/rescale/abs/negate,
+  maximum-scale carry cascades for formatting and rescaling, half-away-from-zero
+  division across signs, an extended malformed-text corpus (exponents,
+  separators, non-breaking-space interiors, fullwidth/Arabic-Indic digits,
+  Unicode minus), surrounding whitespace and large leading-zero budgets,
+  equivalent and
+  conflicting record shapes, malformed record rejection, 1000 exact increments
+  plus 1000 decrements, 100 interleaved failure/recovery cycles, and direct
+  big-integer helper guards.
+
+## Verification
+
+- `bash ops-core/verify.sh math_decimal target-repo` (from the ops workspace
+  root): exit 0, `[PASS] Package 'math_decimal' passed delta verification
+  (21 test file(s))`.
+- `rb test tests/math_decimal_slice2_final_edge_test.rbl`: 11/11 passing.
+- `rb lint` and `rb format --check` on the new suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
