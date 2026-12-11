@@ -133,4 +133,38 @@ New canonical `tests/net_ipv6_cidr_edge_test.rbl` (7 tests):
   `tests/net_ipv6_cidr_slice2_extra_test.rbl` was not reformatted so its
   existing line layout remains byte-for-byte unchanged.
 
+## Slice 2 edge-case closure
+
+- Added `_nic_has_field` so explicit record keys are distinguishable from
+  absent keys even when their value is `nothing`.
+- `_nic_record_field_check` now validates a present `prefix`, `prefix_len`,
+  `prefix_length`, or `bits` field even when its value is `nothing`; it also
+  rejects an explicit `cidr: nothing` with `invalid_record` instead of silently
+  ignoring it.
+- `_nic_declares_cidr` treats any present prefix alias as a CIDR declaration,
+  keeping `normalize` fail-closed for null prefix fields.
+- Absent optional fields retain their previous behaviour: a plain address
+  record still defaults to `/128`, and a valid `cidr` field still supplies the
+  prefix or address.
+
+New canonical `tests/net_ipv6_cidr_slice2_edgecases_test.rbl` (7 tests):
+
+- Explicit null prefix aliases and null `cidr` fields fail closed across
+  result, `try_`, format, normalize, and containment APIs.
+- Explicit prefix arguments override embedded suffixes; malformed embedded
+  suffixes still fail closed when an explicit prefix is supplied.
+- Embedded IPv4 tails cover byte boundaries, leading-zero rejection, missing
+  and extra parts, non-decimal signs, trailing separators, and group counts.
+- Narrow ASCII trimming versus vertical tab, form feed, NUL, DEL, EN SPACE,
+  EM SPACE, line/paragraph separators, and IDEOGRAPHIC SPACE.
+- Malformed list arity, bad nested list prefixes, and non-text `cidr`/prefix
+  record fields stay typed and never raise from `contains`.
+- Containment boundary matrix plus malformed block, null prefix, and invalid
+  inner block fail-closed checks.
+- IPv4-mapped `/127`, `/128`, and `/96` network/last/size/mask invariants and
+  a `/96` through `/128` mapped-prefix round-trip loop.
+
+Verification: `bash ops-core/verify.sh net_ipv6_cidr target-repo` exits 0
+with 8 test file(s), including the new 7-test suite (7/7 passing).
+
 No `[BLOCKED_BY_CORE]` condition was encountered.

@@ -291,9 +291,28 @@ module net_ipv6_cidr
         end
         return _nic_parse_groups(nic_tp_body)
     end
+    to _nic_has_field(record, names)
+        if not is_record(record) then
+            give back no
+        end
+        set nic_hf_names to keys(record)
+        set nic_hf_index to 0
+        while nic_hf_index < length(names)
+            set nic_hf_wanted to names[nic_hf_index]
+            set nic_hf_scan to 0
+            while nic_hf_scan < length(nic_hf_names)
+                if nic_hf_names[nic_hf_scan] is nic_hf_wanted then
+                    give back yes
+                end
+                set nic_hf_scan to nic_hf_scan + 1
+            end
+            set nic_hf_index to nic_hf_index + 1
+        end
+        give back no
+    end
     to _nic_record_field_check(record)
         set nic_rfc_prefix_field to _nic_field_any(record, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
-        if not (nic_rfc_prefix_field is nothing) then
+        if _nic_has_field(record, ["prefix", "prefix_len", "prefix_length", "bits"]) then
             if _nic_prefix_value(nic_rfc_prefix_field) is nothing then
                 give back _nic_err("invalid_prefix", "CIDR prefix must be a decimal integer between 0 and 128")
             end
@@ -311,10 +330,10 @@ module net_ipv6_cidr
         else if is_record(nic_rfc_address_field) then
             give back _nic_ok(nothing)
         end
-        set nic_rfc_cidr_field to _nic_field_of(record, "cidr", nothing)
-        if nic_rfc_cidr_field is nothing then
+        if not _nic_has_field(record, ["cidr"]) then
             give back _nic_ok(nothing)
         end
+        set nic_rfc_cidr_field to _nic_field_of(record, "cidr", nothing)
         if not is_text(nic_rfc_cidr_field) then
             give back _nic_err("invalid_record", "record cidr field must be address or CIDR text")
         end
@@ -942,7 +961,7 @@ module net_ipv6_cidr
         if not is_record(value) then
             give back no
         end
-        if not (_nic_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing) is nothing) then
+        if _nic_has_field(value, ["prefix", "prefix_len", "prefix_length", "bits"]) then
             give back yes
         end
         set nic_dc_cidr to _nic_field_of(value, "cidr", nothing)
