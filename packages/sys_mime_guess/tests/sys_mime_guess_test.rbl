@@ -147,6 +147,34 @@ test "control bytes fail closed"
     expect M.extension_of("file.txt" + "\u0000") to be ""
 end
 
+test "hardening: compound, hidden and encoded edge cases"
+    import sys_mime_guess as M
+    expect M.mime_by_path(".config.tar.gz") to be "application/gzip"
+    expect M.mime_by_path("archive.TAR.GZ") to be "application/gzip"
+    expect M.mime_by_path("archive.tar.gz.bak") to be M.unknown_mime()
+    expect M.mime_by_path("C:\\Temp\\.profile.json") to be "application/json"
+    expect M.mime_by_path("..%2F..%2Fetc%2Fpasswd") to be M.unknown_mime()
+    expect M.from_extension("...HTML") to be "text/html"
+    expect M.from_extension("tar.z") to be "application/x-compress"
+    expect M.mime_by_path("file.tar.z") to be "application/x-compress"
+    expect M.mime_by_path("file.tar.lz4") to be "application/x-lz4"
+end
+
+test "hardening: oversized basenames and trailing separators fail closed"
+    import sys_mime_guess as M
+    set smg_h_big to ""
+    set smg_h_i to 0
+    while smg_h_i < 5000
+        set smg_h_big to smg_h_big + "a"
+        set smg_h_i to smg_h_i + 1
+    end
+    expect M.mime_by_path(smg_h_big + ".html") to be M.unknown_mime()
+    expect M.extension_of(smg_h_big + ".html") to be ""
+    expect M.guess_mime(smg_h_big + ".html") to be M.unknown_mime()
+    expect M.mime_by_path("report.pdf/") to be M.unknown_mime()
+    expect M.extension_of("report.pdf/") to be ""
+end
+
 test "a ten-thousand character extension is rejected quickly"
     import sys_mime_guess as M
     set smg_t_big to ""
