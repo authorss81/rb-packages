@@ -135,6 +135,7 @@ rb test tests/net_idna_label_slice2_residual_edge_test.rbl
 rb test tests/net_idna_label_slice2_residual_hardening_test.rbl
 rb test tests/net_idna_label_slice2_final_edge_test.rbl
 rb test tests/net_idna_label_slice2_ops_regression_test.rbl
+rb test tests/net_idna_label_slice2_property_invariant_test.rbl
 ```
 
 ## License

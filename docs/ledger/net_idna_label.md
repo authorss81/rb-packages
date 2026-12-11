@@ -310,3 +310,40 @@ which locks in:
   `[PASS] Package 'net_idna_label' passed delta verification (9 test file(s)).`
 
 Version bumped to `0.2.5`. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Property/invariant stress pass
+
+The source, all four public APIs, and the previous nine test suites were
+preserved unchanged. One final canonical `.rbl` suite was added to assert
+cross-API relationships over deterministic corpora rather than only fixed
+vectors:
+
+`tests/net_idna_label_slice2_property_invariant_test.rbl` (6 tests) locks in:
+
+- Label agreement between `validate_label`, `to_ascii`, and `normalize_label`
+  across ASCII, Unicode, A-label, hyphen, malformed, and whitespace inputs,
+  including `ascii -> unicode -> ascii` and `unicode -> ascii -> unicode`
+  stability.
+- Hostname round-tripping for roots, trailing roots, dot-equivalent separators,
+  mixed A/U labels, IPv4-shaped text, the exact 253-octet body, and the
+  127-label boundary, plus rejection of empty labels and a 128-label name.
+- Separation of trimming from validation: `normalize_label` trims surrounding
+  ASCII and Unicode whitespace while `to_ascii`, `to_unicode`, and
+  `validate_label` remain strict.
+- An exact ASCII label boundary sweep from 1 through 65 octets, proving every
+  accepted label is at most 63 octets, idempotent, and reversible.
+- A Punycode output sweep over 1 through 60 repeated `ü` code points, proving
+  every accepted A-label stays within 63 octets, starts with `xn--`, and
+  decodes back to the same U-label.
+- Identical case folding for plain ASCII labels plus rejection of reserved
+  `--` at positions 3 and 4 after folding.
+
+### Verification
+
+- `rb test tests/net_idna_label_slice2_property_invariant_test.rbl`: 6/6
+  passing, exit 0.
+- `rb lint tests/net_idna_label_slice2_property_invariant_test.rbl`: exit 0.
+- `bash ops-core/verify.sh net_idna_label target-repo`: exit 0,
+  `[PASS] Package 'net_idna_label' passed delta verification (10 test file(s)).`
+
+Version bumped to `0.2.6`. No `[BLOCKED_BY_CORE]` condition was encountered.
