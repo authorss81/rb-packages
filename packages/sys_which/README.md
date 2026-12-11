@@ -237,6 +237,10 @@ rb test tests/sys_which_slice3_compliance_test.rbl
 rb test tests/sys_which_slice3_edge_test.rbl
 rb test tests/sys_which_slice3_generated_test.rbl
 rb test tests/sys_which_slice3_hardening_extra_test.rbl
+rb test tests/sys_which_slice3_hardening_extra2_test.rbl
+rb test tests/sys_which_slice3_hardening_extra3_test.rbl
+rb test tests/sys_which_slice3_hardening_extra4_test.rbl
+rb test tests/sys_which_slice3_hardening_extra5_test.rbl
 rb test tests/sys_which_slice3_hardening_final_test.rbl
 rb test tests/sys_which_slice3_malformed_test.rbl
 rb test tests/sys_which_slice3_nested_symlink_test.rbl
@@ -342,6 +346,20 @@ direct paths, symlink targets containing spaces and root-clamped dot segments
 (including `ENOTDIR` traversal through a file), validation of every metadata
 alias on ignored `exists: no` entries, and untrimmed PATH directory text with
 literal spaces.
+
+The Slice 3 extra suites pin the remaining search and snapshot boundaries.
+They cover wrapper/single-record shapes, PATH duplicate and empty-entry-only
+lists, executable defaults and overrides, malformed PATH entries and slash-only
+direct commands; whitespace and dot-slash literal command forms, PATH alias
+short-circuiting, mode/kind alias normalization and malformed metadata on
+`exists: no` entries; literal colons in list versus text PATH values, integral
+float modes and numeric booleans, intermediate versus final symlink separators,
+mixed snapshot shapes with duplicate spellings, direct environment lists and
+wide record maps; and text PATH colon runs with root/current-directory entries,
+absolute symlink targets clamped at the root, the complete execute-bit matrix,
+wrapper/map precedence with malformed siblings, malformed map values rejected
+before an early match, and a wide PATH scan mixing shadowed files and directory
+symlinks.
 
 Display normalization now re-resolves the requested spelling independently of
 the initial lookup depth. This keeps the caller's spelling for long intermediate
