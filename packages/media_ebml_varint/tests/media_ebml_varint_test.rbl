@@ -560,3 +560,68 @@ test "unsigned integer widths above eight bytes are rejected"
     end
     expect caught to be yes
 end
+
+test "widened unknown-size sentinels decode at every reserved width"
+    import media_ebml_varint to E
+    set widths to [1, 2, 3, 4, 5, 6, 7, 8]
+    for each width in widths
+        set encoded to E.write_unknown_size(width)
+        expect length(encoded) to be width
+        set decoded to E.read_vint_at(encoded)
+        expect decoded.unknown to be yes
+        expect decoded.width to be width
+        expect E.is_unknown_size(encoded) to be yes
+    end
+    set caught to no
+    try
+        E.write_unknown_size(0)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.write_unknown_size(9)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "five-byte and eight-byte maximum known sizes stay just below the sentinel"
+    import media_ebml_varint to E
+    expect E.write_vint(decimal.from_text("34359738366")) to be [15, 255, 255, 255, 254]
+    set decoded to E.read_vint_at([15, 255, 255, 255, 254])
+    expect decoded.value to be 34359738366
+    expect decoded.unknown to be no
+    expect decoded.minimal to be yes
+    set max_known to decimal.from_text("72057594037927934")
+    expect E.write_vint(max_known) to be [1, 255, 255, 255, 255, 255, 255, 254]
+    expect E.write_vint(max_known, 8) to be [1, 255, 255, 255, 255, 255, 255, 254]
+    expect E.read_vint([1, 255, 255, 255, 255, 255, 255, 254]) to be max_known
+end
+
+test "reserved element ID payloads are rejected at wider widths"
+    import media_ebml_varint to E
+    set caught to no
+    try
+        E.read_element_id([127, 255])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_element_id([63, 255, 255])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_element_id([16, 0, 0, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
