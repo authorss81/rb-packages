@@ -1,6 +1,7 @@
 module ai_top_p_sampling
     constant TPS_MAX_TOKENS to 1048576
     constant TPS_MERSENNE to 2147483647
+    constant TPS_MASS_TOLERANCE to 0.000000000001
 
     to _tps_fail(reason)
         assert(no, "ai_top_p_sampling: " + reason)
@@ -32,7 +33,7 @@ module ai_top_p_sampling
             _tps_fail("distribution must contain at most " + to_text(TPS_MAX_TOKENS) + " tokens")
         end
         set tps_raw to []
-        set tps_total to 0
+        set tps_max to 0
         set tps_index to 0
         for each tps_item in value
             if not _tps_finite(tps_item) then
@@ -41,9 +42,21 @@ module ai_top_p_sampling
             if tps_item < 0 then
                 _tps_fail("probability at index " + to_text(tps_index) + " must not be negative")
             end
+            if tps_item > tps_max then
+                set tps_max to tps_item
+            end
             append("tps_raw", tps_item)
-            set tps_total to tps_total + tps_item
             set tps_index to tps_index + 1
+        end
+        if tps_max <= 0 then
+            _tps_fail("probabilities must contain a positive value")
+        end
+        set tps_scaled to []
+        set tps_total to 0
+        for each tps_raw_item in tps_raw
+            set tps_scaled_item to tps_raw_item / tps_max
+            append("tps_scaled", tps_scaled_item)
+            set tps_total to tps_total + tps_scaled_item
         end
         if not _tps_finite(tps_total) then
             _tps_fail("probabilities must have a finite total")
@@ -52,8 +65,8 @@ module ai_top_p_sampling
             _tps_fail("probabilities must contain a positive value")
         end
         set tps_dist_out to []
-        for each tps_raw_item in tps_raw
-            append("tps_dist_out", tps_raw_item / tps_total)
+        for each tps_scaled_item in tps_scaled
+            append("tps_dist_out", tps_scaled_item / tps_total)
         end
         give back tps_dist_out
     end
@@ -186,7 +199,7 @@ module ai_top_p_sampling
             if tps_reached is no then
                 append("tps_kept", tps_ranked[tps_rank])
                 set tps_cumulative to tps_cumulative + tps_values[tps_ranked[tps_rank]]
-                if tps_cumulative >= tps_p then
+                if tps_cumulative >= tps_p - TPS_MASS_TOLERANCE then
                     set tps_reached to yes
                 end
             end
@@ -223,7 +236,7 @@ module ai_top_p_sampling
             if tps_reached is no then
                 append("tps_kept", tps_ranked[tps_rank])
                 set tps_cumulative to tps_cumulative + tps_values[tps_ranked[tps_rank]]
-                if tps_cumulative >= tps_p then
+                if tps_cumulative >= tps_p - TPS_MASS_TOLERANCE then
                     set tps_reached to yes
                 end
             end
