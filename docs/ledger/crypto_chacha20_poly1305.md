@@ -38,14 +38,23 @@ Python-`cryptography` cross-check vector, result-companion error codes, every
 ciphertext/tag byte flip for a representative message, AAD spellings for empty
 plaintext, the maximum 32-bit counter, and the length-limit boundary.
 
+`tests/crypto_chacha20_poly1305_vectors_test.rbl` adds 16 fixed independent
+vectors generated once with Python `cryptography` 46.0.5. The vector set spans
+plaintext lengths 0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129,
+and 200 bytes with AAD lengths from 0 to 100 bytes, exercising partial blocks,
+exact block boundaries, multi-block messages, and multi-block AAD. Every vector
+checks ciphertext, tag, and round-trip decryption.
+
 ## Verification
 
 - `rb test packages/crypto_chacha20_poly1305/tests/crypto_chacha20_poly1305_test.rbl`:
   11/11 passing.
 - `rb test packages/crypto_chacha20_poly1305/tests/crypto_chacha20_poly1305_edge_test.rbl`:
   4/4 passing.
-- `rb lint` on the canonical source and both test files: exit 0.
-- `ops-core/verify.sh crypto_chacha20_poly1305 target-repo`: exit 0, 2 test
+- `rb test packages/crypto_chacha20_poly1305/tests/crypto_chacha20_poly1305_vectors_test.rbl`:
+  1/1 passing.
+- `rb lint` on the canonical source and all three test files: exit 0.
+- `ops-core/verify.sh crypto_chacha20_poly1305 target-repo`: exit 0, 3 test
   files passed.
 - No `[BLOCKED_BY_CORE]` items: all required primitives are available in
   Redblue v0.16.1.
