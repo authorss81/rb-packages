@@ -72,6 +72,10 @@ Slice 3 additions:
   unchanged.
 - `tests/net_arp_packet_hardening2_test.rbl` — extra Slice 2 suite, 12 tests,
   unchanged.
+- `tests/net_arp_packet_edge_hardening_test.rbl` — extra Slice 2 edge suite,
+  8 tests, unchanged.
+- `tests/net_arp_packet_slice4_hardening_test.rbl` — extra integral-float and
+  malformed-frame suite, 8 tests, unchanged.
 - `tests/net_arp_packet_slice3_hardening_test.rbl` — 18 new tests covering:
   - ASCII-only text trimming and rejection of Unicode whitespace, zero-width,
     BOM, embedded control, and non-ASCII digit/hex lookalikes;
@@ -93,11 +97,30 @@ Slice 3 additions:
   - 300 deterministic single-byte mutation stress cases checking parser
     invariants, and 100 deterministic text/list build round-trips across all
     MAC presentation forms.
+- `tests/net_arp_packet_spec_compliance_test.rbl` — 8 new specification and
+  edge tests covering:
+  - every documented `checksum_valid` record wrapper (`bytes`, `raw`, `wire`,
+    `data`, `payload`), record-with-expected operands, and unclassifiable
+    records returning `no`;
+  - equivalence of the 4-, 5-, and 9-argument `build_arp` forms, including
+    text-only positional input;
+  - zero-payload 14-byte Ethernet frames, `undersized` classification, and a
+    `nothing` ARP record;
+  - the three-argument record-payload `build_ethernet` form;
+  - explicit padding lists containing integral floats composed with
+    `min_length`, and text padding bytes;
+  - acceptance of ASCII space/tab/CR/LF trimming and rejection of vertical
+    tab, form feed, and U+0085;
+  - gratuitous-ARP alias records (`psrc`/`pdst`, long protocol-address names,
+    partial records, invalid IP text, and byte-only records);
+  - the exact 65535-byte padding budget boundary and one-byte-over failure for
+    both `padding` and `min_length`.
 
 ## Verification
 
-- `bash ops-core/verify.sh net_arp_packet target-repo`: exit 0 with five test
-  files passing (18 + 6 + 17 + 12 + 18 tests).
-- `rb lint` on the source and new canonical test file: exit 0 with no warnings.
+- `bash ops-core/verify.sh net_arp_packet target-repo`: exit 0 with eight test
+  files passing (18 + 6 + 17 + 12 + 8 + 8 + 18 + 8 tests).
+- `rb lint` on the source and new canonical test files: exit 0 with no
+  warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
