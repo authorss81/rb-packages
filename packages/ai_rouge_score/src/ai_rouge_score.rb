@@ -739,10 +739,11 @@ module ai_rouge_score
         set ars_n_opts to _ars_options(ars_n_opts)
         set ars_n_size to _ars_n_size(ars_n_order, ars_n_opts)
         set ars_n_beta to _ars_beta(ars_n_opts)
+        set ars_n_want_detail to _ars_detail(ars_n_opts)
         set ars_n_candidate to _ars_tokens(candidate, ars_n_opts, "candidate")
         set ars_n_references to _ars_references(references, ars_n_opts)
         set ars_n_detail to _ars_rouge_n_detail(ars_n_candidate, ars_n_references, ars_n_size, ars_n_beta)
-        if _ars_detail(ars_n_opts) then
+        if ars_n_want_detail then
             give back ars_n_detail
         end
         give back ars_n_detail.fmeasure
@@ -756,10 +757,11 @@ module ai_rouge_score
         set ars_l_opts to _ars_options(ars_l_opts)
         _ars_n_size(nothing, ars_l_opts)
         set ars_l_beta to _ars_beta(ars_l_opts)
+        set ars_l_want_detail to _ars_detail(ars_l_opts)
         set ars_l_candidate to _ars_tokens(candidate, ars_l_opts, "candidate")
         set ars_l_references to _ars_references(references, ars_l_opts)
         set ars_l_detail to _ars_rouge_l_detail(ars_l_candidate, ars_l_references, ars_l_beta)
-        if _ars_detail(ars_l_opts) then
+        if ars_l_want_detail then
             give back ars_l_detail
         end
         give back ars_l_detail.fmeasure
