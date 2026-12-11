@@ -160,12 +160,15 @@ pure Redblue and uses only bounded integer, text, and byte-list operations.
 The original `.rb` suite is preserved alongside the canonical `.rbl` suite.
 Hardening and stress files cover RFC 4648 vectors, all 256 byte values, style
 and mode aliases, malformed ASCII and Unicode input, UTF-8 failure modes, byte
-list boundaries, chunk boundaries, and multi-kilobyte round trips.
+list boundaries, chunk boundaries, UTF-8 boundary and invalid-sequence cases,
+reported error positions, input immutability, and multi-kilobyte round trips.
 
 ```sh
 rb test packages/data_hex_codec/tests/data_hex_codec_test.rb
 rb test packages/data_hex_codec/tests/data_hex_codec_test.rbl
 rb test packages/data_hex_codec/tests/data_hex_codec_hardening_test.rbl
+rb test packages/data_hex_codec/tests/data_hex_codec_slice2_hardening_test.rbl
+rb test packages/data_hex_codec/tests/data_hex_codec_edge_test.rbl
 rb test packages/data_hex_codec/tests/data_hex_codec_stress_test.rbl
 ```
 
