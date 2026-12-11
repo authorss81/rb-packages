@@ -29,8 +29,10 @@ contains a relative link so the Redblue module loader can resolve the import.
 | `A=a'b'c"d"` | Adjacent segments concatenate to `abcd`. |
 | `A=$(rm -rf /)` | Literal text; command substitution is never executed. |
 | `A=` | Empty value. |
+| Leading UTF-8 BOM | Ignored at the start of the input. |
 | CRLF line ending | The trailing carriage return is removed before parsing. |
 | Duplicate key | Last value wins; the key keeps its first position. |
+| `A=value # note` | The `#` is literal; only whole-line comments are ignored. |
 
 Comments are whole lines only. An inline `#` is part of the value, matching the
 os-release rule that only lines beginning with `#` are comments. Keys are

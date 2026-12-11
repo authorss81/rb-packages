@@ -39,7 +39,19 @@ one-based line number.
 - `modules/sys_os_release.rbl` at the repository root — root module link used
   by `rb test packages/sys_os_release/tests/...`.
 - `tests/sys_os_release_test.rbl` — nominal, edge, security and failure tests.
+- `tests/sys_os_release_realworld_test.rbl` — BOM/CRLF/whitespace, real Ubuntu
+  image content, inline-hash literalness, duplicate first-position ordering,
+  list-form lookup, unreadable-file errors and additional shell-literal cases.
 - `package.json`, `rb.toml`, `README.md` — package metadata and documentation.
+
+## Hardening slice (pkg-sys-249)
+
+Existing working source and tests were preserved. Added a byte-length guard to
+`unquote_value` so multi-byte text cannot exceed the per-line byte limit while
+passing the character-count check, and added real-world/adversarial tests for
+BOM-prefixed CRLF input, whitespace around assignments, inline `#` literal
+values, escaped dollar/backtick text, adjacent quoted segments, duplicate-key
+position stability, list-entry lookup, and unreadable-path failures.
 
 ## Verification
 

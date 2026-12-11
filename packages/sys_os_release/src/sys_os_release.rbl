@@ -181,6 +181,9 @@ module sys_os_release
         if length(osr_uv_value) > MAX_LINE_BYTES then
             _osr_fail_line("value must be at most " + to_text(MAX_LINE_BYTES) + " bytes", line_number)
         end
+        if length(bytes.from_text(osr_uv_value)) > MAX_LINE_BYTES then
+            _osr_fail_line("value must be at most " + to_text(MAX_LINE_BYTES) + " bytes", line_number)
+        end
         give back _osr_parse_value(osr_uv_value, line_number)
     end
 
