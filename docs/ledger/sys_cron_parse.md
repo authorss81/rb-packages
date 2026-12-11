@@ -132,6 +132,23 @@ The prior hardening already in the tree is preserved:
   `next_after` result matches and that `next_after_components` agrees with the
   epoch.
 
+`tests/sys_cron_parse_slice6_edge_test.rbl` (6 tests):
+
+- residual stepped ranges, Sunday `0`/`7` aliases, leading-zero values, and
+  `?/n` day wildcards normalise exactly;
+- `?` outside the day fields, out-of-bounds range endpoints, wrapped weekday
+  ranges, and malformed separators stay invalid with sanitised errors;
+- 400-digit field values and steps are rejected while arbitrarily long
+  leading zeros still normalise without overflow;
+- ISO date-only, date-time, leap-second boundary, and extreme positive and
+  negative UTC offsets stay coherent across matching, `next_after`, and
+  `next_after_components`;
+- macro names remain case-insensitive around newline, tab, and carriage-return
+  padding while unknown macro aliases stay invalid;
+- sparse `*/11` minute schedules, leap-day schedules, Vixie union weekday
+  schedules, and month-end `31` chains preserve strict `next_after` progress
+  and exact match invariants.
+
 ## Verification
 
 - `rb test tests/sys_cron_parse_test.rbl`: 13/13 passing.
@@ -139,5 +156,6 @@ The prior hardening already in the tree is preserved:
 - `rb test tests/sys_cron_parse_slice2_alias_test.rbl`: 3/3 passing.
 - `rb test tests/sys_cron_parse_slice2_boundary_test.rbl`: 7/7 passing.
 - `rb test tests/sys_cron_parse_slice2_extra_edges_test.rbl`: 7/7 passing.
+- `rb test tests/sys_cron_parse_slice6_edge_test.rbl`: 6/6 passing.
 - `bash ops-core/verify.sh sys_cron_parse target-repo`: exit 0,
-  `[PASS] Package 'sys_cron_parse' passed delta verification (18 test file(s)).`
+  `[PASS] Package 'sys_cron_parse' passed delta verification (21 test file(s)).`
