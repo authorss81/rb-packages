@@ -204,3 +204,22 @@ asctime. Parsing and formatting behavior remains informed by Go `net/http` and
 (MIT OR Apache-2.0), and Howard Hinnant's era-based civil-date algorithm. This
 package remains an original pure Redblue implementation with no copied upstream
 source and no FFI shims.
+
+### Slice 3 pkg-web-226 edge coverage (2026-12-11)
+
+- Preserved every existing source file and all 21 test files; no public API or
+  valid-input behavior changed.
+- Added `tests/web_http_date_slice3_pkg226_edge_test.rbl` with 5 tests:
+  all 1,440 minutes of leap day 2024 round trip through format/parse, compact
+  and colon offset spellings agree across IMF-fixdate, RFC 850, and asctime,
+  inter-field tabs and repeated spaces are tolerated, twelve malformed
+  offset sign/separator shapes are rejected with the `web_http_date:` prefix,
+  and 100 repeated failure rounds leave the parser and formatter usable.
+- `rb test packages/web_http_date/tests/web_http_date_slice3_pkg226_edge_test.rbl`
+  passes 5/5.
+- `bash ops-core/verify.sh web_http_date target-repo`: exit 0,
+  `[PASS] Package 'web_http_date' passed delta verification (22 test file(s)).`
+  All 202 tests across the 22 package test files pass.
+- No source change was required: the existing Slice 3 hardening already
+  handled these cases, and the new suite locks the behavior against regression.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
