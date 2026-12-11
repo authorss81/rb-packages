@@ -61,6 +61,11 @@ symlink for repository-level imports):
   equality, and truncated frame sizes.
 - Malformed input types and CRC-16 frame-size errors.
 
+`tests/media_flac_frame_test.rbl` — canonical Redblue suite with 6 tests
+covering the nominal header, every UTF-8 width through 36 bits, reserved-code
+and bad-sync rejection, invalid/overlong/truncated UTF-8 numbers, sample-count
+edges, CRC-8 validation, and corrupted header/body CRC-16 detection.
+
 `tests/media_flac_frame_edge_test.rbl` — 7 additional boundary and
 verification tests covering:
 
@@ -99,8 +104,8 @@ covering:
   directory: 6/6 passing, exit 0.
 - `rb test tests/media_flac_frame_edge_test.rbl` from the package directory:
   7/7 passing, exit 0.
-- `bash ops-core/verify.sh media_flac_frame` (run from `ops-core/`): 3 test
-  files, 36 assertions-tests passing, exit 0.
+- `bash ops-core/verify.sh media_flac_frame` (run from `ops-core/`): 4 test
+  files, 42 assertions-tests passing, exit 0.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
