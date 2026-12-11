@@ -96,6 +96,19 @@ module math_decimal
         give back md_zc_count
     end
     to _md_leading_zero_strip(value)
+        if not is_text(value) then
+            give back _md_fail("zero-strip value must be a non-empty digit string")
+        end
+        if length(value) is 0 then
+            give back _md_fail("zero-strip value must be a non-empty digit string")
+        end
+        set md_lz_probe to 0
+        while md_lz_probe < length(value)
+            if text.index_of("0123456789", text.slice(value, md_lz_probe, 1)) is nothing then
+                give back _md_fail("zero-strip value must be a non-empty digit string")
+            end
+            set md_lz_probe to md_lz_probe + 1
+        end
         set md_lz_index to 0
         while md_lz_index < length(value) - 1 and text.slice(value, md_lz_index, 1) is "0"
             set md_lz_index to md_lz_index + 1
@@ -103,6 +116,12 @@ module math_decimal
         give back text.slice(value, md_lz_index, length(value) - md_lz_index)
     end
     to _md_digit_value(character)
+        if not is_text(character) then
+            give back nothing
+        end
+        if length(character) is not 1 then
+            give back nothing
+        end
         give back text.index_of("0123456789", character)
     end
     to _md_is_digits(value)

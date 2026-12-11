@@ -38,6 +38,10 @@ external processes, placeholders, or TODOs.
   digit-string operands.
 - `_md_zeros()` requires a non-negative whole number count, and `_md_pow10()`
   routes its precision through `_md_require_scale()`.
+- `_md_leading_zero_strip()` now validates that its argument is a non-empty
+  digit string, and `_md_digit_value()` only accepts a single ASCII digit.
+  Malformed direct calls raise through the package error path or return
+  `nothing` instead of indexing multi-character text or empty input.
 - `_md_make()` now accepts either a number or a decimal coefficient and
   normalizes it through `decimal.from_number()` / `decimal.to_text()`. This
   fixes zero-numerator division and zero-product scale-overflow construction,
@@ -53,7 +57,7 @@ Existing suite preserved:
 - `tests/math_decimal_test.rb` — original 52 tests unchanged.
 - `tests/math_decimal_test.rbl` — 52-test canonical mirror.
 
-New Slice 2 suites (42 tests):
+New Slice 2 suites (75 tests total):
 
 - `tests/math_decimal_slice2_edge_test.rbl` — 14 tests covering canonical and
   boundary spellings, common whitespace shells, 100-zero leading budgets,
@@ -80,14 +84,42 @@ New Slice 2 suites (42 tests):
   self-divisions, parse/format round trips across all 19 scales, a dense
   comparison antisymmetry/transitivity grid, 300 zero/one identity cases, and
   50 large-value multiply/divide cycles.
+- `tests/math_decimal_slice2_adversarial_test.rbl` — 8 tests covering canonical
+  coefficient text spellings, whitespace-trimmed record fields, low-precision
+  half-away-from-zero division, very large integer division, multiply-by-one at
+  every scale, huge-integer formatting, maximum-scale cancellation to signed
+  zero, and rejection of non-integer coefficients/bad scales.
+- `tests/math_decimal_slice2_extra_hardening_test.rbl` — 5 tests covering
+  signed/unsigned zero parsing, sign normalisation and padding through
+  format/rescale, scale and sign rules on edge operands, mixed canonical record
+  forms for compare/parse, and invalid coefficient/scale rejection.
+- `tests/math_decimal_slice2_hardening_test.rbl` — 5 tests covering whole-integer
+  coefficient text, accepted coefficient integer/signed-zero forms,
+  `div_decimal` default precision and sign/scale combinations, formatting
+  padding/truncation, and malformed-input rejection for rescale/compare.
+- `tests/math_decimal_slice2_gap_test.rbl` — 5 tests covering zero-count helper
+  inputs (including all-zero strings), precision-helper contracts, scale-overflow
+  multiplication with exact trailing zeros, decimal-input canonical form versus
+  explicit record scale, and recovery after rejected helper arguments.
+- `tests/math_decimal_slice2_deep_edge_test.rbl` — 10 tests covering exact
+  single-digit/zero-strip helper contracts, 39-significant-digit values with
+  18-place fractions, large signed formatting and rounding carries, full-width
+  addition/subtraction carries, exact and repeating division vectors,
+  maximum-scale multiplication trimming, idempotent rescale/round across every
+  supported scale, comparison versus subtraction signs on mixed scales, and
+  recovery after repeated rejected calls.
 
 ## Verification
 
 - `bash ops-core/verify.sh math_decimal target-repo` (run from the ops
-  workspace root): exit 0,
-  `[PASS] Package 'math_decimal' passed delta verification (6 test file(s))`.
-- Canonical `.rbl` suites: 52/52, 14/14, 12/12, 8/8, and 8/8 passing.
+  workspace root): exit 0, `[PASS] Package 'math_decimal' passed delta
+  verification (11 test file(s))`.
+- Canonical `.rbl` suites: 52/52, 14/14, 12/12, 10/10, 8/8, 8/8, 8/8, 5/5,
+  5/5, and 5/5 passing.
 - Backward-compatible `.rb` suite: 52/52 passing.
+- The Slice 2 gap suite's trailing-zero helper vector was corrected from `0`
+  to `1` for `"120"`, matching the helper's documented trailing-zero contract;
+  no production behaviour was changed.
 - `rb lint` passes for the canonical source, the `.rb` mirror, and every `.rbl`
   test suite.
 - `rb format --check` passes for the canonical source and the four new Slice 2

@@ -208,6 +208,12 @@ malformed-input, specification, and stress coverage:
   half-away-from-zero division at low precision, large-operand division,
   scale-preserving multiplication by one, huge integer formatting, maximum-scale
   cancellation, and internal construction guards.
+- `tests/math_decimal_slice2_deep_edge_test.rbl` — exact digit/zero-strip helper
+  contracts, 39-significant-digit values with 18-place fractions, large signed
+  formatting carries, full-width addition/subtraction carries, exact and
+  repeating division, maximum-scale multiplication trimming, idempotent
+  rescaling across all 19 scales, mixed-scale comparison invariants, and
+  recovery after repeated rejected calls.
 
 ## Attribution
 

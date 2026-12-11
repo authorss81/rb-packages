@@ -7,7 +7,7 @@ test "zero-count helper handles all-zero and malformed inputs"
     expect D._md_zero_count("000") to be 3
     expect D._md_zero_count("000000000000000000") to be 18
     expect D._md_zero_count("1200") to be 2
-    expect D._md_zero_count("120") to be 0
+    expect D._md_zero_count("120") to be 1
     expect D._md_zero_count("00700") to be 2
     set bads to ["", "12x", " 12", 12, nothing, yes, no]
     for each bad in bads
