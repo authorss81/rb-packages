@@ -273,14 +273,11 @@ module data_deep_merge
     end
 
     to merge_with_strategy(first, second, third)
+        // A text first argument is always the strategy. Delegate to
+        // deep_merge so unknown strategy names fail with the same clear
+        // validation error as the value-first form.
         if is_text(first) then
-            set ddm_mws_word to lowercase(first)
-            if ddm_mws_word is "concat" or ddm_mws_word is "concatenate" or ddm_mws_word is "append" or ddm_mws_word is "merge" then
-                give back deep_merge(second, third, first)
-            end
-            if ddm_mws_word is "replace" or ddm_mws_word is "overwrite" or ddm_mws_word is "override" then
-                give back deep_merge(second, third, first)
-            end
+            give back deep_merge(second, third, first)
         end
         give back deep_merge(first, second, third)
     end
