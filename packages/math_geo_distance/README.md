@@ -75,6 +75,9 @@ set p to Geo.destination_point(0, 0, 90, 111195.08)
 # {latitude: 0.0, longitude: ~1.0}
 ```
 
+A zero distance returns the start latitude exactly and the start longitude
+normalized to `(-180, 180]`, independent of the bearing.
+
 ## Notes
 
 - Distances are meters.

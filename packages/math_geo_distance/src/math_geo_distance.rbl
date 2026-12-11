@@ -237,6 +237,9 @@ module math_geo_distance
         if geo_distance < 0 then
             give back _geo_fail("distance_m must not be negative")
         end
+        if geo_distance is 0 then
+            give back {latitude: geo_lat, longitude: _geo_normalize_lon(geo_lon)}
+        end
         set geo_phi1 to _geo_deg_to_rad(geo_lat)
         set geo_lambda1 to _geo_deg_to_rad(geo_lon)
         set geo_theta to _geo_deg_to_rad(geo_bearing)
@@ -291,7 +294,7 @@ module math_geo_distance
             set geo_sin_sigma_term2 to geo_cos_u1 * geo_sin_u2 - geo_sin_u1 * geo_cos_u2 * geo_cos_lambda
             set geo_sin_sigma to math.sqrt(geo_sin_sigma_term1 * geo_sin_sigma_term1 + geo_sin_sigma_term2 * geo_sin_sigma_term2)
             if geo_sin_sigma is 0 then
-                give back 0
+                give back haversine_distance(lat1, lon1, lat2, lon2)
             end
             set geo_cos_sigma to geo_sin_u1 * geo_sin_u2 + geo_cos_u1 * geo_cos_u2 * geo_cos_lambda
             set geo_sigma to _geo_atan2(geo_sin_sigma, geo_cos_sigma)

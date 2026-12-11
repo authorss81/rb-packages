@@ -81,3 +81,124 @@ ops-core/verify.sh math_geo_distance target-repo
 ```
 
 exits `0` after running all 9 `.rbl` and `.rb` test files (195 tests).
+
+## Residual hardening run (2026-12-11)
+
+Package: `packages/math_geo_distance` (pkg-math-210)
+Concept: `math_math_geo_distance`
+
+The gate already passed before this run, so every existing public API, source
+path, and test was preserved. This pass adds one zero-distance fix and one new
+canonical `.rbl` suite.
+
+### Source changes
+
+`src/math_geo_distance.rbl` (mirrored byte-for-byte into
+`src/math_geo_distance.rb` and `modules/math_geo_distance.rb`; the package
+`modules/math_geo_distance.rbl` symlink still resolves to the canonical source):
+
+- `destination_point` now returns the start point directly when the requested
+  distance is exactly zero (including `-0.0`). The latitude is returned exactly
+  instead of through `asin(sin(lat))`, and the longitude is normalized to the
+  documented `(-180, 180]` range. Every bearing is accepted, including extreme
+  finite values, and malformed bearings/distances are still rejected before the
+  short circuit. Nonzero distances keep the existing spherical projection
+  formula unchanged.
+
+No public function names, signatures, return shapes, validation rules, or
+behavior for nonzero distances changed.
+
+### Tests
+
+New suite: `tests/math_geo_distance_slice2_residual_hardening_test.rbl`
+(10 tests), additive only:
+
+- exact zero-distance identity at ordinary, polar, antimeridian, boundary, and
+  signed-zero starts for cardinal, full-turn, negative, and extreme finite
+  bearings, including `-0.0` distance;
+- zero-distance exactness after repeated rejected coordinate/bearing/distance
+  calls, leaving the module usable;
+- subnormal and nanometre destination distances staying finite and bounded;
+- tiny positive destination round trips at ordinary and near-polar starts;
+- physical equivalence of `180` and `-180` starts for projection, haversine,
+  Vincenty, and initial bearing;
+- local `atan2` quadrant, odd-symmetry, axis, and signed-zero invariants;
+- package-prefixed `math_geo_distance:` validation messages with the expected
+  field label for each public entry point and a direct helper;
+- longitude/bearing normalization range invariants for extreme finite values
+  and exact multiple-turn constants;
+- an antimeridian latitude grid checking distance symmetry, nonnegativity, and
+  boundedness plus normalized bearings;
+- equatorial antipodal Vincenty fallback parity with haversine.
+
+Preserved suites (unchanged): the 59-test `.rb` and 59-test `.rbl` originals,
+the three edge/hardening 14-test suites, the two 5-test suites, the two 12-test
+suites, and the 6-test stress suite.
+
+### Verification
+
+- `bash ops-core/verify.sh math_geo_distance target-repo`: exit 0,
+  `[PASS] Package 'math_geo_distance' passed delta verification (11 test
+  file(s))`, 210/210 tests passing.
+- `rb lint` passes for the canonical source and the new test file.
+- The `.rb` and module mirrors are byte-for-byte copies of the canonical source.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+### Attribution
+
+Haversine, initial bearing, and destination-point formulas continue to follow
+standard spherical-earth geodesy as implemented by mapado/haversine (MIT).
+Vincenty inverse continues to follow Thaddeus Vincenty (1975) as implemented in
+geopy's distance module (MIT). This package remains an original pure Redblue
+implementation with no copied upstream source and no FFI shims.
+
+## Adversarial hardening run (2026-12-11)
+
+Package: `packages/math_geo_distance` (pkg-math-210)
+Concept: `math_math_geo_distance`
+
+Existing APIs, sources, and tests were preserved. This pass hardens the
+Vincenty degenerate branch and adds an adversarial edge-case suite.
+
+### Source changes
+
+`src/math_geo_distance.rbl` (mirrored byte-for-byte into
+`src/math_geo_distance.rb` and `modules/math_geo_distance.rb`):
+
+- Vincenty's inverse iteration now falls back to `haversine_distance` when the
+  computed `sin_sigma` underflows to exactly zero. The old branch returned `0`,
+  which could misclassify numerically degenerate but distinct points (for
+  example, near-antipodal or polar pairs) as identical. Exact same-point inputs
+  are still caught before the loop, so their `0` contract is unchanged. This
+  matches the documented rule that non-convergent near-antipodal inputs use the
+  haversine fallback.
+
+No public function names, signatures, return shapes, validation rules, or
+ordinary-coordinate results changed.
+
+### Tests
+
+New suite: `tests/math_geo_distance_slice2_adversarial_test.rbl` (6 tests),
+additive only:
+
+- polar-start destination sweeps across every cardinal/intercardinal bearing,
+  negative/full-turn bearings, and distances up to a full circumference,
+  asserting finite, bounded latitude/longitude;
+- huge finite destination distances (`1e12` through `1e308`) from ordinary,
+  polar, and antimeridian starts staying finite and bounded;
+- exact zero-distance identity at ordinary, polar, and antimeridian starts for
+  all bearings including extreme finite values, with `0` and `-0.0` distances;
+- `asin`/`acos` complement and range invariants plus `atan` odd-symmetry over
+  subnormal, ordinary, and large finite probes;
+- distinct coordinates (poles, antipodes, near-antipodes, dateline) never
+  producing a zero or negative Vincenty result when haversine is positive;
+- an extreme latitude/antimeridian grid checking distance finiteness,
+  nonnegativity, boundedness, and forward/reverse symmetry.
+
+### Verification
+
+- `bash ops-core/verify.sh math_geo_distance target-repo`: exit 0,
+  `[PASS] Package 'math_geo_distance' passed delta verification (12 test
+  file(s))`, 216/216 tests passing.
+- The `.rb` and module mirrors are byte-for-byte copies of the canonical source.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
