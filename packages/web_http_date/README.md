@@ -169,6 +169,11 @@ flooring on both sides of the Unix epoch, malformed numeric offset shapes, all
 mismatched weekdays for a leap day, and a 250-sample deterministic full-range
 round trip.
 
+`tests/web_http_date_slice2_calendar_edge_test.rbl` adds proleptic-Gregorian
+coverage for the 1582 and 1752 reform gaps, the 1600 through 2400 century
+transitions, signed hour-and-minute offset arithmetic, punctuation-heavy
+malformed inputs, and post-failure recovery near calendar boundaries.
+
 Run every Slice 3 file directly:
 
 ```bash
