@@ -91,15 +91,24 @@ New Slice 2 suites:
   shapes, fractional epochs at both supported boundaries, and a check that
   every parser rejection carries the `web_http_date:` prefix. Expected epochs
   were frozen from Python `calendar.timegm`.
+- `tests/web_http_date_slice2_boundary_hardening_test.rbl` — 10 additional
+  boundary tests covering the complete RFC 850 two-digit year pivot
+  (`00`, `01`, `50`, `67`, `68`, `69`, `70`, `98`, `99`), every weekday in
+  RFC 850 and asctime, numeric offset-shape equivalence across the limit
+  matrix, offsets one minute outside the supported UTC range, fractional
+  epochs on both sides of the range, a 256-character tab-padded cap boundary,
+  named zones across all three date forms, malformed colon-offset shapes,
+  every 2024 month-end in RFC 850/asctime, and repeated-failure resilience at
+  both epoch boundaries.
 
 ## Verification
 
-- All package test files: 96/96 passing (15 preserved `.rb` + 15 canonical
+- All package test files: 106/106 passing (15 preserved `.rb` + 15 canonical
   `.rbl` mirror + 12 edge + 12 hardening-extra + 13 malformed + 11
-  spec-compliance + 9 stress + 9 edge-matrix).
+  spec-compliance + 9 stress + 9 edge-matrix + 10 boundary-hardening).
 - Preserved `.rb` suite: 15/15 passing.
-- `bash ops-core/verify.sh web_http_date target-repo`: exit 0,
-  `[PASS] Package 'web_http_date' passed delta verification (8 test file(s)).`
+- `bash ops-core/verify.sh web_http_date .`: exit 0,
+  `[PASS] Package 'web_http_date' passed delta verification (9 test file(s)).`
 - `rb lint` passes for the canonical source, the mirror, and every `.rbl`
   suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.

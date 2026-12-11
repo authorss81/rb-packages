@@ -127,12 +127,13 @@ rb test tests/web_http_date_test.rb
 ```
 
 The original `.rb` suite is preserved unchanged. The canonical `.rbl` suite and
-the Slice 2 edge, edge-matrix, malformed, spec-compliance, stress, and
-hardening-extra suites add coverage for whitespace and tabs, all months and
-weekdays, complete month-end matrices, leap centuries, year `0000`, offset
-limits, named zones, non-ASCII and control bytes, overlong inputs, catchable
-failure paths, frozen epoch vectors, and deterministic sweeps across the
-supported range.
+the Slice 2 edge, edge-matrix, malformed, spec-compliance, stress,
+hardening-extra, and boundary-hardening suites add coverage for whitespace and
+tabs, all months and weekdays, complete month-end matrices, leap centuries,
+year `0000`, offset limits, named zones, non-ASCII and control bytes, overlong
+inputs, catchable failure paths, frozen epoch vectors, the complete RFC 850
+two-digit year pivot, offset-shape equivalence, fractional epoch range checks,
+and deterministic sweeps across the supported range.
 
 ## Attribution
 
