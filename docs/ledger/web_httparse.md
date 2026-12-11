@@ -60,3 +60,11 @@ partial request lines and truncated header blocks, invalid methods and versions,
 status-line variants, structured header-name and header-value errors, LF-only
 input, bare CR rejection, obs-fold, OWS trimming, duplicate lookup, token
 grammar, header-count limits, arbitrary control bytes, and raw span recovery.
+
+`tests/web_httparse_edge_hardening_test.rbl` adds real-world hardening coverage:
+authority and asterisk request targets, status-line framing and control bytes,
+request/status prefix skipping in `parse_headers`, empty and high-byte header
+names, obs-text and HTAB values, multi-line obs-fold merging, zero/exact/negative
+header limits, separator rejection across the full RFC token grammar,
+case-insensitive duplicate lookup, truncated-input classification, and raw byte
+lists that must never raise.
