@@ -48,6 +48,12 @@ Canonical source (`src/media_qr_encode.rbl`):
   every ECC level, exact version 10 L/H text/byte capacities, multibyte
   byte-count accounting at the version 10 L limit, and recovery after failed
   non-finite encodes.
+- `tests/media_qr_encode_slice3_additional_edge_cases_test.rbl` — 5 tests
+  covering omitted trailing options versus explicit defaults, signed-zero and
+  exponent-spelled numeric spellings, exact text/SVG bounds at the maximum
+  1024-module quiet zone, forced-capacity rejection for versions 5 M, 6 Q, 8 H,
+  and 9 M, and quiet-independent forced/automatic mask selection across all ECC
+  levels.
 
 ## Slice 2 Follow-up Hardening
 
@@ -68,13 +74,23 @@ public API preserved:
   so root-level `rb test packages/media_qr_encode/tests/...` also exercises the
   hardened implementation.
 
+## Final Slice 3 Verification Pass
+
+The existing canonical source and all earlier suites were re-verified before
+adding coverage. Forced-mask matrices were spot-checked against an independent
+Python `qrcode` (BSD-2-Clause) byte-mode encoder across versions 1-10, all ECC
+levels, and all eight masks, and automatic mask selection was compared with
+Project Nayuki `qrcodegen` (MIT). No mismatches were found, so no functional
+source changes were required for this pass.
+
 ## Verification
 
 - `rb test` for all three original Slice 3 files: 23/23 passing.
 - `rb test` for the extra Slice 3 edge-case file: 8/8 passing.
 - `rb test` for the Slice 2 follow-up file: 7/7 passing.
+- `rb test` for the additional Slice 3 edge-case file: 5/5 passing.
 - `bash ops-core/verify.sh media_qr_encode target-repo`: exit 0, `[PASS]
-  Package 'media_qr_encode' passed delta verification (14 test file(s))`.
+  Package 'media_qr_encode' passed delta verification (15 test file(s))`.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution

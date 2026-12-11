@@ -29,6 +29,7 @@ packages/media_qr_encode/
   tests/media_qr_encode_slice3_spec_compliance_test.rbl
   tests/media_qr_encode_slice3_stress_test.rbl
   tests/media_qr_encode_slice3_extra_edge_cases_test.rbl
+  tests/media_qr_encode_slice3_additional_edge_cases_test.rbl
 ```
 
 The canonical source is `src/media_qr_encode.rbl`; the original `.rb` source is
@@ -164,6 +165,11 @@ specification, and stress coverage:
   capacity boundaries for version 10 L and H, byte-count accounting for
   multibyte text at the version 10 L limit, and recovery after failed
   non-finite encodes.
+- `media_qr_encode_slice3_additional_edge_cases_test.rbl` covers omitted
+  trailing options, signed-zero and exponent-spelled numeric spellings, exact
+  text/SVG bounds at the maximum 1024-module quiet zone, forced-capacity
+  rejection for additional mid-range and high versions, and mask-helper
+  stability across quiet-zone extremes.
 
 The canonical source additionally rejects non-finite numeric values explicitly
 before any `math.floor()` call, so the package raises its own assertion instead
