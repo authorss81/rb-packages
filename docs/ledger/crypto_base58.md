@@ -82,6 +82,15 @@ Canonical `.rbl` suites:
   independent pure-Python Base58/Base58Check implementation for empty input,
   the full `0..255` byte range, chunk/limb seams through 373 bytes, and mixed
   leading-zero payloads, each checked through both codecs in both directions.
+- `tests/crypto_base58_slice2_extra_test.rbl` (4 tests): exhaustive
+  single-decoded-byte Base58Check tampering, alphabet errors at every position
+  of checked values, text-mode UTF-8 failures for both decoders, and the exact
+  output-mode length boundary with one-over rejection.
+- `tests/crypto_base58_slice2_hardening_extra_test.rbl` (6 tests): non-byte-list
+  and bad element types, non-text decoder inputs and modes, oversized text and
+  decoded payload limits, the Base58Check payload-plus-checksum ceiling,
+  invalid UTF-8 rejection in text mode, and checksum-mismatch/short-value
+  errors.
 
 One malformed hardening vector (`[0OIl]`) was corrected to the quoted string
 `["0OIl"]` so the file parses and the intended hostile-container assertion
@@ -104,12 +113,15 @@ rb test packages/crypto_base58/tests/crypto_base58_stress_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_edge_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_robustness_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_interop_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_extra_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_hardening_extra_test.rbl
 ops-core/verify.sh crypto_base58 "$PWD/target-repo"
 ```
 
-Result: 75 tests total (31 existing + 7 canonical + 14 hardening + 5 spec + 5
-stress + 4 edge + 8 robustness + 1 interop), all passing; delta verification
-exits 0 over 8 test files. No `[BLOCKED_BY_CORE]` items were encountered.
+Result: 85 tests total (31 existing + 7 canonical + 14 hardening + 5 spec + 5
+stress + 4 edge + 8 robustness + 1 interop + 4 final edge + 6 final hardening),
+all passing; delta verification exits 0 over 10 test files. No
+`[BLOCKED_BY_CORE]` items were encountered.
 
 ## Attribution
 

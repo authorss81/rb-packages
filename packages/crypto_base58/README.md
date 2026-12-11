@@ -183,7 +183,10 @@ codecs against independently generated Python vectors for the empty input, the
 full `0..255` byte range, chunk/limb seams, and mixed leading-zero payloads. A
 final edge suite exhaustively tampers each decoded Base58Check byte, injects
 alphabet errors at every position of checked values, pins text-mode UTF-8
-failures for both decoders, and checks the output-mode length boundary.
+failures for both decoders, and checks the output-mode length boundary. A final
+hardening suite covers non-byte-list and bad element types, non-text decoder
+inputs and modes, oversized text and decoded payload limits, Base58Check
+payload-plus-checksum ceilings, and invalid UTF-8 through both decoders.
 
 ```sh
 rb test packages/crypto_base58/tests/crypto_base58_test.rb
@@ -195,5 +198,6 @@ rb test packages/crypto_base58/tests/crypto_base58_edge_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_robustness_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_interop_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_extra_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_hardening_extra_test.rbl
 ops-core/verify.sh crypto_base58
 ```
