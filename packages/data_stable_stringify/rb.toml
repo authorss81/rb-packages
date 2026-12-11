@@ -1,6 +1,6 @@
 [package]
 name = "data_stable_stringify"
-version = "0.2.0"
+version = "0.3.0"
 description = "Deterministic JSON canonical serialization with recursively sorted object keys for Redblue"
 license = "MIT"
 concept_id = 'data_data_stable_stringify'

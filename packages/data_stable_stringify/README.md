@@ -112,6 +112,7 @@ Run the package test suite:
 ```sh
 rb test tests/data_stable_stringify_test.rbl
 rb test tests/data_stable_stringify_test.rb
+rb test tests/data_stable_stringify_slice3_test.rbl
 ```
 
 or through the delta gate:

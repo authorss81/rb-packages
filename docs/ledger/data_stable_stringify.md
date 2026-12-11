@@ -1,11 +1,11 @@
-# data_stable_stringify — Slice 2 Hardening Ledger
+# data_stable_stringify — Slice 2 / Slice 3 Hardening Ledger
 
-Package: `packages/data_stable_stringify` (pkg-data-231)
+Package: `packages/data_stable_stringify` (pkg-data-231, pkg-data-243)
 Scope: edge cases, malformed inputs, RFC 8785 / ECMAScript spec compliance,
 and deterministic stress coverage. All original public APIs and the original
 13-test `.rb` suite are preserved unchanged.
 
-## Changes
+## Slice 2 changes
 
 Source (`src/data_stable_stringify.rbl`, with a byte-identical
 `src/data_stable_stringify.rb` compatibility mirror):
@@ -26,7 +26,7 @@ Source (`src/data_stable_stringify.rbl`, with a byte-identical
 - `modules/data_stable_stringify.rbl` is linked to the canonical source so
   imports resolve the hardened `.rbl` implementation from the package root.
 
-## Tests
+## Slice 2 tests
 
 - `tests/data_stable_stringify_test.rb` — original 13 tests preserved and
   passing.
@@ -47,6 +47,35 @@ Source (`src/data_stable_stringify.rbl`, with a byte-identical
   characters, key-prefix and BMP-boundary ordering, the record-shaped depth
   guard boundary, and a long-text escape/round-trip stress case.
 
+## Slice 3 changes
+
+The Slice 2 implementation already contains the required guards, so Slice 3
+adds no behavioural regressions and does not remove any code. This slice
+extends the hardening evidence with a dedicated suite that exercises the
+remaining edge and error paths:
+
+- Primitive matrix for empty/escaped/Unicode text, booleans, null, integers,
+  fractions, and both signed zeros.
+- Heterogeneous container ordering plus insertion-order independence across
+  several key permutations.
+- ECMAScript safe-integer rounding at +/-9007199254740991..3 and exponent
+  threshold/mantissa vectors around `1e21`, `1e-6`, and `1e-7`.
+- Nested negative-zero normalisation, quoted-flag spellings, and every escape
+  short form plus NUL, DEL, slash, U+2028/U+2029.
+- RFC 8785 reference key-order vector and whitespace-only key ordering.
+- Exact mixed-container depth boundary (512 allowed, 513 rejected for
+  `stable_stringify`, `canonicalize`, and `sort_keys`) and just-below-guard
+  list/record nesting.
+- Malformed escape inputs, unsupported values at every nesting direction, and
+  non-finite values at root and deep positions.
+- `sort_keys` purity at four nesting levels, parse/resort idempotence,
+  1000-key record stress, 1500-element mixed array stress, 300-level mixed
+  nesting stress, and a long escaped key/value round-trip stress.
+
+Test count: 22 new tests in `tests/data_stable_stringify_slice3_test.rbl`.
+Combined suite: 74 tests (13 `.rb` + 39 Slice 2 `.rbl` + 22 Slice 3 `.rbl`).
+
 ## Verification
 
-`ops-core/verify.sh data_stable_stringify` exits `0`; both test files pass.
+`ops-core/verify.sh data_stable_stringify` exits `0`; all three test files
+pass. Package version advanced to `0.3.0` for the Slice 3 delivery.
