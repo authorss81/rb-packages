@@ -476,18 +476,19 @@ module crypto_crc32_checksum
     end
 
     to _ccc_parse_expected64(value)
+        set ccc_p64_values to []
         if type_of(value) is "decimal" then
-            give back _ccc_bound_expected64(value)
+            give back _ccc_add_candidate(ccc_p64_values, _ccc_bound_expected64(value))
         end
         if is_number(value) then
             if not _ccc_is_whole(value) then
-                give back nothing
+                give back ccc_p64_values
             end
             if value < 0 then
-                give back nothing
+                give back ccc_p64_values
             end
             if value >= 18446744073709551616 then
-                give back nothing
+                give back ccc_p64_values
             end
             set ccc_p64_number_ok to yes
             set ccc_p64_number to nothing
@@ -497,58 +498,55 @@ module crypto_crc32_checksum
                 set ccc_p64_number_ok to no
             end
             if ccc_p64_number_ok is no then
-                give back nothing
+                give back ccc_p64_values
             end
-            give back _ccc_bound_expected64(ccc_p64_number)
+            give back _ccc_add_candidate(ccc_p64_values, _ccc_bound_expected64(ccc_p64_number))
         end
         if not is_text(value) then
-            give back nothing
+            give back ccc_p64_values
         end
         if length(value) > _ccc_max_expected_chars then
-            give back nothing
+            give back ccc_p64_values
         end
         set ccc_p64_text to text.lowercase(text.trim(value))
         if length(ccc_p64_text) is 0 then
-            give back nothing
+            give back ccc_p64_values
         end
         if starts_with(ccc_p64_text, "0x") then
             set ccc_p64_text to text.slice(ccc_p64_text, 2, length(ccc_p64_text) - 2)
             if length(ccc_p64_text) is 0 then
-                give back nothing
+                give back ccc_p64_values
             end
             set ccc_p64_text to _ccc_trim_leading_zeros(ccc_p64_text)
             set ccc_p64_hex to _ccc_hex_to_decimal(ccc_p64_text)
             if ccc_p64_hex is nothing then
-                give back nothing
+                give back ccc_p64_values
             end
-            give back _ccc_bound_expected64(ccc_p64_hex)
+            give back _ccc_add_candidate(ccc_p64_values, _ccc_bound_expected64(ccc_p64_hex))
         end
         if _ccc_is_decimal_text(ccc_p64_text) then
             set ccc_p64_dec_text to _ccc_trim_leading_zeros(ccc_p64_text)
-            if length(ccc_p64_dec_text) > 20 then
-                give back nothing
+            if length(ccc_p64_dec_text) <= 20 then
+                set ccc_p64_dec_ok to yes
+                set ccc_p64_dec to nothing
+                try
+                    set ccc_p64_dec to decimal.from_text(ccc_p64_dec_text)
+                catch ccc_p64_dec_problem
+                    set ccc_p64_dec_ok to no
+                end
+                if ccc_p64_dec_ok is yes then
+                    set ccc_p64_values to _ccc_add_candidate(ccc_p64_values, _ccc_bound_expected64(ccc_p64_dec))
+                end
             end
-            set ccc_p64_dec_ok to yes
-            set ccc_p64_dec to nothing
-            try
-                set ccc_p64_dec to decimal.from_text(ccc_p64_dec_text)
-            catch ccc_p64_dec_problem
-                set ccc_p64_dec_ok to no
-            end
-            if ccc_p64_dec_ok is no then
-                give back nothing
-            end
-            give back _ccc_bound_expected64(ccc_p64_dec)
         end
         if _ccc_is_hex_text(ccc_p64_text) then
             set ccc_p64_hex_text to _ccc_trim_leading_zeros(ccc_p64_text)
             set ccc_p64_hex to _ccc_hex_to_decimal(ccc_p64_hex_text)
-            if ccc_p64_hex is nothing then
-                give back nothing
+            if ccc_p64_hex is not nothing then
+                set ccc_p64_values to _ccc_add_candidate(ccc_p64_values, _ccc_bound_expected64(ccc_p64_hex))
             end
-            give back _ccc_bound_expected64(ccc_p64_hex)
         end
-        give back nothing
+        give back ccc_p64_values
     end
 
     to crc32_ieee(data, initial)
@@ -792,10 +790,14 @@ module crypto_crc32_checksum
         if ccc_vc_algorithm is "fnv1a_64" or ccc_vc_algorithm is "fnv1a" or ccc_vc_algorithm is "fnv" or ccc_vc_algorithm is "fnv-1a-64" or ccc_vc_algorithm is "fnv_1a_64" or ccc_vc_algorithm is "fnv1a-64" or ccc_vc_algorithm is "fnv-1a" or ccc_vc_algorithm is "fnv_1a" or ccc_vc_algorithm is "fnv64" then
             set ccc_vc_actual64 to fnv1a_64(data)
             set ccc_vc_wanted64 to _ccc_parse_expected64(expected)
-            if ccc_vc_wanted64 is nothing then
-                give back no
+            set ccc_vc_index64 to 0
+            while ccc_vc_index64 < length(ccc_vc_wanted64)
+                if ccc_vc_actual64 is ccc_vc_wanted64[ccc_vc_index64] then
+                    give back yes
+                end
+                set ccc_vc_index64 to ccc_vc_index64 + 1
             end
-            give back ccc_vc_actual64 is ccc_vc_wanted64
+            give back no
         end
         set ccc_vc_crc to _ccc_algorithm(ccc_vc_algorithm)
         give back _ccc_verify_u32(data, expected, ccc_vc_crc)

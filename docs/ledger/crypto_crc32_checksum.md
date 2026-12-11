@@ -57,6 +57,15 @@ eight digits that can fit in a `u32`. All public callers already trim leading
 zeros and enforce that width, but the internal guard now prevents a future
 caller from accumulating a hex value past the exact integer range.
 
+An additional Slice 3 pass hardened 64-bit expectation parsing for FNV-1a 64.
+`_ccc_parse_expected64` now returns every valid interpretation of an expected
+value instead of only the first one: a 16-character text made solely of decimal
+digits can legitimately mean either an exact decimal hash or a hexadecimal
+hash. Numeric-only hexadecimal expectations such as `4565301818197840` (the
+FNV-1a 64 of `171`) therefore verify successfully alongside the existing
+decimal and `0x` forms, while out-of-range values still answer `no` without
+raising. `verify_checksum` iterates the candidate list and compares exactly.
+
 These are internal changes only; every public return value, error condition,
 and existing test remains compatible.
 
@@ -96,7 +105,7 @@ Existing suites (preserved unchanged, 102 tests):
   chunks; empty-input verification across every algorithm; and alias-family
   separation.
 
-New Slice 3 suites (canonical `.rbl`, 34 tests):
+New Slice 3 suites (canonical `.rbl`, 39 tests):
 
 - `tests/crypto_crc32_checksum_slice3_edge_cases_test.rbl` — 9 tests:
   all 256 byte values in plain and decimal form across every hash; a 12-entry
@@ -144,16 +153,23 @@ New Slice 3 suites (canonical `.rbl`, 34 tests):
   data-consuming APIs; out-of-range decimal expectations for CRC, Adler-32, and
   FNV-1a return `no` without raising; and decimal streaming lengths, algorithm
   overrides, and final-state values are validated exactly.
+- `tests/crypto_crc32_checksum_slice3_numeric_hex_and_metadata_test.rbl` — 5
+  tests: numeric-only 16-digit FNV hexadecimal expectations accepted alongside
+  decimal and `0x` forms; expected-text case, whitespace, prefix, and malformed
+  normalization across every verifier family; `crc32_hex` initial-and-uppercase
+  permutations with duplicate-option rejection; empty streaming states that
+  may switch algorithm before receiving data; and mixed NUL/supplementary text
+  matching its explicit UTF-8 byte list.
 
 The cap-sized hashing stress cases live in separate files so each one stays
 inside the fixed interpreter step budget.
 
 ## Verification
 
-- `rb test` for all 17 test files: 136/136 passing, exit 0.
+- `rb test` for all 18 test files: 141/141 passing, exit 0.
 - `rb lint` passes for the source and the new Slice 3 test files.
 - `bash ops-core/verify.sh crypto_crc32_checksum .` (run from the target repo)
-  exits 0 for all 17 test files.
+  exits 0 for all 18 test files.
 
 ## Known limitation (non-blocking)
 
