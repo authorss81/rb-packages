@@ -1,6 +1,6 @@
-# sys_cron_parse — Slice 2 Hardening Ledger
+# sys_cron_parse — Slice 3 Hardening Ledger
 
-Package: `packages/sys_cron_parse` (pkg-sys-203)
+Package: `packages/sys_cron_parse` (pkg-sys-205; Slice 2 history retained below)
 
 Scope: Slice 2 hardening. The existing public API (`parse_cron`,
 `validate_cron`, `matches_time`, `next_after`, `next_after_components`, and the
@@ -149,8 +149,34 @@ The prior hardening already in the tree is preserved:
   schedules, and month-end `31` chains preserve strict `next_after` progress
   and exact match invariants.
 
+## Slice 3 remediation (edge cases and failure paths)
+
+`tests/sys_cron_parse_slice3_remediation_test.rbl` (8 tests) adds focused
+coverage without changing or removing any existing API, source behaviour, or
+test:
+
+- ASCII space/tab/newline/CR field separators and leading/trailing padding
+  normalise while preserving the trimmed `source` form;
+- `wildcard`, star-prefixed, and `?` flags stay distinct for `*`, `*/2`, and
+  day-field question wildcards;
+- overlapping lists, full month-day lists, `0`/`7` Sunday aliases, and
+  mixed-case full/abbreviated name ranges and steps normalise deterministically;
+- malformed ranges, steps, lists, unsupported extensions, miscounted fields, and
+  every hostile non-text expression shape are rejected through both
+  `validate_cron` and `parse_cron`;
+- forged `fields` metadata is range checked per field (including rejecting
+  day-of-week `7`) while coherent values remain accepted;
+- ISO clock, fractional-second, and offset boundaries reject invalid
+  hour/minute/second, empty fractions, malformed offsets, and duplicate
+  fractions while accepting `HH:MM`, `Z`, and full fractional forms;
+- `next_after` excludes exact matches, advances leap-day/yearly schedules, and
+  fails impossible month/day combinations on occurrence search;
+- consecutive second schedules, sparse `*/29` second steps, and `5/15` minute
+  sweeps stay monotonic and match `matches_time`.
+
 ## Verification
 
+- `rb test tests/sys_cron_parse_slice3_remediation_test.rbl`: 8/8 passing.
 - `rb test tests/sys_cron_parse_test.rbl`: 13/13 passing.
 - `rb test tests/sys_cron_parse_slice2_hardening_test.rbl`: 6/6 passing.
 - `rb test tests/sys_cron_parse_slice2_alias_test.rbl`: 3/3 passing.
@@ -158,4 +184,4 @@ The prior hardening already in the tree is preserved:
 - `rb test tests/sys_cron_parse_slice2_extra_edges_test.rbl`: 7/7 passing.
 - `rb test tests/sys_cron_parse_slice6_edge_test.rbl`: 6/6 passing.
 - `bash ops-core/verify.sh sys_cron_parse target-repo`: exit 0,
-  `[PASS] Package 'sys_cron_parse' passed delta verification (21 test file(s)).`
+  `[PASS] Package 'sys_cron_parse' passed delta verification (22 test file(s)).`
