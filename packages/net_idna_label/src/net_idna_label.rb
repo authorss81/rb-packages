@@ -986,6 +986,9 @@ module net_idna_label
         if length(sz_label) > IDN_MAX_LABEL_INPUT_CHARS then
             give back no
         end
+        if length(bytes_from_text(sz_label)) > IDN_MAX_LABEL_INPUT_CHARS then
+            give back no
+        end
         if length(idn_codepoints(sz_label)) > IDN_MAX_LABEL_OCTETS then
             give back no
         end
@@ -994,6 +997,9 @@ module net_idna_label
 
     to idn_hostname_input_size_ok(sz_name)
         if length(sz_name) > IDN_MAX_NAME_INPUT_CHARS then
+            give back no
+        end
+        if length(bytes_from_text(sz_name)) > IDN_MAX_NAME_INPUT_CHARS then
             give back no
         end
         if length(idn_codepoints(sz_name)) > IDN_MAX_NAME_INPUT_CODEPOINTS then

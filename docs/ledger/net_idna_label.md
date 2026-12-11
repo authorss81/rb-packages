@@ -448,3 +448,57 @@ sweeps and invariants:
 
 Version bumped to `0.3.0`. No source behavior changed and no
 `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 final residual pass
+
+The source, all four public APIs, and every earlier test suite were preserved.
+Only additive hardening and tests were applied; no working expectation was
+deleted or rewritten. The previously unreported
+`tests/net_idna_label_slice3_extra_hardening_test.rbl` suite (8 tests) was
+re-verified and is recorded here alongside the new final-edge suite.
+
+### Source hardening
+
+`src/net_idna_label.rb`:
+
+- `idn_label_input_size_ok` now also rejects inputs whose UTF-8 byte length
+  exceeds `IDN_MAX_LABEL_INPUT_CHARS` (252). For valid text this is redundant
+  with the 63-code-point cap, but it fails oversized multibyte input before the
+  code-point scan.
+- `idn_hostname_input_size_ok` now also rejects inputs whose UTF-8 byte length
+  exceeds `IDN_MAX_NAME_INPUT_CHARS` (1016). This matches the existing
+  character/code-point caps and adds a direct encoded-size guard.
+
+Accepted labels and hostnames are unchanged.
+
+### Additive final-edge suite
+
+`tests/net_idna_label_slice3_final_edge_test.rbl` (6 tests) locks in:
+
+- Root and dot-equivalent structure: `.`, `U+3002`, `U+FF0E`, and `U+FF61`
+  roots; trailing-root preservation; and rejection of leading, doubled, mixed,
+  and embedded empty labels.
+- Mixed-case A-label canonicalization (`XN--MNCHEN-3YA`, `XN--FIQS8S`,
+  `Xn--Wj8c`), normalization whitespace trimming, and hostname composition with
+  dot-equivalent separators.
+- LDH digit-only and leading-digit labels, interior `--` acceptance, and exact
+  rejection of reserved hyphens at positions 3 and 4 plus malformed A-label
+  hyphen forms.
+- Exact 63-octet accepted / 64-octet rejected ASCII labels, the 57/58 repeated
+  `ü` Punycode suffix boundary (63-octet accepted A-label), and the 253-octet /
+  127-label hostname boundary with trailing-root and 128-label rejection.
+- Crafted Punycode payloads with long numeric and alphabetic suffixes that would
+  overflow the decoder, rejected uniformly by all four APIs.
+- Cross-API idempotence over an ASCII, Latin, Cyrillic, CJK, Korean, Arabic,
+  Hebrew, Cherokee, astral, and mixed-case A-label corpus.
+
+### Verification
+
+- `rb test` over all 14 canonical `.rbl` suites: 108/108 passing, exit 0 for
+  every file.
+- `rb test tests/net_idna_label_test.rb`: 52/52 passing, exit 0.
+- `rb lint src/net_idna_label.rb` and lint on
+  `net_idna_label_slice3_final_edge_test.rbl`: exit 0.
+- Combined package suite: 160 tests passing, 0 failed.
+
+Version bumped to `0.3.1`. No `[BLOCKED_BY_CORE]` condition was encountered.
