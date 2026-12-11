@@ -113,11 +113,31 @@ The prior hardening already in the tree is preserved:
 - secondary alias arrays are range checked while canonical parsed arrays
   remain untouched.
 
+`tests/sys_cron_parse_slice2_extra_edges_test.rbl` (7 tests):
+
+- mixed numeric/named range endpoints (`JAN-3`, `11-DEC`, `MON-5`,
+  `1-FRI`, `SUN-3`) normalise, while case-insensitive full and abbreviated
+  names deduplicate exactly;
+- six-field named schedules keep an explicit zero second and advance strictly
+  from an exact Friday match to the next Monday;
+- record offsets and explicit ISO zones stay coherent across negative epochs,
+  including `next_after_components` local calendar fields and zone override;
+- repeated `parse` / `validate` / `matches_cron` / `next_after` calls leave
+  the original parsed record untouched;
+- malformed mixed ranges (`JAN-`, `-JAN`, `JAN-3-4`, `MON-8`, `7-MON`,
+  duplicate commas) are rejected with sanitised field messages;
+- date-only lowercase designators, explicit `+HH`/`-HH` offsets, and proleptic
+  leap records at negative and extreme years stay consistent;
+- a 120-case mixed named schedule walk with offsets verifies that every
+  `next_after` result matches and that `next_after_components` agrees with the
+  epoch.
+
 ## Verification
 
 - `rb test tests/sys_cron_parse_test.rbl`: 13/13 passing.
 - `rb test tests/sys_cron_parse_slice2_hardening_test.rbl`: 6/6 passing.
 - `rb test tests/sys_cron_parse_slice2_alias_test.rbl`: 3/3 passing.
 - `rb test tests/sys_cron_parse_slice2_boundary_test.rbl`: 7/7 passing.
+- `rb test tests/sys_cron_parse_slice2_extra_edges_test.rbl`: 7/7 passing.
 - `bash ops-core/verify.sh sys_cron_parse target-repo`: exit 0,
-  `[PASS] Package 'sys_cron_parse' passed delta verification (15 test file(s)).`
+  `[PASS] Package 'sys_cron_parse' passed delta verification (18 test file(s)).`
