@@ -226,9 +226,25 @@ inputs, malformed inputs, and recovery after failures.
 - empty members lowering the mean but never the max
 - trimmed text/token equivalence and deterministic repeated scoring
 
+`tests/ai_rouge_score_slice3_hardening_test.rbl` (6 tests) adds a final
+cross-entry-point pass:
+
+- positional, record, and `nothing`-fallback order selection for `rouge_n`,
+  `rouge_l`, and `score`, including beta alias precedence
+- full documented flag validation on `lcs_length` and `score`, with a valid
+  combined-option call still succeeding
+- detail top-level values following the best-F reference while `max` retains
+  component-wise precision and recall maxima
+- 64 empty forced multi-references staying finite through `rouge_n`, `rouge_l`,
+  and `score`, followed by deterministic 65-reference rejection
+- Unicode lowercase expansion (`İ` to `i` plus U+0307), unchanged `ß` and final
+  `ς`, and oversized expanded tokens failing through the package error path
+- expanded-character total budgets enforced during tokenization and reference
+  scoring, with the module still usable afterward
+
 ## Verification
 
-- `rb test` passes for all 13 test files: 141 tests, including every preserved
+- `rb test` passes for all 14 test files: 147 tests, including every preserved
   Slice 1 and Slice 2 test.
 - `rb lint` passes for both source files and every new `.rbl` test file.
 - `src/ai_rouge_score.rb` and `src/ai_rouge_score.rbl` remain byte-identical.
