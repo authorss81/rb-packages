@@ -544,8 +544,12 @@ module web_accept_language
                     else if rspec > match_spec then
                         set take to yes
                     else if rspec is match_spec then
-                        if rorder < match_order then
+                        if rq > match_q then
                             set take to yes
+                        else if rq is match_q then
+                            if rorder < match_order then
+                                set take to yes
+                            end
                         end
                     end
                     if take then

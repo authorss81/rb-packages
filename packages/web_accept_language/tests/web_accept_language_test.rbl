@@ -249,3 +249,31 @@ test "rank_languages is stable, specificity-aware, and non-mutating"
     expect ordered[0].tag to be "en-us"
     expect ordered[1].tag to be "en"
 end
+
+test "best_match prefers the highest quality among duplicate ranges"
+    import web_accept_language as L
+    expect L.best_match("en;q=0.5, en;q=0.8, fr;q=0.6", ["en", "fr"]) to be "en"
+    expect L.best_match("en;q=0.5, en;q=0.8, fr;q=0.6", ["en-US", "fr"]) to be "en-US"
+    expect L.best_match("en;q=0.8, en;q=0.5, fr;q=0.6", ["en", "fr"]) to be "en"
+    expect L.best_match("en;q=0, en;q=0.7, fr;q=0.6", ["en", "fr"]) to be "en"
+    expect L.best_match("en;q=0.7, en;q=0, fr;q=0.6", ["en", "fr"]) to be "en"
+end
+
+test "parse_accept_language rejects numeric-looking malformed q values"
+    import web_accept_language as L
+    set parsed to L.parse_accept_language("en;q=0.5x, fr;q=0.50, de;q=1.0.0, es;q=0..5, it;q=0.5, pt;q=--0.5")
+    expect length(parsed) to be 2
+    expect parsed[0].tag to be "fr"
+    expect parsed[0].q to be 500
+    expect parsed[1].tag to be "it"
+    expect parsed[1].q to be 500
+end
+
+test "best_match keeps wildcard fallback behind specific ranges"
+    import web_accept_language as L
+    expect L.best_match("en;q=0.4, *;q=0.9", ["fr", "en-GB"]) to be "fr"
+    expect L.best_match("*;q=0.9, en;q=0.4", ["en-GB", "fr"]) to be "fr"
+    expect L.best_match("en;q=0.4, *;q=0.9", ["en-GB"]) to be "en-GB"
+    expect L.best_match("en;q=0, *;q=0.9", ["en-GB", "fr"]) to be "fr"
+    expect L.best_match("*;q=0.1, fr;q=0.9", ["fr", "en"]) to be "fr"
+end
