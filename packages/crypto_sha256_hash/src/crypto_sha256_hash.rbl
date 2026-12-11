@@ -366,6 +366,9 @@ module crypto_sha256_hash
         while (length(csh_f_state.buffer) + length(csh_f_padding)) % 64 is not 56
             set csh_f_padding to push(csh_f_padding, 0)
         end
+        if csh_f_state.length + length(csh_f_padding) + 8 >= _csh_max_state_length then
+            _csh_fail("message exceeds the maximum supported size for the 64-bit length field")
+        end
         set csh_f_length_bytes to _csh_length_bytes(csh_f_state.length)
         set csh_f_index to 0
         while csh_f_index < length(csh_f_length_bytes)
