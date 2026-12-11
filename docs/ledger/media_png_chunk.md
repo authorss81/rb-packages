@@ -74,12 +74,26 @@ Attribution and upstream references live in `rb.toml`.
   255, empty consecutive IDAT segments and all-empty IDAT rejection, PLTE
   placement for optional truecolor and required indexed palettes, and a
   CRC-validated 16 KiB IDAT plus declared-length boundary checks).
+- `tests/media_png_chunk_slice2_boundary_test.rbl` — additive Slice 2 boundary
+  suite (6 tests: grayscale tRNS sample maxima for 1/2/4/8/16-bit images,
+  8/16-bit truecolor tRNS limits, indexed tRNS lengths against one- and
+  two-entry palettes, PLTE length boundaries for truecolor images including the
+  768-byte maximum and over-long/non-multiple-of-three cases, tRNS rejection for
+  both alpha color types, and strict-versus-deferred CRC handling of a corrupt
+  IHDR and a corrupt ancillary chunk).
+- `tests/media_png_chunk_slice3_test.rbl` — additive Slice 3 hardening suite
+  (7 tests: pure helper and argument validation including invalid `verify_crc`
+  values, envelope alias/offset fields and deferred CRC mode, chunk-type shapes
+  and flag bits, `2^31 - 1` dimension equality limits, duplicate/ordering and
+  terminal-chunk rules, indexed palette and tRNS capacity boundaries, and an
+  exhaustive strict-prefix truncation plus trailing-byte/multi-hundred-chunk
+  stress gate).
 
 Test helper functions use a per-suite name prefix: the Redblue runtime can
 mis-resolve a local function name that is redefined across several `test`
 blocks in one file, so the tRNS suite avoids reusing `mpc_r_chunk`. This is a
 test-authoring workaround only; the package API and behaviour are unchanged.
 
-`ops-core/verify.sh media_png_chunk` runs all eight suites and exits 0.
+`ops-core/verify.sh media_png_chunk` runs all ten suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

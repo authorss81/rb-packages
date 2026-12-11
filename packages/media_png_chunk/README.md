@@ -194,3 +194,18 @@ filter and interlace byte from 1 through 255, keeps empty IDAT segments inside a
 consecutive run, rejects all-empty image data, enforces PLTE placement for
 optional and required palettes, and validates a 16 KiB CRC-checked IDAT along
 with oversized declared lengths.
+
+The Slice 2 boundary suite checks the exact tRNS sample limits for every legal
+grayscale bit depth and for 8/16-bit truecolor images, indexed tRNS lengths
+against one- and two-entry palettes, the PLTE length boundaries for truecolor
+images (empty, non-multiple-of-three, 768-byte maximum and over-long), tRNS
+rejection for both alpha color types, deferred parsing of a corrupt IHDR, and
+strict-versus-deferred CRC handling of a corrupted ancillary chunk.
+
+The Slice 3 hardening suite locks down argument validation for every reader
+(including invalid `verify_crc` values and malformed records), all chunk
+envelope alias fields and offsets, deferred CRC mode, chunk-type input shapes
+and flag bits, the `2^31 - 1` dimension equality limit, duplicate and ordering
+rules, indexed palette and tRNS capacity boundaries, and every strict prefix of
+a valid PNG (which must fail) plus trailing-byte and multi-hundred-chunk stress
+cases.
