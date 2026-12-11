@@ -121,12 +121,17 @@ rb test tests/net_ipv6_cidr_slice2_extra_test.rbl
 rb test tests/net_ipv6_cidr_slice2_hardening_test.rbl
 rb test tests/net_ipv6_cidr_edge_test.rbl
 rb test tests/net_ipv6_cidr_slice2_stress_test.rbl
+rb test tests/net_ipv6_cidr_slice3_hardening_test.rbl
+rb test tests/net_ipv6_cidr_slice3_spec_stress_test.rbl
 ```
 
 The original suite pins the nominal API, and the Slice 2 suites add RFC 5952
 compression and tie-breaking, ASCII-only trimming, CIDR-aware formatting,
 record prefix derivation, typed malformed-input errors, every prefix length,
-nested CIDR record wrappers, and deterministic stress invariants.
+nested CIDR record wrappers, and deterministic stress invariants. Slice 3 adds
+RFC 5952 appendix-style vectors, IPv4-mapped CIDR golden boundaries, record and
+list error taxonomy, explicit-prefix precedence, exact nibble masks, and
+just-outside adjacent-address checks for every prefix length.
 
 ## Attribution
 
