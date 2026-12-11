@@ -298,3 +298,64 @@ Follow-up behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
 (MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
 original pure Redblue with no copied upstream source, C shims, FFI, native
 extensions, placeholders, or external processes.
+
+# cli_text_wrap — Slice 3 Zero-Width Width-Bound Follow-up
+
+Package: `packages/cli_text_wrap` (pkg-cli-200)
+Concept: `cli_cli_text_wrap`
+
+Scope: additive follow-up hardening discovered while auditing the long-word
+splitter against the documented display-width contract. Every earlier source
+file, test file, public function, constant, and behavior is preserved.
+
+## Source changes
+
+`src/cli_text_wrap.rbl` (mirrored byte-for-byte into `src/cli_text_wrap.rb`):
+
+- Fixed a long-word splitter width overflow when a zero-width prefix precedes a
+  wider cluster. The split condition previously required the used width to be
+  greater than zero before breaking, so a leading C0 control, zero-width space,
+  combining mark, or ANSI escape kept the used width at zero and allowed a
+  following wide cluster to be appended, producing a line wider than the
+  requested width. The splitter now breaks when the current chunk is non-empty
+  and a positive-width cluster would overflow, so `wrap_text("\u0000世", 1)`
+  becomes `"\u0000\n世"` instead of a two-column first line.
+- Zero-width clusters are still appended without forcing a break. A trailing
+  zero-width character therefore stays attached to the preceding wide cluster
+  rather than starting a zero-width-only line, preserving current behavior for
+  inputs such as `"\u0000世\u0000"`.
+- No public signatures, return shapes, constants, or previously valid input
+  behaviors were removed or altered. Truncation already bounded width
+  correctly and is unchanged.
+
+## Tests
+
+New additive `tests/cli_text_wrap_slice3_zero_width_bounds_test.rbl` (4 tests):
+
+- Zero-width and ANSI prefixes before wide clusters split at the boundary for
+  `wrap_text` and `wrap_words` at width 1.
+- Zero-width trailing characters stay attached, and the same inputs fit without
+  splitting when the width allows the wide cluster.
+- Truncation remains within the requested display width after zero-width and
+  SGR prefixes.
+- A deterministic zero-width overflow corpus across widths 1 through 4 stays
+  idempotent for wrap and truncate and round-trips through `wrap_words`.
+
+## Verification
+
+- `bash ops-core/verify.sh cli_text_wrap target-repo`: exit 0,
+  `[PASS] Package 'cli_text_wrap' passed delta verification (14 test file(s)).`
+- New zero-width bounds suite: 4/4 passing, exit 0.
+- All prior canonical, Slice 2, Slice 3, and Slice 4 suites remain passing.
+- `rb lint` on the canonical source, mirrored source, and new test file: exit 0.
+
+No core blocker was encountered: the package compiles and runs with Redblue
+v0.16.1, so no `[BLOCKED_BY_CORE]` entry is required.
+
+## Attribution
+
+Follow-up behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
+`textwrap` (MIT/Apache-2.0), Go `muesli/reflow/wordwrap` (MIT), npm `wordwrap`
+(MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
+original pure Redblue with no copied upstream source, C shims, FFI, native
+extensions, placeholders, or external processes.

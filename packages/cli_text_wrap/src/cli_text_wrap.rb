@@ -874,7 +874,7 @@ module cli_text_wrap
             else
                 set ctw_sl_cluster_end to _ctw_cluster_end(word, ctw_sl_index)
                 set ctw_sl_cluster_width to _ctw_cluster_width(word, ctw_sl_index, ctw_sl_cluster_end)
-                if ctw_sl_used > 0 and ctw_sl_used + ctw_sl_cluster_width > width then
+                if ctw_sl_current is not "" and ctw_sl_cluster_width > 0 and ctw_sl_used + ctw_sl_cluster_width > width then
                     set ctw_sl_chunks to push(ctw_sl_chunks, ctw_sl_current)
                     set ctw_sl_current to ""
                     set ctw_sl_used to 0
