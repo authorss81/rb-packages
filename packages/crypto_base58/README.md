@@ -200,7 +200,12 @@ while a boundary-vector suite pins 169 independently generated Python Base58
 and Base58Check references across chunk/limb seams, leading-zero widths,
 all-zero runs, and all-`0xFF` runs. A property suite verifies canonical
 re-encoding stability, validator/decode agreement, and exhaustive checksum
-tampering across varied lengths and leading-zero layouts.
+tampering across varied lengths and leading-zero layouts. The Slice 3 hardening
+suite adds canonical Bitcoin Core reference vectors, real-world WIF and address
+vectors, exhaustive single-byte round trips for both codecs, leading-zero width
+sweeps, output-mode aliases, every-position malformed-symbol rejection,
+truncation and empty-payload checks, invalid UTF-8 text-mode failures, and a
+deterministic mixed-payload stress sweep.
 
 ```sh
 rb test packages/crypto_base58/tests/crypto_base58_test.rb
@@ -220,5 +225,6 @@ rb test packages/crypto_base58/tests/crypto_base58_slice2_adversarial_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_agent_hardening_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_boundary_vectors_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_property_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice3_hardening_test.rbl
 ops-core/verify.sh crypto_base58
 ```
