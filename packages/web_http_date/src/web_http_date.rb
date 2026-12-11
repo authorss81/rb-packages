@@ -215,6 +215,9 @@ module web_http_date
     end
 
     to _whd_days_in_month(year, month)
+        if month < 1 or month > 12 then
+            _whd_fail("month must be 01-12")
+        end
         if month is 2 then
             if _whd_is_leap(year) then
                 give back 29

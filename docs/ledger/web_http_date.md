@@ -38,6 +38,9 @@ placeholders, or TODOs.
 - `format_http_date()` now rejects non-finite numbers with a package-prefixed
   message and uses the same explicit epoch bounds before civil-date conversion.
   Fractional finite epochs continue to floor exactly as before.
+- `_whd_days_in_month()` now validates its month argument before indexing the
+  month-length table, so future internal callers cannot drive the helper
+  outside its documented `01`-`12` contract.
 - No public function names, signatures, return shapes, or valid-input behavior
   were removed or changed.
 
@@ -126,17 +129,27 @@ New Slice 2 suites:
   forms, additional malformed and ISO-8601-like zone/date shapes, every
   documented month name and abbreviation across all forms, and a deterministic
   250-iteration mixed parse/format/reject sweep.
+- `tests/web_http_date_slice2_hardening_regression_test.rbl` — 9 additional
+  regression tests covering non-text values across every exported parser,
+  every disallowed printable ASCII byte from `!` through `~` plus DEL,
+  named/numeric offset-alias equivalence across all three forms, all seven
+  weekdays in all three forms, frozen cross-era vectors with `+/-2359`-class
+  offsets, symmetric fractional flooring on both sides of the Unix epoch,
+  malformed numeric offset shapes in every form, all mismatched weekdays for a
+  leap day in every form, and a deterministic 250-sample full-range
+  format/parse sweep across the complete `0000`-`9999` epoch window.
 
 ## Verification
 
-- All package test files: 140/140 passing (15 preserved `.rb` + 15 canonical
+- All package test files: 163/163 passing (15 preserved `.rb` + 15 canonical
   `.rbl` mirror + 12 edge + 12 hardening-extra + 13 malformed + 11
   spec-compliance + 9 stress + 9 edge-matrix + 10 boundary-hardening + 5
   differential + 11 hardening-final + 10 additional-hardening + 8
-  compliance-matrix).
+  compliance-matrix + 9 hardening-regression + 7 Slice 3 edge-cases + 4 Slice 3
+  malformed + 3 Slice 3 stress).
 - Preserved `.rb` suite: 15/15 passing.
 - `bash ops-core/verify.sh web_http_date target-repo`: exit 0,
-  `[PASS] Package 'web_http_date' passed delta verification (13 test file(s)).`
+  `[PASS] Package 'web_http_date' passed delta verification (17 test file(s)).`
 - `rb lint` passes for the canonical source, the mirror, and every `.rbl`
   suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.

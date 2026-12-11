@@ -161,6 +161,14 @@ Slice 3 extends the suite with:
   days in all three forms, an exhaustive negative-minute offset sweep, a full
   400-year Gregorian cycle, and deterministic all-form agreement checks.
 
+`tests/web_http_date_slice2_hardening_regression_test.rbl` adds 9 more
+regression tests for non-text inputs across every exported parser, every
+disallowed printable ASCII byte plus DEL, offset-alias equivalence across all
+three forms, all seven weekdays, frozen cross-era offset vectors, fractional
+flooring on both sides of the Unix epoch, malformed numeric offset shapes, all
+mismatched weekdays for a leap day, and a 250-sample deterministic full-range
+round trip.
+
 Run every Slice 3 file directly:
 
 ```bash
