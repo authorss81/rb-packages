@@ -223,9 +223,13 @@ adding strict numeric-token validation, optional BOM tolerance, finite and
 range guards, plain-number clock components, month/year duration record fields,
 and bounded text/unit lengths. Incomplete exponent markers such as `1e-` are
 rejected instead of being reinterpreted as unit text, and separator-only units
-are rejected rather than silently becoming bytes. Both unit systems, all bit
-forms, plural and separator-insensitive names, negative values, rounding
-promotion, long/clock/ISO duration modes, and option records remain supported.
+are rejected rather than silently becoming bytes. An optional UTF-8 BOM is
+also stripped from plain numeric duration text before an explicit unit is
+applied, and the raw text-length cap runs before the explicit-unit fast path.
+Empty or whitespace-only size unit options are treated as omitted rather than
+silently forcing byte units. Both unit systems, all bit forms, plural and
+separator-insensitive names, negative values, rounding promotion,
+long/clock/ISO duration modes, and option records remain supported.
 
 The canonical source is `src/sys_bytesize.rbl`; the existing
 `src/sys_bytesize.rb` file and module links remain supported and mirror the same

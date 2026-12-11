@@ -666,6 +666,11 @@ module sys_bytesize
             end
             if "unit" is in keys(options) then
                 set sbs_explicit_unit to _sbs_field(options, "unit", nothing)
+                if is_text(sbs_explicit_unit) then
+                    if trim(sbs_explicit_unit) is "" then
+                        set sbs_explicit_unit to nothing
+                    end
+                end
             end
         end
         if sbs_explicit_unit is not nothing then
@@ -913,6 +918,8 @@ module sys_bytesize
     end
     to _sbd_plain_number(source)
         set sbd_pnum_text to trim(source)
+        set sbd_pnum_text to _sbs_strip_bom(sbd_pnum_text)
+        set sbd_pnum_text to trim(sbd_pnum_text)
         if sbd_pnum_text is "" then
             give back nothing
         end
@@ -1272,6 +1279,9 @@ module sys_bytesize
         end
         if not is_text(source) then
             _sbd_fail("duration must be text, a number, or a duration record")
+        end
+        if length(source) > SBD_MAX_TEXT_LENGTH then
+            _sbd_fail("duration text is too long")
         end
         if _sbs_has_unit(unit) then
             set sbd_pd_plain to _sbd_plain_number(source)

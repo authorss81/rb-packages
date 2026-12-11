@@ -175,6 +175,46 @@ pinned by an explicit suite:
   canonical `.rbl` mirror, manifests, README, and all earlier test suites are
   preserved unchanged.
 
+## Resource-boundary and BOM consistency pass
+
+A further edge-case review found two remaining gaps on the duration parser's
+explicit-unit plain-number path:
+
+- The 1,048,576-character raw text cap is now checked before the explicit-unit
+  fast path in `parse_duration`. A short numeric value padded with an unbounded
+  run of leading whitespace (or leading zeros) can no longer reach
+  `to_number` through `parse_duration(text, unit)` without hitting the bound.
+- `_sbd_plain_number` now strips an optional UTF-8 BOM after trimming, matching
+  the size parser. This means a BOM-prefixed plain number such as `"\uFEFF90"`
+  combined with an explicit unit (`"m"`) is converted with that unit instead of
+  falling through to the general text parser and silently dropping the unit.
+  Text that already carries its own unit, such as `"5s"` with `"minutes"`,
+  keeps the established behaviour of using the embedded unit.
+- `tests/sys_bytesize_slice3_resource_edges_test.rbl` (3 tests) pins BOM plus
+  explicit-unit conversion, the raw cap on padded and zero-padded explicit-unit
+  text, and valid explicit-unit boundaries below the cap. No public API results
+  for valid, bounded inputs changed.
+
+## Explicit-unit option consistency pass
+
+A final option-validation review found one remaining malformed-input gap in
+`format_size`: an explicit `unit` field that was empty or whitespace-only was
+silently treated as the byte unit, producing output such as `"1500 B"` instead
+of using the normal default unit selection. Duration formatting rejects empty
+explicit units, and size `to_bytes`/`to_bits` already treat an empty optional
+unit as omitted.
+
+- `format_size` now treats empty and whitespace-only explicit `unit` values as
+  omitted, matching the optional-unit convention used by the other conversion
+  paths. Non-text explicit-unit values continue to fail through the normal
+  catchable error path, and an empty or whitespace-only *text mode* option still
+  means "use the default format".
+- `tests/sys_bytesize_slice3_option_edges_test.rbl` (5 tests) pins the empty
+  option-unit fallback alongside signed/fractional/exponent size and duration
+  grammar, ISO/clock final-fraction boundaries, formatting promotion, and a
+  bounded 1,500-iteration mixed parse/convert/format/clock/ISO stress loop.
+- No valid-input result or public API surface changed.
+
 ## Verification
 
 - `rb test tests/sys_bytesize_test.rb`: 14/14 passing.
@@ -190,13 +230,15 @@ pinned by an explicit suite:
 - `rb test tests/sys_bytesize_slice3_remediation_test.rbl`: 3/3 passing.
 - `rb test tests/sys_bytesize_slice3_final_edge_test.rbl`: 7/7 passing.
 - `rb test tests/sys_bytesize_slice3_supplemental_test.rbl`: 6/6 passing.
+- `rb test tests/sys_bytesize_slice3_resource_edges_test.rbl`: 3/3 passing.
+- `rb test tests/sys_bytesize_slice3_option_edges_test.rbl`: 5/5 passing.
 - `rb lint` and `rb format --check` on the source, canonical mirror, and the
   final edge suite: clean. The preexisting
   `tests/sys_bytesize_slice2_hardening_test.rbl` passes lint and tests, but the
   v0.16.1 formatter reports it would reformat even though `rb format` makes no
   change (formatter idempotence quirk, not a content issue).
 - `bash ops-core/verify.sh sys_bytesize target-repo`: exit 0,
-  `[PASS] Package 'sys_bytesize' passed delta verification (20 test file(s)).`
+  `[PASS] Package 'sys_bytesize' passed delta verification (22 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items were encountered. No FFI shims, placeholders,
 native extensions, or external processes were introduced.
