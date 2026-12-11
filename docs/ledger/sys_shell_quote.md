@@ -53,13 +53,17 @@ argv entry.
 ## Verification
 
 `bash ops-core/verify.sh sys_shell_quote target-repo` exits 0 and reports
-`[PASS] Package 'sys_shell_quote' passed delta verification (1 test file(s))`.
-The underlying `rb test tests/sys_shell_quote_test.rbl` run passes all 10 tests
-with exit code 0. Coverage includes:
+`[PASS] Package 'sys_shell_quote' passed delta verification (3 test file(s))`.
+The test files are `sys_shell_quote_test.rbl`, `sys_shell_quote_edge_test.rbl`
+and `sys_shell_quote_hardening_test.rbl`; all assertions pass with exit code 0.
+Coverage includes:
 
 - the required `split_shell_words("a 'b c' \"d e\"")` vector;
-- whitespace, quote concatenation, empty quoted words, line continuation,
-  metacharacter preservation, and double-quote escape handling;
+- whitespace, quote concatenation, empty quoted words, line continuation in
+  both quote states, metacharacter preservation, and double-quote escape
+  handling;
+- dangling backslashes after closed quoted words, NUL rejection across every
+  output-rendering entry point, and boundary empty arguments in joined argv;
 - unterminated single/double quotes, trailing lone backslashes, NUL input and
   non-text input producing explicit catchable errors;
 - safe-token passthrough and minimal quoting for empty strings, spaces, single
