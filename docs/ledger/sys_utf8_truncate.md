@@ -108,16 +108,58 @@ New Slice 2 suites:
   - long combining chains and stacked emoji modifiers stay one cluster;
   - repeated truncation is stable on mixed control, CJK, emoji and flag text;
   - failed calls leave state clean and scalar boundary values are accepted.
+- `tests/sys_utf8_truncate_slice2_additional_test.rbl` — 6 tests:
+  - text and emoji presentation selectors adjust width without splitting;
+  - control and separator scalars are zero width yet preserved;
+  - noncharacters, scalar boundaries and NUL survive truncation;
+  - odd regional-indicator runs and joiner tails stay bounded;
+  - long combining chains stay attached to one base column;
+  - malformed arguments fail through catchable runtime errors.
+- `tests/sys_utf8_truncate_slice2_hardening_extra_test.rbl` — 6 tests:
+  - NUL bytes are counted but zero width;
+  - whole-number float limits and code points are accepted;
+  - byte truncation backs up across 2-, 3- and 4-byte boundaries;
+  - lone multibyte and ZWJ scalars are never split;
+  - surrogate and code-point range boundaries are enforced;
+  - malformed calls are catchable and do not corrupt state.
+- `tests/sys_utf8_truncate_slice2_grapheme_boundary_test.rbl` — 5 tests:
+  - CRLF and Unicode line separators stay zero width and prefix-safe;
+  - non-breaking, thin and narrow no-break spaces stay one column;
+  - the maximum scalar with combining marks and presentation selectors stays
+    intact;
+  - failed limits around emoji clusters do not poison later calls;
+  - zero-width-only prefixes survive every positive byte and width limit.
+- `tests/sys_utf8_truncate_slice2_final_edge_test.rbl` — 9 tests:
+  - empty text and Unicode noncharacters (U+FDD0, U+FFFE, U+FFFF) are counted,
+    measured and truncated consistently;
+  - text/emoji presentation selectors (U+FE0E/U+FE0F) and keycaps agree across
+    `char_width`, `str_width` and both truncation paths for copyright,
+    registered, trademark, arrow, smiley and heart bases;
+  - astral white-flag and rainbow-flag ZWJ clusters survive every byte and
+    width limit with valid UTF-8 and no dangling joiner;
+  - regional-indicator runs of length one through six preserve prefix, width
+    and idempotence invariants, including the even-run width-3 boundary;
+  - combining marks from Latin, Cyrillic, Hebrew, Arabic, Devanagari and Thai
+    stay one column and never split from their base;
+  - numeric code points and their encoded text report identical widths for
+    every control, combining, Jamo, emoji, tag, variation and maximum-scalar
+    boundary tested;
+  - hostile text values, numeric limits and code points fail through catchable
+    runtime errors and leave later calls clean;
+  - oversized byte and width limits clamp to the whole input for common text,
+    including zero-width-only control text;
+  - a mixed catalog of ASCII, CJK, combining, keycap, flag, tag-flag, control
+    and ZWJ samples satisfies prefix, width, UTF-8 and idempotence laws.
 
 ## Verification
 
 - `bash ops-core/verify.sh sys_utf8_truncate target-repo`: exit 0,
-  `[PASS] Package 'sys_utf8_truncate' passed delta verification (9 test file(s)).`
+  `[PASS] Package 'sys_utf8_truncate' passed delta verification (13 test file(s)).`
 - `rb lint` on the canonical source and all new `.rbl` suites: clean. The
   pre-existing unused `sut_cw_prev_width` counter was removed after confirming
   it was only assigned and never read.
-- `rb format --check` on the new Slice 2 edge, malformed, spec, stress and
-  robustness suites: clean.
+- `rb format --check` on the new Slice 2 edge, malformed, spec, stress,
+  robustness, grapheme-boundary and final-edge suites: clean.
 
 No FFI shims, placeholders, native extensions, or external processes were
 introduced. All implementation remains original pure Redblue.
