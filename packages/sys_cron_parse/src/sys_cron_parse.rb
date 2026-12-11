@@ -501,6 +501,11 @@ module sys_cron_parse
         if length(scp_pf_text) > SCP_MAX_FIELD_LENGTH then
             _scp_fail(label + " field is too long")
         end
+        if text.index_of(scp_pf_text, "?") is not nothing then
+            if not is_dow and label is not "day_of_month" then
+                _scp_fail(label + " does not support '?' wildcard")
+            end
+        end
         set scp_pf_wildcard to no
         if scp_pf_text is "*" or scp_pf_text is "?" then
             set scp_pf_wildcard to yes

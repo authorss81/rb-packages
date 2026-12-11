@@ -96,10 +96,28 @@ The prior hardening already in the tree is preserved:
   five-field expressions keep an implicit second while `@secondly` advances by
   exactly one second.
 
+`tests/sys_cron_parse_slice2_boundary_test.rbl` (7 tests):
+
+- ranges, stepped names, lists, overlaps, wildcard steps, and the Sunday
+  `0`/`7` alias normalise and sort exactly;
+- wrapped ranges, Sunday-stepped aliases, and three-endpoint names are
+  rejected through both `validate_cron` and `parse_cron`;
+- six-field second schedules advance across minute boundaries while yearly
+  and leap-day searches pick the next correct date;
+- the Vixie union day rule selects the next valid month/day, leap centuries
+  are skipped, and impossible calendar dates fail only on occurrence search;
+- explicit `+HH`, `+HHMM`, and `+HH:MM` offsets convert to UTC before
+  matching and searching;
+- equal `epoch`/`timestamp` and `utc_offset`/`offset_minutes` aliases are
+  accepted while conflicting aliases are rejected;
+- secondary alias arrays are range checked while canonical parsed arrays
+  remain untouched.
+
 ## Verification
 
 - `rb test tests/sys_cron_parse_test.rbl`: 13/13 passing.
 - `rb test tests/sys_cron_parse_slice2_hardening_test.rbl`: 6/6 passing.
 - `rb test tests/sys_cron_parse_slice2_alias_test.rbl`: 3/3 passing.
+- `rb test tests/sys_cron_parse_slice2_boundary_test.rbl`: 7/7 passing.
 - `bash ops-core/verify.sh sys_cron_parse target-repo`: exit 0,
-  `[PASS] Package 'sys_cron_parse' passed delta verification (14 test file(s)).`
+  `[PASS] Package 'sys_cron_parse' passed delta verification (15 test file(s)).`
