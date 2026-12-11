@@ -1,6 +1,6 @@
 # media_png_chunk — PNG Chunk Parsing & CRC-32 Validation
 
-Package: `packages/media_png_chunk` (pkg-media-212)
+Package: `packages/media_png_chunk` (pkg-media-222)
 Concept id: `media_media_png_chunk`
 
 ## Implementation
@@ -88,12 +88,20 @@ Attribution and upstream references live in `rb.toml`.
   terminal-chunk rules, indexed palette and tRNS capacity boundaries, and an
   exhaustive strict-prefix truncation plus trailing-byte/multi-hundred-chunk
   stress gate).
+- `tests/media_png_chunk_slice3_extra_test.rbl` — additive Slice 3 edge matrix
+  suite (7 tests: non-IHDR leading chunks plus exhaustive header-prefix
+  truncation, envelope/CRC boundaries with deferred CRC, the empty/non-empty
+  IDAT ordering matrix and ignored post-IEND bytes, indexed palette capacity at
+  bit depths 2/4 plus the full tRNS compliance matrix, all eight legal chunk
+  flag combinations with CRC reference vectors, wrong-typed argument rejection
+  across every export, and a CRC-validated 703-chunk chain plus a 32 KiB IDAT
+  and a 100-segment split IDAT stress gate).
 
 Test helper functions use a per-suite name prefix: the Redblue runtime can
 mis-resolve a local function name that is redefined across several `test`
 blocks in one file, so the tRNS suite avoids reusing `mpc_r_chunk`. This is a
 test-authoring workaround only; the package API and behaviour are unchanged.
 
-`ops-core/verify.sh media_png_chunk` runs all ten suites and exits 0.
+`ops-core/verify.sh media_png_chunk` runs all eleven suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

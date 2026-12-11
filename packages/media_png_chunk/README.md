@@ -209,3 +209,10 @@ and flag bits, the `2^31 - 1` dimension equality limit, duplicate and ordering
 rules, indexed palette and tRNS capacity boundaries, and every strict prefix of
 a valid PNG (which must fail) plus trailing-byte and multi-hundred-chunk stress
 cases.
+
+The Slice 3 extra suite adds exhaustive header-prefix truncation, non-IHDR
+leading chunks, envelope/CRC boundary cases, the empty/non-empty IDAT ordering
+matrix, indexed palette capacity at bit depths 2 and 4, the full tRNS compliance
+matrix, all eight legal chunk flag combinations, wrong-typed argument rejection
+across every export, and CRC-validated 703-chunk, 100-segment IDAT, and 32 KiB
+IDAT stress gates.
