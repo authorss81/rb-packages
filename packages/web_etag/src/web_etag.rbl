@@ -945,9 +945,31 @@ module web_etag
         give back et_pl_out
     end
 
+    to _et_is_wildcard_item(value)
+        if is_text(value) then
+            give back value is "*"
+        end
+        if is_record(value) then
+            if _et_has(value, "type") then
+                if collections.field(value, "type") is "wildcard" then
+                    give back yes
+                end
+            end
+            if _et_has(value, "tag") then
+                if collections.field(value, "tag") is "*" then
+                    give back yes
+                end
+            end
+        end
+        give back no
+    end
+
     to _et_headerish(value)
         if is_list(value) then
             give back yes
+        end
+        if is_record(value) then
+            give back _et_is_wildcard_item(value)
         end
         if not is_text(value) then
             give back no
@@ -968,6 +990,8 @@ module web_etag
         end
         if is_list(header) then
             set et_hm_tags to header
+        else if is_record(header) then
+            set et_hm_tags to [header]
         else if is_text(header) then
             if _et_has_control(header, yes) then
                 _et_fail("entity-tag header contains a control, NUL, or header-injection byte")
@@ -987,7 +1011,7 @@ module web_etag
             for each et_hm_candidate_item in candidate
                 set et_hm_candidate_tag to _et_as_tag(et_hm_candidate_item)
                 for each et_hm_header_item in et_hm_tags
-                    if et_hm_header_item is "*" then
+                    if _et_is_wildcard_item(et_hm_header_item) then
                         give back yes
                     end
                     set et_hm_header_tag to _et_as_tag(et_hm_header_item)
@@ -1006,7 +1030,7 @@ module web_etag
         end
         set et_hm_candidate_tag to _et_as_tag(candidate)
         for each et_hm_header_item in et_hm_tags
-            if et_hm_header_item is "*" then
+            if _et_is_wildcard_item(et_hm_header_item) then
                 give back yes
             end
             set et_hm_header_tag to _et_as_tag(et_hm_header_item)
