@@ -623,6 +623,17 @@ module data_ipv4_parse
         give back ipv4_is_global(value)
     end
 
+    to ipv4_is_special(value)
+        set dip_isp_number to _dip_try_address_int(value)
+        if dip_isp_number is nothing then
+            give back no
+        end
+        if ipv4_is_global(dip_isp_number) then
+            give back no
+        end
+        give back yes
+    end
+
     to _dip_class_of(number_value)
         set dip_co_first to _dip_first(number_value)
         if dip_co_first < 128 then
@@ -653,5 +664,5 @@ module data_ipv4_parse
         give back _dip_class_of(dip_tc_number)
     end
 
-    export ipv4_parse, ipv4_format, ipv4_to_int, ipv4_from_int, ipv4_is_private, ipv4_is_valid, ipv4_is_loopback, ipv4_is_link_local, ipv4_is_multicast, ipv4_is_broadcast, ipv4_is_unspecified, ipv4_try_parse, ipv4_try_to_int, ipv4_try_format, ipv4_try_from_int, ipv4_is_shared, ipv4_is_documentation, ipv4_is_benchmark, ipv4_is_reserved, ipv4_is_global, ipv4_is_public, ipv4_is_rfc1918, ipv4_is_this_network, ipv4_is_ietf_protocol, ipv4_is_six_to_four, ipv4_is_limited_broadcast, ipv4_is_as112, ipv4_is_amt, ipv4_class, ipv4_try_class
+    export ipv4_parse, ipv4_format, ipv4_to_int, ipv4_from_int, ipv4_is_private, ipv4_is_valid, ipv4_is_loopback, ipv4_is_link_local, ipv4_is_multicast, ipv4_is_broadcast, ipv4_is_unspecified, ipv4_try_parse, ipv4_try_to_int, ipv4_try_format, ipv4_try_from_int, ipv4_is_shared, ipv4_is_documentation, ipv4_is_benchmark, ipv4_is_reserved, ipv4_is_global, ipv4_is_public, ipv4_is_special, ipv4_is_rfc1918, ipv4_is_this_network, ipv4_is_ietf_protocol, ipv4_is_six_to_four, ipv4_is_limited_broadcast, ipv4_is_as112, ipv4_is_amt, ipv4_class, ipv4_try_class
 end

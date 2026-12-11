@@ -176,7 +176,9 @@ say data_ipv4_parse.ipv4_try_from_int(4294967296) // nothing
 unlike `ipv4_is_private`, which also includes loopback and link-local space.
 `ipv4_is_this_network`, `ipv4_is_ietf_protocol`, `ipv4_is_six_to_four`, and
 `ipv4_is_limited_broadcast` expose the remaining RFC 6890 special-purpose
-blocks. `ipv4_is_public` is an alias for `ipv4_is_global`.
+blocks. `ipv4_is_public` is an alias for `ipv4_is_global`, while
+`ipv4_is_special` returns `yes` for every valid address that is not globally
+routable and `no` for global or malformed values.
 
 ```redblue
 say data_ipv4_parse.ipv4_is_rfc1918("10.0.0.1")         // yes
@@ -185,6 +187,8 @@ say data_ipv4_parse.ipv4_is_this_network("0.1.2.3")     // yes
 say data_ipv4_parse.ipv4_is_ietf_protocol("192.0.0.9")  // yes
 say data_ipv4_parse.ipv4_is_six_to_four("192.88.99.1")  // yes
 say data_ipv4_parse.ipv4_is_limited_broadcast("255.255.255.255") // yes
+say data_ipv4_parse.ipv4_is_special("10.0.0.1")          // yes
+say data_ipv4_parse.ipv4_is_special("8.8.8.8")           // no
 ```
 
 ## Behaviour and edge cases
@@ -215,12 +219,17 @@ rb test tests/data_ipv4_parse_hardening_test.rbl
 rb test tests/data_ipv4_parse_slice2_edge_test.rbl
 rb test tests/data_ipv4_parse_slice3_hardening_test.rbl
 rb test tests/data_ipv4_parse_slice3_extra_test.rbl
+rb test tests/data_ipv4_parse_slice3_regression_test.rbl
 ```
 
 The extra suite sweeps every octet value in every position, exercises 32-bit
 integer boundaries, expands the malformed-text matrix with control and Unicode
 separators, checks exact failure messages for list and integer contexts, and
-verifies classification parity across text, octet-list, and integer inputs.
+verifies classification parity across text, octet-list, and integer inputs. The
+regression suite adds deterministic insertion/substitution fuzzing, exhaustive
+per-position rejection axes, integer neighbourhoods, RFC 6890 neighbour checks,
+simultaneous octet sweeps, and strided partition invariants for
+`ipv4_is_special`.
 
 ## Attribution
 
