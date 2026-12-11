@@ -1,6 +1,6 @@
 {
   "name": "net_idna_label",
-  "version": "0.2.3",
+  "version": "0.2.5",
   "description": "Pure Redblue IDNA hostname label validation, UTS46 mapping, and Punycode to-ASCII/to-Unicode conversion with exhaustive ASCII, hyphen, astral-plane, RFC 3492 vector, malformed A-label, separator, bidi, and stress hardening.",
   "author": "authorss81",
   "license": "MIT",

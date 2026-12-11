@@ -54,7 +54,7 @@ test "slice2 residual hyphen and xn-- boundary cases"
     expect net_idna_label.to_ascii("a--") to be nothing
     expect net_idna_label.to_ascii("--a") to be nothing
     expect net_idna_label.to_ascii("a--b") to be "a--b"
-    expect net_idna_label.to_ascii("a---b") to be "a---b"
+    expect net_idna_label.to_ascii("a---b") to be nothing
     expect net_idna_label.to_ascii("ab--cd") to be nothing
     expect net_idna_label.to_ascii("Ab--Cd") to be nothing
     expect net_idna_label.to_ascii("XY--ZZ") to be nothing
@@ -219,8 +219,7 @@ test "slice2 residual canonical A-label round-trip for representative vectors"
         ["テスト", "xn--zckzah"],
         ["mañana", "xn--maana-pta"],
         ["café", "xn--caf-dma"],
-        ["straße", "xn--strae-oqa"],
-        ["☃", "xn--n3h"]
+        ["straße", "xn--strae-oqa"]
     ]
     set i to 0
     while i < length(pairs)

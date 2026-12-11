@@ -238,3 +238,75 @@ indirectly.
   `[PASS] Package 'net_idna_label' passed delta verification (6 test file(s)).`
 
 Version bumped to `0.2.3`. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Final Slice 2 residual regression run
+
+The auto-remediation gate was green for the source and the other seven suites,
+but `tests/net_idna_label_slice2_residual_hardening_test.rbl` had two incorrect
+edge expectations. Both were test bugs, not source regressions, so the working
+implementation and all prior tests were preserved:
+
+- `a---b` was expected to be accepted, but octets 3 and 4 are `--`, which RFC
+  5891 reserves; the expectation now matches the already-correct rejection.
+  `a--b` and `abc--d` remain accepted, proving the check is position-specific.
+- The representative A-label vector list also contained `["☃", "xn--n3h"]`
+  while the same test asserted `xn--n3h` is rejected. Symbols are rejected by
+  design (as the original `.rb` suite already asserted), so the snowman vector
+  was removed from the accepted list; the rejection assertions stay.
+
+A new canonical `.rbl` suite was added:
+
+`tests/net_idna_label_slice2_final_edge_test.rbl` (5 tests) locks in:
+
+- Exact reserved-hyphen behavior at positions 3 and 4 across mixed case and
+  later interior `--` sequences, via `to_ascii`, `validate_label`, and
+  `normalize_label`.
+- Uniform rejection of symbol/emoji A-labels (`xn--n3h`, `xn--e28h`, `xn--lsa`,
+  `xn--d81h`) and their raw Unicode forms, alone and embedded in labels.
+- The 63-octet accepted / 64-octet rejected label boundary with an interior
+  hyphen and with a leading digit.
+- Trimming versus validation separation: surrounding whitespace trims in
+  `normalize_label` only, while embedded whitespace, leading roots, doubled
+  dots, and dot-equivalent separators still fail.
+- Cross-API idempotence over ASCII, Latin, CJK, Cyrillic, Cherokee, and astral
+  Deseret labels plus mixed-case A-label hostnames.
+
+### Verification
+
+- `rb test tests/net_idna_label_slice2_residual_hardening_test.rbl`: 11/11
+  passing, exit 0.
+- `rb test tests/net_idna_label_slice2_final_edge_test.rbl`: 5/5 passing,
+  exit 0.
+- `rb lint src/net_idna_label.rb` and lint on both touched suites: exit 0.
+- `bash ops-core/verify.sh net_idna_label target-repo`: exit 0,
+  `[PASS] Package 'net_idna_label' passed delta verification (8 test file(s)).`
+
+Version bumped to `0.2.4`. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Operations regression pass
+
+Preserved the source and all eight earlier suites, then added a ninth canonical
+`.rbl` suite, `tests/net_idna_label_slice2_ops_regression_test.rbl` (5 tests),
+which locks in:
+
+- URL, email, authority, path, query, fragment, and punctuation delimiters
+  (`@`, `:`, `/`, `?`, `#`, `&`, `=`, `+`, `~`, `%`, brackets, backslash-like
+  separators, and quotes) are rejected by all four public APIs, including when
+  mixed with Unicode labels.
+- Whitespace trimming remains exclusive to `normalize_label`; `to_ascii`,
+  `to_unicode`, and `validate_label` never silently trim surrounding ASCII or
+  Unicode spaces.
+- A-label case folding composes correctly with trailing roots and all three
+  UTS46 dot equivalents, while malformed root/separator combinations fail.
+- RFC 5891 reserved-hyphen positions remain exact for digit-only and mixed-case
+  labels, including interior and repeated hyphen sequences.
+- Cross-API idempotence over mixed-case U-label/A-label hostnames with roots.
+
+### Verification
+
+- `rb test tests/net_idna_label_slice2_ops_regression_test.rbl`: 5/5 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_idna_label target-repo`: exit 0,
+  `[PASS] Package 'net_idna_label' passed delta verification (9 test file(s)).`
+
+Version bumped to `0.2.5`. No `[BLOCKED_BY_CORE]` condition was encountered.
