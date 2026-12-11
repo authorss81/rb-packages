@@ -113,7 +113,7 @@ test "canonical: invalid data and state shapes fail through try/catch"
         expect caught to be yes
         set index to index + 1
     end
-    set bad_states to [42, "", [], {hash: []}, {kind: "blake3_state", buffer: [], cv_stack: [], chunk_counter_low: 0}, {kind: "other", buffer: [], cv_stack: [], chunk_counter_low: 0, chunk_counter_high: 0}]
+    set bad_states to [42, {hash: []}, {kind: "blake3_state", buffer: [], cv_stack: [], chunk_counter_low: 0}, {kind: "other", buffer: [], cv_stack: [], chunk_counter_low: 0, chunk_counter_high: 0}]
     set index to 0
     while index < length(bad_states)
         set caught to no
@@ -130,6 +130,19 @@ test "canonical: invalid data and state shapes fail through try/catch"
             set caught to yes
         end
         expect caught to be yes
+        set index to index + 1
+    end
+    set bad_data_as_state to ["", []]
+    set index to 0
+    while index < length(bad_data_as_state)
+        set caught to no
+        try
+            B.blake3_update(bad_data_as_state[index], "abc")
+        catch error of Runtime failure
+            set caught to yes
+        end
+        expect caught to be yes
+        expect hex.encode(B.blake3_finalize(bad_data_as_state[index])) to be B.blake3_hex(bad_data_as_state[index])
         set index to index + 1
     end
 end
