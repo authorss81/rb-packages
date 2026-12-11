@@ -142,9 +142,11 @@ set merged to S.merge_cues([first_track, second_track], 500)
 ### `parse_timestamp(text)` and `format_timestamp(milliseconds)`
 
 Small helpers for converting between SRT timestamps and integer milliseconds.
-`parse_timestamp` accepts `HH:MM:SS,mmm` and the dot-fraction variant.
-`format_timestamp` zero pads hours, minutes, seconds, and milliseconds and
-supports hours above 99.
+`parse_timestamp` accepts `HH:MM:SS,mmm` and the dot-fraction variant. Hours
+may use any number of digits, while minutes and seconds may use one or two
+digits and must stay below 60. The fractional field accepts one to three
+digits, scaled to milliseconds. `format_timestamp` zero pads hours, minutes,
+seconds, and milliseconds and supports hours above 99.
 
 Both helpers operate within the IEEE-754 safe integer range supported by
 Redblue: `0` to `9007199254740991` milliseconds. Parsed or formatted values
@@ -167,8 +169,11 @@ invalid option types raise a Redblue runtime error. `format_srt` requires
 `options` to be a record when supplied and only accepts `"\n"` or `"\r\n"` for
 `line_ending`. Cue text must not contain blank lines or a numeric line followed
 by a timing line, and cue settings must not contain line breaks or `-->`, so
-neither can inject extra cues during serialization. Tests exercise these paths
-with `try` / `catch`.
+neither can inject extra cues during serialization. A present `text` field must
+be text or a list of text lines even when a separate `lines` field is also
+supplied; malformed primary fields are not silently ignored. Negative
+fractional cue times are rejected rather than rounded up to zero. Tests
+exercise these paths with `try` / `catch`.
 
 ## Attribution
 
@@ -184,4 +189,13 @@ Run the package tests from this directory:
 ```bash
 rb test tests/media_srt_parse_test.rbl
 rb test tests/media_srt_parse_test.rb
+rb test tests/media_srt_parse_slice3_malformed_test.rbl
+rb test tests/media_srt_parse_slice3_spec_test.rbl
+rb test tests/media_srt_parse_slice3_stress_test.rbl
 ```
+
+The Slice 3 suites add malformed-input matrices for every public entry point,
+specification-width and round-trip checks for timestamps, alias and option
+precedence coverage, Unicode and line-ending normalization probes, and
+deterministic 2,500-cue, 2,000-cue, nested-track, and generated timestamp
+stress cases.

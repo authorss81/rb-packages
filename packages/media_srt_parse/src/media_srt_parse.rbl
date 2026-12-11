@@ -155,6 +155,9 @@ module media_srt_parse
         if not _msp_all_digits(msp_pt_minutes_text) then
             _msp_fail("timestamp minutes must be digits, got " + value)
         end
+        if length(msp_pt_minutes_text) > 2 then
+            _msp_fail("timestamp minutes must have at most two digits, got " + value)
+        end
         set msp_pt_separator to ","
         set msp_pt_has_comma to text.index_of(msp_pt_seconds_text, ",") is not nothing
         set msp_pt_has_dot to text.index_of(msp_pt_seconds_text, ".") is not nothing
@@ -172,6 +175,9 @@ module media_srt_parse
         set msp_pt_fraction_text to text.trim(msp_pt_second_parts[1])
         if not _msp_all_digits(msp_pt_whole_seconds_text) then
             _msp_fail("timestamp seconds must be digits, got " + value)
+        end
+        if length(msp_pt_whole_seconds_text) > 2 then
+            _msp_fail("timestamp seconds must have at most two digits, got " + value)
         end
         if not _msp_all_digits(msp_pt_fraction_text) then
             _msp_fail("timestamp fraction must be digits, got " + value)
@@ -242,6 +248,9 @@ module media_srt_parse
         if is_text(msp_cs_value) then
             give back parse_timestamp(msp_cs_value)
         end
+        if is_number(msp_cs_value) and msp_cs_value < 0 then
+            _msp_fail(label + " start time must not be negative")
+        end
         set msp_cs_number to _msp_round(msp_cs_value, label + " start time")
         if msp_cs_number < 0 then
             _msp_fail(label + " start time must not be negative")
@@ -265,6 +274,9 @@ module media_srt_parse
         if is_text(msp_ce_value) then
             give back parse_timestamp(msp_ce_value)
         end
+        if is_number(msp_ce_value) and msp_ce_value < 0 then
+            _msp_fail(label + " end time must not be negative")
+        end
         set msp_ce_number to _msp_round(msp_ce_value, label + " end time")
         if msp_ce_number < 0 then
             _msp_fail(label + " end time must not be negative")
@@ -273,35 +285,37 @@ module media_srt_parse
     end
     to _msp_cue_text(cue, label)
         set msp_ct_value to _msp_field(cue, "text", nothing)
-        if is_text(msp_ct_value) then
-            give back msp_ct_value
-        end
-        if is_list(msp_ct_value) then
-            set msp_ct_out to []
-            for each msp_ct_line in msp_ct_value
-                if not is_text(msp_ct_line) then
-                    _msp_fail(label + " text lines must be text")
-                end
-                append("msp_ct_out", msp_ct_line)
+        if msp_ct_value is not nothing then
+            if is_text(msp_ct_value) then
+                give back msp_ct_value
             end
-            give back text.join(msp_ct_out, "\n")
+            if is_list(msp_ct_value) then
+                set msp_ct_out to []
+                for each msp_ct_line in msp_ct_value
+                    if not is_text(msp_ct_line) then
+                        _msp_fail(label + " text lines must be text")
+                    end
+                    append("msp_ct_out", msp_ct_line)
+                end
+                give back text.join(msp_ct_out, "\n")
+            end
+            _msp_fail(label + " text must be text or a list of text lines")
         end
         set msp_ct_lines to _msp_field(cue, "lines", nothing)
-        if is_list(msp_ct_lines) then
-            set msp_ct_out to []
-            for each msp_ct_line in msp_ct_lines
-                if not is_text(msp_ct_line) then
-                    _msp_fail(label + " text lines must be text")
-                end
-                append("msp_ct_out", msp_ct_line)
-            end
-            give back text.join(msp_ct_out, "\n")
-        end
-        if msp_ct_value is nothing and msp_ct_lines is nothing then
+        if msp_ct_lines is nothing then
             give back ""
         end
-        _msp_fail(label + " text must be text or a list of text lines")
-        give back ""
+        if not is_list(msp_ct_lines) then
+            _msp_fail(label + " lines must be a list of text lines")
+        end
+        set msp_ct_out to []
+        for each msp_ct_line in msp_ct_lines
+            if not is_text(msp_ct_line) then
+                _msp_fail(label + " text lines must be text")
+            end
+            append("msp_ct_out", msp_ct_line)
+        end
+        give back text.join(msp_ct_out, "\n")
     end
     to _msp_cue_settings(cue, label)
         set msp_cst_value to _msp_field(cue, "settings", "")
@@ -601,6 +615,12 @@ module media_srt_parse
         end
         give back msp_sh_out
     end
+    to _msp_within_gap(finish, start, threshold)
+        if start <= finish then
+            give back yes
+        end
+        give back start - finish <= threshold
+    end
     to _msp_merge_gap(value)
         if value is nothing then
             give back 0
@@ -671,7 +691,7 @@ module media_srt_parse
                     append("msp_mc_last_parts", msp_mc_item.text)
                     set msp_mc_last_text_length to length(msp_mc_item.text)
                 end
-            else if msp_mc_item.start <= msp_mc_last.finish + msp_mc_threshold then
+            else if _msp_within_gap(msp_mc_last.finish, msp_mc_item.start, msp_mc_threshold) then
                 set msp_mc_new_end to msp_mc_last.finish
                 if msp_mc_item.finish > msp_mc_new_end then
                     set msp_mc_new_end to msp_mc_item.finish
@@ -717,7 +737,7 @@ module media_srt_parse
         for each msp_mc_item in msp_mc_merged
             set msp_mc_ordinal to msp_mc_ordinal + 1
             set msp_mc_merged_label to "merged cue " + to_text(msp_mc_ordinal)
-            set msp_mc_merged_lines to _msp_safe_text_lines(msp_mc_item.text, msp_mc_merged_label)
+            _msp_safe_text_lines(msp_mc_item.text, msp_mc_merged_label)
             append("msp_mc_out", _msp_make_cue(msp_mc_ordinal, msp_mc_item.start, msp_mc_item.finish, msp_mc_item.text, msp_mc_item.settings))
         end
         give back msp_mc_out

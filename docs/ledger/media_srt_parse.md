@@ -58,3 +58,94 @@ removed.
   `[PASS] Package 'media_srt_parse' passed delta verification (2 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+---
+
+# media_srt_parse — Slice 3 Hardening Ledger
+
+Package: `packages/media_srt_parse` (pkg-media-223)
+Concept id: `media_media_srt_parse`
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, SubRip
+specification compliance, error paths, and deterministic stress testing. All
+existing public APIs and every existing test file are preserved unchanged. The
+package remains pure Redblue with no FFI, native shims, external processes,
+placeholders, or TODOs.
+
+## Source changes
+
+Canonical source: `src/media_srt_parse.rbl`. The original
+`src/media_srt_parse.rb` remains in place for compatibility.
+
+- Timestamp field widths are now explicit. Hours remain unbounded by digit
+  count (subject to the safe-integer limit), while minutes and whole seconds
+  must use one or two digits. Over-wide fields such as `00:000:01,000` and
+  `00:00:001,000` are rejected instead of being silently read as zeroes.
+- Negative fractional cue times are rejected before rounding. Values such as
+  `-0.4` can no longer round to zero and pass validation.
+- A present `text` field is validated even when a separate `lines` field is
+  supplied. Malformed primary text (`text: 7` plus valid `lines`) is rejected
+  rather than silently ignored. Valid text still takes precedence over
+  `lines`, and an absent or `nothing` text field still falls back to `lines`.
+- Merge gap comparison no longer computes `finish + gap` directly. The new
+  `_msp_within_gap` helper compares `start - finish` only when needed, avoiding
+  unsafe-adjacent addition while preserving the existing touching/overlap
+  semantics.
+- Removed a redundant internal variable assignment in the merge result loop so
+  the canonical source lints without warnings.
+
+No public function names, signatures, return shapes, or documented valid inputs
+were removed or changed.
+
+## Tests
+
+- `tests/media_srt_parse_test.rb` — preserved original suite (35 tests).
+- `tests/media_srt_parse_test.rbl` — preserved Slice 2 suite (26 tests).
+- `tests/media_srt_parse_slice3_malformed_test.rbl` — 8 tests:
+  malformed document matrices (missing arrows, duplicate arrows, missing
+  endpoints, backwards cues, over-wide fields, unsafe indexes, repeated BOMs,
+  whitespace-only injections); malformed timestamp matrices; malformed cue
+  records covering time aliases, text/lines shapes, settings, blank-line
+  injections, and numeric-line-plus-timing injections; format option matrices;
+  shift offset and overflow failures; merge gap, nested-track, and cue
+  failures; cross-cue and combined-text injection; and caller-container
+  immutability after rejected and successful calls.
+- `tests/media_srt_parse_slice3_spec_test.rbl` — 9 tests:
+  legal timestamp widths and fraction scaling; rollover boundaries through the
+  full day and safe-integer maximum; LF, CRLF, CR, NEL, LS, and PS
+  normalization plus BOM placement; optional, padded, tab-wrapped, zero,
+  leading-zero, and maximum-safe indexes; settings spacing and multiline text
+  preservation; start/time/text/lines alias precedence and renumbering;
+  numeric, timestamp, millisecond, short-`ms`, second, fractional-second, and
+  conflicting offset forms; merge thresholds, sorting, settings precedence,
+  duplicate de-duplication, empty text, and nested tracks; and Unicode,
+  normalized-separator, and empty-cue round trips.
+- `tests/media_srt_parse_slice3_stress_test.rbl` — 5 tests:
+  2,500 varied cues through format/parse/format without structural drift; a
+  576-point hours/minutes/seconds/milliseconds timestamp grid plus safe-integer
+  endpoints; 2,000-cue overlapping and disjoint shift/merge stress; four
+  500-cue nested tracks with two gap thresholds and 20 empty tracks; and a
+  6,561-case generated malformed-timestamp corpus that must either raise a
+  catchable error or round trip exactly through `format_timestamp` and
+  `parse_timestamp`.
+
+## Verification
+
+- `rb test tests/media_srt_parse_slice3_malformed_test.rbl`: 8/8 passing,
+  exit 0.
+- `rb test tests/media_srt_parse_slice3_spec_test.rbl`: 9/9 passing, exit 0.
+- `rb test tests/media_srt_parse_slice3_stress_test.rbl`: 5/5 passing, exit 0.
+- `rb test tests/media_srt_parse_test.rbl`: 26/26 passing, exit 0.
+- `rb test tests/media_srt_parse_test.rb`: 35/35 passing, exit 0.
+- `rb lint` passes for the canonical source and every test file.
+- `bash ops-core/verify.sh media_srt_parse target-repo`: exit 0,
+  `[PASS] Package 'media_srt_parse' passed delta verification (5 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution
+
+SubRip parsing and serialization semantics remain modelled on the npm `srt`
+package (MIT) and go-astisub (MIT), as recorded in `rb.toml`. This package is an
+original pure Redblue implementation with no copied upstream source code and no
+FFI shims.
