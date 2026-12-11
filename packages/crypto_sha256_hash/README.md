@@ -209,7 +209,10 @@ package-prefixed size error instead of exhausting the interpreter step budget.
 
 HMAC tests cover the former 4032-byte inner-state boundary, the first formerly
 rejected 4033-byte message, the documented 4096-byte maximum, a 4096-byte key,
-and the 4097-byte rejections for both message and key.
+and the 4097-byte rejections for both message and key. Additional hardening
+tests exercise cumulative update limits, byte-index error reporting, malformed
+HMAC state records, UTF-8/text versus byte-list equivalence, and a 4096-byte key
+used with a 4096-byte message in both one-shot and streaming form.
 
 ## References
 
