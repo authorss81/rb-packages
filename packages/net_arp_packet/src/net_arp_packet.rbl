@@ -25,6 +25,10 @@ module net_arp_packet
     constant NPA_ETHERTYPE_RARP to 32821
     constant NPA_HTYPE_ETHERNET to 1
     constant NPA_MAX_ADDRESS_LENGTH to 64
+    constant NPA_WHITESPACE to " \t\n\r"
+    constant NPA_MAX_RAW_TEXT to 256
+    constant NPA_MAX_TEXT to 64
+    constant NPA_MAX_FRAME_LENGTH to 65535
 
     to _npa_fail(reason)
         assert(no, "net_arp_packet: " + reason)
@@ -49,6 +53,37 @@ module net_arp_packet
             give back no
         end
         give back value is math.floor(value)
+    end
+
+    to _npa_is_whitespace(character)
+        if not is_text(character) then
+            give back no
+        end
+        if length(character) is not 1 then
+            give back no
+        end
+        if text.index_of(NPA_WHITESPACE, character) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to _npa_trim_ascii(value)
+        set npa_ta_start to 0
+        set npa_ta_stop to length(value)
+        while npa_ta_start < npa_ta_stop
+            if not _npa_is_whitespace(text.slice(value, npa_ta_start, 1)) then
+                break
+            end
+            set npa_ta_start to npa_ta_start + 1
+        end
+        while npa_ta_stop > npa_ta_start
+            if not _npa_is_whitespace(text.slice(value, npa_ta_stop - 1, 1)) then
+                break
+            end
+            set npa_ta_stop to npa_ta_stop - 1
+        end
+        give back text.slice(value, npa_ta_start, npa_ta_stop - npa_ta_start)
     end
 
     to _npa_bytes(value, label)
@@ -99,7 +134,11 @@ module net_arp_packet
         if length(character) is not 1 then
             give back nothing
         end
-        give back text.index_of("0123456789abcdef", lowercase(character))
+        set npa_hv_lower to text.index_of("0123456789abcdef", character)
+        if npa_hv_lower is not nothing then
+            give back npa_hv_lower
+        end
+        give back text.index_of("0123456789ABCDEF", character)
     end
 
     to _npa_hex_pair(pair)
@@ -141,8 +180,14 @@ module net_arp_packet
         if not is_text(value) then
             give back nothing
         end
-        set npa_tm_text to lowercase(text.trim(value))
+        if length(value) > NPA_MAX_RAW_TEXT then
+            give back nothing
+        end
+        set npa_tm_text to _npa_trim_ascii(value)
         if length(npa_tm_text) is 0 then
+            give back nothing
+        end
+        if length(npa_tm_text) > NPA_MAX_TEXT then
             give back nothing
         end
         set npa_tm_hex to ""
@@ -266,8 +311,14 @@ module net_arp_packet
         if not is_text(value) then
             give back nothing
         end
-        set npa_ti_text to text.trim(value)
+        if length(value) > NPA_MAX_RAW_TEXT then
+            give back nothing
+        end
+        set npa_ti_text to _npa_trim_ascii(value)
         if length(npa_ti_text) is 0 then
+            give back nothing
+        end
+        if length(npa_ti_text) > NPA_MAX_TEXT then
             give back nothing
         end
         set npa_ti_parts to split(npa_ti_text, ".")
@@ -610,7 +661,7 @@ module net_arp_packet
                 set npa_pa_prefer_outer to yes
             end
         end
-        if not npa_pa_prefer_outer and length(npa_pa_data) >= NPA_ETH_ARP_MIN_LENGTH then
+        if not npa_pa_prefer_outer and length(npa_pa_data) >= NPA_ETH_HEADER_SIZE then
             set npa_pa_frame_type to npa_pa_data[12] * 256 + npa_pa_data[13]
             if npa_pa_frame_type is NPA_ETHERTYPE_ARP or npa_pa_frame_type is NPA_ETHERTYPE_RARP then
                 set npa_pa_inner to _npa_slice(npa_pa_data, NPA_ETH_HEADER_SIZE, length(npa_pa_data) - NPA_ETH_HEADER_SIZE)
@@ -897,6 +948,12 @@ module net_arp_packet
                 if not _npa_whole(npa_be_padding) or npa_be_padding < 0 then
                     _npa_fail("Ethernet padding count must be a non-negative whole number")
                 end
+                if npa_be_padding > NPA_MAX_FRAME_LENGTH then
+                    _npa_fail("Ethernet padding count exceeds the maximum frame length")
+                end
+                if length(npa_be_out) + npa_be_padding > NPA_MAX_FRAME_LENGTH then
+                    _npa_fail("Ethernet frame length exceeds the maximum of 65535 bytes")
+                end
                 set npa_be_pad_index to 0
                 while npa_be_pad_index < npa_be_padding
                     set npa_be_out to push(npa_be_out, 0)
@@ -904,6 +961,9 @@ module net_arp_packet
                 end
             else
                 set npa_be_pad_bytes to _npa_bytes(npa_be_padding, "Ethernet padding")
+                if length(npa_be_out) + length(npa_be_pad_bytes) > NPA_MAX_FRAME_LENGTH then
+                    _npa_fail("Ethernet frame length exceeds the maximum of 65535 bytes")
+                end
                 for each npa_be_value in npa_be_pad_bytes
                     set npa_be_out to push(npa_be_out, npa_be_value)
                 end
@@ -912,6 +972,9 @@ module net_arp_packet
         if not (npa_be_min_length is nothing) then
             if not _npa_whole(npa_be_min_length) or npa_be_min_length < 0 then
                 _npa_fail("minimum Ethernet frame length must be a non-negative whole number")
+            end
+            if npa_be_min_length > NPA_MAX_FRAME_LENGTH then
+                _npa_fail("minimum Ethernet frame length exceeds the maximum of 65535 bytes")
             end
             while length(npa_be_out) < npa_be_min_length
                 set npa_be_out to push(npa_be_out, 0)
@@ -1111,6 +1174,12 @@ module net_arp_packet
         set npa_cv_data to _npa_bytes(value, "checksum data")
         if not (expected is nothing) then
             if not is_number(expected) then
+                give back no
+            end
+            if not _npa_whole(expected) then
+                give back no
+            end
+            if expected < 0 or expected > 65535 then
                 give back no
             end
             if _npa_checksum(npa_cv_data) is expected then

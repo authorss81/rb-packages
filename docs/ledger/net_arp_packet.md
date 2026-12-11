@@ -1,82 +1,103 @@
-# net_arp_packet — Slice 2 Hardening Ledger
+# net_arp_packet — Slice 3 Hardening Ledger
 
-Package: `packages/net_arp_packet` (pkg-net-228)
+Package: `packages/net_arp_packet` (pkg-net-230)
 Concept: `net_net_arp_packet`
 
-Scope: Slice 2 hardening for edge cases, malformed inputs, specification
-compliance, and deterministic stress testing. All original public APIs and all
-18 original tests are preserved unchanged. The package remains pure Redblue
-with no FFI, native shims, external processes, placeholders, or TODOs.
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress testing. Every public API and every
+existing test file is preserved. The package remains pure Redblue with no FFI,
+native shims, external processes, placeholders, or TODOs.
 
-## Canonical `.rbl` entry
+## Canonical entry
 
-- `src/net_arp_packet.rbl` is now the canonical package entry; `package.json`
+- `src/net_arp_packet.rbl` is the canonical package entry; `package.json`
   `main` and `rb.toml` `main`/`entry` point at it.
-- `src/net_arp_packet.rb` is preserved as a byte-for-byte mirror for existing
-  callers.
-- `modules/net_arp_packet.rbl` resolves to the canonical source, and the
-  existing `modules/net_arp_packet.rb` symlink is unchanged.
+- `src/net_arp_packet.rb` remains a byte-for-byte mirror for existing callers.
+- The existing `modules/net_arp_packet.rb` symlink is unchanged.
+- New tests use the canonical `.rbl` extension.
 
 ## Source changes
 
-`src/net_arp_packet.rb` (mirrored to `src/net_arp_packet.rbl`):
+Slice 2 changes retained:
 
-- Added `_npa_is_arp_structure`, an opcode-independent structural check for a
-  fixed 8-byte ARP header plus declared hardware/protocol address fields.
-  `_npa_looks_like_arp_packet` now layers its classic `1..4` opcode heuristic on
-  top of that check.
-- `parse_arp` now prefers unwrapping a complete Ethernet frame when the
-  EtherType at bytes 12..13 is ARP (`0x0806`) or RARP (`0x8035`) and the inner
-  payload is structurally ARP. This fixes frames whose ARP opcode is outside
-  the classic range (for example `5` or `65535`) being parsed as Ethernet
-  header fields, and keeps padded-frame detection and `padding_length`
-  reporting correct. To avoid a rare ambiguity regression, an input that is
-  itself a classic Ethernet/IPv4 ARP packet (`htype` 1, `ptype` 2048) is still
-  parsed as a raw ARP packet even when its trailing bytes would also form a
-  frame-shaped view.
-- `checksum_valid` now accepts structurally valid ARP/RARP packets even when
-  the opcode is outside `1..4`, matching the documented rule that ARP has no
-  checksum field. IPv4 payload validation additionally requires the header
-  version nibble to be `4` before checking IHL and the Internet checksum.
-- `is_gratuitous_arp` wraps Ethernet frame parsing in `try`/`catch` and returns
-  `no` for malformed frames instead of propagating a package error. Both the
-  record/list path and the two-argument path require real 4-octet IPv4 values
-  before comparing sender and target addresses, so short or non-IPv4 lists no
-  longer compare equal by accident.
-- `build_ethernet` now rejects fractional or negative numeric `padding` counts
-  and fractional or negative `min_length`/`pad_to` values. Previously a
-  fractional pad count silently produced `ceil` zero bytes and negative values
-  were accepted without effect.
-- The opcode-independent structure helpers validate list types and byte ranges
-  before indexing, so hostile direct calls fail cleanly rather than reaching
-  arithmetic with non-byte values.
+- Opcode-independent `_npa_is_arp_structure` detection.
+- Structural Ethernet ARP/RARP unwrapping in `parse_arp`, with an
+  outer-classic-ARP preference for ambiguous inputs.
+- Opcode-independent ARP/RARP acceptance in `checksum_valid`, plus IPv4
+  version-nibble validation.
+- Total `is_gratuitous_arp` behaviour on malformed and non-IPv4 inputs.
+- Fractional/negative padding and minimum-length rejection in
+  `build_ethernet`.
 
-No public signatures, return shapes, or documented valid inputs were removed.
+Slice 3 additions:
+
+- Added `NPA_WHITESPACE`, `NPA_MAX_RAW_TEXT`, and `NPA_MAX_TEXT` plus
+  `_npa_is_whitespace` and `_npa_trim_ascii`. Text MAC and IPv4 parsing now
+  trims only ASCII space, tab, carriage return, and line feed. Unicode
+  whitespace (NBSP, U+2003, U+2028, U+2029, U+3000), zero-width spaces, and
+  byte-order marks are no longer silently stripped and are rejected by the
+  strict hexadecimal/digit scanners.
+- Text MAC/IP inputs are bounded at 256 raw characters and 64 characters after
+  trimming before any `split`, per-part scan, or per-character scan. Hostile
+  oversized strings fail quickly.
+- `_npa_hex_value` checks lowercase and uppercase ASCII hex sets explicitly
+  instead of lowercasing an arbitrary character. Non-ASCII digit and hex
+  lookalikes (fullwidth forms, Arabic-Indic digits, etc.) are rejected.
+- `parse_arp` now unwraps complete Ethernet ARP/RARP frames from 14 payload
+  bytes upward, so short non-classic frames (`hlen`/`plen` other than 6/4) are
+  decoded instead of being mistaken for raw ARP headers. Classic raw ARP
+  inputs retain their outer preference, and Ethernet padding is still reported
+  separately.
+- The two-argument `checksum_valid` rejects non-numeric, fractional, negative,
+  or greater-than-65535 expected checksum values before comparison, returning
+  `no` rather than performing a meaningless match.
+- IPv4 checksum coverage now explicitly includes option-bearing headers
+  (IHL greater than 5) in addition to the existing version/IHL/truncation
+  rules.
+- Added `NPA_MAX_FRAME_LENGTH` and a 65535-byte builder budget. Numeric padding,
+  explicit padding bytes, and `min_length` now fail fast when they would exceed
+  the budget, preventing hostile counts from causing unbounded allocation. The
+  exact 65535-byte boundary remains buildable.
+- No public signatures, return shapes, documented valid inputs, or existing
+  tests were removed or weakened.
 
 ## Tests
 
 - `tests/net_arp_packet_test.rb` — original 18-test suite, unchanged.
-- `tests/net_arp_packet_hardening_test.rbl` — 17 new tests covering:
-  - non-classic ARP hardware/protocol address lengths (8/4 and 6/16);
-  - trailing ARP padding and padded known/unknown-opcode Ethernet frames;
-  - every truncated prefix of a 28-byte ARP packet and a 14-byte Ethernet
-    header;
-  - short ARP payloads and non-Ethernet `hlen`/`plen` inside frames;
-  - builder validation for opcodes, field types, MAC/IP ranges, and missing
-    addresses;
-  - fractional/negative padding and minimum-length rejection, explicit pad
-    bytes, `pad: yes`, numeric `pad`, and record aliases;
-  - MAC separator variants and malformed MAC/IP text;
-  - ARP opcode-independent checksum validity, IPv4 version/IHL/truncation
-    checks, and two-argument checksum forms;
-  - malformed and non-IPv4 gratuitous-ARP inputs returning `no`;
-  - ARP/RARP/IPv4/IPv6/unknown EtherType dispatch;
-  - zero and maximum big-endian field round-trips;
-  - 200 deterministic pseudo-random ARP and padded Ethernet round-trips across
-    frame lengths 42, 60, 64, 100, 200, 500, and 1518 bytes.
+- `tests/net_arp_packet_test.rbl` — canonical 6-test nominal and edge/failure
+  suite covering ARP/RARP round-trips, truncation and declared-length abuse,
+  malformed containers, the 65535-byte builder budget and exact boundary,
+  checksum operand forms, IPv4 options, and total gratuitous-ARP/text handling.
+- `tests/net_arp_packet_hardening_test.rbl` — Slice 2 suite, 17 tests,
+  unchanged.
+- `tests/net_arp_packet_hardening2_test.rbl` — extra Slice 2 suite, 12 tests,
+  unchanged.
+- `tests/net_arp_packet_slice3_hardening_test.rbl` — 18 new tests covering:
+  - ASCII-only text trimming and rejection of Unicode whitespace, zero-width,
+    BOM, embedded control, and non-ASCII digit/hex lookalikes;
+  - raw/trimmed text bounds, empty and separator-only MAC text, and all MAC
+    presentation forms;
+  - IPv4 leading-zero normalization and range/format boundaries;
+  - integral-float scalar builder fields and address-length boundaries of 1 and
+    64 octets;
+  - short non-classic ARP frames, including padded frames, unwrapped by
+    `parse_arp`;
+  - Ethernet size classification at 42, 43, 59, 60, 61, and 64 bytes;
+  - empty/zero padding and minimum-length no-ops, explicit text padding, and
+    non-truncation of already-long frames;
+  - expected-checksum operand validation, trailing internet-checksum blocks,
+    IPv4 option headers, corruption, and truncation;
+  - gratuitous-ARP probes, zero/broadcast addresses, leading-zero text, and
+    malformed records;
+  - malformed byte containers for both parsers;
+  - 300 deterministic single-byte mutation stress cases checking parser
+    invariants, and 100 deterministic text/list build round-trips across all
+    MAC presentation forms.
 
-`ops-core/verify.sh net_arp_packet` passes with both test files.
+## Verification
 
-## Core blockers
+- `bash ops-core/verify.sh net_arp_packet target-repo`: exit 0 with five test
+  files passing (18 + 6 + 17 + 12 + 18 tests).
+- `rb lint` on the source and new canonical test file: exit 0 with no warnings.
 
-None. No `[BLOCKED_BY_CORE]` entries are required for this package.
+No `[BLOCKED_BY_CORE]` condition was encountered.

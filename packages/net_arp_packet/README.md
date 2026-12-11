@@ -157,13 +157,40 @@ original nominal tests:
   dotted-decimal IPv4 text is range-checked, and malformed values raise the
   usual package-prefixed errors.
 
+The Slice 3 suite adds defence-in-depth for hostile text and boundary inputs:
+
+- Text MAC and IPv4 parsing now trims only ASCII space, tab, carriage return,
+  and line feed. Unicode whitespace such as NBSP, U+2003, U+2028, U+2029, and
+  U+3000, along with zero-width spaces and byte-order marks, is rejected
+  instead of being silently stripped.
+- Text inputs are bounded before splitting or per-character scanning, so
+  oversized hostile strings fail quickly. MAC and IPv4 hex/digit scanning also
+  rejects fullwidth and non-ASCII lookalike characters.
+- `parse_arp` unwraps complete Ethernet ARP/RARP frames of any total length,
+  including short non-classic frames (`hlen`/`plen` other than 6/4) that are
+  shorter than the classic 42-byte frame.
+- The two-argument `checksum_valid` validates that the expected checksum is a
+  whole number in `0..65535` before comparing it. IPv4 header validation covers
+  option-bearing headers with IHL greater than 5.
+- ARP address-length parsing is exercised at the `1` and `64` boundaries, and
+  Ethernet size classification is pinned at 42, 43, 59, 60, 61, and 64 bytes.
+- `build_ethernet` bounds numeric and explicit padding as well as `min_length`
+  to a 65535-byte frame budget, so hostile counts fail quickly instead of
+  consuming unbounded memory. The exact 65535-byte boundary remains buildable.
+- Deterministic mutation and round-trip stress tests check parser invariants for
+  300 corrupted frames and 100 random text/list builds without relying on any
+  external randomness source.
+
 ## Tests
 
 Run from the package directory:
 
 ```bash
 rb test tests/net_arp_packet_test.rb
+rb test tests/net_arp_packet_test.rbl
 rb test tests/net_arp_packet_hardening_test.rbl
+rb test tests/net_arp_packet_hardening2_test.rbl
+rb test tests/net_arp_packet_slice3_hardening_test.rbl
 ```
 
 ## Attribution
