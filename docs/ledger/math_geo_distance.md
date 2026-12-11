@@ -415,3 +415,31 @@ standard spherical-earth geodesy as implemented by mapado/haversine (MIT).
 Vincenty inverse continues to follow Thaddeus Vincenty (1975) as implemented in
 geopy's distance module (MIT). This package remains an original pure Redblue
 implementation with no copied upstream source and no FFI shims.
+
+## Slice 3 edge-extra run (2026-12-11)
+
+Additive `tests/math_geo_distance_slice3_edge_extra_test.rbl` (6 tests) extends
+the hardening coverage without changing the canonical source or any prior
+test:
+
+- haversine and Vincenty distances grow strictly with latitude along a
+  meridian from the equator to the south pole;
+- projected destinations agree with the requested departure bearing for
+  ordinary, antimeridian, and large/negative/normalized bearings;
+- cardinal projections move latitude or longitude in the expected direction;
+- a dateline-crossing short arc matches the equivalent non-dateline arc for
+  both haversine and Vincenty;
+- zero-distance destinations preserve latitude exactly and normalize longitude
+  to `(-180, 180]` at every coordinate boundary, including `-0.0`;
+- a deterministic 200-case mixed sweep checks finite nonnegative distances,
+  Vincenty symmetry, normalized bearings, bounded projected coordinates, and
+  spherical round-trip distance agreement.
+
+### Verification
+
+- `bash ops-core/verify.sh math_geo_distance target-repo`: exit 0,
+  `[PASS] Package 'math_geo_distance' passed delta verification (17 test
+  file(s))`, 253/253 tests passing.
+- The canonical source and its `.rb`/module mirrors are unchanged.
+- No existing suite was deleted or weakened; no `[BLOCKED_BY_CORE]` condition
+  was encountered.
