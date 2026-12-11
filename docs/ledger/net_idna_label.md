@@ -347,3 +347,104 @@ vectors:
   `[PASS] Package 'net_idna_label' passed delta verification (10 test file(s)).`
 
 Version bumped to `0.2.6`. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 hardening pass
+
+Package: `packages/net_idna_label` (pkg-net-218)
+Concept: `net_net_idna_label`
+
+Scope: Slice 3 edge cases, malformed inputs, specification compliance, and
+bounded stress. All earlier public APIs (`validate_label`, `to_ascii`,
+`to_unicode`, `normalize_label`), the existing source path, and all ten earlier
+test suites were preserved unchanged. The package remains pure Redblue with no
+FFI, native shims, external processes, or placeholder markers.
+
+### Repository state found
+
+`ops-core/verify.sh net_idna_label target-repo` already exited 0 with the ten
+Slice 1/2 suites (10 test files, 118 tests). No failing edge-case test or source
+blocker was present, so no working code or expectation was deleted or rewritten.
+The source was additionally cross-checked against Python's `idna` 3.11 codec
+over contract, real-world IDN, single-code-point, and 2,312-input randomized
+corpora: every accepted label produced the same canonical A-label and U-label as
+the reference codec, and the only `to_ascii` acceptance differences were the
+documented root-dot forms (`.`, `。`, `．`, `｡`). Rejections beyond the
+reference are the documented hostname-focused subset (combining-mark scripts,
+NFKC-unstable compatibility forms, joiners, and symbols).
+
+### Additive Slice 3 suites
+
+`tests/net_idna_label_slice3_spec_compliance_test.rbl` (8 tests) pins:
+
+- Canonical RFC 3492 / UTS46 vectors across Latin, Greek, Cyrillic, CJK, Korean,
+  Arabic, Hebrew, Thai, Lao, Cherokee, and astral Deseret labels, including
+  uppercase-to-lowercase casefold vectors (`Россия`, `𐐀`, Mtavruli `ᲐᲑ`) and
+  Cherokee canonical uppercase.
+- A-label case folding and basic-part canonicalization for mixed-case `xn--`
+  payloads over Latin, CJK, Hebrew, and astral labels.
+- Exact 63-octet accepted / 64-octet rejected ASCII labels, including plain,
+  interior-hyphen, leading-digit, and trailing-digit shapes.
+- Exact 59-octet Punycode suffix boundary: 57 repeated `ü` accepted at exactly
+  63 octets and 58 repeated `ü` rejected, with round-trip and idempotence.
+- Exact 253-octet hostname body and 127-label boundaries, with trailing root
+  accepted and 254-octet / 128-label names rejected.
+- UTS46 dot-equivalent (`U+3002`, `U+FF0E`, `U+FF61`) composition with roots and
+  mixed case, plus rejection of leading, doubled, and mixed empty labels.
+- RFC 5891 reserved-hyphen positions 3 and 4 for mixed case, digits, interior
+  `--`, and `xn---`/`----` malformed forms.
+- Bidi numeral direction rules: extended Arabic-Indic, Arabic-Indic, European,
+  and mixed digit systems with Arabic/Hebrew letters, matching the reference
+  codec's accept/reject split.
+
+`tests/net_idna_label_slice3_malformed_test.rbl` (7 tests) pins:
+
+- Uniform non-text rejection (`nothing`, booleans, numbers, lists, records) at
+  every public API.
+- Empty and structure-only roots, leading/trailing/doubled dots, and
+  dot-equivalent empty-label forms.
+- Malformed and non-canonical A-labels (`xn--`, `xn---`, numeric overflow,
+  overlong suffixes, underscore/star/bang payloads, polar vectors), plus
+  URL/email-wrapped A-labels.
+- NFKC-unstable fullwidth, enclosed, Roman-numeral, ligature, and compatibility
+  forms rejected rather than transliterated, while precomposed `Å`/`münchen`
+  still encode.
+- C0/C1 controls, DEL, whitespace, NBSP, soft hyphen, joiners, format controls,
+  line/paragraph separators, BMP noncharacters, astral noncharacters, emoji, and
+  astral private-use code points, alone and embedded in labels/A-labels, while
+  a valid astral Deseret letter still round-trips.
+- URL, email, authority, path, query, fragment, and ASCII punctuation
+  delimiters rejected at every API.
+- Bounded 4,096-character ASCII/Unicode and 2,048-label stress inputs rejected
+  without partial conversion, including whitespace-padded variants.
+
+`tests/net_idna_label_slice3_stress_test.rbl` (6 tests) adds deterministic
+sweeps and invariants:
+
+- ASCII length sweep from 1 through 130 octets: acceptance is exactly `<= 63`,
+  and every accepted label is idempotent and reversible.
+- Repeated-`ü` sweep from 1 through 60 code points: acceptance is exactly
+  `<= 57`, every accepted A-label starts with `xn--`, stays `<= 63` octets, and
+  round-trips.
+- Exhaustive 343-suffix sweep over `{a,b,z,0,9,-,_}` for three-character
+  A-label payloads: every accepted suffix is canonical/idempotent and every
+  rejected suffix is uniformly rejected by all four APIs.
+- Cross-script label combinations (Latin, CJK, Cyrillic, Greek, Thai, Lao,
+  Cherokee, Korean, astral Deseret) either fail closed or remain canonical,
+  with `ascii -> unicode -> ascii` stability.
+- A 100-pair hostname corpus with exact expected A-labels, trailing roots, and
+  the 253-octet/254-octet boundary.
+- Twenty repeated mixed-call rounds over a 22-value valid/invalid corpus,
+  asserting validation, normalization, and cross-API idempotence stay stable.
+
+### Verification
+
+- `rb test tests/net_idna_label_slice3_spec_compliance_test.rbl`: 8/8 passing,
+  exit 0.
+- `rb test tests/net_idna_label_slice3_malformed_test.rbl`: 7/7 passing, exit 0.
+- `rb test tests/net_idna_label_slice3_stress_test.rbl`: 6/6 passing, exit 0.
+- `rb lint src/net_idna_label.rb` and lint on all three new suites: exit 0.
+- `bash ops-core/verify.sh net_idna_label target-repo`: exit 0,
+  `[PASS] Package 'net_idna_label' passed delta verification (13 test file(s)).`
+
+Version bumped to `0.3.0`. No source behavior changed and no
+`[BLOCKED_BY_CORE]` condition was encountered.

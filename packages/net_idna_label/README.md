@@ -136,7 +136,16 @@ rb test tests/net_idna_label_slice2_residual_hardening_test.rbl
 rb test tests/net_idna_label_slice2_final_edge_test.rbl
 rb test tests/net_idna_label_slice2_ops_regression_test.rbl
 rb test tests/net_idna_label_slice2_property_invariant_test.rbl
+rb test tests/net_idna_label_slice3_spec_compliance_test.rbl
+rb test tests/net_idna_label_slice3_malformed_test.rbl
+rb test tests/net_idna_label_slice3_stress_test.rbl
 ```
+
+The Slice 3 suites add RFC 3492 / UTS46 vector coverage, exact 63-octet label
+and 253-octet hostname boundaries, canonical A-label case folding, malformed
+non-text/structural/A-label inputs, compatibility and control code points, bidi
+numeral direction rules, and deterministic length/label-sweep invariants. They
+are additive and do not change any public API or earlier expectation.
 
 ## License
 
