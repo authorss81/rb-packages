@@ -122,6 +122,33 @@ module cli_fuzzy_match
         if character is "ϵ" then
             give back "ε"
         end
+        if character is "ϲ" or character is "Ϲ" then
+            give back "σ"
+        end
+        if character is "ᲀ" then
+            give back "в"
+        end
+        if character is "ᲁ" then
+            give back "д"
+        end
+        if character is "ᲂ" then
+            give back "о"
+        end
+        if character is "ᲃ" then
+            give back "с"
+        end
+        if character is "ᲄ" or character is "ᲅ" then
+            give back "т"
+        end
+        if character is "ᲆ" then
+            give back "ъ"
+        end
+        if character is "ᲇ" then
+            give back "ѣ"
+        end
+        if character is "ᲈ" then
+            give back "ꙋ"
+        end
         if character is "ẖ" then
             give back "h\u0331"
         end
@@ -720,6 +747,10 @@ module cli_fuzzy_match
 
         if length(cfm_m_pattern) > CFM_MAX_INPUT_LENGTH or length(cfm_m_candidate) > CFM_MAX_INPUT_LENGTH then
             _cfm_fail("pattern or candidate exceeds the maximum input length of " + to_text(CFM_MAX_INPUT_LENGTH) + " code points")
+        end
+
+        if length(cfm_m_pattern) * length(cfm_m_candidate) > CFM_MAX_WORK then
+            _cfm_fail("pattern and candidate exceed the maximum matching work budget of " + to_text(CFM_MAX_WORK) + " cells")
         end
 
         set cfm_m_folded_pattern_codes to _cfm_fold_codes(cfm_m_pattern)
