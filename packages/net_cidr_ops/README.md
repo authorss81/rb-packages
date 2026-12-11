@@ -13,7 +13,8 @@ are checked against `0..32` for IPv4 and `0..128` for IPv6.
 All functions accept CIDR text such as `"192.168.1.5/24"` or
 `"2001:db8::1/64"`, a record previously returned by `parse_cidr`, or a bare
 address with an optional prefix argument. Invalid input returns `nothing`
-(predicates return `no`).
+(predicates return `no`). Canonical CIDR text must not contain whitespace, and
+non-text/non-record values such as numbers, booleans, and lists are rejected.
 
 ### `parse_cidr(value, prefix, strict)`
 

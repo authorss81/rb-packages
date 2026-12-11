@@ -1,6 +1,3 @@
-import net_ipv4_cidr
-import net_ipv6_cidr
-
 module net_cidr_ops
 
     constant NCO_MAX_TEXT to 512
@@ -167,7 +164,25 @@ module net_cidr_ops
         }
     end
 
+    to _nco_has_whitespace(value)
+        if text.index_of(value, " ") is not nothing then
+            give back yes
+        end
+        if text.index_of(value, "\t") is not nothing then
+            give back yes
+        end
+        if text.index_of(value, "\n") is not nothing then
+            give back yes
+        end
+        if text.index_of(value, "\r") is not nothing then
+            give back yes
+        end
+        give back no
+    end
+
     to _nco_parse_result(value, prefix, strict)
+        import net_ipv4_cidr to nco_pr_v4_lib
+        import net_ipv6_cidr to nco_pr_v6_lib
         set nco_pr_prefix to prefix
         set nco_pr_strict to strict
         if prefix is yes or prefix is no then
@@ -177,9 +192,15 @@ module net_cidr_ops
             set nco_pr_strict to prefix
             set nco_pr_prefix to nothing
         end
+        if not is_text(value) and not is_record(value) then
+            give back {ok: no, error: "CIDR value must be text or a block record", family: NCO_V4_FAMILY}
+        end
         if is_text(value) then
             if length(value) > NCO_MAX_TEXT then
                 give back {ok: no, error: "CIDR text is too long", family: _nco_family(value)}
+            end
+            if _nco_has_whitespace(value) then
+                give back {ok: no, error: "CIDR text must not contain whitespace", family: _nco_family(value)}
             end
         end
         set nco_pr_family to _nco_family(value)
@@ -187,7 +208,7 @@ module net_cidr_ops
             set nco_pr_v6_ok to yes
             set nco_pr_v6_block to nothing
             try
-                set nco_pr_v6_block to net_ipv6_cidr.parse_cidr6(value, nco_pr_prefix)
+                set nco_pr_v6_block to nco_pr_v6_lib.parse_cidr6(value, nco_pr_prefix)
             catch nco_pr_v6_error
                 set nco_pr_v6_ok to no
             end
@@ -202,7 +223,7 @@ module net_cidr_ops
             end
             give back {ok: yes, family: NCO_V6_FAMILY, block: nco_pr_v6_result}
         end
-        set nco_pr_v4_block to net_ipv4_cidr.parse_cidr(value, nco_pr_prefix)
+        set nco_pr_v4_block to nco_pr_v4_lib.parse_cidr(value, nco_pr_prefix)
         if nco_pr_v4_block is nothing then
             give back {ok: no, error: "invalid IPv4 CIDR block", family: NCO_V4_FAMILY}
         end
@@ -240,10 +261,12 @@ module net_cidr_ops
     end
 
     to _nco_contains_parsed(outer, address)
+        import net_ipv4_cidr to nco_cp_v4_lib
+        import net_ipv6_cidr to nco_cp_v6_lib
         if outer.family is NCO_V4_FAMILY then
-            give back net_ipv4_cidr.contains(outer.cidr, address)
+            give back nco_cp_v4_lib.contains(outer.cidr, address)
         end
-        give back net_ipv6_cidr.contains(outer.cidr, address)
+        give back nco_cp_v6_lib.contains(outer.cidr, address)
     end
 
     to contains_addr(block, address, prefix)
