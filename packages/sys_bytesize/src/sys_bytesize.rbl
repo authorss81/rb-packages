@@ -943,6 +943,11 @@ module sys_bytesize
         set sbd_iso_fraction_seen to no
         set sbd_iso_index to 1
         set sbd_iso_length to length(source)
+        if sbd_iso_index < sbd_iso_length then
+            if _sbd_is_separator(text.slice(source, sbd_iso_index, 1)) then
+                _sbd_fail("ISO duration must not start with a separator")
+            end
+        end
         while sbd_iso_index < sbd_iso_length
             set sbd_iso_character to text.slice(source, sbd_iso_index, 1)
             if sbd_iso_character is "T" or sbd_iso_character is "t" then
@@ -958,6 +963,11 @@ module sys_bytesize
                 set sbd_iso_t_seen to yes
                 set sbd_iso_in_time to yes
                 set sbd_iso_index to sbd_iso_index + 1
+                if sbd_iso_index < sbd_iso_length then
+                    if _sbd_is_separator(text.slice(source, sbd_iso_index, 1)) then
+                        _sbd_fail("ISO duration time designator must be followed directly by a number")
+                    end
+                end
             else if _sbd_is_separator(sbd_iso_character) then
                 set sbd_iso_index to sbd_iso_index + 1
             else
@@ -969,11 +979,9 @@ module sys_bytesize
                 end
                 set sbd_iso_parsed to _sbd_parse_number(source, sbd_iso_index)
                 set sbd_iso_index to sbd_iso_parsed.finish
-                while sbd_iso_index < sbd_iso_length
+                if sbd_iso_index < sbd_iso_length then
                     if _sbd_is_separator(text.slice(source, sbd_iso_index, 1)) then
-                        set sbd_iso_index to sbd_iso_index + 1
-                    else
-                        break
+                        _sbd_fail("ISO duration numbers must be followed directly by a unit designator")
                     end
                 end
                 if sbd_iso_index >= sbd_iso_length then
@@ -1038,6 +1046,11 @@ module sys_bytesize
                     set sbd_iso_fraction_seen to yes
                 end
                 set sbd_iso_seen to yes
+            end
+        end
+        if sbd_iso_length > 0 then
+            if _sbd_is_separator(text.slice(source, sbd_iso_length - 1, 1)) then
+                _sbd_fail("ISO duration must not end with a separator")
             end
         end
         if not sbd_iso_seen then

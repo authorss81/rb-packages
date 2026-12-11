@@ -132,7 +132,10 @@ accepts numbers, text, and records. The duration grammar accepts:
 - Clock notation: `"MM:SS"` or `"HH:MM:SS"`, for example `"1:30"` and
   `"01:30:05"`. Hours and minutes must be whole numbers; the final seconds
   component may be fractional, as in `"1:30.5"`.
-- ISO 8601 durations: `"P1DT2H3M4S"`, `"PT0.5S"`, `"P2W"`.
+- ISO 8601 durations: `"P1DT2H3M4S"`, `"PT0.5S"`, `"P2W"`. Separators are
+  tolerated between completed components (`"P1D T2H"`, `"P1Y,2M,3D"`), but not
+  inside a component (`"P 1D"`, `"P1 D"`, `"PT 1H"`) or after the final
+  component (`"P1D,"`).
 
 Supported units include nanoseconds (`ns`), microseconds (`us`, `µs`, `μs`),
 milliseconds (`ms`), seconds (`s`), minutes (`m`), hours (`h`), days (`d`),
