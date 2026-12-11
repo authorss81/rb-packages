@@ -105,6 +105,50 @@ say data_ipv4_parse.ipv4_is_broadcast("255.255.255.255") // yes
 say data_ipv4_parse.ipv4_is_unspecified("0.0.0.0")   // yes
 ```
 
+### Special-purpose range classifiers
+
+`ipv4_is_shared` recognizes RFC 6598 shared address space (`100.64.0.0/10`),
+`ipv4_is_documentation` recognizes the three RFC 5737 documentation networks,
+`ipv4_is_benchmark` recognizes RFC 2544 benchmarking space (`198.18.0.0/15`),
+and `ipv4_is_reserved` recognizes the RFC 1112 reserved block (`240.0.0.0/4`).
+`ipv4_is_global` returns `yes` only for ordinary globally routable unicast
+addresses, excluding every special-purpose block above as well as the
+`0.0.0.0/8`, loopback, link-local, private, multicast, and `192.88.99.0/24`
+ranges.
+
+```redblue
+say data_ipv4_parse.ipv4_is_shared("100.64.0.1")        // yes
+say data_ipv4_parse.ipv4_is_documentation("203.0.113.9") // yes
+say data_ipv4_parse.ipv4_is_benchmark("198.18.0.1")      // yes
+say data_ipv4_parse.ipv4_is_reserved("240.0.0.1")        // yes
+say data_ipv4_parse.ipv4_is_global("8.8.8.8")            // yes
+```
+
+### `ipv4_class(value)`
+
+Returns the RFC 791 classful label (`"A"` through `"E"`) for an address or
+integer, and raises a catchable error for invalid values.
+
+```redblue
+say data_ipv4_parse.ipv4_class("10.0.0.1")        // A
+say data_ipv4_parse.ipv4_class("172.16.5.4")      // B
+say data_ipv4_parse.ipv4_class("192.168.1.1")     // C
+say data_ipv4_parse.ipv4_class("224.0.0.1")       // D
+say data_ipv4_parse.ipv4_class("240.0.0.1")       // E
+```
+
+### `ipv4_try_parse(text)` and `ipv4_try_to_int(value)`
+
+Non-throwing variants. They return the parsed octet list or unsigned 32-bit
+integer for valid input and `nothing` for every malformed or unsupported value.
+
+```redblue
+say data_ipv4_parse.ipv4_try_parse("192.168.1.1") // [192, 168, 1, 1]
+say data_ipv4_parse.ipv4_try_parse("1.2.3")       // nothing
+say data_ipv4_parse.ipv4_try_to_int("0.0.0.1")    // 1
+say data_ipv4_parse.ipv4_try_to_int("bad")        // nothing
+```
+
 ## Behaviour and edge cases
 
 - Exactly four dot-separated octets are required.
@@ -113,9 +157,12 @@ say data_ipv4_parse.ipv4_is_unspecified("0.0.0.0")   // yes
 - Every octet must be in the inclusive range `0` through `255`.
 - Signs, spaces, tabs, newlines, hexadecimal forms, CIDR suffixes, and Unicode
   digits are rejected.
+- Text longer than 15 characters is rejected before splitting, and non-finite
+  or non-whole numeric values are rejected without leaking a non-finite result.
 - Parsing errors are catchable and identify the one-based octet position.
-- `ipv4_format`, `ipv4_to_int`, and `ipv4_from_int` raise for invalid values.
-- `ipv4_is_valid` and the classifiers never raise; they return `yes` or `no`.
+- `ipv4_format`, `ipv4_to_int`, `ipv4_from_int`, and `ipv4_class` raise for
+  invalid values.
+- `ipv4_is_valid`, the classifiers, and the `try_*` helpers never raise.
 - All 32-bit conversions are exact because every intermediate value is below
   `2^32`, well within the interpreter's exact integer range.
 
@@ -125,6 +172,7 @@ Run from the package directory:
 
 ```bash
 rb test tests/data_ipv4_parse_test.rb
+rb test tests/data_ipv4_parse_hardening_test.rbl
 ```
 
 ## Attribution

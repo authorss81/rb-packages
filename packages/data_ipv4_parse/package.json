@@ -4,7 +4,7 @@
   "description": "Pure Redblue strict dotted-quad IPv4 parsing, canonical formatting, 32-bit big-endian integer conversion, and range classification.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/data_ipv4_parse.rb",
+  "main": "src/data_ipv4_parse.rbl",
   "concept_id": "data_data_ipv4_parse",
   "keywords": [
     "redblue",

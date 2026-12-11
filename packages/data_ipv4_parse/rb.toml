@@ -5,16 +5,16 @@ description = "Pure Redblue strict dotted-quad IPv4 parsing, canonical formattin
 license = "MIT"
 concept_id = 'data_data_ipv4_parse'
 authors = ["authorss81"]
-entry = "src/data_ipv4_parse.rb"
-main = "src/data_ipv4_parse.rb"
+entry = "src/data_ipv4_parse.rbl"
+main = "src/data_ipv4_parse.rbl"
 
 [package.metadata]
 domain = "data"
 category = "network"
-specification = "RFC 791 IPv4 dotted-decimal notation; RFC 1918 private addressing; RFC 3927 link-local addressing; RFC 1112 multicast addressing"
+specification = "RFC 791 IPv4 dotted-decimal notation; RFC 1918 private addressing; RFC 3927 link-local addressing; RFC 1112 multicast addressing; RFC 5735/6890 special-purpose registries; RFC 6598 shared address space; RFC 5737 documentation networks; RFC 2544 benchmarking networks"
 upstream = "Go net/netip (BSD-3-Clause), Python ipaddress module (PSF-2.0), Rust std::net::Ipv4Addr and the ipnet crate (MIT OR Apache-2.0), and POSIX inet_pton"
 upstream_license = "BSD-3-Clause AND PSF-2.0 AND MIT AND Apache-2.0"
-port_notes = "Strict canonical parsing, formatting, and exact 32-bit big-endian conversion are reimplemented from scratch in pure Redblue. Leading zeros, signs, surrounding whitespace, non-ASCII digits, and non-canonical dot placement are rejected with catchable octet-specific errors. No FFI, native shims, or external processes are used."
+port_notes = "Strict canonical parsing, formatting, exact 32-bit big-endian conversion, and special-range classification are reimplemented from scratch in pure Redblue. Leading zeros, signs, surrounding whitespace, non-ASCII digits, non-canonical dot placement, oversized text, non-finite numerics, and non-whole values are rejected. Non-throwing try_* variants return nothing for every malformed input. No FFI, native shims, or external processes are used."
 
 [package.metadata.upstream]
 original_project = "IPv4 (RFC 791); Go net/netip; Python ipaddress; Rust std::net and ipnet; POSIX inet_pton"

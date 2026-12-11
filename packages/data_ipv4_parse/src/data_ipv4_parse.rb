@@ -14,7 +14,13 @@ module data_ipv4_parse
         if value is not value then
             give back no
         end
+        if value - value is not 0 then
+            give back no
+        end
         if value is not math.floor(value) then
+            give back no
+        end
+        if math.abs(value) > DIP_MAX_INT then
             give back no
         end
         give back yes
@@ -110,6 +116,9 @@ module data_ipv4_parse
     to _dip_parse_text_strict(value)
         if not is_text(value) then
             _dip_fail("IPv4 address must be text")
+        end
+        if length(value) > 15 then
+            _dip_fail("address must contain at most 15 characters")
         end
         set dip_ps_parts to split(value, ".")
         if length(dip_ps_parts) is not 4 then
@@ -221,6 +230,26 @@ module data_ipv4_parse
 
     to _dip_second(number_value)
         give back math.floor(number_value / 65536) % 256
+    end
+
+    to _dip_in_block(number_value, prefix, bits)
+        set dip_ib_prefix to prefix
+        set dip_ib_size to math.pow(2, 32 - bits)
+        if number_value < dip_ib_prefix then
+            give back no
+        end
+        if number_value >= dip_ib_prefix + dip_ib_size then
+            give back no
+        end
+        give back yes
+    end
+
+    to _dip_number_or_fail(value, reason)
+        set dip_nof_number to _dip_try_address_int(value)
+        if dip_nof_number is nothing then
+            _dip_fail(reason)
+        end
+        give back dip_nof_number
     end
 
     to ipv4_parse(value)
@@ -363,5 +392,119 @@ module data_ipv4_parse
         give back no
     end
 
-    export ipv4_parse, ipv4_format, ipv4_to_int, ipv4_from_int, ipv4_is_private, ipv4_is_valid, ipv4_is_loopback, ipv4_is_link_local, ipv4_is_multicast, ipv4_is_broadcast, ipv4_is_unspecified
+    to ipv4_try_parse(value)
+        give back _dip_try_parse_text(value)
+    end
+
+    to ipv4_try_to_int(value)
+        give back _dip_try_address_int(value)
+    end
+
+    to ipv4_is_shared(value)
+        set dip_is_number to _dip_try_address_int(value)
+        if dip_is_number is nothing then
+            give back no
+        end
+        give back _dip_in_block(dip_is_number, 1681915904, 10)
+    end
+
+    to ipv4_is_documentation(value)
+        set dip_id_number to _dip_try_address_int(value)
+        if dip_id_number is nothing then
+            give back no
+        end
+        if _dip_in_block(dip_id_number, 3221225984, 24) then
+            give back yes
+        end
+        if _dip_in_block(dip_id_number, 3325256704, 24) then
+            give back yes
+        end
+        if _dip_in_block(dip_id_number, 3405803776, 24) then
+            give back yes
+        end
+        give back no
+    end
+
+    to ipv4_is_benchmark(value)
+        set dip_ib_number to _dip_try_address_int(value)
+        if dip_ib_number is nothing then
+            give back no
+        end
+        give back _dip_in_block(dip_ib_number, 3323068416, 15)
+    end
+
+    to ipv4_is_reserved(value)
+        set dip_ir_number to _dip_try_address_int(value)
+        if dip_ir_number is nothing then
+            give back no
+        end
+        give back _dip_in_block(dip_ir_number, 4026531840, 4)
+    end
+
+    to ipv4_is_global(value)
+        set dip_ig_number to _dip_try_address_int(value)
+        if dip_ig_number is nothing then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 0, 8) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 167772160, 8) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 2130706432, 8) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 2851995648, 16) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 1681915904, 10) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 2886729728, 12) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 3232235520, 16) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 3221225472, 24) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 3227017984, 24) then
+            give back no
+        end
+        if ipv4_is_documentation(dip_ig_number) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 3323068416, 15) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 3758096384, 4) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, 4026531840, 4) then
+            give back no
+        end
+        give back yes
+    end
+
+    to ipv4_class(value)
+        set dip_c_number to _dip_number_or_fail(value, "value must be an IPv4 address or a whole integer from 0 to 4294967295")
+        set dip_c_first to _dip_first(dip_c_number)
+        if dip_c_first < 128 then
+            give back "A"
+        end
+        if dip_c_first < 192 then
+            give back "B"
+        end
+        if dip_c_first < 224 then
+            give back "C"
+        end
+        if dip_c_first < 240 then
+            give back "D"
+        end
+        give back "E"
+    end
+
+    export ipv4_parse, ipv4_format, ipv4_to_int, ipv4_from_int, ipv4_is_private, ipv4_is_valid, ipv4_is_loopback, ipv4_is_link_local, ipv4_is_multicast, ipv4_is_broadcast, ipv4_is_unspecified, ipv4_try_parse, ipv4_try_to_int, ipv4_is_shared, ipv4_is_documentation, ipv4_is_benchmark, ipv4_is_reserved, ipv4_is_global, ipv4_class
 end
