@@ -65,11 +65,33 @@ module math_decimal
         give back md_z_text
     end
     to _md_zero_count(value)
+        if not is_text(value) then
+            give back _md_fail("zero count value must be a non-empty digit string")
+        end
+        if length(value) is 0 then
+            give back _md_fail("zero count value must be a non-empty digit string")
+        end
+        set md_zc_probe to 0
+        while md_zc_probe < length(value)
+            if text.index_of("0123456789", text.slice(value, md_zc_probe, 1)) is nothing then
+                give back _md_fail("zero count value must be a non-empty digit string")
+            end
+            set md_zc_probe to md_zc_probe + 1
+        end
         set md_zc_index to length(value) - 1
         set md_zc_count to 0
-        while md_zc_index >= 0 and text.slice(value, md_zc_index, 1) is "0"
-            set md_zc_count to md_zc_count + 1
-            set md_zc_index to md_zc_index - 1
+        set md_zc_more to yes
+        while md_zc_more
+            if md_zc_index < 0 then
+                set md_zc_more to no
+            else
+                if text.slice(value, md_zc_index, 1) is "0" then
+                    set md_zc_count to md_zc_count + 1
+                    set md_zc_index to md_zc_index - 1
+                else
+                    set md_zc_more to no
+                end
+            end
         end
         give back md_zc_count
     end
