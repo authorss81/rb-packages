@@ -79,6 +79,16 @@ set p to Geo.destination_point(0, 0, 90, 111195.08)
 A zero distance returns the start latitude exactly and the start longitude
 normalized to `(-180, 180]`, independent of the bearing.
 
+At an exact pole every longitude denotes the same physical point and the
+general projection becomes singular, so the returned longitude uses the finite
+limit of that formula: `normalize(lon + 180 - bearing)` from the north pole and
+`normalize(lon + bearing)` from the south pole, in `(-180, 180]`. If the path is
+longer than half a circumference it crosses the opposite pole and the longitude
+advances by another 180 degrees. The returned latitude still reflects the
+requested distance along the departure meridian. This makes polar projections
+deterministic, consistent with `initial_bearing`, and stable for equivalent
+bearings such as `-90`, `270`, and `450`.
+
 ## Notes
 
 - Distances are meters.

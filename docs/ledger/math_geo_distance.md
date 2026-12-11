@@ -270,3 +270,148 @@ New additive suite: `tests/math_geo_distance_slice3_hardening_test.rbl`
 - `rb lint` passes for the canonical source and the new Slice 3 test file.
 - The `.rb` and module mirrors are byte-for-byte copies of the canonical source.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Exact-pole projection hardening run (2026-12-11)
+
+Package: `packages/math_geo_distance` (pkg-math-210)
+Concept: `math_math_geo_distance`
+
+Existing APIs, sources, and tests were preserved. This pass fixes the
+numerically singular exact-pole branch of `destination_point` and adds a
+canonical `.rbl` suite covering deterministic polar projections.
+
+### Source changes
+
+`src/math_geo_distance.rbl` (mirrored byte-for-byte into
+`src/math_geo_distance.rb` and `modules/math_geo_distance.rb`; the package
+`modules/math_geo_distance.rbl` symlink still resolves to the canonical source):
+
+- `destination_point` now defines a stable longitude when the start latitude is
+  exactly `90` or `-90`. At the poles the general projection has a `0/0`
+  longitude term because `cos(lat)` is zero, which previously quantized
+  non-axis bearings to arbitrary values such as `90` or `-90`. The returned
+  longitude is now `normalize(start_longitude + normalized_bearing)` in
+  `(-180, 180]`, while the latitude remains the exact distance-along-meridian
+  result. Zero-distance identity, validation, and all non-polar results are
+  unchanged.
+- The destination start longitude is stored in `geo_start_lon` rather than
+  `geo_lon`. Redblue helper variables are reachable across calls, and the
+  local `_geo_normalize_lon` helper also uses `geo_lon`; the rename prevents
+  that helper from clobbering the caller's start longitude before the pole
+  branch. No public signature or behavior outside this branch changed.
+
+### Tests
+
+New additive suite: `tests/math_geo_distance_slice2_pole_projection_test.rbl`
+(7 tests):
+
+- exact north/south pole projections across cardinal, intercardinal, negative,
+  full-turn, and multiple-turn bearings, asserting the documented
+  `start_longitude + bearing` longitude;
+- pole start-longitude and antimeridian wrapping, including `179.5`, `170`,
+  `-180`, and `180`;
+- pole destinations landing on the requested haversine distance circle for
+  distances from `1` m through `9000` km;
+- circumference multiples and extreme finite bearings/distances staying finite
+  and bounded, with a full-circumference polar return to the pole latitude;
+- bearing-equivalence checks at the pole for `30`, `390`, and `-330` degrees;
+- agreement between polar `destination_point` results and Vincenty distance,
+  including forward/reverse symmetry;
+- zero-distance exact identity at both poles after caught validation failures,
+  plus a final south-pole projection check.
+
+Preserved suites (unchanged): every prior `.rb`/`.rbl` nominal, edge,
+hardening, spec-compliance, adversarial, pole-invariant, residual, slice 2,
+and slice 3 suite.
+
+### Verification
+
+- `bash ops-core/verify.sh math_geo_distance target-repo`: exit 0,
+  `[PASS] Package 'math_geo_distance' passed delta verification (15 test
+  file(s))`, 242/242 tests passing.
+- The `.rb` and module mirrors are byte-for-byte copies of the canonical source.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+### Attribution
+
+Haversine, initial bearing, and destination-point formulas continue to follow
+standard spherical-earth geodesy as implemented by mapado/haversine (MIT).
+Vincenty inverse continues to follow Thaddeus Vincenty (1975) as implemented in
+geopy's distance module (MIT). This package remains an original pure Redblue
+implementation with no copied upstream source and no FFI shims.
+
+## Pole-limit consistency and crossing run (2026-12-11)
+
+Package: `packages/math_geo_distance` (pkg-math-210)
+Concept: `math_math_geo_distance`
+
+This pass preserves every prior API, source path, and test while correcting the
+exact-pole longitude convention from the earlier pole harden pass and extending
+polar coverage across the opposite-pole crossing. The earlier
+`normalize(start_longitude + bearing)` rule for both poles was not the finite
+limit of the general destination formula at the north pole and did not agree
+with `initial_bearing`.
+
+### Source changes
+
+`src/math_geo_distance.rbl` (mirrored byte-for-byte into
+`src/math_geo_distance.rb` and `modules/math_geo_distance.rb`; the package
+`modules/math_geo_distance.rbl` symlink still resolves to the canonical source):
+
+- Exact-pole `destination_point` longitudes now use the finite limit of the
+  general formula as the start latitude approaches the pole:
+  - north pole: `normalize(start_longitude + 180 - normalized_bearing)`;
+  - south pole: `normalize(start_longitude + normalized_bearing)`;
+  - both wrapped to `(-180, 180]`.
+- If the normalized central angle exceeds half a circumference
+  (`geo_delta > pi`), the path has crossed the opposite pole and the longitude
+  is advanced by another `180` degrees. Latitude still comes from the requested
+  spherical distance, so quarter, half, three-quarter, and multiple
+  circumference paths remain deterministic.
+- This also makes exact-pole `destination_point` consistent with
+  `initial_bearing`, which already returns the finite north-pole limit
+  `180 - longitude_difference`. Zero-distance identity, validation, and all
+  non-polar results are unchanged.
+
+### Tests
+
+New additive suite: `tests/math_geo_distance_pole_crossing_test.rbl`
+(5 tests):
+
+- exact-pole projections invert `initial_bearing` for a latitude/longitude grid
+  at both poles;
+- exact-pole longitudes match the near-pole general formula over cardinal,
+  intercardinal, negative, and multiple-turn bearings at distances from about
+  one degree through `9000` km;
+- three-quarter-circumference paths cross the opposite pole, land on the
+  equator, and advance longitude by `180` degrees;
+- a 24-bearing by 12-distance crossing stress grid, including just below, at,
+  and just above half a circumference, verifies finite bounded coordinates and
+  the piecewise longitude rule;
+- antimeridian starts (`170`, `179.5`, `-180`, `180`) keep crossing results in
+  the documented normalized longitude range.
+
+`tests/math_geo_distance_slice2_pole_projection_test.rbl` was preserved but its
+north-pole expectations were corrected to the same finite-limit convention;
+the south-pole expectations and all other prior suites are unchanged.
+
+Preserved suites: all prior `.rb`/`.rbl` nominal, edge, hardening,
+spec-compliance, adversarial, pole-invariant, residual, slice 2, and slice 3
+suites.
+
+### Verification
+
+- `bash ops-core/verify.sh math_geo_distance target-repo`: exit 0,
+  `[PASS] Package 'math_geo_distance' passed delta verification (16 test
+  file(s))`, 247/247 tests passing.
+- `rb lint` passes for the canonical source and both pole test suites.
+- The `.rb` and module mirrors are byte-for-byte copies of the canonical source.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+### Attribution
+
+Haversine, initial bearing, and destination-point formulas continue to follow
+standard spherical-earth geodesy as implemented by mapado/haversine (MIT).
+Vincenty inverse continues to follow Thaddeus Vincenty (1975) as implemented in
+geopy's distance module (MIT). This package remains an original pure Redblue
+implementation with no copied upstream source and no FFI shims.

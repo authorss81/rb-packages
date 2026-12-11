@@ -230,7 +230,7 @@ module math_geo_distance
     end
     to destination_point(lat, lon, bearing_deg, distance_m)
         set geo_lat to _geo_require_lat(lat, "lat")
-        set geo_lon to _geo_require_lon(lon, "lon")
+        set geo_start_lon to _geo_require_lon(lon, "lon")
         set geo_bearing to _geo_require_number(bearing_deg, "bearing_deg")
         set geo_bearing to _geo_normalize_bearing(geo_bearing)
         set geo_distance to _geo_require_number(distance_m, "distance_m")
@@ -238,10 +238,10 @@ module math_geo_distance
             give back _geo_fail("distance_m must not be negative")
         end
         if geo_distance is 0 then
-            give back {latitude: geo_lat, longitude: _geo_normalize_lon(geo_lon)}
+            give back {latitude: geo_lat, longitude: _geo_normalize_lon(geo_start_lon)}
         end
         set geo_phi1 to _geo_deg_to_rad(geo_lat)
-        set geo_lambda1 to _geo_deg_to_rad(geo_lon)
+        set geo_lambda1 to _geo_deg_to_rad(geo_start_lon)
         set geo_theta to _geo_deg_to_rad(geo_bearing)
         set geo_delta to (geo_distance / _geo_earth_radius()) % (2 * _geo_pi())
         set geo_sin_phi1 to math.sin(geo_phi1)
@@ -267,6 +267,16 @@ module math_geo_distance
             set geo_lat2 to -90
         end
         set geo_lon2 to _geo_normalize_lon(_geo_rad_to_deg(geo_lambda2))
+        if _geo_abs(geo_lat) is 90 then
+            if geo_lat > 0 then
+                set geo_lon2 to _geo_normalize_lon(geo_start_lon + 180 - geo_bearing)
+            else
+                set geo_lon2 to _geo_normalize_lon(geo_start_lon + geo_bearing)
+            end
+            if geo_delta > _geo_pi() then
+                set geo_lon2 to _geo_normalize_lon(geo_lon2 + 180)
+            end
+        end
         give back {latitude: geo_lat2, longitude: geo_lon2}
     end
     to vincenty_distance(lat1, lon1, lat2, lon2)
