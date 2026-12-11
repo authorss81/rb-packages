@@ -18,14 +18,17 @@ packages/media_qr_encode/
   tests/media_qr_encode_test.rb
   tests/media_qr_encode_test.rbl  (canonical copy)
   tests/_dump_test.rb
+  tests/simple_test.rb
   tests/media_qr_encode_slice2_hardening_test.rbl
   tests/media_qr_encode_slice2_spec_compliance_test.rbl
   tests/media_qr_encode_slice2_stress_test.rbl
   tests/media_qr_encode_slice2_edge_cases_test.rbl
+  tests/media_qr_encode_slice2_extra_edge_cases_test.rbl
   tests/media_qr_encode_slice2_resource_unicode_test.rbl
   tests/media_qr_encode_slice3_hardening_test.rbl
   tests/media_qr_encode_slice3_spec_compliance_test.rbl
   tests/media_qr_encode_slice3_stress_test.rbl
+  tests/media_qr_encode_slice3_extra_edge_cases_test.rbl
 ```
 
 The canonical source is `src/media_qr_encode.rbl`; the original `.rb` source is
@@ -154,9 +157,17 @@ specification, and stress coverage:
   noise, confirms automatic mask selection matches `qr_mask` and forced
   re-encoding for mixed text/byte payloads, and sweeps automatic version
   selection across every byte length for M and Q.
+- `media_qr_encode_slice3_extra_edge_cases_test.rbl` exercises non-finite
+  numeric options through all four entry points, non-finite byte-list entries,
+  huge finite values outside the supported ranges, whole-number float options
+  at version 10, forced boundary versions at every ECC level, text/byte
+  capacity boundaries for version 10 L and H, byte-count accounting for
+  multibyte text at the version 10 L limit, and recovery after failed
+  non-finite encodes.
 
-The canonical source additionally rejects non-finite numeric options instead
-of leaking a raw VM error from `math.floor`.
+The canonical source additionally rejects non-finite numeric values explicitly
+before any `math.floor()` call, so the package raises its own assertion instead
+of leaking a raw VM error.
 
 ## Compatibility
 

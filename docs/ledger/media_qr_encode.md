@@ -9,10 +9,11 @@ and bounded stress coverage was added.
 
 Canonical source (`src/media_qr_encode.rbl`):
 
-- `_qr_is_integer()` now safely probes `math.floor()` inside `try`/`catch`, so
-  non-finite values (for example `1e400`) are rejected with the package's own
-  assertion error instead of leaking a raw VM "infinity is not a finite number"
-  runtime error through `version`, `mask`, or `quiet`.
+- `_qr_is_integer()` now rejects NaN (`value is not value`) and infinities
+  (`value - value is not 0`) explicitly before touching `math.floor()`, and it
+  still probes `math.floor()` inside `try`/`catch` as a final safety net. This
+  keeps non-finite `version`, `mask`, `quiet`, and byte-list values on the
+  package's own assertion path instead of leaking a raw VM numeric error.
 - No public signatures, return shapes, option semantics, matrix output, text
   rendering, or SVG rendering inside the supported range were changed.
 - The original `src/media_qr_encode.rb` compatibility copy is intentionally
@@ -21,7 +22,7 @@ Canonical source (`src/media_qr_encode.rbl`):
 ## Tests
 
 - Existing `media_qr_encode_test.rb` / `.rbl`, `_dump_test.rb`,
-  `simple_test.rb`, and all four Slice 2 `.rbl` suites remain in place and
+  `simple_test.rb`, and all six Slice 2 `.rbl` suites remain in place and
   passing.
 - `tests/media_qr_encode_slice3_hardening_test.rbl` — 11 tests covering
   malformed option keys and ECC value types, per-field `nothing` defaults,
@@ -40,6 +41,13 @@ Canonical source (`src/media_qr_encode.rbl`):
   repeated deterministic version 2 encodes across all masks with interleaved
   noise, automatic mask stability across mixed text/byte payloads, and full
   byte-length version-selection sweeps for M and Q.
+- `tests/media_qr_encode_slice3_extra_edge_cases_test.rbl` — 8 additional
+  tests covering non-finite numeric options through every entry point,
+  non-finite byte-list entries, huge finite values outside the supported
+  ranges, whole-number float options at version 10, forced boundary versions at
+  every ECC level, exact version 10 L/H text/byte capacities, multibyte
+  byte-count accounting at the version 10 L limit, and recovery after failed
+  non-finite encodes.
 
 ## Slice 2 Follow-up Hardening
 
@@ -62,10 +70,11 @@ public API preserved:
 
 ## Verification
 
-- `rb test` for all three new Slice 3 files: 23/23 passing.
+- `rb test` for all three original Slice 3 files: 23/23 passing.
+- `rb test` for the extra Slice 3 edge-case file: 8/8 passing.
 - `rb test` for the Slice 2 follow-up file: 7/7 passing.
 - `bash ops-core/verify.sh media_qr_encode target-repo`: exit 0, `[PASS]
-  Package 'media_qr_encode' passed delta verification (12 test file(s))`.
+  Package 'media_qr_encode' passed delta verification (14 test file(s))`.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
