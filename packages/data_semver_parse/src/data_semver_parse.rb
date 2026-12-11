@@ -756,6 +756,9 @@ module data_semver_parse
     to _dsp_impossible_comparator()
         give back {op: "impossible", version: _dsp_full_version("0", "0", "0", "")}
     end
+    to _dsp_never_comparator()
+        give back {op: "never", version: _dsp_full_version("0", "0", "0", "")}
+    end
     to _dsp_append_comparator(result, comparator)
         if comparator is nothing then
             give back result
@@ -765,7 +768,7 @@ module data_semver_parse
     to _dsp_next_major_comparator(op, major)
         if major is DSP_U64_MAX_TEXT then
             if op is ">=" then
-                give back _dsp_impossible_comparator()
+                give back _dsp_never_comparator()
             end
             give back nothing
         end
@@ -777,7 +780,7 @@ module data_semver_parse
         end
         if major is DSP_U64_MAX_TEXT then
             if op is ">=" then
-                give back _dsp_impossible_comparator()
+                give back _dsp_never_comparator()
             end
             give back nothing
         end
@@ -792,7 +795,7 @@ module data_semver_parse
         end
         if major is DSP_U64_MAX_TEXT then
             if op is ">=" then
-                give back _dsp_impossible_comparator()
+                give back _dsp_never_comparator()
             end
             give back nothing
         end
@@ -1050,7 +1053,9 @@ module data_semver_parse
                     end
                 end
             else
-                _dsp_fail("unknown comparator operator '" + dsp_check_comparator.op + "'")
+                if dsp_check_comparator.op is not "never" then
+                    _dsp_fail("unknown comparator operator '" + dsp_check_comparator.op + "'")
+                end
             end
         end
         if dsp_check_equality is not nothing then
@@ -1133,7 +1138,7 @@ module data_semver_parse
         give back dsp_range_sets
     end
     to _dsp_comparator_matches(version, comparator)
-        if comparator.op is "impossible" then
+        if comparator.op is "impossible" or comparator.op is "never" then
             give back no
         end
         set dsp_match_order to _dsp_compare_versions(version, comparator.version)
@@ -1175,7 +1180,7 @@ module data_semver_parse
             give back yes
         end
         for each dsp_allow_comparator in comparator_set
-            if dsp_allow_comparator.op is not "impossible" then
+            if dsp_allow_comparator.op is not "impossible" and dsp_allow_comparator.op is not "never" then
                 if length(dsp_allow_comparator.version.prerelease) > 0 then
                     if _dsp_compare_digit_text(dsp_allow_comparator.version.major_text, version.major_text) is 0 and _dsp_compare_digit_text(dsp_allow_comparator.version.minor_text, version.minor_text) is 0 and _dsp_compare_digit_text(dsp_allow_comparator.version.patch_text, version.patch_text) is 0 then
                         give back yes

@@ -186,8 +186,12 @@ expect data_semver_parse.semver_max_satisfying(["1.2.3"], "^2") to be nothing
 - An empty range, `*`, `x`, or `X` matches every non-pre-release version.
 - Contradictory ranges and malformed versions raise catchable errors and never
   panic. Impossible wildcard comparators such as `>*` raise the explicit
-  "range is contradictory" error; a full comparator beyond the u64 ceiling,
-  such as `>18446744073709551615.0.0`, simply matches no version.
+  "range is contradictory" error. A full comparator beyond the u64 ceiling,
+  such as `>18446744073709551615.0.0`, and a partial lower bound that would
+  require incrementing past the ceiling, such as `>18446744073709551615`,
+  simply match no version instead of raising. Such an unsatisfiable branch is
+  isolated inside a union, so `>18446744073709551615 || 1.2.3` still accepts
+  `1.2.3`.
 
 ## Tests
 
