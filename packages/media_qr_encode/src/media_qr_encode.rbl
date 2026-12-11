@@ -14,6 +14,12 @@ module media_qr_encode
     // unbounded output for values such as 1e300.
     constant MAX_QUIET to 1024
 
+    // Largest byte-mode payload supported by any symbol in this package
+    // (version 10, ECC L, which holds 271 data bytes). Longer lists can never
+    // fit, so reject them before walking every element. This keeps
+    // pathological payloads from turning malformed input into a long scan.
+    constant MAX_DATA_BYTES to 271
+
     // Format information words indexed by [ecc index][mask]. ECC order is
     // L, M, Q, H (the format-bit values are L=1, M=0, Q=3, H=2).
     constant FORMAT_BITS to [
@@ -211,6 +217,9 @@ module media_qr_encode
         end
         if not is_list(data) then
             _qr_fail("data must be text or a list of byte values")
+        end
+        if length(data) > MAX_DATA_BYTES then
+            _qr_fail("data too long for versions 1 through 10")
         end
         set qr_db_out to []
         set qr_db_index to 0

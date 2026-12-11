@@ -54,6 +54,11 @@ Canonical source (`src/media_qr_encode.rbl`):
   1024-module quiet zone, forced-capacity rejection for versions 5 M, 6 Q, 8 H,
   and 9 M, and quiet-independent forced/automatic mask selection across all ECC
   levels.
+- `tests/media_qr_encode_slice3_final_edge_cases_test.rbl` — 5 tests covering
+  empty-list versus empty-text equivalence at all ECC levels, a complete 0..255
+  byte alphabet at version 10 L, non-coercible/null/fractional/out-of-range data
+  rejection through all four entry points, ECC spelling normalization, and
+  quiet-zone boundary plus signed-zero normalization.
 
 ## Slice 2 Follow-up Hardening
 
@@ -89,8 +94,9 @@ source changes were required for this pass.
 - `rb test` for the extra Slice 3 edge-case file: 8/8 passing.
 - `rb test` for the Slice 2 follow-up file: 7/7 passing.
 - `rb test` for the additional Slice 3 edge-case file: 5/5 passing.
+- `rb test` for the final Slice 3 edge-case file: 5/5 passing.
 - `bash ops-core/verify.sh media_qr_encode target-repo`: exit 0, `[PASS]
-  Package 'media_qr_encode' passed delta verification (15 test file(s))`.
+  Package 'media_qr_encode' passed delta verification (16 test file(s))`.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
