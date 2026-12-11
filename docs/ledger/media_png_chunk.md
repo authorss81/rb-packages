@@ -113,6 +113,12 @@ Attribution and upstream references live in `rb.toml`.
   position, rejection of every lowercase reserved-bit letter and every boundary
   non-letter byte at each position, and a CRC-validated chunk carrying all 256
   byte values through both the envelope decoder and the whole-file reader).
+- `tests/media_png_chunk_slice3_edgecases_test.rbl` — additive Slice 3 edge
+  suite (4 tests: hostile signature/type shapes and record offsets, every
+  truncated envelope prefix plus `2^31` declared-length boundaries and
+  deferred CRC reporting, indexed palette/tRNS ordering and capacity failures,
+  and the `2^31 - 1` dimension limit with a CRC-validated 266-chunk chain,
+  split IDAT data, and all 256 byte payload values).
 
 Two assertions in the Slice 3 hardening suite were corrected to exercise real
 failure paths: a lowercase third type byte (`IHdR`) for the reserved-bit check
@@ -123,6 +129,6 @@ mis-resolve a local function name that is redefined across several `test`
 blocks in one file, so the tRNS suite avoids reusing `mpc_r_chunk`. This is a
 test-authoring workaround only; the package API and behaviour are unchanged.
 
-`ops-core/verify.sh media_png_chunk` runs all fifteen suites and exits 0.
+`ops-core/verify.sh media_png_chunk` runs all sixteen suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

@@ -228,3 +228,8 @@ boundary, explicit offsets and out-of-range positions, isolation of bytes after
 IEND, the full 256-entry indexed palette/tRNS capacity at 8-bit and 16-entry
 capacity at 4-bit, and corrupt IHDR/IDAT CRC handling under default, strict and
 deferred modes.
+
+The Slice 3 edge-case suite adds hostile signature/type inputs, every malformed
+envelope boundary (including the `2^31` declared-length limit), deferred CRC
+failure reporting, indexed palette/tRNS ordering and capacity failures, and a
+CRC-validated 266-chunk chain with split IDAT data and all 256 byte values.
