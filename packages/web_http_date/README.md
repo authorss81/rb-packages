@@ -174,6 +174,21 @@ coverage for the 1582 and 1752 reform gaps, the 1600 through 2400 century
 transitions, signed hour-and-minute offset arithmetic, punctuation-heavy
 malformed inputs, and post-failure recovery near calendar boundaries.
 
+`tests/web_http_date_slice2_pkg216_hardening_test.rbl` adds 6 focused tests for
+proleptic leap-century February 29 acceptance across IMF-fixdate and asctime,
+rejection of non-leap centuries in both forms and RFC 850, an exhaustive
+malformed numeric-offset matrix, field-specific error reasons, strict asctime
+day and year widths, and stable package-prefixed validator/formatter errors.
+
+`tests/web_http_date_slice2_pkg216_extended_edge_test.rbl` adds 7 more tests
+covering all 100 RFC 850 two-digit year pivot values, misplaced and repeated
+commas at every date field, equivalent UTC instants written with offsets that
+cross the previous or next day in all three forms, exact `+/-23:59` offset
+clamping at the `0000`/`9999` UTC boundaries, the 256-character cap enforced by
+each strict parser, CRLF folding and header-injection rejection, and a
+1000-sample deterministic format/parse stress sweep across the full supported
+epoch range.
+
 Run every Slice 3 file directly:
 
 ```bash

@@ -138,6 +138,23 @@ New Slice 2 suites:
   malformed numeric offset shapes in every form, all mismatched weekdays for a
   leap day in every form, and a deterministic 250-sample full-range
   format/parse sweep across the complete `0000`-`9999` epoch window.
+- `tests/web_http_date_slice2_pkg216_hardening_test.rbl` — 6 tests covering
+  proleptic leap-century February 29 acceptance (`0000`, `0400`, `1600`,
+  `2000`, `2400`) across IMF-fixdate and asctime, rejection of every non-leap
+  century (`1700`-`2300`, `9999`) in both forms plus RFC 850 `99`, an
+  exhaustive malformed numeric-offset matrix (missing/extra digits, doubled
+  signs, misplaced colons, out-of-range hours and minutes, suffixed zone
+  names), field-specific error reasons for weekday/month/day/time/zone
+  failures, strict asctime day and year widths, and stable package-prefixed
+  errors for non-text parser input and non-number/out-of-range formatter input.
+- `tests/web_http_date_slice2_pkg216_extended_edge_test.rbl` — 7 additional
+  tests covering all 100 RFC 850 two-digit year pivot values against an
+  independent leap-year day count, misplaced and repeated commas in every
+  field of all three forms, equivalent UTC instants expressed through offsets
+  that cross into the previous or next day, exact `+/-23:59` clamping at the
+  `0000`/`9999` UTC boundaries, per-parser enforcement of the 256-character
+  input cap, CRLF folding and header-injection rejection, and a 1000-sample
+  deterministic full-range format/parse stress sweep.
 
 ## Verification
 
@@ -152,6 +169,22 @@ New Slice 2 suites:
   `[PASS] Package 'web_http_date' passed delta verification (17 test file(s)).`
 - `rb lint` passes for the canonical source, the mirror, and every `.rbl`
   suite.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+### Retry verification (2026-12-11)
+
+- `bash ops-core/verify.sh web_http_date target-repo`: exit 0,
+  `[PASS] Package 'web_http_date' passed delta verification (21 test file(s)).`
+  All 197 tests across the 21 package test files pass, including the 7 new
+  extended edge/stress tests.
+- The canonical source and both source mirrors are byte-for-byte identical, so
+  the `.rb` and `.rbl` entry points remain in sync. No source changes were
+  needed: the extended suite confirmed the existing hardening and exposed no
+  remaining blockers.
+- Independent differential checks against Python's `datetime`/`email.utils`
+  reference implementation agreed on 468 formatter vectors and 600 IMF-fixdate
+  plus 500 RFC 850 parse vectors, including negative epochs, extreme years, and
+  `+/-23:59` offsets.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 
 ## Known limitation (non-blocking)
