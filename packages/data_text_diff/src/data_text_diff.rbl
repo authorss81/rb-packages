@@ -545,7 +545,14 @@ module data_text_diff
         set dtd_ap_target_cursor to 0
         set dtd_ap_index to 0
         while dtd_ap_index < length(dtd_ap_hunks)
+            set dtd_ap_has_target to _dtd_hunk_target_start(dtd_ap_hunks[dtd_ap_index])
             set dtd_ap_hunk to _dtd_normalize_hunk(dtd_ap_hunks[dtd_ap_index])
+            if dtd_ap_has_target is nothing then
+                set dtd_ap_hunk to _dtd_record_replace(dtd_ap_hunk, {
+                    target_start: dtd_ap_target_cursor,
+                    target_end: dtd_ap_target_cursor + length(dtd_ap_hunk.new)
+                })
+            end
             set dtd_ap_start to dtd_ap_hunk.start
             set dtd_ap_end to collections.field(dtd_ap_hunk, "end")
             set dtd_ap_old to dtd_ap_hunk.old
