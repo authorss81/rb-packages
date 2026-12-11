@@ -27,8 +27,12 @@ module crypto_chacha20_poly1305
     set CP_SIGMA to [1634760805, 857760878, 2036477234, 1797285236]
     set _cp_pow2 to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
     set _cp_xor_table_cache to []
+    set _cp_last_error_code to "invalid_input"
+    set _cp_last_error_detail to ""
 
     to _cp_fail(kind, detail)
+        set _cp_last_error_code to kind
+        set _cp_last_error_detail to detail
         assert(no, "crypto_chacha20_poly1305: " + kind + ": " + detail)
         give back nothing
     end
@@ -172,8 +176,11 @@ module crypto_chacha20_poly1305
         if not _cp_is_whole(value) then
             _cp_fail("invalid_counter", "counter must be a whole number between 0 and 4294967295")
         end
-        if value < 0 or value > CP_U32_MAX then
-            _cp_fail("counter_overflow", "counter must be between 0 and 4294967295")
+        if value < 0 then
+            _cp_fail("invalid_counter", "counter must not be negative")
+        end
+        if value > CP_U32_MAX then
+            _cp_fail("counter_overflow", "counter exceeds 4294967295")
         end
         give back value
     end
@@ -739,41 +746,49 @@ module crypto_chacha20_poly1305
     end
 
     to chacha20_block_result(key, counter, nonce)
+        set _cp_last_error_code to "invalid_input"
+        set _cp_last_error_detail to ""
         try
             set cp_cbr_block to chacha20_block(key, counter, nonce)
             give back {ok: yes, block: cp_cbr_block, bytes: cp_cbr_block, error_code: "", error: ""}
         catch cp_cbr_problem
-            give back {ok: no, block: [], bytes: [], error_code: _cp_error_code(to_text(cp_cbr_problem)), error: to_text(cp_cbr_problem)}
+            give back {ok: no, block: [], bytes: [], error_code: _cp_last_error_code, error: _cp_last_error_detail}
         end
         give back {ok: no, block: [], bytes: [], error_code: "invalid_input", error: "block generation failed"}
     end
 
     to poly1305_mac_result(key, message)
+        set _cp_last_error_code to "invalid_input"
+        set _cp_last_error_detail to ""
         try
             set cp_pmr_tag to poly1305_mac(key, message)
             give back {ok: yes, tag: cp_pmr_tag, mac: cp_pmr_tag, error_code: "", error: ""}
         catch cp_pmr_problem
-            give back {ok: no, tag: [], mac: [], error_code: _cp_error_code(to_text(cp_pmr_problem)), error: to_text(cp_pmr_problem)}
+            give back {ok: no, tag: [], mac: [], error_code: _cp_last_error_code, error: _cp_last_error_detail}
         end
         give back {ok: no, tag: [], mac: [], error_code: "invalid_input", error: "Poly1305 failed"}
     end
 
     to chacha20_poly1305_encrypt_result(key, nonce, plaintext, aad)
+        set _cp_last_error_code to "invalid_input"
+        set _cp_last_error_detail to ""
         try
             set cp_er_result to chacha20_poly1305_encrypt(key, nonce, plaintext, aad)
             give back {ok: yes, ciphertext: cp_er_result.ciphertext, tag: cp_er_result.tag, error_code: "", error: ""}
         catch cp_er_problem
-            give back {ok: no, ciphertext: [], tag: [], error_code: _cp_error_code(to_text(cp_er_problem)), error: to_text(cp_er_problem)}
+            give back {ok: no, ciphertext: [], tag: [], error_code: _cp_last_error_code, error: _cp_last_error_detail}
         end
         give back {ok: no, ciphertext: [], tag: [], error_code: "invalid_input", error: "encryption failed"}
     end
 
     to chacha20_poly1305_decrypt_result(key, nonce, ciphertext, tag, aad)
+        set _cp_last_error_code to "invalid_input"
+        set _cp_last_error_detail to ""
         try
             set cp_dr_plaintext to chacha20_poly1305_decrypt(key, nonce, ciphertext, tag, aad)
             give back {ok: yes, plaintext: cp_dr_plaintext, error_code: "", error: ""}
         catch cp_dr_problem
-            give back {ok: no, plaintext: [], error_code: _cp_error_code(to_text(cp_dr_problem)), error: to_text(cp_dr_problem)}
+            give back {ok: no, plaintext: [], error_code: _cp_last_error_code, error: _cp_last_error_detail}
         end
         give back {ok: no, plaintext: [], error_code: "authentication_failed", error: "message authentication failed"}
     end
@@ -792,13 +807,13 @@ module crypto_chacha20_poly1305
 
     to chacha20_poly1305_check_length(byte_length)
         if not _cp_is_whole(byte_length) then
-            _cp_fail("length_limit", "length must be a whole number")
+            give back {ok: no, length: byte_length, max: CP_MAX_PLAINTEXT, error_code: "length_limit", error: "length must be a whole number"}
         end
         if byte_length < 0 then
-            _cp_fail("length_limit", "length must not be negative")
+            give back {ok: no, length: byte_length, max: CP_MAX_PLAINTEXT, error_code: "length_limit", error: "length must not be negative"}
         end
         if byte_length > CP_MAX_PLAINTEXT then
-            _cp_fail("length_limit", "length exceeds the AEAD limit of 2^32-1 ChaCha20 blocks")
+            give back {ok: no, length: byte_length, max: CP_MAX_PLAINTEXT, error_code: "length_limit", error: "length exceeds the AEAD limit of 2^32-1 ChaCha20 blocks"}
         end
         give back {ok: yes, length: byte_length, max: CP_MAX_PLAINTEXT, error_code: "", error: ""}
     end

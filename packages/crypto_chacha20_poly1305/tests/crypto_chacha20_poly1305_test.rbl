@@ -195,7 +195,7 @@ test "invalid keys, nonces, tags, and byte lists fail closed"
     import crypto_chacha20_poly1305 to C
     set nonce to hex.decode("0102030405060708090a0b0c")
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
-    set bad_keys to [[], [0, 1, 2], key + [0], "short", yes, nothing]
+    set bad_keys to [[], [0, 1, 2], chain(key, [0]), "short", yes, nothing]
     set index to 0
     while index < length(bad_keys)
         set caught to no
@@ -211,7 +211,7 @@ test "invalid keys, nonces, tags, and byte lists fail closed"
         expect result.tag to be []
         set index to index + 1
     end
-    set bad_nonces to [[], [0, 1, 2, 3], nonce + [0], 12, no, nothing]
+    set bad_nonces to [[], [0, 1, 2, 3], chain(nonce, [0]), 12, no, nothing]
     set index to 0
     while index < length(bad_nonces)
         set caught to no
@@ -224,7 +224,7 @@ test "invalid keys, nonces, tags, and byte lists fail closed"
         set index to index + 1
     end
     set sealed to C.chacha20_poly1305_encrypt(key, nonce, "valid")
-    set bad_tags to [[], [0], sealed.tag + [0], "tag", 16, nothing]
+    set bad_tags to [[], [0], chain(sealed.tag, [0]), "tag", 16, nothing]
     set index to 0
     while index < length(bad_tags)
         set caught to no
