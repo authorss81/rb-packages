@@ -183,8 +183,10 @@ intermediate directory components and in the final link chain, so 20 directory
 hops plus 20 final hops is accepted while 40 directory hops plus one final hop
 is rejected. A link to a directory, a non-executable file, a missing target, or
 a target ending in a trailing separator or a final `.`/`..` component is not
-executable. A path that traverses a component that exists in the snapshot as a
-non-directory, including through a symlink, is not executable, matching
+executable. This target-spelling rule applies at every link in a chain,
+including links reached from another link. A path that traverses a component
+that exists in the snapshot as a non-directory, including through a symlink, is
+not executable, matching
 `ENOTDIR`; intermediate directories absent from a sparse snapshot remain
 allowed. An empty path returns `no`.
 
@@ -234,6 +236,8 @@ rb test tests/sys_which_slice3_malformed_test.rbl
 rb test tests/sys_which_slice3_spec_test.rbl
 rb test tests/sys_which_slice3_stress_test.rbl
 rb test tests/sys_which_slice3_generated_test.rbl
+rb test tests/sys_which_slice3_hardening_extra_test.rbl
+rb test tests/sys_which_slice3_nested_symlink_test.rbl
 ```
 
 The original suite covers mode and explicit-flag handling, shadowed PATH
@@ -320,6 +324,12 @@ The Slice 3 generated suite deterministically builds alias families from dot
 segments, redundant `x/..` pairs, root clamps and repeated separators, then
 checks every final and directory symlink chain length from 0 through 41 against
 the exact 40-hop boundary.
+
+The Slice 3 nested-symlink suite pins per-hop target validation across final
+link chains, including trailing separators and final `.`/`..` components on
+nested targets, loops, dangling links, symlinked PATH parents, internal dot
+segments and duplicate slashes, absolute target spellings, and the relative
+chain hop budget.
 
 Display normalization now re-resolves the requested spelling independently of
 the initial lookup depth. This keeps the caller's spelling for long intermediate

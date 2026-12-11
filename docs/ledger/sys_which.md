@@ -276,3 +276,83 @@ modified.
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.
+
+## Slice 3 additional edge hardening (auto-remediation)
+
+The existing Slice 2/Slice 3 source, public API (`find_in_path`, `which`,
+`is_executable`), manifests, module links and every earlier test suite were
+preserved unchanged. `ops-core/verify.sh sys_which` passed before this pass and
+no remaining blocker was found, so no source change was required.
+
+### New canonical test suite
+
+- `tests/sys_which_slice3_hardening_extra_test.rbl` — 8 additive tests covering
+  PATH directories that are symbolic links (relative, absolute, chained, and
+  followed by `..`), the complete six-directory default PATH order including
+  `usr/sbin` before `sbin`, whitespace/case kind aliases in records and record
+  maps, numeric permission-mask bounds in records and map scalars, duplicate
+  normalized entries where an ignored first record yields to a later live
+  record, direct-path isolation from malformed PATH shapes while command and
+  snapshot validation still apply, empty-command short-circuiting with invalid
+  snapshots, relative PATH entries that climb above the snapshot working
+  directory, and `PATH`/`Path`/`path` alias precedence without fall-through.
+
+No existing test, public API, manifest or module entry point was removed or
+modified.
+
+### Verification
+
+- `rb test tests/sys_which_slice3_hardening_extra_test.rbl`: 8/8 passing, exit 0.
+- `rb lint tests/sys_which_slice3_hardening_extra_test.rbl`: exit 0.
+- `rb format --check tests/sys_which_slice3_hardening_extra_test.rbl`: exit 0.
+- All earlier suites remain passing unchanged.
+- `ops-core/verify.sh sys_which`: exit 0,
+  `[PASS] Package 'sys_which' passed delta verification (19 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.
+
+## Slice 3 nested-symlink hardening (auto-remediation)
+
+The existing public API (`find_in_path`, `which`, `is_executable`), manifests,
+module links and every earlier test suite were preserved. A nested-final-symlink
+edge case was found and fixed.
+
+### Source change
+
+`_sw_entry_is_executable` followed a symlink target with `_sw_resolve_path`,
+which resolves every component including a final nested symlink. That bypassed
+the target-spelling checks for links reached through another link: for example,
+`a -> b` and `b -> "tool/"` was reported executable even though a direct
+`b -> "tool/"` link is rejected. The helper now uses `_sw_resolve_prefix` on the
+target path so the final nested link is inspected by the same per-hop target
+validation as a top-level link. Directory components in the target are still
+fully resolved, so intermediate directory links ending in a separator remain
+legal, and the 40-hop budget still counts each final link hop. Both
+`src/sys_which.rbl` and the supported `src/sys_which.rb` copy were updated.
+
+### New canonical test suite
+
+- `tests/sys_which_slice3_nested_symlink_test.rbl` — 6 additive tests covering
+  per-hop target validation for trailing separators and final `.`/`..` targets,
+  ordinary and nested chains, loops, self-links, dangling links, directory
+  targets, symlinked PATH parents, internal dot segments and duplicate slashes,
+  absolute target spellings, root and dotdot targets, and the relative-chain
+  40-hop boundary.
+
+No existing test, public API, manifest or module entry point was removed or
+modified.
+
+### Verification
+
+- `rb test tests/sys_which_slice3_nested_symlink_test.rbl`: 6/6 passing, exit 0.
+- `rb lint src/sys_which.rbl`: exit 0.
+- `rb lint src/sys_which.rb`: exit 0.
+- `rb lint tests/sys_which_slice3_nested_symlink_test.rbl`: exit 0.
+- `rb format --check` on both source files and the new test suite: exit 0.
+- All earlier suites remain passing unchanged.
+- `ops-core/verify.sh sys_which`: exit 0,
+  `[PASS] Package 'sys_which' passed delta verification (20 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.

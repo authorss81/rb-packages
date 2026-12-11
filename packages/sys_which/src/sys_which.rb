@@ -719,7 +719,7 @@ module sys_which
             if sw_ee_link.path is nothing then
                 give back no
             end
-            set sw_ee_target to _sw_resolve_path(entries, sw_ee_link.path, sw_ee_link.depth + 1)
+            set sw_ee_target to _sw_resolve_prefix(entries, sw_ee_link.path, sw_ee_link.depth + 1)
             if sw_ee_target.path is nothing then
                 give back no
             end
