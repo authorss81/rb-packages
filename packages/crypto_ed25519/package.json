@@ -1,0 +1,9 @@
+{
+  "name": "crypto_ed25519",
+  "version": "0.1.0",
+  "description": "Ed25519 key generation, signing, and verification (RFC 8032) in pure Redblue.",
+  "author": "authorss81",
+  "license": "MIT",
+  "main": "src/crypto_ed25519.rbl",
+  "concept_id": "crypto_crypto_ed25519"
+}

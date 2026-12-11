@@ -1,0 +1,12 @@
+[package]
+name = "crypto_ed25519"
+version = "0.1.0"
+description = "Ed25519 key generation, signing, and strict verification (RFC 8032) in pure Redblue."
+license = "MIT"
+concept_id = "crypto_crypto_ed25519"
+authors = ["authorss81"]
+entry = "src/crypto_ed25519.rbl"
+# Algorithm follows RFC 8032 (Ed25519). Formulas/structure reference the
+# public-domain SUPERCOP ref10 implementation and Go crypto/ed25519 (BSD-3-Clause).
+# This package is pure Redblue (stdlib sha512/hex/bytes only).
+attribution = "RFC 8032 Ed25519; reference formulas from SUPERCOP ref10 (public domain) and Go crypto/ed25519 (BSD-3-Clause)."
