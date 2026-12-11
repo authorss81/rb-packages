@@ -818,7 +818,7 @@ module web_qs_parse
                     end
                 else if _qs_all_collection_items(input) then
                     for each sq_item in input
-                        for each sq_entry in _qs_entries_from_single(sq_item)
+                        for each sq_entry in _qs_entries_from_single(sq_item, sq_separator)
                             set sq_pairs to _qs_stringify_value(sq_pairs, sq_entry.key, sq_entry.value, options)
                         end
                     end

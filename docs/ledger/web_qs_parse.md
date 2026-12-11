@@ -169,6 +169,10 @@ shims, external processes, placeholders, or TODOs.
   `max_array_index` cap.
 - Added the previously missing `modules/web_qs_parse.rbl` symlink so both module
   extensions resolve to the canonical `.rbl` source.
+- Fixed `stringify_qs()` collection-list folding so text items decode with the
+  configured separator. Previously the internal single-entry helper was called
+  without a separator, which raised the package separator error whenever a
+  collection list mixed an ordinary collection record with a text item.
 - No public function names, signatures, return shapes, documented encoding
   rules, or valid-input behavior were removed or changed.
 
@@ -211,16 +215,21 @@ New Slice 3 suites:
   all-hole list stability, repeated query markers, malformed segments after
   brackets, 300 bracket-junk pairs, and 120 deterministic nested
   build/parse/build idempotence iterations.
+- `tests/web_qs_parse_slice3_separator_collections_test.rbl` — 4 regression
+  tests covering overloaded pair records mixed with text collections, custom
+  separators during collection-list stringification, deterministic sorting and
+  multi-character separators, empty nested collection items in `stringify_qs`
+  and `merge_params`, and separator validation for empty/collection lists.
 
 ### Verification
 
-- `rb test` across the canonical `.rbl` suites: 160/160 passing
+- `rb test` across the canonical `.rbl` suites: 164/164 passing
   (103 Slice 1/2 + 9 regression + 14 edge + 8 malformed + 8 spec + 7 stress +
-  11 realworld).
+  11 realworld + 4 separator/collection regression).
 - Preserved `.rb` suite: 40/40 passing.
 - `bash ops-core/verify.sh web_qs_parse target-repo` (run from the ops
   workspace root): exit 0, `[PASS] Package 'web_qs_parse' passed delta
-  verification (15 test file(s))`.
+  verification (16 test file(s))`.
 - `rb lint` passes for the canonical source and every new `.rbl` suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 

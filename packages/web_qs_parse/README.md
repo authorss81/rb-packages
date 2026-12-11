@@ -202,4 +202,5 @@ rb test packages/web_qs_parse/tests/web_qs_parse_slice3_malformed_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice3_spec_compliance_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice3_stress_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice3_realworld_hardening_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice3_separator_collections_test.rbl
 ```
