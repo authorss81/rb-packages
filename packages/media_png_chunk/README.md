@@ -50,7 +50,8 @@ Returns the four-letter chunk type. It accepts:
 
 An explicit `offset` points at the start of a chunk (its length field) and is
 validated even when a record supplies the type. A raw four-byte type is only
-recognized when the input has exactly four bytes. Record and raw types are
+recognized when the input has exactly four bytes; an accompanying offset is
+still checked for a non-negative whole number. Record and raw types are
 validated as four ASCII letters with an uppercase reserved bit.
 
 ### `decode_png_chunk(data, offset, verify_crc)`
@@ -181,3 +182,15 @@ input shape, and the ancillary/private/safe-to-copy flag bits.
 
 The specification suite adds PLTE-before-tRNS ordering for optional palettes
 and bit-depth sample-range checks for grayscale and truecolor tRNS chunks.
+
+The Slice 2 edge-matrix suite covers raw four-byte chunk types with an explicit
+offset (including invalid offsets), every legal IHDR bit-depth/color-type pair
+plus illegal pairs, tRNS sample boundaries for 1/2/4/8/16-bit images and
+indexed palette entries, optional PLTE for truecolor and alpha images,
+ancillary chunks between IDAT and IEND, and ignored bytes after IEND.
+
+The Slice 2 stress suite exhaustively rejects every illegal IHDR compression,
+filter and interlace byte from 1 through 255, keeps empty IDAT segments inside a
+consecutive run, rejects all-empty image data, enforces PLTE placement for
+optional and required palettes, and validates a 16 KiB CRC-checked IDAT along
+with oversized declared lengths.

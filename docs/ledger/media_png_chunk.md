@@ -14,7 +14,8 @@ Exports (unchanged API):
 
 - `is_png_signature` — checks the eight-byte PNG signature without raising.
 - `chunk_type` — reads a four-letter type from a record, raw bytes, a chunk, or
-  a whole PNG, validating ASCII letters and the uppercase reserved bit.
+  a whole PNG, validating ASCII letters and the uppercase reserved bit. Raw
+  four-byte types are recognised with or without an explicit offset.
 - `decode_png_chunk` — decodes one chunk envelope, exposes every offset/alias,
   the chunk flag bits, and the stored/computed CRC, and can defer CRC work.
 - `parse_png_header` — validates the IHDR envelope, dimensions, bit depth,
@@ -63,12 +64,22 @@ Attribution and upstream references live in `rb.toml`.
   duplicates, trailing bytes, tRNS boundaries and indexed palette entries,
   envelope aliases/CRC deferral, truncation/hostile lengths, and a
   multi-thousand-chunk linear-time stress gate).
+- `tests/media_png_chunk_slice2_test.rbl` — additive Slice 2 edge-matrix suite
+  (4 tests: raw four-byte chunk types with an explicit offset, every legal and
+  illegal IHDR bit-depth/color-type pair, tRNS sample boundaries for
+  1/2/4/8/16-bit images and indexed palettes, optional PLTE eligibility, and
+  ancillary/IDAT/IEND ordering).
+- `tests/media_png_chunk_slice2_extra_test.rbl` — additive Slice 2 stress suite
+  (4 tests: every illegal IHDR compression/filter/interlace byte from 1 through
+  255, empty consecutive IDAT segments and all-empty IDAT rejection, PLTE
+  placement for optional truecolor and required indexed palettes, and a
+  CRC-validated 16 KiB IDAT plus declared-length boundary checks).
 
 Test helper functions use a per-suite name prefix: the Redblue runtime can
 mis-resolve a local function name that is redefined across several `test`
 blocks in one file, so the tRNS suite avoids reusing `mpc_r_chunk`. This is a
 test-authoring workaround only; the package API and behaviour are unchanged.
 
-`ops-core/verify.sh media_png_chunk` runs all six suites and exits 0.
+`ops-core/verify.sh media_png_chunk` runs all eight suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

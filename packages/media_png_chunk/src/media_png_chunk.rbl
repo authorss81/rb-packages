@@ -291,7 +291,7 @@ module media_png_chunk
             _mpc_fail("chunk type must be text or a list of byte values")
         end
         set mpc_ct_start to _mpc_offset(offset, "offset", 0)
-        if offset is nothing and length(value) is 4 then
+        if length(value) is 4 then
             give back _mpc_type_text(_mpc_bytes(value, "chunk type"), "chunk type")
         end
         set mpc_ct_probe to _mpc_prefix(value, PNG_SIGNATURE_SIZE + PNG_CHUNK_HEADER_SIZE, "chunk")
