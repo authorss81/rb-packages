@@ -175,12 +175,13 @@ expect caught to be yes
 ## Tests
 
 Run the package tests from this directory. The canonical `.rbl` suites cover
-nominal, contract, hardening, specification, edge, malformed-input, and stress
-cases; the legacy `.rb` suite remains supported.
+nominal, contract, hardening, specification, edge, malformed-input, property,
+and stress cases; the legacy `.rb` suite remains supported.
 
 ```sh
 rb test tests/ai_bleu_score_test.rbl
 rb test tests/ai_bleu_score_slice3_edge_test.rbl
+rb test tests/ai_bleu_score_slice3_property_test.rbl
 rb test tests/ai_bleu_score_test.rb
 ```
 

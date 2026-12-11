@@ -512,12 +512,13 @@ module ai_bleu_score
 
     to ngram_counts(value, n, options)
         set bleu_nc_opts to _bleu_options(options)
+        set bleu_nc_separator to _bleu_separator(bleu_nc_opts)
         set bleu_nc_size to 1
         if n is not nothing then
             set bleu_nc_size to _bleu_order(n, "n")
         end
         set bleu_nc_tokens to _bleu_tokens(value, bleu_nc_opts, "value")
-        set bleu_nc_grams to _bleu_ngram_list(bleu_nc_tokens, bleu_nc_size, _bleu_separator(bleu_nc_opts))
+        set bleu_nc_grams to _bleu_ngram_list(bleu_nc_tokens, bleu_nc_size, bleu_nc_separator)
         set bleu_nc_counts to _bleu_count_map(bleu_nc_grams)
         set bleu_nc_names to []
         set bleu_nc_values to []

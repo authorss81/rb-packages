@@ -192,6 +192,27 @@ paths not covered by the earlier suites:
   exit 0, 13 test files, 139 tests passing — 80 preserved plus 59 new.
 - Existing `.rb` and `.rbl` source files remain byte-identical after the change.
 
+## Second pass (completion audit)
+
+- Re-ran an independent differential fuzz against a from-scratch Python
+  reference (clipped precision by maximum single-reference count, closest
+  reference length, unigram through 4-gram sentence BLEU). 2,400 checks across
+  400 deterministic token-list cases had zero semantic mismatches.
+- Added `tests/ai_bleu_score_slice3_property_test.rbl` (10 tests, additive):
+  reference order and duplicate-reference invariance, n-gram window totals,
+  unigram and order-two score decomposition, brevity-penalty monotonicity,
+  text/trimmed-token equivalence, smoothing monotonicity and bounds, a
+  96-case deterministic corpus sweep, exact-match scores for orders 1–8, and
+  repeated malformed-input fuzzing followed by successful calls.
+- Small fail-fast hardening in `ngram_counts`: the separator option is parsed
+  and validated before candidate tokenization, so a malformed separator cannot
+  force token work first. Both byte-identical source files were updated.
+- Final gate: `ops-core/verify.sh ai_bleu_score target-repo` exits 0 with
+  14 test files and 149 tests passing. `rb lint` passes for the changed source
+  and test files.
+- No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
+  needed.
+
 ## Known limitations
 
 - `ngram_counts` displays n-grams by joining tokens with the configured
