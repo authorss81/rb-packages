@@ -382,12 +382,20 @@ module web_content_type
     end
 
     to get_mime_type(value)
+        set wct_gmt_type to nothing
+        if is_record(value) then
+            set wct_gmt_type to _wct_field(value, ["type", "media_type", "mime_type", "essence"], nothing)
+            if not is_text(wct_gmt_type) then
+                _wct_fail("invalid_media_type", "parsed record does not contain a media type")
+            end
+            give back _wct_parse_essence(wct_gmt_type)[0]
+        end
         set wct_gmt_parsed to _wct_parsed(value)
         set wct_gmt_type to _wct_field(wct_gmt_parsed, ["type", "media_type", "mime_type", "essence"], nothing)
         if not is_text(wct_gmt_type) then
             _wct_fail("invalid_media_type", "parsed record does not contain a media type")
         end
-        give back wct_gmt_type
+        give back _wct_parse_essence(wct_gmt_type)[0]
     end
 
     to get_parameter(value, name, fallback)
@@ -531,6 +539,32 @@ module web_content_type
         give back wct_pf_pairs
     end
 
+    to _wct_compare_text(left, right)
+        set wct_ct_left to bytes.from_text(lowercase(to_text(left)))
+        set wct_ct_right to bytes.from_text(lowercase(to_text(right)))
+        set wct_ct_limit to length(wct_ct_left)
+        if length(wct_ct_right) < wct_ct_limit then
+            set wct_ct_limit to length(wct_ct_right)
+        end
+        set wct_ct_index to 0
+        while wct_ct_index < wct_ct_limit
+            if wct_ct_left[wct_ct_index] < wct_ct_right[wct_ct_index] then
+                give back -1
+            end
+            if wct_ct_left[wct_ct_index] > wct_ct_right[wct_ct_index] then
+                give back 1
+            end
+            set wct_ct_index to wct_ct_index + 1
+        end
+        if length(wct_ct_left) < length(wct_ct_right) then
+            give back -1
+        end
+        if length(wct_ct_left) > length(wct_ct_right) then
+            give back 1
+        end
+        give back 0
+    end
+
     to _wct_sort_pairs(pairs)
         set wct_sp_out to []
         set wct_sp_remaining to pairs
@@ -538,7 +572,7 @@ module web_content_type
             set wct_sp_best to 0
             set wct_sp_index to 1
             while wct_sp_index < length(wct_sp_remaining)
-                if lowercase(to_text(wct_sp_remaining[wct_sp_index][0])) < lowercase(to_text(wct_sp_remaining[wct_sp_best][0])) then
+                if _wct_compare_text(wct_sp_remaining[wct_sp_index][0], wct_sp_remaining[wct_sp_best][0]) < 0 then
                     set wct_sp_best to wct_sp_index
                 end
                 set wct_sp_index to wct_sp_index + 1

@@ -161,4 +161,42 @@ test "get helpers accept parsed records and plain parameter records"
     expect C.get_charset(ct) to be "UTF-8"
     expect C.get_parameter({charset: "UTF-8"}, "Charset") to be "UTF-8"
     expect C.has_parameter({charset: "UTF-8"}, "charset") to be yes
+    expect C.get_mime_type({type: "APPLICATION/VND.API+JSON", parameters: {}}) to be "application/vnd.api+json"
+end
+
+test "real-world multipart boundary and round-trip formatting"
+    import web_content_type as C
+    set raw to "multipart/form-data; boundary=\"----=_Part_0; foo\"; charset=UTF-8"
+    set ct to C.parse_content_type(raw)
+    expect C.get_mime_type(ct) to be "multipart/form-data"
+    expect C.get_parameter(ct, "BOUNDARY") to be "----=_Part_0; foo"
+    expect C.get_charset(ct) to be "UTF-8"
+    set formatted to C.format_content_type(ct)
+    expect formatted to be "multipart/form-data; boundary=\"----=_Part_0; foo\"; charset=UTF-8"
+    expect C.format_content_type(formatted) to be formatted
+end
+
+test "escaped quotes and backslashes are unescaped once and re-escaped on format"
+    import web_content_type as C
+    set ct to C.parse_content_type("text/plain; path=\"C:\\\\tmp\\\\a\\\"b\"")
+    expect C.get_parameter(ct, "path") to be "C:\\tmp\\a\"b"
+    expect C.format_content_type(ct) to be "text/plain; path=\"C:\\\\tmp\\\\a\\\"b\""
+end
+
+test "format accepts explicit parameters, ordering, and keeps first duplicate"
+    import web_content_type as C
+    expect C.format_content_type("TEXT/PLAIN", {Charset: "UTF-8", Empty: ""}) to be "text/plain; charset=UTF-8; empty=\"\""
+    expect C.format_content_type("text/plain", [["b", "2"], ["A", "1"], ["a", "9"]]) to be "text/plain; b=2; a=1"
+    expect C.format_content_type("text/plain", {b: "2", a: "1"}, {sort: yes}) to be "text/plain; a=1; b=2"
+end
+
+test "injection is rejected in formatted parameter names as well as values"
+    import web_content_type as C
+    set name_message to ""
+    try
+        C.format_content_type("text/plain", [["x\r\nY", "1"]])
+    catch error of Runtime failure
+        set name_message to failure.message
+    end
+    expect length(name_message) > 0 to be yes
 end
