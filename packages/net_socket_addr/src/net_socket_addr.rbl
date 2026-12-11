@@ -243,7 +243,7 @@ module net_socket_addr
             set nsa_format_host to _nsa_record_field(address, "host", nothing)
             set nsa_format_port to _nsa_record_field(address, "port", nothing)
         else if is_list(address) then
-            if length(address) >= 2 then
+            if length(address) is 2 then
                 set nsa_format_host to address[0]
                 set nsa_format_port to address[1]
             end

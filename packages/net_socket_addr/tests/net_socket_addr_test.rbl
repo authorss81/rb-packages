@@ -185,3 +185,74 @@ test "normalize_host rejects interior whitespace and mismatched brackets"
     expect net_socket_addr.normalize_host(42) to be nothing
     expect net_socket_addr.normalize_host(nothing) to be nothing
 end
+
+test "split_host_port preserves service names and empty components"
+    import net_socket_addr
+    expect net_socket_addr.split_host_port("localhost:http") to be {host: "localhost", port: "http"}
+    expect net_socket_addr.split_host_port(":") to be {host: "", port: ""}
+    expect net_socket_addr.split_host_port("[]:") to be {host: "", port: ""}
+    expect net_socket_addr.split_host_port("[fe80::1%eth0]:") to be {host: "fe80::1%eth0", port: ""}
+end
+
+test "split_host_port rejects stray brackets around the port"
+    import net_socket_addr
+    expect net_socket_addr.split_host_port("host:[80]") to be nothing
+    expect net_socket_addr.split_host_port("host:80]") to be nothing
+    expect net_socket_addr.split_host_port("[::1]:80]") to be nothing
+    expect net_socket_addr.split_host_port("[::1]:[80]") to be nothing
+    expect net_socket_addr.split_host_port("[::1]http") to be nothing
+end
+
+test "parse_socket_addr accepts IPv6 any-address and long leading-zero ports"
+    import net_socket_addr
+    expect net_socket_addr.parse_socket_addr("[::]:0") to be {host: "::", port: 0}
+    expect net_socket_addr.parse_socket_addr("[::]:65535") to be {host: "::", port: 65535}
+    expect net_socket_addr.parse_socket_addr("localhost:00000000000000000000080") to be {host: "localhost", port: 80}
+    expect net_socket_addr.parse_socket_addr("[fe80::1%25eth0]:080") to be {host: "fe80::1%25eth0", port: 80}
+end
+
+test "parse_socket_addr rejects non-ASCII digits and control whitespace"
+    import net_socket_addr
+    expect net_socket_addr.parse_socket_addr("127.0.0.1:８０") to be nothing
+    expect net_socket_addr.parse_socket_addr("127.0.0.1:\n80") to be nothing
+    expect net_socket_addr.parse_socket_addr("127.0.0.1:\r80") to be nothing
+    expect net_socket_addr.parse_socket_addr("127.0.0.1:++80") to be nothing
+end
+
+test "is_valid_port handles leading zeros and numeric fractions"
+    import net_socket_addr
+    expect net_socket_addr.is_valid_port("00000") to be yes
+    expect net_socket_addr.is_valid_port("065535") to be yes
+    expect net_socket_addr.is_valid_port("065536") to be no
+    expect net_socket_addr.is_valid_port("65535.0") to be no
+    expect net_socket_addr.is_valid_port(65535.1) to be no
+    expect net_socket_addr.is_valid_port(-0.5) to be no
+    expect net_socket_addr.is_valid_port(yes) to be no
+end
+
+test "join_host_port supports empty and zero ports"
+    import net_socket_addr
+    expect net_socket_addr.join_host_port("host", "") to be "host:"
+    expect net_socket_addr.join_host_port("::1", "") to be "[::1]:"
+    expect net_socket_addr.join_host_port("fe80::1%eth0", 0) to be "[fe80::1%eth0]:0"
+    expect net_socket_addr.join_host_port(no, "80") to be nothing
+    expect net_socket_addr.join_host_port("host", yes) to be nothing
+end
+
+test "format_socket_addr requires an exact two-item pair"
+    import net_socket_addr
+    expect net_socket_addr.format_socket_addr(["host", "80", "extra"]) to be nothing
+    expect net_socket_addr.format_socket_addr([80, "host"]) to be nothing
+    expect net_socket_addr.format_socket_addr({host: "example.com", port: "http", extra: "x"}) to be "example.com:http"
+    expect net_socket_addr.format_socket_addr(["fe80::1%eth0", 443]) to be "[fe80::1%eth0]:443"
+end
+
+test "normalize_host strips one bracket pair and preserves zone case"
+    import net_socket_addr
+    expect net_socket_addr.normalize_host("[Example.COM]") to be "example.com"
+    expect net_socket_addr.normalize_host("[FE80::1%ETH0]") to be "fe80::1%ETH0"
+    expect net_socket_addr.normalize_host("[::]") to be "::"
+    expect net_socket_addr.normalize_host("[]") to be ""
+    expect net_socket_addr.normalize_host(" [::ffff:192.0.2.1] ") to be "::ffff:192.0.2.1"
+    expect net_socket_addr.normalize_host("[]]") to be nothing
+end
