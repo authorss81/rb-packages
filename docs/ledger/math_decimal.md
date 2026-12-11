@@ -358,3 +358,39 @@ arithmetic/formatting paths are rejected through the documented error path.
 - `rb test tests/math_decimal_slice2_final_edge_test.rbl`: 11/11 passing.
 - `rb lint` and `rb format --check` on the new suite: exit 0.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_decimal — Slice 3 Final Hardening (auto-remediation)
+
+Package: `packages/math_decimal` (pkg-math-219)
+Concept: `math_math_decimal`
+
+Scope: re-verify the existing Slice 1–3 implementation with
+`ops-core/verify.sh` and add only non-destructive final edge coverage. No
+production source, existing test, public API, manifest entry, or attribution
+was removed or changed. The package remains pure Redblue with no C/Rust FFI,
+native shims, external processes, placeholders, or TODOs.
+
+## Source review
+
+No source change was required. The existing parser, arithmetic, formatting,
+record handling, rounding, and error paths already cover the Slice 3
+requirements. The new suite pins additional half-away-from-zero tie vectors,
+signed-zero normalization, scale preservation, record spellings, malformed
+precision arguments, zero-divisor spellings, and long mixed-sign update loops.
+
+## Added test suite
+
+- `tests/math_decimal_slice3_final_hardening_test.rbl` — 6 tests covering
+  division ties at multiple precisions and signs, rescale/round/format tie
+  agreement, arithmetic scale preservation with trailing zeros, value-plus-scale
+  record spellings, invalid precision shapes for rescale/division, every
+  zero-divisor spelling, and 500/250/50-iteration mixed-sign update loops.
+
+## Verification
+
+- `bash ops-core/verify.sh math_decimal target-repo` (from the ops workspace
+  root): exit 0, `[PASS] Package 'math_decimal' passed delta verification
+  (22 test file(s))`.
+- `rb test tests/math_decimal_slice3_final_hardening_test.rbl`: 6/6 passing.
+- `rb lint` and `rb format --check` on the new suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
