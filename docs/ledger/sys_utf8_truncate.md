@@ -407,3 +407,52 @@ All prior `.rb` and `.rbl` suites are preserved unchanged and continue to pass.
 
 No FFI shims, placeholders, native extensions or external processes were
 introduced. All implementation remains original pure Redblue.
+
+# sys_utf8_truncate — Slice 2 Final Acceptance (pkg-sys-215)
+
+Package: `packages/sys_utf8_truncate` (pkg-sys-215)
+Concept: `sys_sys_utf8_truncate`
+
+Scope: re-run the Slice 2 hardening acceptance checks against the already
+hardened package, preserve every existing API, manifest, README contract, `.rb`
+mirror and test suite, and add one more canonical `.rbl` edge-case suite. No
+`[BLOCKED_BY_CORE]` items were encountered, so no source changes were needed.
+
+## Changes
+
+- No source changes were required. `src/sys_utf8_truncate.rbl` and its `.rb`
+  mirror already implement byte-safe truncation, grapheme-aware width limits,
+  keycap restriction, presentation selectors, tag flags, dangling-joiner
+  trimming and package-prefixed catchable error paths. They remain
+  byte-for-byte identical.
+- Added `tests/sys_utf8_truncate_slice2_final_acceptance_test.rbl` (6 tests):
+  - numeric code-point widths agree with the width of the same scalar encoded
+    as text across controls, combining marks, wide text, flags, selectors,
+    tag characters, format controls and U+10FFFF;
+  - every keycap base (`0`-`9`, `#`, `*`) stays two columns with or without
+    U+FE0E/U+FE0F, and regional-indicator, odd-flag, RI-selector and tag-flag
+    sequences stay whole under byte and width limits;
+  - dangling ZWJ tails are trimmed in every selector, mark, tag, skin-tone and
+    mixed order, including a mark retained before the joiner;
+  - non-joiner zero-width tails (ZWNJ, ZWSP, BOM, combining marks, selectors
+    and tag characters) remain attached to their base;
+  - hostile text, limit and code-point shapes fail through package-prefixed
+    catchable runtime errors, while zero limits, whole-number float limits,
+    oversized limits and later valid calls stay clean;
+  - a deterministic 900-sample, 1-6 scalar law sweep over controls, combining
+    marks, joiners, selectors, keycaps, modifiers, flags, tags, wide text and
+    emoji checks prefix, width-bound, byte-bound, UTF-8 round-trip, idempotence
+    and no-dangling-joiner invariants.
+
+## Verification
+
+- `rb test` on all 24 package test files (both `.rb` originals and every
+  `.rbl` suite) exits 0; the new suite passes 6/6.
+- `rb lint` and `rb format --check` are clean on the new suite.
+- `src/sys_utf8_truncate.rb` remains a byte-for-byte mirror of
+  `src/sys_utf8_truncate.rbl`.
+- Note: `ops-core/verify.sh` is not present in this checkout, so verification
+  was performed directly with the equivalent `rb test` sweep.
+
+No FFI shims, placeholders, native extensions or external processes were
+introduced. All implementation remains original pure Redblue.
