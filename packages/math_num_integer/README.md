@@ -143,6 +143,7 @@ rb test tests/math_num_integer_slice3_adversarial_test.rbl
 rb test tests/math_num_integer_slice3_contract_test.rbl
 rb test tests/math_num_integer_slice3_final_hardening_test.rbl
 rb test tests/math_num_integer_slice3_remediation_test.rbl
+rb test tests/math_num_integer_slice3_hardening_gap_test.rbl
 ```
 
 The Slice 2 compliance suite adds modulus-one and modulus-two inverse

@@ -490,3 +490,50 @@ generated with Python's `math.gcd`/`math.lcm`, an independent extended-Euclid
 implementation, the Fibonacci gcd identity, and the prime factorisation
 `2^53 - 1 = 6361 * 69431 * 20394401`. This package remains an original pure
 Redblue implementation with no copied upstream source code and no FFI.
+
+# math_num_integer — Slice 3 Differential Hardening Addendum
+
+Package: `packages/math_num_integer` (pkg-math-196)
+Concept: `math_math_num_integer`
+
+Scope: final differential hardening pass. Existing source, mirrors, and all
+prior test files were preserved unchanged; no public API, valid-input result,
+error path, or earlier test was deleted or weakened. The package remains pure
+Redblue with no C/Rust FFI, native shims, external processes, placeholders, or
+TODOs. No source change was required; the existing guards and exact-decimal
+paths already handled every differential vector.
+
+## New test suite
+
+`tests/math_num_integer_slice3_differential_test.rbl` — 3 tests:
+
+- 29 independently generated large-value pairs covering prime-factor
+  combinations of the safe ceiling, shared powers of two, signed safe-range
+  neighbours, and exact boundary cases, checking gcd symmetry, lcm values or
+  overflow rejection, the decimal `gcd * lcm = |a| * |b|` identity, and exact
+  Bezout reconstruction via `extended_gcd`;
+- 119 modular-inverse cases over near-ceiling moduli, composite moduli, and
+  signed residues, pinning canonical values, negative-modulus equivalence,
+  inverse-of-inverse normalization, and non-coprime rejection;
+- mixed-sign gcd associativity and pinned coprimality across four large triples
+  built from safe-ceiling neighbours, ceiling divisor products, and shared
+  powers of two.
+
+## Verification (Slice 3 differential)
+
+- `bash ops-core/verify.sh math_num_integer target-repo` (run from the ops
+  workspace root): exit 0,
+  `[PASS] Package 'math_num_integer' passed delta verification (22 test file(s)).`
+- Test totals: 205/205 passing across the original 45-test `.rb` suite, its
+  canonical 45-test `.rbl` mirror, and all preserved Slice 1/2/3 `.rbl` suites.
+- `rb lint` on the canonical source and the new differential suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution (Slice 3 differential)
+
+The gcd, lcm, and extended-gcd semantics continue to follow the battle-proven
+`num-integer` crate (MIT OR Apache-2.0),
+https://github.com/rust-num/num-integer. Differential reference values were
+independently generated with Python's `math.gcd`, `math.lcm`, and
+`pow(value, -1, modulus)`. This package remains an original pure Redblue
+implementation with no copied upstream source code and no FFI.
