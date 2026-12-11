@@ -615,6 +615,16 @@ module cli_text_wrap
         give back no
     end
 
+    to _ctw_is_keycap_base(code)
+        if code is 35 or code is 42 then
+            give back yes
+        end
+        if code >= 48 and code <= 57 then
+            give back yes
+        end
+        give back no
+    end
+
     to _ctw_ansi_csi_end(value, start)
         set ctw_ac_index to start
         while ctw_ac_index < length(value)
@@ -739,6 +749,7 @@ module cli_text_wrap
             end
             give back ctw_ce_end
         end
+        set ctw_ce_base to ctw_ce_first
         set ctw_ce_more to yes
         while ctw_ce_more
             set ctw_ce_more to no
@@ -749,15 +760,20 @@ module cli_text_wrap
                     set ctw_ce_more to yes
                 else if ctw_ce_code is 8205 then
                     set ctw_ce_end to ctw_ce_end + 1
-                    if ctw_ce_end < length(value) then
+                    if not _ctw_is_emoji_base(ctw_ce_base) then
+                        set ctw_ce_more to no
+                    else if ctw_ce_end < length(value) then
                         if _ctw_ansi_end(value, ctw_ce_end) > ctw_ce_end then
                             set ctw_ce_more to no
                         else
                             set ctw_ce_next_code to _ctw_char_code(text.slice(value, ctw_ce_end, 1))
-                            if ctw_ce_next_code < 32 or ctw_ce_next_code is 127 or ctw_ce_next_code >= 128 and ctw_ce_next_code <= 159 then
+                            if not _ctw_is_emoji_base(ctw_ce_next_code) then
+                                set ctw_ce_more to no
+                            else if ctw_ce_next_code < 32 or ctw_ce_next_code is 127 or ctw_ce_next_code >= 128 and ctw_ce_next_code <= 159 then
                                 set ctw_ce_more to no
                             else
                                 set ctw_ce_end to ctw_ce_end + 1
+                                set ctw_ce_base to ctw_ce_next_code
                                 set ctw_ce_more to yes
                             end
                         end
@@ -781,7 +797,7 @@ module cli_text_wrap
                 set ctw_cw_index to ctw_cw_index + 1
             else if ctw_cw_code is 65039 or ctw_cw_code is 8419 or ctw_cw_code >= 127995 and ctw_cw_code <= 127999 then
                 if ctw_cw_code is 8419 then
-                    if ctw_cw_total > 0 and ctw_cw_prev_width < 2 then
+                    if ctw_cw_total > 0 and ctw_cw_prev_width < 2 and _ctw_is_keycap_base(ctw_cw_prev_code) then
                         set ctw_cw_total to ctw_cw_total + (2 - ctw_cw_prev_width)
                         set ctw_cw_prev_width to 2
                     end

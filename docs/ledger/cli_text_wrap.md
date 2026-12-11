@@ -230,7 +230,76 @@ v0.16.1, so no `[BLOCKED_BY_CORE]` entry is required.
 
 ## Attribution
 
-Slice 3 behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
+Follow-up behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
+`textwrap` (MIT/Apache-2.0), Go `muesli/reflow/wordwrap` (MIT), npm `wordwrap`
+(MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
+original pure Redblue with no copied upstream source, C shims, FFI, native
+extensions, placeholders, or external processes.
+
+# cli_text_wrap — Slice 3 Joiner-Base / Width-Bound Follow-up
+
+Package: `packages/cli_text_wrap` (pkg-cli-200)
+Concept: `cli_cli_text_wrap`
+
+Scope: additive final Slice 3 hardening found by deterministic idempotence,
+width-bound, and malformed-input fuzzing. Every earlier source file, test file,
+public function, constant, and behavior is preserved.
+
+## Defect
+
+The zero-width joiner (`U+200D`) cluster scanner checked only that the code
+point after the joiner was an emoji base. It did not check that the code point
+before the joiner was also an emoji base, so a sequence such as
+`"a\u200d🙂"` or `"m\u200d🇺"` was treated as one unsplittable cluster with the
+combined width of the ordinary character and the emoji. At narrow widths the
+long-word splitter could therefore emit a line wider than the requested limit,
+breaking the wrap idempotence and width-bound contract.
+
+## Source changes
+
+`src/cli_text_wrap.rbl` (mirrored byte-for-byte into `src/cli_text_wrap.rb`):
+
+- `_ctw_cluster_end` now tracks the current cluster base code point. A joiner is
+  still attached to the preceding character as an extending mark, but it only
+  continues the cluster into a following emoji when that base is itself an emoji
+  base. Genuine emoji ZWJ sequences, variation selectors, skin-tone modifiers,
+  keycap sequences, and ANSI/C1 escape adjacency keep their existing behavior.
+- After extending into a new emoji, the base updates so multi-emoji ZWJ chains
+  continue to form one zero-width-joiner cluster.
+- No public signatures, return shapes, constants, or previously valid input
+  behaviors were removed or altered.
+
+## Tests
+
+New additive `tests/cli_text_wrap_slice3_joiner_base_test.rbl` (4 tests):
+
+- Joiners after ordinary text never absorb a following emoji; wrapping,
+  `wrap_words`, and truncation stay within the requested width.
+- Genuine emoji ZWJ chains, skin-tone and variation-selector extenders, keycaps,
+  regional indicators, and escape adjacency remain atomic.
+- Additional malformed width, column, prefix, and suffix records raise catchable
+  errors while documented valid aliases still work.
+- A deterministic 250-iteration joiner/emoji/escape corpus verifies wrap
+  idempotence, `wrap_words` round-trip agreement, truncate idempotence, and
+  per-line width bounds.
+
+## Verification
+
+- New joiner-base suite: 4/4 passing, exit 0.
+- Original `tests/cli_text_wrap_test.rb`: 25/25 passing, exit 0 (unchanged).
+- All prior canonical, Slice 2, Slice 3, Slice 4, and Slice 5 suites remain
+  passing.
+- `bash ops-core/verify.sh cli_text_wrap target-repo`: exit 0,
+  `[PASS] Package 'cli_text_wrap' passed delta verification (19 test file(s)).`
+- `cmp` confirms the canonical `.rbl` source and `.rb` mirror are identical;
+  `rb lint` reports no warnings for the source or the new test file.
+
+No core blocker was encountered: the package compiles and runs with Redblue
+v0.16.1, so no `[BLOCKED_BY_CORE]` entry is required.
+
+## Attribution
+
+Behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
 `textwrap` (MIT/Apache-2.0), Go `muesli/reflow/wordwrap` (MIT), npm `wordwrap`
 (MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
 original pure Redblue with no copied upstream source, C shims, FFI, native
@@ -477,6 +546,81 @@ also retained and passing.
 - All prior canonical, Slice 2, Slice 3, Slice 4, and Slice 5 suites remain
   passing.
 - `cmp` confirms the canonical `.rbl` source and `.rb` mirror are identical.
+
+No core blocker was encountered: the package compiles and runs with Redblue
+v0.16.1, so no `[BLOCKED_BY_CORE]` entry is required.
+
+## Attribution
+
+Follow-up behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
+`textwrap` (MIT/Apache-2.0), Go `muesli/reflow/wordwrap` (MIT), npm `wordwrap`
+(MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
+original pure Redblue with no copied upstream source, C shims, FFI, native
+extensions, placeholders, or external processes.
+
+# cli_text_wrap — Slice 3 Keycap / ZWJ Width Follow-up
+
+Package: `packages/cli_text_wrap` (pkg-cli-200)
+Concept: `cli_cli_text_wrap`
+
+Scope: additive follow-up hardening discovered by deterministic idempotence and
+width-bound fuzzing of grapheme clusters. Every earlier source file, test file,
+public function, constant, and behavior is preserved.
+
+## Defects
+
+- The combining enclosing keycap (`U+20E3`) unconditionally promoted the
+  preceding code point to two display columns. That is only correct for real
+  keycap bases (`#`, `*`, and `0`-`9`). Inputs such as `"a\u20e3b"` or a
+  whitespace base therefore measured one column too wide, so `wrap_text` split
+  fitting text and `truncate_text` shortened text that already fit.
+- A zero-width joiner (`U+200D`) extended a grapheme cluster into any following
+  non-control code point. A joiner before ordinary text such as `"a\u200db"`
+  created a two-column cluster that the long-word splitter could not break,
+  producing a line wider than the requested wrap width. Per the Unicode
+  grapheme rules, a joiner only continues a cluster into an Extended
+  Pictographic/emoji code point.
+
+## Source changes
+
+`src/cli_text_wrap.rbl` (mirrored byte-for-byte into `src/cli_text_wrap.rb`):
+
+- Added `_ctw_is_keycap_base`, which recognizes `#`, `*`, and ASCII digits.
+  `U+20E3` now widens a cluster to two columns only after one of those bases
+  (including a preceding variation selector), and stays zero-width after any
+  other code point.
+- `_ctw_cluster_end` now continues past a zero-width joiner only when the next
+  code point is an emoji base. The joiner still belongs to the preceding
+  cluster and remains zero-width, but ordinary text and control/escape starts
+  begin their own clusters. Real emoji ZWJ sequences (family, profession, skin
+  tone, variation selector) continue to render as a single two-column cluster.
+- No public signatures, return shapes, constants, or previously valid input
+  behaviors were removed or altered.
+
+## Tests
+
+New additive `tests/cli_text_wrap_slice3_keycap_zwj_test.rbl` (3 tests):
+
+- Enclosing keycaps after letters, separate combining marks and whitespace do
+  not inflate display width, while `#`, `*` and digit bases still measure two
+  columns and wrap on the expected boundary.
+- Joiners before ordinary text, controls and ANSI escapes end the cluster
+  without absorbing the next code point, while true emoji ZWJ sequences stay
+  intact and escapes remain atomic across wrapping.
+- A deterministic 300-iteration corpus over keycaps, joiners, controls, escapes,
+  wide text and combining marks verifies wrap idempotence, `wrap_words`
+  agreement, truncate idempotence, and per-line width bounds.
+
+## Verification
+
+- New keycap/ZWJ suite: 3/3 passing, exit 0.
+- Original `tests/cli_text_wrap_test.rb`: 25/25 passing, exit 0 (unchanged).
+- All prior canonical, Slice 2, Slice 3, Slice 4, and Slice 5 suites remain
+  passing.
+- `bash ops-core/verify.sh cli_text_wrap target-repo`: exit 0,
+  `[PASS] Package 'cli_text_wrap' passed delta verification (18 test file(s)).`
+- `cmp` confirms the canonical `.rbl` source and `.rb` mirror are identical;
+  `rb lint` reports no warnings.
 
 No core blocker was encountered: the package compiles and runs with Redblue
 v0.16.1, so no `[BLOCKED_BY_CORE]` entry is required.
