@@ -448,6 +448,44 @@ module math_decimal
         end
         give back _md_fail(label + " is not a decimal")
     end
+    to _md_rescale_record(record, places)
+        set md_rsc_scale to _md_require_scale(places)
+        set md_rsc_coefficient to _md_scalar_decimal(record.coefficient, "coefficient")
+        set md_rsc_text to decimal.to_text(md_rsc_coefficient)
+        set md_rsc_negative to no
+        if length(md_rsc_text) > 0 then
+            if text.slice(md_rsc_text, 0, 1) is "-" then
+                set md_rsc_negative to yes
+                set md_rsc_text to text.slice(md_rsc_text, 1, length(md_rsc_text) - 1)
+            end
+        end
+        if not _md_is_digits(md_rsc_text) then
+            give back _md_fail("coefficient must be a whole number")
+        end
+        set md_rsc_text to _md_leading_zero_strip(md_rsc_text)
+        if md_rsc_scale >= record.scale then
+            set md_rsc_text to md_rsc_text + _md_zeros(md_rsc_scale - record.scale)
+        else
+            set md_rsc_trim to record.scale - md_rsc_scale
+            set md_rsc_divisor to "1" + _md_zeros(md_rsc_trim)
+            set md_rsc_parts to _md_big_divmod(md_rsc_text, md_rsc_divisor)
+            set md_rsc_text to md_rsc_parts.quotient
+            if _md_big_compare(md_rsc_parts.remainder, _md_big_subtract(md_rsc_divisor, md_rsc_parts.remainder)) >= 0 then
+                set md_rsc_text to _md_big_add(md_rsc_text, "1")
+            end
+        end
+        set md_rsc_text to _md_leading_zero_strip(md_rsc_text)
+        if md_rsc_negative and md_rsc_text is not "0" then
+            set md_rsc_text to "-" + md_rsc_text
+        end
+        set md_rsc_decimal to nothing
+        try
+            set md_rsc_decimal to decimal.from_text(md_rsc_text)
+        catch problem
+            give back _md_fail("value exceeds the supported decimal range")
+        end
+        give back _md_make(md_rsc_decimal, md_rsc_scale)
+    end
     to _md_to_record(value)
         if is_record(value) then
             if _md_has(value, "coefficient") or _md_has(value, "units") or _md_has(value, "mantissa") then
@@ -485,8 +523,11 @@ module math_decimal
                 if type_of(value.value) is "decimal" then
                     if _md_has(value, "scale") then
                         set md_tr_value_scale to _md_require_scale(value.scale)
-                        set md_tr_value_coeff to math.round(value.value * _md_pow10(md_tr_value_scale))
-                        give back _md_make(md_tr_value_coeff, md_tr_value_scale)
+                        set md_tr_value_record to _md_parse_text(decimal.to_text(value.value))
+                        if md_tr_value_record is nothing then
+                            give back _md_fail("value exceeds the supported decimal range")
+                        end
+                        give back _md_rescale_record(md_tr_value_record, md_tr_value_scale)
                     end
                     give back _md_parse_text(decimal.to_text(value.value))
                 end
@@ -649,9 +690,7 @@ module math_decimal
     end
     to rescale_decimal(value, places)
         set md_rs_record to _md_require_record(value, "value")
-        set md_rs_scale to _md_require_scale(places)
-        set md_rs_coefficient to math.round(md_rs_record.value * _md_pow10(md_rs_scale))
-        give back _md_make(md_rs_coefficient, md_rs_scale)
+        give back _md_rescale_record(md_rs_record, places)
     end
     to round_decimal(value, places)
         give back rescale_decimal(value, places)

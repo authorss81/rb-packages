@@ -221,3 +221,94 @@ https://github.com/paupino/rust-decimal, and Go's `shopspring/decimal` package
 independently generated with Python's `decimal` module using `ROUND_HALF_UP`.
 This package remains an original pure Redblue implementation with no copied
 upstream source, no C/Rust shims, and no FFI.
+
+# math_decimal — Slice 2 Hardening Round 2 (auto-remediation)
+
+Package: `packages/math_decimal` (pkg-math-209)
+Concept: `math_math_decimal`
+
+Scope: re-verify the existing Slice 1–3 implementation with
+`ops-core/verify.sh`, add only non-destructive large-coefficient coverage, and
+confirm that no blocker remains. No production source, existing test, public
+API, manifest entry, or attribution was removed or changed.
+
+## Source review
+
+No source change was required. The existing source already validates malformed
+records and helper arguments, rejects scale/precision overflow, rounds division
+and formatting half away from zero, and preserves scale for addition,
+subtraction, and multiplication. A fresh differential sweep of 553 generated
+addition, subtraction, multiplication, division, formatting, and rescale cases
+with coefficients up to 34 digits matched Python's `decimal` module with
+`ROUND_HALF_UP`; the sweep found no package defect. Operands were supplied as
+text coefficients so the Redblue numeric-literal safe-integer limit could not
+mask package behaviour.
+
+## Added test suite
+
+- `tests/math_decimal_slice2_large_coefficient_test.rbl` — 6 tests with 73
+  frozen large-coefficient expectations: exact 20–30 digit addition/subtraction,
+  multiplication including maximum-scale trailing-zero trimming, division
+  rounding at 0/1/2/4/18 places, format/rescale padding and rounding carries,
+  oversized-coefficient rejection, and recovery after a rejected overflow.
+  Vectors were generated independently with Python `decimal`/`ROUND_HALF_UP`
+  and use text coefficients to avoid IEEE-754 literal loss above 2^53.
+
+## Verification
+
+- `bash ops-core/verify.sh math_decimal target-repo` (from the ops workspace
+  root): exit 0, `[PASS] Package 'math_decimal' passed delta verification
+  (19 test file(s))`.
+- `rb test tests/math_decimal_slice2_large_coefficient_test.rbl`: 6/6 passing.
+- `rb lint` and `rb format --check` on the new suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# math_decimal — Slice 2 Hardening Round 3 (auto-remediation)
+
+Package: `packages/math_decimal` (pkg-math-209)
+Concept: `math_math_decimal`
+
+Scope: continue the non-destructive Slice 2 edge-case and failure-path
+hardening. Every existing source file, public API, test file, manifest entry,
+and attribution is preserved. The package remains pure Redblue with no C/Rust
+FFI, native shims, external processes, placeholders, or TODOs.
+
+## Source changes
+
+- Added `_md_rescale_record()`, a coefficient-digit rescale path shared by
+  `rescale_decimal()`, `round_decimal()`, and `{value: decimal, scale: N}`
+  record construction. It pads or rounds the signed coefficient directly with
+  the existing validated big-integer helpers instead of multiplying the decimal
+  value by a power of ten.
+- Increasing the scale now appends exact zeros to the coefficient text, so a
+  representable fixed-scale result does not depend on an intermediate decimal
+  multiplication. Reducing the scale divides the coefficient digits and rounds
+  the remainder half away from zero, preserving negative sign and normalizing
+  signed zero.
+- Padding that would require a coefficient above the host decimal's signed
+  128-bit range raises the package's catchable overflow error, and
+  `parse_decimal({value: ..., scale: ...})` continues to return `nothing` for
+  that unrepresentable record. Valid results and error semantics are otherwise
+  unchanged.
+- `src/math_decimal.rb` remains a byte-for-byte mirror of the canonical
+  `src/math_decimal.rbl`.
+
+## Added test suite
+
+- `tests/math_decimal_slice2_rescale_boundary_test.rbl` — 6 tests with frozen
+  Python `decimal`/`ROUND_HALF_UP` vectors covering exact large-coefficient
+  scale padding, canonical versus fixed text, negative values, coefficient and
+  value-plus-scale record forms, half-away-from-zero reduction, the signed
+  128-bit coefficient boundary, agreement between `rescale_decimal` and
+  `format_decimal` across all 19 target scales, idempotent rescaling, rejected
+  padding overflow, and recovery after rejection.
+
+## Verification
+
+- `bash ops-core/verify.sh math_decimal target-repo` (from the ops workspace
+  root): exit 0, `[PASS] Package 'math_decimal' passed delta verification
+  (20 test file(s))`.
+- `rb test tests/math_decimal_slice2_rescale_boundary_test.rbl`: 6/6 passing.
+- `rb lint` and `rb format --check` on the canonical source, the `.rb` mirror,
+  and the new suite: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
