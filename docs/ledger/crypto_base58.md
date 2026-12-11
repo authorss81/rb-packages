@@ -1,6 +1,7 @@
 # crypto_base58 — Slice 2 and 3 Hardening Ledger
 
-Package: `packages/crypto_base58` (pkg-crypto-211)
+Package: `packages/crypto_base58` (pkg-crypto-211; Slice 3 edge hardening for
+pkg-crypto-221)
 Concept: `crypto_crypto_base58`
 Scope: Slice 2 hardening (edge cases, malformed inputs, specification
 compliance, and stress coverage). The original public API, manifest, README
@@ -127,6 +128,13 @@ Canonical `.rbl` suites:
   inputs, canonical single-alphabet-symbol round trips, encoder caller-list
   immutability, Base58Check prefix truncation below the checksum size, and the
   exact 4,160-character decoder ceiling with one-over rejection.
+- `tests/crypto_base58_slice3_edge_hardening_test.rbl` (8 tests): explicit
+  `nothing`/automatic mode behavior, hostile and overlong output-mode
+  arguments, error recovery across repeated failures, the exact 3,000-byte
+  text encoder ceiling with one-over rejection, every corrupted checksum byte
+  of an empty-payload Base58Check value, exhaustive single-symbol mutation of
+  a checksum-only value, alphabet closure of encoder output, and independence
+  of repeated decoder byte lists.
 
 One malformed hardening vector (`[0OIl]`) was corrected to the quoted string
 `["0OIl"]` so the file parses and the intended hostile-container assertion
@@ -161,12 +169,13 @@ rb test packages/crypto_base58/tests/crypto_base58_slice2_boundary_vectors_test.
 rb test packages/crypto_base58/tests/crypto_base58_slice2_property_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice3_hardening_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice3_extra_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice3_edge_hardening_test.rbl
 ops-core/verify.sh crypto_base58 "$PWD/target-repo"
 ```
 
-Result: 121 tests total (31 original + 90 canonical `.rbl` tests across 18
-files), all passing; delta verification exits 0 over 18 test files. No
-`[BLOCKED_BY_CORE]` items were encountered.
+Result: 129 tests total (31 original + 98 canonical `.rbl` tests across 19
+files), all passing; every test file exits 0. No `[BLOCKED_BY_CORE]` items were
+encountered.
 
 ## Attribution
 

@@ -209,7 +209,12 @@ deterministic mixed-payload stress sweep. An extra Slice 3 suite pins
 empty-output agreement across modes, UTF-8 text/byte equivalence for multi-byte
 and emoji inputs, canonical single-symbol round trips, encoder caller-list
 immutability, Base58Check prefix truncation, and the exact decoder character
-ceiling with one-over rejection.
+ceiling with one-over rejection. A final edge-hardening suite pins explicit
+`nothing`/automatic output modes, hostile and overlong mode arguments, error
+recovery across repeated failures, the exact 3,000-byte text ceiling, every
+corrupted checksum byte of the empty-payload value, every single-symbol
+mutation of a checksum-only value, alphabet closure of encoder output, and
+independence of repeated decoder byte lists.
 
 ```sh
 rb test packages/crypto_base58/tests/crypto_base58_test.rb
@@ -231,5 +236,6 @@ rb test packages/crypto_base58/tests/crypto_base58_slice2_boundary_vectors_test.
 rb test packages/crypto_base58/tests/crypto_base58_slice2_property_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice3_hardening_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice3_extra_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice3_edge_hardening_test.rbl
 ops-core/verify.sh crypto_base58
 ```
