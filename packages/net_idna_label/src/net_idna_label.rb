@@ -117,7 +117,8 @@ module net_idna_label
     to idn_is_ascii_text(iat_text)
         set iat_index to 0
         while iat_index < length(iat_text)
-            if idn_char_code(text.slice(iat_text, iat_index, 1)) >= 128 then
+            set iat_code to idn_char_code(text.slice(iat_text, iat_index, 1))
+            if iat_code < 0 or iat_code >= 128 then
                 give back no
             end
             set iat_index to iat_index + 1
@@ -264,7 +265,7 @@ module net_idna_label
 
     to idn_all_ascii_codepoints(aac_codepoints)
         for each aac_code in aac_codepoints
-            if aac_code >= 128 then
+            if aac_code < 0 or aac_code >= 128 then
                 give back no
             end
         end
@@ -663,6 +664,12 @@ module net_idna_label
         set pe_output to []
         set pe_basic to 0
         for each pe_code in pe_codepoints
+            if pe_code < 0 or pe_code > 1114111 then
+                give back nothing
+            end
+            if pe_code >= 55296 and pe_code <= 57343 then
+                give back nothing
+            end
             if pe_code < 128 then
                 set pe_output to push(pe_output, pe_code)
                 set pe_basic to pe_basic + 1

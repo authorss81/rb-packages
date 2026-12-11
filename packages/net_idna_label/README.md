@@ -139,13 +139,18 @@ rb test tests/net_idna_label_slice2_property_invariant_test.rbl
 rb test tests/net_idna_label_slice3_spec_compliance_test.rbl
 rb test tests/net_idna_label_slice3_malformed_test.rbl
 rb test tests/net_idna_label_slice3_stress_test.rbl
+rb test tests/net_idna_label_slice3_extra_hardening_test.rbl
 ```
 
 The Slice 3 suites add RFC 3492 / UTS46 vector coverage, exact 63-octet label
 and 253-octet hostname boundaries, canonical A-label case folding, malformed
 non-text/structural/A-label inputs, compatibility and control code points, bidi
 numeral direction rules, and deterministic length/label-sweep invariants. They
-are additive and do not change any public API or earlier expectation.
+are additive and do not change any public API or earlier expectation. The extra
+hardening suite widens script and digit-script coverage, pins case-folding
+exceptions (Deseret, Cherokee, Georgian, Armenian, Greek, sharp S), scans every
+Unicode noncharacter and private-use boundary, and sweeps deterministic
+malformed A-label payloads through all four public entry points.
 
 ## License
 
