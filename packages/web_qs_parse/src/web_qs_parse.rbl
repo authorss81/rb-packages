@@ -481,9 +481,13 @@ module web_qs_parse
                     set sp_parent to _qs_get_path(root, sp_prefix)
                     if sp_parent is nothing then
                         set sp_parent to _qs_new_container(sp_key)
-                    else if not is_record(sp_parent) and not is_list(sp_parent) then
+                else if not is_record(sp_parent) and not is_list(sp_parent) then
+                    if sp_key is "" then
+                        set sp_parent to [sp_parent]
+                    else
                         set sp_parent to _qs_new_container(sp_key)
                     end
+                end
                 end
             end
             set sp_combine to no
@@ -613,7 +617,7 @@ module web_qs_parse
         give back yes
     end
 
-    to _qs_entries_from_single(value)
+    to _qs_entries_from_single(value, separator)
         if value is nothing then
             give back []
         end
@@ -624,7 +628,7 @@ module web_qs_parse
         end
         if is_text(value) then
             set efs_entries to []
-            for each efs_pair in _qs_parse_pairs(value, "&", yes)
+            for each efs_pair in _qs_parse_pairs(value, separator, yes)
                 set efs_entries to push(efs_entries, {key: efs_pair[0], value: efs_pair[1]})
             end
             give back efs_entries
@@ -711,7 +715,7 @@ module web_qs_parse
                     end
                 end
             else
-                set ctr_part to _qs_entries_to_record(_qs_entries_from_single(ctr_item), max_index)
+                set ctr_part to _qs_entries_to_record(_qs_entries_from_single(ctr_item, "&"), max_index)
                 set ctr_result to _qs_merge_records(ctr_result, ctr_part, max_index)
             end
         end
