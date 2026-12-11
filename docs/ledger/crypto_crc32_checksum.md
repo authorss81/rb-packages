@@ -111,7 +111,7 @@ Existing suites (preserved unchanged, 102 tests):
   chunks; empty-input verification across every algorithm; and alias-family
   separation.
 
-New Slice 3 suites (canonical `.rbl`, 41 tests):
+New Slice 3 suites (canonical `.rbl`, 45 tests):
 
 - `tests/crypto_crc32_checksum_slice3_edge_cases_test.rbl` — 9 tests:
   all 256 byte values in plain and decimal form across every hash; a 12-entry
@@ -172,16 +172,31 @@ New Slice 3 suites (canonical `.rbl`, 41 tests):
   finalized initial checksums, including two-chunk streaming with and without
   explicit state; plus separator-mixed ISO-HDLC and iSCSI alias spellings in
   lower- and uppercase across `crc32_hex` and `crc32_verify`.
+- `tests/crypto_crc32_checksum_slice3_fuzz_test.rbl` — 2 tests: an independent
+  Python-generated deterministic payload matrix (empty through 333 bytes, with
+  arbitrary finalized initial checksums) checked against zlib CRC-32, zlib
+  Adler-32, table-driven CRC-32C, and FNV-1a 64 references, including
+  five-way uneven streaming, initial/algorithm argument-order symmetry,
+  CRC-32C verification, and FNV-1a verification; plus explicit-state
+  Castagnoli streaming in seven-byte pieces and uppercased one-shot hex.
+- `tests/crypto_crc32_checksum_slice3_text_differential_test.rbl` — 2 tests:
+  an independently generated UTF-8 text matrix spanning empty, ASCII, Latin-1,
+  Japanese, Cyrillic, Greek, supplementary-plane emoji, control-character, and
+  mixed-script payloads checked against zlib CRC-32, zlib Adler-32,
+  table-driven CRC-32C, and FNV-1a 64 references across all verifier families
+  and explicit `bytes.from_text` conversion; plus per-character streaming
+  through both running checksums and explicit state records, including empty
+  chunks and byte-length metadata.
 
 The cap-sized hashing stress cases live in separate files so each one stays
 inside the fixed interpreter step budget.
 
 ## Verification
 
-- `rb test` for all 19 test files: 143/143 passing, exit 0.
+- `rb test` for all 21 test files: 147/147 passing, exit 0.
 - `rb lint` passes for the source and the new Slice 3 test files.
 - `bash ops-core/verify.sh crypto_crc32_checksum ./target-repo` (run from the
-  ops workspace) exits 0 for all 19 test files.
+  ops workspace) exits 0 for all 21 test files.
 
 ## Known limitation (non-blocking)
 
