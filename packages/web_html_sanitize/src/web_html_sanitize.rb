@@ -190,8 +190,66 @@ module web_html_sanitize
         ["ucirc;", "û"], ["ucirc", "û"], ["ugrave;", "ù"], ["ugrave", "ù"],
         ["uml;", "¨"], ["uml", "¨"], ["uuml;", "ü"], ["uuml", "ü"],
         ["vert;", "|"], ["vert", "|"], ["yacute;", "ý"], ["yacute", "ý"],
-        ["yen;", "¥"], ["yen", "¥"], ["yuml;", "ÿ"], ["yuml", "ÿ"]
+        ["yen;", "¥"], ["yen", "¥"], ["yuml;", "ÿ"], ["yuml", "ÿ"],
+        // The remaining ISO-8859-1 legacy references and the HTML 4
+        // constants below are required for longest-match decoding. Without
+        // them, names such as &sup1; would incorrectly fall back to a shorter
+        // prefix (&sup;) and decode as the wrong symbol.
+        ["eth;", "ð"], ["eth", "ð"], ["thorn;", "þ"], ["thorn", "þ"],
+        ["iquest;", "¿"], ["iquest", "¿"], ["macr;", "¯"], ["macr", "¯"],
+        ["sup1;", "¹"], ["sup1", "¹"], ["sup2;", "²"], ["sup2", "²"],
+        ["sup3;", "³"], ["sup3", "³"],
+        ["Alpha;", "Α"], ["Beta;", "Β"], ["Gamma;", "Γ"], ["Delta;", "Δ"],
+        ["Epsilon;", "Ε"], ["Zeta;", "Ζ"], ["Eta;", "Η"], ["Theta;", "Θ"],
+        ["Iota;", "Ι"], ["Kappa;", "Κ"], ["Lambda;", "Λ"], ["Mu;", "Μ"],
+        ["Nu;", "Ν"], ["Xi;", "Ξ"], ["Omicron;", "Ο"], ["Pi;", "Π"],
+        ["Rho;", "Ρ"], ["Sigma;", "Σ"], ["Tau;", "Τ"], ["Upsilon;", "Υ"],
+        ["Phi;", "Φ"], ["Chi;", "Χ"], ["Psi;", "Ψ"], ["Omega;", "Ω"],
+        ["alpha;", "α"], ["beta;", "β"], ["gamma;", "γ"], ["delta;", "δ"],
+        ["epsilon;", "ε"], ["zeta;", "ζ"], ["eta;", "η"], ["theta;", "θ"],
+        ["iota;", "ι"], ["kappa;", "κ"], ["lambda;", "λ"], ["mu;", "μ"],
+        ["nu;", "ν"], ["xi;", "ξ"], ["omicron;", "ο"], ["pi;", "π"],
+        ["rho;", "ρ"], ["sigmaf;", "ς"], ["sigma;", "σ"], ["tau;", "τ"],
+        ["upsilon;", "υ"], ["phi;", "φ"], ["chi;", "χ"], ["psi;", "ψ"],
+        ["omega;", "ω"], ["thetasym;", "ϑ"], ["upsih;", "ϒ"], ["piv;", "ϖ"],
+        ["oline;", "‾"], ["frasl;", "⁄"], ["weierp;", "℘"], ["image;", "ℑ"],
+        ["real;", "ℜ"], ["alefsym;", "ℵ"], ["crarr;", "↵"], ["lArr;", "⇐"],
+        ["uArr;", "⇑"], ["rArr;", "⇒"], ["dArr;", "⇓"], ["hArr;", "⇔"],
+        ["nabla;", "∇"], ["ni;", "∋"], ["prop;", "∝"], ["ang;", "∠"],
+        ["and;", "∧"], ["sim;", "∼"], ["cong;", "≅"], ["asymp;", "≈"],
+        ["nsub;", "⊄"], ["nsup;", "⊅"], ["sube;", "⊆"], ["supe;", "⊇"],
+        ["nsube;", "⊈"], ["nsupe;", "⊉"], ["subset;", "⊂"], ["supset;", "⊃"],
+        ["subseteq;", "⊆"], ["supseteq;", "⊇"], ["subsetneq;", "⊊"],
+        ["supsetneq;", "⊋"], ["oplus;", "⊕"], ["otimes;", "⊗"], ["perp;", "⊥"],
+        ["sdot;", "⋅"], ["lceil;", "⌈"], ["rceil;", "⌉"], ["lfloor;", "⌊"],
+        ["rfloor;", "⌋"], ["lang;", "⟨"], ["rang;", "⟩"], ["loz;", "◊"],
+        ["centerdot;", "·"], ["copysr;", "℗"], ["parallel;", "∥"],
+        ["divideontimes;", "⋇"]
     ]
+
+    // HTML only honors a semicolon-less named reference for this legacy set.
+    // Keeping the list explicit lets the decoder reject unknown terminated
+    // names (such as &sup9;) instead of falling back to a non-legacy prefix.
+    constant WHS_LEGACY_NAMED to [
+        "AElig", "AMP", "Aacute", "Acirc", "Agrave", "Aring", "Atilde", "Auml",
+        "COPY", "Ccedil", "ETH", "Eacute", "Ecirc", "Egrave", "Euml", "GT",
+        "Iacute", "Icirc", "Igrave", "Iuml", "LT", "Ntilde", "Oacute", "Ocirc",
+        "Ograve", "Oslash", "Otilde", "Ouml", "QUOT", "REG", "THORN", "Uacute",
+        "Ucirc", "Ugrave", "Uuml", "Yacute", "aacute", "acirc", "acute",
+        "aelig", "agrave", "amp", "aring", "atilde", "auml", "brvbar",
+        "ccedil", "cedil", "cent", "copy", "curren", "deg", "divide", "eacute",
+        "ecirc", "egrave", "eth", "euml", "frac12", "frac14", "frac34", "gt",
+        "iacute", "icirc", "iexcl", "igrave", "iquest", "iuml", "laquo", "lt",
+        "macr", "micro", "middot", "nbsp", "not", "ntilde", "oacute", "ocirc",
+        "ograve", "ordf", "ordm", "oslash", "otilde", "ouml", "para",
+        "plusmn", "pound", "quot", "raquo", "reg", "sect", "shy", "sup1",
+        "sup2", "sup3", "szlig", "thorn", "times", "uacute", "ucirc", "ugrave",
+        "uml", "uuml", "yacute", "yen", "yuml"
+    ]
+
+    // Historical compatibility aliases accepted without a semicolon by this
+    // package even though the HTML standard requires the terminator for them.
+    constant WHS_BARE_NAMED to ["apos", "colon"]
 
     // ---------------------------------------------------------------- basics
 
@@ -406,7 +464,7 @@ module web_html_sanitize
         give back _whs_utf8_text(codepoint)
     end
 
-    to _whs_numeric_entity(source, amp_index)
+    to _whs_numeric_entity(source, amp_index, attribute_mode)
         set whs_ne_total to length(source)
         set whs_ne_index to amp_index + 1
         if whs_ne_index >= whs_ne_total then
@@ -463,6 +521,22 @@ module web_html_sanitize
         if whs_ne_overflow then
             give back {value: WHS_REPLACEMENT, stop: whs_ne_index}
         end
+        // attribute escape_attr serializes ASCII controls as numeric
+        // references. Preserve those controls when the reference is read back
+        // in an attribute so a second sanitize pass is byte-identical. URL
+        // checks still remove control bytes before looking at the scheme, and
+        // text-mode decoding keeps its established drop behavior.
+        if attribute_mode then
+            if whs_ne_value >= 1 and whs_ne_value <= 8 then
+                give back {value: _whs_utf8_text(whs_ne_value), stop: whs_ne_index}
+            end
+            if whs_ne_value is 11 or whs_ne_value is 127 then
+                give back {value: _whs_utf8_text(whs_ne_value), stop: whs_ne_index}
+            end
+            if whs_ne_value >= 14 and whs_ne_value <= 31 then
+                give back {value: _whs_utf8_text(whs_ne_value), stop: whs_ne_index}
+            end
+        end
         give back {value: _whs_codepoint_text(whs_ne_value), stop: whs_ne_index}
     end
 
@@ -485,7 +559,7 @@ module web_html_sanitize
         give back nothing
     end
 
-    to _whs_named_entity(source, amp_index)
+    to _whs_named_entity(source, amp_index, attribute_mode)
         set whs_ename_total to length(source)
         set whs_ename_after to amp_index + 1
         set whs_ename_run to 0
@@ -500,9 +574,11 @@ module web_html_sanitize
             give back nothing
         end
         set whs_ename_available to whs_ename_run
+        set whs_ename_terminated to no
         if whs_ename_after + whs_ename_available < whs_ename_total then
             if text.slice(source, whs_ename_after + whs_ename_available, 1) is ";" then
                 set whs_ename_available to whs_ename_available + 1
+                set whs_ename_terminated to yes
             end
         end
         set whs_ename_length to whs_ename_available
@@ -510,14 +586,48 @@ module web_html_sanitize
             set whs_ename_candidate to text.slice(source, whs_ename_after, whs_ename_length)
             set whs_ename_value to _whs_named_lookup(whs_ename_candidate)
             if whs_ename_value is not nothing then
-                give back {value: whs_ename_value, stop: whs_ename_after + whs_ename_length}
+                if text.slice(whs_ename_candidate, whs_ename_length - 1, 1) is not ";" then
+                    // A terminated name only falls back to a shorter prefix
+                    // when that prefix is a genuine legacy reference. Without
+                    // this guard an unknown name such as &sup9; would be
+                    // rewritten as &sup; plus "9;", which is not HTML.
+                    if whs_ename_terminated then
+                        if _whs_list_has(WHS_LEGACY_NAMED, whs_ename_candidate) is no then
+                            set whs_ename_value to nothing
+                        end
+                    else if _whs_list_has(WHS_LEGACY_NAMED, whs_ename_candidate) is no and _whs_list_has(WHS_BARE_NAMED, whs_ename_candidate) is no then
+                        // Bare non-legacy names such as &bull or &sup are
+                        // literal in HTML; only the documented compatibility
+                        // aliases and the legacy set may omit the semicolon.
+                        set whs_ename_value to nothing
+                    end
+                end
+            end
+            if whs_ename_value is not nothing then
+                set whs_ename_stop to whs_ename_after + whs_ename_length
+                // In attribute values the HTML tokenizer does not honor a
+                // semicolon-less legacy named reference when the following
+                // character is alphanumeric or "=". Keeping such input literal
+                // matches browsers and prevents query strings like "&copy=2"
+                // from being silently rewritten.
+                if attribute_mode then
+                    if text.slice(whs_ename_candidate, whs_ename_length - 1, 1) is not ";" then
+                        if whs_ename_stop < whs_ename_total then
+                            set whs_ename_next to text.slice(source, whs_ename_stop, 1)
+                            if _whs_is_entity_char(whs_ename_next) or whs_ename_next is "=" then
+                                give back nothing
+                            end
+                        end
+                    end
+                end
+                give back {value: whs_ename_value, stop: whs_ename_stop}
             end
             set whs_ename_length to whs_ename_length - 1
         end
         give back nothing
     end
 
-    to _whs_unescape(value)
+    to _whs_unescape(value, attribute_mode)
         // Most text has no character references; return it without walking a
         // character at a time. When an ampersand exists the reference scanner
         // below handles it.
@@ -535,9 +645,9 @@ module web_html_sanitize
                 set whs_unescape_entity to nothing
                 if whs_unescape_index + 1 < length(value) then
                     if text.slice(value, whs_unescape_index + 1, 1) is "#" then
-                        set whs_unescape_entity to _whs_numeric_entity(value, whs_unescape_index)
+                        set whs_unescape_entity to _whs_numeric_entity(value, whs_unescape_index, attribute_mode)
                     else
-                        set whs_unescape_entity to _whs_named_entity(value, whs_unescape_index)
+                        set whs_unescape_entity to _whs_named_entity(value, whs_unescape_index, attribute_mode)
                     end
                 end
                 if whs_unescape_entity is nothing then
@@ -1272,7 +1382,7 @@ module web_html_sanitize
                             set whs_ro_output to whs_ro_output + " " + whs_ro_attr
                         end
                     else
-                        set whs_ro_decoded to _whs_unescape(whs_ro_entry.value)
+                        set whs_ro_decoded to _whs_unescape(whs_ro_entry.value, yes)
                         if _whs_is_url_attr(whs_ro_attr) then
                             set whs_ro_url_ok to no
                             if whs_ro_attr is "srcset" or whs_ro_attr is "imagesrcset" then
@@ -1454,7 +1564,7 @@ module web_html_sanitize
                     set whs_san_run to text.slice(whs_san_tail, 0, whs_san_next_lt)
                     set whs_san_index to whs_san_index + whs_san_next_lt
                 end
-                set whs_san_output to whs_san_output + _whs_escape_text(_whs_unescape(whs_san_run))
+                set whs_san_output to whs_san_output + _whs_escape_text(_whs_unescape(whs_san_run, no))
             else
                 if _whs_slice(whs_san_source, whs_san_index, 4) is "<!--" then
                     set whs_san_index to _whs_skip_comment(whs_san_source, whs_san_index)
@@ -1473,7 +1583,7 @@ module web_html_sanitize
                         set whs_san_output to whs_san_output + "&lt;"
                         set whs_san_index to whs_san_index + 1
                     else if _whs_has_field(whs_san_close, "unterminated") then
-                        set whs_san_output to whs_san_output + _whs_escape_text(_whs_unescape(_whs_slice(whs_san_source, whs_san_index, whs_san_total - whs_san_index)))
+                        set whs_san_output to whs_san_output + _whs_escape_text(_whs_unescape(_whs_slice(whs_san_source, whs_san_index, whs_san_total - whs_san_index), no))
                         set whs_san_index to whs_san_total
                     else
                         set whs_san_close_name to lowercase(whs_san_close.name)
@@ -1493,7 +1603,7 @@ module web_html_sanitize
                         // No terminator exists for this tag, so no later "<"
                         // can begin a complete tag either. Escape the remaining
                         // input in one pass to keep malformed input linear.
-                        set whs_san_output to whs_san_output + _whs_escape_text(_whs_unescape(_whs_slice(whs_san_source, whs_san_index, whs_san_total - whs_san_index)))
+                        set whs_san_output to whs_san_output + _whs_escape_text(_whs_unescape(_whs_slice(whs_san_source, whs_san_index, whs_san_total - whs_san_index), no))
                         set whs_san_index to whs_san_total
                     else
                         set whs_san_open_name to lowercase(whs_san_open.name)
@@ -1592,7 +1702,7 @@ module web_html_sanitize
         end
         set whs_strip_decode to _whs_option(options, ["decode_entities", "decode", "unescape"], yes)
         if _whs_is_yes(whs_strip_decode) then
-            give back _whs_unescape(whs_strip_output)
+            give back _whs_unescape(whs_strip_output, no)
         end
         give back whs_strip_output
     end

@@ -1,8 +1,9 @@
-# web_html_sanitize — Slice 2 Hardening Ledger
+# web_html_sanitize — Hardening Ledger
 
 Package: `packages/web_html_sanitize` (pkg-web-204)
 Concept: `web_web_html_sanitize`
-Scope: Slice 2 hardening of the existing pure Redblue allowlist HTML sanitizer.
+Scope: Slice 2 and specification-edge hardening of the existing pure Redblue
+allowlist HTML sanitizer.
 All existing public APIs (`sanitize_html`, `strip_tags`, `escape_attr`,
 `allow_tag`) and every existing test file are preserved. No FFI shims, host
 calls, placeholders or TODOs are used.
@@ -12,10 +13,28 @@ calls, placeholders or TODOs are used.
 Canonical `src/web_html_sanitize.rbl` and the byte-identical `.rb` compatibility
 copy contain the hardened implementation:
 
-- Existing allowlist behavior, entity handling, URL-scheme filtering, data URL
-  raster-image allowlisting, `srcset`/`imagesrcset` candidate parsing, `ping`
-  URL-list parsing, namespaced URL attributes, option coercion and error paths
-  are unchanged.
+- Existing allowlist behavior, URL-scheme filtering, data URL raster-image
+  allowlisting, `srcset`/`imagesrcset` candidate parsing, `ping` URL-list
+  parsing, namespaced URL attributes, option coercion and error paths are
+  unchanged.
+- Named references now cover the complete ISO-8859-1 legacy set and the HTML 4
+  Greek, punctuation, arrow, mathematical, set, and geometric constants,
+  including `eth`, `thorn`, `iquest`, `macr`, and `sup1`–`sup3`. Lookup uses
+  the tokenizer's longest-match rule and follows its attribute-context rule: a
+  semicolon-less reference in an attribute value stays literal when the next
+  character is alphanumeric or `=`. Query strings such as
+  `href="/q?a=1&copy=2"` are therefore not silently rewritten, while
+  terminated references (`&copy;`) and text-mode legacy references keep
+  decoding as before. Bare non-legacy names stay literal, and unknown
+  terminated names no longer fall back to a shorter non-legacy prefix, so
+  `&sup9;` stays literal while `&sup1;` decodes to `¹`. The documented
+  `apos`/`colon` compatibility aliases still decode without a semicolon.
+- Numeric references to ASCII control bytes that `escape_attr` serializes as
+  numeric references are preserved when decoded back in an attribute. URL
+  checks still strip controls before examining the scheme, and text-mode
+  decoding keeps its established drop behavior. This makes escaped attribute
+  output byte-identical across repeated sanitize passes for bytes such as
+  U+0001, U+000B, U+001F, and U+007F.
 - Open-tag name scanning stops at the first character that can never belong to
   a tag name. Invalid names are rejected immediately instead of scanning the
   rest of the input, keeping adversarial runs of malformed `<` fragments linear.
@@ -52,7 +71,7 @@ copy contain the hardened implementation:
 
 ## Tests
 
-Eleven suites (164 tests) are kept and extended; no previous test was deleted:
+Thirteen suites (184 tests) are kept and extended; no previous test was deleted:
 
 - `tests/web_html_sanitize_test.rb` (26 tests): original nominal suite.
 - `tests/web_html_sanitize_slice2_hardening_test.rbl` (22 tests).
@@ -77,17 +96,34 @@ Eleven suites (164 tests) are kept and extended; no previous test was deleted:
   attributes, `strip_tags` decoding/raw-text edges, `allow_tag` boundaries,
   catchable error paths, idempotence, bounded stress across the new parser
   paths, and an additional XSS payload battery.
+- `tests/web_html_sanitize_slice2_final_edge_test.rbl` (13 tests):
+  attribute-context legacy named references, terminated and text-mode entity
+  boundaries, numeric references in attributes and URLs, quoted raw-text
+  terminators, raw close boundaries and nested drop containers, `srcset` data
+  candidates with embedded commas, duplicate attributes, comments/declarations
+  around dangerous content, delimiter and control-byte escaping,
+  custom-allowlist shapes, idempotence, and bounded stress on the new paths.
+- `tests/web_html_sanitize_slice3_spec_entities_test.rbl` (7 tests): missing
+  ISO-8859-1 legacy references with and without semicolons, HTML 4
+  Greek/symbol constants, longest-match decoding for names such as `&sup1;`
+  that share a legacy prefix, literal bare non-legacy names and unknown
+  terminated names, attribute-context preservation, `strip_tags` decoding,
+  and idempotent repeated sanitizing under bounded stress.
 
 ## Verification
 
 - `bash /home/runner/work/rb-packages-ops/rb-packages-ops/ops-core/verify.sh web_html_sanitize target-repo`
   (run from `rb-packages-ops`): exit 0,
-  `[PASS] Package 'web_html_sanitize' passed delta verification (11 test file(s)).`
-  with 164/164 tests passing.
+  `[PASS] Package 'web_html_sanitize' passed delta verification (13 test file(s)).`
+  with 184/184 tests passing.
 - `rb lint packages/web_html_sanitize/src/web_html_sanitize.rbl` exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_realworld_test.rbl`
   exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_spec_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_final_edge_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_spec_entities_test.rbl`
   exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
