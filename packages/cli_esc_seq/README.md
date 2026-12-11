@@ -114,6 +114,8 @@ rb test tests/cli_esc_seq_slice2_edgecases_test.rbl
 rb test tests/cli_esc_seq_slice2_c1_abort_test.rbl
 rb test tests/cli_esc_seq_slice2_matrix_test.rbl
 rb test tests/cli_esc_seq_slice2_fuzz_test.rbl
+rb test tests/cli_esc_seq_slice3_test.rbl
+rb test tests/cli_esc_seq_slice3_hardening_test.rbl
 ```
 
 The original `.rb` suite is preserved unchanged. The canonical `.rbl` suite
@@ -165,3 +167,11 @@ covers nominal, edge, and failure behavior. The Slice 2 suites add:
   terminators, DEL, NUL and Unicode, plus package-prefixed error assertions for
   every public function and out-of-range boundary checks for the internal skip
   helpers.
+
+The Slice 3 suites add empty/bare-introducer atoms, standalone C0/DEL/ST
+classification, every printable ESC tail and DEL/NUL preservation, every C1
+code with preceding text, exact split token layout, byte-prefix truncation
+sweeps, `has_ansi`/`strip_ansi` equivalence, every CSI final byte under
+representative parameter sets in ESC and C1 forms, 3,000 real-world spans plus
+5,000 residual C1 controls, and diff/progress/clipboard/title/sixel/cursor/
+hyperlink transcripts.

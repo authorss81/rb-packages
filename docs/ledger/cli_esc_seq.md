@@ -1,14 +1,17 @@
-# cli_esc_seq — Slice 2 Hardening Ledger
+# cli_esc_seq — Slice 3 Hardening Ledger
 
-Package: `packages/cli_esc_seq` (pkg-cli-214)
+Package: `packages/cli_esc_seq` (pkg-cli-224)
 Concept: `cli_cli_esc_seq`
 
-Scope: Slice 2 hardening for edge cases, malformed inputs, ECMA-48 / xterm
+Scope: Slice 3 hardening for edge cases, malformed inputs, ECMA-48 / xterm
 specification compliance, and bounded stress testing. All existing public APIs
-(`strip_ansi`, `has_ansi`, `split_ansi`, `ansi_length`) and the original 30
-tests in `tests/cli_esc_seq_test.rb` are preserved unchanged. The package stays
-pure Redblue with no FFI, native shims, external processes, or placeholder
-markers.
+(`strip_ansi`, `has_ansi`, `split_ansi`, `ansi_length`) and every existing
+Slice 1/2 test are preserved unchanged. The package stays pure Redblue with no
+FFI, native shims, external processes, or placeholder markers.
+
+The Slice 2 implementation already handles the documented escape families and
+malformed-input invariants; Slice 3 adds a further adversarial test layer and
+does not weaken or remove any existing source or test.
 
 ## Layout changes
 
@@ -138,8 +141,26 @@ Original `tests/cli_esc_seq_test.rb` (30 tests) is untouched and passes.
   package-prefixed error contract for every public function and out-of-range
   safety of the internal skip helpers.
 
+## Slice 3 tests
+
+- `tests/cli_esc_seq_slice3_test.rbl` (14 tests): exhaustive lone-ESC tails,
+  every standalone byte, all CSI final/parameter/intermediate bytes, ESC
+  designation finals, cross-family terminators, CAN/SUB cancellation, nested
+  introducers, deterministic fuzzing, 2,000-span stress, catchable errors and
+  real terminal captures.
+- `tests/cli_esc_seq_slice3_hardening_test.rbl` (12 tests): empty input and
+  bare introducer atoms; standalone C0/DEL/ST classification; terminators left
+  after a completed string; every printable ESC tail plus DEL/NUL preservation;
+  every C1 code with preceding text; exact `split_ansi` token layout; the full
+  non-text error matrix with package-prefixed messages; a byte-prefix
+  truncation sweep over a mixed capture; `has_ansi`/`strip_ansi` equivalence;
+  every CSI final byte under representative parameter sets in both ESC and C1
+  forms; 3,000 real-world spans plus 5,000 residual C1 controls; and diff,
+  progress, clipboard, title, sixel, cursor and hyperlink transcripts.
+
 ## Verification
 
+- `rb test tests/cli_esc_seq_slice3_hardening_test.rbl`: 12/12 passing, exit 0.
 - `rb test tests/cli_esc_seq_test.rb`: 30/30 passing, exit 0 (original suite
   unchanged).
 - `rb test tests/cli_esc_seq_test.rbl`: 10/10 passing, exit 0.
@@ -158,7 +179,7 @@ Original `tests/cli_esc_seq_test.rb` (30 tests) is untouched and passes.
   exit 0.
 - `rb format --check` on the canonical source and all new `.rbl` tests: exit 0.
 - `ops-core/verify.sh cli_esc_seq target-repo`: exit 0,
-  `[PASS] Package 'cli_esc_seq' passed delta verification (13 test file(s)).`
+  `[PASS] Package 'cli_esc_seq' passed delta verification (15 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.
