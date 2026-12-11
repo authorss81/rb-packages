@@ -264,6 +264,49 @@ removed, renamed, or weakened.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
 
+## Slice 2 spec, separator, and stress hardening (pkg-data-126 auto-remediation)
+
+Scope: re-verify the package against the delta gate and add only new
+spec-compliance, malformed-input, and bounded stress coverage. No public API,
+existing test, or source behavior was removed, renamed, or weakened.
+
+### Source changes
+
+- None. The existing text-length guard, ASCII syntax gate, whole-decimal and
+  negative-zero normalization, wrapper validation, per-position hyphen scan,
+  version/variant classification, nil/Max predicates, format helpers, and
+  `uuid_equal` normalization already satisfy the added cases. The canonical
+  `.rbl` source and the legacy `.rb` mirror remain byte-for-byte identical.
+
+### Tests
+
+- Added `tests/data_uuid_parse_slice2_spec_stress_test.rbl` (7 tests):
+  every byte-six value from `0` through `255` round-trips with the expected
+  `floor(byte / 16)` version; all 256 byte-eight values partition exactly into
+  128 `ncs`, 64 `rfc9562`, 32 `microsoft`, and 32 `future` variants; all
+  format helpers are idempotent and interchangeable across 64 seeded UUIDs;
+  hyphen insertion at every canonical and compact position, character deletion
+  at every position, and separator/non-separator replacement at every canonical
+  position are rejected; `uuid_parse` rejects valid sixteen-byte lists while
+  `uuid_format` and the predicates accept them; decimal-derived whole and
+  negative-zero bytes normalize at all sixteen positions while fractional,
+  over-range, and negative decimals return documented sentinels; and 200
+  deterministic UUIDs round-trip and compare equal across canonical, compact,
+  uppercase, braced, URN, and byte-list forms.
+- All pre-existing suites, including the original 15-test suite, remain
+  unchanged.
+
+### Verification
+
+- `rb test tests/data_uuid_parse_slice2_spec_stress_test.rbl`: 7/7 passing.
+- `bash ops-core/verify.sh data_uuid_parse target-repo`: exit 0,
+  `[PASS] Package 'data_uuid_parse' passed delta verification (17 test
+  file(s)).`
+- `rb lint` passes for the new test file.
+- README test list now includes the new slice-2 spec/stress suite.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
 ## Attribution
 
 The text forms, version nibble, variant bit layout, nil UUID, and Max UUID
