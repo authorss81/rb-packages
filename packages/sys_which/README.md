@@ -224,20 +224,25 @@ Run the package tests from this directory:
 
 ```bash
 rb test tests/sys_which_test.rb
-rb test tests/sys_which_slice2_hardening_test.rbl
-rb test tests/sys_which_slice2_spec_test.rbl
 rb test tests/sys_which_edge_test.rbl
-rb test tests/sys_which_slice2_extra_test.rbl
-rb test tests/sys_which_slice2_remediation_test.rbl
-rb test tests/sys_which_slice2_edge_matrix_test.rbl
 rb test tests/sys_which_slice2_audit_test.rbl
+rb test tests/sys_which_slice2_edge_matrix_test.rbl
+rb test tests/sys_which_slice2_extra_test.rbl
+rb test tests/sys_which_slice2_final_edge_test.rbl
+rb test tests/sys_which_slice2_hardening_extra_test.rbl
+rb test tests/sys_which_slice2_hardening_test.rbl
+rb test tests/sys_which_slice2_remediation_test.rbl
+rb test tests/sys_which_slice2_spec_test.rbl
+rb test tests/sys_which_slice3_compliance_test.rbl
 rb test tests/sys_which_slice3_edge_test.rbl
-rb test tests/sys_which_slice3_malformed_test.rbl
-rb test tests/sys_which_slice3_spec_test.rbl
-rb test tests/sys_which_slice3_stress_test.rbl
 rb test tests/sys_which_slice3_generated_test.rbl
 rb test tests/sys_which_slice3_hardening_extra_test.rbl
+rb test tests/sys_which_slice3_hardening_final_test.rbl
+rb test tests/sys_which_slice3_malformed_test.rbl
 rb test tests/sys_which_slice3_nested_symlink_test.rbl
+rb test tests/sys_which_slice3_remediation_test.rbl
+rb test tests/sys_which_slice3_spec_test.rbl
+rb test tests/sys_which_slice3_stress_test.rbl
 ```
 
 The original suite covers mode and explicit-flag handling, shadowed PATH
@@ -330,6 +335,13 @@ link chains, including trailing separators and final `.`/`..` components on
 nested targets, loops, dangling links, symlinked PATH parents, internal dot
 segments and duplicate slashes, absolute target spellings, and the relative
 chain hop budget.
+
+The Slice 3 compliance suite adds literal shell-metacharacter and
+whitespace-bearing command names, redundant leading and trailing separators in
+direct paths, symlink targets containing spaces and root-clamped dot segments
+(including `ENOTDIR` traversal through a file), validation of every metadata
+alias on ignored `exists: no` entries, and untrimmed PATH directory text with
+literal spaces.
 
 Display normalization now re-resolves the requested spelling independently of
 the initial lookup depth. This keeps the caller's spelling for long intermediate
