@@ -182,10 +182,15 @@ injection, cross-limit composition, normalization/split round-trips, Unicode
 compatibility look-alikes, structural-control trimming, and oversized inputs.
 
 Slice 3 adds `tests/net_email_validate_slice3_edge_test.rbl` (11 tests),
-`tests/net_email_validate_slice3_property_test.rbl` (4 tests), and
-`tests/net_email_validate_slice3_stress_test.rbl` (5 tests). They cover the
-error-path, spoofing, composition, round-trip, raw-bound, and oversized-input
-cases described above without modifying any earlier assertion.
+`tests/net_email_validate_slice3_property_test.rbl` (4 tests),
+`tests/net_email_validate_slice3_stress_test.rbl` (5 tests),
+`tests/net_email_validate_slice3_hardening_extra_test.rbl` (8 tests), and
+`tests/net_email_validate_slice3_final_test.rbl` (5 tests). They cover the
+error-path, spoofing, composition, round-trip, raw-bound, malformed-quoting,
+multi-byte UTF-8, padding, and oversized-input cases described above without
+modifying any earlier assertion. The final suite also proves the 254/255 total
+boundary for every local-part length from 1 through 64 and checks that the
+component helpers never trim padding while `is_email` trims ASCII spaces only.
 
 ## Attribution
 

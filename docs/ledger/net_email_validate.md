@@ -344,3 +344,38 @@ Verification:
   bundled `.rb` module copy: exit 0 with no warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+
+## Slice 3 final hardening run (2026-12-11)
+
+Purely additive follow-up after a fresh `ops-core/verify.sh` residual run
+passed. No existing source, API, test, or assertion was deleted or altered.
+Added `tests/net_email_validate_slice3_final_test.rbl` (5 tests):
+
+- A total-limit composition matrix for every local-part length from 1 through
+  64: a valid domain is generated at exactly the length that makes the address
+  254 octets (accepted and normalized) and at one octet longer for a 255-octet
+  address (rejected), proving the local, domain, and total limits interact
+  correctly rather than only at a few sample sizes.
+- Component helpers do not trim: `local_part_valid` and `domain_part_valid`
+  reject leading/trailing spaces, interior spaces, and tabs, while `is_email`
+  accepts only ASCII space padding and `split_email` trims structurally.
+  Quoted-local interior spaces remain content.
+- Malformed quote placements (quotes in the domain, bare interior quotes,
+  doubled quotes, escaped quote outside a quoted local, and unbalanced quoted
+  forms) are rejected by `is_email` and `normalize_email`; `split_email` never
+  throws on those shapes, and a valid escaped-pair quoted local still passes.
+- Multi-byte UTF-8 sequences (2-, 3-, and 4-byte, combining mark, and bidi
+  control) are rejected in every local, domain, and edge position, while an
+  ASCII A-label domain remains valid.
+- Padding counts 0 through 8 on both sides preserve `is_email`, normalization
+  idempotence, and structural splitting; one tab anywhere still fails closed.
+
+Verification:
+
+- `rb test tests/net_email_validate_slice3_final_test.rbl`: 5/5 passing, exit 0.
+- `bash ops-core/verify.sh net_email_validate target-repo`: exit 0; all 17 test
+  files pass (125 tests total).
+- `rb lint` on the new test file: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
