@@ -165,3 +165,34 @@ test "data_slugify: fallback and truncation bounds are validated"
     end
     expect caught to be yes
 end
+
+test "data_slugify: real-world multilingual names and scripts"
+    import data_slugify as S
+    expect S.slugify("Tiếng Việt") to be "tieng-viet"
+    expect S.slugify("İstanbul Iğdır") to be "istanbul-igdir"
+    expect S.slugify("São Paulo — Rio") to be "sao-paulo-rio"
+    expect S.slugify("Ελληνικά") to be "ellinika"
+    expect S.slugify("Привіт, світе!") to be "privit-svite"
+    expect S.slugify("日本語のテキスト") to be ""
+    expect S.slugify("🙂 hello 🌍") to be "hello"
+    expect S.slugify("a\u00a0b") to be "a-b"
+    expect S.slugify("foo---___...bar") to be "foo-bar"
+end
+
+test "data_slugify: fallback accepts an empty string and preserves whitespace"
+    import data_slugify as S
+    expect S.slugify_with_fallback("—", "") to be ""
+    expect S.slugify_with_fallback("日本語", "  keep me  ") to be "  keep me  "
+    expect S.slugify_with_fallback("Hello", "unused") to be "hello"
+end
+
+test "data_slugify: truncation trims exposed hyphens and respects codepoints"
+    import data_slugify as S
+    expect S.truncate_slug("abcdefghij", 10) to be "abcdefghij"
+    expect S.truncate_slug("abc-", 3) to be "abc"
+    expect S.truncate_slug("-abcdef", 4) to be "abc"
+    expect S.truncate_slug("abc-def-ghi", 5) to be "abc-d"
+    expect S.truncate_slug("😀😀😀", 2) to be "😀😀"
+    expect length(S.truncate_slug("😀😀😀", 2)) to be 2
+    expect S.truncate_slug("", 10) to be ""
+end
