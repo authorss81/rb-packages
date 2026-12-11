@@ -107,16 +107,36 @@ New Slice 2 suites:
   `67`/`68`/`69`/`70`/`99`/`00`/`24`/`56`, asctime across 1600/1956/1969/
   1970/1994/2400, formatter output for leap centuries and the Unix epoch, and
   agreement of all three forms on the same UTC instants.
+- `tests/web_http_date_slice2_hardening_final_test.rbl` — 11 tests covering
+  formatter rejection of booleans, collections, `nothing`, NaN-like inputs, and
+  empty/whitespace-only parses with package-prefixed messages; NUL/CR/LF
+  rejection; malformed colon and compact offsets; short-offset equivalence;
+  `UT`/`Z` aliases; year `0000` and `9999` boundaries; invalid month/day
+  combinations; dispatcher mixed-shape rejection; and post-failure usability.
+- `tests/web_http_date_slice2_additional_hardening_test.rbl` — 10 tests
+  covering every day of leap year 2024, every time-of-day boundary through
+  parse/format round trips, all documented numeric offset shapes and named
+  zones across all three forms, September abbreviation variants, malformed
+  zone rejection per form, repeated-failure resilience, and fixed-width
+  IMF-fixdate field positions.
+- `tests/web_http_date_slice2_compliance_matrix_test.rbl` — 8 tests covering
+  the 256/257-character input cap for every strict parser, all 24 hours of a
+  day through all three forms, every 2023/2024 month-end plus next-month
+  rollover, every non-matching weekday against the same date in all three
+  forms, additional malformed and ISO-8601-like zone/date shapes, every
+  documented month name and abbreviation across all forms, and a deterministic
+  250-iteration mixed parse/format/reject sweep.
 
 ## Verification
 
-- All package test files: 111/111 passing (15 preserved `.rb` + 15 canonical
+- All package test files: 140/140 passing (15 preserved `.rb` + 15 canonical
   `.rbl` mirror + 12 edge + 12 hardening-extra + 13 malformed + 11
   spec-compliance + 9 stress + 9 edge-matrix + 10 boundary-hardening + 5
-  differential).
+  differential + 11 hardening-final + 10 additional-hardening + 8
+  compliance-matrix).
 - Preserved `.rb` suite: 15/15 passing.
-- `bash ops-core/verify.sh web_http_date .`: exit 0,
-  `[PASS] Package 'web_http_date' passed delta verification (10 test file(s)).`
+- `bash ops-core/verify.sh web_http_date target-repo`: exit 0,
+  `[PASS] Package 'web_http_date' passed delta verification (13 test file(s)).`
 - `rb lint` passes for the canonical source, the mirror, and every `.rbl`
   suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
