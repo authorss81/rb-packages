@@ -372,5 +372,20 @@ module math_matrix
         _mm_shape(mm_inv_result, "matrix_inverse result")
         give back mm_inv_result
     end
+    to multiply(left, right)
+        give back matrix_multiply(left, right)
+    end
+    to transpose(matrix)
+        give back matrix_transpose(matrix)
+    end
+    to determinant(matrix)
+        give back matrix_determinant(matrix)
+    end
+    to inverse(matrix)
+        give back matrix_inverse(matrix)
+    end
+    to identity(size)
+        give back matrix_identity(size)
+    end
     export all
 end
