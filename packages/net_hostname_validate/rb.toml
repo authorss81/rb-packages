@@ -1,7 +1,7 @@
 [package]
 name = "net_hostname_validate"
-version = "0.3.11"
-description = "Pure Redblue hostname validation, normalization, label splitting, and IDNA to-ASCII conversion with strict malformed-input, edge-case, ASCII byte-sweep, exhaustive two-character and deterministic three-/four-character A-label suffix fuzzing, cross-API mixed-input fuzzing, dot-run and structured non-text rejection, atomic multi-label failure, UTF-8 boundary, Punycode overflow, Unicode case-fold, astral-plane, compatibility-form, mapping-equivalence, C1 control, RTL digit-class, real-world IDN corpus, RFC 3492 vector, URL/authority injection, deep-input stress, cross-API separator/control fuzz, strict-versus-normalizing padding, bidi digit-ending matrices, astral 4-byte boundary, hyphen/reserved-position matrix, and Unicode label-boundary hardening."
+version = "0.3.12"
+description = "Pure Redblue hostname validation, normalization, label splitting, and IDNA to-ASCII conversion with strict malformed-input, edge-case, ASCII byte-sweep, exhaustive two-character and deterministic three-/four-character A-label suffix fuzzing, cross-API mixed-input fuzzing, dot-run and structured non-text rejection, atomic multi-label failure, UTF-8 boundary, Punycode overflow, Unicode case-fold, astral-plane, compatibility-form, mapping-equivalence, C1 control, RTL digit-class, real-world IDN corpus, RFC 3492 vector, URL/authority injection, deep-input stress, cross-API separator/control fuzz, strict-versus-normalizing padding, bidi digit-ending matrices, astral 4-byte boundary, hyphen/reserved-position matrix, Unicode label-boundary hardening, full Latin-1 cross-API sweep, exact 253-octet/127-label boundaries, and early overlong-body rejection."
 license = "MIT"
 concept_id = "net_net_hostname_validate"
 authors = ["authorss81"]

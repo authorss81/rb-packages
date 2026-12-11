@@ -1081,6 +1081,13 @@ module net_hostname_validate
         if ends_with(sh_body, ".") then
             give back {ok: no, body: sh_body, trailing: sh_trailing, labels: []}
         end
+        // Every output label is at least as long as its mapped input, so a
+        // body longer than the 253-octet name limit cannot become valid.
+        // Reject it before splitting, bounding label-list work for dotted
+        // stress inputs.
+        if length(sh_body) > NHV_MAX_NAME_OCTETS then
+            give back {ok: no, body: sh_body, trailing: sh_trailing, labels: []}
+        end
         if contains(sh_body, "..") then
             give back {ok: no, body: sh_body, trailing: sh_trailing, labels: []}
         end
