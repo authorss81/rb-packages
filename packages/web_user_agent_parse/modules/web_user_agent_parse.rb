@@ -30,7 +30,12 @@ module web_user_agent_parse
         "ja", "ka", "kk", "km", "kn", "ko", "lo", "lt", "lv", "mk", "ml",
         "mn", "mr", "ms", "nb", "ne", "nl", "no", "pa", "pl", "pt", "ro",
         "ru", "si", "sk", "sl", "sq", "sr", "sv", "sw", "ta", "te", "th",
-        "tl", "tr", "uk", "ur", "uz", "vi", "zh"
+        "tl", "tr", "uk", "ur", "uz", "vi", "zh",
+        // BCP-47 also permits three-letter language subtags. Android emits
+        // these for Filipino, legacy Indonesian/Hebrew/Yiddish, and several
+        // regional languages, so they must not become device models.
+        "fil", "ceb", "haw", "jv", "su", "yue", "gsw", "in", "iw", "ji",
+        "und", "mul"
     ]
 
     // Automated agents are matched before browsers because bot UAs often embed
@@ -984,9 +989,20 @@ module web_user_agent_parse
                 give back yes
             end
         end
-        // 419 is the UN M.49 code used for Latin American Spanish.
-        if wua_lt_region is "419" then
-            give back yes
+        // 419 is the UN M.49 code used for Latin American Spanish, and Android
+        // also emits other three-digit UN M.49 regions such as 001 and 150.
+        if length(wua_lt_region) is 3 then
+            set wua_lt_region_ok to yes
+            set wua_lt_ri to 0
+            while wua_lt_ri < 3
+                if not _wua_is_digit(text.slice(wua_lt_region, wua_lt_ri, 1)) then
+                    set wua_lt_region_ok to no
+                end
+                set wua_lt_ri to wua_lt_ri + 1
+            end
+            if wua_lt_region_ok then
+                give back yes
+            end
         end
         // Android emits legacy region subtags as "r" plus two letters.
         if length(wua_lt_region) is 3 and starts_with(wua_lt_region, "r") then

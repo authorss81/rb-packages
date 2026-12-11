@@ -170,7 +170,9 @@ report their vendor and model (`LG TV`, `Samsung TV`). Nintendo handheld
 headers that spoof `like iPhone` stay consoles instead of becoming iOS phones.
 AFT Fire TV model codes report `Fire TV` even when the header omits the Silk
 browser token, while Fire tablets (`KFT*`) remain tablets and Fire Phone codes
-remain phones.
+remain phones. Android locale fields are recognised across two-letter,
+three-letter, script, legacy `rXX`, and numeric UN M.49 regions, so `en-001`,
+`es-150`, `fil-PH`, `in-ID`, and `sr-Latn-RS` are not mistaken for models.
 
 ## Tests
 
@@ -197,6 +199,7 @@ rb test tests/web_user_agent_parse_slice3_extra_hardening_test.rbl
 rb test tests/web_user_agent_parse_slice3_residual_hardening_test.rbl
 rb test tests/web_user_agent_parse_slice3_webkit_ios_test.rbl
 rb test tests/web_user_agent_parse_slice3_final_hardening_test.rbl
+rb test tests/web_user_agent_parse_slice3_closure_test.rbl
 ```
 
 The original 47-test `.rb` suite remains unchanged and is mirrored to
@@ -244,6 +247,12 @@ builds stay Blink, including desktop-mode iPadOS. The final Slice 3 hardening
 suite adds BlackBerry native-browser detection, Android in-app/WebView Blink
 correction with iOS counterparts still WebKit, older Android/Nokia WebKit
 preservation, Android host spoof resistance, and quoted/control-byte variants.
+The Slice 3 closure suite adds BCP-47 numeric and three-letter Android locales
+(`en-001`, `fil-PH`, `in-ID`) that must not become device models, tab/CRLF and
+control-byte header framing, URL-path product versions and platforms,
+desktop/mobile/iOS browser matrices, OS/media/wearable/console matrices, exact
+16 KiB scan-cap boundaries, a 20-round malformed corpus with full helper
+parity, and non-text/partial-record fail-soft coverage.
 
 ## Attribution
 

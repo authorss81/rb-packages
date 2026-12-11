@@ -730,3 +730,60 @@ Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
 (21 test file(s))`. `rb lint` passes for the canonical source, both `.rb`
 mirrors, and the new test file. No `[BLOCKED_BY_CORE]` condition was
 encountered.
+
+## Slice 3 closure and BCP-47 locale hardening (2026-12-11)
+
+Package: `packages/web_user_agent_parse` (pkg-web-194)
+Concept: `web_web_user_agent_parse`
+
+Scope: additive closure pass for real-world locale, framing, URL-path, matrix,
+and bounded-input edge cases. All existing public APIs, helpers, source lines,
+and tests are preserved. The canonical `.rbl` source remains the entry point
+and both `.rb` mirrors were resynchronised byte-for-byte. The package stays
+pure Redblue with no FFI, native shims, external processes, placeholders, or
+TODOs.
+
+### Source changes
+
+`src/web_user_agent_parse.rbl` (mirrored to `src/web_user_agent_parse.rb` and
+`modules/web_user_agent_parse.rb`):
+
+- Extended `WUA_LANGUAGES` with BCP-47 three-letter language subtags used by
+  Android locale fields: `fil`, `ceb`, `haw`, `jv`, `su`, `yue`, `gsw`,
+  legacy `in`, `iw`, `ji`, and `und`/`mul`. Headers such as `fil-PH` or
+  `in-ID` no longer report the locale as the device model.
+- Generalized the UN M.49 region check from the single `419` case to every
+  three-digit numeric region, so `en-001`, `es-150`, `zh-001`, and underscore
+  spellings such as `en_001` are skipped as locale fields while genuine model
+  codes such as `M2007J3SY` and `TA-1053` remain intact.
+
+### Tests
+
+New canonical `.rbl` suite:
+
+- `tests/web_user_agent_parse_slice3_closure_test.rbl` (8 tests): BCP-47
+  numeric/three-letter Android locales and locale-only slots; quoted, tab,
+  CRLF, and control-byte header framing; URL-path browser versions, platforms,
+  crawlers, and Roku tokens; desktop/mobile/iOS browser matrices; OS, media,
+  wearable, and console matrices; exact 16 KiB scan-cap boundaries and raw
+  preservation; a 20-round malformed corpus with full helper parity; and
+  non-text/partial-record fail-soft behaviour.
+
+Preserved suites (unchanged): the original 47-test `.rb` suite, its 47-test
+`.rbl` mirror, all eight Slice 2 `.rbl` suites, and all ten earlier Slice 3
+`.rbl` suites.
+
+Total: 224 tests across 22 test files.
+
+### Verification
+
+Run from the operations root:
+
+```sh
+bash ops-core/verify.sh web_user_agent_parse target-repo
+```
+
+Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
+(22 test file(s))`. `rb lint` passes for the canonical source, both `.rb`
+mirrors, and the new test file. No `[BLOCKED_BY_CORE]` condition was
+encountered.
