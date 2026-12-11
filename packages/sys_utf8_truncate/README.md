@@ -110,9 +110,11 @@ emoji cluster is either included whole or omitted; it is never split. Combining
 sequences stay attached to their base, and a zero-width mark that follows an
 included base is retained. A ZWJ only joins a following scalar when both sides
 are emoji bases, so unrelated text is never swallowed. A trailing joiner that
-does not introduce an emoji is trimmed, so output never ends with a dangling
-ZWJ. Unpaired regional indicators count as one column each; paired indicators
-form a two-column flag.
+does not introduce an emoji is trimmed together with any directly following
+zero-width presentation selectors, combining marks, skin-tone modifiers or tag
+characters, so output never ends with a dangling ZWJ. Joiners that remain
+inside the text are preserved. Unpaired regional indicators count as one
+column each; paired indicators form a two-column flag.
 
 ```redblue
 expect T.truncate_width("hello", 3) to be "hel"

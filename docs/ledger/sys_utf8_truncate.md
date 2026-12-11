@@ -170,3 +170,77 @@ Behavior continues to be informed by Unicode TR11, Rust `unicode-width` and
 `unicode-segmentation` (MIT/Apache-2.0), Python `wcwidth` (MIT), Go
 `go-runewidth` (MIT), and the POSIX `wcwidth` convention. No upstream source
 code, C shims, or FFI are used.
+
+# sys_utf8_truncate — Slice 3 Hardening Ledger
+
+Package: `packages/sys_utf8_truncate` (pkg-sys-225)
+Concept: `sys_sys_utf8_truncate`
+
+Scope: Slice 3 hardening for the remaining dangling-joiner tail cases, scalar
+and encoding boundaries, malformed argument shapes, modern emoji sequences and
+bounded deterministic stress. All existing public APIs (`byte_len`,
+`char_count`, `char_width`, `str_width`, `truncate_bytes`, `truncate_width`),
+manifests, README contract, `.rb` mirrors and every prior test suite are
+preserved unchanged. No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Source changes
+
+`src/sys_utf8_truncate.rbl` and its byte-for-byte `.rb` mirror were extended:
+
+- Added `_sut_prev_start(data, finish)`, a UTF-8-aware backward code-point
+  scanner used only by the output guard.
+- Hardened `_sut_output` so a trailing U+200D is removed together with any
+  directly following zero-width cluster extenders, including U+FE0E/U+FE0F
+  presentation selectors, combining marks, emoji skin-tone modifiers and tag
+  characters. Previously only a bare trailing U+200D was removed, so a
+  dangling joiner followed by a selector or mark could survive truncation.
+- The extended trim only fires when the joiner is at the start of the output
+  or when a real base scalar exists before the trailing run, and it walks
+  iteratively so multiple dangling groups are removed without recursion. This
+  keeps valid emoji ZWJ sequences, internal non-emoji joiners and the existing
+  zero-width-only stress inputs intact.
+- Existing width tables, regional-indicator pairing, keycap promotion,
+  variation-selector handling, error messages, zero-limit behaviour and
+  oversized-limit clamping are unchanged.
+
+## Tests
+
+All prior suites remain untouched and pass, including both `.rb` originals and
+the Slice 2 `.rbl` suites. New canonical Slice 3 suites:
+
+- `tests/sys_utf8_truncate_slice3_dangling_joiner_test.rbl` (4 tests): bare
+  joiner plus text/emoji presentation selectors, combining-mark tails,
+  joiner-plus-mark before emoji, valid family sequences with a dangling tail,
+  internal non-emoji joiners that must survive, and prefix, width, UTF-8 and
+  idempotence laws for joiner-tail samples.
+- `tests/sys_utf8_truncate_slice3_spec_test.rbl` (4 tests): C0/C1 controls,
+  soft hyphen, zero-width spaces, bidi controls, line separators, BOM,
+  interlinear annotation and tag boundaries; modern heart-on-fire, astronaut,
+  rainbow-flag, pirate-flag, eye/balloon and keycap sequences; every UTF-8
+  encoder width from one to four bytes; and oversized byte/width limits for
+  empty, ASCII, combining, CJK, emoji, flag and Hangul samples.
+- `tests/sys_utf8_truncate_slice3_malformed_test.rbl` (5 tests): whole-number
+  float limits and code points obtained through arithmetic, huge limits,
+  surrogate and scalar range boundaries, hostile limit shapes, package-prefixed
+  error messages, and clean state after failed calls.
+- `tests/sys_utf8_truncate_slice3_stress_test.rbl` (3 tests): a 720-column
+  joiner-heavy mixed catalog checked across width limits; 500 base characters
+  followed by 100 dangling zero-width groups; and a deterministic three-scalar
+  sweep over ASCII, controls, wide text, combining marks, joiners, selectors,
+  keycaps, modifiers, regional indicators and emoji that verifies prefix,
+  width, byte, UTF-8 and idempotence laws at every boundary.
+
+## Verification
+
+- `bash ops-core/verify.sh sys_utf8_truncate target-repo`: exit 0,
+  `[PASS] Package 'sys_utf8_truncate' passed delta verification (18 test file(s)).`
+- `rb test` on every `.rbl` package test file (including the four new suites)
+  exits 0; all 98 `.rbl` package tests pass (16 new Slice 3 tests).
+- `rb lint` on the canonical source, `.rb` mirror and all four new suites is
+  clean.
+- `rb format --check` on all four new suites is clean.
+- `src/sys_utf8_truncate.rb` and `src/sys_utf8_truncate.rbl` remain
+  byte-for-byte identical.
+
+No FFI shims, placeholders, native extensions or external processes were
+introduced. All implementation remains original pure Redblue.

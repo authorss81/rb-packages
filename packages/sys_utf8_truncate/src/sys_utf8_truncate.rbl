@@ -760,13 +760,57 @@ module sys_utf8_truncate
         give back sut_dw_total
     end
 
+    to _sut_prev_start(data, finish)
+        set sut_ps_index to finish - 1
+        while sut_ps_index > 0 and data[sut_ps_index] >= 128 and data[sut_ps_index] <= 191
+            set sut_ps_index to sut_ps_index - 1
+        end
+        give back sut_ps_index
+    end
+
     to _sut_output(data)
         set sut_o_end to length(data)
-        while sut_o_end >= 3
-            if data[sut_o_end - 3] is 226 and data[sut_o_end - 2] is 128 and data[sut_o_end - 1] is 141 then
-                set sut_o_end to sut_o_end - 3
-            else
-                break
+        set sut_o_trim to yes
+        while sut_o_trim
+            set sut_o_trim to no
+            set sut_o_scan to sut_o_end
+            set sut_o_extended to no
+            while sut_o_scan > 0
+                set sut_o_prev to _sut_prev_start(data, sut_o_scan)
+                set sut_o_code to _sut_read_code(data, sut_o_prev).code
+                if sut_o_code is 8205 then
+                    if sut_o_extended then
+                        set sut_o_probe to sut_o_prev
+                        set sut_o_has_base to no
+                        while sut_o_probe > 0
+                            set sut_o_pstart to _sut_prev_start(data, sut_o_probe)
+                            set sut_o_pcode to _sut_read_code(data, sut_o_pstart).code
+                            if sut_o_pcode is 8205 or _sut_is_cluster_extend(sut_o_pcode) then
+                                set sut_o_probe to sut_o_pstart
+                            else
+                                set sut_o_has_base to yes
+                                break
+                            end
+                        end
+                        if sut_o_has_base or sut_o_prev is 0 then
+                            set sut_o_end to sut_o_prev
+                            set sut_o_trim to yes
+                        end
+                    end
+                    break
+                end
+                if _sut_is_cluster_extend(sut_o_code) then
+                    set sut_o_extended to yes
+                    set sut_o_scan to sut_o_prev
+                else
+                    break
+                end
+            end
+            if sut_o_end >= 3 then
+                if data[sut_o_end - 3] is 226 and data[sut_o_end - 2] is 128 and data[sut_o_end - 1] is 141 then
+                    set sut_o_end to sut_o_end - 3
+                    set sut_o_trim to yes
+                end
             end
         end
         if sut_o_end is length(data) then
