@@ -84,7 +84,7 @@ never read past the buffer.
   trailing size-zero siblings, empty payload boxes, and exact unsigned 64-bit
   end-offset boundaries.
 
-`tests/media_mp4_box_hardening_test.rbl` — 13 additional boundary tests:
+`tests/media_mp4_box_hardening_test.rbl` — 16 additional boundary tests:
 
 - `validate_box_size` rejects size-zero boxes whose parent boundary leaves less
   room than the header, while still accepting an exact header's worth of room.
@@ -108,13 +108,18 @@ never read past the buffer.
   they begin at a nonzero offset, with a file tail beyond the parent ignored.
 - `box_type` uses the same non-UTF-8 hex fallback as header parsing for raw
   buffers, offsets, byte lists, records, and parsed box records.
+- Iteration rejects largesize and uuid children whose declared size overruns
+  the parent, including when the supplied parent limit reaches past the buffer.
+- `box_type` rejects negative and fractional offsets without reading the buffer.
+- `read_full_box` accepts a size-zero box while `parse_box_header` clamps an
+  oversized parent limit to the buffer, keeping every read inside the input.
 
 ## Verification
 
 - `rb test tests/media_mp4_box_test.rbl` from the package directory: 31/31
   passing, exit 0.
 - `rb test tests/media_mp4_box_hardening_test.rbl` from the package directory:
-  10/10 passing, exit 0.
+  16/16 passing, exit 0.
 - `bash ops-core/verify.sh media_mp4_box target-repo` from the ops repository
   root: `[PASS]`, exit 0.
 - `rb lint` on the source and both test files: exit 0.
