@@ -146,6 +146,9 @@ module media_srt_parse
         if not is_text(value) then
             _msp_fail("timestamp must be text")
         end
+        if _msp_has_line_break(value) then
+            _msp_fail("timestamp must not contain line breaks, got " + value)
+        end
         set msp_pt_text to text.trim(value)
         if length(msp_pt_text) is 0 then
             _msp_fail("timestamp must not be empty")
