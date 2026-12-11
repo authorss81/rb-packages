@@ -445,7 +445,7 @@ module sys_bytesize
                     _sbs_fail("explicit unit conflicts with the unit in the value")
                 end
             end
-            give back parse_size(value) * 8
+            give back _sbs_checked_size(parse_size(value) * 8)
         end
         if is_record(value) then
             if "bits" is in keys(value) then
@@ -670,7 +670,7 @@ module sys_bytesize
         end
         set sbs_amount to sbs_bytes
         if sbs_bits_mode then
-            set sbs_amount to sbs_amount * 8
+            set sbs_amount to _sbs_checked_size(sbs_amount * 8)
         end
         set sbs_negative to no
         if sbs_amount < 0 then
@@ -906,7 +906,7 @@ module sys_bytesize
         if not _sbs_is_finite_number(sbd_pn_value) then
             _sbd_fail("duration contains an invalid number")
         end
-        give back {value: sbd_pn_value, finish: sbd_pn_index}
+        give back {value: sbd_pn_value, finish: sbd_pn_index, fraction: text.index_of(sbd_pn_text, ".") is not nothing}
     end
     to _sbd_plain_number(source)
         set sbd_pnum_text to trim(source)
@@ -1034,7 +1034,7 @@ module sys_bytesize
                     end
                 end
                 set sbd_iso_total to sbd_iso_total + sbd_iso_parsed.value * sbd_iso_factor
-                if sbd_iso_parsed.value is not math.floor(sbd_iso_parsed.value) then
+                if sbd_iso_parsed.fraction or sbd_iso_parsed.value is not math.floor(sbd_iso_parsed.value) then
                     set sbd_iso_fraction_seen to yes
                 end
                 set sbd_iso_seen to yes

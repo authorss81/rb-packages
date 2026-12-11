@@ -114,6 +114,24 @@ New canonical suites:
   options, BOM handling, lowercase ISO input, sign boundaries, and malformed
   ISO/clock grammar.
 
+## Slice 3 remediation
+
+A final remediation pass tightened two remaining specification and range
+boundaries without changing any public API result for valid inputs:
+
+- ISO decimal fractions are now tracked by decimal syntax as well as numeric
+  value. `P1.0Y2M` and `PT1.0H2M` are rejected because the decimal point still
+  makes the first component a fraction, even though `1.0` is integral. Final
+  fractions such as `P1.0Y`, `PT1.0S`, and `P0.0D` remain valid.
+- The text `to_bits` path and the `bits` branch of `format_size` now pass their
+  multiplied result through the finite-size guard, so bit overflow is rejected
+  through the normal catchable package error path rather than surfacing a raw
+  non-finite value.
+- `tests/sys_bytesize_slice3_remediation_test.rbl` (3 tests) covers the ISO
+  zero-valued fraction placement rule, zero-exponent forms such as `0e999`,
+  additional malformed exponent tokens, clock zero-valued final fractions, and
+  finite/overflow behavior of bit conversions.
+
 ## Canonical source mirror
 
 `src/sys_bytesize.rbl` is the canonical entry point and is an identical mirror
@@ -134,10 +152,14 @@ point `main`/`entry` at the canonical `.rbl` file.
 - `rb test tests/sys_bytesize_slice3_realworld_test.rbl`: 8/8 passing.
 - `rb test tests/sys_bytesize_slice3_adversarial_test.rbl`: 10/10 passing.
 - `rb test tests/sys_bytesize_test.rbl`: 7/7 passing.
-- `rb lint` and `rb format --check` on the source, canonical mirror, and all new
-  test suites: clean.
+- `rb test tests/sys_bytesize_slice3_remediation_test.rbl`: 3/3 passing.
+- `rb lint` and `rb format --check` on the source, canonical mirror, and the
+  remediation suite: clean. The preexisting
+  `tests/sys_bytesize_slice2_hardening_test.rbl` passes lint and tests, but the
+  v0.16.1 formatter reports it would reformat even though `rb format` makes no
+  change (formatter idempotence quirk, not a content issue).
 - `bash ops-core/verify.sh sys_bytesize target-repo`: exit 0,
-  `[PASS] Package 'sys_bytesize' passed delta verification (9 test file(s)).`
+  `[PASS] Package 'sys_bytesize' passed delta verification (12 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items were encountered. No FFI shims, placeholders,
 native extensions, or external processes were introduced.
