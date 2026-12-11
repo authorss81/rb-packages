@@ -106,14 +106,16 @@ Candidates may be text or records containing a `text`, `value`, `candidate`,
 
 ## Unicode handling
 
-Matching uses Unicode-aware case folding per code point. Common full-fold
-expansions are supported, including `ß`/`ẞ` to `ss`, final sigma `ς` to `σ`,
-long s `ſ` to `s`, the common Latin ligatures, and the Armenian ligatures.
-Titlecase and uppercase characters are folded through their lowercase form.
-The expansion table is intentionally finite; it does not implement every
-mapping in Unicode `CaseFolding.txt`. Reported positions always refer to the
-original candidate, so matching an expanded character such as `ß` reports the
-byte offset of that one original character.
+Matching uses Unicode-aware case folding per code point, following the full
+fold mappings in Unicode `CaseFolding.txt`. Common expansions are supported,
+including `ß`/`ẞ` to `ss`, final sigma `ς` to `σ`, long s `ſ` to `s`, the
+common Latin ligatures, the Armenian ligatures, Greek symbol variants such as
+`ϐ` to `β` and `ϵ` to `ε`, and combining forms such as `ẖ` to `h` plus a
+combining macron below. Titlecase and uppercase characters are folded through
+their lowercase form. The expansion table is intentionally finite; it does not
+implement every mapping in Unicode `CaseFolding.txt`. Reported positions always
+refer to the original candidate, so matching an expanded character such as `ß`
+reports the byte offset of that one original character.
 
 Non-ASCII text, astral emoji, zero-width joiners, combining marks, and NUL are
 handled without panics. Patterns longer than the candidate, empty candidates,
@@ -146,7 +148,7 @@ expect caught to be yes
 Run the package tests from this directory:
 
 ```sh
-rb test tests/cli_fuzzy_match_test.rb
+rb test tests/cli_fuzzy_match_test.rbl
 ```
 
 or run the repository verification gate:

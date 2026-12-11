@@ -11,7 +11,8 @@
 // never raise. Invalid argument types raise Redblue's normal catchable error.
 //
 // Scoring conventions are informed by fzf (MIT), the SkimMatcherV2 matcher in
-// fuzzy-matcher (MIT), and the VS Code fuzzy scorer (MIT).
+// fuzzy-matcher (MIT), and the VS Code fuzzy scorer (MIT). Full case-folding
+// expansions follow Unicode CaseFolding.txt (Unicode License v3).
 
 module cli_fuzzy_match
     constant CFM_START_BONUS to 5
@@ -96,6 +97,51 @@ module cli_fuzzy_match
         end
         if character is "ΰ" then
             give back "ΰ"
+        end
+        if character is "ͅ" then
+            give back "ι"
+        end
+        if character is "ϐ" then
+            give back "β"
+        end
+        if character is "ϑ" then
+            give back "θ"
+        end
+        if character is "ϕ" then
+            give back "φ"
+        end
+        if character is "ϖ" then
+            give back "π"
+        end
+        if character is "ϰ" then
+            give back "κ"
+        end
+        if character is "ϱ" then
+            give back "ρ"
+        end
+        if character is "ϵ" then
+            give back "ε"
+        end
+        if character is "ẖ" then
+            give back "h\u0331"
+        end
+        if character is "ẗ" then
+            give back "t\u0308"
+        end
+        if character is "ẘ" then
+            give back "w\u030a"
+        end
+        if character is "ẙ" then
+            give back "y\u030a"
+        end
+        if character is "ẚ" then
+            give back "a\u02be"
+        end
+        if character is "ẛ" then
+            give back "ṡ"
+        end
+        if character is "ι" then
+            give back "ι"
         end
         give back lowercase(character)
     end

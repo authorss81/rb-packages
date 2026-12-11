@@ -5,5 +5,18 @@ description = "Pure Redblue fuzzy subsequence matching and ranking with Unicode 
 license = "MIT"
 concept_id = 'cli_cli_fuzzy_match'
 authors = ["authorss81"]
-main = "src/cli_fuzzy_match.rb"
-attribution = "Scoring conventions follow fzf (MIT, https://github.com/junegunn/fzf), fuzzy-matcher's SkimMatcherV2 (MIT, https://github.com/lotabout/fuzzy-matcher), and the VS Code fuzzy scorer (MIT, https://github.com/microsoft/vscode). The implementation is original pure Redblue."
+entry = "src/cli_fuzzy_match.rbl"
+main = "src/cli_fuzzy_match.rbl"
+attribution = "Scoring conventions follow fzf (MIT, https://github.com/junegunn/fzf), fuzzy-matcher's SkimMatcherV2 (MIT, https://github.com/lotabout/fuzzy-matcher), and the VS Code fuzzy scorer (MIT, https://github.com/microsoft/vscode). Full case-folding expansions follow Unicode CaseFolding.txt (Unicode License v3, https://www.unicode.org/license.txt). The implementation is original pure Redblue."
+
+[package.metadata]
+domain = "cli"
+category = "fuzzy_matching"
+entrypoint = "src/cli_fuzzy_match.rbl"
+
+[package.metadata.upstream]
+source = "https://github.com/junegunn/fzf"
+original_project = "fzf, fuzzy-matcher, VS Code fuzzy scorer"
+original_license = "MIT"
+original_authors = ["Junegunn Choi", "fuzzy-matcher contributors", "Microsoft"]
+port_notes = "Subsequence scoring conventions, boundary/camelCase rewards, consecutive-run bonuses, and match ranking were reimplemented from scratch in pure Redblue after studying fzf (MIT), fuzzy-matcher SkimMatcherV2 (MIT), and the VS Code fuzzy scorer (MIT). Unicode full case-folding expansions follow CaseFolding.txt (Unicode License v3). No upstream source code, C shims, or FFI are used."

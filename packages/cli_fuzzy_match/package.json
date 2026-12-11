@@ -4,7 +4,7 @@
   "description": "Pure Redblue fuzzy subsequence matching and ranking with Unicode case folding, byte positions, boundary and consecutive-run bonuses.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/cli_fuzzy_match.rb",
+  "main": "src/cli_fuzzy_match.rbl",
   "concept_id": "cli_cli_fuzzy_match",
   "keywords": [
     "redblue",
