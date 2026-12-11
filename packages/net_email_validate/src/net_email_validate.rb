@@ -58,6 +58,11 @@ module net_email_validate
     end
 
     to ne_find_separator(fs_address)
+        // Keep the scanner self-bounded even if a future caller forgets the
+        // public raw-input guard. The accepted set is unchanged.
+        if length(fs_address) > NE_MAX_RAW_INPUT_CHARS then
+            give back nothing
+        end
         set fs_in_quotes to no
         set fs_escaped to no
         set fs_at to nothing
@@ -114,7 +119,7 @@ module net_email_validate
 
     to ne_quoted_local_valid(qlv_local)
         set qlv_length to length(qlv_local)
-        if qlv_length < 3 then
+        if qlv_length < 3 or qlv_length > NE_MAX_LOCAL_OCTETS then
             give back no
         end
         if text.slice(qlv_local, 0, 1) is not "\"" then
@@ -151,7 +156,8 @@ module net_email_validate
     end
 
     to ne_dot_atom_valid(dav_local)
-        if length(dav_local) is 0 then
+        set dav_length to length(dav_local)
+        if dav_length is 0 or dav_length > NE_MAX_LOCAL_OCTETS then
             give back no
         end
         if starts_with(dav_local, ".") then

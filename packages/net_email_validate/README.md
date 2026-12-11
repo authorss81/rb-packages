@@ -197,6 +197,16 @@ byte as quoted content, the maximum escaped quoted local at the 254-octet
 boundary, and a deterministic 600-case ASCII corpus against the composed
 component verdict.
 
+The Slice 3 gap-fill suite adds `tests/net_email_validate_slice3_gapfill_test.rbl`
+(6 tests). It proves the local-part and DNS-label limits are enforced
+independently even when the total address length is legal, rejects controls and
+non-ASCII content at every position inside a quoted local, composes the
+65,536-character raw bound with the control/non-ASCII precheck, and runs a
+deterministic 800-case mixed-byte corpus against the documented fail-closed
+policy. The quoted-string and dot-atom helpers also keep their own component
+bounds as defense in depth, so they fail closed even if a future caller omits
+the public length guard.
+
 ## Attribution
 
 The rules follow RFC 5321 and RFC 5322. Validation behavior was informed by Go

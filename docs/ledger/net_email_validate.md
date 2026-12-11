@@ -412,3 +412,53 @@ Verification:
 - `rb lint` on the new test file: exit 0 with no warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 gap-fill hardening run (2026-12-11)
+
+Purely additive follow-up after a fresh `ops-core/verify.sh` residual run
+passed. No existing API or assertion was deleted or altered. The canonical
+`src/net_email_validate.rbl` gained defense-in-depth component bounds that do
+not change any accepted input:
+
+- `ne_quoted_local_valid` now rejects a quoted local part longer than
+  `NE_MAX_LOCAL_OCTETS` itself instead of relying only on the caller.
+- `ne_dot_atom_valid` now rejects an empty or over-64-octet dot-atom itself,
+  so an oversized internal call fails closed before scanning.
+- `ne_find_separator` now refuses raw text longer than
+  `NE_MAX_RAW_INPUT_CHARS`, keeping the scanner self-bounded even if a future
+  caller omits the public guard.
+
+The legacy `src/net_email_validate.rb` and bundled `modules/net_email_validate.rb`
+remain byte-identical to the canonical source.
+
+Added `tests/net_email_validate_slice3_gapfill_test.rbl` (6 tests):
+
+- A local part of 65 octets paired with a legal 188-octet domain makes a
+  254-octet address that is still rejected, proving the local limit is
+  independent of the total-address limit; the same applies to a 65-octet
+  quoted local, while the 64-octet forms remain accepted and normalizable.
+- A 64-octet DNS label inside a legal 252-octet domain is rejected even though
+  the domain total and the 254-octet address total are legal, while the
+  matching 63-octet-label domain remains valid.
+- Every C0 control, DEL, and a representative set of 2-, 3-, and 4-byte UTF-8
+  sequences, combining marks, bidi controls, BOM, and Unicode spaces are
+  rejected at the start, middle, and end of a quoted local part.
+- The inclusive 65,536-character raw bound is exercised with a tab or NUL
+  replacing one padding byte and with 65,537 characters, keeping the raw-size
+  guard and the control/non-ASCII precheck composed.
+- A deterministic 800-case mixed-byte corpus including quotes, backslashes,
+  separators, controls, and multi-byte UTF-8 agrees with the documented
+  fail-closed verdict, and successful normalizations stay valid and
+  idempotent.
+- Normalization preserves the local part across A-label, numeric, single-label,
+  and quoted domains while lowercasing only the domain.
+
+Verification:
+
+- `rb test tests/net_email_validate_slice3_gapfill_test.rbl`: 6/6 passing, exit 0.
+- `bash ops-core/verify.sh net_email_validate target-repo`: exit 0; all 19 test
+  files pass (136 tests total).
+- `rb lint` on the canonical source, both synced `.rb` copies, and the new test
+  file: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
