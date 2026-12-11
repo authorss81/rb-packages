@@ -488,3 +488,75 @@ test "element IDs and unsigned integers honor offsets and boundaries"
     end
     expect caught to be yes
 end
+
+test "text values and string offsets are coerced consistently"
+    import media_ebml_varint to E
+    expect E.write_vint("300") to be [65, 44]
+    expect E.read_vint([9, 65, 44], "1") to be 300
+    expect E.write_vint("2", "4") to be [16, 0, 0, 2]
+    expect E.read_vint([16, 0, 0, 2], "0", {allow_non_minimal: yes}) to be 2
+    expect E.read_uint([9, 1, 2, 3], "1", "3") to be 66051
+    expect E.is_unknown_size("?", 0) to be no
+end
+
+test "strict and lenient options override the default non-minimal rule"
+    import media_ebml_varint to E
+    expect E.read_vint([64, 2], 0, {strict: no}) to be 2
+    expect E.read_vint([64, 2], 0, {lenient: yes}) to be 2
+    expect E.read_vint([64, 2], 0, {allow_non_minimal: yes}) to be 2
+    set caught to no
+    try
+        E.read_vint([64, 2], 0, {strict: yes})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_vint([64, 2], 0, {allow_non_minimal: no})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "eight-byte element IDs and boundary sizes decode exactly"
+    import media_ebml_varint to E
+    set id to E.read_element_id([1, 31, 255, 255, 255, 255, 255, 255])
+    expect decimal.to_text(id) to be "81064793292668927"
+    set at to E.read_element_id_at([1, 31, 255, 255, 255, 255, 255, 255])
+    expect at.width to be 8
+    expect at.next to be 8
+    expect to_text(at.data) to be "9007199254740991"
+    set sentinel to E.read_vint_at([63, 255, 255])
+    expect E.is_unknown_size(sentinel) to be yes
+    expect sentinel.width to be 3
+    expect sentinel.minimal to be yes
+    expect sentinel.marker to be 2097152
+    expect sentinel.max to be 2097151
+end
+
+test "unsigned integer widths above eight bytes are rejected"
+    import media_ebml_varint to E
+    set caught to no
+    try
+        E.read_uint([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_uint([1, 2, 3], 0, 9)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_vint([128], 0.5)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end

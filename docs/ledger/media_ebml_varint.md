@@ -29,12 +29,14 @@ package-local and repository-root `modules/` trees expose the module through
 ## Verification
 
 `rb test packages/media_ebml_varint/tests/media_ebml_varint_test.rbl` passes all
-20 tests. Coverage includes one-byte through eight-byte round-trips, the 56-bit
+24 tests. Coverage includes one-byte through eight-byte round-trips, the 56-bit
 known-size boundary, the all-ones unknown-size sentinel, marker-retaining
-element IDs, big-endian unsigned integers, offsets, truncation, zero markers,
-over-wide writes, non-minimal sizes, explicit widths that would otherwise emit
-the reserved sentinel, explicit widths that overflow their capacity, invalid
-bytes, and reserved element IDs.
+element IDs (including eight-byte IDs), big-endian unsigned integers, offsets,
+text coercion for values and offsets, truncation, zero markers, over-wide
+writes, strict/lenient non-minimal options, explicit widths that would otherwise
+emit the reserved sentinel, explicit widths that overflow their capacity,
+unsigned integers wider than eight bytes, invalid bytes, and reserved element
+IDs.
 
 The required `ops-core/verify.sh media_ebml_varint` gate is run from the ops
 workspace with the target repository path. No core blocker was encountered, so
