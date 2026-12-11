@@ -269,6 +269,9 @@ module sys_version_compare
         if length(svc_nf_out) is 0 then
             give back "0"
         end
+        if not _svc_is_digit(svc_nf_out[length(svc_nf_out) - 1]) then
+            set svc_nf_out to push(svc_nf_out, SVC_ZERO)
+        end
         give back bytes.text(svc_nf_out)
     end
     to compare_versions(first, second)

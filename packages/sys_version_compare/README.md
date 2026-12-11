@@ -47,8 +47,10 @@ A version is `[epoch:]upstream[-revision]`.
   ignored. `""`, `"0"`, `"0-0"`, and `"00-00"` therefore compare equal.
 
 `normalize_version` trims surrounding whitespace, removes redundant epoch and
-revision zero components, and strips leading zeros from every numeric run.
-Equal versions always normalize to the same text.
+revision zero components, strips leading zeros from every numeric run, and
+canonicalizes an ignored trailing zero run at the end of a fragment. Equal
+versions always normalize to the same text, and `normalize_version` is
+idempotent.
 
 ## Examples
 
