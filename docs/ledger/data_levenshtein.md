@@ -57,10 +57,13 @@ Source (`src/data_levenshtein.rb`, mirrored through both module symlinks):
   function, Unicode Hamming length rejection in both argument orders, empty
   and empty-side behavior, Damerau repeated-character vectors and symmetry,
   and threshold agreement (including swapped operands) on curated boundaries.
+- `tests/data_levenshtein_test.rbl` — canonical `.rbl` nominal and edge tests
+  for all five public functions, including a deterministic pseudo-random
+  threshold sweep over empty and Unicode operands in both argument orders.
 
 ## Verification
 
-- `rb test` for all four test files: 45/45 passing.
+- `rb test` for all test files: 58/58 passing.
 - `bash ops-core/verify.sh data_levenshtein` (run from the ops root): exit 0.
 - `rb lint` passes for the source and all test files.
 
