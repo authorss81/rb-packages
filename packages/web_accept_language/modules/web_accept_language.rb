@@ -96,6 +96,7 @@ module web_accept_language
         set out to ""
         set i to 0
         set part_len to 0
+        set part_index to 0
         set has_alpha to no
         while i < length(raw)
             set ch to text.slice(raw, i, 1)
@@ -105,8 +106,13 @@ module web_accept_language
                 end
                 set out to out + "-"
                 set part_len to 0
+                set part_index to part_index + 1
             else if _is_alnum(ch) then
                 if part_len >= 8 then
+                    give back ""
+                end
+                // RFC 4647 language ranges start with an alphabetic primary subtag.
+                if part_index is 0 and not _is_alpha(ch) then
                     give back ""
                 end
                 set lower_ch to lowercase(ch)
@@ -158,6 +164,10 @@ module web_accept_language
         set right_len to length(s) - dot - 1
         set right to text.slice(s, dot + 1, right_len)
         if length(left) is 0 then
+            give back -1
+        end
+        if length(left) > 1 then
+            // RFC 9110 qvalue does not allow leading zeroes ("00.5" is invalid).
             give back -1
         end
         if length(right) is 0 then
@@ -226,7 +236,7 @@ module web_accept_language
                 set parts to push(parts, current)
                 set current to ""
                 set count to count + 1
-                if count > wal_max_parts then
+                if count >= wal_max_parts then
                     give back nothing
                 end
             else
@@ -333,6 +343,15 @@ module web_accept_language
         if length(header) > wal_max_header_length then
             give back []
         end
+        set header_bytes to length(header)
+        try
+            set header_bytes to length(bytes.from_text(header))
+        catch error
+            give back []
+        end
+        if header_bytes > wal_max_header_length then
+            give back []
+        end
         set trimmed to _trim_text(header)
         if trimmed is "" then
             give back []
@@ -382,6 +401,11 @@ module web_accept_language
                                     else
                                         set qval to parsed_q
                                     end
+                                end
+                            else if eq < 0 then
+                                // A bare "q" parameter has no value and is malformed.
+                                if lowercase(_trim_text(param)) is "q" then
+                                    set ok to no
                                 end
                             end
                         end
