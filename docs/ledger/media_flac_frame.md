@@ -61,6 +61,21 @@ symlink for repository-level imports):
   equality, and truncated frame sizes.
 - Malformed input types and CRC-16 frame-size errors.
 
+`tests/media_flac_frame_edge_test.rbl` — 7 additional boundary and
+verification tests covering:
+
+- A 36-bit frame number under fixed blocking plus a complete frame CRC-16.
+- Block-size code 6/7 extremes (`256` and `65536` samples) combined with
+  sample-rate codes 12/13/14 at their maximum values.
+- Precise `reserved_bit`, `bad_sync`, `reserved_channel`, and
+  `reserved_sample_size` error codes.
+- Precise invalid/truncated/overlong UTF-8 error codes, including offset
+  decoding.
+- `frame_sample_count` record aliases and rejection of incomplete or
+  out-of-range records.
+- Offset-based CRC-16 verification without an explicit frame size.
+- Independent CRC-8/CRC-16 opt-out behavior and skipped CRC-16 reporting.
+
 `tests/media_flac_frame_hardening_test.rbl` — 6 additional real-world tests
 covering:
 
@@ -82,8 +97,10 @@ covering:
   23/23 passing, exit 0.
 - `rb test tests/media_flac_frame_hardening_test.rbl` from the package
   directory: 6/6 passing, exit 0.
-- `bash ops-core/verify.sh media_flac_frame` (run from `ops-core/`): 2 test
-  files, 29 assertions-tests passing, exit 0.
+- `rb test tests/media_flac_frame_edge_test.rbl` from the package directory:
+  7/7 passing, exit 0.
+- `bash ops-core/verify.sh media_flac_frame` (run from `ops-core/`): 3 test
+  files, 36 assertions-tests passing, exit 0.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
