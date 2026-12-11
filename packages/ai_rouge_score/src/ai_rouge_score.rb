@@ -38,6 +38,19 @@ module ai_rouge_score
         give back fallback
     end
 
+    to _ars_is_finite(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
     to _ars_yes_no(value, label)
         if value is yes then
             give back yes
@@ -72,6 +85,9 @@ module ai_rouge_score
         if not is_number(value) then
             _ars_fail(label + " must be a whole number")
         end
+        if not _ars_is_finite(value) then
+            _ars_fail(label + " must be a finite whole number")
+        end
         if value % 1 is not 0 then
             _ars_fail(label + " must be a whole number")
         end
@@ -90,6 +106,9 @@ module ai_rouge_score
         end
         if not is_number(value) then
             _ars_fail("beta must be a number")
+        end
+        if not _ars_is_finite(value) then
+            _ars_fail("beta must be a finite number")
         end
         if value < 0 then
             _ars_fail("beta must not be negative")
@@ -189,20 +208,25 @@ module ai_rouge_score
         set ars_gb_work to 0
         set ars_gb_key_chars to 0
         set ars_gb_candidate_length to length(candidate_tokens)
-        if size >= 1 then
-            set ars_gb_key_chars to _ars_ngram_key_chars(candidate_tokens, size) * length(reference_tokens_list)
+        set ars_gb_candidate_grams to 0
+        set ars_gb_candidate_key to 0
+        if size >= 1 and size <= ars_gb_candidate_length then
+            set ars_gb_candidate_grams to 1
+            set ars_gb_candidate_key to _ars_ngram_key_chars(candidate_tokens, size)
         end
         for each ars_gb_reference in reference_tokens_list
             set ars_gb_reference_length to length(ars_gb_reference)
-            if size >= 1 then
+            set ars_gb_reference_grams to 0
+            if size >= 1 and size <= ars_gb_reference_length then
+                set ars_gb_reference_grams to 1
+            end
+            if ars_gb_candidate_grams is 1 and ars_gb_reference_grams is 1 then
                 set ars_gb_pair to ars_gb_candidate_length + ars_gb_reference_length
-                if ars_gb_pair > 0 then
-                    if size > ARS_MAX_WORK_CELLS / ars_gb_pair then
-                        _ars_fail("input requires more than " + to_text(ARS_MAX_WORK_CELLS) + " comparison cells")
-                    end
+                if size > ARS_MAX_WORK_CELLS / ars_gb_pair then
+                    _ars_fail("input requires more than " + to_text(ARS_MAX_WORK_CELLS) + " comparison cells")
                 end
                 set ars_gb_work to ars_gb_work + ars_gb_pair * size
-                set ars_gb_key_chars to ars_gb_key_chars + _ars_ngram_key_chars(ars_gb_reference, size)
+                set ars_gb_key_chars to ars_gb_key_chars + ars_gb_candidate_key + _ars_ngram_key_chars(ars_gb_reference, size)
             end
             if include_lcs then
                 if ars_gb_candidate_length > 0 then
@@ -224,6 +248,7 @@ module ai_rouge_score
 
     to _ars_reference_mode(value, options)
         if is_text(value) then
+            _ars_multi(options)
             give back "single"
         end
         if not is_list(value) then
@@ -332,6 +357,20 @@ module ai_rouge_score
         give back join(ars_key_parts, "")
     end
 
+    to _ars_ngram_count(tokens, size)
+        set ars_nc_total to length(tokens)
+        if size < 1 or size > ars_nc_total then
+            give back 0
+        end
+        set ars_nc_count to 0
+        set ars_nc_index to 0
+        while ars_nc_index + size <= ars_nc_total
+            set ars_nc_count to ars_nc_count + 1
+            set ars_nc_index to ars_nc_index + 1
+        end
+        give back ars_nc_count
+    end
+
     to _ars_ngrams(tokens, size)
         set ars_ng_out to []
         set ars_ng_total to length(tokens)
@@ -402,10 +441,23 @@ module ai_rouge_score
     end
 
     to _ars_rouge_n_pair(candidate_tokens, reference_tokens, size, beta)
+        set ars_np_candidate_total to _ars_ngram_count(candidate_tokens, size)
+        set ars_np_reference_total to _ars_ngram_count(reference_tokens, size)
+        if ars_np_candidate_total is 0 or ars_np_reference_total is 0 then
+            give back {
+                precision: 0,
+                recall: 0,
+                fmeasure: 0,
+                p: 0,
+                r: 0,
+                f: 0,
+                overlap: 0,
+                candidate_ngrams: ars_np_candidate_total,
+                reference_ngrams: ars_np_reference_total
+            }
+        end
         set ars_np_candidate to _ars_ngrams(candidate_tokens, size)
         set ars_np_reference to _ars_ngrams(reference_tokens, size)
-        set ars_np_candidate_total to length(ars_np_candidate)
-        set ars_np_reference_total to length(ars_np_reference)
         set ars_np_candidate_counts to _ars_count_map(ars_np_candidate)
         set ars_np_reference_counts to _ars_count_map(ars_np_reference)
         set ars_np_overlap to 0

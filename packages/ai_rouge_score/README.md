@@ -15,6 +15,10 @@ the [rouge PyPI package](https://github.com/pltrdy/rouge), and
 [NLTK](https://www.nltk.org) (Apache-2.0). Attribution is recorded in
 `rb.toml`.
 
+The canonical source is `src/ai_rouge_score.rbl`. The existing
+`src/ai_rouge_score.rb` entry point remains byte-identical for legacy import
+resolution, and both module symlinks in `modules/` point at the canonical files.
+
 ## Import
 
 ```redblue
@@ -118,9 +122,11 @@ F_beta    = (1 + beta^2) * precision * recall / (beta^2 * precision + recall)
 ```
 
 Clipping guarantees that repeated candidate n-grams cannot push recall above
-`1`. A zero denominator produces `0`. N-gram keys length-prefix each token, so
-tokens containing separator or control characters cannot collide with other
-token sequences.
+`1`. A zero denominator produces `0`. When `n` is larger than the available
+token count on either side, that side contributes no n-grams and the score is
+`0` rather than an error; work is only charged for n-grams that can exist.
+N-gram keys length-prefix each token, so tokens containing separator or control
+characters cannot collide with other token sequences.
 
 In detail records, the raw `overlap`, `candidate_ngrams`, and
 `reference_ngrams` fields are taken from the reference with the highest
@@ -221,8 +227,9 @@ The following conditions raise a catchable Redblue runtime error:
 
 - a non-text candidate or reference item
 - an unsupported options value
-- a non-positive, fractional, or greater-than-`250000` `n`
-- a negative, non-numeric, or greater-than-`1000000` `beta`
+- a non-numeric, non-finite, non-positive, fractional, or greater-than-`250000`
+  `n`
+- a non-numeric, non-finite, negative, or greater-than-`1000000` `beta`
 - mixing text and token lists inside one reference list
 - more than `1024` tokens or raw token-list entries in a candidate or reference
 - more than `65536` characters in a candidate or reference
