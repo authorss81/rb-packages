@@ -649,3 +649,62 @@ tests:
 
 No core compiler or stdlib blocker affected this slice.
 
+
+# ai_cosine_sim — Slice 3 Contract, Malformed-Input, and Stress Verification (pkg-ai-201)
+
+Scope: re-run the single-target delta gate against the delivered Slice 3
+package and add one final additive suite that exercises signed-zero and
+maximum-finite single components, finite residuals after exact cancellation,
+limit-alias precedence independent of record key order, malformed option
+records, invalid candidate aliases that must not fall through, raw-score and
+vector-path field isolation, mid-corpus failure isolation, generated-vector
+invariants, mixed-scale ranking, and a 4,000-candidate mixed-alias stress case.
+No existing source, manifest, README contract, or test was removed, weakened,
+or reordered. No source change was needed: the residual-preserving
+implementation already satisfies these cases. No C/Rust FFI, shim, placeholder,
+or TODO was added.
+
+## Tests
+
+Added `tests/ai_cosine_sim_slice3_contract_stress_test.rbl` with 13 additive
+tests:
+
+- single-component signed-zero, maximum-finite, and zero-vector contract values
+  remain exact, including positive/negative maximum-finite normalization
+- maximum-finite dot identities return exact `1.7e308`/`0` while a genuine
+  three-term overflow is rejected and leaves the module reusable
+- finite cancellation residuals (`5e-324`, `1e-300`) survive in either operand
+  order and exact cancellation returns plain `0`
+- limit aliases honor fixed `limit`, `top_k`, `topk`, `k` precedence regardless
+  of record key order, including skipped `nothing`, signed zero, and whole-float
+  limits
+- malformed option records and limit shapes (lists, nested records, booleans,
+  text, list values) are rejected without coercion while empty/unknown records
+  stay unlimited
+- invalid first/second/third candidate aliases fail instead of silently falling
+  through, while an all-`nothing` chain still reaches a valid `vec`
+- raw-score mode ignores malformed vector payloads and keeps record metadata,
+  and vector mode ignores unrelated invalid `score` fields
+- a mid-corpus malformed candidate leaves every nested vector untouched and the
+  module usable for both vector and raw-score ranking
+- 200 generated 16-component vectors keep dot commutativity, norm-square
+  identity, cosine bounds/symmetry, normalization length, and ranked-score
+  agreement with direct cosine
+- 300 generated mixed-scale candidates rank 25 deterministic results whose
+  scores match direct cosine and whose normalized vectors are unit length
+- 4,000 mixed `vector`/`embedding`/`vec` candidates rank with stable tie order
+  under an exact `top_k`, preserving metadata and corpus immutability
+- alternating malformed and valid calls leave every primitive, alias, and both
+  ranking modes usable
+
+## Verification
+
+- `rb test tests/ai_cosine_sim_slice3_contract_stress_test.rbl`: 13/13 passing.
+- `rb lint src/ai_cosine_sim.rbl`: exit 0.
+- `rb lint tests/ai_cosine_sim_slice3_contract_stress_test.rbl`: exit 0.
+- Full package `rb test` set: 296/296 passing (283 previous assertions + 13
+  additive).
+- `ops-core/verify.sh ai_cosine_sim target-repo` from the ops root: exit 0
+  (19 test files).
+
+No core compiler or stdlib blocker affected this slice.
