@@ -194,8 +194,15 @@ expect data_semver_parse.semver_max_satisfying(["1.2.3"], "^2") to be nothing
 Run from the package directory:
 
 ```bash
-rb test tests/data_semver_parse_test.rb
+for file in tests/*.rb tests/*.rbl; do
+    rb test "$file" || exit 1
+done
 ```
+
+The suite covers the core API, the official SemVer 2.0.0 example vectors,
+malformed-input sweeps, embedded control bytes, u64 boundaries, range grammar
+corners, contradictory unions, record normalization, budget limits, and
+larger sorting/matching stress checks.
 
 ## Attribution
 
