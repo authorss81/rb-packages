@@ -98,7 +98,10 @@ module data_crc32_checksum
             end
             set value to dcx_rl_number
         end
-        if not _dcx_is_whole(value) or value < 0 then
+        if not _dcx_is_whole(value) then
+            _dcx_fail("state length must be a whole number that is not negative")
+        end
+        if value < 0 then
             _dcx_fail("state length must be a whole number that is not negative")
         end
         if value > _dcx_max_length then
@@ -132,7 +135,10 @@ module data_crc32_checksum
                 set dcx_b_needs_copy to yes
             end
             set dcx_b_number to _dcx_try_u32(dcx_b_value)
-            if dcx_b_number is nothing or dcx_b_number > 255 then
+            if dcx_b_number is nothing then
+                _dcx_fail("byte at index " + to_text(dcx_b_index) + " must be a whole number from 0 to 255")
+            end
+            if dcx_b_number > 255 then
                 _dcx_fail("byte at index " + to_text(dcx_b_index) + " must be a whole number from 0 to 255")
             end
             set dcx_b_index to dcx_b_index + 1
@@ -163,22 +169,28 @@ module data_crc32_checksum
         if dcx_a_name is "ieee" or dcx_a_name is "crc32" or dcx_a_name is "crc-32" or dcx_a_name is "crc_32" then
             give back "ieee"
         end
-        if dcx_a_name is "crc32_ieee" or dcx_a_name is "crc-32-ieee" or dcx_a_name is "crc32ieee" or dcx_a_name is "crc32/ieee" then
+        if dcx_a_name is "crc32_ieee" or dcx_a_name is "crc-32-ieee" or dcx_a_name is "crc32-ieee" or dcx_a_name is "crc_32_ieee" or dcx_a_name is "crc32ieee" or dcx_a_name is "crc32/ieee" or dcx_a_name is "crc-32/ieee" then
             give back "ieee"
         end
-        if dcx_a_name is "ieee8023" or dcx_a_name is "ieee-802.3" or dcx_a_name is "ieee_802_3" or dcx_a_name is "802.3" or dcx_a_name is "8023" then
+        if dcx_a_name is "ieee8023" or dcx_a_name is "ieee802.3" or dcx_a_name is "ieee-802.3" or dcx_a_name is "ieee_802_3" or dcx_a_name is "ieee-8023" or dcx_a_name is "ieee_8023" or dcx_a_name is "802.3" or dcx_a_name is "802-3" or dcx_a_name is "8023" then
             give back "ieee"
         end
-        if dcx_a_name is "iso-hdlc" or dcx_a_name is "iso_hdlc" or dcx_a_name is "isohdlc" or dcx_a_name is "crc-32/iso-hdlc" or dcx_a_name is "crc32/iso-hdlc" then
+        if dcx_a_name is "iso-hdlc" or dcx_a_name is "iso_hdlc" or dcx_a_name is "isohdlc" or dcx_a_name is "hdlc" or dcx_a_name is "crc-32/iso-hdlc" or dcx_a_name is "crc32/iso-hdlc" or dcx_a_name is "crc-32-iso-hdlc" or dcx_a_name is "crc32-iso-hdlc" or dcx_a_name is "crc_32_iso_hdlc" or dcx_a_name is "crc32_iso_hdlc" or dcx_a_name is "crc-32/iso_hdlc" then
             give back "ieee"
         end
-        if dcx_a_name is "castagnoli" or dcx_a_name is "crc32c" or dcx_a_name is "crc-32c" or dcx_a_name is "crc_32c" or dcx_a_name is "crc32-c" then
+        if dcx_a_name is "crc32/iso_hdlc" or dcx_a_name is "crc_32/iso_hdlc" or dcx_a_name is "crc32-iso_hdlc" or dcx_a_name is "crc32/hdlc" or dcx_a_name is "crc-32/hdlc" or dcx_a_name is "crc_32/hdlc" then
+            give back "ieee"
+        end
+        if dcx_a_name is "castagnoli" or dcx_a_name is "castagnoli32" or dcx_a_name is "crc32c" or dcx_a_name is "crc-32c" or dcx_a_name is "crc_32c" or dcx_a_name is "crc_32_c" or dcx_a_name is "crc32-c" or dcx_a_name is "crc32_c" then
             give back "castagnoli"
         end
-        if dcx_a_name is "crc32_castagnoli" or dcx_a_name is "crc32-castagnoli" or dcx_a_name is "iscsi" then
+        if dcx_a_name is "crc32_castagnoli" or dcx_a_name is "crc32-castagnoli" or dcx_a_name is "crc_32_castagnoli" or dcx_a_name is "crc32c_castagnoli" or dcx_a_name is "crc32c-castagnoli" or dcx_a_name is "crc-32-castagnoli" or dcx_a_name is "crc-32c-castagnoli" or dcx_a_name is "iscsi" then
             give back "castagnoli"
         end
-        if dcx_a_name is "crc-32/iscsi" or dcx_a_name is "crc32/iscsi" or dcx_a_name is "crc-32c/iscsi" or dcx_a_name is "crc32c/iscsi" then
+        if dcx_a_name is "crc-32/iscsi" or dcx_a_name is "crc32/iscsi" or dcx_a_name is "crc-32c/iscsi" or dcx_a_name is "crc32c/iscsi" or dcx_a_name is "crc-32c-iscsi" or dcx_a_name is "crc32c-iscsi" or dcx_a_name is "crc-32-c/iscsi" or dcx_a_name is "crc32-c/iscsi" or dcx_a_name is "crc32c_iscsi" or dcx_a_name is "crc-32c_iscsi" then
+            give back "castagnoli"
+        end
+        if dcx_a_name is "crc_32c/iscsi" or dcx_a_name is "crc32_c/iscsi" or dcx_a_name is "crc-32_c/iscsi" or dcx_a_name is "crc32_c_iscsi" or dcx_a_name is "crc32-c_iscsi" or dcx_a_name is "crc_32c_iscsi" or dcx_a_name is "crc32_c-iscsi" or dcx_a_name is "crc_32c-iscsi" then
             give back "castagnoli"
         end
         _dcx_fail("unknown CRC algorithm")
@@ -331,7 +343,7 @@ module data_crc32_checksum
     end
 
     to _dcx_hex_to_number(value)
-        if length(value) > _dcx_max_expected_chars or not _dcx_is_hex_text(value) then
+        if length(value) > 8 or not _dcx_is_hex_text(value) then
             give back nothing
         end
         set dcx_hn_value to 0
@@ -506,29 +518,47 @@ module data_crc32_checksum
     to crc32_hex(data, option, extra)
         set dcx_h_algorithm_value to nothing
         set dcx_h_initial to 0
+        set dcx_h_has_initial to no
+        set dcx_h_has_algorithm to no
         set dcx_h_upper to no
         if option is not nothing then
             if is_text(option) then
+                if length(option) > _dcx_max_algorithm_chars then
+                    _dcx_fail("algorithm name is too long")
+                end
                 set dcx_h_name to text.lowercase(text.trim(option))
                 if dcx_h_name is "upper" or dcx_h_name is "uppercase" or dcx_h_name is "upperhex" then
                     set dcx_h_upper to yes
                 else
                     set dcx_h_algorithm_value to option
+                    set dcx_h_has_algorithm to yes
                 end
             else
                 set dcx_h_initial to _dcx_require_u32(option, "initial checksum")
+                set dcx_h_has_initial to yes
             end
         end
         if extra is not nothing then
             if is_text(extra) then
+                if length(extra) > _dcx_max_algorithm_chars then
+                    _dcx_fail("algorithm name is too long")
+                end
                 set dcx_h_name to text.lowercase(text.trim(extra))
                 if dcx_h_name is "upper" or dcx_h_name is "uppercase" or dcx_h_name is "upperhex" then
                     set dcx_h_upper to yes
                 else
+                    if dcx_h_has_algorithm is yes then
+                        _dcx_fail("algorithm must be specified at most once")
+                    end
                     set dcx_h_algorithm_value to extra
+                    set dcx_h_has_algorithm to yes
                 end
             else
+                if dcx_h_has_initial is yes then
+                    _dcx_fail("initial checksum must be specified at most once")
+                end
                 set dcx_h_initial to _dcx_require_u32(extra, "initial checksum")
+                set dcx_h_has_initial to yes
             end
         end
         set dcx_h_algorithm to _dcx_algorithm(dcx_h_algorithm_value)
