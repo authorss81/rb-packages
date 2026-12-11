@@ -48,12 +48,27 @@ shims, external processes, or placeholder markers.
 - a deterministic 2048-value strided integer round-trip with classification
   invariants across global, private, broadcast, and registry predicates.
 
-Existing suites remain unchanged and passing:
+`tests/data_ipv4_parse_slice3_extra_test.rbl` adds 5 more tests:
+
+- an exhaustive sweep of all 256 octet values in each of the four positions,
+  including leading-zero rejection for every generated variant;
+- integer round-trip neighbourhoods at every byte and signed-32-bit boundary,
+  plus rejection of out-of-range and fractional neighbours;
+- an extended malformed-text matrix with invisible/control bytes, Unicode
+  separators, full-width digits, and alternate numeric prefixes;
+- exact failure messages for list formatting, integer coercion, and class
+  contexts;
+- classification parity across canonical text, octet-list, and integer forms
+  for private, shared, loopback, link-local, documentation, benchmark,
+  multicast, reserved, AS112, and AMT space.
+
+All suites are passing:
 
 - `tests/data_ipv4_parse_test.rb` — 17 tests
 - `tests/data_ipv4_parse_hardening_test.rbl` — 12 tests
 - `tests/data_ipv4_parse_slice2_edge_test.rbl` — 10 tests
 - `tests/data_ipv4_parse_slice3_hardening_test.rbl` — 12 tests
+- `tests/data_ipv4_parse_slice3_extra_test.rbl` — 5 tests
 
 ## Verification
 

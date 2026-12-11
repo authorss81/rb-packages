@@ -214,7 +214,13 @@ rb test tests/data_ipv4_parse_test.rb
 rb test tests/data_ipv4_parse_hardening_test.rbl
 rb test tests/data_ipv4_parse_slice2_edge_test.rbl
 rb test tests/data_ipv4_parse_slice3_hardening_test.rbl
+rb test tests/data_ipv4_parse_slice3_extra_test.rbl
 ```
+
+The extra suite sweeps every octet value in every position, exercises 32-bit
+integer boundaries, expands the malformed-text matrix with control and Unicode
+separators, checks exact failure messages for list and integer contexts, and
+verifies classification parity across text, octet-list, and integer inputs.
 
 ## Attribution
 
