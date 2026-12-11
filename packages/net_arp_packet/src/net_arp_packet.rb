@@ -544,23 +544,36 @@ module net_arp_packet
         give back 65535 - npa_c_sum
     end
 
-    to _npa_looks_like_arp_packet(data)
+    to _npa_is_arp_structure(data)
+        if not is_list(data) then
+            give back no
+        end
         if length(data) < NPA_ARP_HEADER_SIZE then
             give back no
         end
-        set npa_lap_hlen to data[4]
-        set npa_lap_plen to data[5]
-        if npa_lap_hlen < 1 or npa_lap_plen < 1 then
+        set npa_as_hlen to data[4]
+        set npa_as_plen to data[5]
+        if not _npa_is_byte(npa_as_hlen) or not _npa_is_byte(npa_as_plen) then
             give back no
         end
-        if npa_lap_hlen > NPA_MAX_ADDRESS_LENGTH or npa_lap_plen > NPA_MAX_ADDRESS_LENGTH then
+        if npa_as_hlen < 1 or npa_as_plen < 1 then
+            give back no
+        end
+        if npa_as_hlen > NPA_MAX_ADDRESS_LENGTH or npa_as_plen > NPA_MAX_ADDRESS_LENGTH then
+            give back no
+        end
+        if length(data) < NPA_ARP_HEADER_SIZE + npa_as_hlen * 2 + npa_as_plen * 2 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _npa_looks_like_arp_packet(data)
+        if not _npa_is_arp_structure(data) then
             give back no
         end
         set npa_lap_opcode to data[6] * 256 + data[7]
         if npa_lap_opcode < 1 or npa_lap_opcode > 4 then
-            give back no
-        end
-        if length(data) < NPA_ARP_HEADER_SIZE + npa_lap_hlen * 2 + npa_lap_plen * 2 then
             give back no
         end
         give back yes
@@ -568,6 +581,9 @@ module net_arp_packet
 
     to _npa_ipv4_checksum_valid(data)
         if length(data) < 20 then
+            give back no
+        end
+        if math.floor(data[0] / 16) is not 4 then
             give back no
         end
         set npa_icv_ihl to data[0] % 16
@@ -586,11 +602,19 @@ module net_arp_packet
 
     to parse_arp(value)
         set npa_pa_data to _npa_bytes(value, "ARP packet")
-        if not _npa_looks_like_arp_packet(npa_pa_data) and length(npa_pa_data) >= NPA_ETH_ARP_MIN_LENGTH then
+        set npa_pa_prefer_outer to no
+        if _npa_is_arp_structure(npa_pa_data) then
+            set npa_pa_outer_htype to npa_pa_data[0] * 256 + npa_pa_data[1]
+            set npa_pa_outer_ptype to npa_pa_data[2] * 256 + npa_pa_data[3]
+            if npa_pa_outer_htype is NPA_HTYPE_ETHERNET and npa_pa_outer_ptype is NPA_ETHERTYPE_IPV4 then
+                set npa_pa_prefer_outer to yes
+            end
+        end
+        if not npa_pa_prefer_outer and length(npa_pa_data) >= NPA_ETH_ARP_MIN_LENGTH then
             set npa_pa_frame_type to npa_pa_data[12] * 256 + npa_pa_data[13]
             if npa_pa_frame_type is NPA_ETHERTYPE_ARP or npa_pa_frame_type is NPA_ETHERTYPE_RARP then
                 set npa_pa_inner to _npa_slice(npa_pa_data, NPA_ETH_HEADER_SIZE, length(npa_pa_data) - NPA_ETH_HEADER_SIZE)
-                if _npa_looks_like_arp_packet(npa_pa_inner) then
+                if _npa_is_arp_structure(npa_pa_inner) then
                     set npa_pa_data to npa_pa_inner
                 end
             end
@@ -870,6 +894,9 @@ module net_arp_packet
         end
         if not (npa_be_padding is nothing) then
             if is_number(npa_be_padding) then
+                if not _npa_whole(npa_be_padding) or npa_be_padding < 0 then
+                    _npa_fail("Ethernet padding count must be a non-negative whole number")
+                end
                 set npa_be_pad_index to 0
                 while npa_be_pad_index < npa_be_padding
                     set npa_be_out to push(npa_be_out, 0)
@@ -883,8 +910,8 @@ module net_arp_packet
             end
         end
         if not (npa_be_min_length is nothing) then
-            if not _npa_whole(npa_be_min_length) then
-                _npa_fail("minimum Ethernet frame length must be a whole number")
+            if not _npa_whole(npa_be_min_length) or npa_be_min_length < 0 then
+                _npa_fail("minimum Ethernet frame length must be a non-negative whole number")
             end
             while length(npa_be_out) < npa_be_min_length
                 set npa_be_out to push(npa_be_out, 0)
@@ -1014,6 +1041,9 @@ module net_arp_packet
             if not is_list(npa_g_left) or not is_list(npa_g_right) then
                 give back no
             end
+            if not _npa_looks_ip(npa_g_left) or not _npa_looks_ip(npa_g_right) then
+                give back no
+            end
             give back _npa_list_equal(npa_g_left, npa_g_right)
         end
         set npa_g_arp to value
@@ -1031,9 +1061,16 @@ module net_arp_packet
             if _npa_looks_like_arp_packet(npa_g_data) then
                 set npa_g_arp to parse_arp(npa_g_data)
             else if length(npa_g_data) >= NPA_ETH_ARP_MIN_LENGTH then
-                set npa_g_frame to parse_ethernet(npa_g_data)
-                if not (npa_g_frame.arp is nothing) then
-                    set npa_g_arp to npa_g_frame.arp
+                set npa_g_frame_caught to no
+                try
+                    set npa_g_frame to parse_ethernet(npa_g_data)
+                catch npa_g_frame_error
+                    set npa_g_frame_caught to yes
+                end
+                if not npa_g_frame_caught then
+                    if not (npa_g_frame.arp is nothing) then
+                        set npa_g_arp to npa_g_frame.arp
+                    end
                 end
             end
             if npa_g_arp is nothing then
@@ -1049,6 +1086,9 @@ module net_arp_packet
             set npa_g_target_value to _npa_text_ip(npa_g_target_value)
         end
         if not is_list(npa_g_sender) or not is_list(npa_g_target_value) then
+            give back no
+        end
+        if not _npa_looks_ip(npa_g_sender) or not _npa_looks_ip(npa_g_target_value) then
             give back no
         end
         give back _npa_list_equal(npa_g_sender, npa_g_target_value)
@@ -1094,6 +1134,9 @@ module net_arp_packet
             set npa_cv_ethertype to npa_cv_data[12] * 256 + npa_cv_data[13]
             if npa_cv_ethertype is NPA_ETHERTYPE_ARP or npa_cv_ethertype is NPA_ETHERTYPE_RARP then
                 if length(npa_cv_data) < NPA_ETH_ARP_MIN_LENGTH then
+                    if _npa_is_arp_structure(npa_cv_data) then
+                        give back yes
+                    end
                     give back no
                 end
                 set npa_cv_caught to no
@@ -1116,6 +1159,9 @@ module net_arp_packet
             if npa_cv_ethertype is 34525 then
                 give back yes
             end
+        end
+        if _npa_is_arp_structure(npa_cv_data) then
+            give back yes
         end
         if length(npa_cv_data) < 2 then
             give back no

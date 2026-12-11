@@ -4,6 +4,9 @@ Pure-Redblue Ethernet II and ARP/RARP frame codec. It parses and builds the
 classic Ethernet/IPv4 form with 6-byte MAC addresses and 4-byte IPv4 addresses,
 using exact big-endian 16-bit fields. No FFI shims or host libraries are used.
 
+The canonical source entry is `src/net_arp_packet.rbl`; the original
+`src/net_arp_packet.rb` remains as a byte-for-byte mirror for existing callers.
+
 ## Wire model
 
 All values are lists of byte numbers from `0` to `255`; text input is accepted
@@ -131,12 +134,36 @@ messages distinguish a short Ethernet header, a short ARP payload inside an
 Ethernet frame, a short ARP fixed header, truncated ARP address fields, zero or
 oversized declared address lengths, and unsupported builder address lengths.
 
+## Hardening notes
+
+The Slice 2 suite adds malformed-input and specification coverage on top of the
+original nominal tests:
+
+- Ethernet frame detection is structural, so `parse_arp` unwraps ARP/RARP
+  frames whose opcode is outside the classic `1..4` range (for example
+  `OPCODE_5` or `OPCODE_65535`) and still reports Ethernet padding separately.
+- `checksum_valid` treats structurally valid ARP and RARP packets as valid
+  regardless of opcode, while IPv4 payload validation now checks the header
+  version nibble as well as the IHL and checksum.
+- `is_gratuitous_arp` never raises on malformed input; truncated frames, bad
+  field types, non-IPv4 address lengths, and text that is not a dotted quad all
+  return `no`.
+- ARP packets with non-classic hardware or protocol address lengths (`hlen`
+  1..64, `plen` 1..64) parse successfully and expose text renderings only for
+  the classic 6/4 form.
+- `build_ethernet` rejects fractional or negative pad counts and minimum frame
+  lengths instead of silently adding an unintended number of bytes.
+- MAC text input accepts colon, hyphen, Cisco dotted, and bare 12-hex forms;
+  dotted-decimal IPv4 text is range-checked, and malformed values raise the
+  usual package-prefixed errors.
+
 ## Tests
 
 Run from the package directory:
 
 ```bash
 rb test tests/net_arp_packet_test.rb
+rb test tests/net_arp_packet_hardening_test.rbl
 ```
 
 ## Attribution
