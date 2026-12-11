@@ -1,0 +1,45 @@
+# data_stable_stringify — Slice 2 Hardening Ledger
+
+Package: `packages/data_stable_stringify` (pkg-data-231)
+Scope: edge cases, malformed inputs, RFC 8785 / ECMAScript spec compliance,
+and deterministic stress coverage. All original public APIs and the original
+13-test `.rb` suite are preserved unchanged.
+
+## Changes
+
+Source (`src/data_stable_stringify.rbl`, with a byte-identical
+`src/data_stable_stringify.rb` compatibility mirror):
+
+- Object keys are now ordered by UTF-16 code units instead of Unicode code
+  points. Redblue text is code-point based, so each key is transformed into a
+  fixed-width hexadecimal encoding of its UTF-16 units before sorting. This
+  matches ECMAScript `Array.prototype.sort`, `json-stable-stringify`, and RFC
+  8785 ordering, including the case where an astral key must sort before a
+  higher BMP key such as U+E000.
+- `stable_stringify` and `sort_keys` share the same key-ordering helper, so the
+  two public entry points always agree.
+- `sort_keys` now carries the same bounded depth guard as `stable_stringify`
+  and fails catchably with the `CycleError` guard instead of building an
+  unbounded copy for adversarial nesting.
+- Escaping, number formatting, array preservation, negative-zero handling, and
+  the existing public API are otherwise unchanged.
+
+## Tests
+
+- `tests/data_stable_stringify_test.rb` — original 13 tests preserved and
+  passing.
+- `tests/data_stable_stringify_test.rbl` — 33 canonical tests covering the
+  nominal API plus UTF-16 key ordering, astral/high-BMP key order, every C0
+  control escape, JSON round-trips for empty/NUL/escaped keys, extreme finite
+  number boundaries, negative zero, non-JSON and non-text rejection, the exact
+  depth-guard boundary for all three entry points, a 300-key ordering stress
+  case, a 200-level mixed nesting stress case, and insertion-order
+  independence at scale. Additional hardening cases cover the RFC 8785 JCS
+  reference sample, empty strings/keys, empty and nested empty containers in
+  `sort_keys`, prototype-shadowing key names, numeric and mixed-case key
+  ordering, canonical round-trip idempotence, a 1000-element array stress
+  case, and unsupported values rejected at every nesting position.
+
+## Verification
+
+`ops-core/verify.sh data_stable_stringify` exits `0`; both test files pass.

@@ -38,12 +38,57 @@ module data_stable_stringify
         give back -1
     end
 
-    to _ds_hex4(code)
+    to _ds_hex4_digits(code)
         set ds_hex_high to math.floor(code / 4096) % 16
         set ds_hex_mid1 to math.floor(code / 256) % 16
         set ds_hex_mid2 to math.floor(code / 16) % 16
         set ds_hex_low to code % 16
-        give back "\\u" + text.slice(DS_HEX_DIGITS, ds_hex_high, 1) + text.slice(DS_HEX_DIGITS, ds_hex_mid1, 1) + text.slice(DS_HEX_DIGITS, ds_hex_mid2, 1) + text.slice(DS_HEX_DIGITS, ds_hex_low, 1)
+        give back text.slice(DS_HEX_DIGITS, ds_hex_high, 1) + text.slice(DS_HEX_DIGITS, ds_hex_mid1, 1) + text.slice(DS_HEX_DIGITS, ds_hex_mid2, 1) + text.slice(DS_HEX_DIGITS, ds_hex_low, 1)
+    end
+
+    to _ds_hex4(code)
+        give back "\\u" + _ds_hex4_digits(code)
+    end
+
+    to _ds_utf16_sort_key(value)
+        set ds_u16_out to ""
+        set ds_u16_index to 0
+        while ds_u16_index is less than length(value)
+            set ds_u16_character to text.slice(value, ds_u16_index, 1)
+            set ds_u16_code to _ds_char_code(ds_u16_character)
+            if ds_u16_code is less than 0 then
+                set ds_u16_code to 65533
+            end
+            if ds_u16_code is greater than 65535 then
+                set ds_u16_offset to ds_u16_code - 65536
+                set ds_u16_high to math.floor(ds_u16_offset / 1024) + 55296
+                set ds_u16_low to (ds_u16_offset % 1024) + 56320
+                set ds_u16_out to ds_u16_out + _ds_hex4_digits(ds_u16_high) + _ds_hex4_digits(ds_u16_low)
+            else
+                set ds_u16_out to ds_u16_out + _ds_hex4_digits(ds_u16_code)
+            end
+            set ds_u16_index to ds_u16_index + 1
+        end
+        give back ds_u16_out
+    end
+
+    to _ds_sorted_keys(value)
+        set ds_sort_raw to keys(value)
+        set ds_sort_pairs to []
+        set ds_sort_index to 0
+        while ds_sort_index is less than length(ds_sort_raw)
+            set ds_sort_name to ds_sort_raw[ds_sort_index]
+            set ds_sort_pairs to push(ds_sort_pairs, {key: ds_sort_name, encoded: _ds_utf16_sort_key(ds_sort_name)})
+            set ds_sort_index to ds_sort_index + 1
+        end
+        set ds_sort_pairs to sort(ds_sort_pairs, "encoded")
+        set ds_sort_out to []
+        set ds_sort_index to 0
+        while ds_sort_index is less than length(ds_sort_pairs)
+            set ds_sort_out to push(ds_sort_out, ds_sort_pairs[ds_sort_index].key)
+            set ds_sort_index to ds_sort_index + 1
+        end
+        give back ds_sort_out
     end
 
     to _ds_trim_zeroes(digits)
@@ -228,7 +273,7 @@ module data_stable_stringify
                     set ds_ss_children to push(ds_ss_children, ["text", "]"])
                     set ds_ss_work to _ds_push_reversed(ds_ss_work, ds_ss_children)
                 else if is_record(ds_ss_value) then
-                    set ds_ss_keys to sort(keys(ds_ss_value))
+                    set ds_ss_keys to _ds_sorted_keys(ds_ss_value)
                     set ds_ss_children to [["text", "{"]]
                     set ds_ss_index to 0
                     while ds_ss_index is less than length(ds_ss_keys)
@@ -255,7 +300,7 @@ module data_stable_stringify
     end
 
     to sort_keys(value)
-        set ds_sk_work to collections.deque([["visit", value]])
+        set ds_sk_work to collections.deque([["visit", value, 0]])
         set ds_sk_results to collections.deque([])
         while length(ds_sk_work) is greater than 0
             set ds_sk_popped to collections.pop_right(ds_sk_work)
@@ -263,13 +308,17 @@ module data_stable_stringify
             set ds_sk_task to ds_sk_popped.value
             if ds_sk_task[0] is "visit" then
                 set ds_sk_value to ds_sk_task[1]
+                set ds_sk_depth to ds_sk_task[2]
+                if ds_sk_depth is greater than DS_MAX_DEPTH then
+                    _ds_fail("CycleError: circular reference or nesting deeper than " + to_text(DS_MAX_DEPTH) + " levels")
+                end
                 if is_record(ds_sk_value) then
-                    set ds_sk_keys to sort(keys(ds_sk_value))
+                    set ds_sk_keys to _ds_sorted_keys(ds_sk_value)
                     set ds_sk_children to []
                     set ds_sk_index to 0
                     while ds_sk_index is less than length(ds_sk_keys)
                         set ds_sk_key to ds_sk_keys[ds_sk_index]
-                        set ds_sk_children to push(ds_sk_children, ["visit", collections.field(ds_sk_value, ds_sk_key)])
+                        set ds_sk_children to push(ds_sk_children, ["visit", collections.field(ds_sk_value, ds_sk_key), ds_sk_depth + 1])
                         set ds_sk_index to ds_sk_index + 1
                     end
                     set ds_sk_work to collections.push_right(ds_sk_work, ["build_record", ds_sk_keys, length(ds_sk_keys)])
@@ -278,7 +327,7 @@ module data_stable_stringify
                     set ds_sk_children to []
                     set ds_sk_index to 0
                     while ds_sk_index is less than length(ds_sk_value)
-                        set ds_sk_children to push(ds_sk_children, ["visit", ds_sk_value[ds_sk_index]])
+                        set ds_sk_children to push(ds_sk_children, ["visit", ds_sk_value[ds_sk_index], ds_sk_depth + 1])
                         set ds_sk_index to ds_sk_index + 1
                     end
                     set ds_sk_work to collections.push_right(ds_sk_work, ["build_list", length(ds_sk_value)])

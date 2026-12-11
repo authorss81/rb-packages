@@ -1,11 +1,11 @@
 # data_stable_stringify
 
 Deterministic JSON canonical serialization in pure Redblue. It serializes
-JSON-compatible values with object keys sorted lexicographically at every
-level, preserves array order exactly, escapes strings the way JavaScript
-does, and renders finite numbers consistently. The same value therefore always
-produces the same text, which makes the output suitable for reproducible
-hashing and digital signatures.
+JSON-compatible values with object keys sorted by UTF-16 code units at every
+level (the RFC 8785 and ECMAScript ordering), preserves array order exactly,
+escapes strings the way JavaScript does, and renders finite numbers
+consistently. The same value therefore always produces the same text, which
+makes the output suitable for reproducible hashing and digital signatures.
 
 The design follows RFC 8785 (JSON Canonicalization Scheme) and the MIT licensed
 `json-stable-stringify` package. The implementation is original pure Redblue
@@ -19,14 +19,16 @@ Copy the `data_stable_stringify` package into a Redblue project and import it:
 import data_stable_stringify as stable
 ```
 
-The package entry point is `src/data_stable_stringify.rb`.
+The canonical package entry point is `src/data_stable_stringify.rbl`. A
+byte-identical `src/data_stable_stringify.rb` compatibility mirror is kept for
+older Redblue toolchains.
 
 ## API
 
 ### `stable_stringify(value)`
 
 Serialize `value` as canonical JSON text. Records are emitted with their keys
-sorted lexicographically and recursively; lists keep their input order. Empty
+sorted by UTF-16 code units and recursively; lists keep their input order. Empty
 records become `{}` and empty lists become `[]`.
 
 ```redblue
@@ -49,8 +51,8 @@ scientific notation for magnitudes at or above `1e21` and below `1e-6`.
 
 Non-finite numbers and values that are not JSON-compatible are refused with a
 catchable runtime error. A circular reference, or nesting deeper than the
-supported limit, raises a catchable error whose text begins with
-`data_stable_stringify: CycleError`.
+supported limit, raises a catchable `CycleError` guard instead of recursing or
+building unbounded output. The same depth guard applies to `sort_keys`.
 
 ### `canonicalize(value)`
 
@@ -96,7 +98,7 @@ Failures use Redblue's normal `try`/`catch` mechanism:
 ```redblue
 set caught to no
 try
-    stable.stable_stringify("not a supported value")
+    stable.stable_stringify(time.duration(5))
 catch problem
     set caught to yes
 end
@@ -108,6 +110,7 @@ expect caught to be yes
 Run the package test suite:
 
 ```sh
+rb test tests/data_stable_stringify_test.rbl
 rb test tests/data_stable_stringify_test.rb
 ```
 

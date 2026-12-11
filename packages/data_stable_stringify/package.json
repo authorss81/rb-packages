@@ -1,10 +1,11 @@
 {
   "name": "data_stable_stringify",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Deterministic JSON canonical serialization with recursively sorted object keys for Redblue",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/data_stable_stringify.rb",
+  "main": "src/data_stable_stringify.rbl",
+  "concept_id": "data_data_stable_stringify",
   "keywords": [
     "redblue",
     "data",
