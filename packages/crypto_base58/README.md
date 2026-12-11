@@ -190,7 +190,15 @@ payload-plus-checksum ceilings, and invalid UTF-8 through both decoders. A
 differential suite pins independently generated Python Base58 and Base58Check
 vectors with leading-zero and chunk/limb/byte seam payloads, while a limits
 suite checks exact 3,000-byte UTF-8 ceilings for 1-, 2-, 3-, and 4-byte code
-points and the 4,160-character high-digit decode ceiling.
+points and the 4,160-character high-digit decode ceiling. An adversarial suite
+adds independent long reference vectors with leading-zero runs, exhaustive
+single-symbol substitution at every position of a real Base58Check value, and
+a longer deterministic fuzz with varied payload lengths and leading-zero
+layouts. An agent-hardening suite covers bytes-mode round trips, caller-list
+immutability, end-position alphabet errors, and alias/auto-mode consistency,
+while a boundary-vector suite pins 169 independently generated Python Base58
+and Base58Check references across chunk/limb seams, leading-zero widths,
+all-zero runs, and all-`0xFF` runs.
 
 ```sh
 rb test packages/crypto_base58/tests/crypto_base58_test.rb
@@ -206,5 +214,8 @@ rb test packages/crypto_base58/tests/crypto_base58_slice2_hardening_extra_test.r
 rb test packages/crypto_base58/tests/crypto_base58_slice2_final_edge_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_differential_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_limits_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_adversarial_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_agent_hardening_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_boundary_vectors_test.rbl
 ops-core/verify.sh crypto_base58
 ```

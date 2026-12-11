@@ -91,6 +91,27 @@ Canonical `.rbl` suites:
   decoded payload limits, the Base58Check payload-plus-checksum ceiling,
   invalid UTF-8 rejection in text mode, and checksum-mismatch/short-value
   errors.
+- `tests/crypto_base58_slice2_final_edge_test.rbl` (5 tests): empty/mode
+  combinations, exhaustive single-byte round trips, non-text mode on binary
+  payloads, invalid container types, and a flipped-payload checksum failure.
+- `tests/crypto_base58_slice2_differential_test.rbl` (1 test): independent
+  Python Base58 and Base58Check vectors with leading-zero and chunk/limb/byte
+  seam payloads.
+- `tests/crypto_base58_slice2_limits_test.rbl` (4 tests): exact 3,000-byte
+  UTF-8 ceilings for 1-, 2-, 3-, and 4-byte code points, one-byte-over
+  rejection, and the 4,160-character high-digit decode ceiling.
+- `tests/crypto_base58_slice2_adversarial_test.rbl` (3 tests): independent
+  long vectors with leading-zero runs, exhaustive single-symbol substitution at
+  every position of a real Base58Check value, and a longer deterministic fuzz
+  over varied payload lengths and leading-zero layouts.
+- `tests/crypto_base58_slice2_agent_hardening_test.rbl` (5 tests): Base58Check
+  bytes-mode round trips including an empty payload, encoder caller-list
+  immutability, first/last-position alphabet errors, checked-value invalid
+  characters, and decode alias/auto-mode consistency.
+- `tests/crypto_base58_slice2_boundary_vectors_test.rbl` (2 tests): 169
+  independently generated Python Base58 and Base58Check references spanning
+  chunk/limb seams, leading-zero layouts, all-zero runs, and all-`0xFF` runs,
+  plus exact leading-`1` zero widths over a 0–40 byte sweep.
 
 One malformed hardening vector (`[0OIl]`) was corrected to the quoted string
 `["0OIl"]` so the file parses and the intended hostile-container assertion
@@ -98,9 +119,10 @@ actually executes.
 
 The robustness pass probed the existing source for new failures (NUL/control
 text, float byte values, caller-list mutation, checksum-prefix truncation,
-fuzzed alphabet strings, and mixed zero-prefix payloads). All probes passed
-against the existing implementation, so no source behavior was changed; the
-new suite pins those results permanently.
+fuzzed alphabet strings, and mixed zero-prefix payloads). The boundary pass
+additionally differential-tested hundreds of Python-generated payloads across
+the same seams. All probes passed against the existing implementation, so no
+source behavior was changed; the new suites pin those results permanently.
 
 ## Verification
 
@@ -115,12 +137,17 @@ rb test packages/crypto_base58/tests/crypto_base58_robustness_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_interop_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_extra_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_hardening_extra_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_final_edge_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_differential_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_limits_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_adversarial_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_agent_hardening_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_boundary_vectors_test.rbl
 ops-core/verify.sh crypto_base58 "$PWD/target-repo"
 ```
 
-Result: 85 tests total (31 existing + 7 canonical + 14 hardening + 5 spec + 5
-stress + 4 edge + 8 robustness + 1 interop + 4 final edge + 6 final hardening),
-all passing; delta verification exits 0 over 10 test files. No
+Result: 105 tests total (31 original + 74 canonical `.rbl` tests across 15
+files), all passing; delta verification exits 0 over 16 test files. No
 `[BLOCKED_BY_CORE]` items were encountered.
 
 ## Attribution
