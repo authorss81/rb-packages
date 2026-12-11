@@ -637,6 +637,21 @@ module sys_cron_parse
                 give back no
             end
         end
+        if "epoch" is in keys(value) then
+            if not _scp_integer_in_range(value.epoch, SCP_MIN_EPOCH, SCP_MAX_EPOCH) then
+                give back no
+            end
+        end
+        if "timestamp" is in keys(value) then
+            if not _scp_integer_in_range(value.timestamp, SCP_MIN_EPOCH, SCP_MAX_EPOCH) then
+                give back no
+            end
+        end
+        if "epoch" is in keys(value) and "timestamp" is in keys(value) then
+            if value.epoch is not value.timestamp then
+                give back no
+            end
+        end
         if "fields" is in keys(value) and not is_list(value.fields) then
             give back no
         end
