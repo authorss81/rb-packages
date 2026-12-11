@@ -439,3 +439,54 @@ https://github.com/rust-num/num-integer. Reference inverses were independently
 generated with Python's `math.gcd` and an independent extended-Euclid
 implementation. This package remains an original pure Redblue implementation
 with no copied upstream source code and no FFI.
+
+# math_num_integer — Slice 3 Final Verification Addendum
+
+Package: `packages/math_num_integer` (pkg-math-196)
+Concept: `math_math_num_integer`
+
+Scope: final verification pass for the Slice 3 hardening task. The existing
+canonical `.rbl` source, the `.rb` mirror, all prior test files, and every
+public API were re-audited and left unchanged; no working code or test was
+deleted or weakened. No source change was needed because the Slice 2/3
+finite, whole-number, safe-range, lcm-overflow, and exact-decimal coefficient
+guards already cover the audited edge cases. The package remains pure Redblue
+with no C/Rust FFI, native shims, external processes, placeholders, or TODOs.
+
+## Preserved and completed Slice 3 coverage
+
+All Slice 3 suites are present and passing, including the final-hardening and
+remediation files that pin:
+
+- `gcd_lcm` zero/sign matrices, both-negative and zero Bezout orientations,
+  and exact decimal coefficient reconstruction;
+- `mod_inverse` rejection of non-invertible and zero moduli with recovery,
+  reduction of values larger than the modulus, and negative-modulus
+  equivalence;
+- repeated interleaved failures followed by valid results, confirming no state
+  corruption across all six public entry points;
+- near-ceiling coprime gcd/lcm/Bezout behavior and both lcm overflow paths;
+- consecutive safe-ceiling neighbours, the negative safe maximum, exact
+  coefficients, canonical inverse signs, and identity lcm acceptance.
+
+## Verification (Slice 3 final)
+
+- `bash ops-core/verify.sh math_num_integer target-repo` (run from the ops
+  workspace root): exit 0,
+  `[PASS] Package 'math_num_integer' passed delta verification (20 test file(s)).`
+- Test totals: 195/195 passing across the original 45-test `.rb` suite, its
+  canonical 45-test `.rbl` mirror, and all preserved Slice 1/2/3 `.rbl` suites.
+- `rb lint` on the canonical source and every `.rbl` test file: exit 0.
+- `rb format --check` on the canonical source and every `.rbl` test file:
+  exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution (Slice 3 final)
+
+The gcd, lcm, and extended-gcd semantics continue to follow the battle-proven
+`num-integer` crate (MIT OR Apache-2.0),
+https://github.com/rust-num/num-integer. Reference values were independently
+generated with Python's `math.gcd`/`math.lcm`, an independent extended-Euclid
+implementation, the Fibonacci gcd identity, and the prime factorisation
+`2^53 - 1 = 6361 * 69431 * 20394401`. This package remains an original pure
+Redblue implementation with no copied upstream source code and no FFI.
