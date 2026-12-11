@@ -137,16 +137,40 @@ say data_ipv4_parse.ipv4_class("224.0.0.1")       // D
 say data_ipv4_parse.ipv4_class("240.0.0.1")       // E
 ```
 
-### `ipv4_try_parse(text)` and `ipv4_try_to_int(value)`
+### Non-throwing helpers
 
-Non-throwing variants. They return the parsed octet list or unsigned 32-bit
-integer for valid input and `nothing` for every malformed or unsupported value.
+`ipv4_try_parse`, `ipv4_try_to_int`, `ipv4_try_format`, and
+`ipv4_try_from_int` return the converted value for valid input and `nothing`
+for every malformed or unsupported value. They never raise, including for
+overlong text, non-finite numbers, unsupported value shapes, and decimal
+values outside the unsigned 32-bit range.
 
 ```redblue
 say data_ipv4_parse.ipv4_try_parse("192.168.1.1") // [192, 168, 1, 1]
 say data_ipv4_parse.ipv4_try_parse("1.2.3")       // nothing
 say data_ipv4_parse.ipv4_try_to_int("0.0.0.1")    // 1
 say data_ipv4_parse.ipv4_try_to_int("bad")        // nothing
+say data_ipv4_parse.ipv4_try_format([10, 0, 0, 1]) // 10.0.0.1
+say data_ipv4_parse.ipv4_try_format("10.0.0.01")  // nothing
+say data_ipv4_parse.ipv4_try_from_int(3232235777) // 192.168.1.1
+say data_ipv4_parse.ipv4_try_from_int(4294967296) // nothing
+```
+
+### Strict RFC 1918 and registry helpers
+
+`ipv4_is_rfc1918(value)` recognizes only the three RFC 1918 private blocks,
+unlike `ipv4_is_private`, which also includes loopback and link-local space.
+`ipv4_is_this_network`, `ipv4_is_ietf_protocol`, `ipv4_is_six_to_four`, and
+`ipv4_is_limited_broadcast` expose the remaining RFC 6890 special-purpose
+blocks. `ipv4_is_public` is an alias for `ipv4_is_global`.
+
+```redblue
+say data_ipv4_parse.ipv4_is_rfc1918("10.0.0.1")         // yes
+say data_ipv4_parse.ipv4_is_rfc1918("127.0.0.1")        // no
+say data_ipv4_parse.ipv4_is_this_network("0.1.2.3")     // yes
+say data_ipv4_parse.ipv4_is_ietf_protocol("192.0.0.9")  // yes
+say data_ipv4_parse.ipv4_is_six_to_four("192.88.99.1")  // yes
+say data_ipv4_parse.ipv4_is_limited_broadcast("255.255.255.255") // yes
 ```
 
 ## Behaviour and edge cases
@@ -157,8 +181,9 @@ say data_ipv4_parse.ipv4_try_to_int("bad")        // nothing
 - Every octet must be in the inclusive range `0` through `255`.
 - Signs, spaces, tabs, newlines, hexadecimal forms, CIDR suffixes, and Unicode
   digits are rejected.
-- Text longer than 15 characters is rejected before splitting, and non-finite
-  or non-whole numeric values are rejected without leaking a non-finite result.
+- Text longer than 15 characters is rejected before splitting in both the
+  strict and non-throwing parsers, and non-finite or non-whole numeric values
+  are rejected without leaking a non-finite result.
 - Parsing errors are catchable and identify the one-based octet position.
 - `ipv4_format`, `ipv4_to_int`, `ipv4_from_int`, and `ipv4_class` raise for
   invalid values.
@@ -173,6 +198,7 @@ Run from the package directory:
 ```bash
 rb test tests/data_ipv4_parse_test.rb
 rb test tests/data_ipv4_parse_hardening_test.rbl
+rb test tests/data_ipv4_parse_slice2_edge_test.rbl
 ```
 
 ## Attribution
