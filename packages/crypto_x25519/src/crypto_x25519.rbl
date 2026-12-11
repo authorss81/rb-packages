@@ -108,6 +108,9 @@ module crypto_x25519
             if value.clamped_scalar is not nothing then
                 give back value.clamped_scalar
             end
+            if value.private_key_clamped is not nothing then
+                give back value.private_key_clamped
+            end
             if value.private_key is not nothing then
                 give back value.private_key
             end
