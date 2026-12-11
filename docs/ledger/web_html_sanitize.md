@@ -72,7 +72,7 @@ copy contain the hardened implementation:
 
 ## Tests
 
-Fourteen suites (192 tests) are kept and extended; no previous test was deleted:
+Seventeen suites (219 tests) are kept and extended; no previous test was deleted:
 
 - `tests/web_html_sanitize_test.rb` (26 tests): original nominal suite.
 - `tests/web_html_sanitize_slice2_hardening_test.rbl` (22 tests).
@@ -83,6 +83,10 @@ Fourteen suites (192 tests) are kept and extended; no previous test was deleted:
 - `tests/web_html_sanitize_slice3_edge_test.rbl` (10 tests).
 - `tests/web_html_sanitize_slice3_hardening_test.rbl` (10 tests).
 - `tests/web_html_sanitize_slice3_malformed_test.rbl` (8 tests).
+- `tests/web_html_sanitize_slice3_extra_test.rbl` (6 tests): URL-attribute
+  policy, protocol-relative and mixed-case schemes, custom-allowed URL
+  attributes, malformed markup/entity edges, `strip_tags`/`escape_attr`
+  robustness, `allow_tag` and config edge inputs, and idempotence.
 - `tests/web_html_sanitize_slice2_realworld_test.rbl` (14 tests): closing tags
   with stray quotes, DOCTYPE internal subsets and conditional-comment
   regressions, entity/control/Unicode scheme obfuscation, attribute-quote
@@ -119,6 +123,22 @@ Fourteen suites (192 tests) are kept and extended; no previous test was deleted:
   and data/srcset/ping/xlink edges, attribute grammar edges, bounded stress
   over malformed `<` runs, declarations, entities, and raw-text containers,
   and an idempotence/active-markup corpus.
+- `tests/web_html_sanitize_slice2_overlooked_test.rbl` (9 tests): valueless,
+  empty, and unquoted URL attributes; leading-zero, overflowing, and malformed
+  numeric references; the named-reference run cap and unknown long names;
+  raw-text close lookalikes and unterminated tails; abrupt comment and
+  declaration quote boundaries; `srcset` comma tails and embedded commas;
+  entity-obfuscated URL prefixes and `ping` tokens; a mutation-XSS payload
+  corpus with active-markup assertions; and idempotence over the new shapes.
+- `tests/web_html_sanitize_slice2_extended_edge_test.rbl` (12 tests): bogus
+  and unterminated markup openers, malformed closing tags, declaration/
+  comment/CDATA boundaries, control and supplementary-plane numeric
+  references, named-reference contexts and longest-match decoding, the full
+  safe/unsafe URL-scheme matrix with entity/control obfuscation, data-URL
+  media policy, `srcset`/`imagesrcset`/`ping` candidate lists, duplicate and
+  invalid attributes, namespaced URL attributes, malformed option containers,
+  catchable error paths, scalar value coercion, idempotence over adversarial
+  inputs, and bounded malformed-input stress.
 
 ## Slice 3 Stress Extension (pkg-web-206)
 
@@ -139,8 +159,8 @@ Fourteen suites (192 tests) are kept and extended; no previous test was deleted:
 
 - `bash /home/runner/work/rb-packages-ops/rb-packages-ops/ops-core/verify.sh web_html_sanitize target-repo`
   (run from `rb-packages-ops`): exit 0,
-  `[PASS] Package 'web_html_sanitize' passed delta verification (14 test file(s)).`
-  with 192/192 tests passing.
+  `[PASS] Package 'web_html_sanitize' passed delta verification (17 test file(s)).`
+  with 219/219 tests passing.
 - `rb lint packages/web_html_sanitize/src/web_html_sanitize.rbl` exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_realworld_test.rbl`
   exits 0.
@@ -151,6 +171,10 @@ Fourteen suites (192 tests) are kept and extended; no previous test was deleted:
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_spec_entities_test.rbl`
   exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_stress_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_overlooked_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_extended_edge_test.rbl`
   exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

@@ -201,7 +201,14 @@ numeric-reference control-byte round trips, NUL handling, option
 and attribute error paths, quoted raw-text terminators, data candidates with
 embedded commas, duplicate attributes, nested drop containers, `strip_tags`
 raw-text edges, an XSS regression battery, idempotence, bounded stress inputs,
-and linear handling of long unterminated open and closing tag runs.
+and linear handling of long unterminated open and closing tag runs. An extended
+malformed-input suite additionally exercises bogus and unterminated markup
+openers, malformed closing tags, declaration/comment/CDATA boundaries, control
+and supplementary-plane numeric references, named-reference contexts, the full
+safe/unsafe URL-scheme matrix, data-URL media policy, `srcset`/`imagesrcset`/
+`ping` candidate lists, attribute grammar, malformed option containers,
+catchable error paths, and repeated-sanitize idempotence over adversarial
+corpora.
 
 ## License
 
