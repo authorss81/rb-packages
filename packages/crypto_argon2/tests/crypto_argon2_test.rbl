@@ -47,6 +47,39 @@ test "parameter validation rejects undersized memory, zero iterations, bad lanes
     set bad_salt to A.argon2_params_validate(32, 1, 1, [1, 2, 300], 32)
     expect bad_salt.ok to be no
     expect bad_salt.error_code to be "bad_type"
+    set missing_salt to A.argon2_params_validate(32, 1, 1, nothing, 32)
+    expect missing_salt.ok to be no
+    expect missing_salt.error_code to be "salt_required"
+    set empty_salt to A.argon2_params_validate(32, 1, 1, "", 32)
+    expect empty_salt.ok to be no
+    expect empty_salt.error_code to be "salt_too_short"
+    set long_output to A.argon2_params_validate(32, 1, 1, "saltsalt", 4097)
+    expect long_output.ok to be no
+    expect long_output.error_code to be "output_too_long"
+    set max_output to A.argon2_params_validate(32, 1, 1, "saltsalt", 4096)
+    expect max_output.ok to be yes
+    expect max_output.hash_length to be 4096
+    set max_memory to A.argon2_params_validate(4096, 1, 1, "saltsalt", 32)
+    expect max_memory.ok to be yes
+    expect max_memory.memory_blocks to be 4096
+    set max_memory_overflow to A.argon2_params_validate(4294967295, 1, 1, "saltsalt", 32)
+    expect max_memory_overflow.ok to be no
+    expect max_memory_overflow.error_code to be "memory_limit"
+    set beyond_uint to A.argon2_params_validate(4294967296, 1, 1, "saltsalt", 32)
+    expect beyond_uint.ok to be no
+    expect beyond_uint.error_code to be "bad_parameter"
+    set max_lanes to A.argon2_params_validate(4096, 1, 16777215, "saltsalt", 32)
+    expect max_lanes.ok to be no
+    expect max_lanes.error_code to be "memory_too_little"
+    set too_many_lanes to A.argon2_params_validate(4096, 1, 16777216, "saltsalt", 32)
+    expect too_many_lanes.ok to be no
+    expect too_many_lanes.error_code to be "bad_parameter"
+    set negative to A.argon2_params_validate(0 - 1, 1, 1, "saltsalt", 32)
+    expect negative.ok to be no
+    expect negative.error_code to be "bad_parameter"
+    set fractional to A.argon2_params_validate(32.5, 1, 1, "saltsalt", 32)
+    expect fractional.ok to be no
+    expect fractional.error_code to be "bad_parameter"
 end
 
 test "invalid parameters raise catchable errors before allocation"

@@ -22,6 +22,7 @@ module crypto_argon2
     set _a2_type_id to 2
     set _a2_version to 19
     set _a2_max_memory_kib to 4096
+    set _a2_max_hash_length to 4096
     set _a2_xor4_table_cache to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 5, 4, 7, 6, 1, 0, 3, 2, 13, 12, 15, 14, 9, 8, 11, 10, 6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2, 14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 
     to _a2_fail(kind, detail)
@@ -1781,6 +1782,9 @@ module crypto_argon2
         if hash_length < 4 then
             give back ["output_too_short", "hash length must be at least 4 bytes"]
         end
+        if hash_length > _a2_max_hash_length then
+            give back ["output_too_long", "hash length exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_hash_length) + " bytes"]
+        end
         if m_cost < 8 then
             give back ["memory_too_little", "memory cost must be at least 8 KiB"]
         end
@@ -1797,13 +1801,14 @@ module crypto_argon2
         if a2_pe_blocks < 8 * parallelism or a2_pe_lane < 8 or a2_pe_segment < 2 then
             give back ["memory_too_little", "memory cost does not provide enough blocks"]
         end
-        if salt is not nothing then
-            if not _a2_is_byte_sequence(salt) then
-                give back ["bad_type", "salt must be text or a list of byte values"]
-            end
-            if _a2_sequence_length(salt) < 8 then
-                give back ["salt_too_short", "salt must be at least 8 bytes"]
-            end
+        if salt is nothing then
+            give back ["salt_required", "salt is required"]
+        end
+        if not _a2_is_byte_sequence(salt) then
+            give back ["bad_type", "salt must be text or a list of byte values"]
+        end
+        if _a2_sequence_length(salt) < 8 then
+            give back ["salt_too_short", "salt must be at least 8 bytes"]
         end
         if secret is not nothing then
             if not _a2_is_byte_sequence(secret) then
@@ -1844,6 +1849,9 @@ module crypto_argon2
         if a2_vr_len < 4 then
             _a2_fail("output_too_short", "hash length must be at least 4 bytes")
         end
+        if a2_vr_len > _a2_max_hash_length then
+            _a2_fail("output_too_long", "hash length exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_hash_length) + " bytes")
+        end
         if a2_vr_m < 8 then
             _a2_fail("memory_too_little", "memory cost must be at least 8 KiB")
         end
@@ -1861,11 +1869,12 @@ module crypto_argon2
             _a2_fail("memory_too_little", "memory cost does not provide enough blocks")
         end
         set a2_vr_salt to []
-        if salt is not nothing then
-            set a2_vr_salt to _a2_bytes(salt, "salt")
-            if length(a2_vr_salt) < 8 then
-                _a2_fail("salt_too_short", "salt must be at least 8 bytes")
-            end
+        if salt is nothing then
+            _a2_fail("salt_required", "salt is required")
+        end
+        set a2_vr_salt to _a2_bytes(salt, "salt")
+        if length(a2_vr_salt) < 8 then
+            _a2_fail("salt_too_short", "salt must be at least 8 bytes")
         end
         if secret is not nothing then
             set a2_vr_secret to _a2_bytes(secret, "secret")
@@ -2221,6 +2230,27 @@ module crypto_argon2
         if a2_pe_m is nothing or a2_pe_t is nothing or a2_pe_p is nothing then
             _a2_fail("bad_encoding", "encoded hash is missing m, t, or p")
         end
+        if not _a2_is_uint_value(a2_pe_m, 4294967295) then
+            _a2_fail("bad_encoding", "memory cost must be a whole number from 0 to 4294967295")
+        end
+        if not _a2_is_uint_value(a2_pe_t, 4294967295) then
+            _a2_fail("bad_encoding", "time cost must be a whole number from 0 to 4294967295")
+        end
+        if not _a2_is_uint_value(a2_pe_p, 16777215) then
+            _a2_fail("bad_encoding", "parallelism must be a whole number from 0 to 16777215")
+        end
+        if a2_pe_t < 1 then
+            _a2_fail("time_too_small", "encoded time cost must be at least 1")
+        end
+        if a2_pe_p < 1 then
+            _a2_fail("lanes_too_few", "encoded parallelism must be at least 1")
+        end
+        if a2_pe_m < 8 then
+            _a2_fail("memory_too_little", "encoded memory cost must be at least 8 KiB")
+        end
+        if a2_pe_m < 8 * a2_pe_p then
+            _a2_fail("memory_too_little", "encoded memory cost must be at least 8 KiB per lane")
+        end
         set a2_pe_salt to _a2_b64_decode(a2_pe_parts[4])
         set a2_pe_tag to _a2_b64_decode(a2_pe_parts[5])
         if length(a2_pe_salt) < 8 then
@@ -2228,6 +2258,9 @@ module crypto_argon2
         end
         if length(a2_pe_tag) < 4 then
             _a2_fail("output_too_short", "encoded tag must be at least 4 bytes")
+        end
+        if length(a2_pe_tag) > _a2_max_hash_length then
+            _a2_fail("output_too_long", "encoded tag exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_hash_length) + " bytes")
         end
         give back {type: a2_pe_type, version: a2_pe_version, m_cost: a2_pe_m, t_cost: a2_pe_t, parallelism: a2_pe_p, salt: a2_pe_salt, tag: a2_pe_tag}
     end

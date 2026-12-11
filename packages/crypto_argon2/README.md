@@ -67,8 +67,8 @@ Validates parameters without hashing. On success it returns a record with
 `ok: yes`, the normalised costs, `memory_blocks`, `lane_length`,
 `segment_length`, and the salt bytes. On failure it returns `ok: no` and a
 typed `error_code` such as `memory_too_little`, `time_too_small`,
-`lanes_too_few`, `salt_too_short`, `output_too_short`, `memory_limit`, or
-`bad_type`.
+`lanes_too_few`, `salt_required`, `salt_too_short`, `output_too_short`,
+`output_too_long`, `memory_limit`, or `bad_type`.
 
 ```redblue
 set params to A.argon2_params_validate(32, 3, 4, "saltsalt", 32)
@@ -82,25 +82,32 @@ expect bad.error_code to be "time_too_small"
 ### `argon2_decode(encoded)` and `argon2_encode(type, m_cost, t_cost, parallelism, salt, tag)`
 
 Decode a PHC string to a record with `type`, `version`, `m_cost`, `t_cost`,
-`parallelism`, `salt`, and `tag`, or encode a tag into a PHC string.
+`parallelism`, `salt`, and `tag`, or encode a tag into a PHC string. Decoding
+rejects malformed fields, unsupported versions, impossible base64, invalid
+costs, short salts, and short or oversized tags with catchable package errors.
 
 ## Behaviour and edge cases
 
 - Memory cost must be at least 8 KiB, provide at least 8 KiB per lane, and
   partition into at least two blocks per segment.
 - Time cost must be at least 1; parallelism must be between 1 and 16777215;
-  hash output must be at least 4 bytes.
+  hash output must be between 4 and 4096 bytes.
 - The pure-Redblue implementation caps memory at 4096 KiB. Larger requests are
-  rejected with `memory_limit` before any memory is allocated.
-- Salts must be at least 8 bytes. Empty passwords are accepted.
-- Parameter validation rejects undersized memory, zero iterations, invalid
-  lanes, short salts, short outputs, non-byte data, and memory sizes beyond the
-  implementation budget before allocation.
+  rejected with `memory_limit` before any memory is allocated. Values beyond
+  2^32-1 and side lengths that would overflow block indices are rejected with
+  typed errors before hashing.
+- Salts are required and must be at least 8 bytes. Empty passwords are accepted.
+- Parameter validation rejects missing or undersized memory, zero iterations,
+  invalid lanes, missing or short salts, short or oversized outputs, non-byte
+  data, and memory sizes beyond the implementation budget before allocation.
 - Verification uses a constant-time byte comparison and returns `no` instead of
   raising an error for malformed PHC strings, wrong versions, bad base64, or
   missing fields.
-- The RFC 9106 Argon2id test vector is covered, including secret and associated
-  data, and the expected PHC-encoded string.
+- The RFC 9106 Argon2id and Argon2d test vectors are covered, including secret
+  and associated data, and the expected Argon2id PHC-encoded string. One-byte
+  password changes, optional secret/associated-data binding, maximum
+  parallelism overflow, output-length boundaries, and malformed PHC decoding
+  are covered by regression tests.
 
 ## Attribution
 
