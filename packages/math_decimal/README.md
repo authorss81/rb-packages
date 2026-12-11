@@ -215,6 +215,38 @@ malformed-input, specification, and stress coverage:
   rescaling across all 19 scales, mixed-scale comparison invariants, and
   recovery after repeated rejected calls.
 
+The Slice 3 suites extend the same guarantees with wider accepted/rejected
+grammar matrices, record precedence, signed-zero normalization, result-range
+error paths, frozen reference vectors, and deterministic stress loops:
+
+- `tests/math_decimal_slice3_edge_test.rbl` — accepted spellings, long
+  leading-zero budgets, record precedence and coefficient aliases, signed-zero
+  behavior, maximum-scale boundaries, canonical/fixed independence, safe-number
+  versus decimal coefficients, input-shape equivalence, and value-record
+  rounding.
+- `tests/math_decimal_slice3_malformed_test.rbl` — unsupported payloads on
+  every entry point, both operand slots, invalid precision shapes, every zero
+  divisor spelling, 39/40-digit overflow, malformed and conflicting records,
+  direct helper guards, and 100 failure/recovery cycles.
+- `tests/math_decimal_slice3_spec_compliance_test.rbl` — frozen addition,
+  subtraction, multiplication, division, formatting, and rounding vectors;
+  rescale/round/format agreement across all scales; comparison and zero
+  predicates; representation equivalence; and scale/significant-digit
+  boundaries.
+- `tests/math_decimal_slice3_stress_test.rbl` — two thousand cent updates in
+  both directions, seeded addition/subtraction and multiplication identity
+  sweeps, a full denominator/precision division grid, seeded parse/format round
+  trips across all 19 scales, and big-integer division/subtraction identities.
+- `tests/math_decimal_slice3_adversarial_test.rbl` — conflicting record-field
+  precedence, padded `text`/`fixed` fields, multiplication by one with
+  maximum-scale trimming, large exact division and formatting, and
+  maximum-scale cancellation without residue.
+- `tests/math_decimal_slice3_differential_test.rbl` — Python `decimal`
+  differential vectors covering multiplication overflow trimming with exact
+  trailing zeros, 37-38 significant-digit addition/subtraction/division,
+  large-value formatting, signed result normalization, and failure recovery
+  after rejected operations.
+
 ## Attribution
 
 Fixed-point parsing, scale-preserving arithmetic, and half-away-from-zero

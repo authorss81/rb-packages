@@ -135,3 +135,89 @@ https://github.com/paupino/rust-decimal, and Go's `shopspring/decimal` package
 cross-checked with Python's `decimal` module using `ROUND_HALF_UP`. This
 package is an original pure Redblue implementation with no copied upstream
 source, no C/Rust shims, and no FFI.
+
+# math_decimal — Slice 3 Hardening Ledger
+
+Package: `packages/math_decimal` (pkg-math-219)
+Concept: `math_math_decimal`
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress. All Slice 1 and Slice 2 public APIs,
+source files, and test files are preserved unchanged. The package remains pure
+Redblue with no C/Rust FFI, native shims, external processes, placeholders, or
+TODOs.
+
+## Source review
+
+No source change was required. The existing parsing grammar, record
+precedence, signed-zero normalization, scale and significant-digit guards,
+division rounding, and big-integer helpers were re-audited against a wider
+Slice 3 payload matrix and independently generated decimal vectors. The
+canonical `src/math_decimal.rbl` and its byte-for-byte `src/math_decimal.rb`
+mirror are untouched, so every earlier caller and test sees the same API and
+results.
+
+The audit included differential checks of 707 ordinary and 1199
+high-significance addition, subtraction, multiplication, division, formatting,
+rescale, negate, and abs cases against Python's `decimal` module using
+`ROUND_HALF_UP`; all results matched. Value-plus-scale record construction,
+accepted/rejected grammar forms, and the public big-integer helpers were also
+checked before adding the frozen regression suites below.
+
+## New Slice 3 suites (45 tests)
+
+- `tests/math_decimal_slice3_edge_test.rbl` — 11 tests covering accepted text
+  spellings and surrounding whitespace, 500-zero leading budgets, an extended
+  malformed-text matrix, record precedence and coefficient aliases, signed-zero
+  normalization through every entry point, maximum-scale boundaries, zero
+  multiplication overflow, canonical versus fixed representation, safe-number
+  versus decimal coefficients, input-shape equivalence, and value-record
+  half-away-from-zero rounding.
+- `tests/math_decimal_slice3_malformed_test.rbl` — 10 tests covering
+  unsupported payloads on every public entry point, both operand slots of every
+  binary operation, invalid precision shapes, every zero-divisor spelling,
+  39/40-digit result overflow, malformed and conflicting records, direct helper
+  argument guards, and 100 interleaved failure/recovery cycles.
+- `tests/math_decimal_slice3_spec_compliance_test.rbl` — 9 tests covering
+  frozen addition, subtraction, multiplication, division, formatting, and
+  rounding vectors; rescale/round/format agreement across all 19 scales;
+  comparison and zero predicates; equivalence across every accepted input
+  shape; and scale/significant-digit boundaries.
+- `tests/math_decimal_slice3_stress_test.rbl` — 6 deterministic tests covering
+  two thousand cent updates in both directions, seeded addition/subtraction
+  identities across scales, seeded multiplication commutativity/associativity/
+  distributivity, a full denominator and precision division grid, seeded
+  parse/format round trips across all scales, and big-integer division and
+  subtraction identities.
+- `tests/math_decimal_slice3_adversarial_test.rbl` — 5 tests covering
+  conflicting record-field precedence, padded `text`/`fixed` record fields,
+  multiplication by one with maximum-scale trailing-zero trimming, large exact
+  division and formatting, and maximum-scale cancellation without residue.
+- `tests/math_decimal_slice3_differential_test.rbl` — 4 tests using independent
+  Python `decimal` vectors for multiplication overflow trimming, 37-38
+  significant-digit addition/subtraction/division, large-value formatting,
+  signed normalization, and recovery after rejected operations.
+
+## Verification (Slice 3)
+
+- `bash ops-core/verify.sh math_decimal target-repo` (run from the ops
+  workspace root): exit 0,
+  `[PASS] Package 'math_decimal' passed delta verification (17 test file(s))`.
+- Test totals: 224/224 passing across the original 52-test `.rb` suite, its
+  canonical 52-test `.rbl` mirror, the preserved 75-test Slice 2 suites, and
+  the 45 new Slice 3 tests.
+- `rb lint` on the canonical source, the `.rb` mirror, and all six new Slice 3
+  suites: exit 0.
+- `rb format --check` on the canonical source, the `.rb` mirror, and all six
+  new Slice 3 suites: exit 0.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Attribution (Slice 3)
+
+Fixed-point parsing, scale-preserving arithmetic, and half-away-from-zero
+formatting semantics continue to follow the Rust `rust_decimal` crate (MIT),
+https://github.com/paupino/rust-decimal, and Go's `shopspring/decimal` package
+(MIT), https://github.com/shopspring/decimal. Slice 3 reference values were
+independently generated with Python's `decimal` module using `ROUND_HALF_UP`.
+This package remains an original pure Redblue implementation with no copied
+upstream source, no C/Rust shims, and no FFI.
