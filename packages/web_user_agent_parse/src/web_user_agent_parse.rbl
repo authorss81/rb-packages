@@ -190,6 +190,9 @@ module web_user_agent_parse
         {token: "espial/", name: "Espial TV Browser", version_token: "espial/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
         {token: "kylo/", name: "Kylo", version_token: "kylo/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
         {token: "pinterest/", name: "Pinterest", version_token: "pinterest/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        // The Vita browser includes a Silk token, so match the console product
+        // before the Amazon Silk row below.
+        {token: "playstation vita", name: "PlayStation Browser", version_token: "playstation vita ", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
         {token: "crios/", name: "Chrome", version_token: "crios/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
         {token: "chromium/", name: "Chromium", version_token: "chromium/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
         {token: "silk/", name: "Amazon Silk", version_token: "silk/", engine: "Blink", engine_token: "applewebkit/", fallback: ""},
@@ -234,6 +237,9 @@ module web_user_agent_parse
         // appear to be a desktop.
         {token: "watch os", name: "watchOS", version_token: "watch os", fallback: "watchos"},
         {token: "watchos", name: "watchOS", version_token: "watchos", fallback: "watch os"},
+        // KaiOS headers frequently carry an Android compatibility token before
+        // the real KaiOS product token. Check the specific platform first.
+        {token: "kaios", name: "KaiOS", version_token: "kaios/", fallback: "kaios "},
         {token: "android", name: "Android", version_token: "android ", fallback: ""},
         {token: "cros ", name: "Chrome OS", version_token: "cros ", fallback: ""},
         {token: "macintosh", name: "macOS", version_token: "mac os x ", fallback: ""},
@@ -249,7 +255,6 @@ module web_user_agent_parse
         {token: "solaris", name: "Solaris", version_token: "solaris ", fallback: ""},
         {token: "aix ", name: "AIX", version_token: "aix ", fallback: ""},
         {token: "hp-ux", name: "HP-UX", version_token: "hp-ux ", fallback: ""},
-        {token: "kaios", name: "KaiOS", version_token: "kaios/", fallback: "kaios "},
         {token: "tizen", name: "Tizen", version_token: "tizen/", fallback: "tizen "},
         {token: "webos", name: "webOS", version_token: "webos/", fallback: "webos "},
         // LG television headers spell the platform "Web0S" with a zero.
@@ -310,6 +315,15 @@ module web_user_agent_parse
         set wua_scan_text to text.replace(wua_scan_text, "\n", " ")
         set wua_scan_text to text.replace(wua_scan_text, bytes.text([11]), " ")
         set wua_scan_text to text.replace(wua_scan_text, bytes.text([12]), " ")
+        // Header field values must not carry C0 controls or DEL. Treat any that
+        // slip through as separators so they cannot merge or hide a product
+        // token, and so token-boundary scans remain fail-soft.
+        set wua_scan_control to 0
+        while wua_scan_control < 32
+            set wua_scan_text to text.replace(wua_scan_text, bytes.text([wua_scan_control]), " ")
+            set wua_scan_control to wua_scan_control + 1
+        end
+        set wua_scan_text to text.replace(wua_scan_text, bytes.text([127]), " ")
         give back wua_scan_text
     end
 
@@ -332,7 +346,10 @@ module web_user_agent_parse
         if token is "" then
             give back ""
         end
-        set wua_ver_pos to text.index_of(lower, token)
+        // Skip a matching token inside an http(s) URL path so a crawler URL
+        // cannot supply the version for a real product token later in the
+        // header, and so a URL-only token does not produce a version.
+        set wua_ver_pos to _wua_find_model_prefix(lower, token)
         if wua_ver_pos is nothing then
             give back ""
         end
@@ -471,12 +488,62 @@ module web_user_agent_parse
         give back yes
     end
 
+    // Browser product tokens legitimately follow a slash in names such as
+    // "XiaoMi/MiuiBrowser/", but a URL path such as
+    // "https://example.com/chrome/120" is not a browser. Look back to the
+    // start of the current path-like segment and reject matches that belong
+    // to an http(s) URL.
+    to _wua_in_url_context(lower, index)
+        set wua_uc_start to index
+        while wua_uc_start > 0
+            set wua_uc_prev to text.slice(lower, wua_uc_start - 1, 1)
+            if wua_uc_prev is " " or wua_uc_prev is "(" or wua_uc_prev is ")" or wua_uc_prev is ";" or wua_uc_prev is "," or wua_uc_prev is "[" or wua_uc_prev is "]" then
+                break
+            end
+            set wua_uc_start to wua_uc_start - 1
+        end
+        set wua_uc_segment to text.slice(lower, wua_uc_start, index - wua_uc_start)
+        if text.contains(wua_uc_segment, "://") then
+            give back yes
+        end
+        if starts_with(wua_uc_segment, "www.") or starts_with(wua_uc_segment, "http.") then
+            give back yes
+        end
+        give back no
+    end
+
+    to _wua_find_browser_token(lower, token)
+        if token is "" then
+            give back nothing
+        end
+        set wua_fb_offset to 0
+        while wua_fb_offset < length(lower)
+            set wua_fb_rest to text.slice(lower, wua_fb_offset, length(lower) - wua_fb_offset)
+            set wua_fb_found to text.index_of(wua_fb_rest, token)
+            if wua_fb_found is nothing then
+                give back nothing
+            end
+            set wua_fb_index to wua_fb_offset + wua_fb_found
+            if _wua_token_at(lower, token, wua_fb_index) and not _wua_in_url_context(lower, wua_fb_index) then
+                give back wua_fb_index
+            end
+            set wua_fb_offset to wua_fb_index + 1
+        end
+        give back nothing
+    end
+
+    to _wua_has_browser_token(lower, token)
+        if _wua_find_browser_token(lower, token) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
     // Platform tokens (OS names and the Android host comment) must not be
     // inferred from a URL path. A crawler header such as
     // "+https://example.com/android" is not an Android product, but a real
     // token after space, "(", ";", "," or "[" still matches. Browser product
-    // tokens such as "XiaoMi/MiuiBrowser/" keep using _wua_find_token because
-    // they legitimately appear after "/".
+    // tokens use _wua_find_browser_token so a URL path cannot supply one either.
     to _wua_find_platform_token(lower, token)
         set wua_fp_offset to 0
         while wua_fp_offset < length(lower)
@@ -505,6 +572,58 @@ module web_user_agent_parse
             give back no
         end
         give back yes
+    end
+
+    // Same as _wua_has_any but with platform token boundaries, so device-class
+    // words in a crawler URL path do not turn an unknown agent into a TV or
+    // console.
+    to _wua_has_any_platform(lower, tokens)
+        for each wua_hap_token in tokens
+            if _wua_has_platform_token(lower, wua_hap_token) then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    // Some media and tablet codes are prefixes of a longer model token
+    // ("AFTMM", "SM-T870", "SM-R860"). Token boundaries would reject those
+    // concatenated codes, but a raw substring would also accept a URL path.
+    // Match the prefix while still rejecting http(s) path segments.
+    to _wua_find_model_prefix(lower, prefix)
+        if prefix is "" then
+            give back nothing
+        end
+        set wua_fmp_offset to 0
+        while wua_fmp_offset < length(lower)
+            set wua_fmp_rest to text.slice(lower, wua_fmp_offset, length(lower) - wua_fmp_offset)
+            set wua_fmp_found to text.index_of(wua_fmp_rest, prefix)
+            if wua_fmp_found is nothing then
+                give back nothing
+            end
+            set wua_fmp_index to wua_fmp_offset + wua_fmp_found
+            if not _wua_in_url_context(lower, wua_fmp_index) then
+                give back wua_fmp_index
+            end
+            set wua_fmp_offset to wua_fmp_index + 1
+        end
+        give back nothing
+    end
+
+    to _wua_has_model_prefix(lower, prefix)
+        if _wua_find_model_prefix(lower, prefix) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to _wua_has_any_model_prefix(lower, prefixes)
+        for each wua_hamp_prefix in prefixes
+            if _wua_has_model_prefix(lower, wua_hamp_prefix) then
+                give back yes
+            end
+        end
+        give back no
     end
 
     // Bot and client names are product tokens, not URL path segments. A header
@@ -588,7 +707,7 @@ module web_user_agent_parse
         set wua_br_engine_version to ""
 
         for each wua_browser in WUA_BROWSERS
-            if wua_br_name is WUA_UNKNOWN and _wua_has_token(lower, wua_browser.token) then
+            if wua_br_name is WUA_UNKNOWN and _wua_has_browser_token(lower, wua_browser.token) then
                 set wua_br_name to wua_browser.name
                 set wua_br_version to _wua_version_token(lower, wua_browser.version_token, wua_browser.fallback)
                 set wua_br_engine to wua_browser.engine
@@ -642,9 +761,9 @@ module web_user_agent_parse
         set wua_os_name to WUA_UNKNOWN
         set wua_os_version to ""
 
-        // Nintendo handheld browsers spoof "like iPhone" in their product
-        // comment. That token must not turn a console into an iOS device.
-        if _wua_has_any(lower, ["nintendo 3ds", "new nintendo 3ds", "nintendo wii"]) then
+        // Nintendo handheld and console browsers spoof "like iPhone" in their
+        // product comment. That token must not turn a console into an iOS device.
+        if _wua_has_any(lower, ["nintendo 3ds", "new nintendo 3ds", "nintendo dsi", "nintendodsi", "nintendo wii", "nintendo wiiu", "nintendowii", "nintendowiiu", "nintendoswitch"]) then
             give back {name: WUA_UNKNOWN, version: "", major: "", minor: "", patch: ""}
         end
 
@@ -688,36 +807,36 @@ module web_user_agent_parse
         if _wua_is_bot(lower) then
             give back "bot"
         end
-        if _wua_has_any(lower, ["smarttv", "smart-tv", "smart tv", "hbbtv", "netcast", "appletv", "apple tv", "googletv", "google tv", "crkey", "chromecast", "aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt", "fire tv", "firetv", "bravia", "viera", "android tv", "opera tv", "tizen tv", "webos tv", "web0s", "philips tv", "samsung tv", "lg tv"]) or _wua_has_token(lower, "roku") or starts_with(lower, "roku") or text.contains(lower, "roku/") or text.contains(lower, "roku ") then
+        if starts_with(lower, "appletv") or _wua_has_any_platform(lower, ["smarttv", "smart-tv", "smart tv", "hbbtv", "netcast", "appletv", "apple tv", "googletv", "google tv", "crkey", "chromecast", "fire tv", "firetv", "bravia", "viera", "android tv", "opera tv", "tizen tv", "webos tv", "web0s", "philips tv", "samsung tv", "lg tv"]) or _wua_has_any_model_prefix(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"]) or _wua_has_platform_token(lower, "roku") then
             give back "tv"
         end
-        if _wua_has_any(lower, ["playstation", "xbox", "nintendo"]) or _wua_has_token(lower, "switch") then
+        if _wua_has_any_platform(lower, ["playstation", "xbox", "nintendo", "nintendo3ds", "nintendodsi", "nintendowii", "nintendowiiu", "nintendoswitch"]) or _wua_has_model_prefix(lower, "nintendo") or _wua_has_platform_token(lower, "switch") then
             give back "console"
         end
-        if _wua_has_any(lower, ["wear os", "wearos", "apple watch", "watch os", "watchos", "smartwatch", "smart watch", "gear s", "sm-r", "watch/"]) then
+        if _wua_has_any_platform(lower, ["wear os", "wearos", "apple watch", "watch os", "watchos", "smartwatch", "smart watch", "watch/"]) or _wua_has_any_model_prefix(lower, ["gear s", "sm-r"]) then
             give back "wearable"
         end
-        if _wua_has_any(lower, ["ipad", "tablet", "playbook", "kindle", "nexus 7", "nexus 9", "nexus 10", "sm-t", "gt-p", "lenovo tab", "mediapad", "matepad"]) or _wua_has_token(lower, "tab2") or _wua_has_token(lower, "tab3") or _wua_has_token(lower, "tab4") then
+        if _wua_has_any_platform(lower, ["ipad", "tablet", "playbook", "kindle", "nexus 7", "nexus 9", "nexus 10", "lenovo tab", "mediapad", "matepad", "pixel tablet", "mi pad", "redmi pad", "galaxy tab"]) or _wua_has_any_model_prefix(lower, ["sm-t", "sm-x", "sm-p", "gt-p"]) or _wua_has_platform_token(lower, "tab2") or _wua_has_platform_token(lower, "tab3") or _wua_has_platform_token(lower, "tab4") then
             give back "tablet"
         end
         // Amazon Silk is preinstalled on both Fire tablets and the Fire Phone.
         // Only treat Silk as a tablet when the header does not explicitly say
         // Mobile/Phone, otherwise a Fire Phone is misclassified as a tablet.
-        if _wua_has_platform_token(lower, "silk") and not _wua_has_token(lower, "mobile") and not _wua_has_token(lower, "phone") then
+        if _wua_has_platform_token(lower, "silk") and not _wua_has_platform_token(lower, "mobile") and not _wua_has_platform_token(lower, "phone") then
             give back "tablet"
         end
         // Desktop-mode iPadOS advertises Macintosh plus Mobile, so it must be
         // classified as a tablet before the generic mobile token check below.
-        if _wua_has_platform_token(lower, "macintosh") and _wua_has_token(lower, "mobile") then
+        if _wua_has_platform_token(lower, "macintosh") and _wua_has_platform_token(lower, "mobile") then
             give back "tablet"
         end
         if _wua_has_platform_token(lower, "android") then
-            if _wua_has_token(lower, "mobile") or text.contains(lower, "dalvik/") or browser is WUA_UNKNOWN or _wua_has_any(lower, ["opera mini", "opera mobi", "windows phone", "windows mobile", "iemobile"]) then
+            if _wua_has_platform_token(lower, "mobile") or text.contains(lower, "dalvik/") or browser is WUA_UNKNOWN or _wua_has_any_platform(lower, ["opera mini", "opera mobi", "windows phone", "windows mobile", "iemobile"]) then
                 give back "mobile"
             end
             give back "tablet"
         end
-        if _wua_has_any(lower, ["windows phone", "windows mobile", "iemobile", "opera mini", "opera mobi", "smartphone"]) or _wua_has_token(lower, "iphone") or _wua_has_token(lower, "ipod") or _wua_has_token(lower, "blackberry") or _wua_has_token(lower, "bb10") or _wua_has_token(lower, "mobile") or _wua_has_token(lower, "phone") or _wua_has_token(lower, "mobi") then
+        if _wua_has_any_platform(lower, ["windows phone", "windows mobile", "iemobile", "opera mini", "opera mobi", "smartphone"]) or _wua_has_platform_token(lower, "iphone") or _wua_has_platform_token(lower, "ipod") or _wua_has_platform_token(lower, "blackberry") or _wua_has_platform_token(lower, "bb10") or _wua_has_platform_token(lower, "mobile") or _wua_has_platform_token(lower, "phone") or _wua_has_platform_token(lower, "mobi") then
             give back "mobile"
         end
         // Mobile operating systems do not always repeat a "Mobile" token. Treat
@@ -769,7 +888,7 @@ module web_user_agent_parse
         if text.contains(wua_amn_value, ":") then
             give back yes
         end
-        for each wua_amn_token in ["android", "linux", "mobile", "tablet", "wv", "u", "k", "opera mini", "opera mobi", "opera", "version", "safari", "chrome", "chromium", "crios", "firefox", "presto", "gecko", "applewebkit", "trident", "rv", "build", "windows", "macintosh", "x11", "ubuntu", "debian", "fedora", "harmonyos", "harmony os", "openharmony", "wear os", "wearos", "watch os", "watchos", "hmscore", "hms core"]
+        for each wua_amn_token in ["android", "linux", "mobile", "tablet", "wv", "u", "k", "opera mini", "opera mobi", "opera", "version", "safari", "chrome", "chromium", "crios", "firefox", "presto", "gecko", "applewebkit", "trident", "rv", "build", "windows", "macintosh", "x11", "ubuntu", "debian", "fedora", "harmonyos", "harmony os", "openharmony", "wear os", "wearos", "watch os", "watchos", "hmscore", "hms core", "miuibrowser", "huaweibrowser", "heytapbrowser", "vivobrowser", "oppobrowser", "samsungbrowser", "ucbrowser", "qqbrowser", "mqqbrowser", "baidubrowser", "sogoumobilebrowser", "quark", "brave", "vivaldi", "yandex", "yabrowser", "micromessenger", "gsa", "electron", "silk", "headlesschrome", "puffin", "dolphin", "maxthon", "whale", "alohabrowser", "mercury", "sleipnir", "epiphany", "falkon", "qutebrowser", "oculusbrowser"]
             if wua_amn_value is wua_amn_token or starts_with(wua_amn_value, wua_amn_token + " ") or starts_with(wua_amn_value, wua_amn_token + "/") then
                 give back yes
             end
@@ -823,6 +942,50 @@ module web_user_agent_parse
         give back wua_sv_value
     end
 
+    // Some Android headers append a dual-SIM/region suffix after a slash
+    // ("SM-S918B/DS") or put a vendor name before it ("Xiaomi/Mi 11"). Keep
+    // the model-bearing side instead of discarding the whole field as URL-like.
+    to _wua_android_slash_model(part)
+        set wua_asm_value to trim(part)
+        if not text.contains(wua_asm_value, "/") then
+            give back wua_asm_value
+        end
+        if text.contains(wua_asm_value, "://") then
+            give back wua_asm_value
+        end
+        set wua_asm_slash to text.index_of(wua_asm_value, "/")
+        if wua_asm_slash is nothing or wua_asm_slash is 0 then
+            give back wua_asm_value
+        end
+        set wua_asm_left to trim(text.slice(wua_asm_value, 0, wua_asm_slash))
+        set wua_asm_right to trim(text.slice(wua_asm_value, wua_asm_slash + 1, length(wua_asm_value) - wua_asm_slash - 1))
+        if starts_with(wua_asm_left, "(") or starts_with(wua_asm_left, "[") or starts_with(wua_asm_left, "{") then
+            give back wua_asm_value
+        end
+        if text.contains(wua_asm_right, "/") then
+            set wua_asm_second to text.index_of(wua_asm_right, "/")
+            if wua_asm_second is not nothing then
+                set wua_asm_right to trim(text.slice(wua_asm_right, 0, wua_asm_second))
+            end
+        end
+        if wua_asm_right is "" then
+            give back wua_asm_left
+        end
+        if _wua_android_model_noise(wua_asm_left) then
+            give back wua_asm_value
+        end
+        set wua_asm_left_lower to lowercase(wua_asm_left)
+        for each wua_asm_vendor in ["samsung", "huawei", "honor", "xiaomi", "redmi", "oppo", "vivo", "nokia", "sony", "lg", "motorola", "oneplus", "realme", "lenovo", "asus", "htc", "amazon", "google", "meizu", "zte", "tecno", "infinix", "itel", "nothing"]
+            if wua_asm_left_lower is wua_asm_vendor then
+                if _wua_android_model_noise(wua_asm_right) then
+                    give back wua_asm_value
+                end
+                give back wua_asm_left + " " + wua_asm_right
+            end
+        end
+        give back wua_asm_left
+    end
+
     to _wua_android_model(lower, raw)
         // Use a token boundary rather than a bare substring so an Android path
         // inside a crawler URL is not parsed as the platform comment.
@@ -847,6 +1010,7 @@ module web_user_agent_parse
             if wua_am_build is not nothing then
                 set wua_am_part to trim(text.slice(wua_am_part, 0, wua_am_build))
             end
+            set wua_am_part to _wua_android_slash_model(wua_am_part)
             if not _wua_android_model_noise(wua_am_part) then
                 give back wua_am_part
             end
@@ -896,12 +1060,22 @@ module web_user_agent_parse
         if wwa_close is not nothing then
             set wwa_rest to text.slice(wwa_rest, 0, wwa_close)
         end
+        // Truncated headers often keep the spoofed iOS compatibility text. Drop
+        // that trailer so it cannot become part of the device model.
+        set wwa_stop to text.index_of(lowercase(wwa_rest), " like iphone")
+        if wwa_stop is not nothing then
+            set wwa_rest to text.slice(wwa_rest, 0, wwa_stop)
+        end
+        set wwa_stop to text.index_of(lowercase(wwa_rest), " mac os x")
+        if wwa_stop is not nothing then
+            set wwa_rest to text.slice(wwa_rest, 0, wwa_stop)
+        end
         set wwa_parts to text.split(wwa_rest, ";")
         set wwa_index to length(wwa_parts) - 1
         while wwa_index >= 0
             set wwa_part to trim(wwa_parts[wwa_index])
             set wwa_lower_part to lowercase(wwa_part)
-            if wwa_part is not "" and wwa_lower_part is not "mobile" and wwa_lower_part is not "touch" and wwa_lower_part is not "nokia" and wwa_lower_part is not "microsoft" and wwa_lower_part is not "os" and not starts_with(wwa_lower_part, "os ") and not starts_with(wwa_lower_part, "os/") and not starts_with(wwa_lower_part, "windows phone") and not starts_with(wwa_lower_part, "windows mobile") and not starts_with(wwa_lower_part, "iemobile") and not starts_with(wwa_lower_part, "android") and not starts_with(wwa_lower_part, "trident/") and not starts_with(wwa_lower_part, "rv:") and not starts_with(wwa_lower_part, "arm") and not _wua_is_version_like(wwa_part) and length(wwa_part) > 1 then
+            if wwa_part is not "" and wwa_lower_part is not "mobile" and wwa_lower_part is not "touch" and wwa_lower_part is not "nokia" and wwa_lower_part is not "microsoft" and wwa_lower_part is not "os" and not starts_with(wwa_lower_part, "os ") and not starts_with(wwa_lower_part, "os/") and not starts_with(wwa_lower_part, "windows phone") and not starts_with(wwa_lower_part, "windows mobile") and not starts_with(wwa_lower_part, "iemobile") and not starts_with(wwa_lower_part, "android") and not starts_with(wwa_lower_part, "trident/") and not starts_with(wwa_lower_part, "rv:") and not starts_with(wwa_lower_part, "arm") and not starts_with(wwa_lower_part, "mobile ") and not starts_with(wwa_lower_part, "safari/") and not starts_with(wwa_lower_part, "version/") and not starts_with(wwa_lower_part, "applewebkit") and not starts_with(wwa_lower_part, "gecko/") and not text.contains(wwa_lower_part, " like iphone") and not _wua_is_version_like(wwa_part) and length(wwa_part) > 1 then
                 give back wwa_part
             end
             set wwa_index to wwa_index - 1
@@ -1000,100 +1174,106 @@ module web_user_agent_parse
         set wua_dev_brand to ""
         set wua_dev_model to ""
 
-        if _wua_has_any(lower, ["windows phone", "windows mobile", "iemobile"]) then
+        if _wua_has_any_platform(lower, ["windows phone", "windows mobile", "iemobile"]) then
             set wua_dev_model to _wua_windows_phone_model(lower, raw)
             set wua_dev_brand to _wua_brand_for_model(wua_dev_model)
-            if wua_dev_brand is "" and text.contains(lower, "nokia") then
+            if wua_dev_brand is "" and _wua_has_platform_token(lower, "nokia") then
                 set wua_dev_brand to "Nokia"
             end
-            if wua_dev_brand is "" and text.contains(lower, "microsoft") then
+            if wua_dev_brand is "" and _wua_has_platform_token(lower, "microsoft") then
                 set wua_dev_brand to "Microsoft"
             end
-        else if os_name is "iOS" and text.contains(lower, "ipod") and not _wua_has_any(lower, ["nintendo", "playstation", "xbox"]) then
+        else if os_name is "iOS" and _wua_has_platform_token(lower, "ipod") and not _wua_has_any_platform(lower, ["nintendo", "playstation", "xbox"]) then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "iPod"
-        else if os_name is "iOS" and text.contains(lower, "iphone") and not _wua_has_any(lower, ["nintendo", "playstation", "xbox"]) then
+        else if os_name is "iOS" and _wua_has_platform_token(lower, "iphone") and not _wua_has_any_platform(lower, ["nintendo", "playstation", "xbox"]) then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "iPhone"
-        else if os_name is "iOS" and text.contains(lower, "ipad") and not _wua_has_any(lower, ["nintendo", "playstation", "xbox"]) then
+        else if os_name is "iOS" and _wua_has_platform_token(lower, "ipad") and not _wua_has_any_platform(lower, ["nintendo", "playstation", "xbox"]) then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "iPad"
-        else if text.contains(lower, "apple watch") then
+        else if _wua_has_platform_token(lower, "apple watch") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Apple Watch"
-        else if _wua_has_any(lower, ["appletv", "apple tv"]) then
+        else if starts_with(lower, "appletv") or _wua_has_any_platform(lower, ["appletv", "apple tv"]) then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Apple TV"
-        else if _wua_has_platform_token(lower, "macintosh") and _wua_has_token(lower, "mobile") then
+        else if _wua_has_platform_token(lower, "macintosh") and _wua_has_platform_token(lower, "mobile") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "iPad"
         else if _wua_has_platform_token(lower, "macintosh") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Mac"
-        else if text.contains(lower, "playstation 5") or text.contains(lower, "playstation5") then
+        else         if _wua_has_any_platform(lower, ["playstation 5", "playstation5"]) then
             set wua_dev_brand to "Sony"
             set wua_dev_model to "PlayStation 5"
-        else if text.contains(lower, "playstation 4") or text.contains(lower, "playstation4") then
+        else if _wua_has_any_platform(lower, ["playstation 4", "playstation4"]) then
             set wua_dev_brand to "Sony"
             set wua_dev_model to "PlayStation 4"
-        else if text.contains(lower, "playstation vita") then
+        else if _wua_has_platform_token(lower, "playstation vita") then
             set wua_dev_brand to "Sony"
             set wua_dev_model to "PlayStation Vita"
-        else if text.contains(lower, "playstation 3") or text.contains(lower, "playstation3") then
+        else if _wua_has_any_platform(lower, ["playstation portable", "psp"]) then
+            set wua_dev_brand to "Sony"
+            set wua_dev_model to "PlayStation Portable"
+        else if _wua_has_any_platform(lower, ["playstation 3", "playstation3"]) then
             set wua_dev_brand to "Sony"
             set wua_dev_model to "PlayStation 3"
-        else if text.contains(lower, "playstation") then
+        else if _wua_has_platform_token(lower, "playstation") then
             set wua_dev_brand to "Sony"
             set wua_dev_model to "PlayStation"
-        else if text.contains(lower, "xbox series x") then
+        else if _wua_has_platform_token(lower, "xbox series x") then
             set wua_dev_brand to "Microsoft"
             set wua_dev_model to "Xbox Series X"
-        else if text.contains(lower, "xbox series s") then
+        else if _wua_has_platform_token(lower, "xbox series s") then
             set wua_dev_brand to "Microsoft"
             set wua_dev_model to "Xbox Series S"
-        else if text.contains(lower, "xbox one") then
+        else if _wua_has_platform_token(lower, "xbox one") then
             set wua_dev_brand to "Microsoft"
             set wua_dev_model to "Xbox One"
-        else if text.contains(lower, "xbox") then
+        else if _wua_has_platform_token(lower, "xbox") then
             set wua_dev_brand to "Microsoft"
             set wua_dev_model to "Xbox"
-        else if text.contains(lower, "nintendo switch") then
+        else if _wua_has_platform_token(lower, "nintendo switch") then
             set wua_dev_brand to "Nintendo"
             set wua_dev_model to "Switch"
-        else if text.contains(lower, "new nintendo 3ds") then
+        else if _wua_has_any_platform(lower, ["new nintendo 3ds", "new nintendo3ds"]) then
             set wua_dev_brand to "Nintendo"
             set wua_dev_model to "New Nintendo 3DS"
-        else if text.contains(lower, "nintendo 3ds") then
+        else if _wua_has_any_platform(lower, ["nintendo 3ds", "nintendo3ds"]) then
             set wua_dev_brand to "Nintendo"
             set wua_dev_model to "Nintendo 3DS"
-        else if text.contains(lower, "nintendo wiiu") or text.contains(lower, "nintendo wii u") then
+        else if _wua_has_any_platform(lower, ["nintendo dsi", "nintendodsi"]) then
+            set wua_dev_brand to "Nintendo"
+            set wua_dev_model to "Nintendo DSi"
+        else if _wua_has_any_platform(lower, ["nintendo wiiu", "nintendo wii u", "nintendowiiu"]) then
             set wua_dev_brand to "Nintendo"
             set wua_dev_model to "Wii U"
-        else if text.contains(lower, "nintendo wii") then
+        else if _wua_has_any_platform(lower, ["nintendo wii", "nintendowii"]) then
             set wua_dev_brand to "Nintendo"
             set wua_dev_model to "Wii"
-        else if text.contains(lower, "nintendo") then
+        else if _wua_has_platform_token(lower, "nintendo") then
             set wua_dev_brand to "Nintendo"
             set wua_dev_model to "Nintendo"
-        else if text.contains(lower, "fire phone") or text.contains(lower, "sd4930ur") then
+        else if _wua_has_any_platform(lower, ["fire phone", "sd4930ur"]) then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Fire Phone"
-        else if _wua_has_any(lower, ["fire tv", "firetv"]) or (_wua_has_any(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"]) and (_wua_has_platform_token(lower, "silk") or not _wua_has_token(lower, "mobile"))) then
+        else if _wua_has_any_platform(lower, ["fire tv", "firetv"]) or (_wua_has_any_model_prefix(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"]) and (_wua_has_platform_token(lower, "silk") or not _wua_has_platform_token(lower, "mobile"))) then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Fire TV"
-        else if text.contains(lower, "crkey") or text.contains(lower, "chromecast") then
+        else if _wua_has_any_platform(lower, ["crkey", "chromecast"]) then
             set wua_dev_brand to "Google"
             set wua_dev_model to "Chromecast"
-        else if _wua_has_token(lower, "roku") or starts_with(lower, "roku") or text.contains(lower, "roku/") or text.contains(lower, "roku ") then
+        else if _wua_has_platform_token(lower, "roku") then
             set wua_dev_brand to "Roku"
             set wua_dev_model to "Roku"
-        else if text.contains(lower, "kindle") or (_wua_has_platform_token(lower, "silk") and not _wua_has_token(lower, "mobile")) then
+        else if _wua_has_platform_token(lower, "kindle") or (_wua_has_platform_token(lower, "silk") and not _wua_has_platform_token(lower, "mobile")) then
             set wua_dev_brand to "Amazon"
             set wua_dev_model to "Kindle"
-        else if text.contains(lower, "web0s") or _wua_has_any(lower, ["webos tv", "netcast"]) then
+        else if _wua_has_platform_token(lower, "web0s") or _wua_has_any_platform(lower, ["webos tv", "netcast"]) then
             set wua_dev_brand to "LG"
             set wua_dev_model to "LG TV"
-        else if device_type_value is "tv" and text.contains(lower, "tizen") then
+        else if device_type_value is "tv" and _wua_has_platform_token(lower, "tizen") then
             set wua_dev_brand to "Samsung"
             set wua_dev_model to "Samsung TV"
         else if _wua_has_platform_token(lower, "android") then

@@ -395,3 +395,83 @@ Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
 (15 test file(s))`. `rb lint` passes for the canonical source, the `.rb` mirror,
 the module mirror, and the new residual test file. No `[BLOCKED_BY_CORE]`
 condition was encountered.
+
+## Slice 3 residual hardening follow-up (2026-12-11)
+
+Package: `packages/web_user_agent_parse` (pkg-web-194)
+Concept: `web_web_user_agent_parse`
+
+Scope: a focused follow-up for URL-path false positives, dual-SIM Android
+models, console spoofing, truncated Windows Phone headers, and control-byte
+handling found while probing real-world headers. Every existing public API,
+source path, and test was preserved; the package remains pure Redblue with no
+FFI, native shims, external processes, placeholders, or TODOs.
+
+### Source changes
+
+`src/web_user_agent_parse.rbl` (mirrored byte-for-byte into
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`):
+
+- Browser product matching now uses `_wua_find_browser_token` /
+  `_wua_has_browser_token` plus `_wua_in_url_context`, so a token in an
+  `http(s)` path such as `https://example.com/chrome/120` no longer reports a
+  browser. Real product tokens after the URL still match.
+- Version extraction skips matching tokens inside a URL path, so a crawler URL
+  cannot supply the version for a real browser token later in the header.
+- Added `_wua_find_model_prefix` / `_wua_has_model_prefix` /
+  `_wua_has_any_model_prefix` for concatenated model codes such as `AFTMM`,
+  `SM-T870`, `SM-R860`, `SM-X*`, and `GT-P*`. The helpers reject URL-path
+  matches, and device classification uses them for TV, wearable, tablet, and
+  Fire TV detection.
+- KaiOS now matches before Android in the OS table, so a KaiOS header that also
+  carries an Android token reports KaiOS and remains mobile.
+- Added `_wua_android_slash_model`. Android fields such as `SM-S918B/DS`,
+  `Xiaomi/Mi 11`, `Redmi/Note 8 Pro`, and `Samsung/SM-A525F` keep the
+  model-bearing side; URL-like fields, browser product tokens, and malformed
+  parenthesised fields still fail soft to an empty model.
+- Android model noise now also rejects OEM/browser product fields such as
+  `MiuiBrowser`, `HuaweiBrowser`, `HeyTapBrowser`, `VivoBrowser`,
+  `OppoBrowser`, `SamsungBrowser`, `UCBrowser`, `Quark`, and related tokens.
+- PlayStation Vita is matched before the generic Silk/Safari browser tokens, so
+  a Vita header reports `PlayStation Browser` rather than Amazon Silk.
+- Nintendo console detection covers spaced and concatenated forms
+  (`Nintendo DSi`, `NintendoWii`, `NintendoWiiU`, `NintendoSwitch`) and applies
+  the `like iPhone` spoof guard before OS inference. The device type and model
+  paths keep Nintendo handhelds/consoles out of iOS/mobile classification.
+- Windows Phone model extraction drops truncated `like iPhone` and
+  `Mac OS X` trailers, so a header without a closing parenthesis reports the
+  real model (`Lumia 930`) instead of trailer text.
+- `_wua_scan_raw` normalises C0 control bytes and DEL to separators before
+  token matching, so malformed headers cannot hide or merge product tokens and
+  all helpers stay fail-soft. The original text is still returned unchanged in
+  `user_agent`/`ua`/`raw`/`string`.
+
+### Tests
+
+New canonical `.rbl` suite:
+
+- `tests/web_user_agent_parse_slice3_residual_hardening_test.rbl` (6 tests):
+  URL-path browser tokens and versions, URL-path device/platform/model tokens,
+  Android dual-SIM and vendor-prefixed slash models plus URL-like rejection,
+  KaiOS precedence, PlayStation Vita/Nintendo console spoofing, truncated
+  Windows Phone models, tablet/wearable/Fire TV concatenated codes, and a
+  control-byte separator/fail-soft sweep.
+
+Preserved suites (unchanged): the original 47-test `.rb` suite, its 47-test
+`.rbl` mirror, all seven Slice 2 `.rbl` suites (54 tests), and the six Slice 3
+`.rbl` suites (36 tests).
+
+Total: 190 tests across 16 test files.
+
+### Verification
+
+Run from the operations root:
+
+```sh
+bash ops-core/verify.sh web_user_agent_parse target-repo
+```
+
+Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
+(16 test file(s))`. `rb lint` passes for the canonical source and the new
+hardening test file. The `.rb` and module mirrors are byte-for-byte copies of
+the canonical source. No `[BLOCKED_BY_CORE]` condition was encountered.
