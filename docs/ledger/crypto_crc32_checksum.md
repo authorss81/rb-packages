@@ -204,3 +204,37 @@ The fixed 32,000,000-step VM budget remains a core limit for heavy linear
 hashing; see `docs/OUT_OF_SCOPE_FINDINGS_LEDGER.md` OOS-002. The package fails
 catchably at its explicit input cap rather than aborting mid-scan, and streaming
 updates can process larger payloads in bounded chunks.
+
+## Slice 2 remediation addendum
+
+An additional additive suite, `tests/crypto_crc32_checksum_slice2_remaining_edges_test.rbl`
+(8 tests), covers the remaining Slice 2 hardening surface without changing the
+source or any existing test:
+
+- All documented `crc32_update` entry-point permutations (`nothing`, numeric,
+  `decimal`, text/list data, running checksum in either data position, and an
+  optional algorithm), explicit-state updates, and eleven malformed
+  record/argument error paths.
+- `crc32_init` default, case/whitespace normalization, full alias families,
+  and eleven invalid or over-long algorithm inputs.
+- `crc32_hex` order- and case-independent style/algorithm combinations,
+  decimal initial values, duplicate-option rejection, invalid option types, and
+  the 64/65-character algorithm-name boundary.
+- Verifier u32 boundaries, FNV-1a 64 decimal/hex/`0x` forms with leading-zero
+  trimming, 16-digit width enforcement, exact `2^64 - 1`/`2^64` rejection, and
+  malformed expectation shapes that answer `no` without raising.
+- Error-precedence ordering: invalid byte lists and over-cap text raise through
+  the package-prefixed path before malformed expectations are considered, for
+  every CRC, Adler-32, and FNV API, followed by successful recovery calls.
+- Stream metadata validation for fractional, negative, text, boolean, list,
+  record, missing, and above-maximum `length` values; exact-maximum acceptance;
+  caller-state immutability; and advisory-field tolerance in `crc32_final`.
+- Independent zlib/Python-derived reference vectors for CRC-32, CRC-32C,
+  Adler-32, and FNV-1a 64 over empty, ASCII, byte-list, ramp, and UTF-8 inputs.
+- Deterministic 2,048-byte split-stream matrices for both CRC families across
+  twelve chunk sizes plus per-byte composition of `crc32_update` against
+  one-shot calls with a running initial.
+
+No `[BLOCKED_BY_CORE]` condition was encountered. Final verification:
+`ops-core/verify.sh crypto_crc32_checksum .` exits 0 across 23 test files, and
+`rb lint` passes on the new suite.
