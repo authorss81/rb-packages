@@ -16,11 +16,13 @@ Python `hmac.compare_digest`.
 import crypto_sha256_hash to D
 ```
 
-`packages/crypto_sha256_hash/modules/crypto_sha256_hash.rb` mirrors
-`src/crypto_sha256_hash.rb` for `rb test` and `rb run` from the package
-directory. The repository-root `modules/crypto_sha256_hash.rb` symlink provides
-the same mirror for `rb test packages/crypto_sha256_hash/tests/<file>.rb` from
-the repository root, as required by `AGENTS.md`.
+`packages/crypto_sha256_hash/modules/crypto_sha256_hash.rbl` mirrors the
+canonical `src/crypto_sha256_hash.rbl` for `rb test` and `rb run` from the
+package directory. The original `src/crypto_sha256_hash.rb` and its `.rb` module
+mirror are kept for backward compatibility; both sources contain the same
+implementation. The repository-root `modules/crypto_sha256_hash.rbl` symlink
+provides the same mirror for `rb test packages/crypto_sha256_hash/tests/<file>.rbl`
+from the repository root, as required by `AGENTS.md`.
 
 ## Data inputs
 

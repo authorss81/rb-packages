@@ -119,3 +119,98 @@ follow RFC 2104 and the RFC 4231 test vectors. API and state-layout inspiration
 remains Go `crypto/sha256`, `crypto/hmac`, `crypto/subtle` (BSD-3-Clause) and
 Python `hmac` (PSF-2.0), as recorded in `rb.toml`. This package is an original
 pure Redblue implementation with no copied upstream source and no FFI shims.
+
+# crypto_sha256_hash — Slice 2 Hardening Ledger (pkg-crypto-233)
+
+Package: `packages/crypto_sha256_hash`
+Scope: additive Slice 2 hardening only. All previous source files, manifests,
+documentation, APIs, and 44 existing tests were preserved without deletion or
+behavior change.
+
+## Source and packaging
+
+- Added canonical `src/crypto_sha256_hash.rbl` containing the identical hardened
+  implementation already proven in `src/crypto_sha256_hash.rb`. The legacy
+  `.rb` source remains in place for backward compatibility.
+- Added `modules/crypto_sha256_hash.rbl` (package) and
+  `modules/crypto_sha256_hash.rbl` (repository root) symlink mirrors. The
+  `.rb` module mirrors are retained. Redblue prefers `.rbl` when both exist.
+- Updated `package.json` `main` and `rb.toml` `entry` to point at the canonical
+  `.rbl` source. The `concept_id` remains `crypto_crypto_sha256_hash`.
+- No FFI, native shims, placeholders, TODOs, subprocesses, or external runtime
+  dependencies were introduced.
+
+## New hardening tests
+
+`tests/crypto_sha256_hash_slice2_hardening_test.rbl` adds 12 independent tests
+with loop-driven reference vectors and malformed-input matrices:
+
+- SHA-256 reference vectors for lengths 0 through 128 (independent Python
+  `hashlib` constants) sampled at 0, 1, 2, 3, 7, 31, 54, 55, 56, 57, 62, 63,
+  64, 65, 66, 119, 120, 126, 127, and 128 bytes, checked through `sha256`,
+  `sha256_hex`, and `sha256_bytes`/hex round-trip.
+- Special-pattern vectors: 64 zero bytes, 64 `0xff` bytes, 4096 zero bytes,
+  4096 `0xff` bytes, the two canonical quick-brown-fox sentences, and text/byte
+  equivalence.
+- UTF-8 byte-length boundaries for SHA-256: 2048 `é` (4096 bytes) and 1024
+  emoji (4096 bytes) are accepted and match independent vectors; 2049 `é`
+  (4098 bytes) and 1025 emoji (4100 bytes) raise the package-prefixed maximum
+  size error.
+- UTF-8 byte-length boundaries for HMAC and comparison: a 4096-byte text key
+  and 4096-byte emoji message match an independent HMAC vector and verify;
+  oversized text is rejected by `sha256_hmac`, `hmac_update`, and
+  `constant_time_eq` with the package prefix.
+- Incremental SHA-256 parity at every nearby split of sizes 0, 1, 55, 56, 63,
+  64, 65, 127, 128, and 129 bytes, including empty updates and both sides of the
+  55/56 and 64/65 boundaries.
+- HMAC reference grid of 20 binary key/message pairs spanning key lengths 0, 1,
+  31, 32, 55, 56, 63, 64, 65, 66, 127, 128, 129, 130, 131, and 255 bytes and
+  message lengths 0, 32, 33, 55, 56, 63, 64, 65, 127, 128, 129, 130, 131, and
+  257 bytes. Every case is also replayed through streaming `hmac_update` with
+  irregular chunk sizes 1, 2, 3, 7, 16, 31, 32, 63, 64, and 65.
+- A full 4096-byte HMAC message streamed through mixed chunk sizes 1, 2, 3, 7,
+  17, 31, 63, 64, 65, 127, 128, and 255, checked against the one-shot tag and
+  `verify_hmac`; a 4097-byte update is rejected.
+- Malformed-input matrix: `nothing`, booleans, numbers, fractional numbers,
+  negative bytes, out-of-range bytes, records, nested lists, and `nothing`
+  inside byte lists across `sha256`, `sha256_digest`, `sha256_bytes`,
+  `sha256_update`, HMAC key/message positions, and both `constant_time_eq`
+  positions. Every error is a package-prefixed `Runtime` error.
+- Forged-state matrix rechecks missing/invalid hash words, invalid buffer bytes,
+  negative/fractional/overflow lengths, and buffers inconsistent with the
+  declared length through `sha256_final`.
+- `verify_hmac` hostile-input coverage: booleans, numbers, records, nested
+  lists, invalid byte lists, wrong-length tags, appended/prepended bytes,
+  non-hex text, and 4097-byte key/message/tag inputs all return `no` without
+  raising; the valid tag still returns `yes`.
+- Maximum-length finalization: a forged state at length 2305843009213693440
+  (`2^61 - 512`, exactly representable and below the guard) hashes through the
+  full 64-bit-length padding path and matches an independent reference vector.
+  `2^61` and a length inconsistent with the buffered byte count are rejected.
+- Full byte spectrum: the 256-value binary spectrum `0..255` and a 1024-byte
+  repetition of that spectrum match independent SHA-256 and HMAC-SHA256
+  vectors; the repeated pattern is also replayed through mixed-size incremental
+  SHA-256 updates and verified as a hexadecimal HMAC tag.
+- State immutability: `sha256_update`, `sha256_final`, `hmac_update`, and
+  `hmac_final` leave caller states unchanged and can be finalized repeatedly.
+
+The host step budget (32,000,000) is respected by splitting the largest UTF-8
+boundary checks into separate tests; no package limit or public API changed.
+
+## Verification
+
+- `bash ops-core/verify.sh crypto_sha256_hash ./target-repo` (from the ops
+  workspace root): exit 0, 4 test files, 56 tests passing
+  (`12 + 8 + 10 + 26`).
+- `rb test packages/crypto_sha256_hash/tests/crypto_sha256_hash_slice2_hardening_test.rbl`
+  from the repository root: 12/12 passing.
+- Existing tests remain green: original 26, hardening 8, limits 10.
+- No `[BLOCKED_BY_CORE]` items.
+
+## Attribution
+
+The added tests use vectors generated with Python `hashlib` and `hmac` (PSF-2.0)
+only as constants; no Python is invoked at runtime. SHA-256 continues to follow
+FIPS PUB 180-4 and RFC 6234, and HMAC continues to follow RFC 2104 and RFC 4231,
+as recorded in `rb.toml`.
+

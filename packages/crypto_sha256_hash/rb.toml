@@ -5,7 +5,7 @@ description = "FIPS 180-4 SHA-256, HMAC-SHA256, and constant-time tag verificati
 license = "MIT"
 concept_id = 'crypto_crypto_sha256_hash'
 authors = ["authorss81"]
-entry = "src/crypto_sha256_hash.rb"
+entry = "src/crypto_sha256_hash.rbl"
 # SHA-256 follows FIPS PUB 180-4 and RFC 6234. HMAC follows RFC 2104 and the
 # RFC 4231 test vectors. The incremental state layout is modeled on Go
 # crypto/sha256 and crypto/hmac (BSD-3-Clause). Constant-time comparison is
