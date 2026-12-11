@@ -87,7 +87,8 @@ expect values to be [1, 2, 3]
 
 Normalizes a list of vectors independently and returns a list of probability
 lists in the same order. An optional temperature applies to every vector. An
-empty batch returns an empty list.
+empty batch returns an empty list when the optional temperature is valid; an
+invalid temperature is rejected before the batch length is considered.
 
 ```redblue
 set batch to S.softmax_batch([[1, 2, 3], [1000, 1000]])

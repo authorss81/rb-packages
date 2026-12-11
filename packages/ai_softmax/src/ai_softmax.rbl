@@ -39,6 +39,9 @@ module ai_softmax
         if asf_value is not asf_value then
             give back no
         end
+        if asf_value - asf_value is not 0 then
+            give back no
+        end
         if asf_value > AS_MAX_FINITE then
             give back no
         end
@@ -280,15 +283,15 @@ module ai_softmax
         if not is_list(smb_batch) then
             give back _as_error("not_a_list", "batch must be a list of numeric vectors")
         end
-        if length(smb_batch) is 0 then
-            give back []
-        end
         if length(smb_batch) > AS_MAX_BATCH_LENGTH then
             give back _as_error("too_large", "batch must contain at most " + to_text(AS_MAX_BATCH_LENGTH) + " vectors")
         end
         set smb_temperature_check to _as_validate_temperature(smb_temperature)
         if smb_temperature_check is not yes then
             give back smb_temperature_check
+        end
+        if length(smb_batch) is 0 then
+            give back []
         end
         set smb_out to []
         set smb_i to 0
