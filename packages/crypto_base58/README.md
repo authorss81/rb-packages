@@ -205,7 +205,11 @@ suite adds canonical Bitcoin Core reference vectors, real-world WIF and address
 vectors, exhaustive single-byte round trips for both codecs, leading-zero width
 sweeps, output-mode aliases, every-position malformed-symbol rejection,
 truncation and empty-payload checks, invalid UTF-8 text-mode failures, and a
-deterministic mixed-payload stress sweep.
+deterministic mixed-payload stress sweep. An extra Slice 3 suite pins
+empty-output agreement across modes, UTF-8 text/byte equivalence for multi-byte
+and emoji inputs, canonical single-symbol round trips, encoder caller-list
+immutability, Base58Check prefix truncation, and the exact decoder character
+ceiling with one-over rejection.
 
 ```sh
 rb test packages/crypto_base58/tests/crypto_base58_test.rb
@@ -226,5 +230,6 @@ rb test packages/crypto_base58/tests/crypto_base58_slice2_agent_hardening_test.r
 rb test packages/crypto_base58/tests/crypto_base58_slice2_boundary_vectors_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_property_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice3_hardening_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice3_extra_test.rbl
 ops-core/verify.sh crypto_base58
 ```

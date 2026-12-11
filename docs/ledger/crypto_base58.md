@@ -1,4 +1,4 @@
-# crypto_base58 — Slice 2 Hardening Ledger
+# crypto_base58 — Slice 2 and 3 Hardening Ledger
 
 Package: `packages/crypto_base58` (pkg-crypto-211)
 Concept: `crypto_crypto_base58`
@@ -116,6 +116,17 @@ Canonical `.rbl` suites:
   re-encoding stability and validator/decode agreement over lengths 0–96 with
   leading-zero prefixes 0–8, plus exhaustive checksum-region tampering for
   Base58Check values with empty, leading-zero, and varied payloads.
+- `tests/crypto_base58_slice3_hardening_test.rbl` (7 tests): canonical Bitcoin
+  Core reference vectors, real-world WIF and address values, exhaustive
+  single-byte round trips, leading-zero widths, output-mode aliases,
+  every-position malformed symbols, truncation and empty-payload checks,
+  invalid UTF-8 text-mode failures, and a deterministic mixed-payload stress
+  sweep.
+- `tests/crypto_base58_slice3_extra_test.rbl` (6 tests): empty-output agreement
+  across modes and codecs, UTF-8 text/byte equivalence for multi-byte and emoji
+  inputs, canonical single-alphabet-symbol round trips, encoder caller-list
+  immutability, Base58Check prefix truncation below the checksum size, and the
+  exact 4,160-character decoder ceiling with one-over rejection.
 
 One malformed hardening vector (`[0OIl]`) was corrected to the quoted string
 `["0OIl"]` so the file parses and the intended hostile-container assertion
@@ -148,11 +159,13 @@ rb test packages/crypto_base58/tests/crypto_base58_slice2_adversarial_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_agent_hardening_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_boundary_vectors_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_property_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice3_hardening_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice3_extra_test.rbl
 ops-core/verify.sh crypto_base58 "$PWD/target-repo"
 ```
 
-Result: 108 tests total (31 original + 77 canonical `.rbl` tests across 16
-files), all passing; delta verification exits 0 over 17 test files. No
+Result: 121 tests total (31 original + 90 canonical `.rbl` tests across 18
+files), all passing; delta verification exits 0 over 18 test files. No
 `[BLOCKED_BY_CORE]` items were encountered.
 
 ## Attribution
