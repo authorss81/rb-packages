@@ -194,3 +194,43 @@ test "decode_filename rejects malformed escapes and traversal is stripped"
     expect C.decode_filename("..%2F..%2Fetc%2Fpasswd") to be "passwd"
     expect C.decode_filename("..%5C..%5Cwin.ini") to be "win.ini"
 end
+
+test "parse_content_disposition handles language tags and whitespace around parameters"
+    import web_content_disposition as C
+    set parsed to C.parse_content_disposition("ATTACHMENT ; filename = \"fallback.txt\" ; filename* = UTF-8'en'%E2%82%AC%20rates.txt")
+    expect parsed.type to be "attachment"
+    expect parsed.filename to be "€ rates.txt"
+    expect parsed.filename_raw to be "fallback.txt"
+    expect parsed.extended to be yes
+end
+
+test "format_content_disposition sanitizes explicit fallbacks and quotes special names"
+    import web_content_disposition as C
+    expect C.format_content_disposition("attachment", "€ rates.pdf", "../euro rates.pdf") to be "attachment; filename=\"euro rates.pdf\"; filename*=UTF-8''%E2%82%AC%20rates.pdf"
+    expect C.format_content_disposition("attachment", "quote\"name.txt") to be "attachment; filename=\"quote\\\"name.txt\""
+    expect C.format_content_disposition("attachment", "a/../b\\c.txt") to be "attachment; filename=\"c.txt\""
+end
+
+test "encode_filename escapes non-attribute characters and decode strips traversal"
+    import web_content_disposition as C
+    expect C.encode_filename("a b+c.txt") to be "UTF-8''a%20b+c.txt"
+    expect C.encode_filename("a;b.txt") to be "UTF-8''a%3Bb.txt"
+    expect C.decode_filename("UTF-8''a%2F..%2Fsecret.txt") to be "secret.txt"
+    expect C.decode_filename("UTF-8''..%5C..%5Cwin.ini") to be "win.ini"
+end
+
+test "parse_content_disposition rejects incomplete and invalid percent sequences"
+    import web_content_disposition as C
+    to wcd_test_reject_percent(value)
+        try
+            C.parse_content_disposition(value)
+        catch error
+            give back yes
+        end
+        give back no
+    end
+    expect wcd_test_reject_percent("attachment; filename*=UTF-8''%2") to be yes
+    expect wcd_test_reject_percent("attachment; filename*=UTF-8''%E2%82%AC%0D.txt") to be yes
+    expect wcd_test_reject_percent("attachment; filename*=UTF-8''%C3%28") to be yes
+    expect wcd_test_reject_percent("attachment; filename*=ISO-8859-1''%00name") to be yes
+end
