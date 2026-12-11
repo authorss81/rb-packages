@@ -146,6 +146,22 @@ named environment variables only.
 - Full expansion is capped at 8 passes by default; `max_depth` may be 1 through 8.
 - NUL input is rejected with a catchable error.
 
+## Tests
+
+```bash
+rb test tests/sys_shellexpand_test.rbl
+rb test tests/sys_shellexpand_hardening_test.rbl
+```
+
+The original suite covers the nominal tilde and environment forms, structured
+not-found records, traversal rejection, single-pass and full expansion, strict
+mode, escaped and quoted spans, list environments and malformed arguments. The
+hardening suite adds root and trailing-slash tilde homes, embedded tildes,
+tilde error names, unsafe `PWD`/`OLDPWD`, adjacent/empty/numeric variable
+forms, precise strict-mode positions, cycles, quoted and escaped values
+introduced by the environment, duplicate list entries, eager environment
+validation, and proof that expansion never reads the real process environment.
+
 ## Attribution
 
 Behavior follows the MIT licensed Rust `shellexpand` crate, Python `os.path`

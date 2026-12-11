@@ -210,6 +210,36 @@ module sys_shellexpand
             if length(sse_ve_keys) > SSE_MAX_ENV_ENTRIES then
                 _sse_fail("environment must have at most " + to_text(SSE_MAX_ENV_ENTRIES) + " entries")
             end
+            for each sse_ve_name in sse_ve_keys
+                if not is_text(sse_ve_name) then
+                    _sse_fail("environment keys must be text")
+                end
+                set sse_ve_raw to collections.field(environment, sse_ve_name)
+                if is_text(sse_ve_raw) then
+                    _sse_require_text(sse_ve_raw, "environment value for '" + sse_ve_name + "'")
+                else if is_number(sse_ve_raw) then
+                    skip
+                else if is_record(sse_ve_raw) then
+                    if sse_ve_name is in ["users", "USERS", "homes", "HOMES"] then
+                        set sse_ve_subkeys to keys(sse_ve_raw)
+                        if length(sse_ve_subkeys) > SSE_MAX_ENV_ENTRIES then
+                            _sse_fail("environment must have at most " + to_text(SSE_MAX_ENV_ENTRIES) + " entries")
+                        end
+                        for each sse_ve_subname in sse_ve_subkeys
+                            set sse_ve_subraw to collections.field(sse_ve_raw, sse_ve_subname)
+                            if is_text(sse_ve_subraw) then
+                                _sse_require_text(sse_ve_subraw, "environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "'")
+                            else if not is_number(sse_ve_subraw) then
+                                _sse_fail("environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "' must be text or a number")
+                            end
+                        end
+                    else
+                        _sse_fail("environment value for '" + sse_ve_name + "' must be text or a number")
+                    end
+                else
+                    _sse_fail("environment value for '" + sse_ve_name + "' must be text or a number")
+                end
+            end
             give back nothing
         end
         if is_list(environment) then
@@ -388,39 +418,39 @@ module sys_shellexpand
         if sse_et_user is "" then
             set sse_et_entry to _sse_env_lookup(environment, "HOME")
             if not sse_et_entry.found then
-                give back _sse_error("home_not_found", "HOME is not present in the supplied environment", {input: source, user: ""})
+                give back _sse_error("home_not_found", "HOME is not present in the supplied environment", {input: source, user: "", name: "HOME"})
             end
             set sse_et_home to sse_et_entry.value
         else if sse_et_user is "+" then
             set sse_et_entry to _sse_env_lookup(environment, "PWD")
             if not sse_et_entry.found then
-                give back _sse_error("pwd_not_found", "PWD is not present in the supplied environment", {input: source, user: "+"})
+                give back _sse_error("pwd_not_found", "PWD is not present in the supplied environment", {input: source, user: "+", name: "PWD"})
             end
             set sse_et_home to sse_et_entry.value
         else if sse_et_user is "-" then
             set sse_et_entry to _sse_env_lookup(environment, "OLDPWD")
             if not sse_et_entry.found then
-                give back _sse_error("oldpwd_not_found", "OLDPWD is not present in the supplied environment", {input: source, user: "-"})
+                give back _sse_error("oldpwd_not_found", "OLDPWD is not present in the supplied environment", {input: source, user: "-", name: "OLDPWD"})
             end
             set sse_et_home to sse_et_entry.value
         else
             if not _sse_safe_username(sse_et_user) then
-                give back _sse_error("invalid_user", "tilde user name is not a safe path component", {input: source, user: sse_et_user})
+                give back _sse_error("invalid_user", "tilde user name is not a safe path component", {input: source, user: sse_et_user, name: sse_et_user})
             end
             set sse_et_entry to _sse_user_home(sse_et_user, environment)
             if not sse_et_entry.found then
-                give back _sse_error("user_not_found", "no home directory for tilde user '" + sse_et_user + "'", {input: source, user: sse_et_user})
+                give back _sse_error("user_not_found", "no home directory for tilde user '" + sse_et_user + "'", {input: source, user: sse_et_user, name: sse_et_user})
             end
             set sse_et_home to sse_et_entry.value
         end
         set sse_et_problem to _sse_safe_home(sse_et_home)
         if sse_et_problem is not "" then
-            give back _sse_error("unsafe_home", sse_et_problem, {input: source, user: sse_et_user, value: sse_et_home})
+            give back _sse_error("unsafe_home", sse_et_problem, {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_home})
         end
         set sse_et_home to _sse_trim_home(sse_et_home)
         set sse_et_result to _sse_join_home(sse_et_home, sse_et_remainder)
         if _sse_has_parent_segment(sse_et_result) then
-            give back _sse_error("path_traversal", "tilde expansion must not traverse to a parent directory", {input: source, user: sse_et_user, value: sse_et_result})
+            give back _sse_error("path_traversal", "tilde expansion must not traverse to a parent directory", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
         end
         give back sse_et_result
     end
@@ -692,6 +722,7 @@ module sys_shellexpand
                     give back sse_ei_next
                 end
             end
+            set sse_ei_next to _sse_protect(sse_ei_next)
             if sse_ei_next is sse_ei_current then
                 if options.strict and text.index_of(sse_ei_current, "$") is not nothing then
                     give back _sse_error("cyclic_variable", "environment expansion cycle detected", {input: source})
