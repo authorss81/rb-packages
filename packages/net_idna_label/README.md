@@ -106,6 +106,17 @@ net_idna_label.normalize_label("bad.label")     // nothing
   full IDNA2008 repertoire. Scripts that depend on combining marks (for example
   Devanagari labels such as `उदाहरण.भारत`) are outside this subset and are
   rejected.
+- Hardening bounds reject oversized raw labels and names before mapping, cap
+  Punycode suffixes at the 59 octets that fit after `xn--` in a 63-octet label,
+  and reject labels that a non-ASCII input maps entirely to ASCII. These checks
+  only cut off inputs that would already be invalid.
+- Unicode noncharacters in every plane (`U+FDD0`–`U+FDEF` and the final two code
+  points of each plane), surrogates, and the BMP/astral private-use ranges are
+  rejected explicitly, as are variation selectors, combining enclosing marks,
+  format controls, line/paragraph separators, and bidi controls.
+- Astral-plane letters (Deseret, Osage, Gothic, Old Italic, CJK Extension B,
+  Adlam, and others), RFC 3492 vectors, uppercase A-labels, and trailing-dot
+  names round-trip through the same canonicalization path.
 
 ## Tests
 
@@ -113,6 +124,8 @@ Run from the package directory:
 
 ```bash
 rb test tests/net_idna_label_test.rb
+rb test tests/net_idna_label_slice2_hardening_test.rbl
+rb test tests/net_idna_label_slice2_edge_stress_test.rbl
 ```
 
 ## License

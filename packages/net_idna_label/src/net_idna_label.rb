@@ -12,6 +12,13 @@
 // binding.
 
 module net_idna_label
+    constant IDN_MAX_LABEL_OCTETS to 63
+    constant IDN_MAX_NAME_OCTETS to 253
+    constant IDN_MAX_LABEL_INPUT_CHARS to 252
+    constant IDN_MAX_NAME_INPUT_CHARS to 1016
+    constant IDN_MAX_NAME_INPUT_CODEPOINTS to 254
+    constant IDN_MAX_PUNY_SUFFIX_OCTETS to 59
+
     constant IDN_NFKC_UNSTABLE_RANGES to [
         [160, 160], [168, 168], [170, 170], [175, 175], [178, 181], [184, 186], [188, 190], [306, 307],
         [319, 320], [329, 329], [383, 383], [452, 460], [497, 499], [688, 696], [728, 733], [736, 740],
@@ -229,6 +236,27 @@ module net_idna_label
             give back yes
         end
         if fbd_code >= 65534 and fbd_code <= 65535 then
+            give back yes
+        end
+        if fbd_code > 1114111 then
+            give back yes
+        end
+        if fbd_code >= 55296 and fbd_code <= 57343 then
+            give back yes
+        end
+        if fbd_code >= 57344 and fbd_code <= 63743 then
+            give back yes
+        end
+        if fbd_code >= 983040 and fbd_code <= 1048573 then
+            give back yes
+        end
+        if fbd_code >= 1048576 and fbd_code <= 1114109 then
+            give back yes
+        end
+        if fbd_code % 65536 is 65534 then
+            give back yes
+        end
+        if fbd_code % 65536 is 65535 then
             give back yes
         end
         give back no
@@ -637,9 +665,15 @@ module net_idna_label
                 set pe_basic to pe_basic + 1
             end
         end
+        if length(pe_output) > IDN_MAX_PUNY_SUFFIX_OCTETS then
+            give back nothing
+        end
         set pe_handled to pe_basic
         if pe_basic > 0 then
             set pe_output to push(pe_output, 45)
+        end
+        if length(pe_output) > IDN_MAX_PUNY_SUFFIX_OCTETS then
+            give back nothing
         end
         while pe_handled < length(pe_codepoints)
             set pe_m to -1
@@ -673,11 +707,17 @@ module net_idna_label
                                 set pe_more to no
                             else
                                 set pe_output to push(pe_output, idn_puny_digit_value(pe_t + (pe_q - pe_t) % (36 - pe_t)))
+                                if length(pe_output) > IDN_MAX_PUNY_SUFFIX_OCTETS then
+                                    give back nothing
+                                end
                                 set pe_q to math.floor((pe_q - pe_t) / (36 - pe_t))
                                 set pe_k to pe_k + 36
                             end
                         end
                         set pe_output to push(pe_output, idn_puny_digit_value(pe_q))
+                        if length(pe_output) > IDN_MAX_PUNY_SUFFIX_OCTETS then
+                            give back nothing
+                        end
                         set pe_bias to idn_puny_adapt(pe_delta, pe_handled + 1, pe_handled is pe_basic)
                         set pe_delta to 0
                         set pe_handled to pe_handled + 1
@@ -720,6 +760,9 @@ module net_idna_label
     end
 
     to idn_puny_decode(pd_label)
+        if length(pd_label) > IDN_MAX_PUNY_SUFFIX_OCTETS then
+            give back nothing
+        end
         set pd_input to idn_codepoints(pd_label)
         set pd_basic to 0
         set pd_scan to 0
@@ -786,7 +829,7 @@ module net_idna_label
 
     to idn_ascii_label_valid(alv_label)
         set alv_length to length(alv_label)
-        if alv_length < 1 or alv_length > 63 then
+        if alv_length < 1 or alv_length > IDN_MAX_LABEL_OCTETS then
             give back no
         end
         set alv_codes to idn_codepoints(alv_label)
@@ -924,20 +967,20 @@ module net_idna_label
     end
 
     to idn_label_input_size_ok(sz_label)
-        if length(sz_label) > 252 then
+        if length(sz_label) > IDN_MAX_LABEL_INPUT_CHARS then
             give back no
         end
-        if length(idn_codepoints(sz_label)) > 63 then
+        if length(idn_codepoints(sz_label)) > IDN_MAX_LABEL_OCTETS then
             give back no
         end
         give back yes
     end
 
     to idn_hostname_input_size_ok(sz_name)
-        if length(sz_name) > 1016 then
+        if length(sz_name) > IDN_MAX_NAME_INPUT_CHARS then
             give back no
         end
-        if length(idn_codepoints(sz_name)) > 254 then
+        if length(idn_codepoints(sz_name)) > IDN_MAX_NAME_INPUT_CODEPOINTS then
             give back no
         end
         give back yes
@@ -955,7 +998,7 @@ module net_idna_label
         end
         if idn_is_ascii_text(lta_label) then
             set lta_lower to text.lowercase(lta_label)
-            if length(lta_lower) > 63 then
+            if length(lta_lower) > IDN_MAX_LABEL_OCTETS then
                 give back nothing
             end
             if starts_with(lta_lower, "xn--") then
@@ -1013,6 +1056,9 @@ module net_idna_label
         end
         set lta_mapped to idn_uts46_map_text(lta_label)
         set lta_mapped_codes to idn_codepoints(lta_mapped)
+        if idn_all_ascii_codepoints(lta_mapped_codes) then
+            give back nothing
+        end
         for each lta_mapped_code in lta_mapped_codes
             if lta_mapped_code >= 128 then
                 if idn_is_forbidden_code(lta_mapped_code) then
@@ -1037,7 +1083,7 @@ module net_idna_label
             give back nothing
         end
         set lta_ascii to "xn--" + lta_encoded
-        if length(lta_ascii) > 63 then
+        if length(lta_ascii) > IDN_MAX_LABEL_OCTETS then
             give back nothing
         end
         give back lta_ascii
@@ -1113,7 +1159,7 @@ module net_idna_label
         end
         if idn_is_ascii_text(ul_label) then
             set ul_lower to text.lowercase(ul_label)
-            if length(ul_lower) > 63 then
+            if length(ul_lower) > IDN_MAX_LABEL_OCTETS then
                 give back nothing
             end
             if starts_with(ul_lower, "xn--") then
@@ -1197,7 +1243,7 @@ module net_idna_label
         if ul_encoded is nothing then
             give back nothing
         end
-        if length("xn--" + ul_encoded) > 63 then
+        if length("xn--" + ul_encoded) > IDN_MAX_LABEL_OCTETS then
             give back nothing
         end
         give back ul_mapped
@@ -1230,7 +1276,7 @@ module net_idna_label
             set ta_labels to push(ta_labels, ta_ascii)
         end
         set ta_body to join(ta_labels, ".")
-        if length(ta_body) > 253 then
+        if length(ta_body) > IDN_MAX_NAME_OCTETS then
             give back nothing
         end
         if ta_parts.trailing then
@@ -1274,7 +1320,7 @@ module net_idna_label
             if tu_ascii_check is nothing then
                 give back nothing
             end
-            if length(tu_ascii_check) > 253 then
+            if length(tu_ascii_check) > IDN_MAX_NAME_OCTETS then
                 give back nothing
             end
         end

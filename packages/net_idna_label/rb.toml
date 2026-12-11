@@ -1,7 +1,7 @@
 [package]
 name = "net_idna_label"
-version = "0.1.0"
-description = "Pure Redblue IDNA hostname label validation, UTS46 mapping, and Punycode to-ASCII/to-Unicode conversion."
+version = "0.2.1"
+description = "Pure Redblue IDNA hostname label validation, UTS46 mapping, and Punycode to-ASCII/to-Unicode conversion with exhaustive ASCII, hyphen, astral-plane, RFC 3492 vector, malformed A-label, separator, bidi, and stress hardening."
 license = "MIT"
 concept_id = 'net_net_idna_label'
 authors = ["authorss81"]
