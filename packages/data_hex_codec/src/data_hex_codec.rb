@@ -3,7 +3,7 @@
 // Public functions:
 //   hex_encode / hex_decode              lowercase-friendly hexadecimal codec
 //   hex_encode_upper / hex_decode_upper  uppercase encoder and strict decoder
-//   hex_is_valid                         validates hexadecimal text
+//   hex_is_valid / hex_is_valid_upper     validates hexadecimal text
 //   hex_encoded_len                      reports the encoded character count
 //
 // Encoders accept text (UTF-8 bytes) or a list of byte values from 0 to 255.
@@ -28,6 +28,7 @@ module data_hex_codec
     set _dhx_max_bytes to 16777216
     set _dhx_max_hex_chars to 33554432
     set _dhx_max_safe_length to 4503599627370495
+    set _dhx_max_option_length to 64
     set _dhx_dec_zero to decimal.from_text("0")
     set _dhx_dec_one to decimal.from_text("1")
     set _dhx_dec_max_safe_length to decimal.from_text("4503599627370495")
@@ -38,6 +39,9 @@ module data_hex_codec
     end
 
     to _dhx_is_byte(value)
+        if value is yes or value is no then
+            give back no
+        end
         if not is_number(value) then
             give back no
         end
@@ -99,11 +103,14 @@ module data_hex_codec
         if not is_text(style) then
             _dhx_fail(label + " must be lower or upper")
         end
+        if length(style) > _dhx_max_option_length then
+            _dhx_fail(label + " must be lower or upper")
+        end
         set dhx_su_value to text.lowercase(text.trim(style))
-        if dhx_su_value is "upper" or dhx_su_value is "uppercase" or dhx_su_value is "yes" or dhx_su_value is "true" then
+        if dhx_su_value is "upper" or dhx_su_value is "uppercase" or dhx_su_value is "yes" or dhx_su_value is "true" or dhx_su_value is "on" then
             give back yes
         end
-        if dhx_su_value is "lower" or dhx_su_value is "lowercase" or dhx_su_value is "no" or dhx_su_value is "false" then
+        if dhx_su_value is "lower" or dhx_su_value is "lowercase" or dhx_su_value is "no" or dhx_su_value is "false" or dhx_su_value is "off" then
             give back no
         end
         _dhx_fail(label + " must be lower or upper")
@@ -188,10 +195,16 @@ module data_hex_codec
             give back no
         end
         set dhx_v_codes to bytes.from_text(value)
+        if length(dhx_v_codes) is not length(value) then
+            give back no
+        end
         if length(dhx_v_codes) > _dhx_max_hex_chars then
             give back no
         end
         if length(dhx_v_codes) % 2 is not 0 then
+            give back no
+        end
+        if math.floor(length(dhx_v_codes) / 2) > _dhx_max_bytes then
             give back no
         end
         set dhx_v_index to 0
@@ -209,6 +222,9 @@ module data_hex_codec
             give back data
         end
         if not is_text(mode) then
+            _dhx_fail("output mode must be text or bytes")
+        end
+        if length(mode) > _dhx_max_option_length then
             _dhx_fail("output mode must be text or bytes")
         end
         set dhx_o_mode to text.lowercase(text.trim(mode))
@@ -237,11 +253,17 @@ module data_hex_codec
             _dhx_fail(label + " must have an even number of hexadecimal digits")
         end
         set dhx_d_codes to bytes.from_text(dhx_d_text)
+        if length(dhx_d_codes) is not length(dhx_d_text) then
+            _dhx_fail(label + " contains a non-ASCII character")
+        end
         if length(dhx_d_codes) > _dhx_max_hex_chars then
             _dhx_fail(label + " must be at most " + to_text(_dhx_max_hex_chars) + " characters")
         end
         if length(dhx_d_codes) % 2 is not 0 then
             _dhx_fail(label + " contains a non-ASCII character")
+        end
+        if math.floor(length(dhx_d_codes) / 2) > _dhx_max_bytes then
+            _dhx_fail(label + " decodes to more than " + to_text(_dhx_max_bytes) + " bytes")
         end
         set dhx_d_output to []
         set dhx_d_index to 0
@@ -314,6 +336,10 @@ module data_hex_codec
 
     to hex_is_valid(value)
         give back _dhx_valid(value, no)
+    end
+
+    to hex_is_valid_upper(value)
+        give back _dhx_valid(value, yes)
     end
 
     to hex_encoded_len(size)

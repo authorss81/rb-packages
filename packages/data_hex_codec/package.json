@@ -1,10 +1,10 @@
 {
   "name": "data_hex_codec",
-  "version": "0.1.0",
-  "description": "Pure Redblue hexadecimal encoder and decoder with exact byte round-trips, uppercase support, validation, and encoded-length calculation.",
+  "version": "0.2.0",
+  "description": "Pure Redblue hexadecimal encoder and decoder with exact byte round-trips, uppercase support, strict validation, bounded decoding, and encoded-length calculation.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/data_hex_codec.rb",
+  "main": "src/data_hex_codec.rbl",
   "concept_id": "data_data_hex_codec",
   "keywords": [
     "redblue",

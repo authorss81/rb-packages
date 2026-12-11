@@ -20,9 +20,11 @@ of `"text"` or `"string"` asks the decoder for UTF-8 text instead.
 
 ### `hex_encode(data, style)`
 
-Returns lowercase hexadecimal text. Pass `yes`, `"upper"`, or `"uppercase"` as
-the optional second argument for uppercase output. There are always exactly two
-characters per input byte.
+Returns lowercase hexadecimal text. Pass `yes`, `"upper"`, `"uppercase"`,
+`"on"`, or `"true"` as the optional second argument for uppercase output. Pass
+`no`, `"lower"`, `"lowercase"`, `"off"`, or `"false"` for lowercase output.
+Style names are trimmed, are case-insensitive, and are limited to 64
+characters. There are always exactly two characters per input byte.
 
 ```redblue
 expect H.hex_encode("abc") to be "616263"
@@ -45,7 +47,8 @@ expect H.hex_encode_upper("café") to be "636166C3A9"
 
 Decodes an even number of hexadecimal digits, accepting either letter case. The
 default result is a byte list. Pass `"text"` or `"string"` to require UTF-8 text,
-or `"bytes"` / `"byte"` / `"list"` to require the byte list explicitly.
+or `"bytes"` / `"byte"` / `"list"` to require the byte list explicitly. Output
+mode names are trimmed, are case-insensitive, and are limited to 64 characters.
 
 ```redblue
 expect H.hex_decode("") to be []
@@ -87,6 +90,22 @@ expect H.hex_is_valid(" 00") to be no
 expect H.hex_is_valid(42) to be no
 ```
 
+### `hex_is_valid_upper(value)`
+
+The strict uppercase counterpart to `hex_is_valid`. Answers `yes` only for text
+containing an even number of digits where letters are uppercase `A` through `F`;
+lowercase letters are rejected. Digits `0` through `9`, the empty string, and
+mixed digits remain valid. The function never raises for bad input.
+
+```redblue
+expect H.hex_is_valid_upper("") to be yes
+expect H.hex_is_valid_upper("0123456789ABCDEF") to be yes
+expect H.hex_is_valid_upper("DEADBEEF") to be yes
+expect H.hex_is_valid_upper("deadbeef") to be no
+expect H.hex_is_valid_upper("DeadBeef") to be no
+expect H.hex_is_valid_upper(42) to be no
+```
+
 ### `hex_encoded_len(size)`
 
 Returns exactly `2 * size` for a non-negative whole-number byte count. Negative,
@@ -116,10 +135,18 @@ expect H.hex_encoded_len(decimal.from_text("8")) to be 16
   32 MiB of hexadecimal characters. Larger inputs are rejected before any large
   allocation. `hex_encoded_len` independently covers every byte count whose
   doubled value fits safely in a Redblue number.
-- Decoding allocates exactly `input_length / 2` output bytes for valid input.
+- Decoding allocates exactly `input_length / 2` output bytes for valid input,
+  and input that would produce more than 16 MiB of output is rejected.
 - Encoders reject byte lists containing negative, fractional, out-of-range,
-  non-number, or boolean values.
-- Decoded text mode raises when the bytes are not valid UTF-8.
+  non-number, boolean, decimal, or `nothing` values.
+- Decoders and validators reject every non-ASCII character, including accented
+  letters, full-width hexadecimal lookalikes, BOMs, and emoji, even when the
+  UTF-8 byte length happens to be even.
+- Decoded text mode raises when the bytes are not valid UTF-8, including lone
+  continuation bytes, overlong forms, surrogate encodings, and code points
+  above `U+10FFFF`; byte mode still returns the exact byte list.
+- Style and output-mode names are trimmed, case-insensitive, and capped at 64
+  characters before normalization.
 
 ## Attribution
 
@@ -130,6 +157,16 @@ pure Redblue and uses only bounded integer, text, and byte-list operations.
 
 ## Tests
 
+The original `.rb` suite is preserved alongside the canonical `.rbl` suite.
+Hardening and stress files cover RFC 4648 vectors, all 256 byte values, style
+and mode aliases, malformed ASCII and Unicode input, UTF-8 failure modes, byte
+list boundaries, chunk boundaries, and multi-kilobyte round trips.
+
 ```sh
 rb test packages/data_hex_codec/tests/data_hex_codec_test.rb
+rb test packages/data_hex_codec/tests/data_hex_codec_test.rbl
+rb test packages/data_hex_codec/tests/data_hex_codec_hardening_test.rbl
+rb test packages/data_hex_codec/tests/data_hex_codec_stress_test.rbl
 ```
+
+`ops-core/verify.sh data_hex_codec` runs every test file and exits `0`.
