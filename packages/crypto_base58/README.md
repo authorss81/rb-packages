@@ -186,7 +186,11 @@ alphabet errors at every position of checked values, pins text-mode UTF-8
 failures for both decoders, and checks the output-mode length boundary. A final
 hardening suite covers non-byte-list and bad element types, non-text decoder
 inputs and modes, oversized text and decoded payload limits, Base58Check
-payload-plus-checksum ceilings, and invalid UTF-8 through both decoders.
+payload-plus-checksum ceilings, and invalid UTF-8 through both decoders. A
+differential suite pins independently generated Python Base58 and Base58Check
+vectors with leading-zero and chunk/limb/byte seam payloads, while a limits
+suite checks exact 3,000-byte UTF-8 ceilings for 1-, 2-, 3-, and 4-byte code
+points and the 4,160-character high-digit decode ceiling.
 
 ```sh
 rb test packages/crypto_base58/tests/crypto_base58_test.rb
@@ -199,5 +203,8 @@ rb test packages/crypto_base58/tests/crypto_base58_robustness_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_interop_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_extra_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_hardening_extra_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_final_edge_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_differential_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_limits_test.rbl
 ops-core/verify.sh crypto_base58
 ```
