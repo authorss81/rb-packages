@@ -565,7 +565,11 @@ module sys_bytesize
             set sbs_fn_absolute to 0 - value
         end
         set sbs_fn_factor to math.pow(10, precision)
-        set sbs_fn_rounded to math.round(sbs_fn_absolute * sbs_fn_factor) / sbs_fn_factor
+        set sbs_fn_scaled to sbs_fn_absolute * sbs_fn_factor
+        if not _sbs_is_finite_number(sbs_fn_scaled) then
+            _sbs_fail("value is out of range")
+        end
+        set sbs_fn_rounded to math.round(sbs_fn_scaled) / sbs_fn_factor
         if sbs_fn_rounded is 0 then
             give back "0"
         end
@@ -1301,7 +1305,11 @@ module sys_bytesize
     end
     to _sbd_round(value, precision)
         set sbd_rnd_factor to math.pow(10, precision)
-        give back math.round(value * sbd_rnd_factor) / sbd_rnd_factor
+        set sbd_rnd_scaled to value * sbd_rnd_factor
+        if not _sbs_is_finite_number(sbd_rnd_scaled) then
+            _sbd_fail("duration is out of range")
+        end
+        give back math.round(sbd_rnd_scaled) / sbd_rnd_factor
     end
     to _sbd_pad(number, width)
         set sbd_pad_text to to_text(number)
@@ -1517,7 +1525,11 @@ module sys_bytesize
             set sbd_fc_absolute to 0 - sbd_fc_absolute
         end
         set sbd_fc_scale to math.pow(10, precision)
-        set sbd_fc_total_units to math.round(sbd_fc_absolute * sbd_fc_scale)
+        set sbd_fc_scaled_total to sbd_fc_absolute * sbd_fc_scale
+        if not _sbs_is_finite_number(sbd_fc_scaled_total) then
+            _sbd_fail("duration is out of range")
+        end
+        set sbd_fc_total_units to math.round(sbd_fc_scaled_total)
         if sbd_fc_total_units is 0 then
             set sbd_fc_negative to no
         end
@@ -1550,7 +1562,11 @@ module sys_bytesize
             set sbd_fi_absolute to 0 - sbd_fi_absolute
         end
         set sbd_fi_scale to math.pow(10, precision)
-        set sbd_fi_total_units to math.round(sbd_fi_absolute * sbd_fi_scale)
+        set sbd_fi_scaled_total to sbd_fi_absolute * sbd_fi_scale
+        if not _sbs_is_finite_number(sbd_fi_scaled_total) then
+            _sbd_fail("duration is out of range")
+        end
+        set sbd_fi_total_units to math.round(sbd_fi_scaled_total)
         if sbd_fi_total_units is 0 then
             set sbd_fi_negative to no
         end
@@ -1591,6 +1607,9 @@ module sys_bytesize
     to _sbd_format_in_unit(seconds_value, unit, precision, use_space)
         set sbd_fu_factor to _sbd_unit_seconds(unit)
         set sbd_fu_amount to seconds_value / sbd_fu_factor
+        if not _sbs_is_finite_number(sbd_fu_amount) then
+            _sbd_fail("duration is out of range")
+        end
         set sbd_fu_text to _sbs_format_number(sbd_fu_amount, precision)
         set sbd_fu_label to trim(unit)
         if use_space then

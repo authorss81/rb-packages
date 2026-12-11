@@ -215,6 +215,33 @@ unit as omitted.
   bounded 1,500-iteration mixed parse/convert/format/clock/ISO stress loop.
 - No valid-input result or public API surface changed.
 
+## Robustness and finite-format guard pass
+
+A final Slice 3 pass preserved every public API result for valid, bounded
+inputs while tightening non-finite formatting intermediates and adding one more
+canonical edge suite:
+
+- `_sbs_format_number` now checks the `value * 10^precision` scaling product
+  before rounding. Explicit-unit size formats such as a maximum finite byte
+  count rendered in bytes now fail through the normal catchable package error
+  path instead of leaking a non-finite value into number formatting.
+- `_sbd_round`, `_sbd_format_clock`, and `_sbd_format_iso` now check their
+  scale products before rounding, and `_sbd_format_in_unit` checks its division
+  result. Huge finite durations whose clock/ISO/sub-unit scaling would overflow
+  are rejected consistently; ordinary bounded formatting, including very large
+  finite day/byte outputs, is unchanged.
+- Explicit unit arguments remain strict: a UTF-8 BOM is tolerated only at the
+  outer boundary of size/duration text, not inside a separately supplied unit
+  name. This preserves the existing adversarial BOM-placement contract.
+- `tests/sys_bytesize_slice3_robustness_test.rbl` (6 tests) covers exponent and
+  unit-alias interplay (`1eB`, `1e3eB`, `1e-3 KiB`, malformed exponent tails),
+  duration exponent grammar, record/option validation consistency, clock and
+  ISO inner boundaries, BOM placement, explicit-unit BOM rejection, and
+  finite-format overflow guards with finite-output preservation.
+- No existing source file or test suite was deleted; the canonical `.rbl`
+  source and `.rb` mirror remain byte-for-byte identical. The new suite passes
+  `rb lint` and `rb format --check`.
+
 ## Verification
 
 - `rb test tests/sys_bytesize_test.rb`: 14/14 passing.
@@ -232,13 +259,14 @@ unit as omitted.
 - `rb test tests/sys_bytesize_slice3_supplemental_test.rbl`: 6/6 passing.
 - `rb test tests/sys_bytesize_slice3_resource_edges_test.rbl`: 3/3 passing.
 - `rb test tests/sys_bytesize_slice3_option_edges_test.rbl`: 5/5 passing.
-- `rb lint` and `rb format --check` on the source, canonical mirror, and the
-  final edge suite: clean. The preexisting
+- `rb test tests/sys_bytesize_slice3_robustness_test.rbl`: 6/6 passing.
+- `rb lint` and `rb format --check` on the source, canonical mirror, the final
+  edge suite, and the robustness suite: clean. The preexisting
   `tests/sys_bytesize_slice2_hardening_test.rbl` passes lint and tests, but the
   v0.16.1 formatter reports it would reformat even though `rb format` makes no
   change (formatter idempotence quirk, not a content issue).
 - `bash ops-core/verify.sh sys_bytesize target-repo`: exit 0,
-  `[PASS] Package 'sys_bytesize' passed delta verification (22 test file(s)).`
+  `[PASS] Package 'sys_bytesize' passed delta verification (24 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items were encountered. No FFI shims, placeholders,
 native extensions, or external processes were introduced.
