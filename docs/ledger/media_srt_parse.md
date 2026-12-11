@@ -143,6 +143,45 @@ were removed or changed.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
 
+---
+
+# media_srt_parse — Slice 2 Follow-Up Hardening
+
+Scope: close the remaining settings-boundary gap and extend the preserved Slice
+2 surface with more edge, overflow, and mixed round-trip probes. No existing
+test or public API was removed or changed.
+
+## Source changes
+
+- Cue settings are now checked for line breaks before whitespace trimming.
+  Previously a sanitized-looking value such as `"\nX1:1"` or `"X1:1\n"` was
+  trimmed to `"X1:1"` and accepted even though the documented contract forbids
+  any line break in settings. The raw value is rejected instead, while ordinary
+  leading/trailing spaces and tabs are still trimmed from valid settings.
+- `_msp_has_line_break` also recognizes vertical tab (`U+000B`) and form feed
+  (`U+000C`) as line-break characters, so settings cannot smuggle in other
+  Unicode line separators.
+
+## Tests
+
+- `tests/media_srt_parse_slice2_hardening_test.rbl` — 6 tests:
+  leading/trailing line-break and control-separator settings rejection while
+  valid spacing still trims; the same settings guard enforced through
+  `shift_timing` and `merge_cues`; exact fractional offset/gap rounding at
+  0.001-second and 0.5-millisecond boundaries plus overflow rejection;
+  safe-integer timestamp formatting/parsing and maximum-gap merging; BOM
+  ownership inside cue text plus trailing-numeric and timing-text boundaries;
+  and a 600-cue mixed empty-text/settings round trip.
+
+## Verification
+
+- `rb test tests/media_srt_parse_slice2_hardening_test.rbl`: 6/6 passing,
+  exit 0; `rb lint` passes for the new source and test file.
+- `bash ops-core/verify.sh media_srt_parse target-repo`: exit 0,
+  `[PASS] Package 'media_srt_parse' passed delta verification (6 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
+
 ## Attribution
 
 SubRip parsing and serialization semantics remain modelled on the npm `srt`

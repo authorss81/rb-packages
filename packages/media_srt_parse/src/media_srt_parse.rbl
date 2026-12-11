@@ -17,6 +17,12 @@ module media_srt_parse
         if text.index_of(value, "\r") is not nothing then
             give back yes
         end
+        if text.index_of(value, "\u000b") is not nothing then
+            give back yes
+        end
+        if text.index_of(value, "\u000c") is not nothing then
+            give back yes
+        end
         if text.index_of(value, MSP_NEL) is not nothing then
             give back yes
         end
@@ -325,10 +331,10 @@ module media_srt_parse
         if not is_text(msp_cst_value) then
             _msp_fail(label + " settings must be text")
         end
-        set msp_cst_trimmed to text.trim(msp_cst_value)
-        if _msp_has_line_break(msp_cst_trimmed) then
+        if _msp_has_line_break(msp_cst_value) then
             _msp_fail(label + " settings must not contain line breaks")
         end
+        set msp_cst_trimmed to text.trim(msp_cst_value)
         if text.index_of(msp_cst_trimmed, "-->") is not nothing then
             _msp_fail(label + " settings must not contain -->")
         end
