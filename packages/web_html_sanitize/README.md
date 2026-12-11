@@ -208,7 +208,11 @@ and supplementary-plane numeric references, named-reference contexts, the full
 safe/unsafe URL-scheme matrix, data-URL media policy, `srcset`/`imagesrcset`/
 `ping` candidate lists, attribute grammar, malformed option containers,
 catchable error paths, and repeated-sanitize idempotence over adversarial
-corpora.
+corpora. An adversarial suite also covers attribute-state boundaries, Unicode
+and delimiter URL-scheme obfuscation, encoded `data:`/`srcset`/`ping`
+candidates, abrupt comments and nested declarations, raw-text close
+separators, entity contexts, option/predicate coercions, and bounded stress
+with idempotence and active-markup assertions.
 
 ## License
 

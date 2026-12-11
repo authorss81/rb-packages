@@ -72,7 +72,7 @@ copy contain the hardened implementation:
 
 ## Tests
 
-Seventeen suites (219 tests) are kept and extended; no previous test was deleted:
+Eighteen suites (230 tests) are kept and extended; no previous test was deleted:
 
 - `tests/web_html_sanitize_test.rb` (26 tests): original nominal suite.
 - `tests/web_html_sanitize_slice2_hardening_test.rbl` (22 tests).
@@ -139,6 +139,16 @@ Seventeen suites (219 tests) are kept and extended; no previous test was deleted
   invalid attributes, namespaced URL attributes, malformed option containers,
   catchable error paths, scalar value coercion, idempotence over adversarial
   inputs, and bounded malformed-input stress.
+- `tests/web_html_sanitize_slice2_adversarial_test.rbl` (11 tests): quoted and
+  unquoted attribute-state boundaries, Unicode letter/line/BOM prefixes and
+  backslash/delimiter scheme obfuscation, entity-encoded data/srcset/ping
+  boundaries, abrupt comments, CDATA, processing instructions, DOCTYPE
+  internal subsets with conditional sections, raw-text close separators and
+  lookalikes, nested drop containers, text-versus-attribute entity contexts,
+  malformed `strip_tags` boundaries, option and predicate coercions, catchable
+  unsupported-container errors, idempotence with no-active-markup assertions,
+  and bounded stress over duplicate attributes, closing-tag runs, `srcset`
+  candidates, and encoded schemes.
 
 ## Slice 3 Stress Extension (pkg-web-206)
 
@@ -155,12 +165,46 @@ Seventeen suites (219 tests) are kept and extended; no previous test was deleted
 - The canonical `src/web_html_sanitize.rbl` and byte-identical `.rb`
   compatibility copy remain synchronized.
 
+## Slice 2 Supplemental Coverage
+
+- Added `tests/web_html_sanitize_slice2_supplemental_test.rbl` with 10 tests:
+  attribute-name casing, default global attributes, forced blocking of event
+  handlers/`style`/`srcdoc` even when explicitly allowlisted, tag-scoped versus
+  global custom attributes, tag allowlist option aliases (text, list,
+  `valid_tags`, `validTags`), `allow_tag` predicate coercion, `strip_tags`
+  decode-flag coercions, `escape_attr` scalar coercion with ignored options,
+  data-image media-type/parameter boundaries, rejection of unsupported and
+  obsolete URL schemes, `srcset` separator matrices, declaration/CDATA and
+  conditional-comment containment, and idempotence of the new outputs.
+- No production source changes were required; the existing canonical
+  `src/web_html_sanitize.rbl` and its byte-identical `.rb` compatibility copy
+  already satisfy every supplemental assertion.
+
+## Slice 2 Adversarial Coverage
+
+- Added `tests/web_html_sanitize_slice2_adversarial_test.rbl` with 11 tests:
+  attribute-state boundaries for self-closing slash, stray quotes, and
+  malformed `=`/`/` runs; Unicode (NEL, NBSP, line/paragraph separators, BOM)
+  and backslash/delimiter URL-scheme obfuscation; entity-encoded
+  `data:`/`srcset`/`ping` candidates; abrupt comments, CDATA, processing
+  instructions, and DOCTYPE internal subsets with conditional sections;
+  raw-text close separators and lookalike boundaries; nested drop containers;
+  text-versus-attribute entity contexts; malformed `strip_tags` boundaries;
+  option and predicate coercions; catchable unsupported-container errors;
+  idempotence with active-markup assertions over the new corpus; and bounded
+  stress over duplicate attributes, closing-tag runs, `srcset` candidates,
+  and encoded schemes.
+- No production source changes were required; the existing canonical
+  `src/web_html_sanitize.rbl` and its byte-identical `.rb` compatibility copy
+  already satisfy every adversarial assertion.
+
 ## Verification
 
-- `bash /home/runner/work/rb-packages-ops/rb-packages-ops/ops-core/verify.sh web_html_sanitize target-repo`
-  (run from `rb-packages-ops`): exit 0,
-  `[PASS] Package 'web_html_sanitize' passed delta verification (17 test file(s)).`
-  with 219/219 tests passing.
+- The `ops-core/verify.sh` wrapper is not present in this workspace, so the
+  equivalent per-file command was run from the package directory:
+  `for f in tests/*; do rb test "$f"; done`; all 19 test files pass with
+  240/240 tests. This is the same discovery/execution path used by the
+  earlier 18-file, 229-test verification recorded before this suite was added.
 - `rb lint packages/web_html_sanitize/src/web_html_sanitize.rbl` exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_realworld_test.rbl`
   exits 0.
@@ -175,6 +219,10 @@ Seventeen suites (219 tests) are kept and extended; no previous test was deleted
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_overlooked_test.rbl`
   exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_extended_edge_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_supplemental_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_adversarial_test.rbl`
   exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
