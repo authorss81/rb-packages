@@ -456,3 +456,47 @@ mirror and test suite, and add one more canonical `.rbl` edge-case suite. No
 
 No FFI shims, placeholders, native extensions or external processes were
 introduced. All implementation remains original pure Redblue.
+
+# sys_utf8_truncate — Slice 3 Conformance Matrix (pkg-sys-225)
+
+Package: `packages/sys_utf8_truncate` (pkg-sys-225)
+Concept: `sys_sys_utf8_truncate`
+
+Scope: re-run the delta gate against the already hardened package, preserve
+every existing API, manifest, README contract, `.rb` mirror and test suite, and
+add one more canonical `.rbl` conformance suite. No source changes were
+required and no `[BLOCKED_BY_CORE]` items were encountered.
+
+## Changes
+
+- No source changes: `src/sys_utf8_truncate.rbl` and its byte-for-byte `.rb`
+  mirror already implement byte-safe truncation, grapheme-aware width limits,
+  keycap restriction, presentation selectors, tag flags, dangling-joiner
+  trimming and package-prefixed catchable error paths.
+- Added `tests/sys_utf8_truncate_slice3_conformance_matrix_test.rbl` (6 tests):
+  - numeric and encoded scalar widths agree for every scalar in the core,
+    combining, Jamo, CJK, variation/tag and emoji buckets, including byte
+    length, scalar count, full-byte truncation and inside-scalar backup;
+  - truncation is monotone, prefix-safe, width/byte bounded, UTF-8 round-trip
+    stable, idempotent and free of dangling joiners across a mixed corpus;
+  - exact display-width boundaries keep the whole sample at `width` and
+    `width + 1`, and `width - 1` only removes whole clusters;
+  - empty, space, tab, LF, CR, CRLF and mixed-whitespace inputs stay
+    predictable for every length, width and truncation entry point;
+  - valid, surrogate, out-of-range, fractional and hostile code points plus
+    hostile limit/value shapes follow the documented error contract, and
+    whole-number floats behave like integers;
+  - a deterministic mixed-cluster cross-product sweep over ASCII, control,
+    NUL, Latin, CJK, combining, joiner, selector, keycap, modifier, flag and
+    emoji scalars verifies every truncation law at every byte and width limit.
+
+## Verification
+
+- `bash ops-core/verify.sh sys_utf8_truncate target-repo`: exit 0,
+  `[PASS] Package 'sys_utf8_truncate' passed delta verification (25 test file(s)).`
+- The new suite passes 6/6; every prior `.rb` and `.rbl` suite remains
+  unchanged and passes.
+- `rb lint` and `rb format --check` are clean on the new suite; the canonical
+  source and its `.rb` mirror remain byte-for-byte identical.
+- No FFI shims, placeholders, native extensions or external processes were
+  introduced. All implementation remains original pure Redblue.
