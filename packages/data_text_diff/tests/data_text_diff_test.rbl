@@ -252,3 +252,122 @@ test "deterministic line round-trips across generated inputs"
         set iteration to iteration + 1
     end
 end
+
+test "exhaustive short character round-trips and cleanup"
+    import data_text_diff to D
+
+    set words to []
+    set size to 0
+    while size <= 5
+        set count to 1
+        set power to 0
+        while power < size
+            set count to count * 2
+            set power to power + 1
+        end
+        set code to 0
+        while code < count
+            set word to ""
+            set bit to 0
+            set place to 1
+            while bit < size
+                if math.floor(code / place) % 2 is 0 then
+                    set word to word + "a"
+                else
+                    set word to word + "b"
+                end
+                set place to place * 2
+                set bit to bit + 1
+            end
+            set words to push(words, word)
+            set code to code + 1
+        end
+        set size to size + 1
+    end
+
+    for each first in words
+        for each second in words
+            set patch to D.diff_text(first, second)
+            expect D.apply_patch(first, patch) to be second
+            set clean to D.diff_cleanup_semantic(patch)
+            expect D.apply_patch(first, clean) to be second
+        end
+    end
+end
+
+test "round-trips line edits without final newlines and empty files"
+    import data_text_diff to D
+
+    set cases to [
+        ["", "a"],
+        ["a", ""],
+        ["", "a\n"],
+        ["a\n", ""],
+        ["a\nb", "a\nb\n"],
+        ["a\nb\n", "a\nb"],
+        ["\n\n", "\n"],
+        ["a\n\n\nb\n", "a\nb\n"],
+        ["first\nlast", "first\nmiddle\nlast"]
+    ]
+    for each pair in cases
+        set first to pair[0]
+        set second to pair[1]
+        set patch to D.make_patch(first, second)
+        expect D.patch_apply(first, patch) to be second
+        expect D.diff_lines(first, second) to be patch
+    end
+end
+
+test "patch records and alias fields apply cleanly"
+    import data_text_diff to D
+
+    set first to "one\ntwo\nthree\n"
+    set second to "one\nTWO\nthree\nfour\n"
+    set patch to D.make_patch(first, second)
+    set record to collections.namedtuple(["hunks", "source_length", "target_length"], [patch, length(first), length(second)])
+    expect D.apply_patch(first, record) to be second
+
+    set alias_hunks to []
+    for each hunk in patch
+        set alias_hunks to push(alias_hunks, collections.namedtuple(["source", "target", "offset", "context_before", "context_after"], [hunk.old, hunk.new, hunk.start, hunk.context_before, hunk.context_after]))
+    end
+    expect D.patch_apply(first, alias_hunks) to be second
+end
+
+test "conflicts include bad context and malformed patches"
+    import data_text_diff to D
+
+    set context_hunk to collections.namedtuple(["old", "new", "start", "end", "context_before", "context_after"], ["b", "X", 1, 2, "a", "c"])
+    set bad_before to no
+    try
+        D.apply_patch("zbc", [context_hunk])
+    catch problem
+        set bad_before to yes
+    end
+    expect bad_before to be yes
+
+    set bad_after to no
+    try
+        D.apply_patch("abz", [context_hunk])
+    catch problem
+        set bad_after to yes
+    end
+    expect bad_after to be yes
+
+    set not_record to no
+    try
+        D.apply_patch("abc", ["nope"])
+    catch problem
+        set not_record to yes
+    end
+    expect not_record to be yes
+
+    set bad_mode_hunk to collections.namedtuple(["old", "new", "start", "end"], ["a", "b", -1, 1])
+    set bad_offset to no
+    try
+        D.apply_patch("abc", [bad_mode_hunk])
+    catch problem
+        set bad_offset to yes
+    end
+    expect bad_offset to be yes
+end
