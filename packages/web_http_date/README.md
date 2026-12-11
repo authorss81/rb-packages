@@ -160,6 +160,10 @@ Slice 3 extends the suite with:
 - `tests/web_http_date_slice3_stress_test.rbl` for one thousand sequential
   days in all three forms, an exhaustive negative-minute offset sweep, a full
   400-year Gregorian cycle, and deterministic all-form agreement checks.
+- `tests/web_http_date_slice3_pkg226_hardening_test.rbl` for weekday-alias
+  agreement, a complete 2024 leap-year sweep across all three forms, strict
+  parsers with surrounding and inter-field whitespace, a cross-parser failure
+  prefix matrix, and offset arithmetic at the exact year boundaries.
 
 `tests/web_http_date_slice2_hardening_regression_test.rbl` adds 9 more
 regression tests for non-text inputs across every exported parser, every
