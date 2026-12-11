@@ -112,3 +112,33 @@ Combined suite: 92 tests (13 original `.rb` + 39 Slice 2 `.rbl` + 22 Slice 3
 
 `ops-core/verify.sh data_stable_stringify` exits `0`; all four test files
 pass. Package version advanced to `0.3.1` for the hardening delivery.
+
+## Slice 3 edge-case extension
+
+Version `0.3.2` preserves every earlier API and test and closes one remaining
+spec-compliance gap:
+
+- `sort_keys` now validates every numeric scalar with the same finite-number
+  formatter used by `stable_stringify`/`canonicalize`. Previously `NaN`,
+  positive infinity, and negative infinity were copied through unchanged, so
+  `sort_keys` and the serializers disagreed about what is JSON-compatible.
+  Non-finite values are now rejected at the root and at every nested position
+  with the same catchable error. The `.rb` compatibility mirror is updated
+  identically.
+- `tests/data_stable_stringify_slice3_edgecases_test.rbl` adds 8 tests:
+  non-finite root and nested rejection for `sort_keys`; a finite-number matrix
+  proving `sort_keys` agrees with canonical text at scalar, array, and record
+  positions; an integrated key/value pass over all 32 C0 controls; raw
+  UTF-16 ordering for prototype-shaped, numeric, and identifier-shaped keys;
+  empty/escaped/Unicode key round-trips; a 4096-key record stress case; and a
+  5000-element mixed-array order-preservation stress case.
+
+Combined suite: 100 tests (13 original `.rb` + 39 Slice 2 `.rbl` + 22 Slice 3
+`.rbl` + 18 Slice 3 hardening `.rbl` + 8 Slice 3 edge-case `.rbl`), all
+passing. No upstream source, FFI, or shim is used.
+
+## Verification
+
+`ops-core/verify.sh data_stable_stringify` exits `0`; all five test files
+pass. Package version advanced to `0.3.2` for the edge-case extension.
+

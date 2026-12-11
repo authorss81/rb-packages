@@ -116,6 +116,7 @@ rb test tests/data_stable_stringify_test.rbl
 rb test tests/data_stable_stringify_test.rb
 rb test tests/data_stable_stringify_slice3_test.rbl
 rb test tests/data_stable_stringify_slice3_hardening_test.rbl
+rb test tests/data_stable_stringify_slice3_edgecases_test.rbl
 ```
 
 or through the delta gate:
