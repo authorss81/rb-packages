@@ -29,9 +29,14 @@ placeholders, or TODOs.
 - Parameter list pairs now require exactly two elements. A pair with one
   element or with extra trailing elements raises the package error path instead
   of silently ignoring data.
-- `_qs_parse_pairs()` now rejects a non-text `separator` option. An empty text
-  separator continues to fall back to `"&"`, and semicolons remain ordinary
-  data unless explicitly selected as the separator.
+- `_qs_parse_pairs()` now rejects a non-text `separator` option before the
+  empty or fragment-only short circuit, so invalid options are still reported
+  for `""`, `"?"`, and `"#fragment"` inputs. An empty text separator continues
+  to fall back to `"&"`, and semicolons remain ordinary data unless explicitly
+  selected as the separator.
+- `{key: nothing, value: ...}` parameter records are accepted as an explicit
+  empty key, matching list-pair keys and `_qs_is_key_scalar()`. A record that
+  lacks the `key` field entirely is still rejected.
 - `_qs_max_array_index()` now requires a whole number. Negative values,
   fractional numbers such as `2.5`, booleans, non-digit text, lists, and
   records raise a catchable package error. Integer-valued numbers such as
@@ -85,15 +90,21 @@ New Slice 2 suites:
   list stringification and round trips, leading/trailing/all-hole lists, dense
   scalar-list defaults, 12 frozen flat form vectors compared as canonical
   sorted pairs, and nested normal-key parse/build idempotence.
+- `tests/web_qs_parse_slice2_autoremediation_test.rbl` — 7 tests covering
+  separator validation before empty/fragment short circuits, fragment and empty
+  segment boundaries, percent escape boundaries in keys and values, the
+  `max_array_index` cap at every path depth, explicit-empty-key and sparse-hole
+  stringification, deep merge overlays with container replacement, and
+  reusability after failed option validation.
 
 ## Verification
 
-- `rb test` across the canonical `.rbl` suites: 96/96 passing
-  (40 + 14 + 8 + 10 + 9 + 9 + 6).
+- `rb test` across the canonical `.rbl` suites: 103/103 passing
+  (40 + 14 + 8 + 10 + 9 + 9 + 6 + 7).
 - Preserved `.rb` suite: 40/40 passing.
 - `bash ops-core/verify.sh web_qs_parse target-repo` (run from the ops
   workspace root): exit 0, `[PASS] Package 'web_qs_parse' passed delta
-  verification (8 test file(s))`.
+  verification (9 test file(s))`.
 - `rb lint` passes for the canonical source and every `.rbl` suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 

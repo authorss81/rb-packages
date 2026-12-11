@@ -152,15 +152,15 @@ module web_qs_parse
         if pp_hash is not nothing then
             set pp_text to text.slice(pp_text, 0, pp_hash)
         end
-        if pp_text is "" then
-            give back []
-        end
         set pp_separator to separator
         if not is_text(pp_separator) then
             _qs_fail("separator must be text")
         end
         if pp_separator is "" then
             set pp_separator to "&"
+        end
+        if pp_text is "" then
+            give back []
         end
         set pp_result to []
         for each pp_part in text.split(pp_text, pp_separator)
@@ -539,10 +539,10 @@ module web_qs_parse
         set pie_entries to []
         for each pie_item in items
             if is_record(pie_item) then
-                set pie_key to _qs_get(pie_item, "key", nothing)
-                if pie_key is nothing then
+                if not _qs_has(pie_item, "key") then
                     _qs_fail("a parameter record needs a key field")
                 end
+                set pie_key to collections.field(pie_item, "key")
                 set pie_value to _qs_get(pie_item, "value", nothing)
             else if is_list(pie_item) then
                 if length(pie_item) is not 2 then
