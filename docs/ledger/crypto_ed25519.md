@@ -1,23 +1,32 @@
 # crypto_ed25519
 
-[BLOCKED_BY_CORE]
+## Status
+Implemented and passing. The previous `[BLOCKED_BY_CORE]` note is superseded:
+Ed25519 no longer depends on native arbitrary-precision integers. Field and
+scalar arithmetic use exact base-2^24 limbs, chosen so every accumulated
+product stays below 2^53.
 
-## Summary
-Pure-Redblue Ed25519 (RFC 8032) cannot be implemented correctly on the current Redblue runtime.
+## Delivered
+- RFC 8032 key generation, deterministic signing, and verification.
+- Required functions: `ed25519_keypair_from_seed`, `ed25519_public_key`,
+  `ed25519_sign`, `ed25519_verify`, `ed25519_verify_strict`.
+- Strict verification rejects non-canonical `S` (`S >= L`), undecodable or
+  non-canonical point encodings, small-order public keys and `R` points, and
+  malleable verification results.
+- Canonical little-endian point encoding with sign bit, canonical scalar
+  encoding of `S` modulo `L`, and an efficient field inversion / square-root
+  addition chain.
+- Empty messages, maximum-length messages (1,048,576 bytes), all-zero seeds,
+  hex-text and byte-list inputs, and invalid seed/public-key/signature lengths
+  with explicit errors.
+- RFC 8032 test vectors 1, 2, and 3.
 
-## Evidence
-- Redblue integer arithmetic loses precision for values above ~2^53-2^60 in this runtime build.
-- Probe: `57896044618658097711785492504343953926634992332820282019728792003956564819949 - 19` compared equal to the original value; large integer literals round when printed (e.g. 255-bit values print with trailing zeros / lose low bits).
-- Ed25519 requires exact 255-bit field arithmetic (mod p = 2^255-19), exact 253-bit scalar arithmetic (mod L), and exact SHA-512-derived 512-bit scalar reduction.
-- Existing `packages/crypto_ed25519/src/crypto_ed25519.rbl` (pre-existing) uses a big-integer approach that produces incorrect results under this runtime (smoke test derives public key as all-zeros).
+## Verification
+`ops-core/verify.sh crypto_ed25519 target-repo` exits 0 across all package test
+files, including the edge/failure suite in
+`packages/crypto_ed25519/tests/crypto_ed25519_edge_test.rbl`.
 
-## Required core support
-One of:
-- True arbitrary-precision integers (bigint) with exact +,-,*,/,%,comparisons at 512-bit sizes, OR
-- A stdlib `crypto.ed25519`/`bigint` primitive, OR
-- A fixed-width big integer type/library in stdlib with exact semantics.
-
-## Package status
-- Required layout files added (package.json, rb.toml, README.md).
-- Existing source/tests preserved (no deletions).
-- `rb test packages/crypto_ed25519/tests/` does not exit 0 due to incorrect results / runtime limits in existing implementation.
+## Attribution
+RFC 8032; formulas and behavior modeled on SUPERCOP ref10 (public domain), Go
+`crypto/ed25519` (BSD-3-Clause), libsodium (ISC), and curve25519-dalek
+(BSD-3-Clause). Implementation is original pure Redblue.
