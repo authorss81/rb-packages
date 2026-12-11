@@ -400,7 +400,15 @@ module web_cache_control
         if not is_text(cache_control) and not is_record(cache_control) then
             give back no
         end
-        set wcc_hd_directives to _wcc_to_directives(cache_control)
+        set wcc_hd_directives to nothing
+        try
+            set wcc_hd_directives to _wcc_to_directives(cache_control)
+        catch problem
+            give back no
+        end
+        if not is_record(wcc_hd_directives) then
+            give back no
+        end
         set wcc_hd_name to lowercase(name)
         give back wcc_hd_name is in keys(wcc_hd_directives)
     end
@@ -413,7 +421,15 @@ module web_cache_control
         if not is_text(cache_control) and not is_record(cache_control) then
             give back wcc_gdv_answer
         end
-        set wcc_gdv_directives to _wcc_to_directives(cache_control)
+        set wcc_gdv_directives to nothing
+        try
+            set wcc_gdv_directives to _wcc_to_directives(cache_control)
+        catch problem
+            give back wcc_gdv_answer
+        end
+        if not is_record(wcc_gdv_directives) then
+            give back wcc_gdv_answer
+        end
         set wcc_gdv_name to lowercase(name)
         if wcc_gdv_name is in keys(wcc_gdv_directives) then
             give back collections.field(wcc_gdv_directives, wcc_gdv_name)

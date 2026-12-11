@@ -42,5 +42,8 @@ expect C.serialize_cache_control(parsed) to be "max-age=60, no-cache, private=\"
 - Names and values must be valid HTTP tokens unless quoted.
 - Empty directives, unterminated quotes, trailing quote text, and CR/LF/NUL or
   other control characters are rejected with a catchable runtime error.
+- The query helpers (`has_directive`, `get_directive_value`, `get_max_age`, and
+  `is_cacheable`) are total: a malformed header yields `no`, the fallback, or
+  `nothing` rather than leaking a parse error.
 - `is_cacheable` reports `no` only for `no-store`; `private`, `no-cache`, and
   `max-age=0` still describe a storable response.
