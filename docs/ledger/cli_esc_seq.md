@@ -22,7 +22,8 @@ markers.
 - Updated `package.json` and `rb.toml` to version `0.2.0`, canonical entry
   `src/cli_esc_seq.rbl`, and richer metadata/attribution.
 - Added a canonical `.rbl` test plus dedicated Slice 2 hardening,
-  specification, and stress suites. The original `.rb` test file is untouched.
+  specification, stress, recovery, extra, edge-case, and fuzz suites. The original
+  `.rb` test file is untouched.
 
 ## Slice 2 source changes
 
@@ -39,10 +40,12 @@ markers.
   being swallowed with the unterminated payload, matching the documented
   C0-preserving contract and the behaviour of `cli_ansi_color`. CSI and
   two-character escapes already preserved CAN/SUB.
-- Added explicit bounds guards to `_ces_skip_at` so the internal skip helpers
-  can never slice past the byte buffer if reached with an out-of-range index,
-  and return `start` for any non-ESC, non-C1-lead byte instead of skipping two
-  bytes (Redblue `export` is declarative only, so helpers remain callable).
+- Added explicit bounds guards to `_ces_skip_at` and `_ces_skip_ss3` so the
+  internal skip helpers clamp negative indexes before reading and can never
+  slice past the byte buffer if reached with an out-of-range index;
+  `_ces_skip_at` still returns `start` for any non-ESC, non-C1-lead byte
+  instead of skipping two bytes (Redblue `export` is declarative only, so
+  helpers remain callable).
 - Added a `VERSION` constant and additive `version()` accessor. No public
   signature, return shape, or previously valid input was removed or altered.
 
@@ -95,6 +98,27 @@ Original `tests/cli_esc_seq_test.rb` (30 tests) is untouched and passes.
   unterminated OSC/DCS, 5,000 residual C1 controls, and a deterministic
   300-iteration Park-Miller mixed-control corpus asserting only documented
   invariants.
+- `tests/cli_esc_seq_slice2_extra_test.rbl` (6 tests) and
+  `tests/cli_esc_seq_slice2_extra2_test.rbl` (7 tests): NUL/DEL preservation,
+  lone/repeated ESC at boundaries, long CSI parameter runs, malformed mixes,
+  invalid-byte recovery inside CSI, and split round-trips.
+- `tests/cli_esc_seq_slice2_recovery_test.rbl` (6 tests): CSI recovery at C1
+  controls and a second ESC, UTF-8 text after broken introducers, CAN/SUB
+  string cancellation, and split/strip stability around malformed escapes.
+- `tests/cli_esc_seq_slice2_edgecases_test.rbl` (8 tests): printable-ASCII
+  inertness, every C0 control aborting a partial CSI and ESC designation,
+  DEL as inert OSC/DCS/SOS payload, every direct two-character ESC final,
+  `has_ansi` exactly matching `strip_ansi` changing the input, C1 string
+  introducer truncation, and a dense pairwise fragment corpus covering split
+  round-trip, odd token count, strip idempotence, absence of residual escapes,
+  and `ansi_length` symmetry.
+- `tests/cli_esc_seq_slice2_fuzz_test.rbl` (3 tests): a deterministic
+  400-sample adversarial corpus built from complete escapes, partial
+  introducers, control-string fragments, C0/C1 controls, terminators, DEL, NUL
+  and Unicode, asserting token classification, split round-trip, strip
+  idempotence, residual-escape absence and length symmetry. Also checks the
+  package-prefixed error contract for every public function and out-of-range
+  safety of the internal skip helpers.
 
 ## Verification
 
@@ -105,11 +129,16 @@ Original `tests/cli_esc_seq_test.rb` (30 tests) is untouched and passes.
 - `rb test tests/cli_esc_seq_slice2_exhaustive_test.rbl`: 9/9 passing, exit 0.
 - `rb test tests/cli_esc_seq_slice2_spec_test.rbl`: 8/8 passing, exit 0.
 - `rb test tests/cli_esc_seq_slice2_stress_test.rbl`: 6/6 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_extra_test.rbl`: 6/6 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_extra2_test.rbl`: 7/7 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_recovery_test.rbl`: 6/6 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_edgecases_test.rbl`: 8/8 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_fuzz_test.rbl`: 3/3 passing, exit 0.
 - `rb lint` on the canonical source, mirrored source, and all new `.rbl` tests:
   exit 0.
 - `rb format --check` on the canonical source and all new `.rbl` tests: exit 0.
 - `ops-core/verify.sh cli_esc_seq target-repo`: exit 0,
-  `[PASS] Package 'cli_esc_seq' passed delta verification (7 test file(s)).`
+  `[PASS] Package 'cli_esc_seq' passed delta verification (11 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.

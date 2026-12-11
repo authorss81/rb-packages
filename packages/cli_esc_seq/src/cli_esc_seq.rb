@@ -102,11 +102,15 @@ module cli_esc_seq
         give back count
     end
     to _ces_skip_ss3(source, start, count)
-        if start < count then
-            set ces_s3_byte to source[start]
-            if ces_s3_byte >= CSI_FINAL_MIN_BYTE and ces_s3_byte <= FINAL_MAX_BYTE then
-                give back start + 1
-            end
+        if start < 0 then
+            set start to 0
+        end
+        if start >= count then
+            give back count
+        end
+        set ces_s3_byte to source[start]
+        if ces_s3_byte >= CSI_FINAL_MIN_BYTE and ces_s3_byte <= FINAL_MAX_BYTE then
+            give back start + 1
         end
         give back start
     end
@@ -144,11 +148,11 @@ module cli_esc_seq
         give back count
     end
     to _ces_skip_at(source, start, count)
-        if start >= count then
-            give back count
-        end
         if start < 0 then
             set start to 0
+        end
+        if start >= count then
+            give back count
         end
         set ces_sa_byte to source[start]
         if ces_sa_byte is ESC_BYTE then

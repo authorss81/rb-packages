@@ -107,6 +107,11 @@ rb test tests/cli_esc_seq_slice2_hardening_test.rbl
 rb test tests/cli_esc_seq_slice2_exhaustive_test.rbl
 rb test tests/cli_esc_seq_slice2_spec_test.rbl
 rb test tests/cli_esc_seq_slice2_stress_test.rbl
+rb test tests/cli_esc_seq_slice2_extra_test.rbl
+rb test tests/cli_esc_seq_slice2_extra2_test.rbl
+rb test tests/cli_esc_seq_slice2_recovery_test.rbl
+rb test tests/cli_esc_seq_slice2_edgecases_test.rbl
+rb test tests/cli_esc_seq_slice2_fuzz_test.rbl
 ```
 
 The original `.rb` suite is preserved unchanged. The canonical `.rbl` suite
@@ -135,6 +140,10 @@ covers nominal, edge, and failure behavior. The Slice 2 suites add:
   escape-family placement sweep across Unicode chunks and a 4,000-token
   malformed run, all asserting split, strip and length invariants.
 - A full non-text type matrix for every public function.
+- Printable-ASCII inertness, C0 aborts inside partial CSI and ESC designation
+  sequences, DEL as inert OSC/DCS/SOS payload, every direct two-character ESC
+  final, C1 string-introducer truncation, and a dense pairwise fragment corpus
+  that checks `has_ansi` is exactly equivalent to `strip_ansi` changing input.
 - ECMA-48 specification vectors for SGR, cursor, erase, private, intermediate,
   OSC, DCS, SOS, PM, APC, SS3, ESC Fp/Fe/Fs, and C1 forms.
 - Real-world coloured-log, hyperlink, clipboard, title, progress and sixel
@@ -142,3 +151,8 @@ covers nominal, edge, and failure behavior. The Slice 2 suites add:
 - Bounded stress: 40k plain bytes, 3k coloured spans, 20k-character OSC payloads
   and unterminated strings, 5k residual C1 controls, and a deterministic
   300-iteration mixed-control corpus.
+- A deterministic adversarial fuzz corpus of 400 samples built from complete
+  escapes, partial introducers, control-string fragments, C0/C1 controls,
+  terminators, DEL, NUL and Unicode, plus package-prefixed error assertions for
+  every public function and out-of-range boundary checks for the internal skip
+  helpers.
