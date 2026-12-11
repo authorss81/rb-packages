@@ -379,3 +379,36 @@ Verification:
 - `rb lint` on the new test file: exit 0 with no warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 exhaustive ASCII addendum (2026-12-11)
+
+Purely additive follow-up after a fresh `ops-core/verify.sh` residual run
+passed. No existing source, API, test, or assertion was deleted or altered,
+and no source change was needed because the existing guards already fail
+closed. Added `tests/net_email_validate_slice3_addendum_test.rbl` (5 tests):
+
+- Every 7-bit ASCII byte (`0x00..0x7F`) is checked as a one-character local
+  part and DNS label, pinning the exact atext and LDH alphabets including
+  controls, space, dot, hyphen, DEL, and all printable specials.
+- Every 7-bit ASCII byte is checked as the second character of a local part
+  and label, covering dot-atom continuation and legal interior hyphens, with
+  leading/trailing hyphen rejection asserted separately.
+- Every printable byte (`0x20..0x7E`) is accepted as quoted content, using a
+  quoted pair for a literal quote or backslash, while bare interior quotes and
+  dangling backslashes remain rejected.
+- A 64-octet quoted local part built from plain text, an escaped quote, and an
+  escaped backslash composes with a 189-octet domain to exactly 254 octets and
+  normalizes, while the 65-octet variant makes a 255-octet address that fails.
+- A deterministic 600-case pseudo-random printable-ASCII corpus proves
+  `is_email` always agrees with the composed local/domain/total verdict and
+  that a successful normalization is valid and idempotent.
+
+Verification:
+
+- `rb test tests/net_email_validate_slice3_addendum_test.rbl`: 5/5 passing,
+  exit 0.
+- `bash ops-core/verify.sh net_email_validate target-repo`: exit 0; all 18 test
+  files pass (130 tests total).
+- `rb lint` on the new test file: exit 0 with no warnings.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
