@@ -119,6 +119,13 @@ Attribution and upstream references live in `rb.toml`.
   deferred CRC reporting, indexed palette/tRNS ordering and capacity failures,
   and the `2^31 - 1` dimension limit with a CRC-validated 266-chunk chain,
   split IDAT data, and all 256 byte payload values).
+- `tests/media_png_chunk_slice3_matrix_test.rbl` — additive Slice 3 matrix
+  suite (6 tests: every legal IHDR color/depth pair through both header and
+  whole-file readers, the exhaustive illegal depth/color cross-product, CRC-32
+  reference vectors and every supported input shape plus invalid-element
+  rejection, per-chunk envelope/alias/offset agreement with deferred CRC, the
+  signature predicate over hostile shapes, and every byte-prefix truncation of
+  a valid seven-chunk indexed PNG).
 
 Two assertions in the Slice 3 hardening suite were corrected to exercise real
 failure paths: a lowercase third type byte (`IHdR`) for the reserved-bit check
@@ -129,6 +136,6 @@ mis-resolve a local function name that is redefined across several `test`
 blocks in one file, so the tRNS suite avoids reusing `mpc_r_chunk`. This is a
 test-authoring workaround only; the package API and behaviour are unchanged.
 
-`ops-core/verify.sh media_png_chunk` runs all sixteen suites and exits 0.
+`ops-core/verify.sh media_png_chunk` runs all eighteen test files and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
