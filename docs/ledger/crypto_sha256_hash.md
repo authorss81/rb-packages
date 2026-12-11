@@ -214,3 +214,66 @@ only as constants; no Python is invoked at runtime. SHA-256 continues to follow
 FIPS PUB 180-4 and RFC 6234, and HMAC continues to follow RFC 2104 and RFC 4231,
 as recorded in `rb.toml`.
 
+# crypto_sha256_hash — Slice 3 Edge/Stress Ledger (pkg-crypto-272)
+
+Package: `packages/crypto_sha256_hash`
+Scope: additive hardening only. Every prior source file, manifest, document,
+API, and test remains in place. No public behavior changed inside the existing
+valid-input limits.
+
+## Source hardening
+
+- `_csh_data_ok()` now rejects byte lists longer than the documented 4096-byte
+  input maximum before scanning their contents. The verify helpers use this
+  predicate on untrusted keys, messages, and comparison operands, so an
+  oversized attacker-supplied list returns `no` promptly instead of being
+  walked element by element and then rejected by the hashing path.
+- The `.rbl` canonical source and the legacy `.rb` source were updated
+  identically; module mirrors continue to resolve to the same implementations.
+
+## New tests
+
+`tests/crypto_sha256_hash_slice3_edges_test.rbl` adds 8 tests:
+
+- SHA-256 at exactly 4096 bytes assembled through mixed text/list updates,
+  including empty appends and repeated finalization; one-byte overflow through
+  both list and UTF-8 text updates raises a package-prefixed size error without
+  mutating the caller state.
+- HMAC-SHA256 with a 131-byte key and a 4096-byte message assembled through
+  mixed updates, including empty appends; overflow raises atomically and the
+  original state still finalizes to the independent reference tag.
+- Verify helpers reject 8192-byte untrusted byte lists in key, message, data,
+  digest, and tag positions without raising, while valid comparisons still
+  return `yes`.
+- Additional independent SHA-256 vectors for 130, 257, 512, 513, 1000, and 4096
+  byte deterministic patterns plus 129 zero bytes and 129 `0xff` bytes.
+- Independent HMAC-SHA256 vectors spanning key/message lengths around the
+  55/56 and 63/64/65 padding boundaries and the 129-byte multi-block case,
+  checked through one-shot, streaming, raw-byte, and verification paths.
+- Maximum representable state length (`2^61 - 512`) finalizes through the
+  64-bit length field; `2^61`, values above it, and buffers inconsistent with
+  the declared length are rejected with package-prefixed errors.
+- Extra fields remain ignored on SHA and HMAC states while booleans,
+  fractional/extra hash words, invalid buffer bytes, non-list buffers, and
+  non-numeric lengths are rejected by both `sha256_final` and `sha256_update`;
+  malformed nested HMAC states are rejected by `hmac_update`.
+- Empty-input alias parity across `sha256`/`sha256_hex`, `sha256_bytes`/
+  `sha256_digest`, `sha256_hmac`/`sha256_hmac_hex`, `sha256_hmac_bytes`/
+  `hmac_sha256`, streaming HMAC, verification aliases, and
+  `constant_time_eq`.
+
+## Verification
+
+- `bash ops-core/verify.sh crypto_sha256_hash ./target-repo` (from the ops
+  workspace root): exit 0, 7 test files, 81 tests passing.
+- `rb test tests/crypto_sha256_hash_slice3_edges_test.rbl`: 8/8 passing.
+- All prior test files remain green: 26 original, 8 hardening, 10 limits,
+  12 slice2 hardening, 8 slice2 edge, 9 slice3 hardening.
+- No `[BLOCKED_BY_CORE]` items.
+
+## Attribution
+
+The additional vectors were generated with Python `hashlib` and `hmac`
+(PSF-2.0) as constants only; no Python runs at package runtime. SHA-256 still
+follows FIPS PUB 180-4 and RFC 6234; HMAC still follows RFC 2104 and RFC 4231.
+

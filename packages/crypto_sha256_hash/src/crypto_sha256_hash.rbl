@@ -133,6 +133,9 @@ module crypto_sha256_hash
         if not is_list(value) then
             give back no
         end
+        if length(value) > _csh_max_input then
+            give back no
+        end
         set csh_do_index to 0
         while csh_do_index < length(value)
             if not _csh_is_byte(value[csh_do_index]) then
