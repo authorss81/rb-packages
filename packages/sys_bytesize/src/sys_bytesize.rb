@@ -274,6 +274,9 @@ module sys_bytesize
         if not is_text(source) then
             _sbs_fail("size must be text or a number")
         end
+        if length(source) > SBS_MAX_TEXT_LENGTH then
+            _sbs_fail("size text is too long")
+        end
         set sbs_source to _sbs_strip_bom(trim(source))
         set sbs_source to trim(sbs_source)
         if length(sbs_source) is 0 then
@@ -1112,6 +1115,9 @@ module sys_bytesize
         give back sbd_pc_values[0] * 3600 + sbd_pc_values[1] * 60 + sbd_pc_values[2]
     end
     to _sbd_parse_text(source)
+        if length(source) > SBD_MAX_TEXT_LENGTH then
+            _sbd_fail("duration text is too long")
+        end
         set sbd_pt_body to _sbs_strip_bom(trim(source))
         set sbd_pt_body to trim(sbd_pt_body)
         if sbd_pt_body is "" then

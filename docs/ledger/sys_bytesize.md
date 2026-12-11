@@ -140,6 +140,41 @@ of the hardened `src/sys_bytesize.rb`. Package-level
 symlinks mirror the existing `.rb` module links. `package.json` and `rb.toml`
 point `main`/`entry` at the canonical `.rbl` file.
 
+## Final auto-remediation pass
+
+A final pass verified the package with `ops-core/verify.sh` and tightened one
+remaining resource-boundary gap without changing any valid-input result:
+
+- The size and duration text caps (1,048,576 characters) are now enforced on
+  the raw input before BOM stripping and trimming. Previously an attacker
+  could pad a short value with an unbounded run of leading whitespace and slip
+  past the post-trim cap. Such inputs now fail through the normal catchable
+  error path, while normal leading/trailing whitespace still parses.
+- `tests/sys_bytesize_slice3_final_edge_test.rbl` (7 tests) adds coverage for
+  separator-insensitive and plural unit aliases, exponent spellings and sign
+  boundaries, signed/fractional duration record fields, subsecond/clock/ISO/
+  long formatting boundaries, option precedence, cross-shape comparisons,
+  malformed size/duration grammar, and the raw-length pre-trim cap.
+
+All pre-existing source files and test suites are preserved; the `.rbl` source
+and the mirrored `.rb` source remain byte-for-byte identical.
+
+## Supplemental edge pass
+
+A further read-only review of the hardened implementation found no remaining
+blocker, so this pass only adds regression coverage for paths that were not yet
+pinned by an explicit suite:
+
+- `tests/sys_bytesize_slice3_supplemental_test.rbl` (6 tests) covers alias
+  equivalence across `parse_size`/`to_bytes`/`to_bits`/`compare_sizes`,
+  separator-only and malformed alias unit rejection, plain-number duration
+  units and additive duration records, unknown option-field tolerance versus
+  invalid unit shapes, fractional long/clock/ISO formatting round-trips, and a
+  bounded 1,500-iteration repeated alias parse/format stress loop.
+- No source or public API changes were required; existing source files, the
+  canonical `.rbl` mirror, manifests, README, and all earlier test suites are
+  preserved unchanged.
+
 ## Verification
 
 - `rb test tests/sys_bytesize_test.rb`: 14/14 passing.
@@ -153,13 +188,15 @@ point `main`/`entry` at the canonical `.rbl` file.
 - `rb test tests/sys_bytesize_slice3_adversarial_test.rbl`: 10/10 passing.
 - `rb test tests/sys_bytesize_test.rbl`: 7/7 passing.
 - `rb test tests/sys_bytesize_slice3_remediation_test.rbl`: 3/3 passing.
+- `rb test tests/sys_bytesize_slice3_final_edge_test.rbl`: 7/7 passing.
+- `rb test tests/sys_bytesize_slice3_supplemental_test.rbl`: 6/6 passing.
 - `rb lint` and `rb format --check` on the source, canonical mirror, and the
-  remediation suite: clean. The preexisting
+  final edge suite: clean. The preexisting
   `tests/sys_bytesize_slice2_hardening_test.rbl` passes lint and tests, but the
   v0.16.1 formatter reports it would reformat even though `rb format` makes no
   change (formatter idempotence quirk, not a content issue).
 - `bash ops-core/verify.sh sys_bytesize target-repo`: exit 0,
-  `[PASS] Package 'sys_bytesize' passed delta verification (12 test file(s)).`
+  `[PASS] Package 'sys_bytesize' passed delta verification (20 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items were encountered. No FFI shims, placeholders,
 native extensions, or external processes were introduced.
