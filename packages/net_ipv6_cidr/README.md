@@ -14,7 +14,8 @@ mask, and host mask.
 ### `parse_ipv6(address)`
 
 Parses an IPv6 literal into eight hextets. Hex digits are case-insensitive, and
-whitespace around the literal is trimmed. Embedded IPv4 tails such as
+ASCII space, tab, carriage return, and line feed around the literal are trimmed.
+Unicode whitespace is not trimmed and is rejected. Embedded IPv4 tails such as
 `::ffff:192.168.1.10` are accepted. Zone identifiers, CIDR suffixes, malformed
 groups, multiple `::` compressions, and empty hextets are rejected with typed
 `net_ipv6_cidr: <kind>: <detail>` runtime errors.
@@ -32,10 +33,15 @@ say net_ipv6_cidr.parse_ipv6("2001:DB8::A")
 Formats text or a hextet list as lowercase compressed RFC 5952 text. The longest
 run of two or more zero hextets becomes `::`, with ties resolved leftmost.
 IPv4-mapped addresses use dotted-quad notation, for example
-`::ffff:192.168.1.10`.
+`::ffff:192.168.1.10`. CIDR text, CIDR records, and `[address, prefix]` blocks
+are also accepted; the address (not the network) is formatted. Only the
+`::ffff:0:0/96` mapped range uses dotted-quad output.
 
 ```redblue
 say net_ipv6_cidr.format_ipv6("2001:0DB8:0:0:0:0:0:1")
+// 2001:db8::1
+
+say net_ipv6_cidr.format_ipv6("2001:db8::1/64")
 // 2001:db8::1
 ```
 
@@ -48,7 +54,10 @@ Parses `address/prefix` text, a bare address (default `/128`), a record, a
 with fields including `address`, `groups`, `prefix`, `network`, `first`, `last`,
 `mask`, `host_mask`, `size`, `canonical`, and `cidr`. Prefix lengths outside
 `0` to `128`, leading-zero prefixes, empty parts, and multiple slashes are
-rejected with typed errors.
+rejected with typed errors. A record without a prefix field derives its prefix
+from an embedded `/prefix` in its address text or from a `[address, prefix]`
+address wrapper; an explicit prefix field or `cidr` field still takes
+precedence.
 
 ```redblue
 set block to net_ipv6_cidr.parse_cidr6("2001:db8::1/64")
@@ -102,7 +111,13 @@ say net_ipv6_cidr.normalize("2001:DB8::1/64")
 
 ```bash
 rb test tests/net_ipv6_cidr_test.rb
+rb test tests/net_ipv6_cidr_slice2_hardening_test.rbl
 ```
+
+The original suite pins the nominal API, and the Slice 2 suite adds RFC 5952
+compression and tie-breaking, ASCII-only trimming, CIDR-aware formatting,
+record prefix derivation, typed malformed-input errors, every prefix length,
+and deterministic stress invariants.
 
 ## Attribution
 

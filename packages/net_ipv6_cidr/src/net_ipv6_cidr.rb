@@ -53,6 +53,32 @@ module net_ipv6_cidr
         end
         give back no
     end
+    to _nic_is_ascii_whitespace(value)
+        if value is "" then
+            give back no
+        end
+        if text.index_of(" \t\n\r", value) is nothing then
+            give back no
+        end
+        give back yes
+    end
+    to _nic_trim_ascii(value)
+        set nic_ta_start to 0
+        set nic_ta_end to length(value)
+        while nic_ta_start < nic_ta_end
+            if not _nic_is_ascii_whitespace(text.slice(value, nic_ta_start, 1)) then
+                break
+            end
+            set nic_ta_start to nic_ta_start + 1
+        end
+        while nic_ta_end > nic_ta_start
+            if not _nic_is_ascii_whitespace(text.slice(value, nic_ta_end - 1, 1)) then
+                break
+            end
+            set nic_ta_end to nic_ta_end - 1
+        end
+        give back text.slice(value, nic_ta_start, nic_ta_end - nic_ta_start)
+    end
     to _nic_safe_fragment(value)
         if not is_text(value) then
             give back ""
@@ -223,7 +249,7 @@ module net_ipv6_cidr
         if length(value) > NIC_MAX_RAW_TEXT then
             give back _nic_err("input_too_long", "IPv6 text is too long")
         end
-        set nic_tp_text to text.trim(value)
+        set nic_tp_text to _nic_trim_ascii(value)
         if length(nic_tp_text) > NIC_MAX_TEXT then
             give back _nic_err("input_too_long", "IPv6 text is too long")
         end
@@ -272,7 +298,12 @@ module net_ipv6_cidr
             if is_record(nic_gfv_value) then
                 set nic_gfv_record to _nic_field_any(nic_gfv_value, ["address", "addr", "host", "ip", "groups", "octets", "network_addr", "network", "first"], nothing)
                 if nic_gfv_record is nothing then
-                    give back _nic_err("invalid_record", "record does not contain an IPv6 address field")
+                    set nic_gfv_cidr_text to _nic_field_of(nic_gfv_value, "cidr", nothing)
+                    if is_text(nic_gfv_cidr_text) then
+                        set nic_gfv_record to nic_gfv_cidr_text
+                    else
+                        give back _nic_err("invalid_record", "record does not contain an IPv6 address field")
+                    end
                 end
                 set nic_gfv_value to nic_gfv_record
                 set nic_gfv_depth to nic_gfv_depth + 1
@@ -302,7 +333,7 @@ module net_ipv6_cidr
                 if length(nic_gfv_value) > NIC_MAX_RAW_TEXT then
                     give back _nic_err("input_too_long", "IPv6 text is too long")
                 end
-                set nic_gfv_text to text.trim(nic_gfv_value)
+                set nic_gfv_text to _nic_trim_ascii(nic_gfv_value)
                 if length(nic_gfv_text) > NIC_MAX_TEXT then
                     give back _nic_err("input_too_long", "IPv6 text is too long")
                 end
@@ -400,6 +431,12 @@ module net_ipv6_cidr
         end
         give back nic_cg_left + "::" + nic_cg_right
     end
+    to _nic_format_groups(groups)
+        if _nic_is_mapped(groups) then
+            give back "::ffff:" + _nic_dotted_quad(groups)
+        end
+        give back _nic_compress_groups(groups)
+    end
     to _nic_prefix_value(value)
         if is_number(value) then
             if not (value is math.floor(value)) then
@@ -413,7 +450,7 @@ module net_ipv6_cidr
         if not is_text(value) then
             give back nothing
         end
-        set nic_pv_text to text.trim(value)
+        set nic_pv_text to _nic_trim_ascii(value)
         set nic_pv_len to length(nic_pv_text)
         if nic_pv_len < 1 or nic_pv_len > 3 then
             give back nothing
@@ -583,11 +620,11 @@ module net_ipv6_cidr
         set nic_mc_host_mask to _nic_host_mask_groups(prefix)
         set nic_mc_network to _nic_apply_mask(groups, nic_mc_mask)
         set nic_mc_last to _nic_combine_groups(nic_mc_network, nic_mc_host_mask)
-        set nic_mc_address_text to format_ipv6(groups)
-        set nic_mc_network_text to format_ipv6(nic_mc_network)
-        set nic_mc_last_text to format_ipv6(nic_mc_last)
-        set nic_mc_mask_text to format_ipv6(nic_mc_mask)
-        set nic_mc_host_mask_text to format_ipv6(nic_mc_host_mask)
+        set nic_mc_address_text to _nic_format_groups(groups)
+        set nic_mc_network_text to _nic_format_groups(nic_mc_network)
+        set nic_mc_last_text to _nic_format_groups(nic_mc_last)
+        set nic_mc_mask_text to _nic_format_groups(nic_mc_mask)
+        set nic_mc_host_mask_text to _nic_format_groups(nic_mc_host_mask)
         set nic_mc_canonical to no
         if _nic_groups_equal(groups, nic_mc_network) then
             set nic_mc_canonical to yes
@@ -634,6 +671,22 @@ module net_ipv6_cidr
                             else
                                 set nic_tc_record_prefix to 128
                             end
+                        else if is_text(nic_tc_record_address) then
+                            if contains(nic_tc_record_address, "/") then
+                                set nic_tc_inner_address to _nic_try_parse_cidr6(nic_tc_record_address, nothing)
+                                if not nic_tc_inner_address.ok then
+                                    give back nic_tc_inner_address
+                                end
+                                set nic_tc_record_prefix to nic_tc_inner_address.cidr.prefix
+                            else
+                                set nic_tc_record_prefix to 128
+                            end
+                        else if is_list(nic_tc_record_address) then
+                            if length(nic_tc_record_address) is 2 then
+                                set nic_tc_record_prefix to nic_tc_record_address[1]
+                            else
+                                set nic_tc_record_prefix to 128
+                            end
                         else
                             set nic_tc_record_prefix to 128
                         end
@@ -663,7 +716,7 @@ module net_ipv6_cidr
                 if length(nic_tc_value) > NIC_MAX_RAW_TEXT then
                     give back _nic_err("input_too_long", "CIDR text is too long")
                 end
-                set nic_tc_text to text.trim(nic_tc_value)
+                set nic_tc_text to _nic_trim_ascii(nic_tc_value)
                 if length(nic_tc_text) > NIC_MAX_TEXT then
                     give back _nic_err("input_too_long", "CIDR text is too long")
                 end
@@ -682,8 +735,8 @@ module net_ipv6_cidr
                 if text.index_of(nic_tc_rest, "/") is not nothing then
                     give back _nic_err("invalid_cidr", "CIDR text may contain only one '/'")
                 end
-                set nic_tc_address_text to text.trim(text.slice(nic_tc_text, 0, nic_tc_slash))
-                set nic_tc_prefix_text to text.trim(nic_tc_rest)
+                set nic_tc_address_text to _nic_trim_ascii(text.slice(nic_tc_text, 0, nic_tc_slash))
+                set nic_tc_prefix_text to _nic_trim_ascii(nic_tc_rest)
                 if length(nic_tc_address_text) is 0 then
                     give back _nic_err("invalid_cidr", "CIDR address part must not be empty")
                 end
@@ -747,11 +800,7 @@ module net_ipv6_cidr
         give back _nic_try_parse_ipv6(value)
     end
     to format_ipv6(value)
-        set nic_format_groups to _nic_groups_from_value(value)
-        if _nic_is_mapped(nic_format_groups) then
-            give back "::ffff:" + _nic_dotted_quad(nic_format_groups)
-        end
-        give back _nic_compress_groups(nic_format_groups)
+        give back _nic_format_groups(_nic_groups_from_value(value))
     end
     to format_ipv6_expanded(value)
         set nic_fe_groups to _nic_groups_from_value(value)
