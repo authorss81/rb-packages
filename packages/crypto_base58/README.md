@@ -175,6 +175,12 @@ The original regression suite is preserved, and the Slice 2 suites add nominal
 vectors, hostile inputs, malformed byte lists, every-position alphabet errors,
 checksum tampering, UTF-8 classification, documented limit checks, dense length
 sweeps, and non-degenerate stress payloads at the byte and character ceilings.
+A robustness suite additionally pins NUL/control-character rejection, encoder
+input immutability, integral-number byte handling, checksum-prefix truncation,
+deterministic fuzzing, mixed leading-zero payloads, mode whitespace handling,
+and extra chunk/limb boundary sweeps. An interoperability suite checks the
+codecs against independently generated Python vectors for the empty input, the
+full `0..255` byte range, chunk/limb seams, and mixed leading-zero payloads.
 
 ```sh
 rb test packages/crypto_base58/tests/crypto_base58_test.rb
@@ -183,5 +189,7 @@ rb test packages/crypto_base58/tests/crypto_base58_hardening_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_spec_compliance_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_stress_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_edge_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_robustness_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_interop_test.rbl
 ops-core/verify.sh crypto_base58
 ```
