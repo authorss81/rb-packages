@@ -138,3 +138,99 @@ produce n-grams on either side.
 - `src/ai_rouge_score.rb` and `src/ai_rouge_score.rbl` remain byte-identical.
 - No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
   needed.
+
+# ai_rouge_score — Slice 3 Hardening Ledger
+
+Package: `packages/ai_rouge_score` (pkg-ai-271)
+Concept: `ai_ai_rouge_score`
+
+Scope: preserve every Slice 1 and Slice 2 public API and test, then extend
+edge-case handling, malformed-input rejection, specification coverage, and
+bounded stress. No C/Rust FFI, shim, placeholder, or TODO was added.
+
+## Source hardening
+
+- Multi-reference preflight now checks each token-list entry against the
+  documented 4096-character token limit before any scoring work. A list of
+  references containing one oversized token fails through the package error
+  path with the same message as per-reference tokenization, without first
+  tokenizing earlier members or constructing n-gram keys.
+- High-volume result construction now uses in-place `append` instead of
+  copy-on-`push` for tokenization, reference normalization, n-gram parts and
+  keys, LCS rows, detail/per-reference collections, and `score` reports. This
+  keeps list growth linear for the maximum accepted inputs and does not change
+  any result.
+- `src/ai_rouge_score.rbl` remains the canonical source and
+  `src/ai_rouge_score.rb` remains byte-identical for legacy import resolution.
+- No successful in-limit call changes its result. The only behavioral change is
+  earlier fail-fast rejection of an oversized token inside a multi-reference
+  call; the same input previously raised the same error after partial
+  tokenization.
+
+## Tests added
+
+`tests/ai_rouge_score_test.rbl` (5 tests) is the canonical `.rbl` smoke suite
+covering tokenization, nominal ROUGE-N/ROUGE-L, multi-reference reports, empty
+inputs, malformed inputs, and recovery after failures.
+
+`tests/ai_rouge_score_slice3_edge_test.rbl` (8 tests):
+
+- empty, whitespace-only, and punctuation-only candidates/references across all
+  entry points
+- integral floating-point orders and asymmetric high-order windows
+- automatic versus forced reference-form detection, including empty members
+- Unicode trimming in token lists, internal token whitespace preservation, and
+  zero-width characters
+- detail alias/default agreement and beta boundaries from `-0.0` to `1000000`
+
+`tests/ai_rouge_score_slice3_malformed_test.rbl` (9 tests):
+
+- candidate and reference shape matrices, deep nesting, mixing, and non-text
+  tokens
+- positional and record `n` matrices, beta matrices, and every boolean option
+  alias with six malformed value shapes
+- non-record options across all eight exported entry points
+- non-finite numeric overload handling through `try`/`catch`
+- oversized tokens inside multi-reference lists failing before scoring
+- 100 rounds of mixed failures followed by successful recovery
+
+`tests/ai_rouge_score_slice3_spec_test.rbl` (8 tests):
+
+- independently tallied unigram, bigram, and trigram ROUGE-N
+- clipped repeated n-grams at orders one through four
+- exact ROUGE-L precision, recall, F-measure, and beta `0`, `0.5`, and `2`
+- component-wise max and arithmetic-mean multi-reference aggregation
+- `score` report structure, nested aliases, and top-level ROUGE-L semantics
+- text/token-list equivalence, option precedence, `nothing` fallbacks, and the
+  difference between an empty reference list and an empty reference text
+
+`tests/ai_rouge_score_slice3_stress_test.rbl` (7 tests):
+
+- 1024 distinct tokens at orders `1`, `2`, and the accepted work boundary
+  `122`, with `123` rejected and out-of-range orders returning zero
+- 1024-token repeated streams clipped at unigram, bigram, and high-order counts
+- exactly 64 references with mixed empty members through `rouge_n`, `rouge_l`,
+  and `score`, followed by 65-reference rejection
+- exact LCS and n-gram work boundaries at `500 x 500` cells
+- delimiter-heavy tokens matching exactly at order `128` and failing on one
+  altered token
+- repeated successful scoring calls remaining stable
+
+`tests/ai_rouge_score_slice3_property_test.rbl` (8 tests):
+
+- reference-order invariance for max and mean aggregates
+- duplicate references preserving max while scaling the mean arithmetically
+- identical inputs scoring one through their length
+- per-reference records agreeing with standalone calls
+- component bounds and max-dominates-mean invariants
+- empty members lowering the mean but never the max
+- trimmed text/token equivalence and deterministic repeated scoring
+
+## Verification
+
+- `rb test` passes for all 13 test files: 141 tests, including every preserved
+  Slice 1 and Slice 2 test.
+- `rb lint` passes for both source files and every new `.rbl` test file.
+- `src/ai_rouge_score.rb` and `src/ai_rouge_score.rbl` remain byte-identical.
+- No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
+  needed.

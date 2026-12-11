@@ -260,5 +260,8 @@ expect R.rouge_l("a b", "a b") to be 1
 Run the package tests from this directory:
 
 ```sh
-rb test tests/ai_rouge_score_test.rb
+rb test tests/ai_rouge_score_test.rbl
 ```
+
+The original `tests/ai_rouge_score_test.rb` suite and the Slice 2/3 hardening
+suites remain runnable in the same directory.

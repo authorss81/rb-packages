@@ -145,7 +145,7 @@ module ai_rouge_score
                 if ars_t_raw_chars > ARS_MAX_INPUT_CHARS then
                     _ars_fail(label + " must contain at most " + to_text(ARS_MAX_INPUT_CHARS) + " characters")
                 end
-                set ars_t_raw to push(ars_t_raw, ars_t_item)
+                append("ars_t_raw", ars_t_item)
             end
         else
             _ars_fail(label + " must be text or a list of text tokens")
@@ -168,7 +168,7 @@ module ai_rouge_score
                 if ars_t_chars > ARS_MAX_INPUT_CHARS then
                     _ars_fail(label + " must contain at most " + to_text(ARS_MAX_INPUT_CHARS) + " characters")
                 end
-                set ars_t_out to push(ars_t_out, ars_t_trimmed)
+                append("ars_t_out", ars_t_trimmed)
                 if length(ars_t_out) > ARS_MAX_TOKENS then
                     _ars_fail(label + " must contain at most " + to_text(ARS_MAX_TOKENS) + " tokens")
                 end
@@ -343,6 +343,9 @@ module ai_rouge_score
                     if not is_text(ars_grb_token) then
                         _ars_fail("references must contain text or token lists")
                     end
+                    if length(ars_grb_token) > ARS_MAX_TOKEN_CHARS then
+                        _ars_fail("reference tokens must contain at most " + to_text(ARS_MAX_TOKEN_CHARS) + " characters")
+                    end
                     set ars_grb_item_chars to ars_grb_item_chars + length(ars_grb_token)
                     if ars_grb_item_chars > ARS_MAX_INPUT_CHARS then
                         _ars_fail("reference must contain at most " + to_text(ARS_MAX_INPUT_CHARS) + " characters")
@@ -377,7 +380,7 @@ module ai_rouge_score
         _ars_guard_reference_batch(value)
         set ars_r_out to []
         for each ars_r_item in value
-            set ars_r_out to push(ars_r_out, _ars_tokens(ars_r_item, options, "reference"))
+            append("ars_r_out", _ars_tokens(ars_r_item, options, "reference"))
         end
         give back ars_r_out
     end
@@ -391,7 +394,7 @@ module ai_rouge_score
             if ars_key_chars > ARS_MAX_KEY_CHARS then
                 _ars_fail("ngram key construction requires more than " + to_text(ARS_MAX_KEY_CHARS) + " characters")
             end
-            set ars_key_parts to push(ars_key_parts, ars_key_piece)
+            append("ars_key_parts", ars_key_piece)
         end
         give back join(ars_key_parts, "")
     end
@@ -431,10 +434,10 @@ module ai_rouge_score
             set ars_ng_parts to []
             set ars_ng_offset to 0
             while ars_ng_offset < size
-                set ars_ng_parts to push(ars_ng_parts, tokens[ars_ng_index + ars_ng_offset])
+                append("ars_ng_parts", tokens[ars_ng_index + ars_ng_offset])
                 set ars_ng_offset to ars_ng_offset + 1
             end
-            set ars_ng_out to push(ars_ng_out, _ars_ngram_key(ars_ng_parts))
+            append("ars_ng_out", _ars_ngram_key(ars_ng_parts))
             set ars_ng_index to ars_ng_index + 1
         end
         give back ars_ng_out
@@ -532,7 +535,7 @@ module ai_rouge_score
         set ars_lcs_previous to []
         set ars_lcs_index to 0
         while ars_lcs_index <= ars_lcs_reference_length
-            set ars_lcs_previous to push(ars_lcs_previous, 0)
+            append("ars_lcs_previous", 0)
             set ars_lcs_index to ars_lcs_index + 1
         end
         set ars_lcs_row to 0
@@ -542,11 +545,11 @@ module ai_rouge_score
             set ars_lcs_column to 1
             while ars_lcs_column <= ars_lcs_reference_length
                 if ars_lcs_token is reference_tokens[ars_lcs_column - 1] then
-                    set ars_lcs_current to push(ars_lcs_current, ars_lcs_previous[ars_lcs_column - 1] + 1)
+                    append("ars_lcs_current", ars_lcs_previous[ars_lcs_column - 1] + 1)
                 else
                     set ars_lcs_skip_candidate to ars_lcs_previous[ars_lcs_column]
                     set ars_lcs_skip_reference to ars_lcs_current[ars_lcs_column - 1]
-                    set ars_lcs_current to push(ars_lcs_current, _ars_max2(ars_lcs_skip_candidate, ars_lcs_skip_reference))
+                    append("ars_lcs_current", _ars_max2(ars_lcs_skip_candidate, ars_lcs_skip_reference))
                 end
                 set ars_lcs_column to ars_lcs_column + 1
             end
@@ -577,7 +580,7 @@ module ai_rouge_score
     to _ars_collect(records, field)
         set ars_c_out to []
         for each ars_c_record in records
-            set ars_c_out to push(ars_c_out, collections.field(ars_c_record, field))
+            append("ars_c_out", collections.field(ars_c_record, field))
         end
         give back ars_c_out
     end
@@ -683,7 +686,7 @@ module ai_rouge_score
         _ars_guard_batch(candidate_tokens, reference_tokens_list, size, no)
         set ars_nd_records to []
         for each ars_nd_reference in reference_tokens_list
-            set ars_nd_records to push(ars_nd_records, _ars_rouge_n_pair(candidate_tokens, ars_nd_reference, size, beta))
+            append("ars_nd_records", _ars_rouge_n_pair(candidate_tokens, ars_nd_reference, size, beta))
         end
         set ars_nd_summary to _ars_summary(ars_nd_records)
         set ars_nd_overlap to 0
@@ -719,7 +722,7 @@ module ai_rouge_score
         _ars_guard_batch(candidate_tokens, reference_tokens_list, 0, yes)
         set ars_ld_records to []
         for each ars_ld_reference in reference_tokens_list
-            set ars_ld_records to push(ars_ld_records, _ars_rouge_l_pair(candidate_tokens, ars_ld_reference, beta))
+            append("ars_ld_records", _ars_rouge_l_pair(candidate_tokens, ars_ld_reference, beta))
         end
         set ars_ld_summary to _ars_summary(ars_ld_records)
         set ars_ld_lcs to 0
@@ -821,8 +824,8 @@ module ai_rouge_score
         for each ars_sc_reference in ars_sc_references
             set ars_sc_n_record to _ars_rouge_n_pair(ars_sc_candidate, ars_sc_reference, ars_sc_size, ars_sc_beta)
             set ars_sc_l_record to _ars_rouge_l_pair(ars_sc_candidate, ars_sc_reference, ars_sc_beta)
-            set ars_sc_n_records to push(ars_sc_n_records, ars_sc_n_record)
-            set ars_sc_l_records to push(ars_sc_l_records, ars_sc_l_record)
+            append("ars_sc_n_records", ars_sc_n_record)
+            append("ars_sc_l_records", ars_sc_l_record)
             set ars_sc_item to {
                 index: ars_sc_index,
                 precision: ars_sc_n_record.precision,
@@ -837,7 +840,7 @@ module ai_rouge_score
                 rouge_n: ars_sc_n_record,
                 rouge_l: ars_sc_l_record
             }
-            set ars_sc_combined to push(ars_sc_combined, ars_sc_item)
+            append("ars_sc_combined", ars_sc_item)
             set ars_sc_index to ars_sc_index + 1
         end
         set ars_sc_n_summary to _ars_summary(ars_sc_n_records)
