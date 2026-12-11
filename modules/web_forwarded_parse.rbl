@@ -664,25 +664,28 @@ module web_forwarded_parse
 
     to _wfp_hop_identifier(hop)
         if is_text(hop) then
+            if hop is "" then
+                give back nothing
+            end
             give back hop
         end
         if not is_record(hop) then
             give back nothing
         end
         set wfp_hi_identifier to _wfp_field(hop, "identifier", nothing)
-        if wfp_hi_identifier is not nothing then
+        if is_text(wfp_hi_identifier) and wfp_hi_identifier is not "" then
             return wfp_hi_identifier
         end
         set wfp_hi_value to _wfp_field(hop, "for_value", nothing)
-        if wfp_hi_value is not nothing then
+        if is_text(wfp_hi_value) and wfp_hi_value is not "" then
             return wfp_hi_value
         end
         set wfp_hi_ip to _wfp_field(hop, "for_ip", nothing)
-        if wfp_hi_ip is not nothing then
+        if is_text(wfp_hi_ip) and wfp_hi_ip is not "" then
             return wfp_hi_ip
         end
         set wfp_hi_for to _wfp_field(hop, "for", nothing)
-        if wfp_hi_for is not nothing then
+        if is_text(wfp_hi_for) and wfp_hi_for is not "" then
             return wfp_hi_for
         end
         give back nothing
