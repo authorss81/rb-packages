@@ -28,9 +28,15 @@ both the canonical `.rbl` source and the mirrored `.rb` source:
   immediately instead of propagating `NaN` through the means;
 - `predict` rejects a stray third argument when a model record or model list is
   supplied, instead of silently ignoring it;
+- every public function now rejects an argument beyond its documented arity:
+  `fit_linear` / `slope_intercept` reject a fourth argument, `predict` and
+  `r_squared` reject a fourth, and `slope` / `intercept` reject a third; an
+  explicitly passed `nothing` in an optional slot remains a valid call;
 - scalar and list prediction share an `_lr_apply_x` coefficient evaluator, so
   both paths validate x and the computed value identically while list items
-  still must be complete `[x, y]` or `{x, y}` points.
+  still must be complete `[x, y]` or `{x, y}` points;
+- the canonical `.rbl` source and the legacy `.rb` mirror are kept byte-for-byte
+  identical, so either entry point exposes the same hardened behaviour.
 
 The public API and all prior behaviour are unchanged except for the new
 malformed-call rejection. All documented input forms remain supported:
@@ -54,6 +60,23 @@ Existing suites (preserved unchanged, all passing):
 
 New Slice 3 suites:
 
+- `tests/math_linear_regression_slice3_additional_edge_test.rbl` — 12 tests:
+  empty prediction lists, model predicted fallbacks, empty/singleton point
+  containers, aliases, descending x, and stored-score recomputation.
+- `tests/math_linear_regression_slice3_arg_contract_test.rbl` — 6 tests:
+  stray-argument rejection, model plus point-list `r_squared`, malformed mixed
+  targets, and stable valid-call behaviour.
+- `tests/math_linear_regression_slice3_edge_hardening_test.rbl` — 15 tests:
+  malformed record aliases, points fields, mixed point lists, model shapes,
+  prediction arguments, and `r_squared` model payloads.
+- `tests/math_linear_regression_slice3_extra_hardening_test.rbl` — 18 tests:
+  malformed mixed numeric/point lists, point coordinate arity, empty point
+  containers, bad triple arguments, mismatched direct `r_squared` lists,
+  malformed models, noisy model consistency, and near-vertical datasets.
+- `tests/math_linear_regression_slice3_final_hardening_test.rbl` — 8 tests:
+  coefficient alias precedence, record alias precedence, recomputation from
+  `m`/`b` models, large integer offsets, constant-x rejection families,
+  uniform scalar/list prediction, and huge negative x offsets.
 - `tests/math_linear_regression_slice3_hardening_test.rbl` — 30 tests:
   - flat lines over varied x, steep and shallow two-point lines, negative zero,
     and repeated coordinates;
@@ -128,6 +151,28 @@ New Slice 3 suites:
   - list and record models predict mixed complete point targets identically;
   - point records with maximum finite coordinates fit exactly;
   - symmetric `1e150` scales keep all metadata and predictions finite.
+- `tests/math_linear_regression_slice3_stray_and_shape_test.rbl` — 9 tests:
+  - `fit_linear` / `slope_intercept` reject a fourth argument, `predict` and
+    `r_squared` reject a fourth, and `slope` / `intercept` reject a third;
+  - explicitly passing `nothing` in an optional slot remains valid for fitting,
+    prediction, and `r_squared`;
+  - record fitting prefers `{xs, ys}` over `{x, y}` and `{points}`, prefers
+    `{x, y}` lists over points, and falls back to points when the x/y aliases
+    are not lists;
+  - `r_squared` with a model and complete point records ignores a stale stored
+    score and recomputes against the model coefficients.
+- `tests/math_linear_regression_slice3_optional_and_shape_test.rbl` — 10 tests:
+  - an explicit `nothing` in every optional trailing slot stays valid for
+    fitting, prediction, `r_squared`, and the `slope` / `intercept` helpers;
+  - empty prediction lists stay empty for record, list, and numeric model
+    forms;
+  - duplicate x groups, constant y, and descending negative coordinates fit
+    exact lines while preserving caller order and sample counts;
+  - constant actual values score `1` only for a perfect fit and `0` otherwise;
+  - record models prefer `slope` / `intercept` over `m` / `b`, and all model
+    forms agree on complete point-record predictions;
+  - malformed point entries, mismatched record aliases, empty point containers,
+    and undersized or mismatched `r_squared` pairs reject through `try`/`catch`.
 
 ## Verification
 
@@ -137,4 +182,4 @@ No `[BLOCKED_BY_CORE]` findings apply. From the ops workspace:
 ops-core/verify.sh math_linear_regression target-repo
 ```
 
-exits `0` after running all 20 `.rbl` and `.rb` test files (356 tests).
+exits `0` after running all 23 `.rbl` and `.rb` test files (381 tests).

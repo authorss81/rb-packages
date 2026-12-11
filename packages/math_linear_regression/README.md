@@ -42,8 +42,10 @@ unsorted points, and two-point datasets are all handled explicitly. Malformed
 lists, records, points, models, and prediction targets fail through the normal
 `assert` / `try` / `catch` path. Slice 3 hardening adds permutation- and
 affine-invariance stress sweeps, validates that fitted means and the
-`r_squared` normalization scale stay finite, and rejects a stray third argument
-when predicting with a model. The largest axis spreads and the accumulated
+`r_squared` normalization scale stay finite, rejects a stray third argument
+when predicting with a model, and rejects any argument beyond every public
+function's documented arity while still accepting an explicit `nothing` in an
+optional slot. The large axis spreads and the accumulated
 variance/covariance terms are checked for finiteness before normalization, so
 an unrepresentable spread fails immediately instead of propagating `NaN`.
 The least-squares identities (zero residual sum and residuals orthogonal to
@@ -120,9 +122,12 @@ expect coefficients.intercept to be 0
 
 Unmatched list lengths, fewer than two points, non-numeric or non-finite
 coordinates, an empty or malformed point, a zero-variance x sequence, invalid
-models, malformed three-argument `r_squared` calls, and a model prediction with
-a stray extra argument raise a Redblue runtime error through `assert`. Tests
-exercise these cases with `try` / `catch`.
+models, malformed three-argument `r_squared` calls, and any argument beyond a
+function's documented arity raise a Redblue runtime error through `assert`.
+`fit_linear` / `slope_intercept` reject a fourth argument, `predict` and
+`r_squared` reject a fourth, and `slope` / `intercept` reject a third, while an
+explicit `nothing` in an optional slot is still accepted. Tests exercise these
+cases with `try` / `catch`.
 
 ## Attribution
 
@@ -150,9 +155,13 @@ deterministic stress files. The Slice 3 additions are
 `tests/math_linear_regression_slice3_overflow_affine_test.rbl`,
 `tests/math_linear_regression_slice3_spec_edge_test.rbl`, and
 `tests/math_linear_regression_slice3_prediction_consistency_test.rbl`. The
-newest suite, `tests/math_linear_regression_slice3_robustness_test.rbl`,
-covers explicit spread guards, subnormal magnitudes, near-maximum constants,
-huge representable offsets, and mixed model-target combinations. The
+newest suites, `tests/math_linear_regression_slice3_robustness_test.rbl`,
+`tests/math_linear_regression_slice3_stray_and_shape_test.rbl`, and
+`tests/math_linear_regression_slice3_optional_and_shape_test.rbl`, cover
+explicit spread guards, subnormal magnitudes, near-maximum constants, huge
+representable offsets, mixed model-target combinations, rejection of arguments
+beyond each public function's arity, explicit `nothing` trailing slots,
+duplicate-x and constant-y datasets, and record-alias precedence. The
 prediction-consistency suite locks the scalar-versus-list point-record contract
 and drives the largest representable finite magnitudes through fitting,
 prediction, and the coefficient of determination. The original `.rb` test file

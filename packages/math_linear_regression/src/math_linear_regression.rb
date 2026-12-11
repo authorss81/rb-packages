@@ -440,17 +440,26 @@ module math_linear_regression
         give back {slope: lr_fd_slope, intercept: lr_fd_intercept, m: lr_fd_slope, b: lr_fd_intercept, n: lr_fd_n, mean_x: lr_fd_mean_x, mean_y: lr_fd_mean_y, x_mean: lr_fd_mean_x, y_mean: lr_fd_mean_y, r_squared: lr_fd_r2, r2: lr_fd_r2, xs: xs, ys: ys, predicted: lr_fd_predicted}
     end
 
-    to fit_linear(xs, ys)
+    to fit_linear(xs, ys, extra, beyond)
+        if extra is not nothing or beyond is not nothing then
+            give back _lr_fail("fit_linear takes at most two arguments")
+        end
         set lr_fit_data to _lr_unpack(xs, ys)
         give back _lr_fit_data(lr_fit_data.xs, lr_fit_data.ys)
     end
 
-    to slope_intercept(xs, ys)
+    to slope_intercept(xs, ys, extra, beyond)
+        if extra is not nothing or beyond is not nothing then
+            give back _lr_fail("slope_intercept takes at most two arguments")
+        end
         set lr_si_data to _lr_unpack(xs, ys)
         give back _lr_fit_data(lr_si_data.xs, lr_si_data.ys)
     end
 
-    to predict(model, x, extra)
+    to predict(model, x, extra, beyond)
+        if beyond is not nothing then
+            give back _lr_fail("predict takes at most three arguments")
+        end
         if is_number(model) then
             if extra is nothing then
                 give back _lr_fail("predict(slope, intercept, x) needs an x value")
@@ -466,7 +475,10 @@ module math_linear_regression
         give back _lr_apply(lr_pr_model.slope, lr_pr_model.intercept, x)
     end
 
-    to r_squared(first, second, third)
+    to r_squared(first, second, third, beyond)
+        if beyond is not nothing then
+            give back _lr_fail("r_squared takes at most three arguments")
+        end
         if third is not nothing then
             if is_record(first) and _lr_is_model(first) then
                 set lr_rs_model to _lr_model(first)
@@ -507,6 +519,11 @@ module math_linear_regression
                     give back _lr_require_number(first.r_squared, "r_squared")
                 end
             end
+            if is_list(second) and _lr_has_points(second) then
+                set lr_rs_data to _lr_unpack(second, nothing)
+                set lr_rs_predicted to _lr_apply(lr_rs_model.slope, lr_rs_model.intercept, lr_rs_data.xs)
+                give back _lr_r2(lr_rs_data.ys, lr_rs_predicted)
+            end
             if _lr_has(first, "predicted") and is_list(second) then
                 give back _lr_r2(second, first.predicted)
             end
@@ -519,12 +536,18 @@ module math_linear_regression
         give back _lr_r2(first, second)
     end
 
-    to slope(model)
+    to slope(model, extra, beyond)
+        if extra is not nothing or beyond is not nothing then
+            give back _lr_fail("slope takes only one model argument")
+        end
         set lr_s_model to _lr_model(model)
         give back lr_s_model.slope
     end
 
-    to intercept(model)
+    to intercept(model, extra, beyond)
+        if extra is not nothing or beyond is not nothing then
+            give back _lr_fail("intercept takes only one model argument")
+        end
         set lr_i_model to _lr_model(model)
         give back lr_i_model.intercept
     end
