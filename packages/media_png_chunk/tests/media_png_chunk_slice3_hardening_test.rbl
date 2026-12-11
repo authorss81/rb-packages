@@ -64,7 +64,7 @@ test "slice3 hardening: chunk_type rejects bad input shapes and record fields"
 
     set caught to no
     try
-        P.chunk_type({type: "iHDR"})
+        P.chunk_type({type: "IHdR"})
     catch error of Runtime
         set caught to yes
     end
@@ -121,7 +121,7 @@ test "slice3 hardening: decode/read reject malformed verify_crc and bad byte lis
 
     set caught to no
     try
-        P.decode_png_chunk([0, 0, 0, 0, 73, 69, 78, 68, 0, 0, 0, 1.0], 0, no)
+        P.decode_png_chunk([0, 0, 0, 0, 73, 69, 78, 68, 0, 0, 0, 1.5], 0, no)
     catch error of Runtime
         set caught to yes
     end

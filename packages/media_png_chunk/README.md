@@ -216,3 +216,9 @@ matrix, indexed palette capacity at bit depths 2 and 4, the full tRNS compliance
 matrix, all eight legal chunk flag combinations, wrong-typed argument rejection
 across every export, and CRC-validated 703-chunk, 100-segment IDAT, and 32 KiB
 IDAT stress gates.
+
+The Slice 4 edge suite checks declared chunk lengths at the exact `2^31`
+boundary, explicit offsets and out-of-range positions, isolation of bytes after
+IEND, the full 256-entry indexed palette/tRNS capacity at 8-bit and 16-entry
+capacity at 4-bit, and corrupt IHDR/IDAT CRC handling under default, strict and
+deferred modes.

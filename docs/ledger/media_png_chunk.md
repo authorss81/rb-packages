@@ -96,12 +96,28 @@ Attribution and upstream references live in `rb.toml`.
   flag combinations with CRC reference vectors, wrong-typed argument rejection
   across every export, and a CRC-validated 703-chunk chain plus a 32 KiB IDAT
   and a 100-segment split IDAT stress gate).
+- `tests/media_png_chunk_slice2_hardening_test.rbl` — additive Slice 2
+  hardening suite (4 tests: zero-length envelope and empty-payload CRC
+  boundaries, terminal/ordering rules for duplicate PLTE, non-consecutive
+  IDAT, unknown critical chunks and post-IEND trailing bytes, IHDR dimension
+  and compression/filter/interlace limits at `2^31 - 1`, and a CRC-validated
+  602-chunk chain with a 100-segment split IDAT under deferred CRC).
+- `tests/media_png_chunk_slice4_edge_test.rbl` — additive Slice 4 edge suite
+  (6 tests: declared lengths at the exact `2^31` boundary, explicit offsets and
+  out-of-range chunk positions, post-IEND data isolation, full 256-entry
+  indexed palette/tRNS capacity at 8-bit and 16-entry capacity at 4-bit, a
+  corrupt IDAT CRC under strict and deferred modes, and a corrupt IHDR CRC
+  across default, strict and deferred header/file parsing).
+
+Two assertions in the Slice 3 hardening suite were corrected to exercise real
+failure paths: a lowercase third type byte (`IHdR`) for the reserved-bit check
+and a non-integral CRC byte (`1.5`) for byte validation.
 
 Test helper functions use a per-suite name prefix: the Redblue runtime can
 mis-resolve a local function name that is redefined across several `test`
 blocks in one file, so the tRNS suite avoids reusing `mpc_r_chunk`. This is a
 test-authoring workaround only; the package API and behaviour are unchanged.
 
-`ops-core/verify.sh media_png_chunk` runs all eleven suites and exits 0.
+`ops-core/verify.sh media_png_chunk` runs all fourteen suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
