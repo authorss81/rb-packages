@@ -710,6 +710,30 @@ module sys_cron_parse
                 give back no
             end
         end
+        if "day_of_month_star" is in keys(value) then
+            if "dom_star" is in keys(value) then
+                if value.day_of_month_star is not value.dom_star then
+                    give back no
+                end
+            else
+                set scp_ip_derived_dom_star to not value.dom_restricted
+                if value.day_of_month_star is not scp_ip_derived_dom_star then
+                    give back no
+                end
+            end
+        end
+        if "day_of_week_star" is in keys(value) then
+            if "dow_star" is in keys(value) then
+                if value.day_of_week_star is not value.dow_star then
+                    give back no
+                end
+            else
+                set scp_ip_derived_dow_star to not value.dow_restricted
+                if value.day_of_week_star is not scp_ip_derived_dow_star then
+                    give back no
+                end
+            end
+        end
         if not _scp_valid_values_array(value.second, 0, 59) then
             give back no
         end

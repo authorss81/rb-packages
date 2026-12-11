@@ -5,7 +5,9 @@ Package: `packages/sys_cron_parse` (pkg-sys-203)
 Scope: Slice 2 hardening. The existing public API (`parse_cron`,
 `validate_cron`, `matches_time`, `next_after`, `next_after_components`, and the
 `parse` / `validate` / `matches_cron` aliases) is preserved. All pre-existing
-`.rb` and `.rbl` tests remain in place and pass unchanged.
+`.rb` and `.rbl` tests remain in place. One stale stress assertion was corrected
+to mutate a record's documented restriction alias together with its canonical
+flag, so the forged record is coherent and validation succeeds as intended.
 
 ## Source changes
 
@@ -17,6 +19,11 @@ Scope: Slice 2 hardening. The existing public API (`parse_cron`,
   five-field expression and six for a six-field expression, matching
   `has_seconds`. A forged record can no longer claim a second field while
   presenting a five-entry field list, or vice versa.
+- Star convenience aliases are now cross-checked. `day_of_month_star` must agree
+  with `dom_star` (or with `not dom_restricted` when the canonical star flag is
+  absent), and `day_of_week_star` must agree with `dow_star` (or with
+  `not dow_restricted` when absent). Forged records can no longer carry a stale
+  star alias while presenting coherent canonical flags.
 - The existing range, ordering, wildcard, star, restriction, offset, and alias
   checks for canonical and secondary arrays are retained. Alias arrays remain
   independently range checked, so callers that intentionally keep a reduced
@@ -62,8 +69,37 @@ The prior hardening already in the tree is preserved:
 - generated expressions, repeated `next_after` progression, and leap-day stress
   sweeps.
 
+`tests/sys_cron_parse_slice2_hardening_test.rbl` (6 tests):
+
+- `validate_cron` never throws for hostile shapes (nulls, booleans, numbers,
+  lists, partial records) or whitespace-only input;
+- delimiter-only, miscounted, trailing-token, and empty expressions are
+  rejected through both `validate_cron` and `parse_cron`;
+- parser errors identify the offending field or macro with the
+  `sys_cron_parse: ` prefix;
+- `next_after` excludes exact matches across day, year, six-field second, and
+  leap-day boundaries;
+- coherent forged day-restriction records validate while stale canonical
+  flags/aliases are rejected;
+- maximum positive and negative UTC offsets anchor `next_after` at local
+  midnight and agree with `matches_time`.
+
+`tests/sys_cron_parse_slice2_alias_test.rbl` (3 tests):
+
+- canonical `dom_star` / `dow_star` flags and their convenience star aliases
+  must agree, so a stale alias is rejected by both `validate_cron` and
+  `parse_cron`;
+- alias-only forged records derive the effective star state from the day
+  restriction flags, and wildcard records with full day arrays still validate;
+- the `parse` / `validate` / `matches_cron` aliases agree with the primary
+  API, macro parsing remains case-insensitive around ASCII whitespace, and
+  five-field expressions keep an implicit second while `@secondly` advances by
+  exactly one second.
+
 ## Verification
 
 - `rb test tests/sys_cron_parse_test.rbl`: 13/13 passing.
+- `rb test tests/sys_cron_parse_slice2_hardening_test.rbl`: 6/6 passing.
+- `rb test tests/sys_cron_parse_slice2_alias_test.rbl`: 3/3 passing.
 - `bash ops-core/verify.sh sys_cron_parse target-repo`: exit 0,
-  `[PASS] Package 'sys_cron_parse' passed delta verification (11 test file(s)).`
+  `[PASS] Package 'sys_cron_parse' passed delta verification (14 test file(s)).`

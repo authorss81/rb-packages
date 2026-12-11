@@ -117,7 +117,9 @@ test "slice2 stress: repeated validation of forged records is stable"
         set parsed.minute to [index % 60]
         if index % 2 is 0 then
             set parsed.dom_star to no
+            set parsed.day_of_month_star to no
             set parsed.dom_restricted to yes
+            set parsed.day_of_month_restricted to yes
         end
         if index % 3 is 0 then
             set parsed.utc_offset to 330
