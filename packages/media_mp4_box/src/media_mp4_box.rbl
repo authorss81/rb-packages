@@ -413,7 +413,7 @@ module media_mp4_box
                     give back mmb_bt_record_type
                 end
                 if is_list(mmb_bt_record_type) then
-                    give back bytes.text(_mmb_input(mmb_bt_record_type, "box type"))
+                    give back _mmb_type_text(_mmb_input(mmb_bt_record_type, "box type"))
                 end
                 _mmb_fail("box record type must be text or a list of four byte values")
             end
@@ -431,14 +431,14 @@ module media_mp4_box
             _mmb_fail("box type source must be text, a list of byte values, or a parsed box record")
         end
         if offset is nothing and length(mmb_bt_data) is 4 then
-            give back bytes.text(mmb_bt_data)
+            give back _mmb_type_text(mmb_bt_data)
         end
         set mmb_bt_start to _mmb_index(offset, "offset", 0)
         set mmb_bt_type_offset to mmb_bt_start + 4
         if mmb_bt_type_offset + 4 > length(mmb_bt_data) then
             _mmb_fail("box type field is truncated at byte " + to_text(mmb_bt_type_offset))
         end
-        give back bytes.text(_mmb_slice(mmb_bt_data, mmb_bt_type_offset, mmb_bt_type_offset + 4))
+        give back _mmb_type_text(_mmb_slice(mmb_bt_data, mmb_bt_type_offset, mmb_bt_type_offset + 4))
     end
 
     to _mmb_validate_failure(message, strict)

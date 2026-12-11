@@ -84,7 +84,7 @@ never read past the buffer.
   trailing size-zero siblings, empty payload boxes, and exact unsigned 64-bit
   end-offset boundaries.
 
-`tests/media_mp4_box_hardening_test.rbl` — 10 additional boundary tests:
+`tests/media_mp4_box_hardening_test.rbl` — 13 additional boundary tests:
 
 - `validate_box_size` rejects size-zero boxes whose parent boundary leaves less
   room than the header, while still accepting an exact header's worth of room.
@@ -104,6 +104,10 @@ never read past the buffer.
   reading only that child's byte range.
 - Full-box child iteration skips the version/flags word and stops at the parent
   end offset.
+- Standard, largesize, and nested boxes are parsed and iterated correctly when
+  they begin at a nonzero offset, with a file tail beyond the parent ignored.
+- `box_type` uses the same non-UTF-8 hex fallback as header parsing for raw
+  buffers, offsets, byte lists, records, and parsed box records.
 
 ## Verification
 
