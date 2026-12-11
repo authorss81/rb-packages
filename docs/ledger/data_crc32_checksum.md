@@ -64,6 +64,48 @@ Source (`src/data_crc32_checksum.rb`, mirrored through the
 - `bash ops-core/verify.sh data_crc32_checksum` (run from the ops root): exit 0.
 - `rb lint` passes for the source and all test files.
 
+## Slice 2 hardening (pkg-data-238)
+
+Slice 2 preserves every public API and all 47 existing tests. The canonical
+source `src/data_crc32_checksum.rbl` and the compatibility source
+`src/data_crc32_checksum.rb` remain byte-for-byte identical, pure Redblue with
+no FFI, native shims, external processes, placeholders, or TODOs.
+
+The existing source already contains the Slice 2 error-path and input-boundary
+hardening: split type checks before numeric comparisons, strict byte and
+algorithm validation, sanitized unknown-algorithm errors, a 32,768-byte
+per-call cap, exact `2^53 - 1` state-length limits, duplicate option rejection,
+and strict expected-checksum parsing. No production behavior was changed in
+this slice.
+
+New canonical `.rbl` coverage in
+`tests/data_crc32_checksum_slice2_hardening_test.rbl` (15 tests):
+
+- NUL, escape, Latin-1, and emoji specification vectors for both CRC families;
+- zero-filled, descending, and all-256-byte lookup-table coverage, including
+  per-byte streaming and hexadecimal verification;
+- multi-byte UTF-8 streaming at every character boundary and a four-way split
+  containing NUL and emoji bytes with exact state lengths;
+- running-checksum composition through `crc32_hex` with style and algorithm in
+  either optional text position, including exact decimal initials;
+- whitespace, `0X`, leading-zero, decimal, numeric, and reversed-argument
+  `crc32_verify` forms plus empty-input boundary expectations;
+- a malformed-expectation matrix that never raises and never matches;
+- exact decimal state metadata, missing-length records, and damaged values,
+  lengths, algorithms, or missing record fields;
+- 64-character algorithm names with surrounding whitespace and rejection at 65;
+- one-shot argument permutations for `crc32_update`;
+- expanded IEEE and Castagnoli catalogue aliases with case and whitespace
+  normalization;
+- duplicate algorithm and duplicate initial option rejection;
+- malformed byte lists across every data-consuming API and decimal-byte
+  equivalence;
+- caller-list and streaming-state immutability;
+- a 32,769-byte payload streamed across the one-shot cap for both algorithms.
+
+Verification: `rb test` for all four files is 62/62 passing, and
+`ops-core/verify.sh data_crc32_checksum` exits 0.
+
 ## Known limitation (non-blocking)
 
 The 32,000,000-step VM budget remains a core limit for heavy linear hashing;
