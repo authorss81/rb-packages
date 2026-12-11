@@ -1,0 +1,133 @@
+// Tests for the web_accept_language package.
+
+test "parse_quality accepts valid qvalues with bounded precision"
+    import web_accept_language as L
+    expect L.parse_quality("1") to be 1000
+    expect L.parse_quality("1.0") to be 1000
+    expect L.parse_quality("1.000") to be 1000
+    expect L.parse_quality("0") to be 0
+    expect L.parse_quality("0.0") to be 0
+    expect L.parse_quality("0.5") to be 500
+    expect L.parse_quality("0.001") to be 1
+    expect L.parse_quality("0.999") to be 999
+    expect L.parse_quality(" 0.7 ") to be 700
+end
+
+test "parse_quality rejects invalid qvalues"
+    import web_accept_language as L
+    expect L.parse_quality("1.001") to be -1
+    expect L.parse_quality("2") to be -1
+    expect L.parse_quality("-1") to be -1
+    expect L.parse_quality("0.0001") to be -1
+    expect L.parse_quality("abc") to be -1
+    expect L.parse_quality("") to be -1
+    expect L.parse_quality("1.") to be -1
+    expect L.parse_quality(".5") to be -1
+end
+
+test "normalize_language_tag lowercases and validates"
+    import web_accept_language as L
+    expect L.normalize_language_tag("en-US") to be "en-us"
+    expect L.normalize_language_tag("  FR  ") to be "fr"
+    expect L.normalize_language_tag("*") to be "*"
+    expect L.normalize_language_tag("zh-Hant-TW") to be "zh-hant-tw"
+    expect L.normalize_language_tag("") to be ""
+    expect L.normalize_language_tag("en_") to be ""
+    expect L.normalize_language_tag("-en") to be ""
+    expect L.normalize_language_tag("en-") to be ""
+    expect L.normalize_language_tag("123") to be ""
+end
+
+test "matches_language supports RFC 4647 prefix fallback and wildcard"
+    import web_accept_language as L
+    expect L.matches_language("en", "en-US") to be yes
+    expect L.matches_language("en-us", "en-US") to be yes
+    expect L.matches_language("en-us", "en") to be no
+    expect L.matches_language("*", "fr") to be yes
+    expect L.matches_language("*", "*") to be no
+    expect L.matches_language("fr", "fr-ca") to be yes
+    expect L.matches_language("fr-ca", "fr") to be no
+    expect L.matches_language("en", "eng") to be no
+end
+
+test "parse_accept_language parses q ordering and defaults"
+    import web_accept_language as L
+    set parsed to L.parse_accept_language("fr;q=0.5, en;q=0.9, de")
+    expect length(parsed) to be 3
+    expect parsed[0].tag to be "fr"
+    expect parsed[0].q to be 500
+    expect parsed[1].tag to be "en"
+    expect parsed[1].q to be 900
+    expect parsed[2].tag to be "de"
+    expect parsed[2].q to be 1000
+end
+
+test "parse_accept_language skips malformed entries and rejects bad q"
+    import web_accept_language as L
+    set parsed to L.parse_accept_language("en;q=2, fr;q=0.5, bad_!tag, de;q=abc, es;q=0.8")
+    expect length(parsed) to be 2
+    expect parsed[0].tag to be "fr"
+    expect parsed[1].tag to be "es"
+end
+
+test "parse_accept_language handles duplicates and header label"
+    import web_accept_language as L
+    set parsed to L.parse_accept_language("Accept-Language: en;q=0.4, en;q=0.8, fr;q=0.8")
+    expect length(parsed) to be 3
+    expect parsed[0].tag to be "en"
+    expect parsed[0].q to be 400
+    expect parsed[1].tag to be "en"
+    expect parsed[1].q to be 800
+    expect parsed[2].tag to be "fr"
+end
+
+test "rank_languages sorts by q then specificity then original order"
+    import web_accept_language as L
+    set parsed to L.parse_accept_language("en;q=0.8, en-US;q=0.8, fr;q=0.9, de;q=0.8")
+    set ranked to L.rank_languages(parsed)
+    expect ranked[0].tag to be "fr"
+    expect ranked[1].tag to be "en-us"
+    expect ranked[2].tag to be "en"
+    expect ranked[3].tag to be "de"
+end
+
+test "best_match picks en-US for available en,fr given fr;q=0.5, en;q=0.9"
+    import web_accept_language as L
+    expect L.best_match("fr;q=0.5, en;q=0.9", ["en", "fr"]) to be "en"
+    expect L.best_match("fr;q=0.5, en;q=0.9", ["en-US", "fr"]) to be "en-US"
+end
+
+test "best_match applies q ordering with stable ties and wildcard"
+    import web_accept_language as L
+    expect L.best_match("da, en-gb;q=0.8, en;q=0.7", ["en-gb", "en"]) to be "en-gb"
+    expect L.best_match("*, fr;q=0", ["de", "fr"]) to be "de"
+    expect L.best_match("fr;q=0, *;q=0.1", ["fr", "de"]) to be "de"
+end
+
+test "best_match uses RFC 4647 prefix fallback and case-insensitive tags"
+    import web_accept_language as L
+    expect L.best_match("en-US,en;q=0.9", ["en", "en-GB"]) to be "en"
+    expect L.best_match("zh-Hant-TW,zh;q=0.8", ["zh", "zh-Hant"]) to be "zh"
+    expect L.best_match("zh-Hant-TW,zh;q=0.8", ["zh-Hant", "zh"]) to be "zh-Hant"
+    expect L.best_match("EN-us", ["en-US", "fr"]) to be "en-US"
+end
+
+test "best_match returns empty on no match or invalid input"
+    import web_accept_language as L
+    expect L.best_match("fr;q=0.5", ["de", "es"]) to be ""
+    expect L.best_match("", ["en"]) to be ""
+    expect L.best_match("en", []) to be ""
+    expect L.best_match("en", "en") to be ""
+end
+
+test "parse_accept_language enforces header length limit"
+    import web_accept_language as L
+    set long to "en"
+    set i to 0
+    while i < 9000
+        set long to long + "a"
+        set i to i + 1
+    end
+    set parsed to L.parse_accept_language(long)
+    expect length(parsed) to be 0
+end
