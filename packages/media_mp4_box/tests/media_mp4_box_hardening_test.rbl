@@ -336,3 +336,70 @@ test "read_full_box accepts a size-zero box and clamps oversized parent limits"
     expect box.end_offset to be 12
     expect box.payload_size to be 4
 end
+
+test "huge parent limits clamp to the supplied buffer instead of overflowing"
+    import media_mp4_box to M
+    set max to decimal.from_text("18446744073709551615")
+    set data to [0, 0, 0, 0, 102, 114, 101, 101, 1, 2, 3, 4]
+    set box to M.parse_box_header(data, 0, max)
+    expect box.extends_to_end to be yes
+    expect box.size to be 12
+    expect box.end_offset to be 12
+    expect box.payload_size to be 4
+    set boxes to M.iter_boxes(data, 0, max)
+    expect length(boxes) to be 1
+    expect boxes[0].type to be "free"
+    expect boxes[0].end_offset to be 12
+    set full to M.read_full_box([0, 0, 0, 0, 102, 114, 101, 101, 1, 0, 0, 5], 0, max)
+    expect full.version to be 1
+    expect full.flags to be 5
+    expect full.end_offset to be 12
+end
+
+test "box_type accepts a bare four-byte type with an explicit zero offset"
+    import media_mp4_box to M
+    expect M.box_type("ftyp", 0) to be "ftyp"
+    expect M.box_type([102, 116, 121, 112], 0) to be "ftyp"
+    expect M.box_type("mdat", decimal.from_text("0")) to be "mdat"
+end
+
+test "validate_box_size rejects a parent end above the unsigned 64-bit range"
+    import media_mp4_box to M
+    set too_big to decimal.from_text("18446744073709551616")
+    expect M.validate_box_size(16, 8, too_big) to be no
+    expect M.validate_box_size(0, 8, too_big, 0) to be no
+    expect M.validate_box_size(decimal.from_text("8"), 8, too_big, decimal.from_text("8")) to be no
+    set caught to no
+    try
+        M.validate_box_size(16, 8, too_big, 0, yes)
+    catch mmb_problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "parent limits reject negative and fractional values without reading"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 8, 102, 114, 101, 101]
+    set caught to no
+    try
+        M.parse_box_header(data, 0, 0 - 1)
+    catch mmb_problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        M.parse_box_header(data, 0, 0.5)
+    catch mmb_problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        M.iter_boxes(data, 0, 0.5)
+    catch mmb_problem
+        set caught to yes
+    end
+    expect caught to be yes
+end

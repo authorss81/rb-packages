@@ -240,11 +240,17 @@ module media_mp4_box
         if end_value is nothing then
             give back mmb_lm_length
         end
-        set mmb_lm_limit to _mmb_index(end_value, "end", mmb_lm_length)
-        if mmb_lm_limit > mmb_lm_length then
+        set mmb_lm_end to _mmb_whole_decimal(end_value, "end")
+        if mmb_lm_end < _mmb_zero then
+            _mmb_fail("end must not be negative")
+        end
+        // Parent limits larger than the supplied buffer (including full
+        // unsigned 64-bit values) simply clamp to the buffer end; they are
+        // never treated as an invitation to read past the input.
+        if mmb_lm_end > decimal.from_number(mmb_lm_length) then
             give back mmb_lm_length
         end
-        give back mmb_lm_limit
+        give back decimal.to_number(mmb_lm_end)
     end
 
     to _mmb_parse_header(data, start, limit)
@@ -430,7 +436,7 @@ module media_mp4_box
         else
             _mmb_fail("box type source must be text, a list of byte values, or a parsed box record")
         end
-        if offset is nothing and length(mmb_bt_data) is 4 then
+        if length(mmb_bt_data) is 4 and _mmb_index(offset, "offset", 0) is 0 then
             give back _mmb_type_text(mmb_bt_data)
         end
         set mmb_bt_start to _mmb_index(offset, "offset", 0)
@@ -540,6 +546,9 @@ module media_mp4_box
             end
             if mmb_val_parent < _mmb_zero then
                 give back _mmb_validate_failure("parent end must not be negative", mmb_val_strict)
+            end
+            if mmb_val_parent > _mmb_u64_max then
+                give back _mmb_validate_failure("parent end does not fit in 64 unsigned bits", mmb_val_strict)
             end
             if mmb_val_parent < mmb_val_offset then
                 give back _mmb_validate_failure("parent end is before the box offset", mmb_val_strict)
