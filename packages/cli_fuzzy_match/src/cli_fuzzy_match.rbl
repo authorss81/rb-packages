@@ -41,6 +41,15 @@ module cli_fuzzy_match
         if character is "ß" or character is "ẞ" then
             give back "ss"
         end
+        if character is "İ" then
+            give back "i\u0307"
+        end
+        if character is "K" then
+            give back "k"
+        end
+        if character is "Å" then
+            give back "å"
+        end
         if character is "ς" then
             give back "σ"
         end

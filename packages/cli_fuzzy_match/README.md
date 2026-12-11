@@ -111,8 +111,10 @@ fold mappings in Unicode `CaseFolding.txt`. Common expansions are supported,
 including `ß`/`ẞ` to `ss`, final sigma `ς` to `σ`, long s `ſ` to `s`, the
 common Latin ligatures, the Armenian ligatures, Greek symbol variants such as
 `ϐ` to `β` and `ϵ` to `ε`, and combining forms such as `ẖ` to `h` plus a
-combining macron below. Titlecase and uppercase characters are folded through
-their lowercase form. The expansion table is intentionally finite; it does not
+combining macron below. Turkish dotted capital `İ` folds to `i` plus a
+combining dot above, and the Kelvin (`K`) and Angstrom (`Å`) signs fold to
+`k` and `å`. Titlecase and uppercase characters are folded through their
+lowercase form. The expansion table is intentionally finite; it does not
 implement every mapping in Unicode `CaseFolding.txt`. Reported positions always
 refer to the original candidate, so matching an expanded character such as `ß`
 reports the byte offset of that one original character.
