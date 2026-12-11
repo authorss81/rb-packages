@@ -155,3 +155,31 @@ test "raw byte lists and arbitrary bytes always return a structured status"
         expect headers.status is "complete" or headers.status is "partial" or headers.status is "error" to be yes
     end
 end
+
+test "the first colon terminates the header name and colons in values are data"
+    import web_httparse to H
+    set parsed to H.parse_headers("Bad:Name: value\r\nX-Url: http://example.test:8080/a:b\r\n\r\n")
+    expect parsed.status to be "complete"
+    expect parsed.count to be 2
+    expect parsed.headers[0].name to be "Bad"
+    expect parsed.headers[0].value to be "Name: value"
+    expect parsed.headers[1].value to be "http://example.test:8080/a:b"
+    expect H.validate_token("Bad:Name") to be no
+    expect H.parse_headers(": value\r\n\r\n").error_code to be "invalid_header_name"
+    expect H.parse_headers("Bad : value\r\n\r\n").error_code to be "invalid_header_name"
+    expect H.parse_headers("Bad\t: value\r\n\r\n").error_code to be "invalid_header_name"
+end
+
+test "invalid method tokens and LF only message framing stay structured"
+    import web_httparse to H
+    expect H.parse_request_line("GE:T / HTTP/1.1\r\n").error_code to be "invalid_method"
+    expect H.parse_request_line("GET@ / HTTP/1.1\r\n").error_code to be "invalid_method"
+    set message to "GET / HTTP/1.1\nHost: x\nX: y\n\n"
+    set request to H.parse_request_line(message)
+    expect request.status to be "complete"
+    expect request.consumed to be 15
+    set headers to H.parse_headers(message)
+    expect headers.status to be "complete"
+    expect headers.count to be 2
+    expect headers.consumed to be length(message)
+end

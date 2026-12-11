@@ -67,4 +67,6 @@ request/status prefix skipping in `parse_headers`, empty and high-byte header
 names, obs-text and HTAB values, multi-line obs-fold merging, zero/exact/negative
 header limits, separator rejection across the full RFC token grammar,
 case-insensitive duplicate lookup, truncated-input classification, and raw byte
-lists that must never raise.
+lists that must never raise. It also pins the first-colon header-name boundary
+(colons remain legal data in values while tokens reject them) and combines
+invalid-method and LF-only full-message checks.
