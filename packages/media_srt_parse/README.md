@@ -57,7 +57,8 @@ expect cues[1].lines to be ["Second line"]
 The parser accepts:
 
 - an optional UTF-8 BOM;
-- LF, CRLF, or CR line endings;
+- LF, CRLF, CR, NEL, line separator, paragraph separator, vertical tab, or
+  form feed line endings;
 - an optional sequence number for each cue;
 - comma or dot fractional separators;
 - one, two, or three fractional digits, scaled to milliseconds;
@@ -189,13 +190,18 @@ Run the package tests from this directory:
 ```bash
 rb test tests/media_srt_parse_test.rbl
 rb test tests/media_srt_parse_test.rb
+rb test tests/media_srt_parse_slice2_hardening_test.rbl
+rb test tests/media_srt_parse_slice2_edge_test.rbl
+rb test tests/media_srt_parse_slice2_edge_followup_test.rbl
 rb test tests/media_srt_parse_slice3_malformed_test.rbl
 rb test tests/media_srt_parse_slice3_spec_test.rbl
 rb test tests/media_srt_parse_slice3_stress_test.rbl
 ```
 
-The Slice 3 suites add malformed-input matrices for every public entry point,
-specification-width and round-trip checks for timestamps, alias and option
-precedence coverage, Unicode and line-ending normalization probes, and
-deterministic 2,500-cue, 2,000-cue, nested-track, and generated timestamp
-stress cases.
+The Slice 2 and Slice 3 suites add malformed-input matrices for every public
+entry point, specification-width and round-trip checks for timestamps, alias
+and option precedence coverage, separator-free cue sequences, Unicode and
+line-ending normalization probes (including vertical tab and form feed),
+control-separator injection rejection, and deterministic 2,500-cue, 2,000-cue,
+nested-track, separator-free 400-cue, control-separator 250-cue, and generated
+timestamp stress cases.

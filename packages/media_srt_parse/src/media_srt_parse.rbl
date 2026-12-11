@@ -108,6 +108,8 @@ module media_srt_parse
     to _msp_normalize_newlines(value)
         set msp_nn_out to text.replace(value, "\r\n", "\n")
         set msp_nn_out to text.replace(msp_nn_out, "\r", "\n")
+        set msp_nn_out to text.replace(msp_nn_out, "\u000b", "\n")
+        set msp_nn_out to text.replace(msp_nn_out, "\u000c", "\n")
         set msp_nn_out to text.replace(msp_nn_out, MSP_NEL, "\n")
         set msp_nn_out to text.replace(msp_nn_out, MSP_LINE_SEPARATOR, "\n")
         set msp_nn_out to text.replace(msp_nn_out, MSP_PARAGRAPH_SEPARATOR, "\n")
@@ -353,7 +355,8 @@ module media_srt_parse
     end
     to _msp_make_cue(index, start_ms, end_ms, cue_text, settings)
         set msp_mc_lines to _msp_split_text_lines(cue_text)
-        give back {index: index, start: start_ms, end_ms: end_ms, start_ms: start_ms, start_time: format_timestamp(start_ms), end_time: format_timestamp(end_ms), duration_ms: end_ms - start_ms, text: cue_text, lines: msp_mc_lines, settings: settings}
+        set msp_mc_text to text.join(msp_mc_lines, "\n")
+        give back {index: index, start: start_ms, end_ms: end_ms, start_ms: start_ms, start_time: format_timestamp(start_ms), end_time: format_timestamp(end_ms), duration_ms: end_ms - start_ms, text: msp_mc_text, lines: msp_mc_lines, settings: settings}
     end
     to _msp_first_space(value)
         set msp_fsp_space to text.index_of(value, " ")

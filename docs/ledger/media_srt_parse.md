@@ -188,3 +188,61 @@ SubRip parsing and serialization semantics remain modelled on the npm `srt`
 package (MIT) and go-astisub (MIT), as recorded in `rb.toml`. This package is an
 original pure Redblue implementation with no copied upstream source code and no
 FFI shims.
+
+---
+
+# media_srt_parse — Slice 2 Edge Follow-Up (pkg-media-213)
+
+Scope: auto-remediated hardening pass. Every existing public API and test file
+is preserved. The pass adds regression coverage, makes the line-separator
+handling consistent, and documents the result.
+
+## Source changes
+
+- `_msp_normalize_newlines` now treats vertical tab (`U+000B`) and form feed
+  (`U+000C`) as line separators. `_msp_has_line_break` already rejected them in
+  cue settings, so input documents and cue text now recognize the same set of
+  line separators instead of passing those control characters through verbatim.
+- `_msp_make_cue` now stores the normalized text produced by
+  `_msp_split_text_lines`, so `parse_srt`, `shift_timing`, and `merge_cues`
+  all return the documented `text` shape (lines joined by `\n`) rather than
+  retaining CR, NEL, U+2028, U+2029, vertical tab, or form feed bytes. The
+  `lines` field was already normalized; this makes `text` consistent with it.
+- Blank-line injection through control separators remains rejected in
+  `format_srt`, `shift_timing`, and `merge_cues`.
+
+No public function signatures, return shapes, or documented valid inputs were
+removed.
+
+## Tests
+
+- `tests/media_srt_parse_slice2_edge_test.rbl` — 8 tests:
+  separator-free indexed cues with padded/zero indexes and empty text;
+  tab/space tolerance around the timing arrow plus whitespace-tolerant
+  `parse_timestamp` fields; default/`nothing` format options and unrelated
+  option keys; merge chains that retain the first non-empty settings and
+  de-duplicate repeated text; nested tracks with empty tracks around real
+  cues; fully negative shift clamping and timestamp/`ms` offsets; trailing or
+  leading cue-text newlines, blank line lists, vertical-tab/form-feed
+  settings, non-integer indexes, and whitespace orphan blocks all rejected
+  with catchable errors; and a deterministic 400-cue separator-free
+  format/parse round trip.
+- `tests/media_srt_parse_slice2_edge_followup_test.rbl` — 4 tests:
+  vertical-tab and form-feed input documents with BOM and blank separators;
+  control separators normalized through `parse_srt`, `format_srt`,
+  `shift_timing`, and `merge_cues`; blank-line injection attempts through
+  control separators rejected with catchable errors in all three writers; and
+  a deterministic 250-cue round trip for each control separator.
+
+## Verification
+
+- `rb test tests/media_srt_parse_slice2_edge_test.rbl`: 8/8 passing, exit 0.
+- `rb test tests/media_srt_parse_slice2_edge_followup_test.rbl`: 4/4 passing,
+  exit 0.
+- `rb lint tests/media_srt_parse_slice2_edge_test.rbl`: exit 0.
+- `rb lint tests/media_srt_parse_slice2_edge_followup_test.rbl`: exit 0.
+- `rb lint src/media_srt_parse.rbl`: exit 0.
+- `bash ops-core/verify.sh media_srt_parse target-repo`: exit 0,
+  `[PASS] Package 'media_srt_parse' passed delta verification (8 test file(s)).`
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
