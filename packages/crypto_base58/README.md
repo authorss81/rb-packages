@@ -198,7 +198,9 @@ layouts. An agent-hardening suite covers bytes-mode round trips, caller-list
 immutability, end-position alphabet errors, and alias/auto-mode consistency,
 while a boundary-vector suite pins 169 independently generated Python Base58
 and Base58Check references across chunk/limb seams, leading-zero widths,
-all-zero runs, and all-`0xFF` runs.
+all-zero runs, and all-`0xFF` runs. A property suite verifies canonical
+re-encoding stability, validator/decode agreement, and exhaustive checksum
+tampering across varied lengths and leading-zero layouts.
 
 ```sh
 rb test packages/crypto_base58/tests/crypto_base58_test.rb
@@ -217,5 +219,6 @@ rb test packages/crypto_base58/tests/crypto_base58_slice2_limits_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_adversarial_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_agent_hardening_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_boundary_vectors_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_property_test.rbl
 ops-core/verify.sh crypto_base58
 ```

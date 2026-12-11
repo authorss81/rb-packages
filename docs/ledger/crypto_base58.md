@@ -112,6 +112,10 @@ Canonical `.rbl` suites:
   independently generated Python Base58 and Base58Check references spanning
   chunk/limb seams, leading-zero layouts, all-zero runs, and all-`0xFF` runs,
   plus exact leading-`1` zero widths over a 0–40 byte sweep.
+- `tests/crypto_base58_slice2_property_test.rbl` (3 tests): canonical
+  re-encoding stability and validator/decode agreement over lengths 0–96 with
+  leading-zero prefixes 0–8, plus exhaustive checksum-region tampering for
+  Base58Check values with empty, leading-zero, and varied payloads.
 
 One malformed hardening vector (`[0OIl]`) was corrected to the quoted string
 `["0OIl"]` so the file parses and the intended hostile-container assertion
@@ -143,11 +147,12 @@ rb test packages/crypto_base58/tests/crypto_base58_slice2_limits_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_adversarial_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_agent_hardening_test.rbl
 rb test packages/crypto_base58/tests/crypto_base58_slice2_boundary_vectors_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_slice2_property_test.rbl
 ops-core/verify.sh crypto_base58 "$PWD/target-repo"
 ```
 
-Result: 105 tests total (31 original + 74 canonical `.rbl` tests across 15
-files), all passing; delta verification exits 0 over 16 test files. No
+Result: 108 tests total (31 original + 77 canonical `.rbl` tests across 16
+files), all passing; delta verification exits 0 over 17 test files. No
 `[BLOCKED_BY_CORE]` items were encountered.
 
 ## Attribution
