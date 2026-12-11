@@ -296,3 +296,114 @@ All prior `.rb` and `.rbl` suites are preserved unchanged and continue to pass.
 - `rb lint` is clean on the canonical source, the `.rb` mirror and the new
   suite.
 - Source and mirror are byte-for-byte identical.
+
+# sys_utf8_truncate — Slice 2 Auto-Remediation (pkg-sys-215)
+
+Package: `packages/sys_utf8_truncate` (pkg-sys-215)
+Concept: `sys_sys_utf8_truncate`
+
+Scope: re-run the delta gate against the already hardened Slice 2/Slice 3
+package, confirm every existing API and suite still passes, and add one more
+canonical `.rbl` edge-case suite without deleting or weakening any existing
+code, manifest, README contract or test. No `[BLOCKED_BY_CORE]` items were
+encountered.
+
+## Changes
+
+- No source changes were required: `src/sys_utf8_truncate.rbl` and its `.rb`
+  mirror already satisfy the acceptance contract, including byte-safe
+  truncation, grapheme-aware width limits, keycap restriction, presentation
+  selectors, dangling-joiner trimming and package-prefixed error paths.
+- Added `tests/sys_utf8_truncate_slice2_autoremediation_test.rbl` (6 tests):
+  - text/emoji presentation selectors and keycaps across `char_width`,
+    `str_width`, `truncate_width` and `truncate_bytes`, including U+FE0E on a
+    valid keycap base;
+  - whole-number float code points compared against their encoded text widths,
+    plus U+10FFFF and noncharacter byte/width boundaries;
+  - leading zero-width marks, ZWSP/ZWNJ, CRLF, NUL and non-emoji joiners
+    staying prefix-safe under both truncation paths;
+  - wide text joined by a non-emoji ZWJ never merging clusters, with trailing
+    joiners trimmed and internal joiners preserved;
+  - package-prefixed catchable runtime errors for hostile text, code-point and
+    limit shapes, followed by valid calls to prove state is clean;
+  - a deterministic 1,000-sample three-scalar cross-product asserting prefix,
+    width-bound, byte-bound, UTF-8 round-trip, no-dangling-joiner and
+    idempotence laws.
+
+## Verification
+
+- `bash ops-core/verify.sh sys_utf8_truncate target-repo`: exit 0,
+  `[PASS] Package 'sys_utf8_truncate' passed delta verification (22 test file(s)).`
+- All prior `.rb` and `.rbl` suites remain unchanged and pass; the new suite
+  passes 6/6. No FFI shims, placeholders, native extensions or external
+  processes were introduced.
+- `rb lint` and `rb format --check` are clean on the new suite; the canonical
+  source still lints clean and `src/sys_utf8_truncate.rb` remains a
+  byte-for-byte mirror of `src/sys_utf8_truncate.rbl`.
+
+# sys_utf8_truncate — Slice 2 Format-Control Hardening (pkg-sys-215)
+
+Package: `packages/sys_utf8_truncate` (pkg-sys-215)
+Concept: `sys_sys_utf8_truncate`
+
+Scope: close remaining wcwidth gaps for Unicode format-control scalars while
+preserving every existing API, manifest, README contract, `.rb` mirror and test
+suite. No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Source change
+
+- Cross-checked `SUT_ZERO_RANGES` against the Unicode `Mn`, `Mc`, `Me` and `Cf`
+  categories. The table already covered the combining-mark and most format
+  ranges, but seven format-control ranges fell outside it and were measured as
+  one column.
+- Added the missing zero-width format-control ranges to both
+  `src/sys_utf8_truncate.rbl` and its byte-for-byte `.rb` mirror:
+  - U+0600–U+0605 ARABIC NUMBER SIGN through ARABIC FOUR DOTS BELOW;
+  - U+06DD ARABIC END OF AYAH;
+  - U+070F SYRIAC ABBREVIATION MARK;
+  - U+0890–U+0891 ARABIC POUND MARK ABOVE/BELOW;
+  - U+08E2 ARABIC DISPUTED END OF AYAH;
+  - U+110BD KAITHI NUMBER SIGN;
+  - U+110CD KAITHI NUMBER SIGN ABOVE.
+- These scalars are now zero width, count as one scalar and keep their UTF-8
+  bytes. Because they sit in the zero table, they also behave as cluster
+  extenders, so they stay attached to a preceding narrow or wide base and are
+  never split by width truncation.
+- Existing soft-hyphen, Syriac, Arabic combining-mark, emoji, keycap, flag,
+  joiner-trimming and error-path behaviour is unchanged. The range table stays
+  sorted with no duplicate entries, so binary lookup remains valid.
+
+## Tests
+
+New suite `tests/sys_utf8_truncate_slice2_format_control_edge_test.rbl`
+(5 tests, all passing):
+
+- every newly covered format control is zero width as text and as a numeric
+  code point, counts as one scalar, preserves its byte length, survives a zero
+  width limit as empty, and is returned whole at positive limits;
+- format controls stay attached to Arabic, CJK-wide and emoji bases without
+  widening them; zero-width-only prefixes remain prefix-safe;
+- a mixed control/Arabic/CJK/emoji/flag catalog is swept at every byte limit
+  and across width limits, checking prefix, width-bound, UTF-8 round-trip,
+  no-dangling-joiner and idempotence laws;
+- oversized whole-number limits and whole-number float limits clamp to the
+  whole input, while float code points and control-only strings stay zero
+  width;
+- hostile negative/fractional limits and out-of-range code points still raise
+  package-prefixed catchable errors, with valid calls proving clean state.
+
+All prior `.rb` and `.rbl` suites are preserved unchanged and continue to pass.
+
+## Verification
+
+- `bash ops-core/verify.sh sys_utf8_truncate target-repo`: exit 0,
+  `[PASS] Package 'sys_utf8_truncate' passed delta verification (23 test file(s)).`
+- The new suite passes 5/5; all prior suites remain unchanged and pass.
+- `rb lint` is clean on the canonical source, the `.rb` mirror and the new
+  suite. `rb format --check` is clean on the new suite; the pre-existing
+  canonical source formatting is left untouched to avoid unrelated churn.
+- `src/sys_utf8_truncate.rb` remains a byte-for-byte mirror of
+  `src/sys_utf8_truncate.rbl`.
+
+No FFI shims, placeholders, native extensions or external processes were
+introduced. All implementation remains original pure Redblue.
