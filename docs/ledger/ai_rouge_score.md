@@ -250,3 +250,24 @@ cross-entry-point pass:
 - `src/ai_rouge_score.rb` and `src/ai_rouge_score.rbl` remain byte-identical.
 - No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
   needed.
+
+## Slice 3 second hardening pass
+
+- `tokenize` now validates every documented option alias (`n`/`ngram`/`order`,
+  `beta`/`b`, `detail`/`details`/`full`/`verbose`, and
+  `multi_reference`/`multi_ref`/`multiple`/`multi`) even though only
+  `lowercase` affects its output. Malformed irrelevant flags are rejected
+  consistently at every record-option entry point instead of being ignored;
+  valid values and unknown keys behave exactly as before.
+- Added `tests/ai_rouge_score_slice3_extra_test.rbl` (4 tests) covering
+  tokenize flag validation and unknown-key tolerance, length-prefix n-gram key
+  collisions, the exact 65,536-character token-list budget with one-over
+  rejection and recovery, and preflight rejection of an oversized final member
+  inside a maximum 64-reference batch.
+
+## Verification (second pass)
+
+- `ops-core/verify.sh ai_rouge_score target-repo` exits `0`: 15 test files,
+  151 tests, with every earlier test preserved.
+- `rb lint` passes for the changed source and the new `.rbl` test file.
+- `src/ai_rouge_score.rb` and `src/ai_rouge_score.rbl` remain byte-identical.

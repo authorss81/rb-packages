@@ -754,7 +754,12 @@ module ai_rouge_score
     end
 
     to tokenize(value, options)
-        give back _ars_tokens(value, options, "value")
+        set ars_t_opts to _ars_options(options)
+        _ars_n_size(nothing, ars_t_opts)
+        _ars_beta(ars_t_opts)
+        _ars_detail(ars_t_opts)
+        _ars_multi(ars_t_opts)
+        give back _ars_tokens(value, ars_t_opts, "value")
     end
 
     to lcs_length(candidate, reference, options)
