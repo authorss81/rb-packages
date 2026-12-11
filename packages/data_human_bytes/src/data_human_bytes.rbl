@@ -41,6 +41,13 @@ module data_human_bytes
         give back yes
     end
 
+    to _dhb_is_space(character)
+        if character is " " or character is "\t" or character is "\n" or character is "\r" then
+            give back yes
+        end
+        give back no
+    end
+
     to _dhb_index_of(items, value)
         set dhb_io_index to 0
         while dhb_io_index < length(items)
@@ -469,6 +476,13 @@ module data_human_bytes
                 if dhb_p_exp_index > dhb_p_exp_start then
                     set dhb_p_exponent to to_number(text.slice(dhb_p_source, dhb_p_exp_start, dhb_p_exp_index - dhb_p_exp_start)) * dhb_p_exp_sign
                     set dhb_p_index to dhb_p_exp_index
+                else
+                    if dhb_p_exp_index >= dhb_p_length then
+                        _dhb_fail("numeric exponent must contain digits")
+                    end
+                    if _dhb_is_space(text.slice(dhb_p_source, dhb_p_exp_index, 1)) then
+                        _dhb_fail("numeric exponent must contain digits")
+                    end
                 end
             end
         end
