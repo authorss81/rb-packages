@@ -95,6 +95,13 @@ New `.rbl` suites:
   the 1,000,000-column maximum and rejection at 1,000,001, 1,000-iteration
   joiner chains, 2,000 flags, and a deterministic 40-sample Park-Miller
   malformed corpus asserting truncate/pad invariants only.
+- `tests/cli_unicode_width_slice2_edge_contracts_test.rbl` (5 tests): C1
+  DCS/SOS/PM/APC/OSC termination rules (including BEL-vs-ST and swallowed
+  payload text), malformed C1 and ESC tails across every boundary from 0 to 6,
+  systematic prefix/idempotence/exact-padding invariants for mixed CJK, emoji,
+  flag, joiner, combining and escape samples, scalar surrogate/out-of-range
+  boundaries with recovery, and zero-width-only plus wide-plus-mark cluster
+  contracts.
 
 ## Verification
 
@@ -107,10 +114,12 @@ New `.rbl` suites:
   exit 0.
 - `rb test tests/cli_unicode_width_slice2_spec_test.rbl`: 6/6 passing, exit 0.
 - `rb test tests/cli_unicode_width_slice2_stress_test.rbl`: 5/5 passing, exit 0.
+- `rb test tests/cli_unicode_width_slice2_edge_contracts_test.rbl`: 5/5
+  passing, exit 0.
 - `rb lint` on the canonical source and all new `.rbl` tests: exit 0.
 - `rb format --check` on the canonical source and all new `.rbl` tests: exit 0.
 - `ops-core/verify.sh cli_unicode_width target-repo`: exit 0,
-  `[PASS] Package 'cli_unicode_width' passed delta verification (6 test file(s)).`
+  `[PASS] Package 'cli_unicode_width' passed delta verification (8 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.

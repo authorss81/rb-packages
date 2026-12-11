@@ -140,6 +140,7 @@ rb test tests/cli_unicode_width_test.rbl
 rb test tests/cli_unicode_width_slice2_hardening_test.rbl
 rb test tests/cli_unicode_width_slice2_spec_test.rbl
 rb test tests/cli_unicode_width_slice2_stress_test.rbl
+rb test tests/cli_unicode_width_slice2_edge_contracts_test.rbl
 ```
 
 The original `.rb` suites remain and pass unchanged. Together the suites cover
