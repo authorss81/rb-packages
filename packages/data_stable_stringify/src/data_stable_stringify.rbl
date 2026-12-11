@@ -332,8 +332,10 @@ module data_stable_stringify
                     end
                     set ds_sk_work to collections.push_right(ds_sk_work, ["build_list", length(ds_sk_value)])
                     set ds_sk_work to _ds_push_reversed(ds_sk_work, ds_sk_children)
-                else
+                else if ds_sk_value is nothing or type_of(ds_sk_value) is "yes/no" or is_text(ds_sk_value) or is_number(ds_sk_value) then
                     set ds_sk_results to collections.push_right(ds_sk_results, ds_sk_value)
+                else
+                    _ds_fail("TypeError: " + type_of(ds_sk_value) + " is not JSON-compatible")
                 end
             else if ds_sk_task[0] is "build_record" then
                 set ds_sk_keys to ds_sk_task[1]

@@ -66,7 +66,9 @@ expect stable.canonicalize({b: 1, a: 2}) to be "{\"a\":2,\"b\":1}"
 ### `sort_keys(value)`
 
 Return a new value with object keys sorted recursively and preserved array
-order. Scalars are returned unchanged. The input value is not modified.
+order. JSON scalars are returned unchanged and the input value is never
+modified. Values that are not JSON-compatible are refused with a catchable
+runtime error, matching `stable_stringify`, and the same depth guard applies.
 
 ```redblue
 set sorted to stable.sort_keys({b: 2, a: {d: 4, c: 3}})
@@ -113,6 +115,7 @@ Run the package test suite:
 rb test tests/data_stable_stringify_test.rbl
 rb test tests/data_stable_stringify_test.rb
 rb test tests/data_stable_stringify_slice3_test.rbl
+rb test tests/data_stable_stringify_slice3_hardening_test.rbl
 ```
 
 or through the delta gate:

@@ -79,3 +79,36 @@ Combined suite: 74 tests (13 `.rb` + 39 Slice 2 `.rbl` + 22 Slice 3 `.rbl`).
 
 `ops-core/verify.sh data_stable_stringify` exits `0`; all three test files
 pass. Package version advanced to `0.3.0` for the Slice 3 delivery.
+
+## Slice 3 hardening extension
+
+Version `0.3.1` keeps every earlier API and test and adds one behavioural
+hardening change plus a second edge/stress suite:
+
+- `sort_keys` now rejects non-JSON values (for example `time.duration` and
+  `collections.deque`) at the root and at every nested position with the same
+  catchable `TypeError` used by `stable_stringify`/`canonicalize`. Previously
+  such values were silently copied through, which made the two serialization
+  paths disagree about what is JSON-compatible.
+- `tests/data_stable_stringify_slice3_hardening_test.rbl` adds 18 tests:
+  additional ECMAScript number vectors and parse/recanonicalisation checks;
+  strict `sort_keys` acceptance and rejection matrices; `escape_json_string`
+  rejection for every non-text kind, all quoted-flag spellings, and printable
+  ASCII / Unicode-space boundaries; a full BMP/astral raw UTF-16 key-order
+  matrix; raw-before-escaped key ordering with lossless JSON round-trip;
+  nested insertion-order permutations; duplicate array-order preservation;
+  repeated-idempotence checks; 2000-key record and 2000-element mixed-array
+  stress; a 300-level mixed nesting case that stays below the guard; and a
+  long escaped key/value round-trip stress.
+
+The `.rb` compatibility mirror receives the identical `sort_keys` validation
+so both entry points behave the same. No upstream source, FFI, or shim is
+used.
+
+Combined suite: 92 tests (13 original `.rb` + 39 Slice 2 `.rbl` + 22 Slice 3
+`.rbl` + 18 Slice 3 hardening `.rbl`), all passing.
+
+## Verification
+
+`ops-core/verify.sh data_stable_stringify` exits `0`; all four test files
+pass. Package version advanced to `0.3.1` for the hardening delivery.
