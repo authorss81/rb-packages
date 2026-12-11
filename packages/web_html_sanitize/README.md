@@ -34,8 +34,9 @@ is kept.
 
 The following containers are dropped together with their contents:
 `script`, `style`, `iframe`, `object`, `embed`, `applet`, `frame`, `frameset`,
-`noembed`, `noframes`, `noscript`, `template`, `xmp`, `plaintext`, `listing`,
-`svg`, `math`, `title`, and `textarea`. Void elements such as `base`, `link`,
+`fencedframe`, `portal`, `noembed`, `noframes`, `noscript`, `template`, `xmp`,
+`plaintext`, `listing`, `svg`, `math`, `title`, and `textarea`. Void elements
+such as `base`, `link`,
 `meta`, and `embed` never consume the following content. A drop-content tag that
 is explicitly self-closed, such as `<iframe/>`, is removed without swallowing
 the text or markup that follows it. Raw-text containers (`script`, `style`,

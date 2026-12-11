@@ -71,15 +71,17 @@ module web_html_sanitize
     ]
 
     constant WHS_NEVER_TAGS to [
-        "applet", "base", "embed", "frame", "frameset", "iframe", "link", "listing",
-        "math", "meta", "noembed", "noframes", "noscript", "object", "plaintext",
-        "script", "style", "svg", "template", "textarea", "title", "xmp"
+        "applet", "base", "embed", "fencedframe", "frame", "frameset", "iframe",
+        "link", "listing", "math", "meta", "noembed", "noframes", "noscript",
+        "object", "plaintext", "portal", "script", "style", "svg", "template",
+        "textarea", "title", "xmp"
     ]
 
     constant WHS_DROP_CONTENT_TAGS to [
-        "applet", "base", "embed", "frame", "frameset", "iframe", "link", "listing",
-        "math", "meta", "noembed", "noframes", "noscript", "object", "plaintext",
-        "script", "style", "svg", "template", "textarea", "title", "xmp"
+        "applet", "base", "embed", "fencedframe", "frame", "frameset", "iframe",
+        "link", "listing", "math", "meta", "noembed", "noframes", "noscript",
+        "object", "plaintext", "portal", "script", "style", "svg", "template",
+        "textarea", "title", "xmp"
     ]
 
     constant WHS_URL_ATTRS to [

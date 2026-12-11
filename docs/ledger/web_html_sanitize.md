@@ -69,10 +69,13 @@ copy contain the hardened implementation:
 - Ordinary raw-text and drop-content semantics are unchanged: `<script>` with a
   terminator still drops through its closing tag, while `<script` without a
   terminator is escaped as text.
+- Newer embedded-content elements `fencedframe` and `portal` are added to the
+  never-allow and drop-content sets so their contents are discarded and a
+  custom tag allowlist cannot re-enable them.
 
 ## Tests
 
-Eighteen suites (230 tests) are kept and extended; no previous test was deleted:
+Twenty-one suites (261 tests) are kept and extended; no previous test was deleted:
 
 - `tests/web_html_sanitize_test.rb` (26 tests): original nominal suite.
 - `tests/web_html_sanitize_slice2_hardening_test.rbl` (22 tests).
@@ -123,6 +126,24 @@ Eighteen suites (230 tests) are kept and extended; no previous test was deleted:
   and data/srcset/ping/xlink edges, attribute grammar edges, bounded stress
   over malformed `<` runs, declarations, entities, and raw-text containers,
   and an idempotence/active-markup corpus.
+- `tests/web_html_sanitize_slice3_final_test.rbl` (12 tests): tokenizer-level
+  unquoted-slash values and void rendering, HTML control character references
+  in attributes and URL schemes, data-image media-type boundaries for mixed
+  case, empty subtypes and SVG/XML, `srcset` comma/data candidates and a
+  rejected unsafe candidate, whitespace/newline-separated `ping` lists,
+  comment and DOCTYPE terminator shapes, self-closing raw-text and drop-content
+  boundaries, mutation-XSS container/attribute shapes, `strip_tags` raw-text
+  extraction with the decode option, `allow_tag` coercions and custom tag
+  allowlists, duplicate-attribute first-wins behavior, attribute-context
+  semicolon-less named references, and idempotent control-byte round trips.
+- `tests/web_html_sanitize_slice3_edgecases_test.rbl` (9 tests): newer
+  embedded-content attack surface (`fencedframe`, `portal`) dropping contents
+  and resisting custom allowlists, URL-scheme control/entity splicing,
+  longest-match named references and attribute-context preservation, numeric
+  control and noncharacter boundaries, nested DOCTYPE conditional subsets,
+  malformed declaration/raw-text containment, `srcset`/`ping` candidate
+  filtering, `strip_tags` decoding boundaries, and bounded stress/idempotence
+  over the newer containers.
 - `tests/web_html_sanitize_slice2_overlooked_test.rbl` (9 tests): valueless,
   empty, and unquoted URL attributes; leading-zero, overflowing, and malformed
   numeric references; the named-reference run cap and unknown long names;
@@ -200,11 +221,12 @@ Eighteen suites (230 tests) are kept and extended; no previous test was deleted:
 
 ## Verification
 
-- The `ops-core/verify.sh` wrapper is not present in this workspace, so the
-  equivalent per-file command was run from the package directory:
-  `for f in tests/*; do rb test "$f"; done`; all 19 test files pass with
-  240/240 tests. This is the same discovery/execution path used by the
-  earlier 18-file, 229-test verification recorded before this suite was added.
+- `ops-core/verify.sh web_html_sanitize target-repo` exits 0 and reports
+  `[PASS] Package 'web_html_sanitize' passed delta verification (21 test
+  file(s)).` All 21 suites pass with 261/261 tests. The wrapper is the same
+  discovery/execution path as the earlier manual per-file run; the new
+  `slice3_edgecases` suite adds 9 tests for newer embedded-content elements
+  and additional malformed/entity/stress edges.
 - `rb lint packages/web_html_sanitize/src/web_html_sanitize.rbl` exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_realworld_test.rbl`
   exits 0.
@@ -223,6 +245,10 @@ Eighteen suites (230 tests) are kept and extended; no previous test was deleted:
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_supplemental_test.rbl`
   exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_adversarial_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_final_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_edgecases_test.rbl`
   exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
