@@ -182,6 +182,7 @@ and stress cases; the legacy `.rb` suite remains supported.
 rb test tests/ai_bleu_score_test.rbl
 rb test tests/ai_bleu_score_slice3_edge_test.rbl
 rb test tests/ai_bleu_score_slice3_property_test.rbl
+rb test tests/ai_bleu_score_slice3_adversarial_test.rbl
 rb test tests/ai_bleu_score_test.rb
 ```
 

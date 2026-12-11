@@ -213,6 +213,56 @@ paths not covered by the earlier suites:
 - No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
   needed.
 
+## Third pass (completion hardening)
+
+- Optimized the shared reference-work guard: `_bleu_reference_work` now
+  precomputes the positively-weighted orders and stops each reference scan at
+  the smaller of the candidate length and that reference's own length. A
+  hostile `max_n` with zero-weight high orders or very short references can no
+  longer walk orders that can never contribute work. The charged work total is
+  unchanged, so every budget decision and score remains identical.
+- Added `tests/ai_bleu_score_slice3_completion_test.rbl` (6 tests, additive):
+  selective high-order scoring against 5,000 short references, zero-weight
+  high orders with hundreds of references, exponent/signed numeric-string
+  weights, the remaining Unicode whitespace separators (NEL, line/paragraph
+  separators, NBSP, ideographic space), `sentence_bleu`/`bleu_score` parity
+  across shapes and options, and exact order/length boundary checks.
+- Final gate: `ops-core/verify.sh ai_bleu_score target-repo` exits 0 with
+  15 test files and 155 tests passing. `rb lint` passes for the changed source
+  and test files. Both source files remain byte-identical.
+- No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
+  needed.
+
+## Fourth pass (adversarial audit)
+
+- Added `tests/ai_bleu_score_slice3_adversarial_test.rbl` (7 tests,
+  additive). The new suite targets paths not covered by the canonical-key
+  malformed suite:
+  - invalid values supplied through every option alias (`max_order`, `n`,
+    `weight`, `smooth`, `lower`, `sep`/`joiner`), proving aliases reject the
+    same malformed shapes as their canonical keys
+  - explicit `nothing` values for `max_n`, `max_order`, `n`, and `weights`
+    falling back to documented defaults instead of failing
+  - the documented `ngram_counts` display-separator collision (empty separator)
+    compared against the collision-free internal length-prefixed precision
+    keys, so a display collision cannot create a false BLEU match
+  - text, single-text-list, nested token-list, and multiple-reference shapes
+    agreeing on score, precision, and brevity penalty, including padded tokens
+  - fractional numeric brevity lengths, zero-length boundaries, and mixed
+    numeric/text argument rejection
+  - an independently tallied unigram/bigram/trigram/4-gram clipping model with
+    default and `add_one` scores
+  - a 1,024-token candidate and reference where every token embeds the `|`
+    and `:` separator characters, proving maximum-order matching remains exact
+    and a single altered token correctly yields zero precision at that order
+- No source behavior changed in this pass; the audit confirms the existing
+  hardening paths behave as documented for aliases, defaults, display keys,
+  reference shapes, numeric edges, and maximum-order separator-heavy tokens.
+- Final gate: `ops-core/verify.sh ai_bleu_score target-repo` exits 0 with
+  16 test files and 162 tests passing. `rb lint` passes for the new test file.
+- No core compiler or stdlib blocker was hit; no `[BLOCKED_BY_CORE]` entry is
+  needed.
+
 ## Known limitations
 
 - `ngram_counts` displays n-grams by joining tokens with the configured

@@ -181,6 +181,18 @@ module ai_bleu_score
         give back _bleu_range_work(total, 1, max_n, weights)
     end
 
+    to _bleu_weighted_orders(first_order, last_order, weights)
+        set bleu_wo_out to []
+        set bleu_wo_order to first_order
+        while bleu_wo_order <= last_order
+            if weights[bleu_wo_order - first_order] > 0 then
+                append("bleu_wo_out", bleu_wo_order)
+            end
+            set bleu_wo_order to bleu_wo_order + 1
+        end
+        give back bleu_wo_out
+    end
+
     to _bleu_reference_work(reference_tokens_list, candidate_length, first_order, last_order, weights)
         set bleu_rw_work to 0
         set bleu_rw_stop to last_order
@@ -190,19 +202,20 @@ module ai_bleu_score
         if bleu_rw_stop < first_order then
             give back 0
         end
+        set bleu_rw_orders to _bleu_weighted_orders(first_order, last_order, weights)
         for each bleu_rw_ref in reference_tokens_list
             set bleu_rw_total to length(bleu_rw_ref)
-            set bleu_rw_order to first_order
-            while bleu_rw_order <= bleu_rw_stop
-                if weights[bleu_rw_order - first_order] > 0 then
-                    if bleu_rw_order <= bleu_rw_total then
-                        set bleu_rw_work to bleu_rw_work + (bleu_rw_total - bleu_rw_order + 1) * bleu_rw_order
-                        if bleu_rw_work > MAX_NGRAM_WORK then
-                            _bleu_fail("cumulative n-gram work exceeds the limit of " + to_text(MAX_NGRAM_WORK))
-                        end
-                    end
+            for each bleu_rw_order in bleu_rw_orders
+                if bleu_rw_order > bleu_rw_stop then
+                    break
                 end
-                set bleu_rw_order to bleu_rw_order + 1
+                if bleu_rw_order > bleu_rw_total then
+                    break
+                end
+                set bleu_rw_work to bleu_rw_work + (bleu_rw_total - bleu_rw_order + 1) * bleu_rw_order
+                if bleu_rw_work > MAX_NGRAM_WORK then
+                    _bleu_fail("cumulative n-gram work exceeds the limit of " + to_text(MAX_NGRAM_WORK))
+                end
             end
         end
         give back bleu_rw_work
