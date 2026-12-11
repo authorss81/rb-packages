@@ -359,3 +359,132 @@ Follow-up behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
 (MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
 original pure Redblue with no copied upstream source, C shims, FFI, native
 extensions, placeholders, or external processes.
+
+# cli_text_wrap — Slice 3 Malformed C1 Adjacency Follow-up
+
+Package: `packages/cli_text_wrap` (pkg-cli-200)
+Concept: `cli_cli_text_wrap`
+
+Scope: additive follow-up discovered by deterministic idempotence fuzzing of
+malformed escape/control adjacency. Every earlier source file, test file,
+public function, constant, and behavior is preserved.
+
+## Source changes
+
+`src/cli_text_wrap.rbl` (mirrored byte-for-byte into `src/cli_text_wrap.rb`):
+
+- `_ctw_ansi_csi_end` now stops an unterminated CSI scan at a following C1
+  control (`U+0080` through `U+009F`) as well as at C0 controls and DEL. C1
+  control bytes are not valid CSI parameter/intermediate bytes, so without this
+  guard a malformed C1 CSI could swallow a following C1 DCS/OSC/PM/APC/ST.
+  The same byte string then parsed differently on a second wrap, because
+  whitespace normalization changed where the CSI scan ended. The result was a
+  real idempotence break for inputs such as
+  `"\u009b \t\u0090\r\n\u009f_a"`: the first wrap kept the `\r\n`, while the
+  second wrap normalized it to `\n`. CSI scans now stop before the next C1
+  control, so wrapping and truncation are idempotent again and each C1 control
+  keeps its own escape semantics.
+- No public signatures, return shapes, constants, or previously valid input
+  behaviors were removed or altered. Well-formed CSI sequences, SGR colors,
+  OSC 8 links, and all earlier C0 hard-break handling are unchanged.
+
+## Tests
+
+New additive `tests/cli_text_wrap_slice3_malformed_c1_test.rbl` (3 tests):
+
+- A malformed C1 CSI followed by another C1 control no longer swallows it;
+  wrap, wrap_words and truncate stay idempotent for the exact fuzz case and for
+  CSI/ST/OSC interleavings with CR and CRLF hard breaks.
+- Unterminated C1 DCS/SOS/OSC/PM/APC payloads remain atomic across hard breaks,
+  and a complete C1 CSI with a final byte is preserved.
+- A deterministic 120-iteration malformed C1 adjacency corpus keeps wrap,
+  wrap_words, truncate and their repeated application stable.
+
+## Verification
+
+- `bash ops-core/verify.sh cli_text_wrap target-repo`: exit 0,
+  `[PASS] Package 'cli_text_wrap' passed delta verification (16 test file(s)).`
+- New malformed C1 suite: 3/3 passing, exit 0.
+- All prior canonical, Slice 2, Slice 3, Slice 4, and Slice 5 suites remain
+  passing.
+- `rb lint` on the canonical source, mirrored source, and new test file: exit 0
+  with no warnings.
+
+No core blocker was encountered: the package compiles and runs with Redblue
+v0.16.1, so no `[BLOCKED_BY_CORE]` entry is required.
+
+## Attribution
+
+Follow-up behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
+`textwrap` (MIT/Apache-2.0), Go `muesli/reflow/wordwrap` (MIT), npm `wordwrap`
+(MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
+original pure Redblue with no copied upstream source, C shims, FFI, native
+extensions, placeholders, or external processes.
+
+# cli_text_wrap — Slice 3 Malformed CSI / Non-ASCII Follow-up
+
+Package: `packages/cli_text_wrap` (pkg-cli-200)
+Concept: `cli_cli_text_wrap`
+
+Scope: additive hardening for malformed CSI introducers followed by non-ASCII
+text. Every earlier source file, test file, public function, constant, and
+behavior is preserved.
+
+## Defect
+
+A CSI introducer is the two-byte `ESC "["` form or the single C1 `U+009B`.
+Valid CSI payload bytes are ASCII parameter bytes (`0x30`-`0x3F`), intermediate
+bytes (`0x20`-`0x2F`), and one final byte (`0x40`-`0x7E`). The scanner previously
+stopped only at C0 controls, DEL and C1 controls, so a malformed unterminated CSI
+followed by wide text such as `"\u009b世"` consumed the wide character as escape
+payload. That character then measured as zero columns. For example,
+`truncate_text("\u009b世 \tx", 1)` returned the entire input instead of a
+one-column ellipsis, and wrapping hid visible wide text inside the escape.
+
+## Source changes
+
+`src/cli_text_wrap.rbl` (mirrored byte-for-byte into `src/cli_text_wrap.rb`):
+
+- `_ctw_ansi_csi_end` now stops as soon as a scanned code point falls outside
+  the complete valid CSI byte range, i.e. below `0x20` or above `0x7E`. This
+  generalizes the earlier C1-only guard to DEL and every non-ASCII character
+  (NBSP, wide CJK, emoji, combining marks, and so on), so malformed CSI scans
+  can never swallow visible text.
+- Well-formed CSI/SGR sequences, C1 sequences, OSC/DCS strings, hard breaks, and
+  every previous public signature or return shape are unchanged.
+
+## Tests
+
+New additive `tests/cli_text_wrap_slice3_malformed_csi_nonascii_test.rbl`
+(3 tests):
+
+- Malformed C1 and `ESC "["` CSI introducers stop before wide text; wrap,
+  wrap_words and truncate keep the correct display-width boundaries.
+- Malformed CSI before whitespace, NBSP and emoji remains bounded and
+  idempotent across repeated wrap and truncate calls.
+- A deterministic 120-iteration corpus mixing C1/ESC introducers, DEL, C1
+  controls, ASCII finals, NBSP, combining marks, zero-width characters and wide
+  text stays idempotent and lossless through wrap, wrap_words and truncate.
+
+The pre-existing additive malformed C1 suite from the previous follow-up is
+also retained and passing.
+
+## Verification
+
+- `bash ops-core/verify.sh cli_text_wrap target-repo`: exit 0,
+  `[PASS] Package 'cli_text_wrap' passed delta verification (17 test file(s)).`
+- New malformed CSI/non-ASCII suite: 3/3 passing, exit 0.
+- All prior canonical, Slice 2, Slice 3, Slice 4, and Slice 5 suites remain
+  passing.
+- `cmp` confirms the canonical `.rbl` source and `.rb` mirror are identical.
+
+No core blocker was encountered: the package compiles and runs with Redblue
+v0.16.1, so no `[BLOCKED_BY_CORE]` entry is required.
+
+## Attribution
+
+Follow-up behavior continues to be informed by Python `textwrap` (PSF-2.0), Rust
+`textwrap` (MIT/Apache-2.0), Go `muesli/reflow/wordwrap` (MIT), npm `wordwrap`
+(MIT), and POSIX `wcwidth`/`fold` conventions. The implementation remains
+original pure Redblue with no copied upstream source, C shims, FFI, native
+extensions, placeholders, or external processes.

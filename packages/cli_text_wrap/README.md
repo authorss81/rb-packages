@@ -134,7 +134,10 @@ requested width is still closed at the end, so SGR colors and OSC 8 links never
 leak into the surrounding terminal. Slice 3 hardening keeps a zero-width joiner
 from absorbing a following ANSI, C1 or C0 escape/control sequence or hard line
 break into a grapheme cluster, so escape payloads stay atomic, hard breaks are
-preserved, and wrapping/truncation remain idempotent.
+preserved, and wrapping/truncation remain idempotent. Malformed CSI sequences
+also stop before a following C1 control, DEL, or any non-ASCII character instead
+of swallowing it, so each control keeps its own semantics, visible wide text is
+not hidden inside an escape, and repeated wrapping stays stable.
 
 ## Attribution
 

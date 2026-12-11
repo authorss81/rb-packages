@@ -619,7 +619,7 @@ module cli_text_wrap
         set ctw_ac_index to start
         while ctw_ac_index < length(value)
             set ctw_ac_code to _ctw_char_code(text.slice(value, ctw_ac_index, 1))
-            if ctw_ac_code < 32 or ctw_ac_code is 127 then
+            if ctw_ac_code < 32 or ctw_ac_code > 126 then
                 give back ctw_ac_index
             end
             if ctw_ac_code >= 64 and ctw_ac_code <= 126 then
