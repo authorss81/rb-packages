@@ -224,8 +224,10 @@ module web_range_parser
                 end
                 set wrp_nl_first to nothing
                 set wrp_nl_last to nothing
-                if total is not nothing then
-                    if wrp_nl_suffix is 0 or total is 0 then
+                if wrp_nl_suffix is 0 then
+                    set wrp_nl_keep to no
+                else if total is not nothing then
+                    if total is 0 then
                         set wrp_nl_keep to no
                     else
                         set wrp_nl_first to total - wrp_nl_suffix
@@ -344,6 +346,9 @@ module web_range_parser
                 if wrp_ts_out is nothing then
                     set wrp_ts_out to wrp_ts_size
                 else
+                    if wrp_ts_out > WRP_SAFE_MAX - wrp_ts_size then
+                        give back nothing
+                    end
                     set wrp_ts_out to wrp_ts_out + wrp_ts_size
                 end
             end
@@ -552,7 +557,10 @@ module web_range_parser
             set wrp_pr_index to wrp_pr_index + 1
         end
         if wrp_pr_total is nothing then
-            set wrp_pr_sorted to _wrp_sort_ranges(wrp_pr_raw)
+            set wrp_pr_sorted to _wrp_normalize_list(wrp_pr_raw, nothing)
+            if length(wrp_pr_sorted) is 0 then
+                give back _wrp_unsatisfiable(nothing)
+            end
             give back _wrp_ranges_result(wrp_pr_sorted, wrp_pr_sorted, nothing)
         end
         set wrp_pr_normalized to _wrp_normalize_list(wrp_pr_raw, wrp_pr_total)
@@ -604,6 +612,177 @@ module web_range_parser
         give back yes
     end
 
+    to _wrp_tokens(value)
+        set wrp_t_out to []
+        set wrp_t_current to ""
+        set wrp_t_index to 0
+        while wrp_t_index < length(value)
+            set wrp_t_char to text.slice(value, wrp_t_index, 1)
+            if wrp_t_char is " " or wrp_t_char is "\t" then
+                if length(wrp_t_current) > 0 then
+                    set wrp_t_out to push(wrp_t_out, wrp_t_current)
+                    set wrp_t_current to ""
+                end
+            else
+                set wrp_t_current to wrp_t_current + wrp_t_char
+            end
+            set wrp_t_index to wrp_t_index + 1
+        end
+        if length(wrp_t_current) > 0 then
+            set wrp_t_out to push(wrp_t_out, wrp_t_current)
+        end
+        give back wrp_t_out
+    end
+
+    to _wrp_is_digits(value, min_length, max_length)
+        if not is_text(value) then
+            give back no
+        end
+        if length(value) < min_length or length(value) > max_length then
+            give back no
+        end
+        set wrp_id_index to 0
+        while wrp_id_index < length(value)
+            if text.index_of("0123456789", text.slice(value, wrp_id_index, 1)) is nothing then
+                give back no
+            end
+            set wrp_id_index to wrp_id_index + 1
+        end
+        give back yes
+    end
+
+    to _wrp_strip_comma(value)
+        if not is_text(value) or length(value) is 0 then
+            give back value
+        end
+        if text.slice(value, length(value) - 1, 1) is "," then
+            give back text.slice(value, 0, length(value) - 1)
+        end
+        give back value
+    end
+
+    to _wrp_valid_weekday(value)
+        set wrp_vw_name to lowercase(_wrp_strip_comma(value))
+        if contains(["mon", "monday", "tue", "tues", "tuesday", "wed", "weds", "wednesday", "thu", "thur", "thurs", "thursday", "fri", "friday", "sat", "saturday", "sun", "sunday"], wrp_vw_name) then
+            give back yes
+        end
+        give back no
+    end
+
+    to _wrp_valid_month(value)
+        set wrp_vm_name to lowercase(value)
+        if contains(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], wrp_vm_name) then
+            give back yes
+        end
+        give back no
+    end
+
+    to _wrp_valid_time(value)
+        if not is_text(value) or length(value) is not 8 then
+            give back no
+        end
+        if text.slice(value, 2, 1) is not ":" or text.slice(value, 5, 1) is not ":" then
+            give back no
+        end
+        if not _wrp_is_digits(text.slice(value, 0, 2), 2, 2) then
+            give back no
+        end
+        if not _wrp_is_digits(text.slice(value, 3, 2), 2, 2) then
+            give back no
+        end
+        if not _wrp_is_digits(text.slice(value, 6, 2), 2, 2) then
+            give back no
+        end
+        if to_number(text.slice(value, 0, 2)) > 23 then
+            give back no
+        end
+        if to_number(text.slice(value, 3, 2)) > 59 then
+            give back no
+        end
+        if to_number(text.slice(value, 6, 2)) > 60 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _wrp_valid_http_date(value)
+        set wrp_vhd_tokens to _wrp_tokens(value)
+        if length(wrp_vhd_tokens) is 6 then
+            if not _wrp_valid_weekday(wrp_vhd_tokens[0]) then
+                give back no
+            end
+            if text.slice(wrp_vhd_tokens[0], length(wrp_vhd_tokens[0]) - 1, 1) is not "," then
+                give back no
+            end
+            if not _wrp_is_digits(wrp_vhd_tokens[1], 1, 2) then
+                give back no
+            end
+            if not _wrp_valid_month(wrp_vhd_tokens[2]) then
+                give back no
+            end
+            if not _wrp_is_digits(wrp_vhd_tokens[3], 4, 4) then
+                give back no
+            end
+            if not _wrp_valid_time(wrp_vhd_tokens[4]) then
+                give back no
+            end
+            if lowercase(wrp_vhd_tokens[5]) is not "gmt" then
+                give back no
+            end
+            give back yes
+        end
+        if length(wrp_vhd_tokens) is 4 then
+            if not _wrp_valid_weekday(wrp_vhd_tokens[0]) then
+                give back no
+            end
+            if text.slice(wrp_vhd_tokens[0], length(wrp_vhd_tokens[0]) - 1, 1) is not "," then
+                give back no
+            end
+            set wrp_vhd_date to split(wrp_vhd_tokens[1], "-")
+            if length(wrp_vhd_date) is not 3 then
+                give back no
+            end
+            if not _wrp_is_digits(wrp_vhd_date[0], 1, 2) then
+                give back no
+            end
+            if not _wrp_valid_month(wrp_vhd_date[1]) then
+                give back no
+            end
+            if not _wrp_is_digits(wrp_vhd_date[2], 2, 4) then
+                give back no
+            end
+            if not _wrp_valid_time(wrp_vhd_tokens[2]) then
+                give back no
+            end
+            if lowercase(wrp_vhd_tokens[3]) is not "gmt" then
+                give back no
+            end
+            give back yes
+        end
+        if length(wrp_vhd_tokens) is 5 then
+            if not _wrp_valid_weekday(wrp_vhd_tokens[0]) then
+                give back no
+            end
+            if text.slice(wrp_vhd_tokens[0], length(wrp_vhd_tokens[0]) - 1, 1) is "," then
+                give back no
+            end
+            if not _wrp_valid_month(wrp_vhd_tokens[1]) then
+                give back no
+            end
+            if not _wrp_is_digits(wrp_vhd_tokens[2], 1, 2) then
+                give back no
+            end
+            if not _wrp_valid_time(wrp_vhd_tokens[3]) then
+                give back no
+            end
+            if not _wrp_is_digits(wrp_vhd_tokens[4], 4, 4) then
+                give back no
+            end
+            give back yes
+        end
+        give back no
+    end
+
     to _wrp_looks_like_date(value)
         if not is_text(value) then
             give back no
@@ -617,8 +796,111 @@ module web_range_parser
         if text.index_of(value, ":") is nothing then
             give back no
         end
-        if text.index_of("0123456789", text.slice(value, 0, 1)) is nothing and text.index_of(value, "GMT") is nothing then
+        give back _wrp_valid_http_date(value)
+    end
+
+    to _wrp_month_number(value)
+        set wrp_mn_names to {jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12}
+        set wrp_mn_key to lowercase(value)
+        if wrp_mn_key is in keys(wrp_mn_names) then
+            give back collections.field(wrp_mn_names, wrp_mn_key)
+        end
+        give back nothing
+    end
+
+    to _wrp_http_date_parts(value)
+        set wrp_hdp_tokens to _wrp_tokens(value)
+        set wrp_hdp_day to nothing
+        set wrp_hdp_month to nothing
+        set wrp_hdp_year to nothing
+        set wrp_hdp_time to nothing
+        if length(wrp_hdp_tokens) is 6 then
+            set wrp_hdp_day to wrp_hdp_tokens[1]
+            set wrp_hdp_month to wrp_hdp_tokens[2]
+            set wrp_hdp_year to wrp_hdp_tokens[3]
+            set wrp_hdp_time to wrp_hdp_tokens[4]
+        else if length(wrp_hdp_tokens) is 4 then
+            set wrp_hdp_date to split(wrp_hdp_tokens[1], "-")
+            if length(wrp_hdp_date) is not 3 then
+                give back nothing
+            end
+            set wrp_hdp_day to wrp_hdp_date[0]
+            set wrp_hdp_month to wrp_hdp_date[1]
+            set wrp_hdp_year to wrp_hdp_date[2]
+            set wrp_hdp_time to wrp_hdp_tokens[2]
+        else if length(wrp_hdp_tokens) is 5 then
+            set wrp_hdp_month to wrp_hdp_tokens[1]
+            set wrp_hdp_day to wrp_hdp_tokens[2]
+            set wrp_hdp_time to wrp_hdp_tokens[3]
+            set wrp_hdp_year to wrp_hdp_tokens[4]
+        else
+            give back nothing
+        end
+        if wrp_hdp_day is nothing or wrp_hdp_month is nothing or wrp_hdp_year is nothing or wrp_hdp_time is nothing then
+            give back nothing
+        end
+        set wrp_hdp_year_number to to_number(wrp_hdp_year)
+        if length(wrp_hdp_year) is 2 then
+            if wrp_hdp_year_number >= 69 then
+                set wrp_hdp_year_number to wrp_hdp_year_number + 1900
+            else
+                set wrp_hdp_year_number to wrp_hdp_year_number + 2000
+            end
+        end
+        give back {
+            year: wrp_hdp_year_number,
+            month: _wrp_month_number(wrp_hdp_month),
+            day: to_number(wrp_hdp_day),
+            hour: to_number(text.slice(wrp_hdp_time, 0, 2)),
+            minute: to_number(text.slice(wrp_hdp_time, 3, 2)),
+            second: to_number(text.slice(wrp_hdp_time, 6, 2))
+        }
+    end
+
+    to _wrp_same_http_date(left, right)
+        if _wrp_looks_like_date(left) is no or _wrp_looks_like_date(right) is no then
             give back no
+        end
+        set wrp_shd_left to _wrp_http_date_parts(left)
+        set wrp_shd_right to _wrp_http_date_parts(right)
+        if wrp_shd_left is nothing or wrp_shd_right is nothing then
+            give back no
+        end
+        if wrp_shd_left.year is not wrp_shd_right.year then
+            give back no
+        end
+        if wrp_shd_left.month is not wrp_shd_right.month then
+            give back no
+        end
+        if wrp_shd_left.day is not wrp_shd_right.day then
+            give back no
+        end
+        if wrp_shd_left.hour is not wrp_shd_right.hour then
+            give back no
+        end
+        if wrp_shd_left.minute is not wrp_shd_right.minute then
+            give back no
+        end
+        if wrp_shd_left.second is not wrp_shd_right.second then
+            give back no
+        end
+        give back yes
+    end
+
+    to _wrp_valid_etag_inner(value)
+        if not is_text(value) then
+            give back no
+        end
+        set wrp_vei_source to bytes.from_text(value)
+        set wrp_vei_index to 0
+        while wrp_vei_index < length(wrp_vei_source)
+            set wrp_vei_byte to wrp_vei_source[wrp_vei_index]
+            if wrp_vei_byte is not 33 then
+                if wrp_vei_byte < 35 or wrp_vei_byte > 126 then
+                    give back no
+                end
+            end
+            set wrp_vei_index to wrp_vei_index + 1
         end
         give back yes
     end
@@ -679,7 +961,7 @@ module web_range_parser
             if wrp_mv_current is date then
                 give back yes
             end
-            give back no
+            give back _wrp_same_http_date(date, wrp_mv_current)
         end
         give back no
     end
@@ -720,6 +1002,9 @@ module web_range_parser
             set wrp_pir_inner to text.slice(wrp_pir_tag_text, 1, length(wrp_pir_tag_text) - 2)
             if text.index_of(wrp_pir_inner, "\"") is not nothing then
                 give back _wrp_if_range_result("malformed", no, nothing, nothing, wrp_pir_weak, no, nothing, "If-Range entity-tag contains an unescaped quote")
+            end
+            if _wrp_valid_etag_inner(wrp_pir_inner) is no then
+                give back _wrp_if_range_result("malformed", no, nothing, nothing, wrp_pir_weak, no, nothing, "If-Range entity-tag contains an invalid character")
             end
             set wrp_pir_matches to _wrp_matches_validator("etag", wrp_pir_tag_text, nothing, wrp_pir_weak, current_validator)
             set wrp_pir_strong to no

@@ -419,3 +419,72 @@ test "post-failure parser calls remain usable"
     expect good.kind to be "ranges"
     expect good.ranges[0].last to be 9
 end
+
+test "zero suffix is unsatisfiable even without a resource length"
+    import web_range_parser to R
+    set result to R.parse_range_header("bytes=-0")
+    expect result.kind to be "unsatisfiable"
+    expect result.valid to be yes
+    expect result.status to be 416
+    expect result.content_range to be nothing
+    expect length(result.ranges) to be 0
+end
+
+test "reversed byte ranges are unsatisfiable with or without a length"
+    import web_range_parser to R
+    set unbounded to R.parse_range_header("bytes=10-5")
+    expect unbounded.kind to be "unsatisfiable"
+    expect unbounded.status to be 416
+    set bounded to R.parse_range_header("bytes=10-5", 100)
+    expect bounded.kind to be "unsatisfiable"
+    expect bounded.content_range to be "bytes */100"
+end
+
+test "If-Range accepts IMF-fixdate RFC 850 and asctime forms"
+    import web_range_parser to R
+    set imf to R.parse_if_range("Sun, 06 Nov 1994 08:49:37 GMT")
+    expect imf.kind to be "date"
+    expect imf.valid to be yes
+    set rfc850 to R.parse_if_range("Sunday, 06-Nov-94 08:49:37 GMT")
+    expect rfc850.kind to be "date"
+    expect rfc850.valid to be yes
+    set asctime to R.parse_if_range("Sun Nov  6 08:49:37 1994")
+    expect asctime.kind to be "date"
+    expect asctime.valid to be yes
+    expect asctime.date to be "Sun Nov  6 08:49:37 1994"
+end
+
+test "If-Range rejects malformed date-like values"
+    import web_range_parser to R
+    set values to ["Wed, 21 Foo 2015 07:28:00 GMT", "Wed, 21 Oct 2015 99:28:00 GMT", "Wed, 21 Oct 2015 07:28 GMT", "Funday, 21 Oct 2015 07:28:00 GMT", "Sun Nov 6 08:49:37", "Sun Nov  6 08:49:37 19", "Wed, 21 Oct 2015 07:28:00 UTC"]
+    for each value in values
+        set result to R.parse_if_range(value)
+        expect result.kind to be "malformed"
+        expect result.valid to be no
+    end
+end
+
+test "If-Range rejects non-etagc characters inside entity tags"
+    import web_range_parser to R
+    set values to ["\"a b\"", "\"a\tb\"", "W/\"a b\""]
+    for each value in values
+        set result to R.parse_if_range(value)
+        expect result.kind to be "malformed"
+        expect result.valid to be no
+    end
+    set allowed to R.parse_if_range("\"a!b#c\"")
+    expect allowed.kind to be "etag"
+    expect allowed.valid to be yes
+end
+
+test "If-Range date comparison normalizes equivalent HTTP-date forms"
+    import web_range_parser to R
+    set imf to "Sun, 06 Nov 1994 08:49:37 GMT"
+    set asctime to "Sun Nov  6 08:49:37 1994"
+    set rfc850 to "Sunday, 06-Nov-94 08:49:37 GMT"
+    expect R.parse_if_range(imf, asctime).matches to be yes
+    expect R.parse_if_range(asctime, rfc850).matches to be yes
+    expect R.parse_if_range(imf, "Sun, 06 Nov 1994 08:49:38 GMT").matches to be no
+    expect R.parse_if_range(imf, "Mon, 07 Nov 1994 08:49:37 GMT").matches to be no
+    expect R.parse_if_range(imf, "not a date").matches to be no
+end

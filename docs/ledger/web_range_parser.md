@@ -18,7 +18,7 @@ used.
 - `modules/web_range_parser.rbl` and `modules/web_range_parser.rb` — package
   import mirrors, matching the repository convention.
 - Top-level `modules/web_range_parser.{rbl,rb}` — repository import registrations.
-- `tests/web_range_parser_test.rbl` — 35 nominal, boundary, malformed, and
+- `tests/web_range_parser_test.rbl` — 41 nominal, boundary, malformed, and
   failure assertions.
 - `package.json`, `rb.toml`, and `README.md` — package metadata and API docs.
 
@@ -46,19 +46,26 @@ Because `end` is a Redblue reserved word, it is created through
   trimming whitespace.
 - Clamps open-ended and overlong ranges to the resource length.
 - Resolves suffix ranges, including suffix larger than the resource and
-  `bytes=-0` as unsatisfiable.
+  `bytes=-0` as unsatisfiable even when no resource length is supplied.
+- Treats reversed positions such as `bytes=10-5` as unsatisfiable rather than
+  returning an inverted range when no resource length is supplied.
+- Guards selected-byte totals against safe-integer overflow.
 - Drops unsatisfiable members when valid members remain; returns 416 metadata
   when none remain.
 - Merges overlapping and adjacent ranges for content-range generation.
 - Recognizes weak entity tags but never matches them for `If-Range`.
-- Rejects malformed entity tags and non-date `If-Range` values.
+- Accepts all three RFC 7231 HTTP-date forms for `If-Range` (IMF-fixdate,
+  RFC 850, and asctime), normalizes equivalent date forms for comparison,
+  and rejects malformed date-like values.
+- Rejects entity tags containing characters outside the RFC 7232 `etagc`
+  production and malformed or injected `If-Range` values.
 
 ## Verification
 
 - `bash ops-core/verify.sh web_range_parser target-repo` — exit 0,
   `[PASS] Package 'web_range_parser' passed delta verification (1 test file(s)).`
 - `rb test packages/web_range_parser/tests/web_range_parser_test.rbl` —
-  35/35 passing.
+  41/41 passing.
 - `rb lint packages/web_range_parser/src/web_range_parser.rbl` — clean.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.

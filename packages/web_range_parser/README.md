@@ -87,7 +87,9 @@ expect bad.error to be "syntax"
 expect bad.status to be 400
 ```
 
-Syntax rejections include negative or signed positions, non-decimal values,
+Reversed positions such as `bytes=10-5` and zero-length suffixes are treated
+as unsatisfiable, not as syntax errors. Syntax rejections include negative or
+signed positions, non-decimal values,
 integers above the Redblue safe integer range (`9007199254740991`), empty
 specifications, unsupported units, more than 100 ranges, control bytes, NUL,
 and CR/LF header injection. The largest safe integer is accepted.
