@@ -193,6 +193,7 @@ module web_content_type
     end
 
     to _wct_parse_essence(value)
+        _wct_scan_input(value)
         set wct_pe_text to _wct_trim_ows(value)
         if length(wct_pe_text) is 0 then
             _wct_fail("invalid_media_type", "media type must not be empty")
@@ -413,6 +414,13 @@ module web_content_type
         if _wct_has(wct_gp_map, wct_gp_key) then
             give back collections.field(wct_gp_map, wct_gp_key)
         end
+        for each wct_gp_key_candidate in keys(wct_gp_map)
+            if is_text(wct_gp_key_candidate) then
+                if lowercase(wct_gp_key_candidate) is wct_gp_key then
+                    give back collections.field(wct_gp_map, wct_gp_key_candidate)
+                end
+            end
+        end
         give back fallback
     end
 
@@ -431,8 +439,16 @@ module web_content_type
         if not is_record(wct_hp_map) then
             give back no
         end
-        if _wct_has(wct_hp_map, lowercase(_wct_trim_ows(name))) then
+        set wct_hp_key to lowercase(_wct_trim_ows(name))
+        if _wct_has(wct_hp_map, wct_hp_key) then
             give back yes
+        end
+        for each wct_hp_key_candidate in keys(wct_hp_map)
+            if is_text(wct_hp_key_candidate) then
+                if lowercase(wct_hp_key_candidate) is wct_hp_key then
+                    give back yes
+                end
+            end
         end
         give back no
     end
@@ -640,6 +656,7 @@ module web_content_type
                 _wct_fail("invalid_parameter", "parameter name must be text")
             end
             set wct_fc_key to lowercase(_wct_trim_ows(wct_fc_key))
+            _wct_scan_input(wct_fc_key)
             _wct_validate_token(wct_fc_key, "parameter name")
             if not contains(wct_fc_emitted, wct_fc_key) then
                 set wct_fc_emitted to push(wct_fc_emitted, wct_fc_key)

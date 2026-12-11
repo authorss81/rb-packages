@@ -200,3 +200,57 @@ test "injection is rejected in formatted parameter names as well as values"
     end
     expect length(name_message) > 0 to be yes
 end
+
+test "format rejects CRLF injection in media type and parameter name"
+    import web_content_type as C
+    set type_message to ""
+    try
+        C.format_content_type({type: "text/plain\r\nX-Evil: yes", parameters: {}})
+    catch error of Runtime failure
+        set type_message to failure.message
+    end
+    expect contains(lowercase(type_message), "injection") to be yes
+
+    set name_message to ""
+    try
+        C.format_content_type("text/plain", [["x\r\nY", "1"]])
+    catch error of Runtime failure
+        set name_message to failure.message
+    end
+    expect contains(lowercase(name_message), "injection") to be yes
+end
+
+test "get helpers match plain record keys case-insensitively"
+    import web_content_type as C
+    expect C.get_parameter({CharSet: "UTF-8"}, "charset") to be "UTF-8"
+    expect C.get_charset({CharacterSet: "UTF-8"}) to be nothing
+    expect C.get_charset({CharSet: "UTF-8"}) to be "UTF-8"
+    expect C.has_parameter({Boundary: "abc"}, "BOUNDARY") to be yes
+    expect C.has_parameter({Boundary: "abc"}, "missing") to be no
+end
+
+test "get helpers propagate malformed quoted string errors"
+    import web_content_type as C
+    set parameter_message to ""
+    try
+        C.get_parameter("text/plain; x=\"abc", "x")
+    catch error of Runtime failure
+        set parameter_message to failure.message
+    end
+    expect contains(lowercase(parameter_message), "quoted") to be yes
+
+    set has_message to ""
+    try
+        C.has_parameter("text/plain; x=\"abc\\", "x")
+    catch error of Runtime failure
+        set has_message to failure.message
+    end
+    expect contains(lowercase(has_message), "quoted") to be yes
+end
+
+test "unquoted parameter values keep valid token punctuation and quote separators on format"
+    import web_content_type as C
+    set ct to C.parse_content_type("application/vnd.api+json; flag=enabled")
+    expect C.get_parameter(ct, "flag") to be "enabled"
+    expect C.format_content_type({type: "application/vnd.api+json", parameters: {profile: "a/b:c.d"}}) to be "application/vnd.api+json; profile=\"a/b:c.d\""
+end
