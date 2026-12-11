@@ -110,6 +110,9 @@ net_idna_label.normalize_label("bad.label")     // nothing
   Punycode suffixes at the 59 octets that fit after `xn--` in a 63-octet label,
   and reject labels that a non-ASCII input maps entirely to ASCII. These checks
   only cut off inputs that would already be invalid.
+- A-label decoding requires an ASCII Punycode payload, a non-empty suffix, and
+  a canonical re-encode; the decoded U-label and the resulting A-label are
+  revalidated as LDH labels before either conversion returns.
 - Unicode noncharacters in every plane (`U+FDD0`–`U+FDEF` and the final two code
   points of each plane), surrogates, and the BMP/astral private-use ranges are
   rejected explicitly, as are variation selectors, combining enclosing marks,
@@ -126,6 +129,8 @@ Run from the package directory:
 rb test tests/net_idna_label_test.rb
 rb test tests/net_idna_label_slice2_hardening_test.rbl
 rb test tests/net_idna_label_slice2_edge_stress_test.rbl
+rb test tests/net_idna_label_slice2_extra_edge_test.rbl
+rb test tests/net_idna_label_slice2_spec_edge_test.rbl
 ```
 
 ## License

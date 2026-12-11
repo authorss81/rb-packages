@@ -654,6 +654,9 @@ module net_idna_label
     end
 
     to idn_puny_encode(pe_codepoints)
+        if length(pe_codepoints) < 1 then
+            give back nothing
+        end
         set pe_n to 128
         set pe_delta to 0
         set pe_bias to 72
@@ -760,7 +763,13 @@ module net_idna_label
     end
 
     to idn_puny_decode(pd_label)
+        if length(pd_label) < 1 then
+            give back nothing
+        end
         if length(pd_label) > IDN_MAX_PUNY_SUFFIX_OCTETS then
+            give back nothing
+        end
+        if not idn_is_ascii_text(pd_label) then
             give back nothing
         end
         set pd_input to idn_codepoints(pd_label)
@@ -1033,6 +1042,9 @@ module net_idna_label
                 if lta_reencoded is not lta_suffix then
                     give back nothing
                 end
+                if not idn_ascii_label_valid(lta_lower) then
+                    give back nothing
+                end
                 give back lta_lower
             end
             if idn_has_reserved_hyphens(lta_lower) then
@@ -1084,6 +1096,9 @@ module net_idna_label
         end
         set lta_ascii to "xn--" + lta_encoded
         if length(lta_ascii) > IDN_MAX_LABEL_OCTETS then
+            give back nothing
+        end
+        if not idn_ascii_label_valid(lta_ascii) then
             give back nothing
         end
         give back lta_ascii
@@ -1194,6 +1209,9 @@ module net_idna_label
                 if ul_reencoded is not ul_suffix then
                     give back nothing
                 end
+                if not idn_ascii_label_valid(ul_lower) then
+                    give back nothing
+                end
                 give back ul_mapped
             end
             if idn_has_reserved_hyphens(ul_lower) then
@@ -1243,7 +1261,11 @@ module net_idna_label
         if ul_encoded is nothing then
             give back nothing
         end
-        if length("xn--" + ul_encoded) > IDN_MAX_LABEL_OCTETS then
+        set ul_ascii to "xn--" + ul_encoded
+        if length(ul_ascii) > IDN_MAX_LABEL_OCTETS then
+            give back nothing
+        end
+        if not idn_ascii_label_valid(ul_ascii) then
             give back nothing
         end
         give back ul_mapped

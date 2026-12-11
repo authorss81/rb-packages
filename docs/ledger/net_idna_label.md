@@ -100,14 +100,102 @@ on escape parsing. It covers:
   international corpus (ASCII, Latin, Greek, CJK, Korean, Arabic, Hebrew, Thai,
   Lao, Cherokee, and astral labels).
 
+## Auto-remediation residual run
+
+The auto-remediation step re-checked the committed Slice 2 work with
+`ops-core/verify.sh`; the existing source and all prior tests already passed, so
+no working code or expectation was removed or rewritten. One additional
+canonical `.rbl` suite was added to lock in edge behavior that the earlier
+suites covered only indirectly:
+
+`tests/net_idna_label_slice2_extra_edge_test.rbl` (5 tests) adds:
+
+- Extended Unicode whitespace trimming (`U+0085`, `U+1680`, `U+2000`–`U+200A`,
+  `U+2028`, `U+2029`, `U+202F`, `U+205F`) in `normalize_label` only, plus
+  rejection of non-whitespace format controls (`U+180E`, `U+2060`, `U+FEFF`).
+- A single-code-point invariant sweep across punctuation, format, symbol,
+  fullwidth, and noncharacter ranges: every rejected code point is uniformly
+  rejected by all four APIs, every accepted non-separator code point validates,
+  normalizes, re-encodes, decodes, and round-trips, and dot equivalents act only
+  as the root separator.
+- Mixed U-label/A-label hostname canonicalization, including dot-equivalent
+  separators and mixed-case A-labels.
+- Exact 63/64-octet label shapes with an internal hyphen and digit plus the
+  127-label trailing-root hostname boundary and its over-limit rejection.
+- Case-insensitive reserved hyphen positions 3 and 4 versus valid interior
+  `--` sequences.
+
 ## Verification
 
 - `rb test tests/net_idna_label_slice2_hardening_test.rbl`: 12/12 passing, exit 0.
 - `rb test tests/net_idna_label_slice2_edge_stress_test.rbl`: 9/9 passing, exit 0.
+- `rb test tests/net_idna_label_slice2_extra_edge_test.rbl`: 5/5 passing, exit 0.
 - `rb lint src/net_idna_label.rb`,
-  `rb lint tests/net_idna_label_slice2_hardening_test.rbl`, and
-  `rb lint tests/net_idna_label_slice2_edge_stress_test.rbl`: exit 0.
+  `rb lint tests/net_idna_label_slice2_hardening_test.rbl`,
+  `rb lint tests/net_idna_label_slice2_edge_stress_test.rbl`, and
+  `rb lint tests/net_idna_label_slice2_extra_edge_test.rbl`: exit 0.
 - `bash ops-core/verify.sh net_idna_label target-repo`: exit 0,
-  `[PASS] Package 'net_idna_label' passed delta verification (3 test file(s)).`
+  `[PASS] Package 'net_idna_label' passed delta verification (4 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Specification-edge residual run
+
+This final residual pass preserves every earlier API, source path, and test. It
+adds defense-in-depth checks around A-label decoding and another canonical
+`.rbl` suite; it does not remove or rewrite any working behavior.
+
+### Source hardening
+
+`src/net_idna_label.rb`:
+
+- `idn_puny_encode` now rejects an empty code-point list before encoding instead
+  of returning an empty payload that callers would have to special-case.
+- `idn_puny_decode` now rejects an empty suffix, an overlong suffix, and any
+  non-ASCII suffix before running the Punycode state machine. All callers already
+  supplied ASCII payloads, so valid inputs are unchanged.
+- Both A-label decode branches (`to_ascii` and `to_unicode`) now revalidate the
+  original lowercase `xn--` label as an LDH label after the canonical re-encode
+  comparison. Both Unicode encode branches likewise revalidate the constructed
+  A-label before returning it. These are final guards: they reject only values
+  that would already have failed canonical round-tripping or the 63-octet limit.
+
+### Additional spec-edge suite
+
+`tests/net_idna_label_slice2_spec_edge_test.rbl` (8 tests) adds:
+
+- Canonical A-label payloads that mix basic and extended Punycode parts,
+  including Hebrew/Arabic labels with hyphens and ASCII digits, checked for
+  uppercase canonicalization, decode/re-encode stability, and trailing-root
+  hostnames.
+- A-label vectors produced independently by Python's Punycode codec whose
+  decoded forms are symbols, emoji, combining marks, joiners, noncharacters,
+  replacement characters, compatibility forms, Roman numerals, or astral
+  compatibility characters. All four public APIs reject them alone and inside a
+  hostname.
+- An exhaustive three-character suffix matrix over `a`, `b`, `z`, `0`, `9`,
+  `-`, `_`, `*`, and `!`, extending the earlier two-character sweep and
+  asserting that every accepted suffix is canonical/idempotent and every
+  rejected suffix is uniformly rejected.
+- Exact 58-, 59-, and 60-octet Punycode suffix boundaries (62-, 63-, and
+  64-octet labels), including decoded-length checks.
+- The 253-octet/127-label hostname boundary expressed with UTS46 ideographic
+  dot-equivalent separators, plus trailing-root and 128-label rejection.
+- Extended bidi numeral matrices combining Arabic-Indic, extended Arabic-Indic,
+  and European digits with Arabic/Hebrew letters, hyphens, and mixed digit
+  systems.
+- Normalization trimming of mixed tab, ideographic, and line-ending whitespace,
+  with interior whitespace, format controls, decomposed marks, and embedded
+  dot-equivalent separators still rejected.
+- Bounded 8,192-character ASCII, 4,096-character Unicode, and 8,192-character
+  hostname stress inputs rejected consistently without partial conversion.
+
+### Verification
+
+- `rb test tests/net_idna_label_slice2_spec_edge_test.rbl`: 8/8 passing, exit 0.
+- `rb lint src/net_idna_label.rb`,
+  `rb lint tests/net_idna_label_slice2_spec_edge_test.rbl`: exit 0.
+- `bash ops-core/verify.sh net_idna_label target-repo`: exit 0,
+  `[PASS] Package 'net_idna_label' passed delta verification (5 test file(s)).`
+
+Version bumped to `0.2.2`. No `[BLOCKED_BY_CORE]` condition was encountered.
