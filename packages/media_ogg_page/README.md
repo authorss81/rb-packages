@@ -9,6 +9,11 @@ dependencies.
 
 Concept id: `media_media_ogg_page`
 
+Canonical source: `src/media_ogg_page.rbl`. The original
+`src/media_ogg_page.rb` is preserved unchanged for compatibility, and both the
+package-local and repository-root `modules/` trees expose the module through
+`.rbl` and `.rb` symlinks.
+
 The wire format follows RFC 3533 and the Xiph.Org libogg reference
 implementation (BSD-3-Clause).
 
