@@ -385,3 +385,92 @@ test "bracketing methods accept reversed endpoints"
     set brent_root to R.brentq(rf19_square_minus_two, 2, 0)
     expect math.abs(brent_root - math.sqrt(2)) < 0.0000000001 to be yes
 end
+
+test "edge: brentq and bisection return exact endpoint roots with zero iterations"
+    import math_root_finding to R
+    to rf20_square_minus_four(x)
+        give back x * x - 4
+    end
+    set left to R.brentq(rf20_square_minus_four, 2, 3, {details: yes})
+    expect left.ok to be yes
+    expect left.root to be 2
+    expect left.residual to be 0
+    expect left.iterations to be 0
+    set right to R.bisection(rf20_square_minus_four, -3, -2, {details: yes})
+    expect right.root to be -2
+    expect right.residual to be 0
+    expect right.iterations to be 0
+end
+
+test "edge: brentq converges on a very narrow bracket"
+    import math_root_finding to R
+    to rf21_square_minus_two(x)
+        give back x * x - 2
+    end
+    set result to R.brentq(rf21_square_minus_two, 1.4, 1.5, {details: yes})
+    expect result.ok to be yes
+    expect math.abs(result.root - math.sqrt(2)) < 0.0000000001 to be yes
+    expect result.iterations > 0 to be yes
+end
+
+test "edge: newton numeric derivative detects a flat zero derivative"
+    import math_root_finding to R
+    to rf22_positive_quadratic(x)
+        give back x * x + 1
+    end
+    set result to R.newton_raphson(rf22_positive_quadratic, nothing, 0, {details: yes})
+    expect result.ok to be no
+    expect result.error_code to be "derivative-zero"
+end
+
+test "edge: find_root auto falls back to secant without a sign change"
+    import math_root_finding to R
+    to rf23_square_minus_two(x)
+        give back x * x - 2
+    end
+    set result to R.find_root(rf23_square_minus_two, 0, 1, {method: "auto"})
+    expect result.ok to be yes
+    expect result.method to be "secant"
+    expect math.abs(result.root - math.sqrt(2)) < 0.000000001 to be yes
+end
+
+test "edge: non-finite bracket evaluations report the failing endpoint"
+    import math_root_finding to R
+    to rf24_blow_up(x)
+        give back 1 / (x - 1)
+    end
+    set result to R.bisection(rf24_blow_up, 1, 3, {details: yes})
+    expect result.ok to be no
+    expect result.error_code to be "non-finite"
+    expect contains(result.message, "non-finite") to be yes
+end
+
+test "edge: functions that raise are caught as non-finite failures"
+    import math_root_finding to R
+    to rf25_raises(x)
+        assert(no, "synthetic failure")
+        give back x
+    end
+    set caught to no
+    set message to ""
+    try
+        R.secant(rf25_raises, 0, 1)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error.message)
+    end
+    expect caught to be yes
+    expect contains(message, "non-finite") to be yes
+end
+
+test "edge: loose tolerance still reports residual and converged status"
+    import math_root_finding to R
+    to rf26_square_minus_two(x)
+        give back x * x - 2
+    end
+    set result to R.find_root(rf26_square_minus_two, 0, 2, {method: "bisection", tol: 0.001})
+    expect result.ok to be yes
+    expect result.converged to be yes
+    expect result.residual <= 0.001 to be yes
+    expect math.abs(result.root - math.sqrt(2)) < 0.001 to be yes
+end
