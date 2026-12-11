@@ -141,6 +141,7 @@ rb test tests/math_num_integer_slice3_spec_test.rbl
 rb test tests/math_num_integer_slice3_stress_test.rbl
 rb test tests/math_num_integer_slice3_adversarial_test.rbl
 rb test tests/math_num_integer_slice3_contract_test.rbl
+rb test tests/math_num_integer_slice3_remediation_test.rbl
 ```
 
 The Slice 2 compliance suite adds modulus-one and modulus-two inverse
@@ -168,6 +169,10 @@ reassembly, aligned-multiple inverse rejection, residue normalisation,
 shared high-power exactness, near-ceiling divisibility chains, composite-modulus
 inverse round trips, and bounded triple-grid associativity coverage without
 changing any public API or earlier assertion.
+
+The Slice 3 remediation suite pins the consecutive safe-ceiling neighbours and
+the negative safe maximum, including exact Bezout coefficients, inverse signs,
+identity lcm acceptance, and both overflow rejection paths.
 
 The original `tests/math_num_integer_test.rb` remains runnable and is mirrored
 byte-for-byte by `tests/math_num_integer_test.rbl`.
