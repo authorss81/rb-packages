@@ -379,7 +379,7 @@ test "hardening: every single byte and mirrored pair round trips"
 end
 test "hardening: validators are total over hostile values"
     import crypto_base58 to B
-    set probes to [42, 1.5, yes, no, nothing, [], [49], [0OIl], {value: "1"}, "0OIl", " ", "\n", "é", "😀"]
+    set probes to [42, 1.5, yes, no, nothing, [], [49], ["0OIl"], {value: "1"}, "0OIl", " ", "\n", "é", "😀"]
     for each probe in probes
         set plain to B.is_valid_base58(probe)
         set checked to B.is_valid_base58check(probe)

@@ -171,6 +171,17 @@ pure Redblue.
 
 ## Tests
 
+The original regression suite is preserved, and the Slice 2 suites add nominal
+vectors, hostile inputs, malformed byte lists, every-position alphabet errors,
+checksum tampering, UTF-8 classification, documented limit checks, dense length
+sweeps, and non-degenerate stress payloads at the byte and character ceilings.
+
 ```sh
 rb test packages/crypto_base58/tests/crypto_base58_test.rb
+rb test packages/crypto_base58/tests/crypto_base58_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_hardening_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_spec_compliance_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_stress_test.rbl
+rb test packages/crypto_base58/tests/crypto_base58_edge_test.rbl
+ops-core/verify.sh crypto_base58
 ```
