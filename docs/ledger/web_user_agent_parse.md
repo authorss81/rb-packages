@@ -475,3 +475,139 @@ Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
 (16 test file(s))`. `rb lint` passes for the canonical source and the new
 hardening test file. The `.rb` and module mirrors are byte-for-byte copies of
 the canonical source. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 2 additional edge-case hardening (2026-12-11)
+
+Package: `packages/web_user_agent_parse` (pkg-web-184)
+Concept: `web_web_user_agent_parse`
+
+Scope: the delta gate already passed before this run, so every existing public
+API, source path, and test was preserved. This pass fixes the remaining locale,
+quoted-header, placeholder-model, product-token version, and vendor-brand edge
+cases found while probing real-world and malformed headers. The package remains
+pure Redblue with no FFI, native shims, external processes, placeholders, or
+TODOs.
+
+### Source changes
+
+`src/web_user_agent_parse.rbl` (mirrored byte-for-byte into
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`; the
+`modules/web_user_agent_parse.rbl` symlink resolves to the canonical source):
+
+- `_wua_is_locale_token` now recognises BCP-47 language-script/region fields
+  such as `zh-Hans`, `zh-Hant`, `sr-Latn`, `es-419`, and Android legacy
+  `en-rUS`, as well as the existing two-letter regions and underscore forms.
+  These locale fields no longer leak into `device_model`. The language subtag
+  must be a real known language and the region/script is validated explicitly,
+  so Nokia model codes such as `TA-1053` are still reported as models.
+- `_wua_scan_raw` replaces double-quote characters with spaces while keeping
+  the scan length aligned with the original text. A proxy may pass a field
+  value still wrapped in quotes, so `"Chrome/120.0.0.0"` and an Android model
+  nested in quotes now parse, while `user_agent`/`ua`/`raw`/`string` still
+  return the original quoted text unchanged.
+- `_wua_android_model_noise` now rejects placeholder model labels such as
+  `Unknown`, `Generic`, `null`, `none`, `n/a`, `default`, `Device`, `Phone`,
+  and `Smartphone`, so a placeholder slot falls through to a later real model
+  instead of being reported as the device.
+- The Android OS row now has an `android/` fallback version token, so the RFC
+  product-token form `Android/13` reports OS version `13` as well as the usual
+  `Android 13` form.
+- `_wua_brand_for_model` and `_wua_strip_vendor_prefix` recognise additional
+  real Android vendors (Tecno, Infinix, itel, ZTE, Meizu, TCL, Alcatel, Sharp,
+  HMD, Micromax, Lava, Coolpad, Gionee, Nubia, Black Shark, RedMagic, Ulefone,
+  Doogee, UMIDIGI, Cubot, and Oukitel) using leading vendor words. Vendor
+  detection still runs before the leading vendor word is stripped from the
+  reported model.
+- No public function names, signatures, return shapes, documented valid-input
+  results, or fail-soft Unknown contract were removed or changed.
+
+### Tests
+
+New canonical `.rbl` suite:
+
+- `tests/web_user_agent_parse_slice2_additional_edge_cases_test.rbl` (6 tests):
+  BCP-47/Android locale fields not becoming models plus Nokia `TA-1053`
+  preservation, placeholder labels failing soft, quoted values with raw-text
+  preservation, `Android/<version>` product tokens, modern vendor brand/model
+  mapping, and a 120-round malformed locale/quote helper-agreement corpus.
+
+Preserved suites (unchanged): the original 47-test `.rb` suite, its 47-test
+`.rbl` mirror, all seven earlier Slice 2 `.rbl` suites, and all eight Slice 3
+`.rbl` suites.
+
+Total: 203 tests across 18 test files.
+
+### Verification
+
+Run from the operations root:
+
+```sh
+bash ops-core/verify.sh web_user_agent_parse target-repo
+```
+
+Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
+(18 test file(s))`. `rb lint` passes for the canonical source and the new test
+file. The `.rb` and module mirrors are byte-for-byte copies of the canonical
+source. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 2 final hardening run (2026-12-11)
+
+Package: `packages/web_user_agent_parse` (pkg-web-184)
+Concept: `web_web_user_agent_parse`
+
+Scope: the delta gate already passed before this run, so every existing public
+API, source path, and test was preserved. This pass closes the remaining
+scheme-less URL false positives found while probing malformed headers. The
+package remains pure Redblue with no FFI, native shims, external processes,
+placeholders, or TODOs.
+
+### Source changes
+
+`src/web_user_agent_parse.rbl` (mirrored byte-for-byte into
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`):
+
+- `_wua_in_url_context` now also rejects a dotted host followed by a slash.
+  A scheme-less URL such as `example.com/chrome/120` or
+  `cdn.example.co.uk/safari/605.1.15` no longer supplies a browser, platform,
+  crawler, or model token. Slash-separated product segments such as
+  `XiaoMi/MiuiBrowser/` and `HUAWEI/Brave/` have no dotted host and keep
+  parsing. The existing `://`, `www.`, and `http.` rejection is unchanged.
+- `_wua_android_slash_model` treats a host-like left side containing a dot as
+  a URL field and returns the original slash-bearing value so the model-noise
+  filter drops it. A scheme-less model slot such as
+  `example.com/SM-S918B` no longer reports `example.com` as the model, while
+  real dual-SIM models (`SM-S918B/DS`) and vendor slashes (`Xiaomi/Mi 11`)
+  still parse.
+- `_wua_find_platform_token` and `_wua_find_agent_token` now guard against an
+  empty token, matching the other finders so a future empty table entry fails
+  soft instead of matching at index zero.
+- No public function names, signatures, return shapes, documented valid-input
+  results, or fail-soft Unknown contract were removed or changed.
+
+### Tests
+
+New canonical `.rbl` suite:
+
+- `tests/web_user_agent_parse_slice2_final_hardening_test.rbl` (4 tests):
+  scheme-less URL hosts do not supply browsers/platforms/crawlers, real tokens
+  after a URL comment still win, slash-separated product and model tokens keep
+  parsing, and scheme-less URL model slots fail soft while a later real model is
+  recovered.
+
+Preserved suites (unchanged): the original 47-test `.rb` suite, its 47-test
+`.rbl` mirror, all eight earlier Slice 2 `.rbl` suites, and all eight Slice 3
+`.rbl` suites.
+
+Total: 207 tests across 19 test files.
+
+### Verification
+
+Run from the operations root:
+
+```sh
+bash ops-core/verify.sh web_user_agent_parse target-repo
+```
+
+Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
+(19 test file(s))`. The `.rb` and module mirrors are byte-for-byte copies of the
+canonical source. No `[BLOCKED_BY_CORE]` condition was encountered.

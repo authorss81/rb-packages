@@ -240,7 +240,7 @@ module web_user_agent_parse
         // KaiOS headers frequently carry an Android compatibility token before
         // the real KaiOS product token. Check the specific platform first.
         {token: "kaios", name: "KaiOS", version_token: "kaios/", fallback: "kaios "},
-        {token: "android", name: "Android", version_token: "android ", fallback: ""},
+        {token: "android", name: "Android", version_token: "android ", fallback: "android/"},
         {token: "cros ", name: "Chrome OS", version_token: "cros ", fallback: ""},
         {token: "macintosh", name: "macOS", version_token: "mac os x ", fallback: ""},
         {token: "mac os x", name: "macOS", version_token: "mac os x ", fallback: ""},
@@ -324,6 +324,11 @@ module web_user_agent_parse
             set wua_scan_control to wua_scan_control + 1
         end
         set wua_scan_text to text.replace(wua_scan_text, bytes.text([127]), " ")
+        // A proxy or caller may hand over the field value still wrapped in
+        // double quotes. Replacing the quote with a space keeps the scan length
+        // aligned with the raw text while allowing a bare quoted product token
+        // such as "\"Chrome/120.0\"" to match.
+        set wua_scan_text to text.replace(wua_scan_text, bytes.text([34]), " ")
         give back wua_scan_text
     end
 
@@ -492,7 +497,9 @@ module web_user_agent_parse
     // "XiaoMi/MiuiBrowser/", but a URL path such as
     // "https://example.com/chrome/120" is not a browser. Look back to the
     // start of the current path-like segment and reject matches that belong
-    // to an http(s) URL.
+    // to an http(s) URL. Scheme-less hosts such as "example.com/chrome/120"
+    // are rejected too, while a vendor product segment such as
+    // "XiaoMi/MiuiBrowser/" has no dotted host and still matches.
     to _wua_in_url_context(lower, index)
         set wua_uc_start to index
         while wua_uc_start > 0
@@ -507,6 +514,12 @@ module web_user_agent_parse
             give back yes
         end
         if starts_with(wua_uc_segment, "www.") or starts_with(wua_uc_segment, "http.") then
+            give back yes
+        end
+        // A dotted host followed by a slash is URL-like even without a scheme.
+        // Do not require this for slash-separated product tokens, because real
+        // headers use "XiaoMi/MiuiBrowser/" and "HUAWEI/Brave/" shapes.
+        if text.contains(wua_uc_segment, ".") and text.contains(wua_uc_segment, "/") then
             give back yes
         end
         give back no
@@ -545,6 +558,9 @@ module web_user_agent_parse
     // token after space, "(", ";", "," or "[" still matches. Browser product
     // tokens use _wua_find_browser_token so a URL path cannot supply one either.
     to _wua_find_platform_token(lower, token)
+        if token is "" then
+            give back nothing
+        end
         set wua_fp_offset to 0
         while wua_fp_offset < length(lower)
             set wua_fp_rest to text.slice(lower, wua_fp_offset, length(lower) - wua_fp_offset)
@@ -631,6 +647,9 @@ module web_user_agent_parse
     // turn an unknown agent into a crawler or HTTP client, while real product
     // tokens after space, "(", ";", "," and "[" still match.
     to _wua_find_agent_token(lower, token)
+        if token is "" then
+            give back nothing
+        end
         set wua_fa_offset to 0
         while wua_fa_offset < length(lower)
             set wua_fa_rest to text.slice(lower, wua_fa_offset, length(lower) - wua_fa_offset)
@@ -858,12 +877,43 @@ module web_user_agent_parse
         if wua_lt_value is in WUA_LANGUAGES then
             give back yes
         end
-        if length(wua_lt_value) is 5 then
-            set wua_lt_sep to text.slice(wua_lt_value, 2, 1)
-            if wua_lt_sep is "-" or wua_lt_sep is "_" then
-                if text.slice(wua_lt_value, 0, 2) is in WUA_LANGUAGES then
-                    give back yes
-                end
+        // Android locale fields are not always the simple "en-US" shape. They
+        // also appear as BCP-47 language-script/region values such as
+        // "zh-Hans", "sr-Latn", "es-419", and the Android-specific "en-rUS".
+        // Recognise only real language subtags so model codes such as Nokia
+        // "TA-1053" are still kept as models.
+        set wua_lt_norm to text.replace(wua_lt_value, "_", "-")
+        set wua_lt_parts to text.split(wua_lt_norm, "-")
+        if length(wua_lt_parts) < 2 then
+            give back no
+        end
+        set wua_lt_language to wua_lt_parts[0]
+        set wua_lt_known to no
+        if wua_lt_language is in WUA_LANGUAGES then
+            set wua_lt_known to yes
+        end
+        if wua_lt_known is no then
+            give back no
+        end
+        set wua_lt_region to wua_lt_parts[1]
+        if length(wua_lt_region) is 2 then
+            set wua_lt_first to text.slice(wua_lt_region, 0, 1)
+            set wua_lt_last to text.slice(wua_lt_region, 1, 1)
+            if text.contains("abcdefghijklmnopqrstuvwxyz", wua_lt_first) and text.contains("abcdefghijklmnopqrstuvwxyz", wua_lt_last) then
+                give back yes
+            end
+        end
+        // 419 is the UN M.49 code used for Latin American Spanish.
+        if wua_lt_region is "419" then
+            give back yes
+        end
+        // Android emits legacy region subtags as "r" plus two letters.
+        if length(wua_lt_region) is 3 and starts_with(wua_lt_region, "r") then
+            give back yes
+        end
+        for each wua_lt_script in ["hans", "hant", "latn", "cyrl", "arab", "hebr", "grek", "deva", "thai", "jpan", "kore", "hani", "hang"]
+            if wua_lt_region is wua_lt_script then
+                give back yes
             end
         end
         give back no
@@ -888,7 +938,7 @@ module web_user_agent_parse
         if text.contains(wua_amn_value, ":") then
             give back yes
         end
-        for each wua_amn_token in ["android", "linux", "mobile", "tablet", "wv", "u", "k", "opera mini", "opera mobi", "opera", "version", "safari", "chrome", "chromium", "crios", "firefox", "presto", "gecko", "applewebkit", "trident", "rv", "build", "windows", "macintosh", "x11", "ubuntu", "debian", "fedora", "harmonyos", "harmony os", "openharmony", "wear os", "wearos", "watch os", "watchos", "hmscore", "hms core", "miuibrowser", "huaweibrowser", "heytapbrowser", "vivobrowser", "oppobrowser", "samsungbrowser", "ucbrowser", "qqbrowser", "mqqbrowser", "baidubrowser", "sogoumobilebrowser", "quark", "brave", "vivaldi", "yandex", "yabrowser", "micromessenger", "gsa", "electron", "silk", "headlesschrome", "puffin", "dolphin", "maxthon", "whale", "alohabrowser", "mercury", "sleipnir", "epiphany", "falkon", "qutebrowser", "oculusbrowser"]
+        for each wua_amn_token in ["unknown", "generic", "null", "none", "n/a", "default", "device", "phone", "smartphone", "android", "linux", "mobile", "tablet", "wv", "u", "k", "opera mini", "opera mobi", "opera", "version", "safari", "chrome", "chromium", "crios", "firefox", "presto", "gecko", "applewebkit", "trident", "rv", "build", "windows", "macintosh", "x11", "ubuntu", "debian", "fedora", "harmonyos", "harmony os", "openharmony", "wear os", "wearos", "watch os", "watchos", "hmscore", "hms core", "miuibrowser", "huaweibrowser", "heytapbrowser", "vivobrowser", "oppobrowser", "samsungbrowser", "ucbrowser", "qqbrowser", "mqqbrowser", "baidubrowser", "sogoumobilebrowser", "quark", "brave", "vivaldi", "yandex", "yabrowser", "micromessenger", "gsa", "electron", "silk", "headlesschrome", "puffin", "dolphin", "maxthon", "whale", "alohabrowser", "mercury", "sleipnir", "epiphany", "falkon", "qutebrowser", "oculusbrowser"]
             if wua_amn_value is wua_amn_token or starts_with(wua_amn_value, wua_amn_token + " ") or starts_with(wua_amn_value, wua_amn_token + "/") then
                 give back yes
             end
@@ -931,7 +981,7 @@ module web_user_agent_parse
     to _wua_strip_vendor_prefix(model)
         set wua_sv_value to trim(model)
         set wua_sv_lower to lowercase(wua_sv_value)
-        for each wua_sv_prefix in ["samsung ", "huawei ", "honor ", "xiaomi ", "redmi ", "oppo ", "vivo ", "nokia ", "sony ", "lg ", "motorola ", "oneplus ", "realme ", "lenovo ", "asus ", "htc ", "amazon ", "google "]
+        for each wua_sv_prefix in ["samsung ", "huawei ", "honor ", "xiaomi ", "redmi ", "oppo ", "vivo ", "nokia ", "sony ", "lg ", "motorola ", "oneplus ", "realme ", "lenovo ", "asus ", "htc ", "amazon ", "google ", "tecno ", "infinix ", "itel ", "zte ", "meizu ", "tcl ", "alcatel ", "sharp ", "hmd ", "micromax ", "lava ", "coolpad ", "gionee ", "nubia ", "black shark ", "redmagic ", "ulefone ", "doogee ", "umidigi ", "cubot ", "oukitel "]
             if starts_with(wua_sv_lower, wua_sv_prefix) then
                 set wua_sv_rest to trim(text.slice(wua_sv_value, length(wua_sv_prefix), length(wua_sv_value) - length(wua_sv_prefix)))
                 if wua_sv_rest is not "" then
@@ -960,6 +1010,12 @@ module web_user_agent_parse
         set wua_asm_left to trim(text.slice(wua_asm_value, 0, wua_asm_slash))
         set wua_asm_right to trim(text.slice(wua_asm_value, wua_asm_slash + 1, length(wua_asm_value) - wua_asm_slash - 1))
         if starts_with(wua_asm_left, "(") or starts_with(wua_asm_left, "[") or starts_with(wua_asm_left, "{") then
+            give back wua_asm_value
+        end
+        // A scheme-less host such as "example.com/SM-S918B" is a URL field, not
+        // a model. Return the original slash-bearing value so the model-noise
+        // filter drops it instead of reporting "example.com" as the model.
+        if text.contains(wua_asm_left, ".") and not text.contains(wua_asm_left, " ") then
             give back wua_asm_value
         end
         if text.contains(wua_asm_right, "/") then
@@ -1166,6 +1222,36 @@ module web_user_agent_parse
         end
         if text.contains(wua_bm_model, "blackberry") then
             give back "BlackBerry"
+        end
+        // Additional Android vendors commonly seen in the model slot. Match
+        // the vendor as a leading word so arbitrary model text cannot donate a
+        // brand by coincidence.
+        for each wua_bm_extra in [
+            {prefix: "tecno", name: "Tecno"},
+            {prefix: "infinix", name: "Infinix"},
+            {prefix: "itel", name: "itel"},
+            {prefix: "zte", name: "ZTE"},
+            {prefix: "meizu", name: "Meizu"},
+            {prefix: "tcl", name: "TCL"},
+            {prefix: "alcatel", name: "Alcatel"},
+            {prefix: "sharp", name: "Sharp"},
+            {prefix: "hmd", name: "HMD"},
+            {prefix: "micromax", name: "Micromax"},
+            {prefix: "lava", name: "Lava"},
+            {prefix: "coolpad", name: "Coolpad"},
+            {prefix: "gionee", name: "Gionee"},
+            {prefix: "nubia", name: "Nubia"},
+            {prefix: "black shark", name: "Black Shark"},
+            {prefix: "redmagic", name: "RedMagic"},
+            {prefix: "ulefone", name: "Ulefone"},
+            {prefix: "doogee", name: "Doogee"},
+            {prefix: "umidigi", name: "UMIDIGI"},
+            {prefix: "cubot", name: "Cubot"},
+            {prefix: "oukitel", name: "Oukitel"}
+        ]
+            if starts_with(wua_bm_model, wua_bm_extra.prefix) then
+                give back wua_bm_extra.name
+            end
         end
         give back ""
     end

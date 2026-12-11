@@ -176,12 +176,16 @@ rb test tests/web_user_agent_parse_slice2_stress_test.rbl
 rb test tests/web_user_agent_parse_slice2_regression_test.rbl
 rb test tests/web_user_agent_parse_slice2_residual_test.rbl
 rb test tests/web_user_agent_parse_slice2_hardening_test.rbl
+rb test tests/web_user_agent_parse_slice2_additional_edge_cases_test.rbl
+rb test tests/web_user_agent_parse_slice2_final_hardening_test.rbl
 rb test tests/web_user_agent_parse_slice3_edge_cases_test.rbl
 rb test tests/web_user_agent_parse_slice3_malformed_test.rbl
 rb test tests/web_user_agent_parse_slice3_spec_compliance_test.rbl
 rb test tests/web_user_agent_parse_slice3_stress_test.rbl
 rb test tests/web_user_agent_parse_slice3_regression_test.rbl
 rb test tests/web_user_agent_parse_slice3_residual_test.rbl
+rb test tests/web_user_agent_parse_slice3_extra_hardening_test.rbl
+rb test tests/web_user_agent_parse_slice3_residual_hardening_test.rbl
 ```
 
 The original 47-test `.rb` suite remains unchanged and is mirrored to
@@ -214,7 +218,15 @@ false-positive, client, and email contracts. The Slice 3 residual suite adds
 platform-token isolation from crawler URL paths, HarmonyOS/Wear OS/HMSCore
 model-noise filtering, `watchOS` versus `macOS` precedence for Apple Watch
 headers, AFT Fire TV classification without a Silk token, case-insensitive
-assertions for the new families, and a 40-round URL-heavy fail-soft corpus.
+assertions for the new families, and a 40-round URL-heavy fail-soft corpus. The
+additional Slice 2 suite covers BCP-47 Android locale fields such as `es-419`,
+`en-rUS`, and `zh-Hans`, placeholder model labels, quoted header values,
+`Android/<version>` product tokens, modern Android vendor brands, and a
+120-round malformed locale corpus. Locale-like model codes such as Nokia
+`TA-1053` are still preserved. The final Slice 2 hardening suite rejects
+scheme-less URL hosts such as `example.com/chrome/120` as browsers, platforms,
+crawlers, and model fields while keeping slash-separated product tokens such as
+`XiaoMi/MiuiBrowser/` and real tokens after a URL comment parseable.
 
 ## Attribution
 
