@@ -335,14 +335,16 @@ module sys_path_clean
         set spc_j_total to 0
         for each spc_j_part in parts
             set spc_j_part_text to _spc_text(spc_j_part, "path part")
-            set spc_j_total to spc_j_total + length(spc_j_part_text)
-            if length(spc_j_checked) > 0 then
-                set spc_j_total to spc_j_total + length(spc_j_separator)
+            if spc_j_part_text is not "" then
+                set spc_j_total to spc_j_total + length(spc_j_part_text)
+                if length(spc_j_checked) > 0 then
+                    set spc_j_total to spc_j_total + length(spc_j_separator)
+                end
+                if spc_j_total > SPC_MAX_TEXT_LENGTH then
+                    _spc_fail("text_limit", "joined path must be at most " + to_text(SPC_MAX_TEXT_LENGTH) + " characters")
+                end
+                append("spc_j_checked", spc_j_part_text)
             end
-            if spc_j_total > SPC_MAX_TEXT_LENGTH then
-                _spc_fail("text_limit", "joined path must be at most " + to_text(SPC_MAX_TEXT_LENGTH) + " characters")
-            end
-            append("spc_j_checked", spc_j_part_text)
         end
         if length(spc_j_checked) is 0 then
             give back ""
