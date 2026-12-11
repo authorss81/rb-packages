@@ -244,3 +244,55 @@ the Slice 2 `.rbl` suites. New canonical Slice 3 suites:
 
 No FFI shims, placeholders, native extensions or external processes were
 introduced. All implementation remains original pure Redblue.
+
+# sys_utf8_truncate — Slice 2 Re-Hardening (pkg-sys-215)
+
+Package: `packages/sys_utf8_truncate` (pkg-sys-215)
+Concept: `sys_sys_utf8_truncate`
+
+Scope: re-verify the existing Slice 2/Slice 3-hardened package and close a
+remaining keycap edge case without deleting or weakening any existing code,
+API, manifest, README contract or test suite. No `[BLOCKED_BY_CORE]` items were
+encountered.
+
+## Source change
+
+- Added `_sut_is_keycap_base(code)` and restricted U+20E3 combining enclosing
+  keycap promotion to the real keycap bases `#` (U+0023), `*` (U+002A) and
+  digits `0`-`9` (U+0030 through U+0039).
+- Previously any non-empty base followed by U+20E3 was promoted to two
+  columns, so unrelated text such as `a` + U+20E3 was incorrectly widened even
+  though it is not a keycap sequence. The stray enclosing mark now stays zero
+  width and the base keeps its normal width.
+- Valid keycaps (`0`-`9`, `#`, `*`), optional U+FE0F/U+FE0E selectors, word
+  joiners, variation selectors, flags, skin tones, tags, dangling-joiner
+  trimming, error paths and every other existing width rule are unchanged.
+- `src/sys_utf8_truncate.rb` remains a byte-for-byte mirror of the canonical
+  `src/sys_utf8_truncate.rbl`.
+
+## Tests
+
+New suite `tests/sys_utf8_truncate_slice2_keycap_scalar_edge_test.rbl`
+(6 tests, all passing):
+
+- valid keycap bases `0`-`9`, `#` and `*` promote to two columns both with and
+  without U+FE0F, and stay whole under width and byte truncation;
+- unrelated bases (`a`, `A`, `+`, `-`, space, `é`, `→`, `☺`, `世`, `🙂`) do not
+  gain an emoji column from U+20E3, and truncation keeps the mark attached;
+- presentation selectors on non-keycap text stay one column;
+- scalar and noncharacter boundaries (U+10FFFE/U+10FFFF) stay measurable when
+  a keycap mark follows;
+- a deterministic keycap/selector/emoji/joiner sweep over three-scalar samples
+  asserts prefix, width-bound, no-dangling-joiner, idempotence, byte-bound and
+  UTF-8 round-trip laws;
+- zero limits and whole-number float limits remain stable.
+
+All prior `.rb` and `.rbl` suites are preserved unchanged and continue to pass.
+
+## Verification
+
+- `bash ops-core/verify.sh sys_utf8_truncate .`: exit 0,
+  `[PASS] Package 'sys_utf8_truncate' passed delta verification (20 test file(s)).`
+- `rb lint` is clean on the canonical source, the `.rb` mirror and the new
+  suite.
+- Source and mirror are byte-for-byte identical.

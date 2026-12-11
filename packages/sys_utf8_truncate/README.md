@@ -30,6 +30,10 @@ used by Unicode TR11 and the MIT/Apache-2.0 `unicode-width` family:
 | Emoji, flags, keycaps and ZWJ families | Two columns per grapheme cluster. |
 | Combining marks, variation selectors, joiners, zero-width spaces and controls | Zero columns. |
 
+Keycap promotion applies only to the real keycap bases `#`, `*` and `0`-`9`.
+The enclosing keycap mark U+20E3 on any other base stays zero width, so plain
+text is never widened by a stray keycap mark.
+
 ## Public functions
 
 ### `byte_len(s)`

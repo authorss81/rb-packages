@@ -616,6 +616,16 @@ module sys_utf8_truncate
         give back {code: (sut_rc_first - 240) * 262144 + (data[index + 1] - 128) * 4096 + (data[index + 2] - 128) * 64 + (data[index + 3] - 128), next: index + 4}
     end
 
+    to _sut_is_keycap_base(code)
+        if code is 35 or code is 42 then
+            give back yes
+        end
+        if code >= 48 and code <= 57 then
+            give back yes
+        end
+        give back no
+    end
+
     to _sut_is_cluster_extend(code)
         if code is 8205 then
             give back no
@@ -701,7 +711,7 @@ module sys_utf8_truncate
                 set sut_cw_index to sut_cw_read.next
             else if sut_cw_code is 65039 or sut_cw_code is 8419 or sut_cw_code >= 127995 and sut_cw_code <= 127999 then
                 if sut_cw_code is 8419 then
-                    if sut_cw_total > 0 and sut_cw_total < 2 then
+                    if _sut_is_keycap_base(sut_cw_prev_code) and sut_cw_total > 0 and sut_cw_total < 2 then
                         set sut_cw_total to 2
                     end
                 else if _sut_is_emoji_base(sut_cw_prev_code) then
