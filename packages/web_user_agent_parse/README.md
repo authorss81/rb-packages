@@ -116,11 +116,20 @@ The browser table covers Chrome, Chromium, Firefox, Safari, Edge (Chromium,
 EdgeHTML, Android, and iOS), Opera, Opera Mini, Opera Mobile, Samsung Internet,
 UC Browser, Brave, Vivaldi, Yandex Browser, QQ Browser, Maxthon, Coc Coc,
 Whale, Puffin, Baidu Browser, WeChat, Google Search App, Electron, PhantomJS,
-Konqueror, Lynx, w3m, Links, and console browsers. PlayStation, Xbox, and
+Konqueror, Lynx, w3m, Links, BlackBerry Browser, and console browsers.
+PlayStation, Xbox, and
 Nintendo browser tokens are matched before the generic `Safari/` token, so a
 real console header that also embeds Safari is still reported as a console
-browser while named browsers such as Edge or Chrome keep precedence. The table
-also recognises common social and AI crawlers, including Googlebot, Bingbot,
+browser while named browsers such as Edge or Chrome keep precedence. Every
+browser shipping through the iOS App Store reports the WebKit engine, so Brave,
+Vivaldi, Yandex Browser, Samsung Internet, and UC Browser use WebKit on
+iPhone/iPad/iPod even though the same product token selects Blink on desktop.
+Android System WebView and Chromium-based in-app browsers advertise the
+`AppleWebKit/537.36` compatibility token but run Blink, so social-app headers
+such as Instagram, TikTok, Facebook, WeChat, and DuckDuckGo report Blink on
+Android while their iOS builds stay WebKit. Older Android stock WebView and
+Nokia WebKit builds (`AppleWebKit/533`-`/536`) remain WebKit. The table also
+recognises common social and AI crawlers, including Googlebot, Bingbot,
 YandexBot, DuckDuckBot, Applebot, AhrefsBot, SemrushBot, GPTBot, ClaudeBot,
 CCBot, Bytespider, OAI-SearchBot, ChatGPT-User, PerplexityBot, Anthropic AI,
 Claude-Web, Amazonbot, Google-Extended, Applebot-Extended, Meta External Agent,
@@ -186,6 +195,8 @@ rb test tests/web_user_agent_parse_slice3_regression_test.rbl
 rb test tests/web_user_agent_parse_slice3_residual_test.rbl
 rb test tests/web_user_agent_parse_slice3_extra_hardening_test.rbl
 rb test tests/web_user_agent_parse_slice3_residual_hardening_test.rbl
+rb test tests/web_user_agent_parse_slice3_webkit_ios_test.rbl
+rb test tests/web_user_agent_parse_slice3_final_hardening_test.rbl
 ```
 
 The original 47-test `.rb` suite remains unchanged and is mirrored to
@@ -226,7 +237,13 @@ additional Slice 2 suite covers BCP-47 Android locale fields such as `es-419`,
 `TA-1053` are still preserved. The final Slice 2 hardening suite rejects
 scheme-less URL hosts such as `example.com/chrome/120` as browsers, platforms,
 crawlers, and model fields while keeping slash-separated product tokens such as
-`XiaoMi/MiuiBrowser/` and real tokens after a URL comment parseable.
+`XiaoMi/MiuiBrowser/` and real tokens after a URL comment parseable. The iOS
+WebKit suite pins third-party App Store browsers (Brave, Vivaldi, Yandex,
+Samsung Internet, UC Browser) to WebKit on iPhone/iPad while their desktop
+builds stay Blink, including desktop-mode iPadOS. The final Slice 3 hardening
+suite adds BlackBerry native-browser detection, Android in-app/WebView Blink
+correction with iOS counterparts still WebKit, older Android/Nokia WebKit
+preservation, Android host spoof resistance, and quoted/control-byte variants.
 
 ## Attribution
 

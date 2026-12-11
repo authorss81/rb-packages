@@ -611,3 +611,122 @@ bash ops-core/verify.sh web_user_agent_parse target-repo
 Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
 (19 test file(s))`. The `.rb` and module mirrors are byte-for-byte copies of the
 canonical source. No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 iOS WebKit engine hardening (2026-12-11)
+
+Package: `packages/web_user_agent_parse` (pkg-web-194)
+Concept: `web_web_user_agent_parse`
+
+Scope: the delta gate already passed before this run, so every existing public
+API and test was preserved. This pass fixes the remaining iOS engine edge case
+found while probing real third-party browser headers and reconciles the `.rb`
+mirrors with the canonical source. The package remains pure Redblue with no
+FFI, native shims, external processes, placeholders, or TODOs.
+
+### Source changes
+
+`src/web_user_agent_parse.rbl` (mirrored byte-for-byte into
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`; the
+`modules/web_user_agent_parse.rbl` symlink resolves to the canonical source):
+
+- `_wua_browser_info` now reports the WebKit engine whenever a Blink product
+  row is matched on an iPhone, iPad, iPod, or desktop-mode iPadOS
+  (`Macintosh` plus `Mobile`) header. Every browser distributed through the
+  iOS App Store runs WebKit, so Brave, Vivaldi, Yandex Browser, Samsung
+  Internet, and UC Browser no longer report Blink on iOS while their desktop
+  builds keep Blink. Native iOS tokens (`CriOS`, `FxiOS`, `EdgiOS`, `OPiOS`)
+  are unaffected.
+- The previously stale `src/web_user_agent_parse.rb` and
+  `modules/web_user_agent_parse.rb` mirrors were refreshed to the canonical
+  `.rbl` source so `.rb` callers receive the same console, media-device,
+  crawler, URL-context, locale, and iOS-engine behaviour as `.rbl` callers.
+  No public API, signature, return shape, or documented result changed.
+
+### Tests
+
+New canonical `.rbl` suite:
+
+- `tests/web_user_agent_parse_slice3_webkit_ios_test.rbl` (4 tests): Brave,
+  Vivaldi, Yandex Browser, Samsung Internet, and UC Browser on iOS report
+  WebKit, while the same desktop tokens stay Blink; desktop-mode iPadOS
+  third-party browsers stay tablets on WebKit; and CriOS/FxiOS/EdgiOS keep
+  their native WebKit contract. Helper/parse engine agreement is asserted.
+
+Preserved suites (unchanged): the original 47-test `.rb` suite, its 47-test
+`.rbl` mirror, all eight Slice 2 `.rbl` suites, and all eight earlier Slice 3
+`.rbl` suites.
+
+Total: 211 tests across 20 test files.
+
+### Verification
+
+Run from the operations root:
+
+```sh
+bash ops-core/verify.sh web_user_agent_parse target-repo
+```
+
+Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
+(20 test file(s))`. `rb lint` passes for the canonical source, both `.rb`
+mirrors, and the new test file. No `[BLOCKED_BY_CORE]` condition was
+encountered.
+
+## Slice 3 final engine/browser-family hardening (2026-12-11)
+
+Package: `packages/web_user_agent_parse` (pkg-web-194)
+Concept: `web_web_user_agent_parse`
+
+Scope: additive hardening only. Every earlier public API, helper, source line,
+and test remains intact; the canonical `.rbl` source was extended and the `.rb`
+mirrors were resynchronised byte-for-byte. The package stays pure Redblue with
+no FFI, native shims, external processes, placeholders, or TODOs.
+
+### Source changes
+
+`src/web_user_agent_parse.rbl` (mirrored byte-for-byte into
+`src/web_user_agent_parse.rb` and `modules/web_user_agent_parse.rb`; the
+`modules/web_user_agent_parse.rbl` symlink resolves to the canonical source):
+
+- Added `bb10` and `blackberry` browser rows before the generic `Safari/`
+  fallback, so BlackBerry 10 and legacy BlackBerry headers report the native
+  `BlackBerry Browser` instead of `Safari`, while their WebKit engine, browser
+  version, BlackBerry OS, version, and mobile device class stay unchanged.
+- Added an Android Chromium correction: an explicitly WebKit product row on an
+  Android host with `AppleWebKit/537.36` now reports `Blink` with the same
+  engine version. This fixes Android Instagram, TikTok, Facebook, WeChat,
+  DuckDuckGo, and similar in-app/WebView headers whose iOS builds correctly
+  remain WebKit.
+- Older Android stock WebView and Nokia WebKit headers using
+  `AppleWebKit/533`-`/536` are deliberately left on WebKit, and the iOS WebKit
+  correction now ignores Android hosts so an Android header that spoofs an
+  iPhone/iPad token cannot inherit WebKit.
+
+### Tests
+
+New canonical `.rbl` suite:
+
+- `tests/web_user_agent_parse_slice3_final_hardening_test.rbl` (5 tests):
+  BlackBerry BB10/legacy/bare token parsing and helper agreement; Android
+  in-app browsers reporting Blink with iOS counterparts on WebKit; older
+  Android/Nokia/Symbian WebKit preservation; Android host iPhone/iPad spoof
+  resistance; and quoted/control-byte BlackBerry/social headers that stay
+  fail-soft.
+
+Preserved suites (unchanged): the original 47-test `.rb` suite, its 47-test
+`.rbl` mirror, all eight Slice 2 `.rbl` suites, and all nine earlier Slice 3
+`.rbl` suites.
+
+Total: 216 tests across 21 test files.
+
+### Verification
+
+Run from the operations root:
+
+```sh
+bash ops-core/verify.sh web_user_agent_parse target-repo
+```
+
+Result: exit 0, `[PASS] Package 'web_user_agent_parse' passed delta verification
+(21 test file(s))`. `rb lint` passes for the canonical source, both `.rb`
+mirrors, and the new test file. No `[BLOCKED_BY_CORE]` condition was
+encountered.

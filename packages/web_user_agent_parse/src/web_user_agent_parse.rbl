@@ -235,6 +235,11 @@ module web_user_agent_parse
         {token: "playstation", name: "PlayStation Browser", version_token: "playstation ", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
         {token: "xbox", name: "Xbox Browser", version_token: "xbox ", engine: "EdgeHTML", engine_token: "", fallback: ""},
         {token: "nintendo", name: "Nintendo Browser", version_token: "nintendobrowser/", engine: "WebKit", engine_token: "applewebkit/", fallback: "version/"},
+        // BlackBerry 10 and legacy BlackBerry devices use the native BlackBerry
+        // browser, but their headers also carry a generic "Safari/" token. Match
+        // the BlackBerry product before the Safari fallback.
+        {token: "bb10", name: "BlackBerry Browser", version_token: "version/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
+        {token: "blackberry", name: "BlackBerry Browser", version_token: "version/", engine: "WebKit", engine_token: "applewebkit/", fallback: ""},
         {token: "safari/", name: "Safari", version_token: "version/", engine: "WebKit", engine_token: "applewebkit/", fallback: "safari/"},
         {token: "lynx/", name: "Lynx", version_token: "lynx/", engine: "Unknown", engine_token: "", fallback: ""},
         {token: "w3m/", name: "w3m", version_token: "w3m/", engine: "Unknown", engine_token: "", fallback: ""},
@@ -792,6 +797,24 @@ module web_user_agent_parse
                     set wua_br_engine_version to _wua_version_after(lower, wua_browser.engine_token)
                 end
             end
+        end
+
+        // Every browser that ships through the iOS App Store runs on WebKit,
+        // even when its desktop product token advertises Blink (Brave,
+        // Vivaldi, Yandex Browser, Samsung Internet, and similar). Correct the
+        // engine for iPhone/iPad/iPod headers, including desktop-mode iPadOS
+        // which advertises Macintosh plus Mobile.
+        if wua_br_engine is "Blink" and not _wua_has_platform_token(lower, "android") and (_wua_has_platform_token(lower, "iphone") or _wua_has_platform_token(lower, "ipad") or _wua_has_platform_token(lower, "ipod") or (_wua_has_platform_token(lower, "macintosh") and _wua_has_platform_token(lower, "mobile"))) then
+            set wua_br_engine to "WebKit"
+        end
+
+        // Android System WebView and Chromium-based in-app browsers embed the
+        // AppleWebKit compatibility token (AppleWebKit/537.36) but run Blink.
+        // Social app rows default to WebKit because their iOS builds do, so
+        // correct the engine for Android hosts. Older Android stock WebView and
+        // Nokia WebKit builds use AppleWebKit/533-536 and stay WebKit.
+        if wua_br_engine is "WebKit" and _wua_has_platform_token(lower, "android") and text.contains(lower, "applewebkit/537.36") then
+            set wua_br_engine to "Blink"
         end
 
         if wua_br_name is WUA_UNKNOWN then
