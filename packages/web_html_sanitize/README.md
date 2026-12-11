@@ -159,8 +159,9 @@ The allowlist and URL-scheme model follows OWASP Java HTML Sanitizer
 (Apache-2.0), Go bluemonday (BSD-3-Clause), Python bleach (Apache-2.0), and npm
 sanitize-html (MIT). Entity and parsing behavior follows the WHATWG HTML
 Standard and is consistent with Python `html.unescape` (PSF-2.0) and Go `html`
-(BSD-3-Clause). Named references cover the ISO-8859-1 legacy set plus the
-HTML 4 Greek, punctuation, arrow, mathematical, set, and geometric constants.
+(BSD-3-Clause). Named references cover the ISO-8859-1 legacy set, the complete
+HTML 4 Greek, punctuation, spacing, arrow, mathematical, set, and geometric
+constants, and the HTML 4 format controls (`zwnj`, `zwj`, `lrm`, `rlm`).
 Names are decoded with the tokenizer's longest-match rule and attribute-context
 behavior: a semicolon-less reference is only recognized for the legacy set (and
 the documented `apos`/`colon` compatibility aliases), and a legacy reference is
@@ -190,8 +191,12 @@ tags that cannot be re-enabled, malformed comments and declarations, closing
 tags with stray quotes, DOCTYPE internal subsets with nested conditional
 sections and subset comments, quoting forms, malformed attribute syntax,
 numeric and named entity boundaries, the expanded legacy/Greek/symbol reference
-table, longest-match decoding for names that share a legacy prefix, literal
-bare non-legacy names, attribute-context legacy named references,
+table including the remaining HTML 4 punctuation, spacing, and format-control
+references (`OElig`, `oelig`, `Scaron`, `scaron`, `Yuml`, `fnof`, `circ`,
+`tilde`, `lowast`, `sbquo`, `bdquo`, `lsaquo`, `rsaquo`, `ensp`, `emsp`,
+`thinsp`, `zwnj`, `zwj`, `lrm`, `rlm`), longest-match decoding for names
+that share a legacy prefix, literal bare non-legacy names, attribute-context
+legacy named references,
 numeric-reference control-byte round trips, NUL handling, option
 and attribute error paths, quoted raw-text terminators, data candidates with
 embedded commas, duplicate attributes, nested drop containers, `strip_tags`

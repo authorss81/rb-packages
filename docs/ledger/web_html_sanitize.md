@@ -3,7 +3,8 @@
 Package: `packages/web_html_sanitize` (pkg-web-204)
 Concept: `web_web_html_sanitize`
 Scope: Slice 2 and specification-edge hardening of the existing pure Redblue
-allowlist HTML sanitizer.
+allowlist HTML sanitizer, followed by the Slice 3 stress and specification-edge
+extension (pkg-web-206).
 All existing public APIs (`sanitize_html`, `strip_tags`, `escape_attr`,
 `allow_tag`) and every existing test file are preserved. No FFI shims, host
 calls, placeholders or TODOs are used.
@@ -71,7 +72,7 @@ copy contain the hardened implementation:
 
 ## Tests
 
-Thirteen suites (184 tests) are kept and extended; no previous test was deleted:
+Fourteen suites (192 tests) are kept and extended; no previous test was deleted:
 
 - `tests/web_html_sanitize_test.rb` (26 tests): original nominal suite.
 - `tests/web_html_sanitize_slice2_hardening_test.rbl` (22 tests).
@@ -109,13 +110,37 @@ Thirteen suites (184 tests) are kept and extended; no previous test was deleted:
   that share a legacy prefix, literal bare non-legacy names and unknown
   terminated names, attribute-context preservation, `strip_tags` decoding,
   and idempotent repeated sanitizing under bounded stress.
+- `tests/web_html_sanitize_slice3_stress_test.rbl` (8 tests): the remaining
+  HTML 4 punctuation/spacing/format references (`OElig`, `oelig`, `Scaron`,
+  `scaron`, `Yuml`, `fnof`, `circ`, `tilde`, `lowast`, `sbquo`, `bdquo`,
+  `lsaquo`, `rsaquo`, `ensp`, `emsp`, `thinsp`, `zwnj`, `zwj`, `lrm`, `rlm`),
+  literal bare non-legacy names, comment/declaration terminator matrices,
+  raw-text close boundaries and nested drop containers, encoded URL schemes
+  and data/srcset/ping/xlink edges, attribute grammar edges, bounded stress
+  over malformed `<` runs, declarations, entities, and raw-text containers,
+  and an idempotence/active-markup corpus.
+
+## Slice 3 Stress Extension (pkg-web-206)
+
+- Added the remaining HTML 4 named references to `WHS_NAMED` as terminated
+  references: `OElig`, `oelig`, `Scaron`, `scaron`, `Yuml`, `fnof`, `circ`,
+  `tilde`, `lowast`, `sbquo`, `bdquo`, `lsaquo`, `rsaquo`, `ensp`, `emsp`,
+  `thinsp`, `zwnj`, `zwj`, `lrm`, and `rlm`. Their bare forms remain literal
+  because they are not in the legacy set, so longest-match and
+  attribute-context behavior are unchanged.
+- Added `tests/web_html_sanitize_slice3_stress_test.rbl` with 8 tests covering
+  the new references, malformed comments/declarations, raw-text close
+  boundaries, encoded URL/data candidates, attribute grammar edges, bounded
+  malformed-input stress, and idempotence/no-active-markup assertions.
+- The canonical `src/web_html_sanitize.rbl` and byte-identical `.rb`
+  compatibility copy remain synchronized.
 
 ## Verification
 
 - `bash /home/runner/work/rb-packages-ops/rb-packages-ops/ops-core/verify.sh web_html_sanitize target-repo`
   (run from `rb-packages-ops`): exit 0,
-  `[PASS] Package 'web_html_sanitize' passed delta verification (13 test file(s)).`
-  with 184/184 tests passing.
+  `[PASS] Package 'web_html_sanitize' passed delta verification (14 test file(s)).`
+  with 192/192 tests passing.
 - `rb lint packages/web_html_sanitize/src/web_html_sanitize.rbl` exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_realworld_test.rbl`
   exits 0.
@@ -124,6 +149,8 @@ Thirteen suites (184 tests) are kept and extended; no previous test was deleted:
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice2_final_edge_test.rbl`
   exits 0.
 - `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_spec_entities_test.rbl`
+  exits 0.
+- `rb lint packages/web_html_sanitize/tests/web_html_sanitize_slice3_stress_test.rbl`
   exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

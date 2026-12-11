@@ -224,7 +224,17 @@ module web_html_sanitize
         ["sdot;", "⋅"], ["lceil;", "⌈"], ["rceil;", "⌉"], ["lfloor;", "⌊"],
         ["rfloor;", "⌋"], ["lang;", "⟨"], ["rang;", "⟩"], ["loz;", "◊"],
         ["centerdot;", "·"], ["copysr;", "℗"], ["parallel;", "∥"],
-        ["divideontimes;", "⋇"]
+        ["divideontimes;", "⋇"],
+        // The remaining HTML 4 punctuation and spacing constants. These are
+        // terminated references only; their bare forms stay literal in the
+        // same way as every other non-legacy name.
+        ["OElig;", "Œ"], ["oelig;", "œ"], ["Scaron;", "Š"],
+        ["scaron;", "š"], ["Yuml;", "Ÿ"], ["fnof;", "ƒ"],
+        ["circ;", "ˆ"], ["tilde;", "˜"], ["lowast;", "∗"],
+        ["sbquo;", "‚"], ["bdquo;", "„"], ["lsaquo;", "‹"],
+        ["rsaquo;", "›"], ["ensp;", "\u2002"], ["emsp;", "\u2003"],
+        ["thinsp;", "\u2009"], ["zwnj;", "\u200c"], ["zwj;", "\u200d"],
+        ["lrm;", "\u200e"], ["rlm;", "\u200f"]
     ]
 
     // HTML only honors a semicolon-less named reference for this legacy set.
