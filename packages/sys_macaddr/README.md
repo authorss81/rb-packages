@@ -70,6 +70,8 @@ expect M.is_local("00:00:00:00:00:00") to be no
 
 ### Additional helpers
 
+- `is_unicast(value)` recognizes valid addresses whose I/G bit is clear. The
+  all-zero address is unicast but is neither multicast nor local.
 - `is_broadcast(value)` recognizes `ff:ff:ff:ff:ff:ff` and its 8-octet
   all-ones equivalent.
 - `is_zero(value)` recognizes all-zero addresses.

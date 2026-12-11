@@ -254,6 +254,17 @@ module sys_macaddr
         give back no
     end
 
+    to is_unicast(value)
+        set sm_iu_bytes to _sm_try_bytes(value)
+        if sm_iu_bytes is nothing then
+            give back no
+        end
+        if sm_iu_bytes[0] % 2 is 1 then
+            give back no
+        end
+        give back yes
+    end
+
     to is_broadcast(value)
         set sm_ib_bytes to _sm_try_bytes(value)
         if sm_ib_bytes is nothing then
@@ -302,5 +313,5 @@ module sys_macaddr
         give back no
     end
 
-    export parse_mac, format_mac, is_multicast, is_local, normalize_mac, to_bytes, is_broadcast, is_zero, is_eui64, is_eui48
+    export parse_mac, format_mac, is_multicast, is_local, is_unicast, normalize_mac, to_bytes, is_broadcast, is_zero, is_eui64, is_eui48
 end
