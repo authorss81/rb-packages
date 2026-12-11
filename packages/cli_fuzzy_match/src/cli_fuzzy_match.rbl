@@ -236,6 +236,117 @@ module cli_fuzzy_match
             end
             give back [codepoint]
         end
+        if codepoint >= 5024 and codepoint <= 5109 then
+            give back [codepoint]
+        end
+        if codepoint >= 5112 and codepoint <= 5117 then
+            give back [codepoint - 8]
+        end
+        if codepoint >= 43888 and codepoint <= 43967 then
+            give back [codepoint - 38864]
+        end
+        if codepoint is 8016 then
+            give back [965, 787]
+        end
+        if codepoint is 8018 then
+            give back [965, 787, 768]
+        end
+        if codepoint is 8020 then
+            give back [965, 787, 769]
+        end
+        if codepoint is 8022 then
+            give back [965, 787, 834]
+        end
+        if codepoint >= 8064 and codepoint <= 8071 then
+            give back [codepoint - 128, 953]
+        end
+        if codepoint >= 8072 and codepoint <= 8079 then
+            give back [codepoint - 136, 953]
+        end
+        if codepoint >= 8080 and codepoint <= 8087 then
+            give back [codepoint - 112, 953]
+        end
+        if codepoint >= 8088 and codepoint <= 8095 then
+            give back [codepoint - 120, 953]
+        end
+        if codepoint >= 8096 and codepoint <= 8103 then
+            give back [codepoint - 64, 953]
+        end
+        if codepoint >= 8104 and codepoint <= 8111 then
+            give back [codepoint - 72, 953]
+        end
+        if codepoint is 8114 then
+            give back [8048, 953]
+        end
+        if codepoint is 8115 or codepoint is 8124 then
+            give back [945, 953]
+        end
+        if codepoint is 8116 then
+            give back [940, 953]
+        end
+        if codepoint is 8118 then
+            give back [945, 834]
+        end
+        if codepoint is 8119 then
+            give back [945, 834, 953]
+        end
+        if codepoint is 8130 then
+            give back [8052, 953]
+        end
+        if codepoint is 8131 or codepoint is 8140 then
+            give back [951, 953]
+        end
+        if codepoint is 8132 then
+            give back [942, 953]
+        end
+        if codepoint is 8134 then
+            give back [951, 834]
+        end
+        if codepoint is 8135 then
+            give back [951, 834, 953]
+        end
+        if codepoint is 8146 then
+            give back [953, 776, 768]
+        end
+        if codepoint is 8147 then
+            give back [953, 776, 769]
+        end
+        if codepoint is 8150 then
+            give back [953, 834]
+        end
+        if codepoint is 8151 then
+            give back [953, 776, 834]
+        end
+        if codepoint is 8162 then
+            give back [965, 776, 768]
+        end
+        if codepoint is 8163 then
+            give back [965, 776, 769]
+        end
+        if codepoint is 8164 then
+            give back [961, 787]
+        end
+        if codepoint is 8166 then
+            give back [965, 834]
+        end
+        if codepoint is 8167 then
+            give back [965, 776, 834]
+        end
+        if codepoint is 8178 then
+            give back [8060, 953]
+        end
+        if codepoint is 8179 or codepoint is 8188 then
+            give back [969, 953]
+        end
+        if codepoint is 8180 then
+            give back [974, 953]
+        end
+        if codepoint is 8182 then
+            give back [969, 834]
+        end
+        if codepoint is 8183 then
+            give back [969, 834, 953]
+        end
         set cfm_fcp_piece to _cfm_fold_char(_cfm_codepoint_text(codepoint))
         give back _cfm_codepoints(cfm_fcp_piece)
     end
