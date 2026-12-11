@@ -17,6 +17,9 @@ module data_ipv4_parse
     constant DIP_BENCHMARK to 3323068416
     constant DIP_MULTICAST to 3758096384
     constant DIP_RESERVED to 4026531840
+    constant DIP_AS112_1 to 3223307264
+    constant DIP_AMT to 3224682752
+    constant DIP_AS112_2 to 3232706560
 
     to _dip_fail(reason)
         assert(no, "data_ipv4_parse: " + reason)
@@ -397,6 +400,28 @@ module data_ipv4_parse
         give back _dip_in_block(dip_istf_number, DIP_SIX_TO_FOUR, 24)
     end
 
+    to ipv4_is_as112(value)
+        set dip_ia_number to _dip_try_address_int(value)
+        if dip_ia_number is nothing then
+            give back no
+        end
+        if _dip_in_block(dip_ia_number, DIP_AS112_1, 24) then
+            give back yes
+        end
+        if _dip_in_block(dip_ia_number, DIP_AS112_2, 24) then
+            give back yes
+        end
+        give back no
+    end
+
+    to ipv4_is_amt(value)
+        set dip_iam_number to _dip_try_address_int(value)
+        if dip_iam_number is nothing then
+            give back no
+        end
+        give back _dip_in_block(dip_iam_number, DIP_AMT, 24)
+    end
+
     to ipv4_is_limited_broadcast(value)
         set dip_ilb_number to _dip_try_address_int(value)
         if dip_ilb_number is nothing then
@@ -570,6 +595,15 @@ module data_ipv4_parse
         if _dip_in_block(dip_ig_number, DIP_SIX_TO_FOUR, 24) then
             give back no
         end
+        if _dip_in_block(dip_ig_number, DIP_AS112_1, 24) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, DIP_AMT, 24) then
+            give back no
+        end
+        if _dip_in_block(dip_ig_number, DIP_AS112_2, 24) then
+            give back no
+        end
         if ipv4_is_documentation(dip_ig_number) then
             give back no
         end
@@ -589,23 +623,35 @@ module data_ipv4_parse
         give back ipv4_is_global(value)
     end
 
-    to ipv4_class(value)
-        set dip_c_number to _dip_number_or_fail(value, "value must be an IPv4 address or a whole integer from 0 to 4294967295")
-        set dip_c_first to _dip_first(dip_c_number)
-        if dip_c_first < 128 then
+    to _dip_class_of(number_value)
+        set dip_co_first to _dip_first(number_value)
+        if dip_co_first < 128 then
             give back "A"
         end
-        if dip_c_first < 192 then
+        if dip_co_first < 192 then
             give back "B"
         end
-        if dip_c_first < 224 then
+        if dip_co_first < 224 then
             give back "C"
         end
-        if dip_c_first < 240 then
+        if dip_co_first < 240 then
             give back "D"
         end
         give back "E"
     end
 
-    export ipv4_parse, ipv4_format, ipv4_to_int, ipv4_from_int, ipv4_is_private, ipv4_is_valid, ipv4_is_loopback, ipv4_is_link_local, ipv4_is_multicast, ipv4_is_broadcast, ipv4_is_unspecified, ipv4_try_parse, ipv4_try_to_int, ipv4_try_format, ipv4_try_from_int, ipv4_is_shared, ipv4_is_documentation, ipv4_is_benchmark, ipv4_is_reserved, ipv4_is_global, ipv4_is_public, ipv4_is_rfc1918, ipv4_is_this_network, ipv4_is_ietf_protocol, ipv4_is_six_to_four, ipv4_is_limited_broadcast, ipv4_class
+    to ipv4_class(value)
+        set dip_c_number to _dip_number_or_fail(value, "value must be an IPv4 address or a whole integer from 0 to 4294967295")
+        give back _dip_class_of(dip_c_number)
+    end
+
+    to ipv4_try_class(value)
+        set dip_tc_number to _dip_try_address_int(value)
+        if dip_tc_number is nothing then
+            give back nothing
+        end
+        give back _dip_class_of(dip_tc_number)
+    end
+
+    export ipv4_parse, ipv4_format, ipv4_to_int, ipv4_from_int, ipv4_is_private, ipv4_is_valid, ipv4_is_loopback, ipv4_is_link_local, ipv4_is_multicast, ipv4_is_broadcast, ipv4_is_unspecified, ipv4_try_parse, ipv4_try_to_int, ipv4_try_format, ipv4_try_from_int, ipv4_is_shared, ipv4_is_documentation, ipv4_is_benchmark, ipv4_is_reserved, ipv4_is_global, ipv4_is_public, ipv4_is_rfc1918, ipv4_is_this_network, ipv4_is_ietf_protocol, ipv4_is_six_to_four, ipv4_is_limited_broadcast, ipv4_is_as112, ipv4_is_amt, ipv4_class, ipv4_try_class
 end

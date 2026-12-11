@@ -110,17 +110,21 @@ say data_ipv4_parse.ipv4_is_unspecified("0.0.0.0")   // yes
 `ipv4_is_shared` recognizes RFC 6598 shared address space (`100.64.0.0/10`),
 `ipv4_is_documentation` recognizes the three RFC 5737 documentation networks,
 `ipv4_is_benchmark` recognizes RFC 2544 benchmarking space (`198.18.0.0/15`),
-and `ipv4_is_reserved` recognizes the RFC 1112 reserved block (`240.0.0.0/4`).
-`ipv4_is_global` returns `yes` only for ordinary globally routable unicast
-addresses, excluding every special-purpose block above as well as the
-`0.0.0.0/8`, loopback, link-local, private, multicast, and `192.88.99.0/24`
-ranges.
+`ipv4_is_reserved` recognizes the RFC 1112 reserved block (`240.0.0.0/4`),
+`ipv4_is_as112` recognizes the AS112 IPv4 blocks (`192.31.196.0/24` and
+`192.175.48.0/24`), and `ipv4_is_amt` recognizes the AMT block
+(`192.52.193.0/24`). `ipv4_is_global` returns `yes` only for ordinary globally
+routable unicast addresses, excluding every special-purpose block above as
+well as the `0.0.0.0/8`, loopback, link-local, private, multicast, and
+`192.88.99.0/24` ranges.
 
 ```redblue
 say data_ipv4_parse.ipv4_is_shared("100.64.0.1")        // yes
 say data_ipv4_parse.ipv4_is_documentation("203.0.113.9") // yes
 say data_ipv4_parse.ipv4_is_benchmark("198.18.0.1")      // yes
 say data_ipv4_parse.ipv4_is_reserved("240.0.0.1")        // yes
+say data_ipv4_parse.ipv4_is_as112("192.31.196.1")        // yes
+say data_ipv4_parse.ipv4_is_amt("192.52.193.1")          // yes
 say data_ipv4_parse.ipv4_is_global("8.8.8.8")            // yes
 ```
 
@@ -137,13 +141,23 @@ say data_ipv4_parse.ipv4_class("224.0.0.1")       // D
 say data_ipv4_parse.ipv4_class("240.0.0.1")       // E
 ```
 
+### `ipv4_try_class(value)`
+
+Non-throwing class lookup. It returns the same label as `ipv4_class` for any
+valid address form and `nothing` for malformed or unsupported values.
+
+```redblue
+say data_ipv4_parse.ipv4_try_class("192.168.1.1") // C
+say data_ipv4_parse.ipv4_try_class("1.2.3")       // nothing
+```
+
 ### Non-throwing helpers
 
-`ipv4_try_parse`, `ipv4_try_to_int`, `ipv4_try_format`, and
-`ipv4_try_from_int` return the converted value for valid input and `nothing`
-for every malformed or unsupported value. They never raise, including for
-overlong text, non-finite numbers, unsupported value shapes, and decimal
-values outside the unsigned 32-bit range.
+`ipv4_try_parse`, `ipv4_try_to_int`, `ipv4_try_format`,
+`ipv4_try_from_int`, and `ipv4_try_class` return the converted value for valid
+input and `nothing` for every malformed or unsupported value. They never raise,
+including for overlong text, non-finite numbers, unsupported value shapes, and
+decimal values outside the unsigned 32-bit range.
 
 ```redblue
 say data_ipv4_parse.ipv4_try_parse("192.168.1.1") // [192, 168, 1, 1]
@@ -199,6 +213,7 @@ Run from the package directory:
 rb test tests/data_ipv4_parse_test.rb
 rb test tests/data_ipv4_parse_hardening_test.rbl
 rb test tests/data_ipv4_parse_slice2_edge_test.rbl
+rb test tests/data_ipv4_parse_slice3_hardening_test.rbl
 ```
 
 ## Attribution

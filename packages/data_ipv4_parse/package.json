@@ -1,6 +1,6 @@
 {
   "name": "data_ipv4_parse",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Pure Redblue strict dotted-quad IPv4 parsing, canonical formatting, 32-bit big-endian integer conversion, and RFC 6890 special-purpose range classification.",
   "author": "authorss81",
   "license": "MIT",
