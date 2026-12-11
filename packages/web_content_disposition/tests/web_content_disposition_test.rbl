@@ -51,10 +51,24 @@ test "parse_content_disposition strips traversal and both slash kinds"
     expect extended_path.filename to be "secret.txt"
 end
 
+test "parse_content_disposition strips single-backslash Windows paths"
+    import web_content_disposition as C
+    set relative to C.parse_content_disposition("attachment; filename=\"..\\..\\secret.txt\"")
+    expect relative.filename to be "secret.txt"
+    set absolute to C.parse_content_disposition("attachment; filename=\"C:\\temp\\file.txt\"")
+    expect absolute.filename to be "file.txt"
+    set escaped_space to C.parse_content_disposition("attachment; filename=\"a\\ b.txt\"")
+    expect escaped_space.filename to be "a b.txt"
+end
+
 test "parse_content_disposition accepts ISO-8859-1 extended values"
     import web_content_disposition as C
     set parsed to C.parse_content_disposition("attachment; filename*=ISO-8859-1''caf%E9.txt")
     expect parsed.filename to be "café.txt"
+    set ascii_only to C.parse_content_disposition("attachment; filename*=US-ASCII''plain.txt")
+    expect ascii_only.filename to be "plain.txt"
+    set lowercase_hex to C.parse_content_disposition("attachment; filename*=utf-8''%e2%82%ac.txt")
+    expect lowercase_hex.filename to be "€.txt"
 end
 
 test "parse_content_disposition accepts duplicate parameters with last value winning"
@@ -122,6 +136,8 @@ test "parse_content_disposition rejects CRLF and NUL injection"
     expect wcd_test_reject_controls("attachment\r\nX-Injected: yes") to be yes
     expect wcd_test_reject_controls("attachment; filename=\"a" + bytes.text([0]) + "b.txt\"") to be yes
     expect wcd_test_reject_controls("attachment; filename*=UTF-8''a%0D%0Ab.txt") to be yes
+    expect wcd_test_reject_controls("attachment; filename*=UTF-8''a%0d%0ab.txt") to be yes
+    expect wcd_test_reject_controls("attachment; filename*=UTF-8''a%00b.txt") to be yes
 end
 
 test "parse_content_disposition rejects malformed escapes and invalid UTF-8"
@@ -155,6 +171,7 @@ test "parse_content_disposition rejects invalid charsets and malformed headers"
     end
     expect wcd_test_reject_header("attachment; filename*=UTF-16''%00a") to be yes
     expect wcd_test_reject_header("attachment; filename*=bogus''abc") to be yes
+    expect wcd_test_reject_header("attachment; filename*=US-ASCII''caf%E9.txt") to be yes
     expect wcd_test_reject_header("attachment; filename=\"unterminated") to be yes
     expect wcd_test_reject_header("attachment; filename=\"a\\\"") to be yes
     expect wcd_test_reject_header("attachment; filename") to be yes

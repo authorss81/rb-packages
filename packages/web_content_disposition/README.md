@@ -21,7 +21,7 @@ Pure Redblue parsing and serialization of HTTP `Content-Disposition` headers
 
 - `filename*` is strictly percent-decoded; malformed escapes, invalid UTF-8,
   unsupported charsets, and CR/LF/NUL injection are rejected with a catchable
-  error.
+  error. UTF-8, ISO-8859-1, and US-ASCII are supported.
 - Directory components are removed with basename semantics for both `/` and
   `\`, so `../`, absolute paths, and Windows paths cannot escape a download
   directory.

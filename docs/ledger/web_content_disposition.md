@@ -26,13 +26,15 @@ jshttp/content-disposition (MIT) with explicit traversal protection.
 - Directory components are removed with basename semantics for both `/` and
   `\`, preventing `../`, absolute path, and Windows path traversal.
 - Non-ASCII filenames format with an ASCII fallback plus `filename*=UTF-8''...`.
-- ISO-8859-1 extended values are accepted in addition to UTF-8.
+- ISO-8859-1 and US-ASCII extended values are accepted in addition to UTF-8.
+- Singular and doubled backslashes in quoted Windows paths are treated as
+  separators, while escaped quotes, backslashes, and spaces still decode.
 
 ## Verification
 
 - `rb lint` passes for the canonical source and test suite.
 - `rb test packages/web_content_disposition/tests/web_content_disposition_test.rbl`
-  passes 16/16 with exit code 0.
+  passes 17/17 with exit code 0.
 - No `[BLOCKED_BY_CORE]` conditions were encountered.
 
 ## Attribution

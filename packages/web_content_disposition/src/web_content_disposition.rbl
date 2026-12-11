@@ -181,6 +181,25 @@ module web_content_disposition
         give back wcd_u8_text
     end
 
+    to _wcd_ascii_text(byte_list)
+        for each wcd_as_byte in byte_list
+            if wcd_as_byte >= 128 then
+                _wcd_fail("filename* contains a non-ASCII byte for US-ASCII")
+            end
+        end
+        give back _wcd_utf8_text(byte_list)
+    end
+
+    to _wcd_is_path_lead(ch)
+        if _wcd_is_alpha(ch) or _wcd_is_digit(ch) then
+            give back yes
+        end
+        if ch is "." or ch is "/" or ch is "_" or ch is "-" or ch is "~" then
+            give back yes
+        end
+        give back no
+    end
+
     to _wcd_decode_ext_value(value)
         if not is_text(value) then
             _wcd_fail("filename* must be text")
@@ -206,6 +225,9 @@ module web_content_disposition
         end
         if wcd_dev_charset is "iso-8859-1" or wcd_dev_charset is "iso8859-1" or wcd_dev_charset is "latin1" or wcd_dev_charset is "latin-1" then
             give back _wcd_latin1_text(wcd_dev_bytes)
+        end
+        if wcd_dev_charset is "us-ascii" or wcd_dev_charset is "ascii" then
+            give back _wcd_ascii_text(wcd_dev_bytes)
         end
         _wcd_fail("unsupported filename* charset '" + wcd_dev_charset + "'")
         give back ""
@@ -270,21 +292,27 @@ module web_content_disposition
         set wcd_uq_inner to text.slice(wcd_uq_text, 1, length(wcd_uq_text) - 2)
         set wcd_uq_output to ""
         set wcd_uq_index to 0
-        set wcd_uq_escaped to no
         while wcd_uq_index < length(wcd_uq_inner)
             set wcd_uq_ch to text.slice(wcd_uq_inner, wcd_uq_index, 1)
-            if wcd_uq_escaped then
-                set wcd_uq_output to wcd_uq_output + wcd_uq_ch
-                set wcd_uq_escaped to no
-            else if wcd_uq_ch is "\\" then
-                set wcd_uq_escaped to yes
+            if wcd_uq_ch is "\\" then
+                if wcd_uq_index + 1 >= length(wcd_uq_inner) then
+                    _wcd_fail("dangling backslash in quoted parameter")
+                end
+                set wcd_uq_next to text.slice(wcd_uq_inner, wcd_uq_index + 1, 1)
+                if wcd_uq_next is "\"" or wcd_uq_next is "\\" then
+                    set wcd_uq_output to wcd_uq_output + wcd_uq_next
+                    set wcd_uq_index to wcd_uq_index + 2
+                else if _wcd_is_path_lead(wcd_uq_next) then
+                    set wcd_uq_output to wcd_uq_output + "\\"
+                    set wcd_uq_index to wcd_uq_index + 1
+                else
+                    set wcd_uq_output to wcd_uq_output + wcd_uq_next
+                    set wcd_uq_index to wcd_uq_index + 2
+                end
             else
                 set wcd_uq_output to wcd_uq_output + wcd_uq_ch
+                set wcd_uq_index to wcd_uq_index + 1
             end
-            set wcd_uq_index to wcd_uq_index + 1
-        end
-        if wcd_uq_escaped then
-            _wcd_fail("dangling backslash in quoted parameter")
         end
         give back wcd_uq_output
     end
