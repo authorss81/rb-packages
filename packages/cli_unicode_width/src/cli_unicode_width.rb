@@ -13,6 +13,7 @@
 // handling are informed by Go go-runewidth (MIT), Rust unicode-width
 // (MIT/Apache-2.0), Python wcwidth (MIT) and the Unicode Standard Annex #11.
 module cli_unicode_width
+    constant CUW_VERSION to "0.2.0"
     constant CUW_VS16 to 65039
     constant CUW_KEYCAP to 8419
     constant CUW_MAX_WIDTH to 1000000
@@ -28,9 +29,24 @@ module cli_unicode_width
         end
         give back value
     end
+    to _cuw_is_finite(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
     to _cuw_require_whole(value, label, minimum, maximum)
         if not is_number(value) then
             give back _cuw_fail(label + " must be a whole number")
+        end
+        if not _cuw_is_finite(value) then
+            give back _cuw_fail(label + " must be a finite whole number")
         end
         if value is not math.floor(value) then
             give back _cuw_fail(label + " must be a whole number")
@@ -563,12 +579,15 @@ module cli_unicode_width
         end
         give back -1
     end
-    to _cuw_ansi_string_end(source, start)
+    to _cuw_ansi_string_end(source, start, allow_bel)
         set cuw_as_index to start
         while cuw_as_index < length(source)
             set cuw_as_span to _cuw_span(source, cuw_as_index)
             set cuw_as_code to _cuw_code_at(source, cuw_as_index)
-            if cuw_as_code is 7 or cuw_as_code is 156 then
+            if allow_bel and cuw_as_code is 7 then
+                give back cuw_as_index + cuw_as_span
+            end
+            if cuw_as_code is 156 then
                 give back cuw_as_index + cuw_as_span
             end
             if cuw_as_code is 27 then
@@ -581,6 +600,15 @@ module cli_unicode_width
             set cuw_as_index to cuw_as_index + cuw_as_span
         end
         give back -1
+    end
+    to _cuw_ansi_ss3_end(source, start)
+        if start < length(source) then
+            set cuw_s3_code to _cuw_code_at(source, start)
+            if cuw_s3_code >= 64 and cuw_s3_code <= 126 then
+                give back start + _cuw_span(source, start)
+            end
+        end
+        give back start
     end
     to _cuw_ansi_end(source, index)
         set cuw_ae_code to _cuw_code_at(source, index)
@@ -595,8 +623,14 @@ module cli_unicode_width
             if cuw_ae_next is 91 then
                 give back _cuw_ansi_csi_end(source, cuw_ae_next_index + cuw_ae_next_span)
             end
-            if cuw_ae_next is 93 or cuw_ae_next is 80 or cuw_ae_next is 88 or cuw_ae_next is 94 or cuw_ae_next is 95 then
-                give back _cuw_ansi_string_end(source, cuw_ae_next_index + cuw_ae_next_span)
+            if cuw_ae_next is 79 then
+                give back _cuw_ansi_ss3_end(source, cuw_ae_next_index + cuw_ae_next_span)
+            end
+            if cuw_ae_next is 93 then
+                give back _cuw_ansi_string_end(source, cuw_ae_next_index + cuw_ae_next_span, yes)
+            end
+            if cuw_ae_next is 80 or cuw_ae_next is 88 or cuw_ae_next is 94 or cuw_ae_next is 95 then
+                give back _cuw_ansi_string_end(source, cuw_ae_next_index + cuw_ae_next_span, no)
             end
             set cuw_ae_index to cuw_ae_next_index
             while cuw_ae_index < length(source)
@@ -612,8 +646,14 @@ module cli_unicode_width
         if cuw_ae_code is 155 then
             give back _cuw_ansi_csi_end(source, index + cuw_ae_span)
         end
-        if cuw_ae_code is 144 or cuw_ae_code is 152 or cuw_ae_code is 157 or cuw_ae_code is 158 or cuw_ae_code is 159 then
-            give back _cuw_ansi_string_end(source, index + cuw_ae_span)
+        if cuw_ae_code is 143 then
+            give back _cuw_ansi_ss3_end(source, index + cuw_ae_span)
+        end
+        if cuw_ae_code is 157 then
+            give back _cuw_ansi_string_end(source, index + cuw_ae_span, yes)
+        end
+        if cuw_ae_code is 144 or cuw_ae_code is 152 or cuw_ae_code is 158 or cuw_ae_code is 159 then
+            give back _cuw_ansi_string_end(source, index + cuw_ae_span, no)
         end
         give back index
     end
@@ -755,6 +795,9 @@ module cli_unicode_width
     end
     to _cuw_normalized_code(value)
         if is_number(value) then
+            if not _cuw_is_finite(value) then
+                give back _cuw_fail("code point must be a finite whole number")
+            end
             if value is not math.floor(value) then
                 give back _cuw_fail("code point must be a whole number")
             end
@@ -842,6 +885,36 @@ module cli_unicode_width
         end
         give back no
     end
+    to _cuw_last_escape_start(source, count)
+        set cuw_les_index to count - 1
+        while cuw_les_index >= 0
+            set cuw_les_byte to source[cuw_les_index]
+            if cuw_les_byte is 27 then
+                give back cuw_les_index
+            end
+            if cuw_les_byte >= 128 and cuw_les_byte <= 159 then
+                if cuw_les_index > 0 then
+                    if source[cuw_les_index - 1] is 194 then
+                        give back cuw_les_index - 1
+                    end
+                end
+            end
+            set cuw_les_index to cuw_les_index - 1
+        end
+        give back -1
+    end
+    to _cuw_escape_is_open(source, start, finish)
+        set cuw_eio_tail to []
+        set cuw_eio_index to start
+        while cuw_eio_index < finish
+            append("cuw_eio_tail", source[cuw_eio_index])
+            set cuw_eio_index to cuw_eio_index + 1
+        end
+        if _cuw_ansi_end(cuw_eio_tail, 0) < 0 then
+            give back yes
+        end
+        give back no
+    end
     to truncate_width(value, width)
         set cuw_tw_text to _cuw_require_text(value, "text")
         set cuw_tw_limit to _cuw_require_whole(width, "width", 0, CUW_MAX_WIDTH)
@@ -892,11 +965,23 @@ module cli_unicode_width
             end
         end
         set cuw_tw_out_length to length(cuw_tw_out)
-        while cuw_tw_out_length >= 3
-            if cuw_tw_out[cuw_tw_out_length - 3] is 226 and cuw_tw_out[cuw_tw_out_length - 2] is 128 and cuw_tw_out[cuw_tw_out_length - 1] is 141 then
-                set cuw_tw_out_length to cuw_tw_out_length - 3
-            else
-                break
+        set cuw_tw_stable to no
+        while not cuw_tw_stable
+            set cuw_tw_stable to yes
+            while cuw_tw_out_length >= 3
+                if cuw_tw_out[cuw_tw_out_length - 3] is 226 and cuw_tw_out[cuw_tw_out_length - 2] is 128 and cuw_tw_out[cuw_tw_out_length - 1] is 141 then
+                    set cuw_tw_out_length to cuw_tw_out_length - 3
+                    set cuw_tw_stable to no
+                else
+                    break
+                end
+            end
+            set cuw_tw_escape to _cuw_last_escape_start(cuw_tw_out, cuw_tw_out_length)
+            if cuw_tw_escape >= 0 then
+                if _cuw_escape_is_open(cuw_tw_out, cuw_tw_escape, cuw_tw_out_length) then
+                    set cuw_tw_out_length to cuw_tw_escape
+                    set cuw_tw_stable to no
+                end
             end
         end
         if cuw_tw_out_length is length(cuw_tw_out) then
@@ -920,5 +1005,8 @@ module cli_unicode_width
         end
         give back cuw_pw_clipped + _cuw_repeat(" ", cuw_pw_limit - cuw_pw_used)
     end
-    export char_width, str_width, truncate_width, pad_width, is_wide
+    to version()
+        give back CUW_VERSION
+    end
+    export char_width, str_width, truncate_width, pad_width, is_wide, version
 end

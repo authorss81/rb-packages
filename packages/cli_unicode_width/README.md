@@ -4,7 +4,7 @@ Pure Redblue helpers for measuring and fitting Unicode text to a terminal grid.
 The package counts display columns, not bytes or code points, so wide CJK
 characters, emoji and combining sequences line up correctly.
 
-Concept id: `cli_cli_unicode_width`
+Concept id: `cli_cli_unicode_width` · Version `0.2.0`
 
 ## Installation and imports
 
@@ -14,8 +14,10 @@ The package exposes the module `cli_unicode_width`:
 import cli_unicode_width as W
 ```
 
-Redblue resolves the module through `modules/cli_unicode_width.rb`, which points
-at the canonical implementation in `src/cli_unicode_width.rb`.
+Redblue resolves the module through `modules/cli_unicode_width.rbl` (or the
+preserved `.rb` link), which points at the canonical implementation in
+`src/cli_unicode_width.rbl`. The original `src/cli_unicode_width.rb` remains
+byte-identical so both import paths behave the same.
 
 ## Width rules
 
@@ -32,9 +34,13 @@ at the canonical implementation in `src/cli_unicode_width.rb`.
 - Regional-indicator pairs (flags) count as one two-column glyph. A ZWJ is
   joined only when it sits between two emoji-base scalars, so non-emoji text
   such as `a\u200Db` remains two visible columns.
-- ANSI CSI/OSC/DCS escape sequences are ignored when measuring or truncating.
-  An unterminated control string is treated as an incomplete escape and is
-  dropped by `truncate_width`/`pad_width` rather than copied or left open.
+- ANSI CSI, OSC, DCS, SOS, PM, APC, SS3, ESC designations and their C1 forms
+  are ignored when measuring or truncating. OSC strings may end on BEL or ST;
+  DCS, SOS, PM and APC strings end only on ST. An unterminated control string is
+  treated as an incomplete escape and is dropped by
+  `truncate_width`/`pad_width` rather than copied or left open. A malformed
+  escape introducer or a dangling zero-width joiner left at the truncation
+  boundary is trimmed so padding can never be swallowed by an open sequence.
 
 ## Functions
 
@@ -105,8 +111,9 @@ expect W.pad_width("", 2) to be "  "
 
 ## Width limits and performance
 
-`truncate_width` and `pad_width` accept whole-number widths from `0` through
-`1,000,000`. Larger widths raise a runtime error before any padding is
+`truncate_width` and `pad_width` accept finite integral widths from `0` through
+`1,000,000`. Integral floats such as `5.0` are accepted; fractions, NaN,
+infinity and larger values raise a runtime error before any padding is
 allocated, which prevents accidental OOM or runaway loops from untrusted width
 arguments. Input text is converted to bytes once and scanned by byte offset;
 padding is assembled in bounded doubling chunks, so scanning and padding grow
@@ -115,19 +122,31 @@ linearly with input size instead of rebuilding text one column at a time.
 ## Error behavior
 
 Non-text input where text is required, non-numeric or fractional widths, widths
-outside `0`..`1,000,000`, and code points outside `0`..`1114111` raise a Redblue
-runtime error. Tests exercise these paths with `try`/`catch`.
+outside `0`..`1,000,000`, and code points outside `0`..`1114111` (including
+surrogates `U+D800`..`U+DFFF`) raise a catchable Redblue runtime error. Tests
+exercise these paths with `try`/`catch` and verify the module remains usable
+after a rejected call.
+
+## Version
+
+`version()` returns `"0.2.0"`.
 
 ## Tests
 
 Run the package tests from this directory:
 
 ```bash
-rb test tests/cli_unicode_width_test.rb
+rb test tests/cli_unicode_width_test.rbl
+rb test tests/cli_unicode_width_slice2_hardening_test.rbl
+rb test tests/cli_unicode_width_slice2_spec_test.rbl
+rb test tests/cli_unicode_width_slice2_stress_test.rbl
 ```
 
-The suite covers ASCII, CJK, script-specific combining marks, Hangul jamo,
-joiners, variation selectors, keycaps, flags, skin tones, ANSI escapes
-(including unterminated control strings), truncation at wide-glyph boundaries,
-UTF-8 prefix validity, non-emoji ZWJ handling, large ASCII input, exact-width
-padding, maximum-width rejection and failure paths.
+The original `.rb` suites remain and pass unchanged. Together the suites cover
+ASCII, CJK and East Asian Width boundaries, script-specific combining marks,
+Hangul jamo, joiners, variation selectors, keycaps, flags, skin tones, ANSI
+escapes and C1 forms (including unterminated control strings and malformed CSI
+tails), truncation at wide-glyph boundaries, UTF-8 prefix validity, non-emoji
+ZWJ handling, large ASCII/CJK/emoji input, exact-width padding, the maximum
+width boundary, integral-float acceptance, error paths and deterministic
+malformed-corpus invariants.
