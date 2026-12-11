@@ -96,6 +96,13 @@ New Slice 2 suites:
   `max_array_index` cap at every path depth, explicit-empty-key and sparse-hole
   stringification, deep merge overlays with container replacement, and
   reusability after failed option validation.
+- `tests/web_qs_parse_slice2_hardening_regression_test.rbl` — 9 additional
+  regression tests covering raw multibyte text mixed with escapes, reserved
+  delimiter escape/exactness, encoded Unicode bracket segments, nested list and
+  sibling/sparse row containers, option validation on empty input shapes,
+  literal multi-character separators, strict digit-text `max_array_index`
+  forms, ordered collection-list merge folding, one-layer text
+  canonicalization, and module reuse after repeated failures.
 
 ## Verification
 
@@ -207,12 +214,13 @@ New Slice 3 suites:
 
 ### Verification
 
-- `rb test` across the canonical `.rbl` suites: 151/151 passing
-  (103 Slice 1/2 + 14 edge + 8 malformed + 8 spec + 7 stress + 11 realworld).
+- `rb test` across the canonical `.rbl` suites: 160/160 passing
+  (103 Slice 1/2 + 9 regression + 14 edge + 8 malformed + 8 spec + 7 stress +
+  11 realworld).
 - Preserved `.rb` suite: 40/40 passing.
 - `bash ops-core/verify.sh web_qs_parse target-repo` (run from the ops
   workspace root): exit 0, `[PASS] Package 'web_qs_parse' passed delta
-  verification (14 test file(s))`.
+  verification (15 test file(s))`.
 - `rb lint` passes for the canonical source and every new `.rbl` suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
 

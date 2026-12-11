@@ -192,6 +192,7 @@ rb test packages/web_qs_parse/tests/web_qs_parse_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_autoremediation_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_edge_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_hardening_extra_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice2_hardening_regression_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_malformed_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_sparse_oracle_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_spec_compliance_test.rbl
