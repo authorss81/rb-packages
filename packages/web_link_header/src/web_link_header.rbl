@@ -60,7 +60,10 @@ module web_link_header
             give back yes
         end
         for each wlh_hc_byte in wlh_hc_bytes
-            if wlh_hc_byte is 10 or wlh_hc_byte is 13 or wlh_hc_byte is 0 then
+            if wlh_hc_byte is less than 32 and wlh_hc_byte is not 9 then
+                give back yes
+            end
+            if wlh_hc_byte is 127 then
                 give back yes
             end
         end
@@ -281,6 +284,27 @@ module web_link_header
         give back wlh_sp_parts
     end
 
+    to wlh_is_unquoted_param(value)
+        if not is_text(value) then
+            give back no
+        end
+        if value is "" then
+            give back no
+        end
+        set wlh_iu_index to 0
+        while wlh_iu_index is less than length(value)
+            set wlh_iu_ch to text.slice(value, wlh_iu_index, 1)
+            if wlh_iu_ch is "\"" or wlh_iu_ch is " " or wlh_iu_ch is "\t" then
+                give back no
+            end
+            if wlh_iu_ch is ";" or wlh_iu_ch is "," or wlh_iu_ch is "<" or wlh_iu_ch is ">" then
+                give back no
+            end
+            set wlh_iu_index to wlh_iu_index + 1
+        end
+        give back yes
+    end
+
     to wlh_unquote(value)
         set wlh_uq_text to trim(value)
         if wlh_uq_text is "" then
@@ -290,7 +314,7 @@ module web_link_header
             if wlh_has_char(wlh_uq_text, "\"") then
                 wlh_fail("malformed quoted parameter")
             end
-            if not wlh_is_token(wlh_uq_text) then
+            if not wlh_is_unquoted_param(wlh_uq_text) then
                 wlh_fail("invalid unquoted parameter value")
             end
             give back wlh_uq_text
@@ -557,6 +581,7 @@ module web_link_header
         if wlh_has_controls(wlh_pu_text) then
             wlh_fail("URI contains CR, LF, or NUL")
         end
+        wlh_check_uri(wlh_pu_text)
         set wlh_pu_fragment to nothing
         set wlh_pu_hash to text.index_of(wlh_pu_text, "#")
         if wlh_pu_hash is not nothing then
@@ -573,7 +598,13 @@ module web_link_header
         set wlh_pu_colon to text.index_of(wlh_pu_text, ":")
         if wlh_pu_colon is not nothing then
             set wlh_pu_slash to text.index_of(wlh_pu_text, "/")
-            if wlh_pu_slash is nothing or wlh_pu_colon is less than wlh_pu_slash then
+            set wlh_pu_scheme_position to no
+            if wlh_pu_slash is nothing then
+                set wlh_pu_scheme_position to yes
+            else if wlh_pu_colon is less than wlh_pu_slash then
+                set wlh_pu_scheme_position to yes
+            end
+            if wlh_pu_scheme_position then
                 set wlh_pu_candidate to text.slice(wlh_pu_text, 0, wlh_pu_colon)
                 if wlh_is_scheme(wlh_pu_candidate) then
                     set wlh_pu_scheme to lowercase(wlh_pu_candidate)
