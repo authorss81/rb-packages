@@ -97,6 +97,22 @@ set state to D.sha256_update(state, "jumps over the lazy dog")
 expect hex.encode(D.sha256_final(state)) to be "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592"
 ```
 
+### `verify_sha256(data, digest)` and `sha256_verify(data, digest)`
+
+Returns `yes` when `digest` is the SHA-256 digest of `data`, and `no`
+otherwise. `digest` may be either a text value of exactly 64 hexadecimal digits
+(case-insensitive) or a byte list of exactly 32 values. The comparison is
+constant-time over the digest bytes. Malformed digests, invalid data, and data
+larger than the 4096-byte limit return `no` instead of raising, so this helper is
+safe to use with untrusted input.
+
+```redblue
+set digest to D.sha256("abc")
+expect D.verify_sha256("abc", digest) to be yes
+expect D.verify_sha256("abc", D.sha256_bytes("abc")) to be yes
+expect D.verify_sha256("abcd", digest) to be no
+```
+
 ## HMAC-SHA256
 
 ### `sha256_hmac(key, message)`

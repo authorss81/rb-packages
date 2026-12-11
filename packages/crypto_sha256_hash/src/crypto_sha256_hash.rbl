@@ -4,6 +4,7 @@ module crypto_sha256_hash
     set _csh_pow2s to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
     set _csh_max_input to 4096
     set _csh_max_hmac_input to 4160
+    set _csh_max_state_length to 2305843009213693952
     set _csh_xor4_table_cache to []
     to _csh_fail(reason)
         assert(no, "crypto_sha256_hash: " + reason)
@@ -264,7 +265,7 @@ module crypto_sha256_hash
         if state.length < 0 then
             give back no
         end
-        if state.length >= 2305843009213693952 then
+        if state.length >= _csh_max_state_length then
             give back no
         end
         if state.length < length(state.buffer) then
@@ -565,9 +566,33 @@ module crypto_sha256_hash
     to verify_hmac_sha256(key, message, tag)
         give back verify_hmac(key, message, tag)
     end
+    to _csh_verify_sha256_try(data, digest_value)
+        set csh_vs_digest to _csh_tag_bytes(digest_value)
+        if csh_vs_digest is nothing then
+            give back no
+        end
+        if not _csh_data_ok(data) then
+            give back no
+        end
+        set csh_vs_expected to sha256_digest(data)
+        give back _csh_constant_compare(csh_vs_expected, csh_vs_digest)
+    end
+    to verify_sha256(data, digest)
+        set csh_vsh_ok to no
+        try
+            set csh_vsh_ok to _csh_verify_sha256_try(data, digest)
+        catch csh_vsh_problem
+            set csh_vsh_ok to no
+        end
+        give back csh_vsh_ok
+    end
+    to sha256_verify(data, digest)
+        give back verify_sha256(data, digest)
+    end
     export sha256, sha256_hex, sha256_bytes, sha256_digest
     export sha256_init, sha256_update, sha256_final
     export sha256_hmac, sha256_hmac_bytes, sha256_hmac_hex, hmac_sha256
     export hmac_init, hmac_update, hmac_final, hmac_final_hex
-    export verify_hmac, verify_hmac_sha256, constant_time_eq
+    export verify_hmac, verify_hmac_sha256, verify_sha256, sha256_verify
+    export constant_time_eq
 end
