@@ -58,7 +58,17 @@ Attribution and upstream references live in `rb.toml`.
 - `tests/media_png_chunk_spec_test.rbl` — additive specification suite (1 test:
   PLTE-before-tRNS ordering for optional palettes and tRNS sample-range checks
   for 4-bit, 8-bit and 16-bit grayscale/truecolor images).
+- `tests/media_png_chunk_robustness_test.rbl` — additive robustness suite
+  (7 tests: wrong-typed arguments, IHDR field limits, chunk ordering and
+  duplicates, trailing bytes, tRNS boundaries and indexed palette entries,
+  envelope aliases/CRC deferral, truncation/hostile lengths, and a
+  multi-thousand-chunk linear-time stress gate).
 
-`ops-core/verify.sh media_png_chunk` runs all five suites and exits 0.
+Test helper functions use a per-suite name prefix: the Redblue runtime can
+mis-resolve a local function name that is redefined across several `test`
+blocks in one file, so the tRNS suite avoids reusing `mpc_r_chunk`. This is a
+test-authoring workaround only; the package API and behaviour are unchanged.
+
+`ops-core/verify.sh media_png_chunk` runs all six suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
