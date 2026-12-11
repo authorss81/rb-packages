@@ -207,7 +207,11 @@ module cli_esc_seq
         set ces_s_index to 0
         while ces_s_index < ces_s_count
             if _ces_is_escape_at(ces_s_source, ces_s_index, ces_s_count) then
-                set ces_s_index to _ces_skip_at(ces_s_source, ces_s_index, ces_s_count)
+                set ces_s_end to _ces_skip_at(ces_s_source, ces_s_index, ces_s_count)
+                if ces_s_end <= ces_s_index then
+                    set ces_s_end to ces_s_index + 1
+                end
+                set ces_s_index to ces_s_end
             else
                 append("ces_s_result", ces_s_source[ces_s_index])
                 set ces_s_index to ces_s_index + 1
@@ -243,6 +247,9 @@ module cli_esc_seq
         while ces_sp_index < ces_sp_count
             if _ces_is_escape_at(ces_sp_source, ces_sp_index, ces_sp_count) then
                 set ces_sp_end to _ces_skip_at(ces_sp_source, ces_sp_index, ces_sp_count)
+                if ces_sp_end <= ces_sp_index then
+                    set ces_sp_end to ces_sp_index + 1
+                end
                 if length(ces_sp_text_buf) > 0 then
                     append("ces_sp_out", bytes_text(ces_sp_text_buf))
                     set ces_sp_text_buf to []

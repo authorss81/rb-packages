@@ -48,6 +48,11 @@ markers.
   helpers remain callable).
 - Added a `VERSION` constant and additive `version()` accessor. No public
   signature, return shape, or previously valid input was removed or altered.
+- Added defensive monotonic-advance guards to the `strip_ansi` and `split_ansi`
+  scan loops. Internal skip helpers already guarantee forward progress for
+  every recognised escape, but the public loops now also force at least one
+  byte of progress if a future helper change ever returned a non-advancing
+  index, so malformed input can never loop forever.
 
 ## Slice 2 tests
 
@@ -112,6 +117,19 @@ Original `tests/cli_esc_seq_test.rb` (30 tests) is untouched and passes.
   introducer truncation, and a dense pairwise fragment corpus covering split
   round-trip, odd token count, strip idempotence, absence of residual escapes,
   and `ansi_length` symmetry.
+- `tests/cli_esc_seq_slice2_c1_abort_test.rbl` (4 tests): 8-bit C1 CSI aborts
+  on CAN, SUB, DEL and NUL while preserving the cancelling control; recovery
+  when a second introducer interrupts a C1 CSI; adjacency grouping across C1
+  CSI, SS3 and OSC; and CAN/SUB cancellation of every C1 control-string
+  introducer with split round-trip and length checks.
+- `tests/cli_esc_seq_slice2_matrix_test.rbl` (8 tests): a cross-family
+  terminator matrix pairing ESC and C1 introducers with BEL, `ESC \` and C1 ST;
+  every C1 SS3 invalid final byte retained visibly while valid finals are
+  consumed; nested introducer bytes inside DCS payloads; CAN/SUB cancellation
+  before later terminators across all ten introducer forms; every C0 control
+  inside OSC/DCS payloads following the documented BEL/CAN/SUB rules; a full
+  one-character prefix sweep of a cross-terminated mixed sample; and 3,000
+  cross-terminated control strings asserting atomic strip and split behaviour.
 - `tests/cli_esc_seq_slice2_fuzz_test.rbl` (3 tests): a deterministic
   400-sample adversarial corpus built from complete escapes, partial
   introducers, control-string fragments, C0/C1 controls, terminators, DEL, NUL
@@ -133,12 +151,14 @@ Original `tests/cli_esc_seq_test.rb` (30 tests) is untouched and passes.
 - `rb test tests/cli_esc_seq_slice2_extra2_test.rbl`: 7/7 passing, exit 0.
 - `rb test tests/cli_esc_seq_slice2_recovery_test.rbl`: 6/6 passing, exit 0.
 - `rb test tests/cli_esc_seq_slice2_edgecases_test.rbl`: 8/8 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_c1_abort_test.rbl`: 4/4 passing, exit 0.
+- `rb test tests/cli_esc_seq_slice2_matrix_test.rbl`: 8/8 passing, exit 0.
 - `rb test tests/cli_esc_seq_slice2_fuzz_test.rbl`: 3/3 passing, exit 0.
 - `rb lint` on the canonical source, mirrored source, and all new `.rbl` tests:
   exit 0.
 - `rb format --check` on the canonical source and all new `.rbl` tests: exit 0.
 - `ops-core/verify.sh cli_esc_seq target-repo`: exit 0,
-  `[PASS] Package 'cli_esc_seq' passed delta verification (11 test file(s)).`
+  `[PASS] Package 'cli_esc_seq' passed delta verification (13 test file(s)).`
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.

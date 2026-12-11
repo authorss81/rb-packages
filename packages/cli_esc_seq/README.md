@@ -111,6 +111,8 @@ rb test tests/cli_esc_seq_slice2_extra_test.rbl
 rb test tests/cli_esc_seq_slice2_extra2_test.rbl
 rb test tests/cli_esc_seq_slice2_recovery_test.rbl
 rb test tests/cli_esc_seq_slice2_edgecases_test.rbl
+rb test tests/cli_esc_seq_slice2_c1_abort_test.rbl
+rb test tests/cli_esc_seq_slice2_matrix_test.rbl
 rb test tests/cli_esc_seq_slice2_fuzz_test.rbl
 ```
 
@@ -151,6 +153,13 @@ covers nominal, edge, and failure behavior. The Slice 2 suites add:
 - Bounded stress: 40k plain bytes, 3k coloured spans, 20k-character OSC payloads
   and unterminated strings, 5k residual C1 controls, and a deterministic
   300-iteration mixed-control corpus.
+- C1 CSI aborts by CAN/SUB/DEL/NUL, recovery at a second introducer, adjacency
+  grouping across C1 CSI/SS3/OSC, and CAN/SUB cancellation of every C1
+  control-string introducer.
+- A cross-family terminator matrix pairing ESC and C1 introducers with BEL,
+  `ESC \` and C1 ST; every C1 SS3 invalid final byte; nested introducer bytes
+  inside string payloads; C0 controls inside OSC/DCS payloads; a full prefix
+  sweep of a cross-terminated sample; and 3,000 cross-terminated stress runs.
 - A deterministic adversarial fuzz corpus of 400 samples built from complete
   escapes, partial introducers, control-string fragments, C0/C1 controls,
   terminators, DEL, NUL and Unicode, plus package-prefixed error assertions for
