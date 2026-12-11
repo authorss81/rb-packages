@@ -399,6 +399,9 @@ module data_semver_parse
             if dsp_rji_text is "" then
                 _dsp_fail(label + " identifiers must not be empty")
             end
+            if text.index_of(dsp_rji_text, ".") is not nothing then
+                _dsp_fail(label + " list entries must be single identifiers")
+            end
             if length(dsp_rji_parts) > 0 then
                 set dsp_rji_chars to dsp_rji_chars + 1
             end

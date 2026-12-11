@@ -178,7 +178,9 @@ expect data_semver_parse.semver_max_satisfying(["1.2.3"], "^2") to be nothing
 - Build metadata follows the same character rules and is ignored by
   `semver_compare` and `semver_satisfies`.
 - A version record's `prerelease` and `build` fields must be text, a list, or
-  `nothing`; any other type raises an error. A `+` cannot smuggle build
+  `nothing`; any other type raises an error. List entries are single
+  identifiers, so an entry containing the `.` separator is rejected instead of
+  silently expanding into multiple identifiers. A `+` cannot smuggle build
   metadata into a pre-release record field. A record's `text` field must be
   text when present; a non-text `text` field is rejected rather than ignored.
 - Only ASCII whitespace (space, tab, LF, CR) is trimmed. Non-ASCII whitespace
