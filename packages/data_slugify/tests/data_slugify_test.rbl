@@ -196,3 +196,29 @@ test "data_slugify: truncation trims exposed hyphens and respects codepoints"
     expect length(S.truncate_slug("😀😀😀", 2)) to be 2
     expect S.truncate_slug("", 10) to be ""
 end
+
+test "data_slugify: fullwidth compatibility forms normalize to ASCII"
+    import data_slugify as S
+    expect S.slugify("Ｈｅｌｌｏ　Ｗｏｒｌｄ") to be "hello-world"
+    expect S.slugify("Ｖｅｒｓｉｏｎ　２．０") to be "version-2-0"
+    expect S.transliterate("ＡＢＣ１２３") to be "ABC123"
+    expect S.slugify("Ｆｕｌｌ－Ｗｉｄｔｈ") to be "full-width"
+end
+
+test "data_slugify: additional European and Cyrillic transliteration cases"
+    import data_slugify as S
+    expect S.slugify("Zürich Gdańsk Česky") to be "zurich-gdansk-cesky"
+    expect S.slugify("Đà Nẵng Hồ Chí Minh") to be "da-nang-ho-chi-minh"
+    expect S.slugify("Щука Ёжик") to be "shchuka-yozhik"
+    expect S.slugify("Øresund Þingvellir") to be "oresund-thingvellir"
+    expect S.slugify("Ǆungla Ǉubav") to be "dzungla-ljubav"
+end
+
+test "data_slugify: empty and punctuation-only inputs stay empty"
+    import data_slugify as S
+    expect S.slugify("—–…“”‘’") to be ""
+    expect S.slugify("   \t\n  ") to be ""
+    expect S.slugify("😀🌍🎉") to be ""
+    expect S.slugify_with_fallback("—–…", "x") to be "x"
+    expect S.transliterate(" ") to be " "
+end

@@ -19,9 +19,9 @@ import data_slugify as S
 ### `slugify(value)`
 
 Returns a lowercase ASCII slug made of letters, digits, and single hyphens.
-Precomposed accents, ligatures, combining marks, and common Greek and Cyrillic
-letters are transliterated. Characters with no ASCII mapping act as separators.
-Leading and trailing hyphens are removed.
+Precomposed accents, ligatures, combining marks, fullwidth compatibility forms,
+and common Greek and Cyrillic letters are transliterated. Characters with no
+ASCII mapping act as separators. Leading and trailing hyphens are removed.
 
 ```redblue
 S.slugify("Héllo, Wörld!")        // "hello-world"
@@ -45,13 +45,16 @@ S.slugify_with_fallback("Hello", "item") // "hello"
 ### `transliterate(value)`
 
 Maps Latin, Greek, and Cyrillic letters to ASCII while preserving case and all
-other characters. Combining diacritics and invisible format characters are
-removed. Ligatures expand to their letter sequences.
+other characters. Fullwidth compatibility letters and digits become their
+ASCII equivalents, and ideographic spaces become ordinary spaces. Combining
+diacritics and invisible format characters are removed. Ligatures expand to
+their letter sequences.
 
 ```redblue
 S.transliterate("Café naïve")  // "Cafe naive"
 S.transliterate("e\u0301")     // "e"
 S.transliterate("Æther")       // "AEther"
+S.transliterate("ＡＢＣ１２３") // "ABC123"
 S.transliterate("日本語")       // "日本語"
 ```
 

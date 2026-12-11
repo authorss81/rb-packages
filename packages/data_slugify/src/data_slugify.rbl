@@ -234,6 +234,11 @@ module data_slugify
 
     constant DSF_ALPHANUMERIC to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
+    constant DSF_IDEOGRAPHIC_SPACE to 12288
+    constant DSF_FULLWIDTH_FIRST to 65281
+    constant DSF_FULLWIDTH_LAST to 65374
+    constant DSF_FULLWIDTH_OFFSET to 65248
+
     to _dsf_fail(reason)
         assert(no, "data_slugify: " + reason)
         give back nothing
@@ -274,10 +279,33 @@ module data_slugify
         give back nothing
     end
 
+    to _dsf_codepoint(character)
+        set dsf_cp_bytes to bytes_from_text(character)
+        set dsf_cp_lead to dsf_cp_bytes[0]
+        if dsf_cp_lead < 128 then
+            give back dsf_cp_lead
+        end
+        if dsf_cp_lead < 224 then
+            give back (dsf_cp_lead - 192) * 64 + (dsf_cp_bytes[1] - 128)
+        end
+        if dsf_cp_lead < 240 then
+            give back (dsf_cp_lead - 224) * 4096 + (dsf_cp_bytes[1] - 128) * 64 + (dsf_cp_bytes[2] - 128)
+        end
+        give back (dsf_cp_lead - 240) * 262144 + (dsf_cp_bytes[1] - 128) * 4096 + (dsf_cp_bytes[2] - 128) * 64 + (dsf_cp_bytes[3] - 128)
+    end
+
     to _dsf_map_character(character)
         set dsf_map_expansion to _dsf_expansion(character)
         if dsf_map_expansion is not nothing then
             give back dsf_map_expansion
+        end
+
+        set dsf_map_codepoint to _dsf_codepoint(character)
+        if dsf_map_codepoint is DSF_IDEOGRAPHIC_SPACE then
+            give back " "
+        end
+        if dsf_map_codepoint >= DSF_FULLWIDTH_FIRST and dsf_map_codepoint <= DSF_FULLWIDTH_LAST then
+            give back bytes_text([dsf_map_codepoint - DSF_FULLWIDTH_OFFSET])
         end
 
         set dsf_map_index to text.index_of(DSF_ACCENTS, character)
