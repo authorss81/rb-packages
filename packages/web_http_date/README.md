@@ -99,6 +99,10 @@ Malformed input raises a catchable Redblue runtime failure with a
 - trailing garbage, missing fields, and extra fields
 - unsupported control or non-ASCII characters and inputs longer than 256
   characters
+- inputs with more than 16 whitespace-separated fields or any field longer than
+  32 characters
+- overlong numeric fields and mixed-format packets such as a comma-less IMF
+  date or an RFC 850 date carrying a four-digit year
 - non-text input to the parsers and non-number input to the formatter
 - epochs outside the supported year range `0000` through `9999`
 - offsets that would move a valid local date outside the supported UTC epoch
@@ -113,9 +117,16 @@ Malformed input raises a catchable Redblue runtime failure with a
 - `format_http_date(parse_http_date(text))` is stable for every valid date in
   the supported range.
 - Numeric offsets accept `+HH`, `+HHMM`, and `+HH:MM`; hours are limited to
-  `00`-`23` and minutes to `00`-`59`.
+  `00`-`23` and minutes to `00`-`59`. Offsets at the exact `-2359` and `+2359`
+  boundaries may cross the UTC day as long as the resulting instant remains in
+  the supported `0000`-`9999` range.
 - Fractional epoch inputs are floored before formatting; non-finite values are
-  rejected.
+  rejected. The maximum representable instant is
+  `Fri, 31 Dec 9999 23:59:59 GMT` and the minimum is
+  `Sat, 01 Jan 0000 00:00:00 GMT`.
+- The calendar is proleptic Gregorian across the whole supported range,
+  including the century years `0400`, `1600`, `2000`, and `2400`, and the
+  non-leap century years `1700`, `1900`, and `2100`.
 
 ## Tests
 
@@ -136,6 +147,27 @@ non-number formatter inputs, catchable failure paths, frozen epoch vectors, the
 complete RFC 850 two-digit year pivot, offset-shape equivalence, fractional
 epoch range checks, independent Python-derived reference vectors, and
 deterministic sweeps across the supported range.
+
+Slice 3 extends the suite with:
+
+- `tests/web_http_date_slice3_edge_cases_test.rbl` for proleptic-Gregorian
+  year boundaries, complete first/last supported years, real-world HTTP header
+  vectors, extreme legacy offsets, and exact UTC range limits.
+- `tests/web_http_date_slice3_malformed_test.rbl` for the bounded tokenizer
+  limits, every disallowed ASCII control byte, multi-byte Unicode look-alikes,
+  overlong numeric fields, ambiguous mixed-format packets, extreme formatter
+  values, and failure-recovery loops.
+- `tests/web_http_date_slice3_stress_test.rbl` for one thousand sequential
+  days in all three forms, an exhaustive negative-minute offset sweep, a full
+  400-year Gregorian cycle, and deterministic all-form agreement checks.
+
+Run every Slice 3 file directly:
+
+```bash
+rb test tests/web_http_date_slice3_edge_cases_test.rbl
+rb test tests/web_http_date_slice3_malformed_test.rbl
+rb test tests/web_http_date_slice3_stress_test.rbl
+```
 
 ## Attribution
 

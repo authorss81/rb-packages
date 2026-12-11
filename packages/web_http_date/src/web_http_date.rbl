@@ -24,6 +24,9 @@
 module web_http_date
     constant WHD_SECONDS_PER_DAY to 86400
     constant WHD_MAX_INPUT_LENGTH to 256
+    constant WHD_MAX_TOKENS to 16
+    constant WHD_MAX_TOKEN_LENGTH to 32
+    constant WHD_MAX_DIGITS to 4
     constant WHD_MIN_EPOCH to -62167219200
     constant WHD_MAX_EPOCH to 253402300799
     constant WHD_MAX_OFFSET_MINUTES to 1439
@@ -82,6 +85,12 @@ module web_http_date
     end
 
     to _whd_digits_to_number(value, label)
+        if not is_text(value) then
+            _whd_fail(label + " must be text")
+        end
+        if length(value) > WHD_MAX_DIGITS then
+            _whd_fail(label + " has too many digits")
+        end
         if not _whd_is_all_digits(value) then
             _whd_fail(label + " must contain only digits")
         end
@@ -142,6 +151,16 @@ module web_http_date
         end
         if length(whd_tok_current) > 0 then
             set whd_tok_tokens to push(whd_tok_tokens, whd_tok_current)
+        end
+        if length(whd_tok_tokens) > WHD_MAX_TOKENS then
+            _whd_fail("input has too many fields")
+        end
+        set whd_tok_limit to 0
+        while whd_tok_limit < length(whd_tok_tokens)
+            if length(whd_tok_tokens[whd_tok_limit]) > WHD_MAX_TOKEN_LENGTH then
+                _whd_fail("input field is too long")
+            end
+            set whd_tok_limit to whd_tok_limit + 1
         end
         give back whd_tok_tokens
     end
