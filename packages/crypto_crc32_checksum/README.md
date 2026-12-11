@@ -167,8 +167,9 @@ expect C.fnv1a_64_hex("abc") to be "e71fa2190541574b"
 - Unknown algorithm names are rejected without echoing untrusted caller text,
   and over-long algorithm names are rejected before matching. Algorithm
   matching is case-insensitive and accepts catalogue-style spellings such as
-  `crc-32/ieee`, `ieee802.3`, `hdlc`, `crc-32-iso-hdlc`, `crc_32_c`,
-  `castagnoli32`, `crc32c-iscsi`, `adler-32`, `fnv-1a-64`, and `fnv_1a_64`.
+  `crc-32/ieee`, `ieee802.3`, `hdlc`, `crc-32-iso-hdlc`, `crc32/iso_hdlc`,
+  `crc_32_c`, `castagnoli32`, `crc32c-iscsi`, `crc32_c_iscsi`, `adler-32`,
+  `fnv-1a-64`, and `fnv_1a_64`.
 - The CRC lookup tables are built once and cached per process.
 - All arithmetic stays in the exact integer range below 2^32. Redblue exposes
   no bitwise operators, so XOR is implemented arithmetically with explicit

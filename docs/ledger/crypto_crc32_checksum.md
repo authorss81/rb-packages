@@ -66,6 +66,12 @@ FNV-1a 64 of `171`) therefore verify successfully alongside the existing
 decimal and `0x` forms, while out-of-range values still answer `no` without
 raising. `verify_checksum` iterates the candidate list and compares exactly.
 
+An alias-hardening pass added separator-mixed catalogue spellings that combine
+`/`, `-`, and `_` in ISO-HDLC and iSCSI names, such as `crc32/iso_hdlc`,
+`crc_32/iso_hdlc`, `crc32/hdlc`, `crc_32c/iscsi`, and `crc32_c_iscsi`. These
+remain pure alias additions: every previously accepted name keeps its mapping,
+and unknown names still use the package-prefixed catchable error path.
+
 These are internal changes only; every public return value, error condition,
 and existing test remains compatible.
 
@@ -105,7 +111,7 @@ Existing suites (preserved unchanged, 102 tests):
   chunks; empty-input verification across every algorithm; and alias-family
   separation.
 
-New Slice 3 suites (canonical `.rbl`, 39 tests):
+New Slice 3 suites (canonical `.rbl`, 41 tests):
 
 - `tests/crypto_crc32_checksum_slice3_edge_cases_test.rbl` — 9 tests:
   all 256 byte values in plain and decimal form across every hash; a 12-entry
@@ -160,16 +166,22 @@ New Slice 3 suites (canonical `.rbl`, 39 tests):
   permutations with duplicate-option rejection; empty streaming states that
   may switch algorithm before receiving data; and mixed NUL/supplementary text
   matching its explicit UTF-8 byte list.
+- `tests/crypto_crc32_checksum_slice3_differential_test.rbl` — 2 tests:
+  independently generated zlib CRC-32, table-driven CRC-32C, Adler-32, and
+  FNV-1a 64 reference values for twenty varied payloads with arbitrary
+  finalized initial checksums, including two-chunk streaming with and without
+  explicit state; plus separator-mixed ISO-HDLC and iSCSI alias spellings in
+  lower- and uppercase across `crc32_hex` and `crc32_verify`.
 
 The cap-sized hashing stress cases live in separate files so each one stays
 inside the fixed interpreter step budget.
 
 ## Verification
 
-- `rb test` for all 18 test files: 141/141 passing, exit 0.
+- `rb test` for all 19 test files: 143/143 passing, exit 0.
 - `rb lint` passes for the source and the new Slice 3 test files.
-- `bash ops-core/verify.sh crypto_crc32_checksum .` (run from the target repo)
-  exits 0 for all 18 test files.
+- `bash ops-core/verify.sh crypto_crc32_checksum ./target-repo` (run from the
+  ops workspace) exits 0 for all 19 test files.
 
 ## Known limitation (non-blocking)
 

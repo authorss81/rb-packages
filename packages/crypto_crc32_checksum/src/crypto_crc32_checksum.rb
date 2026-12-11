@@ -183,6 +183,9 @@ module crypto_crc32_checksum
         if ccc_a_name is "iso-hdlc" or ccc_a_name is "iso_hdlc" or ccc_a_name is "isohdlc" or ccc_a_name is "hdlc" or ccc_a_name is "crc-32/iso-hdlc" or ccc_a_name is "crc32/iso-hdlc" or ccc_a_name is "crc-32-iso-hdlc" or ccc_a_name is "crc32-iso-hdlc" or ccc_a_name is "crc_32_iso_hdlc" or ccc_a_name is "crc32_iso_hdlc" or ccc_a_name is "crc-32/iso_hdlc" then
             give back "ieee"
         end
+        if ccc_a_name is "crc32/iso_hdlc" or ccc_a_name is "crc_32/iso_hdlc" or ccc_a_name is "crc32-iso_hdlc" or ccc_a_name is "crc32/hdlc" or ccc_a_name is "crc-32/hdlc" or ccc_a_name is "crc_32/hdlc" then
+            give back "ieee"
+        end
         if ccc_a_name is "castagnoli" or ccc_a_name is "castagnoli32" or ccc_a_name is "crc32c" or ccc_a_name is "crc-32c" or ccc_a_name is "crc_32c" or ccc_a_name is "crc_32_c" or ccc_a_name is "crc32-c" or ccc_a_name is "crc32_c" then
             give back "castagnoli"
         end
@@ -190,6 +193,9 @@ module crypto_crc32_checksum
             give back "castagnoli"
         end
         if ccc_a_name is "crc-32/iscsi" or ccc_a_name is "crc32/iscsi" or ccc_a_name is "crc-32c/iscsi" or ccc_a_name is "crc32c/iscsi" or ccc_a_name is "crc-32c-iscsi" or ccc_a_name is "crc32c-iscsi" or ccc_a_name is "crc-32-c/iscsi" or ccc_a_name is "crc32-c/iscsi" or ccc_a_name is "crc32c_iscsi" or ccc_a_name is "crc-32c_iscsi" then
+            give back "castagnoli"
+        end
+        if ccc_a_name is "crc_32c/iscsi" or ccc_a_name is "crc32_c/iscsi" or ccc_a_name is "crc-32_c/iscsi" or ccc_a_name is "crc32_c_iscsi" or ccc_a_name is "crc32-c_iscsi" or ccc_a_name is "crc_32c_iscsi" or ccc_a_name is "crc32_c-iscsi" or ccc_a_name is "crc_32c-iscsi" then
             give back "castagnoli"
         end
         _ccc_fail("unknown CRC algorithm")
