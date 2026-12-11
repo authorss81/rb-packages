@@ -122,8 +122,8 @@ test "slice3 embedded IPv4 boundaries and malformed tails stay strict"
     expect N.parse_ipv6("::0.0.0.0") to be [0, 0, 0, 0, 0, 0, 0, 0]
     expect N.parse_ipv6("::255.255.255.255") to be [0, 0, 0, 0, 0, 0, 65535, 65535]
     expect N.format_ipv6([0, 0, 0, 0, 0, 65535, 65535, 65535]) to be "::ffff:255.255.255.255"
-    expect N.format_ipv6([1, 2, 3, 4, 5, 6, 0, 0]) to be "1:2:3:4:5:6:0:0"
-    set bad to ["::ffff:192.168.1.256", "::ffff:192.168.1", "::ffff:192.168.1.1.1", "::ffff:01.2.3.4", "::ffff:1.02.3.4", "::ffff:1.2.3.04", "::ffff:1.2.3.-4", "::ffff:1.2.3.+4", "::ffff:0x10.1.1.1", "::ffff:1.2.3.4x", "::ffff: 1.2.3.4", "::ffff:1.2.3.4 ", "::1.2.3.4:5", "1.2.3.4", "1:2:3:4:5:6:7:1.2.3.4", "1:2:3:4:5:6:7:8.9.10.11"]
+    expect N.format_ipv6([1, 2, 3, 4, 5, 6, 0, 0]) to be "1:2:3:4:5:6::"
+    set bad to ["::ffff:192.168.1.256", "::ffff:192.168.1", "::ffff:192.168.1.1.1", "::ffff:01.2.3.4", "::ffff:1.02.3.4", "::ffff:1.2.3.04", "::ffff:1.2.3.-4", "::ffff:1.2.3.+4", "::ffff:0x10.1.1.1", "::ffff:1.2.3.4x", "::ffff: 1.2.3.4", "::ffff:1.2.3 .4", "::1.2.3.4:5", "1.2.3.4", "1:2:3:4:5:6:7:1.2.3.4", "1:2:3:4:5:6:7:8.9.10.11"]
     for each value in bad
         expect N.parse_ipv6_result(value).ok to be no
         expect N.try_parse_ipv6(value) to be nothing

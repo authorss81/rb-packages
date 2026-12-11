@@ -93,8 +93,9 @@ say net_ipv6_cidr.prefix_mask(64)  // ffff:ffff:ffff:ffff::
 say net_ipv6_cidr.prefix_mask(128) // ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 ```
 
-`prefix_mask_groups(prefix)` returns the mask as eight hextets, and
-`host_mask(prefix)` returns the complement.
+`prefix_mask_groups(prefix)` returns the mask as eight hextets,
+`host_mask(prefix)` returns the complement, and `host_mask_groups(prefix)`
+returns the complement as eight hextets.
 
 ### `normalize(value)`
 
@@ -119,6 +120,7 @@ rb test tests/net_ipv6_cidr_test.rb
 rb test tests/net_ipv6_cidr_slice2_extra_test.rbl
 rb test tests/net_ipv6_cidr_slice2_hardening_test.rbl
 rb test tests/net_ipv6_cidr_edge_test.rbl
+rb test tests/net_ipv6_cidr_slice2_stress_test.rbl
 ```
 
 The original suite pins the nominal API, and the Slice 2 suites add RFC 5952

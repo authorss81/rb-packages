@@ -928,6 +928,13 @@ module net_ipv6_cidr
         end
         give back format_ipv6(_nic_host_mask_groups(nic_hm_prefix))
     end
+    to host_mask_groups(prefix)
+        set nic_hmg_prefix to _nic_prefix_value(prefix)
+        if nic_hmg_prefix is nothing then
+            _nic_fail("invalid_prefix", "CIDR prefix must be a decimal integer between 0 and 128")
+        end
+        give back _nic_host_mask_groups(nic_hmg_prefix)
+    end
     to _nic_declares_cidr(value, depth)
         if depth >= NIC_MAX_NESTING then
             give back no
@@ -1031,5 +1038,5 @@ module net_ipv6_cidr
     export parse_ipv6, try_parse_ipv6, parse_ipv6_result
     export format_ipv6, format_ipv6_expanded
     export parse_cidr6, try_parse_cidr6, parse_cidr6_result
-    export contains, prefix_mask, prefix_mask_groups, host_mask, normalize
+    export contains, prefix_mask, prefix_mask_groups, host_mask, host_mask_groups, normalize
 end
