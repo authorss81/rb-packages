@@ -43,9 +43,11 @@ lists, records, points, models, and prediction targets fail through the normal
 `assert` / `try` / `catch` path. Slice 3 hardening adds permutation- and
 affine-invariance stress sweeps, validates that fitted means and the
 `r_squared` normalization scale stay finite, and rejects a stray third argument
-when predicting with a model. The least-squares identities (zero residual sum
-and residuals orthogonal to centered x) are asserted directly against the
-fitted model.
+when predicting with a model. The largest axis spreads and the accumulated
+variance/covariance terms are checked for finiteness before normalization, so
+an unrepresentable spread fails immediately instead of propagating `NaN`.
+The least-squares identities (zero residual sum and residuals orthogonal to
+centered x) are asserted directly against the fitted model.
 
 ## API
 
@@ -148,11 +150,14 @@ deterministic stress files. The Slice 3 additions are
 `tests/math_linear_regression_slice3_overflow_affine_test.rbl`,
 `tests/math_linear_regression_slice3_spec_edge_test.rbl`, and
 `tests/math_linear_regression_slice3_prediction_consistency_test.rbl`. The
-last suite locks the scalar-versus-list point-record contract and drives the
-largest representable finite magnitudes through fitting, prediction, and the
-coefficient of determination. The original `.rb` test file is preserved and
-still passes alongside the `.rbl` files. Run every file from this directory
-with:
+newest suite, `tests/math_linear_regression_slice3_robustness_test.rbl`,
+covers explicit spread guards, subnormal magnitudes, near-maximum constants,
+huge representable offsets, and mixed model-target combinations. The
+prediction-consistency suite locks the scalar-versus-list point-record contract
+and drives the largest representable finite magnitudes through fitting,
+prediction, and the coefficient of determination. The original `.rb` test file
+is preserved and still passes alongside the `.rbl` files. Run every file from
+this directory with:
 
 ```bash
 for f in tests/*.rbl tests/*.rb; do rb test "$f" || exit 1; done

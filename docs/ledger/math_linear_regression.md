@@ -23,6 +23,9 @@ both the canonical `.rbl` source and the mirrored `.rb` source:
   assembled, and `intercept` is derived from the validated `mean_y`;
 - `r_squared` validates its normalization scale and normalized mean as finite
   before computing residual and total sums;
+- the largest axis spreads and the accumulated variance/covariance terms are
+  validated as finite before normalization, so unrepresentable spreads fail
+  immediately instead of propagating `NaN` through the means;
 - `predict` rejects a stray third argument when a model record or model list is
   supplied, instead of silently ignoring it;
 - scalar and list prediction share an `_lr_apply_x` coefficient evaluator, so
@@ -110,6 +113,21 @@ New Slice 3 suites:
     predict, and score without leaving the finite range;
   - the finite helper accepts representable extremes, and two-point
     anti-correlated `r_squared` remains finite and exact at `1e308`.
+- `tests/math_linear_regression_slice3_robustness_test.rbl` — 15 tests:
+  - overflowing x and y spreads reject for separate lists, point lists, and
+    points records, including a constant-y dataset whose x spread is not
+    representable;
+  - subnormal-scale and ultra-small normal datasets fit exact lines, while
+    constant x at maximum, subnormal, and signed-zero magnitudes rejects;
+  - huge x offsets with exact unit steps and huge y offsets with representable
+    steps keep finite coefficients and accurate predictions;
+  - maximum and minimum constant y values stay flat finite lines that predict
+    the constant exactly;
+  - huge and subnormal constant `r_squared` inputs stay in range, while
+    residual overflow rejects through `try`/`catch`;
+  - list and record models predict mixed complete point targets identically;
+  - point records with maximum finite coordinates fit exactly;
+  - symmetric `1e150` scales keep all metadata and predictions finite.
 
 ## Verification
 
@@ -119,4 +137,4 @@ No `[BLOCKED_BY_CORE]` findings apply. From the ops workspace:
 ops-core/verify.sh math_linear_regression target-repo
 ```
 
-exits `0` after running all 19 `.rbl` and `.rb` test files (341 tests).
+exits `0` after running all 20 `.rbl` and `.rb` test files (356 tests).

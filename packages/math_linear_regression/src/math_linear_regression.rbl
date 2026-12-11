@@ -368,6 +368,12 @@ module math_linear_regression
             end
             set lr_fd_index to lr_fd_index + 1
         end
+        if not _lr_is_finite(lr_fd_max_dx) then
+            give back _lr_fail("x values are too far apart to fit")
+        end
+        if not _lr_is_finite(lr_fd_max_dy) then
+            give back _lr_fail("y values are too far apart to fit")
+        end
         if lr_fd_max_dx is 0 then
             give back _lr_fail("cannot fit a line when all x values are equal")
         end
@@ -398,6 +404,12 @@ module math_linear_regression
             set lr_fd_variance to lr_fd_variance + lr_fd_u * lr_fd_u
             set lr_fd_covariance to lr_fd_covariance + lr_fd_u * lr_fd_v
             set lr_fd_index to lr_fd_index + 1
+        end
+        if not _lr_is_finite(lr_fd_variance) then
+            give back _lr_fail("x spread is too large to fit")
+        end
+        if not _lr_is_finite(lr_fd_covariance) then
+            give back _lr_fail("y spread is too large to fit")
         end
         if lr_fd_variance <= 0 then
             give back _lr_fail("cannot fit a line when all x values are equal")
