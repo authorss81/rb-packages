@@ -1,4 +1,4 @@
-# web_qs_parse — Slice 2 Hardening Ledger
+# web_qs_parse — Hardening Ledger (Slices 2 and 3)
 
 Package: `packages/web_qs_parse` (pkg-web-207)
 Concept: `web_web_qs_parse`
@@ -123,3 +123,104 @@ Python `urllib.parse` (PSF-2.0). Bracket nesting continues to follow Node.js
 continues to follow Go `net/url` (BSD-3-Clause) and the WHATWG URL Standard as
 recorded in `rb.toml`. This package remains an original pure Redblue
 implementation with no copied upstream source and no FFI shims.
+
+## Slice 3 hardening (pkg-web-217)
+
+Scope: Slice 3 hardening for edge cases, malformed inputs, specification
+compliance, and deterministic stress. Every existing public API, documented
+valid-input behavior, the original `.rb` suite, and all Slice 2 suites are
+preserved unchanged. The package remains pure Redblue with no FFI, native
+shims, external processes, placeholders, or TODOs.
+
+### Source changes (`src/web_qs_parse.rbl`, mirrored to `src/web_qs_parse.rb`)
+
+- Added `_qs_separator()` as the single separator-option path. `parse_qs`,
+  `parse_nested`, and `stringify_qs` now validate `separator` for every input
+  shape, including `nothing`, records, and pair lists. Previously `nothing`
+  short-circuited before validation and non-text stringify inputs ignored an
+  invalid option entirely. An empty text separator still falls back to `"&"`.
+- Reordered `_qs_parse_pairs()` so separator validation happens before the
+  `nothing`/empty short circuit, matching the Slice 2 rule that invalid options
+  are reported even when no pairs are parsed.
+- `_qs_list_to_record()` now skips padding holes when a sparse list is promoted
+  to a record for a named child. `a[1]=x&a[b]=y` therefore stringifies as
+  `a[1]=x&a[b]=y` instead of materializing `a[0]=`, and parse/build/parse keeps
+  the surviving positions.
+- Added `_qs_is_pair_record()`: a record is a pair item only when it contains
+  `key` and no fields other than the optional `value`. Records such as
+  `{key: ..., extra: ...}` are treated as collections, so fields are no longer
+  silently dropped. `{key: "a"}`, `{key: "a", value: "1"}`, and pair lists keep
+  their previous behavior.
+- `_qs_is_collection_item()` and `_qs_entries_from_single()` now accept empty
+  nested lists as empty collections. `stringify_qs([[]])`,
+  `stringify_qs([[], {a: "1"}])`, and `merge_params([[]], {})` succeed instead
+  of being rejected as ambiguous mixed lists.
+- `_qs_split_key()` now skips non-bracket text between completed bracket
+  segments, matching Node.js `qs` for inputs such as `a[b]c[d]=1` (parsed as
+  `a[b][d]`) and ignoring text after the final bracket. Bracket text without a
+  closing `]` is still preserved literally, and skipped text cannot bypass the
+  `max_array_index` cap.
+- Added the previously missing `modules/web_qs_parse.rbl` symlink so both module
+  extensions resolve to the canonical `.rbl` source.
+- No public function names, signatures, return shapes, documented encoding
+  rules, or valid-input behavior were removed or changed.
+
+### Tests
+
+Existing files preserved and passing:
+
+- `tests/web_qs_parse_test.rb` — original 40 tests.
+- `tests/web_qs_parse_test.rbl` — 40-test canonical mirror.
+- All seven Slice 2 `.rbl` suites — 63 tests.
+
+New Slice 3 suites:
+
+- `tests/web_qs_parse_slice3_edge_test.rbl` — 14 tests covering sparse
+  promotion and merge round trips, separator validation across all input shapes,
+  literal multi-character separators, overloaded pair records, empty-bracket
+  appends after sparse positions, sibling object arrays, flat literal bracket
+  keys, query canonicalization, non-record option fallbacks, flat numeric keys,
+  Unicode normalization boundaries, NUL/control round trips, and digit-text
+  `max_array_index` values.
+- `tests/web_qs_parse_slice3_malformed_test.rbl` — 8 rejection matrices for
+  separators on non-text inputs, signed/spaced/exponent/hex/Unicode-digit
+  `max_array_index` text, oversized indexes at every bracket depth, invalid
+  UTF-8 in keys, values, and bracket segments, invalid escapes inside bracket
+  keys, malformed pair/collection shapes, merge option precedence, and module
+  reuse after repeated failures.
+- `tests/web_qs_parse_slice3_spec_compliance_test.rbl` — 8 tests using frozen
+  Python `urllib.parse.parse_qs` vectors, `keep_blank_values=False` rules, the
+  exact form-urlencoded unreserved set, Node.js `qs` bracket vectors, one-layer
+  query canonicalization, scalar text forms, deep merge/order rules, and empty
+  nested collection handling.
+- `tests/web_qs_parse_slice3_stress_test.rbl` — 7 deterministic tests covering
+  700 flat pairs with bracket keys, 600 duplicate values, a 150-level bracket
+  path, 250 sparse indexes with 1,246 positions, 200 sibling-array rows,
+  150 seeded fuzz round trips, and a 400-key merge with 200 overlays.
+- `tests/web_qs_parse_slice3_realworld_hardening_test.rbl` — 11 tests covering
+  inter-segment bracket text, index-cap bypass attempts through junk text,
+  encoded bracket/Unicode round trips, deeply empty containers, blank-value
+  pruning before nested writes, mixed-collection merge order, sparse and
+  all-hole list stability, repeated query markers, malformed segments after
+  brackets, 300 bracket-junk pairs, and 120 deterministic nested
+  build/parse/build idempotence iterations.
+
+### Verification
+
+- `rb test` across the canonical `.rbl` suites: 151/151 passing
+  (103 Slice 1/2 + 14 edge + 8 malformed + 8 spec + 7 stress + 11 realworld).
+- Preserved `.rb` suite: 40/40 passing.
+- `bash ops-core/verify.sh web_qs_parse target-repo` (run from the ops
+  workspace root): exit 0, `[PASS] Package 'web_qs_parse' passed delta
+  verification (14 test file(s))`.
+- `rb lint` passes for the canonical source and every new `.rbl` suite.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+### Attribution
+
+Slice 3 continues the attribution recorded above and in `rb.toml`:
+`application/x-www-form-urlencoded` and `parse_qs` semantics follow Python
+`urllib.parse` (PSF-2.0); bracket nesting follows Node.js `qs`
+(BSD-3-Clause) and PHP `parse_str` (PHP-3.01); query construction follows Go
+`net/url` (BSD-3-Clause) and the WHATWG URL Standard. The implementation
+remains original pure Redblue with no copied upstream source and no FFI shims.

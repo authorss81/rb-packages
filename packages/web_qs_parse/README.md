@@ -159,6 +159,32 @@ public API and documented valid-input behavior unchanged while adding:
   and non-numeric values raise catchable errors);
 - package-prefixed errors when percent-decoded bytes are not valid UTF-8.
 
+## Slice 3 hardening
+
+Slice 3 keeps the public API, documented valid-input behavior, and every
+existing test intact while tightening consistency and filling remaining
+round-trip gaps:
+
+- `separator` validation now runs for every input shape, including `nothing`,
+  records, and pair lists, not only non-empty query text. A text separator of
+  `""` still falls back to `"&"`; a non-text separator always raises a catchable
+  package error.
+- Sparse lists promoted to records (for example `a[1]=x&a[b]=y`) no longer
+  materialize padding holes as explicit empty values. Only real entries become
+  numeric record keys, so parse/build/parse preserves the surviving positions.
+- Pair records are recognized only when their fields are `key` and an optional
+  `value`. A record such as `{key: ..., extra: ...}` is treated as an ordinary
+  collection instead of silently dropping the extra fields.
+- Empty nested collections, such as `[[]]` or `[[], {a: "1"}]`, are accepted and
+  ignored by `stringify_qs` and `merge_params` instead of failing as ambiguous
+  pair/collection lists.
+- Text between bracket segments is treated as structural noise, so
+  `a[b]c[d]=1` parses as `a[b][d]` like Node.js `qs`, and trailing text after
+  the final bracket is ignored. Bracket text without any closing `]` remains a
+  literal part of the key name.
+- The canonical `src/web_qs_parse.rbl`, its `.rb` mirror, and the module
+  symlinks resolve to the same implementation.
+
 ## Tests
 
 ```sh
@@ -170,4 +196,9 @@ rb test packages/web_qs_parse/tests/web_qs_parse_slice2_malformed_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_sparse_oracle_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_spec_compliance_test.rbl
 rb test packages/web_qs_parse/tests/web_qs_parse_slice2_stress_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice3_edge_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice3_malformed_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice3_spec_compliance_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice3_stress_test.rbl
+rb test packages/web_qs_parse/tests/web_qs_parse_slice3_realworld_hardening_test.rbl
 ```

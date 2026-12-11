@@ -137,7 +137,25 @@ module web_qs_parse
         give back collections.namedtuple(rs_names, rs_values)
     end
 
+    to _qs_separator(options)
+        set sep_value to _qs_option(options, "separator", "&")
+        if not is_text(sep_value) then
+            _qs_fail("separator must be text")
+        end
+        if sep_value is "" then
+            give back "&"
+        end
+        give back sep_value
+    end
+
     to _qs_parse_pairs(query, separator, keep_blank)
+        set pp_separator to separator
+        if not is_text(pp_separator) then
+            _qs_fail("separator must be text")
+        end
+        if pp_separator is "" then
+            set pp_separator to "&"
+        end
         if query is nothing then
             give back []
         end
@@ -151,13 +169,6 @@ module web_qs_parse
         set pp_hash to text.index_of(pp_text, "#")
         if pp_hash is not nothing then
             set pp_text to text.slice(pp_text, 0, pp_hash)
-        end
-        set pp_separator to separator
-        if not is_text(pp_separator) then
-            _qs_fail("separator must be text")
-        end
-        if pp_separator is "" then
-            set pp_separator to "&"
         end
         if pp_text is "" then
             give back []
@@ -183,7 +194,7 @@ module web_qs_parse
 
     to parse_qs(query, options)
         set pq_keep to _qs_option(options, "keep_blank_values", yes)
-        set pq_separator to _qs_option(options, "separator", "&")
+        set pq_separator to _qs_separator(options)
         set pq_pairs to _qs_parse_pairs(query, pq_separator, pq_keep)
         set pq_result to _qs_empty_record()
         for each pq_pair in pq_pairs
@@ -303,10 +314,13 @@ module web_qs_parse
         while sk_pos is less than sk_total
             set sk_character to text.slice(raw_key, sk_pos, 1)
             if sk_character is not "[" then
-                set sk_last to length(sk_path) - 1
                 set sk_suffix to text.slice(raw_key, sk_pos, sk_total - sk_pos)
-                set sk_path to _qs_list_set(sk_path, sk_last, sk_path[sk_last] + sk_suffix)
-                set sk_pos to sk_total
+                set sk_next to text.index_of(sk_suffix, "[")
+                if sk_next is nothing then
+                    set sk_pos to sk_total
+                else
+                    set sk_pos to sk_pos + sk_next
+                end
             else
                 set sk_rest to text.slice(raw_key, sk_pos, sk_total - sk_pos)
                 set sk_close to text.index_of(sk_rest, "]")
@@ -392,8 +406,10 @@ module web_qs_parse
         set ltr_values to []
         set ltr_index to 0
         while ltr_index is less than length(items)
-            set ltr_names to push(ltr_names, to_text(ltr_index))
-            set ltr_values to push(ltr_values, items[ltr_index])
+            if items[ltr_index] is not nothing then
+                set ltr_names to push(ltr_names, to_text(ltr_index))
+                set ltr_values to push(ltr_values, items[ltr_index])
+            end
             set ltr_index to ltr_index + 1
         end
         give back collections.namedtuple(ltr_names, ltr_values)
@@ -504,7 +520,7 @@ module web_qs_parse
 
     to parse_nested(query, options)
         set pn_keep to _qs_option(options, "keep_blank_values", yes)
-        set pn_separator to _qs_option(options, "separator", "&")
+        set pn_separator to _qs_separator(options)
         set pn_max to _qs_max_array_index(options)
         set pn_pairs to _qs_parse_pairs(query, pn_separator, pn_keep)
         set pn_root to _qs_empty_record()
@@ -515,9 +531,24 @@ module web_qs_parse
         give back pn_root
     end
 
+    to _qs_is_pair_record(value)
+        if not is_record(value) then
+            give back no
+        end
+        if not _qs_has(value, "key") then
+            give back no
+        end
+        for each pr_name in keys(value)
+            if pr_name is not "key" and pr_name is not "value" then
+                give back no
+            end
+        end
+        give back yes
+    end
+
     to _qs_is_pair_item(item)
         if is_record(item) then
-            give back _qs_has(item, "key")
+            give back _qs_is_pair_record(item)
         end
         if is_list(item) then
             give back length(item) is greater than or equal to 2
@@ -530,7 +561,10 @@ module web_qs_parse
             give back yes
         end
         if is_record(item) then
-            give back not _qs_has(item, "key")
+            give back not _qs_is_pair_record(item)
+        end
+        if is_list(item) then
+            give back length(item) is 0
         end
         give back no
     end
@@ -539,8 +573,8 @@ module web_qs_parse
         set pie_entries to []
         for each pie_item in items
             if is_record(pie_item) then
-                if not _qs_has(pie_item, "key") then
-                    _qs_fail("a parameter record needs a key field")
+                if not _qs_is_pair_record(pie_item) then
+                    _qs_fail("a parameter record needs a key field and only key/value fields")
                 end
                 set pie_key to collections.field(pie_item, "key")
                 set pie_value to _qs_get(pie_item, "value", nothing)
@@ -582,6 +616,11 @@ module web_qs_parse
     to _qs_entries_from_single(value)
         if value is nothing then
             give back []
+        end
+        if is_list(value) then
+            if length(value) is 0 then
+                give back []
+            end
         end
         if is_text(value) then
             set efs_entries to []
@@ -754,12 +793,13 @@ module web_qs_parse
     end
 
     to stringify_qs(input, options)
+        set sq_separator to _qs_separator(options)
         if input is nothing then
             give back ""
         end
         set sq_pairs to []
         if is_text(input) then
-            for each sq_pair in _qs_parse_pairs(input, _qs_option(options, "separator", "&"), yes)
+            for each sq_pair in _qs_parse_pairs(input, sq_separator, yes)
                 set sq_pairs to _qs_add_pair(sq_pairs, sq_pair[0], sq_pair[1])
             end
         else if is_record(input) then
