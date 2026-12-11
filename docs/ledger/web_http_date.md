@@ -100,15 +100,23 @@ New Slice 2 suites:
   named zones across all three date forms, malformed colon-offset shapes,
   every 2024 month-end in RFC 850/asctime, and repeated-failure resilience at
   both epoch boundaries.
+- `tests/web_http_date_slice2_differential_test.rbl` — 5 differential tests
+  whose vectors were independently generated with Python `datetime` arithmetic
+  and then frozen: IMF-fixdate across 1600/1956/1969/1970/1994/2000/2024/2068
+  with the maximum `+/-23:59` offsets, the RFC 850 two-digit year pivot across
+  `67`/`68`/`69`/`70`/`99`/`00`/`24`/`56`, asctime across 1600/1956/1969/
+  1970/1994/2400, formatter output for leap centuries and the Unix epoch, and
+  agreement of all three forms on the same UTC instants.
 
 ## Verification
 
-- All package test files: 106/106 passing (15 preserved `.rb` + 15 canonical
+- All package test files: 111/111 passing (15 preserved `.rb` + 15 canonical
   `.rbl` mirror + 12 edge + 12 hardening-extra + 13 malformed + 11
-  spec-compliance + 9 stress + 9 edge-matrix + 10 boundary-hardening).
+  spec-compliance + 9 stress + 9 edge-matrix + 10 boundary-hardening + 5
+  differential).
 - Preserved `.rb` suite: 15/15 passing.
 - `bash ops-core/verify.sh web_http_date .`: exit 0,
-  `[PASS] Package 'web_http_date' passed delta verification (9 test file(s)).`
+  `[PASS] Package 'web_http_date' passed delta verification (10 test file(s)).`
 - `rb lint` passes for the canonical source, the mirror, and every `.rbl`
   suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
