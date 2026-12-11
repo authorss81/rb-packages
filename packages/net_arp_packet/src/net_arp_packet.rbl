@@ -943,6 +943,9 @@ module net_arp_packet
         for each npa_be_value in npa_be_payload_bytes_value
             set npa_be_out to push(npa_be_out, npa_be_value)
         end
+        if length(npa_be_out) > NPA_MAX_FRAME_LENGTH then
+            _npa_fail("Ethernet frame length exceeds the maximum of 65535 bytes")
+        end
         if not (npa_be_padding is nothing) then
             if is_number(npa_be_padding) then
                 if not _npa_whole(npa_be_padding) or npa_be_padding < 0 then
@@ -1136,6 +1139,20 @@ module net_arp_packet
                     end
                 end
             end
+            if npa_g_arp is nothing and length(npa_g_data) >= NPA_ETH_HEADER_SIZE then
+                set npa_g_short_type to npa_g_data[12] * 256 + npa_g_data[13]
+                if npa_g_short_type is NPA_ETHERTYPE_ARP or npa_g_short_type is NPA_ETHERTYPE_RARP then
+                    set npa_g_short_caught to no
+                    try
+                        set npa_g_arp to parse_arp(npa_g_data)
+                    catch npa_g_short_error
+                        set npa_g_short_caught to yes
+                    end
+                    if npa_g_short_caught then
+                        set npa_g_arp to nothing
+                    end
+                end
+            end
             if npa_g_arp is nothing then
                 give back no
             end
@@ -1204,6 +1221,9 @@ module net_arp_packet
             if npa_cv_ethertype is NPA_ETHERTYPE_ARP or npa_cv_ethertype is NPA_ETHERTYPE_RARP then
                 if length(npa_cv_data) < NPA_ETH_ARP_MIN_LENGTH then
                     if _npa_is_arp_structure(npa_cv_data) then
+                        give back yes
+                    end
+                    if _npa_is_arp_structure(_npa_slice(npa_cv_data, NPA_ETH_HEADER_SIZE, length(npa_cv_data) - NPA_ETH_HEADER_SIZE)) then
                         give back yes
                     end
                     give back no

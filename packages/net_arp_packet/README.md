@@ -181,6 +181,19 @@ The Slice 3 suite adds defence-in-depth for hostile text and boundary inputs:
   300 corrupted frames and 100 random text/list builds without relying on any
   external randomness source.
 
+The edge hardening suite closes remaining gaps around non-classic address
+lengths inside Ethernet frames:
+
+- `checksum_valid` and `is_gratuitous_arp` now recognise short and padded
+  ARP/RARP Ethernet frames whose declared hardware length is not 6, including
+  frames shorter than the classic 42-byte IPv4 ARP frame. `parse_ethernet`
+  still rejects such frames because Ethernet II ARP emission uses the classic
+  6/4 form, while `parse_arp` continues to unwrap them.
+- `build_ethernet` enforces the 65535-byte frame budget for the payload itself,
+  so wrapping an oversized payload fails even when no padding is requested.
+- Numeric `pad` flags, odd-length one's-complement checksum operands, empty
+  checksum blocks, and integral-float address lists are covered directly.
+
 ## Tests
 
 Run from the package directory:
@@ -191,6 +204,7 @@ rb test tests/net_arp_packet_test.rbl
 rb test tests/net_arp_packet_hardening_test.rbl
 rb test tests/net_arp_packet_hardening2_test.rbl
 rb test tests/net_arp_packet_slice3_hardening_test.rbl
+rb test tests/net_arp_packet_edge_hardening_test.rbl
 ```
 
 ## Attribution
