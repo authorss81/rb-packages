@@ -1,0 +1,153 @@
+test "final hardening: parse_ip validates float fields and full cidr conflicts"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_ip({ip: 0.0}) to be [0, 0, 0, 0]
+    expect net_ipv4_cidr.parse_ip(4294967295.0) to be [255, 255, 255, 255]
+    expect net_ipv4_cidr.parse_ip({address: "1.2.3.4", prefix: 31, cidr: "1.2.3.4/31"}) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", cidr: "1.2.3.4/32"}, 24) to be nothing
+    expect net_ipv4_cidr.parse_ip({ip: [1, 2, 3, 4], cidr: "1.2.3.4/32", prefix: 31}) to be nothing
+    expect net_ipv4_cidr.parse_ip("1.2.3.4", "255.255.255.0") to be nothing
+end
+
+test "final hardening: parse_cidr resolves cidr-only masks and alias prefixes"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_cidr({ip: 0.0, cidr: "0.0.0.0/0"}).cidr to be "0.0.0.0/0"
+    expect net_ipv4_cidr.parse_cidr({cidr: "1.2.3.4/24", prefix: "255.255.255.0"}).cidr to be "1.2.3.0/24"
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, "255.255.255.0").cidr to be "1.2.3.0/24"
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, "255.255.0.0") to be nothing
+    expect net_ipv4_cidr.parse_cidr({cidr: "255.255.255.0"}).cidr to be "255.255.255.0/32"
+    expect net_ipv4_cidr.parse_cidr({cidr: "0.0.0.255"}, 24).cidr to be "0.0.0.0/24"
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/32/32") to be nothing
+end
+
+test "final hardening: contains validates float boundaries and record masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.contains("10.0.0.0/8", 184549375.0) to be yes
+    expect net_ipv4_cidr.contains("10.0.0.0/8", 184549376.0) to be no
+    expect net_ipv4_cidr.contains("10.0.0.0/8", {ip: "10.1.2.3", cidr: "10.0.0.0/31"}) to be no
+    expect net_ipv4_cidr.contains("10.0.0.0/8", {cidr: "10.1.0.0/16", prefix: "255.255.0.0"}) to be yes
+    expect net_ipv4_cidr.contains("0.0.0.0/0", {ip: "255.255.255.255", cidr: "0.0.0.0/0"}) to be yes
+    expect net_ipv4_cidr.contains("10.0.0.0/8", ["10.1.2.3", 24, 8]) to be no
+end
+
+test "final hardening: network_addr handles float, list, and explicit masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr(4294967295.0, 24) to be "255.255.255.0"
+    expect net_ipv4_cidr.network_addr([255, 255, 255, 255], "0.0.0.0") to be "0.0.0.0"
+    expect net_ipv4_cidr.network_addr({ip: 167772161.0, cidr: "255.255.0.0"}) to be "10.0.0.0"
+    expect net_ipv4_cidr.network_addr("1.2.3.4", 32.0) to be "1.2.3.4"
+    expect net_ipv4_cidr.network_addr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, "0.0.0.127") to be nothing
+    expect net_ipv4_cidr.network_addr("1.2.3.4", "255.0.255.0") to be nothing
+end
+
+test "final hardening: broadcast_addr handles zero, float, and explicit masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr(0.0, 0) to be "255.255.255.255"
+    expect net_ipv4_cidr.broadcast_addr([255, 255, 255, 255], "0.0.0.0") to be "255.255.255.255"
+    expect net_ipv4_cidr.broadcast_addr({ip: "10.20.30.40", cidr: "255.255.240.0"}, 20) to be "10.20.31.255"
+    expect net_ipv4_cidr.broadcast_addr(4294967295, "0.0.0.0") to be "255.255.255.255"
+    expect net_ipv4_cidr.broadcast_addr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, "0.0.0.127") to be nothing
+    expect net_ipv4_cidr.broadcast_addr("1.2.3.4", "255.0.255.0") to be nothing
+end
+
+test "final hardening: format_ip handles floats, sparse octets, and record prefixes"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.format_ip(0.0) to be "0.0.0.0"
+    expect net_ipv4_cidr.format_ip([0, 255, 0, 255]) to be "0.255.0.255"
+    expect net_ipv4_cidr.format_ip({octets: [1, 2, 3, 4], prefix: 24}) to be "1.2.3.4"
+    expect net_ipv4_cidr.format_ip({ip: [1.0, 2.0, 3.0, 4.0], cidr: "1.0.0.0/8"}) to be "1.2.3.4"
+    expect net_ipv4_cidr.format_ip([255, 255, 255, 255.5]) to be nothing
+    expect net_ipv4_cidr.format_ip({ip: "1.2.3.4", cidr: "255.255.0.0", prefix: 24}) to be nothing
+end
+
+test "final hardening: ip_to_u32 handles float fields and non-contiguous records"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.ip_to_u32({ip: 167772161.0}) to be 167772161
+    expect net_ipv4_cidr.ip_to_u32({address: [255, 255, 255, 255], cidr: "255.255.255.255/32"}) to be 4294967295
+    expect net_ipv4_cidr.ip_to_u32({ip: "0.0.0.0", cidr: "0.0.0.0/0"}) to be 0
+    expect net_ipv4_cidr.ip_to_u32([1, 2, 3, 4.5]) to be nothing
+    expect net_ipv4_cidr.ip_to_u32({ip: "1.2.3.4", cidr: "255.0.255.0"}) to be nothing
+end
+
+test "final hardening: u32_to_ip checks float integrality at random boundaries"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.u32_to_ip(2147483647.0) to be "127.255.255.255"
+    expect net_ipv4_cidr.u32_to_ip(2147483648.0) to be "128.0.0.0"
+    expect net_ipv4_cidr.u32_to_ip(2147483648.5) to be nothing
+    expect net_ipv4_cidr.u32_to_ip(-0.0001) to be nothing
+    expect net_ipv4_cidr.u32_to_ip(4294967295.0) to be "255.255.255.255"
+end
+
+test "final hardening: prefix_to_mask handles whitespace, lists, and records"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.prefix_to_mask("\t0\r") to be "0.0.0.0"
+    expect net_ipv4_cidr.prefix_to_mask(32.0) to be "255.255.255.255"
+    expect net_ipv4_cidr.prefix_to_mask("  1  ") to be "128.0.0.0"
+    expect net_ipv4_cidr.prefix_to_mask([24]) to be nothing
+    expect net_ipv4_cidr.prefix_to_mask({prefix: 24}) to be nothing
+    expect net_ipv4_cidr.prefix_to_mask("+24") to be nothing
+end
+
+test "final hardening: mask_to_prefix handles hostmask lists and non-contiguous masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.mask_to_prefix("0.0.0.1") to be 31
+    expect net_ipv4_cidr.mask_to_prefix([0, 0, 0, 1]) to be 31
+    expect net_ipv4_cidr.mask_to_prefix([255, 255, 255, 254]) to be 31
+    expect net_ipv4_cidr.mask_to_prefix(4294967294) to be 31
+    expect net_ipv4_cidr.mask_to_prefix([255, 0, 255, 0]) to be nothing
+    expect net_ipv4_cidr.mask_to_prefix("0.0.0.1/31") to be nothing
+end
+
+test "final hardening: network_addr_u32 handles float records and mask conflicts"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_u32({ip: 167772161.0, cidr: "255.255.0.0"}) to be 167772160
+    expect net_ipv4_cidr.network_addr_u32([255, 255, 255, 255], "0.0.0.0") to be 0
+    expect net_ipv4_cidr.network_addr_u32("10.20.30.40", "255.255.240.0") to be 169086976
+    expect net_ipv4_cidr.network_addr_u32({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, "0.0.0.127") to be nothing
+    expect net_ipv4_cidr.network_addr_u32("1.2.3.4", "255.0.255.0") to be nothing
+end
+
+test "final hardening: broadcast_addr_u32 handles float records and mask conflicts"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_u32({ip: 0.0, cidr: "0.0.0.0/0"}) to be 4294967295
+    expect net_ipv4_cidr.broadcast_addr_u32([255, 255, 255, 255], "0.0.0.0") to be 4294967295
+    expect net_ipv4_cidr.broadcast_addr_u32({ip: "10.20.30.40", cidr: "0.0.15.255"}, 20) to be 169091071
+    expect net_ipv4_cidr.broadcast_addr_u32({ip: "1.2.3.4", cidr: "1.2.3.0/31"}, "0.0.0.255") to be nothing
+    expect net_ipv4_cidr.broadcast_addr_u32("1.2.3.4", "255.0.255.0") to be nothing
+end
+
+test "final hardening: network_addr_octets handles float records and mask conflicts"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_octets({ip: 0.0, cidr: "0.0.0.0/0"}) to be [0, 0, 0, 0]
+    expect net_ipv4_cidr.network_addr_octets([255, 255, 255, 255], "0.0.0.0") to be [0, 0, 0, 0]
+    expect net_ipv4_cidr.network_addr_octets("10.20.30.40", "0.0.15.255") to be [10, 20, 16, 0]
+    expect net_ipv4_cidr.network_addr_octets({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, "0.0.0.127") to be nothing
+    expect net_ipv4_cidr.network_addr_octets("1.2.3.4", "255.0.255.0") to be nothing
+end
+
+test "final hardening: broadcast_addr_octets handles float records and mask conflicts"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_octets({ip: 0.0, cidr: "0.0.0.0/0"}) to be [255, 255, 255, 255]
+    expect net_ipv4_cidr.broadcast_addr_octets([0, 0, 0, 0], "255.255.255.254") to be [0, 0, 0, 1]
+    expect net_ipv4_cidr.broadcast_addr_octets("10.20.30.40", "255.255.240.0") to be [10, 20, 31, 255]
+    expect net_ipv4_cidr.broadcast_addr_octets({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, "0.0.0.127") to be nothing
+    expect net_ipv4_cidr.broadcast_addr_octets("1.2.3.4", "255.0.255.0") to be nothing
+end
+
+test "final hardening: cidr_to_text handles float records and conflicting masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.cidr_to_text({ip: 167772161.0, cidr: "255.255.0.0"}) to be "10.0.0.0/16"
+    expect net_ipv4_cidr.cidr_to_text([255, 255, 255, 255], "0.0.0.0") to be "0.0.0.0/0"
+    expect net_ipv4_cidr.cidr_to_text({cidr: "255.255.255.0"}) to be "255.255.255.0/32"
+    expect net_ipv4_cidr.cidr_to_text("1.2.3.4/24", "0.0.0.127") to be nothing
+    expect net_ipv4_cidr.cidr_to_text({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, "0.0.0.127") to be nothing
+end
+
+test "final hardening: is_valid_cidr handles float records and conflicting masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.is_valid_cidr({ip: 0.0, cidr: "0.0.0.0/0"}) to be yes
+    expect net_ipv4_cidr.is_valid_cidr([255, 255, 255, 255], "0.0.0.0") to be yes
+    expect net_ipv4_cidr.is_valid_cidr({cidr: "0.0.0.255"}, 24) to be yes
+    expect net_ipv4_cidr.is_valid_cidr("1.2.3.4/24", "0.0.0.127") to be no
+    expect net_ipv4_cidr.is_valid_cidr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}, "0.0.0.127") to be no
+    expect net_ipv4_cidr.is_valid_cidr([1, 2, 3, 4], 1.5) to be no
+end

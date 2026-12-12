@@ -576,3 +576,45 @@ Verification:
   warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 requeue: final per-helper edge and failure coverage
+
+The package was re-queued after retirement. All existing source behaviour,
+APIs, and test files were preserved; no source fix was required because the
+existing implementation already satisfied every probe below. This pass adds
+one focused edge/failure test for each public function using input shapes that
+were not already exercised together.
+
+New canonical test file `tests/net_ipv4_cidr_slice3_final_hardening_test.rbl`
+(16 tests):
+
+- `parse_ip`: integral float record fields, full `/32`-versus-`/24` CIDR
+  conflicts, and explicit netmask rejection;
+- `parse_cidr`: cidr-only bare netmask/hostmask text, netmask record prefixes,
+  and repeated-slash rejection;
+- `contains`: integral float broadcast boundaries, conflicting record CIDR,
+  netmask record prefixes, universal containment, and three-element list
+  rejection;
+- `network_addr` / `broadcast_addr`: float addresses, four-octet lists with
+  masks, record masks, and non-contiguous mask rejection;
+- `format_ip`: integral floats, sparse octets, record prefixes, fractional
+  octets, and record CIDR conflicts;
+- `ip_to_u32` / `u32_to_ip`: integral float fields, high-bit float boundaries,
+  fractional octets, and non-integral values;
+- `prefix_to_mask`: padded whitespace, integral floats, list/record rejection,
+  and signed prefix text;
+- `mask_to_prefix`: hostmask text/list/integer forms, non-contiguous masks, and
+  suffixed masks;
+- `network_addr_u32`, `broadcast_addr_u32`, `network_addr_octets`, and
+  `broadcast_addr_octets`: float records, list-plus-mask forms, record-mask
+  agreement, and non-contiguous mask failures;
+- `cidr_to_text` and `is_valid_cidr`: cidr-only bare masks, float records,
+  explicit-mask agreement, and conflicting-mask rejection.
+
+Verification:
+
+- `bash ops-core/verify.sh net_ipv4_cidr target-repo`: exit 0,
+  `[PASS] Package 'net_ipv4_cidr' passed delta verification (18 test file(s)).`
+  All old and new test files pass.
+
+No `[BLOCKED_BY_CORE]` condition was encountered.
