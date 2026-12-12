@@ -581,10 +581,28 @@ module ai_tiktoken
                 set tk_pr_i to tk_pr_i + 1
             end
         end
-        if tk_pr_len > 4096 then
-            set tk_pr_len to 4096
+        if tk_pr_len > MAX_INPUT_LENGTH then
+            set tk_pr_len to MAX_INPUT_LENGTH
         end
         give back tk_pr_len
+    end
+
+    to _tk_repeat_text(unit, count)
+        set tk_rt_parts to []
+        set tk_rt_i to 0
+        while tk_rt_i < count
+            append("tk_rt_parts", unit)
+            set tk_rt_i to tk_rt_i + 1
+        end
+        give back join(tk_rt_parts, "")
+    end
+
+    to _tk_pattern_hits(value, pattern)
+        set tk_ph_match to regex.match(value, pattern)
+        if tk_ph_match is nothing then
+            give back no
+        end
+        give back length(tk_ph_match.text) > 0
     end
 
     to _tk_is_whitespace_pattern(pattern)
@@ -592,30 +610,37 @@ module ai_tiktoken
         set tk_wp_samples to [" \t", "\t ", " \t ", "\r\n", "\r\n\r\n", "\r\n\t", "\t\r\n"]
         set tk_wp_units to [" ", "\t", "\n", "\r", "\u000b", "\u000c", "\u0085", "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000"]
         set tk_wp_limit to _tk_probe_run_length(pattern)
-        for each tk_wp_unit in tk_wp_units
-            set tk_wp_run to ""
-            set tk_wp_n to 0
-            while tk_wp_n < tk_wp_limit and tk_wp_n < 128
-                set tk_wp_run to tk_wp_run + tk_wp_unit
-                append("tk_wp_samples", tk_wp_run)
-                set tk_wp_n to tk_wp_n + 1
-            end
-            if tk_wp_limit > 128 then
-                set tk_wp_run to ""
-                set tk_wp_n to 0
-                while tk_wp_n < tk_wp_limit
-                    set tk_wp_run to tk_wp_run + tk_wp_unit
-                    set tk_wp_n to tk_wp_n + 1
-                end
-                append("tk_wp_samples", tk_wp_run)
-                append("tk_wp_samples", tk_wp_run + tk_wp_unit)
+        for each tk_wp_sample in tk_wp_samples
+            if _tk_pattern_hits(tk_wp_sample, pattern) then
+                set tk_wp_hit to yes
+                break
             end
         end
-        for each tk_wp_sample in tk_wp_samples
-            set tk_wp_match to regex.match(tk_wp_sample, pattern)
-            if tk_wp_match is not nothing then
-                if length(tk_wp_match.text) > 0 then
-                    set tk_wp_hit to yes
+        if tk_wp_hit is no then
+            for each tk_wp_unit in tk_wp_units
+                set tk_wp_run to ""
+                set tk_wp_n to 0
+                while tk_wp_n < tk_wp_limit and tk_wp_n < 128
+                    set tk_wp_run to tk_wp_run + tk_wp_unit
+                    if _tk_pattern_hits(tk_wp_run, pattern) then
+                        set tk_wp_hit to yes
+                        break
+                    end
+                    set tk_wp_n to tk_wp_n + 1
+                end
+                if tk_wp_hit is yes then
+                    break
+                end
+                if tk_wp_limit > 128 then
+                    set tk_wp_run to _tk_repeat_text(tk_wp_unit, tk_wp_limit)
+                    if _tk_pattern_hits(tk_wp_run, pattern) then
+                        set tk_wp_hit to yes
+                    else if _tk_pattern_hits(tk_wp_run + tk_wp_unit, pattern) then
+                        set tk_wp_hit to yes
+                    end
+                end
+                if tk_wp_hit is yes then
+                    break
                 end
             end
         end

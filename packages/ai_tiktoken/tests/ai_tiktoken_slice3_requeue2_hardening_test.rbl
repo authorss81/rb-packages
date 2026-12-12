@@ -1,0 +1,88 @@
+// Second requeue pass for pkg-ai-167: whitespace quantifiers beyond the
+// legacy probe window, capture-group matches, marker collisions, non-ASCII
+// byte_level:no merges, numeric-looking text tokens, malformed vocabularies,
+// and count semantics for filtered text.
+
+test "split_pattern classifies whitespace quantifiers beyond the legacy probe window"
+    import ai_tiktoken to T
+    set gap to ""
+    set i to 0
+    while i < 5000
+        set gap to gap + " "
+        set i to i + 1
+    end
+    expect T.split_pattern("a" + gap + "b", "\\s{5000,}") to be ["a", "b"]
+    expect T.split_pattern("a" + gap + "b", "\\s{5000,}", {mode: "match"}) to be [gap]
+    set wide to ""
+    set i to 0
+    while i < 5000
+        set wide to wide + "\u3000"
+        set i to i + 1
+    end
+    expect T.split_pattern("a" + wide + "b", "\u3000{5000,}") to be ["a", "b"]
+end
+
+test "split_pattern returns full custom matches and handles marker collisions"
+    import ai_tiktoken to T
+    expect T.split_pattern("a1b22c", "([0-9])([0-9])", {mode: "match"}) to be ["22"]
+    expect T.split_pattern("abc", "[0-9]+", {mode: "split"}) to be ["abc"]
+    expect T.split_pattern("a\u0000\u0000\u0001b", "b", {mode: "match"}) to be ["b"]
+    set bad_bool_pattern to no
+    try
+        T.split_pattern("abc", nothing, {pattern: yes})
+    catch problem
+        set bad_bool_pattern to yes
+    end
+    expect bad_bool_pattern to be yes
+end
+
+test "encode_bpe merges non-ASCII pieces without byte level and skips patterns when split is disabled"
+    import ai_tiktoken to T
+    set vocab to [["é", 0], ["日", 1], ["é日", 2]]
+    expect T.encode_bpe("é", vocab, [], {split: no, byte_level: no}) to be [0]
+    expect T.encode_bpe("é日", vocab, [["é", "日"]], {split: no, byte_level: no}) to be [2]
+    expect T.decode_bpe([2], vocab, {byte_level: no}) to be "é日"
+    expect T.encode_bpe("a", {a: 0}, [], {split: no, byte_level: no, pattern: "("}) to be [0]
+    set bad_token to no
+    try
+        T.encode_bpe("日", {é: 0}, [], {split: no, byte_level: no})
+    catch problem
+        set bad_token to yes
+    end
+    expect bad_token to be yes
+end
+
+test "decode_bpe treats numeric-looking text as literal text and rejects out-of-range ids"
+    import ai_tiktoken to T
+    expect T.decode_bpe(["104", "105"], nothing, {byte_level: no}) to be "104105"
+    expect T.decode_bpe(["5"], nothing, {byte_level: no}) to be "5"
+    set bad_default_id to no
+    try
+        T.decode_bpe([256])
+    catch problem
+        set bad_default_id to yes
+    end
+    expect bad_default_id to be yes
+    set bad_vocab_entry to no
+    try
+        T.decode_bpe([0], [[]])
+    catch problem
+        set bad_vocab_entry to yes
+    end
+    expect bad_vocab_entry to be yes
+end
+
+test "count_tokens follows match filtering merge counts and validates list vocabularies"
+    import ai_tiktoken to T
+    expect T.count_tokens("a1b2", nothing, [], {pattern: "[0-9]+"}) to be 2
+    expect T.count_tokens("abc", nothing, [], {pattern: "[0-9]+"}) to be 0
+    expect T.count_tokens("ab", {a: 0, b: 1, ab: 2}, [["a", "b"]], {split: no, byte_level: no}) to be 1
+    expect T.count_tokens(["ab"], nothing, [], {byte_level: yes}) to be 1
+    set bad_vocab to no
+    try
+        T.count_tokens([0], [[]])
+    catch problem
+        set bad_vocab to yes
+    end
+    expect bad_vocab to be yes
+end
