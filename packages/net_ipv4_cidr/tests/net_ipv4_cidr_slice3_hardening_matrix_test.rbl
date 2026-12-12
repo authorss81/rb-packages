@@ -1,0 +1,195 @@
+test "matrix: parse_ip accepts host/hostmask suffixes and rejects range escapes"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_ip("1.2.3.4/0.0.0.255") to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", cidr: "0.0.0.255"}) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip({network_addr: "10.20.30.40", prefix: 24}) to be [10, 20, 30, 40]
+    expect net_ipv4_cidr.parse_ip(4294967295.0) to be [255, 255, 255, 255]
+    expect net_ipv4_cidr.parse_ip(4294967296.0) to be nothing
+    expect net_ipv4_cidr.parse_ip([255.0, 255.0, 255.0, 256.0]) to be nothing
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4/24", prefix: "255.255.0.0"}) to be nothing
+end
+
+test "matrix: parse_cidr handles all-zero and all-one mask suffixes"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/0.0.0.0").cidr to be "0.0.0.0/0"
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/255.255.255.255").cidr to be "1.2.3.4/32"
+    expect net_ipv4_cidr.parse_cidr(["1.2.3.4", "0.0.0.0"]).cidr to be "0.0.0.0/0"
+    expect net_ipv4_cidr.parse_cidr([1, 2, 3, 4], "0.0.0.0").cidr to be "0.0.0.0/0"
+    expect net_ipv4_cidr.parse_cidr(4294967295.0).cidr to be "255.255.255.255/32"
+    expect net_ipv4_cidr.parse_cidr({network: "10.20.30.40", prefix: 12}).cidr to be "10.16.0.0/12"
+    expect net_ipv4_cidr.parse_cidr({ip: "10.20.30.40", prefix: 12}, "255.255.240.0") to be nothing
+end
+
+test "matrix: contains spans /0, /32, hostmasks, and contradictory block queries"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.contains("1.2.3.4/0.0.0.0", "255.255.255.255") to be yes
+    expect net_ipv4_cidr.contains("1.2.3.4/255.255.255.255", "1.2.3.4") to be yes
+    expect net_ipv4_cidr.contains("10.0.0.0/8", "10.255.255.255/0.0.0.0") to be no
+    expect net_ipv4_cidr.contains("10.0.0.0/8", {cidr: "10.1.2.3/24"}) to be yes
+    expect net_ipv4_cidr.contains([[10, 0, 0, 0], 8], "10.1.2.3", "255.0.0.0") to be yes
+    expect net_ipv4_cidr.contains("10.20.30.40", "10.20.31.255/32", "0.0.15.255") to be yes
+    expect net_ipv4_cidr.contains("10.20.30.40", "10.20.32.0/32", "0.0.15.255") to be no
+end
+
+test "matrix: network_addr handles zero masks, host masks, and cidr-only records"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr("1.2.3.4", "0.0.0.0") to be "0.0.0.0"
+    expect net_ipv4_cidr.network_addr("1.2.3.4", "255.255.255.255") to be "1.2.3.4"
+    expect net_ipv4_cidr.network_addr("1.2.3.4/0.0.0.0") to be "0.0.0.0"
+    expect net_ipv4_cidr.network_addr({cidr: "10.20.30.40/12"}) to be "10.16.0.0"
+    expect net_ipv4_cidr.network_addr({ip: "10.20.30.40", prefix: "255.255.240.0"}) to be "10.20.16.0"
+    expect net_ipv4_cidr.network_addr(4294967295.0, 0) to be "0.0.0.0"
+end
+
+test "matrix: broadcast_addr handles zero masks, host masks, and list blocks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr("1.2.3.4", "0.0.0.0") to be "255.255.255.255"
+    expect net_ipv4_cidr.broadcast_addr("1.2.3.4/255.255.255.255") to be "1.2.3.4"
+    expect net_ipv4_cidr.broadcast_addr({cidr: "10.20.30.40/12"}) to be "10.31.255.255"
+    expect net_ipv4_cidr.broadcast_addr(["10.20.30.40", "0.0.15.255"]) to be "10.20.31.255"
+    expect net_ipv4_cidr.broadcast_addr(0, 0) to be "255.255.255.255"
+end
+
+test "matrix: format_ip rejects blocks and formats float and padded inputs"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.format_ip(4294967295.0) to be "255.255.255.255"
+    expect net_ipv4_cidr.format_ip(-0.0) to be "0.0.0.0"
+    expect net_ipv4_cidr.format_ip(" 1.2.3.4 ") to be "1.2.3.4"
+    expect net_ipv4_cidr.format_ip({octets: [1, 2, 3, 4]}) to be "1.2.3.4"
+    expect net_ipv4_cidr.format_ip({network: "10.20.30.40"}) to be "10.20.30.40"
+    expect net_ipv4_cidr.format_ip([[1, 2, 3, 4], 24]) to be nothing
+    expect net_ipv4_cidr.format_ip(4294967296.0) to be nothing
+end
+
+test "matrix: ip_to_u32 rejects blocks and suffixes and accepts padded text"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.ip_to_u32(4294967295.0) to be 4294967295
+    expect net_ipv4_cidr.ip_to_u32({host: "1.2.3.4"}) to be 16909060
+    expect net_ipv4_cidr.ip_to_u32(" 255.255.255.255 ") to be 4294967295
+    expect net_ipv4_cidr.ip_to_u32([[1, 2, 3, 4], 24]) to be nothing
+    expect net_ipv4_cidr.ip_to_u32("1.2.3.4/24") to be nothing
+    expect net_ipv4_cidr.ip_to_u32(4294967295.5) to be nothing
+end
+
+test "matrix: u32_to_ip covers byte-boundary integers and rejects non-integers"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.u32_to_ip(16777215) to be "0.255.255.255"
+    expect net_ipv4_cidr.u32_to_ip(16777216) to be "1.0.0.0"
+    expect net_ipv4_cidr.u32_to_ip(2147483647) to be "127.255.255.255"
+    expect net_ipv4_cidr.u32_to_ip(-0.0) to be "0.0.0.0"
+    expect net_ipv4_cidr.u32_to_ip(4294967295.5) to be nothing
+    expect net_ipv4_cidr.u32_to_ip([16777216]) to be nothing
+end
+
+test "matrix: prefix_to_mask covers mid-range prefixes and fractional boundaries"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.prefix_to_mask(7) to be "254.0.0.0"
+    expect net_ipv4_cidr.prefix_to_mask(23) to be "255.255.254.0"
+    expect net_ipv4_cidr.prefix_to_mask(29) to be "255.255.255.248"
+    expect net_ipv4_cidr.prefix_to_mask(-0.0) to be "0.0.0.0"
+    expect net_ipv4_cidr.prefix_to_mask(3.0000000001) to be nothing
+    expect net_ipv4_cidr.prefix_to_mask(32.0000000001) to be nothing
+end
+
+test "matrix: mask_to_prefix accepts hostmasks and rejects ambiguity and oversize"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.mask_to_prefix(65535) to be 16
+    expect net_ipv4_cidr.mask_to_prefix(16777215) to be 8
+    expect net_ipv4_cidr.mask_to_prefix(-0.0) to be 0
+    expect net_ipv4_cidr.mask_to_prefix(" 0.0.0.255 ") to be 24
+    expect net_ipv4_cidr.mask_to_prefix("0.0.0.0/0") to be nothing
+    expect net_ipv4_cidr.mask_to_prefix([255, 255, 255, 0, 0]) to be nothing
+    expect net_ipv4_cidr.mask_to_prefix(4294967295.5) to be nothing
+end
+
+test "matrix: network_addr_u32 handles hostmask suffixes and record masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_u32({cidr: "10.20.30.40/12"}) to be 168820736
+    expect net_ipv4_cidr.network_addr_u32({cidr: "10.20.30.40/12"}, 12) to be 168820736
+    expect net_ipv4_cidr.network_addr_u32("1.2.3.4/0.0.0.0") to be 0
+    expect net_ipv4_cidr.network_addr_u32(4294967295.0, 31) to be 4294967294
+    expect net_ipv4_cidr.network_addr_u32([[10, 20, 30, 40], "0.0.15.255"]) to be 169086976
+    expect net_ipv4_cidr.network_addr_u32({ip: "10.20.30.40", prefix: 20}, "255.255.240.0") to be 169086976
+    expect net_ipv4_cidr.network_addr_u32({cidr: "10.20.30.40/12"}, 8) to be nothing
+end
+
+test "matrix: broadcast_addr_u32 handles hostmask suffixes and record masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_u32({cidr: "10.20.30.40/12"}) to be 169869311
+    expect net_ipv4_cidr.broadcast_addr_u32("1.2.3.4/255.255.255.255") to be 16909060
+    expect net_ipv4_cidr.broadcast_addr_u32(0, 31) to be 1
+    expect net_ipv4_cidr.broadcast_addr_u32([[10, 20, 30, 40], "0.0.15.255"]) to be 169091071
+    expect net_ipv4_cidr.broadcast_addr_u32({ip: "10.20.30.40", prefix: 20}, "255.255.240.0") to be 169091071
+    expect net_ipv4_cidr.broadcast_addr_u32({cidr: "10.20.30.40/12"}, 8) to be nothing
+end
+
+test "matrix: network_addr_octets handles cidr-only records and list hostmasks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_octets({cidr: "10.20.30.40/12"}) to be [10, 16, 0, 0]
+    expect net_ipv4_cidr.network_addr_octets({ip: "10.20.30.40", prefix: "255.255.240.0"}) to be [10, 20, 16, 0]
+    expect net_ipv4_cidr.network_addr_octets("1.2.3.4/0.0.0.0") to be [0, 0, 0, 0]
+    expect net_ipv4_cidr.network_addr_octets(["10.20.30.40", "0.0.15.255"]) to be [10, 20, 16, 0]
+    expect net_ipv4_cidr.network_addr_octets({cidr: "10.20.30.40/12"}, 8) to be nothing
+end
+
+test "matrix: broadcast_addr_octets handles cidr-only records and list hostmasks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_octets("1.2.3.4/0.0.0.0") to be [255, 255, 255, 255]
+    expect net_ipv4_cidr.broadcast_addr_octets([[10, 20, 30, 40], "0.0.15.255"]) to be [10, 20, 31, 255]
+    expect net_ipv4_cidr.broadcast_addr_octets({cidr: "10.20.30.40/12"}) to be [10, 31, 255, 255]
+    expect net_ipv4_cidr.broadcast_addr_octets({ip: "10.20.30.40", prefix: "255.255.240.0"}) to be [10, 20, 31, 255]
+    expect net_ipv4_cidr.broadcast_addr_octets({cidr: "10.20.30.40/12"}, 33) to be nothing
+end
+
+test "matrix: cidr_to_text normalizes zero masks, host masks, and aliases"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.cidr_to_text("1.2.3.4/0.0.0.0") to be "0.0.0.0/0"
+    expect net_ipv4_cidr.cidr_to_text("1.2.3.4/255.255.255.255") to be "1.2.3.4/32"
+    expect net_ipv4_cidr.cidr_to_text([[10, 20, 30, 40], "0.0.15.255"]) to be "10.20.16.0/20"
+    expect net_ipv4_cidr.cidr_to_text({cidr: "10.20.30.40/12"}, 12) to be "10.16.0.0/12"
+    expect net_ipv4_cidr.cidr_to_text({network: "10.20.30.40", prefix: 12}) to be "10.16.0.0/12"
+    expect net_ipv4_cidr.cidr_to_text(4294967295.0, 0) to be "0.0.0.0/0"
+    expect net_ipv4_cidr.cidr_to_text("1.2.3.4", 32.5) to be nothing
+end
+
+test "matrix: is_valid_cidr accepts host routes and hostmask suffixes"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.is_valid_cidr({cidr: "1.2.3.4"}) to be yes
+    expect net_ipv4_cidr.is_valid_cidr("1.2.3.4/0.0.0.0") to be yes
+    expect net_ipv4_cidr.is_valid_cidr("1.2.3.4/255.255.255.255") to be yes
+    expect net_ipv4_cidr.is_valid_cidr(4294967295.0) to be yes
+    expect net_ipv4_cidr.is_valid_cidr({cidr: "1.2.3.4", prefix: 24}) to be yes
+    expect net_ipv4_cidr.is_valid_cidr([[10, 20, 30, 40], "0.0.15.255"]) to be yes
+    expect net_ipv4_cidr.is_valid_cidr({cidr: "1.2.3.4", prefix: 33}) to be no
+end
+
+test "matrix stress: extreme masks keep canonical network arithmetic"
+    import net_ipv4_cidr
+    set index to 0
+    set state to 271828182
+    while index < 160
+        set state to (state * 48271) % 2147483647
+        set value to (state * 2654435761 + index * 65537) % 4294967296
+        set text to net_ipv4_cidr.u32_to_ip(value)
+        set prefix to (state + index) % 33
+        set block to net_ipv4_cidr.parse_cidr(text + "/" + to_text(prefix))
+        expect block is nothing to be no
+        expect block.network_u32 + block.size - 1 to be block.broadcast_u32
+        expect net_ipv4_cidr.parse_cidr(text, block.mask).cidr to be block.cidr
+        if prefix > 0 and prefix < 32 then
+            expect net_ipv4_cidr.parse_cidr(text, block.host_mask).cidr to be block.cidr
+            expect net_ipv4_cidr.mask_to_prefix(block.host_mask) to be prefix
+        end
+        if prefix > 0 then
+            set zero_suffix to net_ipv4_cidr.parse_cidr(text + "/0.0.0.0")
+            expect zero_suffix.prefix to be 0
+            expect zero_suffix.network to be "0.0.0.0"
+            expect zero_suffix.broadcast to be "255.255.255.255"
+        end
+        set ones_suffix to net_ipv4_cidr.parse_cidr(text + "/255.255.255.255")
+        expect ones_suffix.prefix to be 32
+        expect ones_suffix.network_u32 to be value
+        expect ones_suffix.broadcast_u32 to be value
+        set index to index + 1
+    end
+end

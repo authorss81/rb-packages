@@ -48,11 +48,11 @@ List forms and records are accepted as blocks too. `parse_cidr([10, 20, 30, 40],
 `10.16.0.0/12` block. The second element of a two-element list may be a numeric
 prefix, a contiguous netmask, or a hostmask, so
 `parse_cidr(["10.20.30.40", "255.240.0.0"])` and
-`parse_cidr(["10.20.30.40", "0.0.15.255"])` also build the `/12` block.
+`parse_cidr(["10.20.30.40", "0.0.15.255"])` also build the `/20` block.
 A record `cidr` field may likewise be a bare numeric prefix, a complete CIDR
 text, or a bare netmask or hostmask, so
 `parse_cidr({ip: "10.20.30.40", cidr: "255.240.0.0"})` and
-`parse_cidr({ip: "10.20.30.40", cidr: "0.0.15.255"})` build the same `/12`
+`parse_cidr({ip: "10.20.30.40", cidr: "0.0.15.255"})` build the same `/20`
 block. Whenever a prefix is embedded in the value and supplied again
 explicitly, the two must agree.
 
@@ -183,6 +183,10 @@ rb test tests/net_ipv4_cidr_slice3_gap_test.rbl
 rb test tests/net_ipv4_cidr_slice3_uncovered_edges_test.rbl
 rb test tests/net_ipv4_cidr_slice3_final_hardening_test.rbl
 rb test tests/net_ipv4_cidr_slice3_malformed_matrix_test.rbl
+rb test tests/net_ipv4_cidr_slice3_gapfill_hardening_test.rbl
+rb test tests/net_ipv4_cidr_slice3_regression_test.rbl
+rb test tests/net_ipv4_cidr_slice3_spec_edge_test.rbl
+rb test tests/net_ipv4_cidr_slice3_hardening_matrix_test.rbl
 ```
 
 ## Attribution
