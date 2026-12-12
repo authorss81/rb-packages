@@ -124,6 +124,7 @@ rb test tests/math_fft_slice3_requeue_hardening_test.rbl
 rb test tests/math_fft_slice3_requeue2_hardening_test.rbl
 rb test tests/math_fft_slice3_requeue3_edge_test.rbl
 rb test tests/math_fft_slice3_requeue4_edge_test.rbl
+rb test tests/math_fft_slice3_requeue5_edge_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -201,3 +202,9 @@ mixed-representation transform, a prime length-13 inverse built from a DC bin
 plus one complex exponential, an odd-length shift of aliased arbitrary values
 that returns a fresh list, and an odd-length magnitude spectrum with a nested
 record failure that reports `signal[4]` without mutation.
+
+The fifth requeue edge suite adds the complex impulse shift theorem on both
+radix-2 and direct paths, a Hermitian-spectrum inverse transform at odd length,
+the `fft_shift` time-domain modulation identity, even magnitude symmetry for
+real signals across several lengths, uppercase record-key rejection for every
+public transform, and scale-safe `_fft_hypot` edge/failure coverage.

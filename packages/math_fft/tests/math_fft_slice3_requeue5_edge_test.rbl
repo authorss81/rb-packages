@@ -1,0 +1,181 @@
+// Slice 3 requeue hardening, fifth pass, for math_fft.
+//
+// New edge/failure coverage for every public entry point: the complex impulse
+// shift theorem on radix-2 and direct paths, a conjugate-symmetric (Hermitian)
+// inverse transform at odd length, the fft_shift frequency-modulation identity,
+// magnitude symmetry for real signals, and direct guards on the exported
+// hypot helper.
+
+test "slice3 requeue5: fft matches the complex impulse shift theorem on both paths"
+    import math_fft to F
+    set cases to [[5, 2], [8, 3]]
+    for each entry in cases
+        set n to entry[0]
+        set shift to entry[1]
+        set value to {real: 1.5, imag: 0 - 2.5, tag: "v"}
+        set signal to []
+        set index to 0
+        while index < n
+            if index is shift then
+                set signal to push(signal, value)
+            else
+                set signal to push(signal, 0)
+            end
+            set index to index + 1
+        end
+        set spectrum to F.fft(signal)
+        expect length(spectrum) to be n
+        set k to 0
+        while k < n
+            set angle to (0 - 2) * 3.141592653589793 * k * shift / n
+            set expected_real to value.real * math.cos(angle) - value.imag * math.sin(angle)
+            set expected_imag to value.real * math.sin(angle) + value.imag * math.cos(angle)
+            expect math.abs(spectrum[k].real - expected_real) < 0.000000001 to be yes
+            expect math.abs(spectrum[k].imag - expected_imag) < 0.000000001 to be yes
+            expect length(keys(spectrum[k])) to be 2
+            set k to k + 1
+        end
+        expect length(signal) to be n
+        expect signal[shift].real to be 1.5
+        expect signal[shift].imag to be 0 - 2.5
+        expect signal[shift].tag to be "v"
+    end
+    set bad to [{Real: 1, Imag: 2}]
+    set failed to no
+    try
+        F.fft(bad)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    expect bad[0].Real to be 1
+    expect bad[0].Imag to be 2
+end
+
+test "slice3 requeue5: ifft restores a real signal from a Hermitian spectrum"
+    import math_fft to F
+    set spectrum to [5, 0, {real: 10, imag: 0 - 5}, {real: 10, imag: 5}, 0]
+    set restored to F.ifft(spectrum)
+    expect length(restored) to be 5
+    set index to 0
+    while index < 5
+        set angle to 2 * 3.141592653589793 * 2 * index / 5
+        set expected to 1 + 4 * math.cos(angle) + 2 * math.sin(angle)
+        expect math.abs(restored[index].real - expected) < 0.000000001 to be yes
+        expect math.abs(restored[index].imag) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    expect length(spectrum) to be 5
+    expect spectrum[2].real to be 10
+    expect spectrum[2].imag to be 0 - 5
+    expect spectrum[3].imag to be 5
+    set bad to [{Real: 2, Imag: 1}]
+    set failed to no
+    try
+        F.ifft(bad)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    expect bad[0].Real to be 2
+    expect bad[0].Imag to be 1
+end
+
+test "slice3 requeue5: fft_shift in frequency modulates an even time signal"
+    import math_fft to F
+    set signal to [1, 2, 3, 4, 0, 0, 0, 0]
+    set spectrum to F.fft(signal)
+    set shifted to F.fft_shift(spectrum)
+    set restored to F.ifft(shifted)
+    expect length(shifted) to be 8
+    expect length(restored) to be 8
+    set index to 0
+    while index < 8
+        set sign to 1
+        if index % 2 is not 0 then
+            set sign to 0 - 1
+        end
+        expect math.abs(restored[index].real - signal[index] * sign) < 0.000000001 to be yes
+        expect math.abs(restored[index].imag) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    expect shifted[0].real to be spectrum[4].real
+    expect shifted[1].real to be spectrum[5].real
+    expect spectrum[0].real to be 10
+    set shifted to push(shifted, "tail")
+    expect length(shifted) to be 9
+    expect length(spectrum) to be 8
+end
+
+test "slice3 requeue5: magnitude_spectrum is even for real signals at many lengths"
+    import math_fft to F
+    set lengths to [5, 7, 8, 9, 12]
+    for each n in lengths
+        set signal to []
+        set total to 0
+        set index to 0
+        while index < n
+            set value to index * 5 % 7 - 3
+            set signal to push(signal, value)
+            set total to total + value
+            set index to index + 1
+        end
+        set magnitudes to F.magnitude_spectrum(signal)
+        expect length(magnitudes) to be n
+        expect math.abs(magnitudes[0] - math.abs(total)) < 0.000000001 to be yes
+        set k to 1
+        while k < n
+            expect magnitudes[k] >= 0 to be yes
+            expect math.abs(magnitudes[k] - magnitudes[n - k]) < 0.000000001 to be yes
+            set k to k + 1
+        end
+        expect length(signal) to be n
+        expect signal[0] to be 0 - 3
+    end
+    set bad to [{Real: 1, Imag: 2}]
+    set failed to no
+    try
+        F.magnitude_spectrum(bad)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    expect bad[0].Real to be 1
+    expect bad[0].Imag to be 2
+end
+
+test "slice3 requeue5: hypot helper is scale safe and rejects malformed components"
+    import math_fft to F
+    expect F._fft_hypot(0, 0) to be 0
+    expect math.abs(F._fft_hypot(3, 4) - 5) < 0.000000001 to be yes
+    expect math.abs(F._fft_hypot(0 - 3, 0 - 4) - 5) < 0.000000001 to be yes
+    expect math.abs(F._fft_hypot(3e307, 4e307) / 5e307 - 1) < 0.000000001 to be yes
+    expect math.abs(F._fft_hypot(1e-320, 0) / 1e-320 - 1) < 0.000000001 to be yes
+    set bad_pairs to [
+        ["3", 4],
+        [3, "4"],
+        [nothing, 0],
+        [0, nothing],
+        [[3], 4],
+        [3, [4]],
+        [yes, 4],
+        [3, {real: 4, imag: 0}]
+    ]
+    set failures to 0
+    for each pair in bad_pairs
+        set failed to no
+        try
+            F._fft_hypot(pair[0], pair[1])
+        catch problem
+            set failed to yes
+        end
+        if failed is not yes then
+            set failures to failures + 1
+        end
+    end
+    expect failures to be 0
+    set spectrum to F.fft([1, 2, 3, 4])
+    expect math.abs(spectrum[0].real - 10) < 0.000000001 to be yes
+    set magnitudes to F.magnitude_spectrum([{real: 3, imag: 4}])
+    expect math.abs(magnitudes[0] - 5) < 0.000000001 to be yes
+end
