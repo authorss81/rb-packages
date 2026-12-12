@@ -225,8 +225,10 @@ rb test tests/ai_tiktoken_slice3_spec_test.rbl
 rb test tests/ai_tiktoken_slice3_contract_test.rbl
 rb test tests/ai_tiktoken_slice3_extra_test.rbl
 rb test tests/ai_tiktoken_slice3_bpe_algorithm_test.rbl
+rb test tests/ai_tiktoken_slice3_edges_extra_test.rbl
 ```
 
 The suite includes the original `.rb` contract tests plus canonical `.rbl`
 pre-tokenization, hardening, stress, edge-case, spec-compliance, extended
-contract, invalid-input, and BPE-algorithm tests (104 tests total).
+contract, invalid-input, BPE-algorithm, and final gap-coverage tests
+(110 tests total).

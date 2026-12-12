@@ -560,7 +560,7 @@ module ai_tiktoken
         for each tk_wp_unit in tk_wp_units
             set tk_wp_run to ""
             set tk_wp_n to 0
-            while tk_wp_n < 12
+            while tk_wp_n < 128
                 set tk_wp_run to tk_wp_run + tk_wp_unit
                 append("tk_wp_samples", tk_wp_run)
                 set tk_wp_n to tk_wp_n + 1
