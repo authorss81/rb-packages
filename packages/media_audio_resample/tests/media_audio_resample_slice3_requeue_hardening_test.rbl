@@ -1,0 +1,170 @@
+// Slice 3 requeue hardening for media_audio_resample.
+//
+// Focus: maximum-width frame lists through both resamplers, an uneven
+// maximum-width channel downmix, maximum-channel duration accounting, and
+// overflow-safe rejection paths in the exported low-level helpers. These tests
+// extend the existing suites without changing any previously asserted behavior.
+test "resample_linear upsamples a maximum-width single frame without losing channels"
+    import media_audio_resample to A
+    set frame to []
+    set index to 0
+    while index < 256
+        set frame to push(frame, index - 128)
+        set index to index + 1
+    end
+    set result to A.resample_linear([frame], 1, 3)
+    expect length(result) to be 3
+    for each output_frame in result
+        expect length(output_frame) to be 256
+    end
+    expect result[0] to be frame
+    set index to 0
+    while index < 256
+        expect math.abs(result[1][index] - frame[index]) < 0.000000001 to be yes
+        expect math.abs(result[2][index] - frame[index]) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    expect frame[0] to be 0 - 128
+    expect frame[255] to be 127
+end
+test "resample_sinc accepts a maximum-width single frame with the maximum radius"
+    import media_audio_resample to A
+    set frame to []
+    set index to 0
+    while index < 256
+        set frame to push(frame, (index % 17) - 8)
+        set index to index + 1
+    end
+    set result to A.resample_sinc([frame], 1, 3, 128)
+    expect length(result) to be 3
+    set index to 0
+    while index < length(result)
+        expect length(result[index]) to be 256
+        expect math.abs(result[index][0] - frame[0]) < 0.000000001 to be yes
+        expect math.abs(result[index][128] - frame[128]) < 0.000000001 to be yes
+        expect math.abs(result[index][255] - frame[255]) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    expect frame[0] to be 0 - 8
+    expect frame[255] to be 0 - 8
+end
+test "convert_channels downmixes the maximum source width into one fewer channel"
+    import media_audio_resample to A
+    set frame to []
+    set index to 0
+    while index < 256
+        set frame to push(frame, index)
+        set index to index + 1
+    end
+    set flat to A.convert_channels(frame, 256, 255)
+    expect length(flat) to be 255
+    expect flat[0] to be 0
+    expect flat[253] to be 253
+    expect math.abs(flat[254] - 254.5) < 0.000000001 to be yes
+    set framed to A.convert_channels([frame], 256, 255)
+    expect length(framed) to be 1
+    expect length(framed[0]) to be 255
+    expect framed[0][0] to be 0
+    expect framed[0][253] to be 253
+    expect math.abs(framed[0][254] - 254.5) < 0.000000001 to be yes
+    expect A.convert_channels([frame], 256, 256) to be [frame]
+end
+test "audio_duration accounts for flat and frame input at the channel cap"
+    import media_audio_resample to A
+    set flat to []
+    set index to 0
+    while index < 512
+        set flat to push(flat, index)
+        set index to index + 1
+    end
+    expect A.audio_duration(flat, 2, 256) to be 1
+    expect A.audio_duration(flat, 1, 256) to be 2
+    set frames to []
+    set frame_index to 0
+    while frame_index < 2
+        set frame to []
+        set channel to 0
+        while channel < 256
+            set frame to push(frame, frame_index * 256 + channel)
+            set channel to channel + 1
+        end
+        set frames to push(frames, frame)
+        set frame_index to frame_index + 1
+    end
+    expect A.audio_duration(frames, 1) to be 2
+    expect A.audio_duration(frames, 2, 256) to be 1
+    set ragged to []
+    set index to 0
+    while index < 511
+        set ragged to push(ragged, index)
+        set index to index + 1
+    end
+    set caught to no
+    set message to ""
+    try
+        A.audio_duration(ragged, 1, 256)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_audio_resample:") to be yes
+    expect text.contains(message, "multiple of channels") to be yes
+end
+test "output length helper rejects oversized finite counts without numeric overflow"
+    import media_audio_resample to A
+    set caught to no
+    set message to ""
+    try
+        A._mar_output_length(1e308, 1, 1000000)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_audio_resample:") to be yes
+    expect text.contains(message, "output length") to be yes
+    expect A._mar_output_length(100000000000000, 10000000, 0.000000001) to be 1
+    expect A._mar_output_length(1, 1, 1000000) to be 1000000
+end
+test "sinc work helper rejects oversized finite counts without numeric overflow"
+    import media_audio_resample to A
+    set caught to no
+    set message to ""
+    try
+        A._mar_check_sinc_work(1e308, 1, 1)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_audio_resample:") to be yes
+    expect text.contains(message, "sinc kernel work") to be yes
+    expect A._mar_check_sinc_work(0, 1, 1) to be nothing
+    expect A._mar_check_sinc_work(250000, 100, 1) to be nothing
+end
+test "sinc kernel helper rejects finite arguments whose angle would overflow"
+    import media_audio_resample to A
+    set caught to no
+    set message to ""
+    try
+        A._mar_sinc(1e308)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_audio_resample:") to be yes
+    expect text.contains(message, "sinc argument") to be yes
+    set negative_caught to no
+    set negative_message to ""
+    try
+        A._mar_sinc(0 - 1e308)
+    catch error of Runtime
+        set negative_caught to yes
+        set negative_message to to_text(error)
+    end
+    expect negative_caught to be yes
+    expect text.contains(negative_message, "sinc argument") to be yes
+    expect A._mar_sinc(1000000000000000) is A._mar_sinc(1000000000000000) to be yes
+end

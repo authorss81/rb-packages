@@ -8,6 +8,7 @@ module media_audio_resample
     constant MAR_MAX_OUTPUT to 1000000
     constant MAR_MAX_SINC_WORK to 50000000
     constant MAR_MAX_SAMPLE_MAGNITUDE to 1e300
+    constant MAR_MAX_SINC_ARG to 1000000000000000
     to _mar_fail(reason)
         assert(no, "media_audio_resample: " + reason)
         give back nothing
@@ -149,6 +150,10 @@ module media_audio_resample
             end
             give back count
         end
+        set mar_ol_max_count to (MAR_MAX_OUTPUT + 0.5) * mar_ol_source / mar_ol_target
+        if count > mar_ol_max_count then
+            _mar_fail("output length must be at most " + to_text(MAR_MAX_OUTPUT) + " samples")
+        end
         set mar_ol_scaled to count * mar_ol_target / mar_ol_source
         if not _mar_is_finite(mar_ol_scaled) then
             _mar_fail("output length must be at most " + to_text(MAR_MAX_OUTPUT) + " samples")
@@ -187,7 +192,8 @@ module media_audio_resample
         end
         set mar_csw_radius to _mar_bounded_count(radius, "zero_crossings", MAR_MAX_KERNEL_RADIUS)
         set mar_csw_width to _mar_bounded_count(width, "width", MAR_MAX_CHANNELS)
-        if out_count * mar_csw_width * (2 * mar_csw_radius) > MAR_MAX_SINC_WORK then
+        set mar_csw_taps to mar_csw_width * (2 * mar_csw_radius)
+        if out_count > MAR_MAX_SINC_WORK / mar_csw_taps then
             _mar_fail("sinc kernel work must be at most " + to_text(MAR_MAX_SINC_WORK) + " sample taps")
         end
         give back nothing
@@ -272,6 +278,9 @@ module media_audio_resample
     to _mar_sinc(value)
         if not _mar_is_finite(value) then
             _mar_fail("sinc argument must be a finite number")
+        end
+        if math.abs(value) > MAR_MAX_SINC_ARG then
+            _mar_fail("sinc argument magnitude must be at most " + to_text(MAR_MAX_SINC_ARG))
         end
         if value is 0 then
             give back 1
