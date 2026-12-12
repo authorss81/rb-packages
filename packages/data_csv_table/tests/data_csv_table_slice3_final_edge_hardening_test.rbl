@@ -1,0 +1,315 @@
+// Slice 3 final edge hardening: additional failure paths and less-traveled
+// combinations for every public function. These complement, and never replace,
+// the existing nominal and hardening suites.
+
+test "final edge: parser aliases, precedence, and literal escapes"
+    import data_csv_table to C
+    to dctg_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.parse("a,b\n1,2\n", {separator: ";", delimiter: ","}).header to be ["a", "b"]
+    expect C.parse(" 1 ; 2 \n", {separator: ";", trim: "yes", newline: "lf"}).header to be ["1", "2"]
+    expect C.parse("'a;b';c\n", {separator: ";", quote_char: "'"}).header to be ["a;b", "c"]
+    expect C.parse_rows("#note\n1,2\n", {comment_prefix: "#"}) to be [["1", "2"]]
+    expect C.parse_rows("\"a\\\"b\",c\n", {escape_char: "\\"}) to be [["a\"b", "c"]]
+    expect C.parse_rows("a\\b,c", {escape: "\\"}) to be [["a\\b", "c"]]
+    expect C.parse_rows("a,#b\n", {comment: "#"}) to be [["a", "#b"]]
+    expect dctg_raises(to
+        C.parse_rows(42)
+    end) to be yes
+    expect dctg_raises(to
+        C.parse_table(42)
+    end) to be yes
+    expect dctg_raises(to
+        C.from_csv(42)
+    end) to be yes
+    expect dctg_raises(to
+        C.parse(42)
+    end) to be yes
+end
+
+test "final edge: from_rows generated widths and normalized duplicate headers"
+    import data_csv_table to C
+    to dctg_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set ragged to C.from_rows([["1"], ["2", "3"]], {has_header: no})
+    expect ragged.header to be ["column_1", "column_2"]
+    expect ragged.rows to be [["1"], ["2", "3"]]
+    expect C.from_rows([], {has_header: no}).header to be []
+    expect C.from_rows([], {has_header: no}).rows to be []
+    expect C.from_rows([["a"]], {has_header: no}).header to be ["column_1"]
+    expect dctg_raises(to
+        C.from_rows([[1, "1"], ["a", "b"]])
+    end) to be yes
+    expect dctg_raises(to
+        C.from_rows([["a", "b"], ["1", "2"]], {header: ["x"], strict_width: yes})
+    end) to be yes
+    expect dctg_raises(to
+        C.from_rows([["a"], "bad"])
+    end) to be yes
+    expect dctg_raises(to
+        C.from_rows([["a"]], "bad")
+    end) to be yes
+end
+
+test "final edge: explicit header option treats every parsed row as data"
+    import data_csv_table to C
+    set parsed to C.parse_csv("1,2\n3,4\n", {header: ["a", "b"]})
+    expect parsed.header to be ["a", "b"]
+    expect parsed.rows to be [["1", "2"], ["3", "4"]]
+    expect C.to_csv(parsed, {line_ending: "lf"}) to be "a,b\n1,2\n3,4\n"
+    set aliased to C.parse_table("1;2\n", {separator: ";", header: ["x", "y"], include_header: yes})
+    expect aliased.header to be ["x", "y"]
+    expect aliased.rows to be [["1", "2"]]
+    expect C.from_csv("1,2\n", {header: ["x", "y"]}).rows to be [["1", "2"]]
+end
+
+test "final edge: accessors over raw and empty row lists"
+    import data_csv_table to C
+    set raw to [["a", "b"], ["1"], ["2", "3", "4"]]
+    expect C.headers(raw) to be ["a", "b"]
+    expect C.columns(raw) to be ["a", "b"]
+    expect C.column_names(raw) to be ["a", "b"]
+    expect C.headers([]) to be []
+    expect C.columns([]) to be []
+    expect C.column_names([]) to be []
+    expect C.rows(raw) to be [["1"], ["2", "3", "4"]]
+    expect C.row_count(raw) to be 2
+    expect C.column_count(raw) to be 2
+    expect C.row_count([["a", "b"]]) to be 0
+    expect C.column_count([["a", "b"]]) to be 2
+end
+
+test "final edge: has_column rejects non-addressable selectors"
+    import data_csv_table to C
+    set table to C.from_rows([["a", "b"], ["1", "2"]])
+    expect C.has_column(table, []) to be no
+    expect C.has_column(table, {x: 1}) to be no
+    expect C.has_column(table, nothing) to be no
+    expect C.has_column(table, 2) to be no
+    expect C.has_column(table, -1) to be no
+    expect C.has_column(table, 1.5) to be no
+    expect C.has_column(C.from_rows([]), 0) to be no
+    expect C.has_column(table, "a") to be yes
+end
+
+test "final edge: selectors duplicate columns and read ragged raw rows"
+    import data_csv_table to C
+    to dctg_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set raw to [["a", "b"], ["1", "2"], ["3"]]
+    expect C.select_col(raw, "b") to be ["2", ""]
+    expect C.column_values(raw, 1.0) to be ["2", ""]
+    expect C.select_columns(raw, ["a", "a"]).header to be ["a", "a"]
+    expect C.select_columns(raw, ["a", "a"]).rows to be [["1", "1"], ["3", "3"]]
+    expect dctg_raises(to
+        C.select_col(raw, "z")
+    end) to be yes
+    expect dctg_raises(to
+        C.column_values(C.from_rows([["a"]]), "z")
+    end) to be yes
+end
+
+test "final edge: filters reject non-scalar needles and honor string booleans"
+    import data_csv_table to C
+    to dctg_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["v"], ["Ab"], ["aB"], ["x"]])
+    expect C.filter_eq(table, "v", "ab", {case_sensitive: "off"}).rows to be [["Ab"], ["aB"]]
+    expect C.filter_contains(table, "v", "B", {case_sensitive: "off"}).rows to be [["Ab"], ["aB"]]
+    expect dctg_raises(to
+        C.filter_eq(table, "v", [])
+    end) to be yes
+    expect dctg_raises(to
+        C.filter_contains(table, "v", [])
+    end) to be yes
+    expect dctg_raises(to
+        C.filter_contains(table, "v", {})
+    end) to be yes
+    expect dctg_raises(to
+        C.filter_contains(table, "missing", "a")
+    end) to be yes
+end
+
+test "final edge: grouping over a header-only table stays empty"
+    import data_csv_table to C
+    set header_only to C.from_rows([["k", "v"]])
+    expect C.group_counts(header_only, "k") to be []
+    expect C.value_counts(header_only, "v") to be []
+    set counts to C.group_count(header_only, "k")
+    expect keys(counts) to be []
+    expect values(counts) to be []
+end
+
+test "final edge: cell reads and writes fill short ragged rows"
+    import data_csv_table to C
+    to dctg_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a", "b", "c"], ["1"], ["4", "5", "6", "7"]])
+    set extended to C.set_cell(table, 0, "c", "3")
+    expect extended.rows to be [["1", "", "3"], ["4", "5", "6", "7"]]
+    set middle to C.set_cell(table, 1, "b", "9")
+    expect middle.rows to be [["1"], ["4", "9", "6", "7"]]
+    expect table.rows to be [["1"], ["4", "5", "6", "7"]]
+    expect C.get_cell(table, 0, "c") to be ""
+    expect C.get_cell(table, 1, "b") to be "5"
+    expect dctg_raises(to
+        C.get_cell(table, 2, "a")
+    end) to be yes
+    expect dctg_raises(to
+        C.set_cell(table, 0, "c", [])
+    end) to be yes
+    expect dctg_raises(to
+        C.set_cell([["a"], ["1"]], 0, "a", "x")
+    end) to be yes
+end
+
+test "final edge: add_row stays immutable and strict only when requested"
+    import data_csv_table to C
+    to dctg_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a", "b"], ["1", "2"]])
+    set short to C.add_row(table, ["3"])
+    expect short.rows to be [["1", "2"], ["3"]]
+    expect table.rows to be [["1", "2"]]
+    set strict to C.from_rows([["a", "b"], ["1", "2"]], {strict_width: yes})
+    expect dctg_raises(to
+        C.add_row(strict, ["3"])
+    end) to be yes
+    expect C.add_row(C.from_rows([["a", "b"]]), [3, nothing]).rows to be [["3", ""]]
+    expect dctg_raises(to
+        C.add_row(table, "bad")
+    end) to be yes
+    expect dctg_raises(to
+        C.add_row([["a"], ["1"]], ["2"])
+    end) to be yes
+end
+
+test "final edge: add_column fills values and preserves ragged tail cells"
+    import data_csv_table to C
+    to dctg_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set ragged to C.from_rows([["a", "b"], ["1"], ["4", "5", "6"]])
+    set added to C.add_column(ragged, "c", ["x"], "z")
+    expect added.header to be ["a", "b", "c"]
+    expect added.rows to be [["1", "", "x"], ["4", "5", "z", "6"]]
+    expect C.select_col(added, "c") to be ["x", "z"]
+    expect C.to_csv(added, {line_ending: "lf"}) to be "a,b,c\n1,,x\n4,5,z,6\n"
+    set filled to C.add_column(ragged, "d", ["y"], nothing)
+    expect C.select_col(filled, "d") to be ["y", ""]
+    expect dctg_raises(to
+        C.add_column(ragged, "c", ["1", "2", "3"], "")
+    end) to be yes
+    expect dctg_raises(to
+        C.add_column(ragged, "a", ["1"], "")
+    end) to be yes
+    expect dctg_raises(to
+        C.add_column(ragged, "e", [], [])
+    end) to be yes
+    expect dctg_raises(to
+        C.add_column(ragged, 5, [], "")
+    end) to be yes
+    set dup to C.add_column(C.from_rows([["a"], ["1"]], {allow_duplicate_headers: yes}), "a", ["2"], "")
+    expect dup.header to be ["a", "a"]
+    expect dup.rows to be [["1", "2"]]
+end
+
+test "final edge: record conversion accepts raw rows and fills gaps"
+    import data_csv_table to C
+    to dctg_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set records to C.to_records([["a", "b"], ["1"], ["2", "3"]])
+    expect length(records) to be 2
+    expect collections.field(records[0], "a") to be "1"
+    expect collections.field(records[0], "b") to be ""
+    expect collections.field(records[1], "b") to be "3"
+    expect C.to_records(C.from_rows([])) to be []
+    set table to C.from_records([{a: "1", b: "2"}, {b: "3"}])
+    expect table.header to be ["a", "b"]
+    expect table.rows to be [["1", "2"], ["", "3"]]
+    expect dctg_raises(to
+        C.from_records([{a: []}])
+    end) to be yes
+    expect dctg_raises(to
+        C.from_records([{a: {b: 1}}])
+    end) to be yes
+end
+
+test "final edge: writer line ending spellings, aliases, and failures"
+    import data_csv_table to C
+    to dctg_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a"], ["1"]])
+    expect C.to_csv(table, {line_ending: "unix"}) to be "a\n1\n"
+    expect C.to_csv(table, {line_ending: "windows"}) to be "a\r\n1\r\n"
+    expect C.to_csv(table, {line_ending: "oldmac"}) to be "a\r1\r"
+    expect C.to_csv(table, {newline: "oldmac"}) to be "a\r1\r"
+    expect C.stringify(table, {line_ending: "unix"}) to be "a\n1\n"
+    expect C.serialize(table, {line_ending: "unix"}) to be "a\n1\n"
+    expect C.format_csv(table, {line_ending: "unix"}) to be "a\n1\n"
+    expect dctg_raises(to
+        C.to_csv(table, {line_ending: "diagonal"})
+    end) to be yes
+    expect dctg_raises(to
+        C.stringify(table, {quote: nothing, quote_all: yes})
+    end) to be yes
+    expect dctg_raises(to
+        C.serialize(42)
+    end) to be yes
+    expect dctg_raises(to
+        C.format_csv([["a"], "bad"])
+    end) to be yes
+end
