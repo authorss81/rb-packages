@@ -150,7 +150,15 @@ Added canonical `.rbl` suites:
   validation in `encode_bpe` and `count_tokens`, scalar-vocabulary rejection on
   empty decode lists, whole-number float token ids, and empty-list validation.
 
-Total: 114 tests across the original and new suites.
+- `tests/ai_tiktoken_slice3_requeue_extra_test.rbl` (4 tests) — options-only
+  `split_pattern` records, explicit-pattern precedence over malformed option
+  patterns, higher-priority alias precedence with ignored malformed aliases,
+  alternate merge-record field names (`left`/`right`, `prefix`/`suffix`,
+  `a`/`b`), duplicate merge pairs, scalar token-text decoding,
+  reverse-oriented text-id vocabularies, and fresh failure paths for all four
+  public entry points.
+
+Total: 124 tests across the original and new suites.
 
 ## Known limitation
 

@@ -553,17 +553,62 @@ module ai_tiktoken
         give back tk_te_out
     end
 
+    to _tk_probe_run_length(pattern)
+        set tk_pr_len to 128
+        set tk_pr_i to 0
+        set tk_pr_size to length(pattern)
+        while tk_pr_i < tk_pr_size
+            set tk_pr_ch to text.slice(pattern, tk_pr_i, 1)
+            if tk_pr_ch is "{" then
+                set tk_pr_j to tk_pr_i + 1
+                set tk_pr_digits to ""
+                while tk_pr_j < tk_pr_size
+                    set tk_pr_digit to text.slice(pattern, tk_pr_j, 1)
+                    if text.index_of("0123456789", tk_pr_digit) is nothing then
+                        break
+                    end
+                    set tk_pr_digits to tk_pr_digits + tk_pr_digit
+                    set tk_pr_j to tk_pr_j + 1
+                end
+                if length(tk_pr_digits) > 0 then
+                    set tk_pr_num to to_number(tk_pr_digits)
+                    if tk_pr_num > tk_pr_len then
+                        set tk_pr_len to tk_pr_num
+                    end
+                end
+                set tk_pr_i to tk_pr_j
+            else
+                set tk_pr_i to tk_pr_i + 1
+            end
+        end
+        if tk_pr_len > 4096 then
+            set tk_pr_len to 4096
+        end
+        give back tk_pr_len
+    end
+
     to _tk_is_whitespace_pattern(pattern)
         set tk_wp_hit to no
         set tk_wp_samples to [" \t", "\t ", " \t ", "\r\n", "\r\n\r\n", "\r\n\t", "\t\r\n"]
         set tk_wp_units to [" ", "\t", "\n", "\r", "\u000b", "\u000c", "\u0085", "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000"]
+        set tk_wp_limit to _tk_probe_run_length(pattern)
         for each tk_wp_unit in tk_wp_units
             set tk_wp_run to ""
             set tk_wp_n to 0
-            while tk_wp_n < 128
+            while tk_wp_n < tk_wp_limit and tk_wp_n < 128
                 set tk_wp_run to tk_wp_run + tk_wp_unit
                 append("tk_wp_samples", tk_wp_run)
                 set tk_wp_n to tk_wp_n + 1
+            end
+            if tk_wp_limit > 128 then
+                set tk_wp_run to ""
+                set tk_wp_n to 0
+                while tk_wp_n < tk_wp_limit
+                    set tk_wp_run to tk_wp_run + tk_wp_unit
+                    set tk_wp_n to tk_wp_n + 1
+                end
+                append("tk_wp_samples", tk_wp_run)
+                append("tk_wp_samples", tk_wp_run + tk_wp_unit)
             end
         end
         for each tk_wp_sample in tk_wp_samples
