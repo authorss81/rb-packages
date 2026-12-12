@@ -819,6 +819,36 @@ module data_ini_config
         end
         give back names
     end
+    to _ini_validate_order_sections(order, section_records)
+        if not is_list(order) then
+            _ini_fail("config order must be a list")
+        end
+        if not is_record(section_records) then
+            _ini_fail("config sections must be a record")
+        end
+        set seen to []
+        for each name in order
+            if not is_text(name) then
+                _ini_fail("section name must be text")
+            end
+            if _ini_index_of(seen, name) is not -1 then
+                _ini_fail("duplicate section '" + name + "' in config order")
+            end
+            set seen to push(seen, name)
+            if _ini_index_of(keys(section_records), name) is -1 then
+                _ini_fail("section '" + name + "' is missing from config sections")
+            end
+            if not is_record(collections.field(section_records, name)) then
+                _ini_fail("section '" + name + "' must be a record")
+            end
+        end
+        for each name in keys(section_records)
+            if _ini_index_of(seen, name) is -1 then
+                _ini_fail("section '" + name + "' is not listed in config order")
+            end
+        end
+        give back nothing
+    end
     to _ini_set_config_value(config, section, key, value)
         if not is_record(config) then
             _ini_fail("set_key expects an ini config")
@@ -858,6 +888,7 @@ module data_ini_config
         set root to _ini_root_record(config)
         set section_records to _ini_sections_record(config)
         set order to _ini_order_of(config)
+        _ini_validate_order_sections(order, section_records)
         if target_section is "" then
             set root to _ini_record_set(root, target_key, target_value)
         else
@@ -967,36 +998,6 @@ module data_ini_config
             give back key
         end
         give back key + " " + delimiter + " " + _ini_value_text(value, settings)
-    end
-    to _ini_validate_order_sections(order, section_records)
-        if not is_list(order) then
-            _ini_fail("config order must be a list")
-        end
-        if not is_record(section_records) then
-            _ini_fail("config sections must be a record")
-        end
-        set seen to []
-        for each name in order
-            if not is_text(name) then
-                _ini_fail("section name must be text")
-            end
-            if _ini_index_of(seen, name) is not -1 then
-                _ini_fail("duplicate section '" + name + "' in config order")
-            end
-            set seen to push(seen, name)
-            if _ini_index_of(keys(section_records), name) is -1 then
-                _ini_fail("section '" + name + "' is missing from config sections")
-            end
-            if not is_record(collections.field(section_records, name)) then
-                _ini_fail("section '" + name + "' must be a record")
-            end
-        end
-        for each name in keys(section_records)
-            if _ini_index_of(seen, name) is -1 then
-                _ini_fail("section '" + name + "' is not listed in config order")
-            end
-        end
-        give back nothing
     end
     to stringify(config)
         if not is_record(config) then
