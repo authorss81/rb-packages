@@ -1,0 +1,107 @@
+// Slice 3 requeue6 hardening: one new edge/failure case per public function.
+
+test "requeue6 colorize prefers r/g/b and preserves embedded escapes"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.colorize("x", {r: 1, g: 2, b: 3, red: 9, green: 9, blue: 9}) to be esc + "[38;2;1;2;3mx" + reset
+    expect A.colorize("x", {red: 9, green: 8, blue: 7, hex: "#010203"}) to be esc + "[38;2;9;8;7mx" + reset
+    set inner to esc + "[31m红" + reset
+    expect A.colorize(inner, "bright-blue") to be esc + "[94m" + inner + reset
+    expect A.strip_ansi(A.colorize(inner, "bright-blue")) to be "红"
+end
+
+test "requeue6 strip_ansi aborts CSI at multibyte text and strips combined intermediates"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set c1_st to "\u009c"
+    set combined to esc + "[?25;1 m"
+    expect A.strip_ansi("a" + esc + "[12世界b") to be "a世界b"
+    expect A.strip_ansi("A" + combined + "B") to be "AB"
+    expect A.strip_ansi("A" + esc + "]0;title" + c1_st + "B") to be "AB"
+    expect A.strip_ansi("A" + esc + "Ppayload" + c1_st + "B") to be "AB"
+    expect A.strip_ansi("A" + "\u0007" + "B") to be "A\u0007B"
+end
+
+test "requeue6 hex_to_ansi treats unrelated record fields as foreground and trims tabs"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.hex_to_ansi("#102030", {note: "x"}) to be esc + "[38;2;16;32;48m"
+    expect A.hex_to_ansi("#102030", {background: {}}) to be esc + "[38;2;16;32;48m"
+    expect A.hex_to_ansi("\t0XAbC\n", {background: no, extra: yes}) to be esc + "[38;2;170;187;204m"
+    expect A.hex_to_ansi(" #fff ", {background: {background: {background: 1}}}) to be esc + "[48;2;255;255;255m"
+end
+
+test "requeue6 style_bold wraps truncated escape and C1 payload bytes verbatim"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "A" + esc + "[" + "\u009c" + "B"
+    expect A.style_bold(payload) to be esc + "[1m" + payload + reset
+    expect A.strip_ansi(A.style_bold(payload)) to be "AB"
+    expect A.style_bold("\u0000\u0007") to be esc + "[1m\u0000\u0007" + reset
+end
+
+test "requeue6 supports_color handles numeric NO_COLOR and empty list environments"
+    import cli_ansi_color as A
+    expect A.supports_color({env: [], is_tty: yes}) to be yes
+    expect A.supports_color({env: {NO_COLOR: 0}, is_tty: yes}) to be no
+    expect A.supports_color({env: {NO_COLOR: 1}, is_tty: yes}) to be no
+    expect A.supports_color({env: {FORCE_COLOR: no}}) to be no
+    expect A.supports_color({env: {FORCE_COLOR: yes}}) to be yes
+    expect A.supports_color({env: {TERM: 42}}) to be yes
+end
+
+test "requeue6 bold matches style_bold for composed unicode and reset-only text"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "e\u0301" + reset + "🙂"
+    expect A.bold(payload) to be A.style_bold(payload)
+    expect A.bold(payload) to be esc + "[1m" + payload + reset
+    expect A.strip_ansi(A.bold(payload)) to be "e\u0301🙂"
+    expect A.bold(reset) to be esc + "[1m" + reset + reset
+    expect A.strip_ansi(A.bold(reset)) to be ""
+end
+
+test "requeue6 dim wraps standalone controls and composes with reset"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.dim("\u0007\u009c") to be esc + "[2m\u0007\u009c" + reset
+    expect A.strip_ansi(A.dim("\u0007\u009c")) to be "\u0007"
+    expect A.dim(reset) to be esc + "[2m" + reset + reset
+    expect A.strip_ansi(A.dim(reset)) to be ""
+    expect A.dim("x" + A.dim("y")) to be esc + "[2mx" + esc + "[2my" + reset + reset
+end
+
+test "requeue6 fg_rgb trims mixed-case 0X text hex and prefers rgb fields"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.fg_rgb("x", "\t0XAbC\n") to be esc + "[38;2;170;187;204mx" + reset
+    expect A.fg_rgb("x", {r: 1, g: 2, b: 3, red: 200, green: 200, blue: 200}) to be esc + "[38;2;1;2;3mx" + reset
+    expect A.fg_rgb("x", {red: 4, green: 5, blue: 6, hex: "#fff"}) to be esc + "[38;2;4;5;6mx" + reset
+    expect A.fg_rgb("x", " #0a0b0c ") to be esc + "[38;2;10;11;12mx" + reset
+end
+
+test "requeue6 reset is a pure four-byte sequence unaffected by repetition"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.reset() to be reset
+    expect length(A.reset()) to be 4
+    expect A.reset() + A.reset() to be reset + reset
+    expect A.visible_len(A.reset()) to be 0
+    expect A.strip_ansi(A.reset() + A.reset()) to be ""
+end
+
+test "requeue6 visible_len counts multibyte text after aborted CSI and combined intermediates"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set combined to esc + "[?25;1 m"
+    expect A.visible_len("a" + esc + "[12世界b") to be 4
+    expect A.visible_len("A" + combined + "B") to be 2
+    expect A.visible_len("\u0000\u0007\u009c") to be 2
+    expect A.visible_len(A.reset() + "e\u0301" + A.reset()) to be 2
+end
