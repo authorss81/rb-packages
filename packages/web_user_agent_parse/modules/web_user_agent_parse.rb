@@ -862,6 +862,22 @@ module web_user_agent_parse
         }
     end
 
+    // Desktop-mode iPadOS advertises Macintosh plus Mobile. An Android, Linux,
+    // or Windows host that merely carries a spoofed Macintosh compatibility
+    // token must keep its real platform and device class.
+    to _wua_is_desktop_mode_ipad(lower)
+        if not _wua_has_platform_token(lower, "macintosh") then
+            give back no
+        end
+        if not _wua_has_token(lower, "mobile") then
+            give back no
+        end
+        if _wua_has_platform_token(lower, "android") or _wua_has_platform_token(lower, "linux") or _wua_has_platform_token(lower, "windows") then
+            give back no
+        end
+        give back yes
+    end
+
     to _wua_os_info(lower)
         set wua_os_name to WUA_UNKNOWN
         set wua_os_version to ""
@@ -874,7 +890,7 @@ module web_user_agent_parse
 
         // Desktop-mode iPadOS advertises Macintosh plus Mobile. Treat that as
         // iOS so a tablet is not mistaken for a Mac.
-        if _wua_has_platform_token(lower, "macintosh") and _wua_has_token(lower, "mobile") then
+        if _wua_is_desktop_mode_ipad(lower) then
             set wua_os_name to "iOS"
             set wua_os_version to _wua_version_token(lower, "version/", "mac os x ")
         else
@@ -912,7 +928,7 @@ module web_user_agent_parse
         if _wua_is_bot(lower) then
             give back "bot"
         end
-        if starts_with(lower, "appletv") or _wua_has_any_platform(lower, ["smarttv", "smart-tv", "smart tv", "hbbtv", "netcast", "appletv", "apple tv", "googletv", "google tv", "crkey", "chromecast", "fire tv", "firetv", "bravia", "viera", "android tv", "opera tv", "tizen tv", "webos tv", "web0s", "philips tv", "samsung tv", "lg tv", "vizio"]) or _wua_has_any_model_prefix(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"]) or _wua_has_roku_token(lower) then
+        if starts_with(lower, "appletv") or _wua_has_any_platform(lower, ["smarttv", "smart-tv", "smart tv", "hbbtv", "netcast", "appletv", "apple tv", "googletv", "google tv", "crkey", "chromecast", "fire tv", "firetv", "bravia", "viera", "android tv", "opera tv", "tizen tv", "webos tv", "web0s", "philips tv", "samsung tv", "lg tv", "vizio"]) or (_wua_has_any_model_prefix(lower, ["aftb", "aftk", "aftm", "aftn", "aftr", "afts", "aftt"]) and not _wua_has_platform_token(lower, "mobile") and not _wua_has_platform_token(lower, "phone")) or _wua_has_roku_token(lower) then
             give back "tv"
         end
         if _wua_has_any_platform(lower, ["playstation", "playstation3", "playstation4", "playstation5", "playstationvita", "xbox", "xboxone", "xboxseriesx", "xboxseriess", "nintendo", "nintendo3ds", "nintendodsi", "nintendowii", "nintendowiiu", "nintendoswitch"]) or _wua_has_model_prefix(lower, "nintendo") or _wua_has_platform_token(lower, "switch") then
@@ -932,7 +948,7 @@ module web_user_agent_parse
         end
         // Desktop-mode iPadOS advertises Macintosh plus Mobile, so it must be
         // classified as a tablet before the generic mobile token check below.
-        if _wua_has_platform_token(lower, "macintosh") and _wua_has_platform_token(lower, "mobile") then
+        if _wua_is_desktop_mode_ipad(lower) then
             give back "tablet"
         end
         if _wua_has_platform_token(lower, "android") then
@@ -1389,10 +1405,10 @@ module web_user_agent_parse
         else if starts_with(lower, "appletv") or _wua_has_any_platform(lower, ["appletv", "apple tv"]) then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Apple TV"
-        else if _wua_has_platform_token(lower, "macintosh") and _wua_has_platform_token(lower, "mobile") then
+        else if _wua_is_desktop_mode_ipad(lower) then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "iPad"
-        else if _wua_has_platform_token(lower, "macintosh") then
+        else if os_name is "macOS" and _wua_has_platform_token(lower, "macintosh") then
             set wua_dev_brand to "Apple"
             set wua_dev_model to "Mac"
         else         if _wua_has_any_platform(lower, ["playstation 5", "playstation5"]) then
