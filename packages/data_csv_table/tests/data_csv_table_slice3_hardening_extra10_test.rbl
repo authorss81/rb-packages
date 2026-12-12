@@ -1,0 +1,287 @@
+test "slice3 extra10: parse_rows tab blank lines and whitespace trimming"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.parse_rows("a\n\t\nb\n", {trim_fields: yes, skip_empty_lines: yes}) to be [["a"], ["b"]]
+    expect C.parse_rows("a\n \t \nb\n", {trim_fields: yes, skip_empty_lines: yes}) to be [["a"], ["b"]]
+    expect C.parse_rows("a\n \t \nb\n", {skip_empty_lines: yes}) to be [["a"], [" \t "], ["b"]]
+    expect C.parse_rows("§", {delimiter: "§"}) to be [["", ""]]
+    expect dct10_raises(to
+        C.parse_rows("a", {delimiter: ""})
+    end) to be yes
+end
+
+test "slice3 extra10: from_rows scalar header normalization and ragged explicit headers"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["1", "2"]], {has_header: no, header: [1, yes]})
+    expect table.header to be ["1", "true"]
+    expect table.rows to be [["1", "2"]]
+    set ragged to C.from_rows([["1"]], {has_header: no, header: ["a", "b"]})
+    expect ragged.rows to be [["1"]]
+    expect C.select_col(ragged, "b") to be [""]
+    expect dct10_raises(to
+        C.from_rows([["a"]], {has_header: "sometimes"})
+    end) to be no
+    expect dct10_raises(to
+        C.from_rows([["a"]], {allow_duplicate_headers: yes})
+    end) to be no
+end
+
+test "slice3 extra10: parse_csv quote-disabled comments and tab delimiters"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set quiet to C.parse_csv("#skip\na,b\n1,2\n", {comment: "#", quote: nothing})
+    expect quiet.header to be ["a", "b"]
+    expect quiet.rows to be [["1", "2"]]
+    set tabs to C.parse_table("a\tb\tc\n1\t2\t3\n", {delimiter: "\t"})
+    expect tabs.header to be ["a", "b", "c"]
+    expect tabs.rows to be [["1", "2", "3"]]
+    expect dct10_raises(to
+        C.parse_csv("", {comment: "q", quote: "q"})
+    end) to be yes
+end
+
+test "slice3 extra10: parse and from_csv aliases with explicit empty and generated headers"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set alias to C.parse("a;b\n1;2\n", {delimiter: ";", has_header: no})
+    expect alias.header to be ["column_1", "column_2"]
+    expect alias.rows to be [["a", "b"], ["1", "2"]]
+    set empty to C.from_csv("", {header: ["x", "y"], has_header: no})
+    expect empty.header to be ["x", "y"]
+    expect empty.rows to be []
+    expect dct10_raises(to
+        C.from_csv({a: "b"})
+    end) to be yes
+end
+
+test "slice3 extra10: header descriptors normalize raw scalar headers"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.headers([[1, yes, nothing], []]) to be ["1", "true", ""]
+    expect C.columns([[]]) to be []
+    expect C.column_names([]) to be []
+    expect dct10_raises(to
+        C.column_names([[["nested"]]])
+    end) to be yes
+end
+
+test "slice3 extra10: rows and counts including empty raw rows"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.rows([["a"], [], ["1"], []]) to be [[], ["1"], []]
+    expect C.row_count([]) to be 0
+    expect C.column_count([[]]) to be 0
+    expect dct10_raises(to
+        C.rows([["a"], "not-a-row"])
+    end) to be yes
+end
+
+test "slice3 extra10: has_column and selections on raw ragged tables"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set raw to [["a", "b"], ["1"], []]
+    expect C.has_column(raw, 0.0) to be yes
+    expect C.has_column(raw, 1.0) to be yes
+    expect C.has_column(raw, 2) to be no
+    expect C.select_col(raw, "b") to be ["", ""]
+    expect C.column_values(raw, "a") to be ["1", ""]
+    expect C.select_columns(raw, ["b", "a", "b"]).header to be ["b", "a", "b"]
+    expect C.select_columns(raw, ["b", "a", "b"]).rows to be [["", "1", ""], ["", "", ""]]
+    expect dct10_raises(to
+        C.select_columns(raw, "a")
+    end) to be yes
+end
+
+test "slice3 extra10: filter_eq and filter_contains case folding on ragged rows"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set raw to [["a"], ["x"], ["X"], []]
+    expect C.filter_eq(raw, "a", "x", {case_sensitive: no}).rows to be [["x"], ["X"]]
+    expect C.filter_eq(raw, "a", "", {case_sensitive: no}).rows to be [[]]
+    expect C.filter_contains(raw, "a", "OO", {case_sensitive: no}).rows to be []
+    expect C.filter_contains([["a"], ["foo"], ["bar"]], "a", "OO", {case_sensitive: no}).rows to be [["foo"]]
+    expect dct10_raises(to
+        C.filter_eq(raw, "a", "x", [])
+    end) to be yes
+end
+
+test "slice3 extra10: group aliases keep first-seen order and missing cells"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set counts to C.group_count([["k"], ["b"], ["a"], ["b"], []], "k")
+    expect keys(counts) to be ["b", "a", ""]
+    expect collections.field(counts, "b") to be 2
+    set pairs to C.group_counts(C.from_rows([["k", "v"], ["x", "1"], ["x", "2"], ["y", "3"]]), "k")
+    expect pairs to be [{value: "x", count: 2}, {value: "y", count: 1}]
+    expect C.value_counts(C.from_rows([["k"]]), "k") to be []
+    expect dct10_raises(to
+        C.value_counts(C.from_rows([["k"]]), "missing")
+    end) to be yes
+end
+
+test "slice3 extra10: cell access pads missing raw cells"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set raw to [["a", "b"], ["1"], []]
+    expect C.get_cell(raw, 0, 1) to be ""
+    expect C.get_cell(raw, 1, "a") to be ""
+    expect C.get_cell(raw, 0, 0.0) to be "1"
+    expect dct10_raises(to
+        C.get_cell(raw, 2, "a")
+    end) to be yes
+end
+
+test "slice3 extra10: set_cell and add_row normalize scalar values"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a", "b"], ["1", "2"]])
+    expect C.set_cell(table, 0, "b", yes).rows to be [["1", "true"]]
+    expect C.add_row(C.from_rows([["a", "b"]]), [1, nothing]).rows to be [["1", ""]]
+    expect dct10_raises(to
+        C.set_cell(table, 0, "b", [1])
+    end) to be yes
+    expect dct10_raises(to
+        C.add_row(table, "x")
+    end) to be yes
+end
+
+test "slice3 extra10: add_column empty names and fill normalization"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set filled to C.add_column(C.from_rows([["a"], ["1"]]), "", ["x"], no)
+    expect filled.header to be ["a", ""]
+    expect filled.rows to be [["1", "x"]]
+    set padded to C.add_column(C.from_rows([["a"], ["1"], ["2"]]), "b", [], nothing)
+    expect padded.rows to be [["1", ""], ["2", ""]]
+    expect dct10_raises(to
+        C.add_column(filled, "", ["y"])
+    end) to be yes
+end
+
+test "slice3 extra10: records conversion pads sparse fields and empty headers"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set records to C.to_records([["a", "b"], ["1"], []])
+    expect length(records) to be 2
+    expect collections.field(records[0], "a") to be "1"
+    expect collections.field(records[0], "b") to be ""
+    expect collections.field(records[1], "a") to be ""
+    set restored to C.from_records([{a: 1, b: yes}], {header: ["a", "b", "c"]})
+    expect restored.header to be ["a", "b", "c"]
+    expect restored.rows to be [["1", "true", ""]]
+    expect dct10_raises(to
+        C.from_records([{a: 1}], {header: ["a", [1]]})
+    end) to be yes
+end
+
+test "slice3 extra10: writer tab delimiter and alias failures"
+    import data_csv_table to C
+    to dct10_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a", "b"], ["x\ty", "z"]])
+    expect C.to_csv(table, {delimiter: "\t", line_ending: "lf"}) to be "a\tb\n\"x\ty\"\tz\n"
+    expect C.stringify(C.from_rows([["a"], ["1"]]), {quote_all: yes, line_ending: "lf"}) to be "\"a\"\n\"1\"\n"
+    expect C.serialize([["a", "b"], ["1", "2"]], {delimiter: ";", line_ending: "lf"}) to be "a;b\n1;2\n"
+    expect C.format_csv(C.from_rows([["a"], ["1"]]), {line_ending: "lf", trailing_newline: no, include_header: no}) to be "1"
+    expect dct10_raises(to
+        C.stringify(table, [])
+    end) to be yes
+end
