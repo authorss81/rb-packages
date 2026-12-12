@@ -328,3 +328,32 @@ or public API changes were made.
 - All delta suites: 3330/3330 passing.
 - Differential fuzz against CPython `tomllib` over 2,823 mutated inputs:
   0 acceptance mismatches.
+
+# data_toml_parse — pkg-fix-330: Leading BOM Regression Lock
+
+Package: `packages/data_toml_parse`
+
+Scope: resolve the nightly delta failure reported for `_diff_full_test.rbl`
+cases `diff 2226`, `diff 2227`, and `diff 2228` without changing any currently
+working public behaviour. Those probes originally asserted the CPython
+`tomllib` rejection of a leading UTF-8 BOM, which conflicts with this package's
+established and explicitly tested behaviour (see `data_toml_parse_test.rb`,
+`data_toml_parse_bom_test.rbl`, and the slice-3 BOM tests): a single leading
+UTF-8 BOM is accepted and stripped, and a BOM anywhere else is rejected.
+
+## Changes
+
+- `src/data_toml_parse.rb` now names the leading-BOM marker in the
+  `DTP_UTF8_BOM` constant instead of rebuilding the same byte sequence inline
+  in `parse_toml`. Behaviour is unchanged: exactly one leading BOM is stripped
+  before parsing, and misplaced or doubled BOMs still fail through the normal
+  catchable error path.
+- `tests/data_toml_parse_bom_regression_test.rbl` — 4 new canonical-Redblue
+  tests locking in the three reported byte sequences, structural parsing after
+  BOM stripping, empty/whitespace/comment-only BOM documents, and rejection of
+  misplaced or doubled BOMs.
+
+## Verification
+
+- `rb test tests/data_toml_parse_bom_regression_test.rbl`: 4/4 passing.
+- `bash ops-core/verify.sh data_toml_parse target-repo`: exit 0.

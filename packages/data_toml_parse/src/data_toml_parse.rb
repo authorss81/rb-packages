@@ -3,6 +3,7 @@ module data_toml_parse
     constant DTP_HEX_CHARS to "0123456789abcdef"
     constant DTP_WRAPPER_TAG to nothing
     constant DTP_MAX_DEPTH to 1024
+    constant DTP_UTF8_BOM to bytes.text([239, 187, 191])
 
     set _dtp_source to ""
     set _dtp_chars to []
@@ -1951,7 +1952,7 @@ module data_toml_parse
         if not is_text(source) then
             _dtp_fail("parse_toml expects text")
         end
-        if starts_with(source, bytes.text([239, 187, 191])) then
+        if starts_with(source, DTP_UTF8_BOM) then
             set source to text.slice(source, 1, length(source) - 1)
         end
         set _dtp_source to source
