@@ -1,0 +1,59 @@
+// pkg-fix-331 regression pin for numeric expected-checksum identity across
+// whole-data and trailing stored-checksum matches. Extends existing suites.
+
+test "pkg-fix-331 integral float expected operands match trailers for every alias"
+    import net_arp_packet
+    set data to [1, 2, 3, 4]
+    set framed to [1, 2, 254, 253]
+    expect net_arp_packet.checksum_valid(data, 64505.0) to be yes
+    expect net_arp_packet.checksum_valid(framed, 65277) to be yes
+    expect net_arp_packet.checksum_valid(framed, 65277.0) to be yes
+
+    set aliases to ["bytes", "raw", "wire", "data", "payload"]
+    for each alias in aliases
+        if alias is "bytes" then
+            expect net_arp_packet.checksum_valid({bytes: data}, 64505.0) to be yes
+            expect net_arp_packet.checksum_valid({bytes: framed}, 65277.0) to be yes
+        else if alias is "raw" then
+            expect net_arp_packet.checksum_valid({raw: data}, 64505.0) to be yes
+            expect net_arp_packet.checksum_valid({raw: framed}, 65277.0) to be yes
+        else if alias is "wire" then
+            expect net_arp_packet.checksum_valid({wire: data}, 64505.0) to be yes
+            expect net_arp_packet.checksum_valid({wire: framed}, 65277.0) to be yes
+        else if alias is "data" then
+            expect net_arp_packet.checksum_valid({data: data}, 64505.0) to be yes
+            expect net_arp_packet.checksum_valid({data: framed}, 65277.0) to be yes
+        else
+            expect net_arp_packet.checksum_valid({payload: data}, 64505.0) to be yes
+            expect net_arp_packet.checksum_valid({payload: framed}, 65277.0) to be yes
+        end
+    end
+end
+
+test "pkg-fix-331 invalid primary wrappers raise before later aliases or expected checks"
+    import net_arp_packet
+    set good to [1, 2, 3, 4]
+    set bads to [nothing, {}, yes, no, [1, 256], [1, "x"], {nested: 1}]
+    set aliases to ["bytes", "raw", "wire", "data", "payload"]
+    for each alias in aliases
+        for each bad in bads
+            set caught to no
+            try
+                if alias is "bytes" then
+                    net_arp_packet.checksum_valid({bytes: bad, raw: good}, 64505)
+                else if alias is "raw" then
+                    net_arp_packet.checksum_valid({raw: bad, wire: good}, 64505)
+                else if alias is "wire" then
+                    net_arp_packet.checksum_valid({wire: bad, data: good}, 64505)
+                else if alias is "data" then
+                    net_arp_packet.checksum_valid({data: bad, payload: good}, 64505)
+                else
+                    net_arp_packet.checksum_valid({payload: bad}, 64505)
+                end
+            catch primary_error
+                set caught to yes
+            end
+            expect caught to be yes
+        end
+    end
+end

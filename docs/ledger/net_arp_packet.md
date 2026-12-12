@@ -226,3 +226,23 @@ Verification:
 - `bash ops-core/verify.sh net_arp_packet target-repo` — exit 0, 16 test files
   passing.
 - `rb lint` on the source and new test file — exit 0, no warnings.
+
+## pkg-fix-331 — Numeric expected-checksum identity
+
+`_npa_checksum_matches` now compares the computed checksum with the validated
+expected operand by numeric subtraction (`actual - expected is 0`), so integral
+float expected values match whole-data and trailing stored-checksum checks
+without relying on cross-type identity. Invalid expected operands are still
+rejected by `_npa_checksum_expected_ok` before any comparison.
+
+`tests/net_arp_packet_pkg_fix_331_checksum_identity_test.rbl` pins integral
+float expected operands across every wrapper alias for both checksum paths and
+confirms an invalid primary wrapper still raises before a later valid alias or
+the expected operand is considered. The `.rbl` source and `.rb` mirror remain
+byte-for-byte identical.
+
+Verification:
+
+- `bash ops-core/verify.sh net_arp_packet target-repo` — exit 0, 17 test files
+  passing.
+- `rb lint` on the source and new test file — exit 0, no warnings.

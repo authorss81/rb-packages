@@ -1222,6 +1222,13 @@ module net_arp_packet
         give back yes
     end
 
+    to _npa_checksum_matches(actual, expected)
+        if not is_number(actual) or not is_number(expected) then
+            give back no
+        end
+        give back actual - expected is 0
+    end
+
     to _npa_checksum_wrapper(value)
         set npa_cw_names to ["bytes", "raw", "wire", "data", "payload"]
         set npa_cw_index to 0
@@ -1259,14 +1266,14 @@ module net_arp_packet
             if not _npa_checksum_expected_ok(expected) then
                 give back no
             end
-            if _npa_checksum(npa_cv_data) is expected then
+            if _npa_checksum_matches(_npa_checksum(npa_cv_data), expected) then
                 give back yes
             end
             if length(npa_cv_data) >= 2 then
                 set npa_cv_stored to npa_cv_data[length(npa_cv_data) - 2] * 256 + npa_cv_data[length(npa_cv_data) - 1]
-                if npa_cv_stored is expected then
+                if _npa_checksum_matches(npa_cv_stored, expected) then
                     set npa_cv_without to _npa_slice(npa_cv_data, 0, length(npa_cv_data) - 2)
-                    if _npa_checksum(npa_cv_without) is npa_cv_stored then
+                    if _npa_checksum_matches(_npa_checksum(npa_cv_without), npa_cv_stored) then
                         give back yes
                     end
                 end
