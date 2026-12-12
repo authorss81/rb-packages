@@ -248,6 +248,15 @@ module net_ipv4_cidr
             if ncid_record_ip is nothing then
                 give back nothing
             end
+            if is_list(ncid_record_ip) then
+                if length(ncid_record_ip) is 2 then
+                    set ncid_record_block to ncid_parse_cidr_value(ncid_record_ip)
+                    if ncid_record_block is nothing then
+                        give back nothing
+                    end
+                    set ncid_record_ip to ncid_record_block.ip
+                end
+            end
             give back ncid_ip_to_u32(ncid_record_ip)
         end
         if is_text(value) then
