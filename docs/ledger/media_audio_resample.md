@@ -478,3 +478,45 @@ no FFI, shims, placeholders, or TODOs.
   eighteen test files passing (253 total tests including preserved `.rb`
   suites and canonical `.rbl` mirrors).
 - No `[BLOCKED_BY_CORE]` items.
+
+---
+
+# media_audio_resample — Slice 3 Requeue Edge Hardening
+
+Package: `packages/media_audio_resample` (pkg-media-172)
+Scope: requeue pass after retirement for edge cases, malformed inputs,
+specification compliance, and stress. All existing public APIs, `.rb` suites,
+canonical `.rbl` mirrors, and prior Slice 3 suites are preserved unchanged.
+The package remains pure Redblue with no FFI, shims, placeholders, or TODOs.
+
+## Source changes
+
+No source changes were required. The existing guards already validate rates,
+channel counts, and sinc radii before the empty-input and equal-rate
+short-circuits, so the new edge assertions pass against the current
+implementation without altering any previously valid behavior.
+
+## Tests
+
+- `tests/media_audio_resample_slice3_requeue_edge_test.rbl` — 7 new tests:
+  `resample_linear` rejects malformed/non-positive/out-of-range rates even when
+  the sample list is empty and reports the offending parameter; ragged frame
+  rejection for `resample_linear` names `samples` and leaves the input intact;
+  `resample_sinc` validates the radius and both rates before empty or equal-rate
+  short-circuits; `convert_channels` validates `from_channels`/`to_channels`
+  even for empty input; channel downmixing preserves the averaging invariant
+  for every source width from 2 through 8 in flat and frame shapes;
+  `audio_duration` depends only on frame count across extreme magnitudes,
+  negatives, and fractions; and `audio_duration` validates rate and channels
+  even for empty input.
+- Existing suites and mirrors are untouched.
+
+## Verification
+
+- `rb test packages/media_audio_resample/tests/media_audio_resample_slice3_requeue_edge_test.rbl`:
+  7/7 passing.
+- Full package suite: all 19 test files passing, 260 tests total including
+  preserved `.rb` suites and canonical `.rbl` mirrors.
+- `bash ops-core/verify.sh media_audio_resample target-repo`: exit 0, all
+  nineteen test files passing.
+- No `[BLOCKED_BY_CORE]` items.

@@ -216,3 +216,7 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   layouts, single-sample frame round trips, malformed-container matrices,
   duration width inference and mismatch rejection, and independent equal-rate
   copies for flat and frame shapes.
+- `media_audio_resample_slice3_requeue_edge_test.rbl` — argument validation on
+  empty and equal-rate inputs, parameter-specific ragged-frame errors, channel
+  downmix averaging invariants across source widths, and duration independence
+  from sample magnitudes.
