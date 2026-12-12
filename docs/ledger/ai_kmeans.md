@@ -52,6 +52,10 @@ are retained.
   assignments argument when centroids are supplied second. This is equivalent to
   the existing auto-assignment form, while `nothing` without any centroids still
   fails through the documented missing-centroid path.
+- `kmeans_fit` now rejects a `centroids` or `initial_centroids` option key whose
+  value is `nothing`, matching the existing rule that known option keys holding
+  `nothing` are malformed. A valid first explicit-centroid key still takes
+  precedence over a malformed later alias.
 
 ## Tests
 
@@ -170,14 +174,30 @@ Added `tests/ai_kmeans_slice3_contract_extra_test.rbl` — 13 tests covering:
 - deterministic fitting of one thousand points and stable assignment boundaries
   over ten thousand points
 
+Added `tests/ai_kmeans_slice3_per_function_gap_test.rbl` — 13 tests covering:
+
+- `nothing` and boolean values rejected in both `euclidean_dist` argument slots
+- `nothing` point/centroid values rejected by `assign_cluster`,
+  `assign_cluster_reversed`, and `assign_clusters`
+- `compute_centroids` inferred-k previous centroids supplied in the fourth slot,
+  malformed previous values in that same slot, and an explicit `nothing` fourth
+  slot with previous centroids third
+- assignments-only `inertia` with an explicit `nothing` sentinel and missing
+  points rejected
+- explicit `kmeans_fit` centroids taking precedence over an invalid `init`
+  value, plus `nothing` values for `centroids`/`initial_centroids` rejected
+- `predict` rejecting `nothing` centroid alias fields before later aliases
+- `silhouette_nearest` selecting from the second of exactly two centroids and
+  rejecting `nothing` plus empty centroid vectors
+
 The legacy `.rb` test mirror `tests/ai_kmeans_test.rb` is also preserved and
 passes.
 
 ## Verification
 
 - `bash ops-core/verify.sh ai_kmeans target-repo`: exit 0,
-  `[PASS] Package 'ai_kmeans' passed delta verification (14 test file(s))`.
-- `rb test` on the thirteen `.rbl` test files: 243/243 passing.
+  `[PASS] Package 'ai_kmeans' passed delta verification (16 test file(s))`.
+- `rb test` on the fifteen `.rbl` test files: 265/265 passing.
 - `rb lint` passes for the canonical source, legacy source mirror, and both new
   test files.
 

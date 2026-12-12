@@ -31,6 +31,8 @@ input produce the same model.
 
 Explicit `centroids`/`initial_centroids` take precedence over `init`. Unknown
 option keys are ignored so callers can pass shared configuration records.
+`centroids` and `initial_centroids` keys holding `nothing` are malformed and
+fail catchably instead of silently falling back to `init`.
 `predict` reads `centroids`, `cluster_centers`, or `cluster_centers_` from a
 model record, checking them in that order.
 

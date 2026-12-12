@@ -424,6 +424,16 @@ module ai_kmeans
     to _akm_initial(points, k, options)
         set akm_i_dim to length(points[0])
         set akm_i_explicit to _akm_option(options, ["centroids", "initial_centroids"], nothing)
+        if is_record(options) then
+            for each akm_i_seed_name in ["centroids", "initial_centroids"]
+                if akm_i_seed_name is in keys(options) then
+                    if collections.field(options, akm_i_seed_name) is nothing then
+                        _akm_fail("initial centroids must be a non-empty list of vectors")
+                    end
+                    break
+                end
+            end
+        end
         set akm_i_mode to _akm_option(options, ["init", "initialization"], "farthest")
         if akm_i_explicit is nothing and is_list(akm_i_mode) then
             set akm_i_explicit to akm_i_mode
