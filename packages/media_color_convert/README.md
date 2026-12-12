@@ -164,6 +164,7 @@ rb test tests/media_color_convert_slice3_gap_test.rbl
 rb test tests/media_color_convert_edge_test.rbl
 rb test tests/media_color_convert_slice3_edge_test.rbl
 rb test tests/media_color_convert_edgecases_test.rbl
+rb test tests/media_color_convert_slice3_hardening2_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -195,4 +196,9 @@ position-by-position non-hex digit rejection, short-field precedence over long
 aliases with failure paths, signed-zero and whole-float formatting anchors,
 per-channel sRGB linearization thresholds, monotonic contrast against black,
 predicate/converter agreement across mutated hex text, mixed-type triple
-classification, and positional HSL-vs-RGB validator semantics.
+classification, and positional HSL-vs-RGB validator semantics. The 9
+hardening2 tests add per-position Unicode case-fold rejection, equal-channel
+RGB tie hue anchors, sub-degree HSL sector-boundary stability, nibble-position
+hex encoding, HSL lightness-extreme luminance/contrast pins, internal hex
+mutation agreement, wrapped HSL list acceptance, and whole-float HSL boundary
+checks.

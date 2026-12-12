@@ -70,7 +70,21 @@ module media_color_convert
     end
 
     to _mcc_hex_digit(character)
-        give back text.index_of(HEX_DIGITS, lowercase(character))
+        if length(character) is not 1 then
+            give back nothing
+        end
+        set mcc_folded to lowercase(character)
+        if length(mcc_folded) is not 1 then
+            give back nothing
+        end
+        set mcc_index to text.index_of(HEX_DIGITS, mcc_folded)
+        if mcc_index is nothing then
+            give back nothing
+        end
+        if mcc_index < 0 or mcc_index > 15 then
+            give back nothing
+        end
+        give back mcc_index
     end
 
     to _mcc_make_rgb(red, green, blue)
