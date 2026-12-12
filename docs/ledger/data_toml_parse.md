@@ -420,3 +420,28 @@ previously passing assertion changed.
 - `rb test tests/data_toml_parse_bom_structure_extra_test.rbl`: 8/8 passing.
 - `bash ops-core/verify.sh data_toml_parse`: exit 0 (30 test files, all pass).
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# data_toml_parse — BOM prefix semantics lock (pkg-fix-330)
+
+Scope: keep diffs 2226–2228 green while locking down the exact-prefix nature of
+leading-BOM stripping. No public API, return shape, source behaviour, or
+previously passing assertion changed.
+
+## Changes
+
+- `tests/data_toml_parse_bom_prefix_semantics_test.rbl` — 6 canonical Redblue
+  tests proving that only the source-leading BOM is removed: BOM characters
+  inside basic, literal, and multiline strings and inside quoted keys survive
+  parsing and stringify round-trips; doubled or misplaced BOMs (including a BOM
+  after a newline and a truncated BOM in an unterminated string) stay invalid;
+  and a BOM before a comment followed by CRLF tables keeps the document
+  reachable through `toml_get` and `toml_table_keys`.
+- No source change was needed: the existing `_dtp_strip_leading_bom` /
+  `_dtp_strip_text_prefix` / `_dtp_strip_leading_bom_bytes` path already
+  implements one exact leading-prefix removal for all three reported forms.
+
+## Verification
+
+- `rb test tests/data_toml_parse_bom_prefix_semantics_test.rbl`: 6/6 passing.
+- `bash ops-core/verify.sh data_toml_parse`: exit 0, all test files pass.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

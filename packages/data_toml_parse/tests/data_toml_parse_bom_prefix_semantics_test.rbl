@@ -1,0 +1,68 @@
+test "fix 330 BOM stripping preserves BOM characters inside basic string values"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set mark to "\uFEFF"
+    set doc to T.parse_toml(bom + "a = \"" + mark + "x\"\nb = \"" + mark + "\"\n")
+    expect T.toml_get(doc, "a") to be mark + "x"
+    expect T.toml_get(doc, "b") to be mark
+    set again to T.parse_toml(T.toml_stringify(doc))
+    expect T.toml_get(again, "a") to be mark + "x"
+    expect T.toml_get(again, "b") to be mark
+end
+
+test "fix 330 BOM stripping preserves BOM characters inside literal strings"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set mark to "\uFEFF"
+    set doc to T.parse_toml(bom + "a = '" + mark + "x'\n")
+    expect T.toml_get(doc, "a") to be mark + "x"
+    set again to T.parse_toml(T.toml_stringify(doc))
+    expect T.toml_get(again, "a") to be mark + "x"
+end
+
+test "fix 330 BOM stripping preserves BOM characters inside multiline strings"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set mark to "\uFEFF"
+    set doc to T.parse_toml(bom + "a = \"\"\"" + mark + "x\"\"\"\nb = '''" + mark + "y'''\n")
+    expect T.toml_get(doc, "a") to be mark + "x"
+    expect T.toml_get(doc, "b") to be mark + "y"
+end
+
+test "fix 330 BOM stripping preserves BOM characters inside quoted keys"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set mark to "\uFEFF"
+    set doc to T.parse_toml(bom + "\"" + mark + "k\" = 2\n")
+    expect T.toml_table_keys(doc) to be [mark + "k"]
+    expect T.toml_get(doc, mark + "k") to be 2
+end
+
+test "fix 330 BOM stripping only removes one prefix and keeps later BOM invalid"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set mark to "\uFEFF"
+    set bad_sources to [mark + bom + "a = 1\n", bom + mark + "a = 1\n", bom + "a = 1\n" + mark, bom + "a = \"" + mark]
+    set all_rejected to yes
+    for each source in bad_sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "fix 330 BOM before a comment-only document stays empty and values remain reachable"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "  # leading comment\n[db]\r\nport = 5432\r\n")
+    expect T.toml_table_keys(doc) to be ["db"]
+    expect T.toml_table_keys(doc, "db") to be ["port"]
+    expect T.toml_get(doc, "db.port") to be 5432
+end
