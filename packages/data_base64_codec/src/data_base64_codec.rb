@@ -31,7 +31,16 @@ module data_base64_codec
         give back nothing
     end
     to _b64_is_byte(value)
+        if value is yes or value is no then
+            give back no
+        end
         if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
             give back no
         end
         if value is not math.floor(value) then
@@ -441,7 +450,16 @@ module data_base64_codec
         give back _b64_validate(value, yes)
     end
     to _b64_size(value)
+        if value is yes or value is no then
+            _b64_fail("byte count must be a whole number")
+        end
         if not is_number(value) then
+            _b64_fail("byte count must be a whole number")
+        end
+        if value is not value then
+            _b64_fail("byte count must be a whole number")
+        end
+        if value - value is not 0 then
             _b64_fail("byte count must be a whole number")
         end
         if value is not math.floor(value) then
