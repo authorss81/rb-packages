@@ -220,3 +220,8 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   empty and equal-rate inputs, parameter-specific ragged-frame errors, channel
   downmix averaging invariants across source widths, and duration independence
   from sample magnitudes.
+- `media_audio_resample_slice3_edgecases_round2_test.rbl` — extreme frame
+  downsampling collapse, non-numeric trailing frames, minimal sinc radius,
+  fractional frame-sinc radius rejection, uneven frame downmix grouping,
+  fractional source-width rejection on empty input, sub-unity duration rates,
+  and trailing empty-frame duration rejection.
