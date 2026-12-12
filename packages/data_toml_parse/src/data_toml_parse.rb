@@ -1974,7 +1974,7 @@ module data_toml_parse
                 give back bytes.text(bb_rest)
             end
         end
-        give back value
+        give back nothing
     end
 
     to _dtp_strip_text_prefix(value, prefix)
@@ -1986,13 +1986,17 @@ module data_toml_parse
     end
 
     to _dtp_strip_leading_bom(value)
+        set bom_bytes_stripped to _dtp_strip_leading_bom_bytes(value)
+        if bom_bytes_stripped is not nothing then
+            give back bom_bytes_stripped
+        end
         for each bom_prefix in [DTP_UTF8_BOM, DTP_CODEPOINT_BOM, DTP_RAW_BOM]
             set bom_stripped to _dtp_strip_text_prefix(value, bom_prefix)
             if bom_stripped is not nothing then
                 give back bom_stripped
             end
         end
-        give back _dtp_strip_leading_bom_bytes(value)
+        give back value
     end
 
     to parse_toml(source)
