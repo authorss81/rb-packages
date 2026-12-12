@@ -174,3 +174,26 @@ New `tests/cli_ansi_color_slice3_csi_final_contract_test.rbl` (7 tests) covers:
 
 Verification remains `ops-core/verify.sh cli_ansi_color target-repo` exiting
 `0` with all 15 test files passing.
+
+## Fourth hardening pass: remaining per-function edge gaps
+
+New `tests/cli_ansi_color_slice3_gaps_test.rbl` (9 tests) adds direct coverage
+for the remaining per-public-function gaps without modifying any earlier test:
+
+- `colorize` rejects embedded NUL, ESC, DEL and other control bytes in colour
+  names while still trimming ordinary whitespace separators;
+- `strip_ansi` aborts C1 CSI at NUL/DEL without swallowing the C0/DEL byte and
+  handles C1 SS3 finals and truncation;
+- `hex_to_ansi` rejects interior controls and resolves nested/text background
+  switches including `nothing`, `false`, `0` and `NO`;
+- `style_bold`, `bold` and `dim` preserve multiline, tab and CRLF payloads
+  verbatim and compose with `reset`;
+- `fg_rgb` rejects truncated text hex and honours the documented record/hex
+  precedence;
+- `supports_color` treats fractional, missing and negative tty hints as
+  disabled, accepts textual `TRUE`, and trims newline-suffixed `TERM`;
+- `reset` is a single isolated reset sequence under stripping and measurement;
+- `visible_len` counts preserved C0 controls and returns zero for reset and
+  CSI-only input.
+
+All 16 test files now pass individually and through the package test sweep.
