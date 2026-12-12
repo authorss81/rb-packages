@@ -980,6 +980,56 @@ module net_uri_parse
         set nup_fmt_query to parts.query
         set nup_fmt_fragment to parts.fragment
 
+        if nup_fmt_scheme is not nothing and not is_text(nup_fmt_scheme) then
+            refuse("scheme must be text in URI record")
+        end
+        if nup_fmt_authority is not nothing and not is_text(nup_fmt_authority) then
+            refuse("authority must be text in URI record")
+        end
+        if nup_fmt_userinfo is not nothing and not is_text(nup_fmt_userinfo) then
+            refuse("userinfo must be text in URI record")
+        end
+        if nup_fmt_username is not nothing and not is_text(nup_fmt_username) then
+            refuse("username must be text in URI record")
+        end
+        if nup_fmt_password is not nothing and not is_text(nup_fmt_password) then
+            refuse("password must be text in URI record")
+        end
+        if nup_fmt_host is not nothing and not is_text(nup_fmt_host) then
+            refuse("host must be text in URI record")
+        end
+        if nup_fmt_path is not nothing and not is_text(nup_fmt_path) then
+            refuse("path must be text in URI record")
+        end
+        if nup_fmt_query is not nothing and not is_text(nup_fmt_query) then
+            refuse("query must be text in URI record")
+        end
+        if nup_fmt_fragment is not nothing and not is_text(nup_fmt_fragment) then
+            refuse("fragment must be text in URI record")
+        end
+
+        if nup_fmt_userinfo is not nothing then
+            validate_percent_encoding(nup_fmt_userinfo, "userinfo")
+        end
+        if nup_fmt_username is not nothing then
+            validate_percent_encoding(nup_fmt_username, "userinfo")
+        end
+        if nup_fmt_password is not nothing then
+            validate_percent_encoding(nup_fmt_password, "userinfo")
+        end
+        if nup_fmt_host is not nothing then
+            validate_host(nup_fmt_host)
+        end
+        if nup_fmt_path is not nothing then
+            validate_percent_encoding(nup_fmt_path, "path")
+        end
+        if nup_fmt_query is not nothing then
+            validate_percent_encoding(nup_fmt_query, "query")
+        end
+        if nup_fmt_fragment is not nothing then
+            validate_percent_encoding(nup_fmt_fragment, "fragment")
+        end
+
         if nup_fmt_scheme is not nothing and to_text(nup_fmt_scheme) is not "" then
             if not is_scheme(to_text(nup_fmt_scheme)) then
                 refuse("invalid scheme in URI record")
@@ -1199,6 +1249,9 @@ module net_uri_parse
             if nup_vqr_byte is less than 32 or nup_vqr_byte is 32 or nup_vqr_byte is 127 then
                 refuse("invalid raw character in query")
             else if nup_vqr_byte is less than 128 then
+                if nup_vqr_byte is not 35 and is_forbidden_ascii_byte(nup_vqr_byte, "query") then
+                    refuse("invalid raw character in query")
+                end
                 set nup_vqr_index to nup_vqr_index + 1
             else
                 set nup_vqr_decoded to utf8_code_point_at(nup_vqr_data, nup_vqr_index)

@@ -1,0 +1,159 @@
+test "net_uri_parse requeue2: parse handles escaped delimiters in IPv6 zones and ports"
+    import net_uri_parse as U
+
+    set uri to U.parse_uri("http://us%3Aer:p%40ss@[fe80::1%25en%3A0]:080/x%23y?q=%3F#f%23g")
+    expect uri.username to be "us%3Aer"
+    expect uri.password to be "p%40ss"
+    expect uri.host to be "[fe80::1%25en%3a0]"
+    expect uri.port to be 80
+    expect uri.path to be "/x%23y"
+    expect uri.query to be "q=%3F"
+    expect uri.fragment to be "f%23g"
+    expect uri.href to be "http://us%3Aer:p%40ss@[fe80::1%25en%3a0]:80/x%23y?q=%3F#f%23g"
+
+    set bads to [
+        "http://h:%38%30/",
+        "http://[::1]:%38%30/",
+        "http://[::1%25en%3A0]x/",
+        "http://[::1%25en%3G0]/"
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            U.parse_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse requeue2: normalize canonicalizes mixed escapes and rejects non-text record fields"
+    import net_uri_parse as U
+
+    expect U.normalize_uri("HTTP://h/a/%2e%2e/b/./c%7e?q=%7e%2f#%41%2f") to be "http://h/b/c~?q=~%2F#A%2F"
+    set once to U.normalize_uri("HTTP://h/a/%2e%2e/b/./c%7e?q=%7e%2f#%41%2f")
+    expect U.normalize_uri(once) to be once
+
+    set bads to [
+        {scheme: "http", host: "h", path: 42},
+        {scheme: "http", host: "h", query: 1},
+        {scheme: "http", host: "h", fragment: yes},
+        {scheme: "http", host: 42, path: "/"},
+        {scheme: "http", userinfo: 42, host: "h", path: "/"},
+        {scheme: "http", username: no, host: "h", path: "/"},
+        {scheme: "http", password: [], host: "h", path: "/"},
+        {scheme: "http", authority: 42, path: "/"},
+        {scheme: 42, host: "h", path: "/"}
+    ]
+    for each record in bads
+        set caught to no
+        try
+            U.normalize_uri(record)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse requeue2: join handles empty-authority references and escaped credentials"
+    import net_uri_parse as U
+
+    expect U.join_uri("//h/a?q#f", "") to be "//h/a?q"
+    expect U.join_uri("//h/a", "#f") to be "//h/a#f"
+    expect U.join_uri("//h/a?q", "?") to be "//h/a?"
+    expect U.join_uri("http://h/a", "///x") to be "http:///x"
+    expect U.join_uri("http://h/a", "//") to be "http://"
+    expect U.join_uri("http://u:p@h/a/b", "//%75:%70@[::1]:080/c/../d") to be "http://%75:%70@[::1]:80/d"
+
+    set bads to [
+        ["http://h/a", "//[::1]x/"],
+        ["http://h/a", "//h:080x/"],
+        ["http://h/a", "//h:65536/"]
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            U.join_uri(bad[0], bad[1])
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse requeue2: query_pairs rejects raw unsafe bytes but keeps literal query delimiters"
+    import net_uri_parse as U
+
+    set lt to bytes.text([60])
+    set gt to bytes.text([62])
+    set bs to bytes.text([92])
+    set caret to bytes.text([94])
+    set bt to bytes.text([96])
+    set ob to bytes.text([123])
+    set cb to bytes.text([125])
+    set pipe to bytes.text([124])
+    set os to bytes.text([91])
+    set cs to bytes.text([93])
+
+    set bads to [
+        "a=" + lt,
+        "a=" + gt,
+        "a=" + bs,
+        "a=" + caret,
+        "a=" + bt,
+        "a=" + ob + "x" + cb,
+        "a=" + pipe,
+        "a=" + os + "x" + cs,
+        "a=" + cs
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            U.query_pairs(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    expect U.query_pairs("a=#?;,@:/") to be [["a", "#?;,@:/"]]
+    set decoded to "<>" + bs + caret + bt + ob + cb + pipe + os + cs
+    expect U.query_pairs("a=%3C%3E%5C%5E%60%7B%7D%7C%5B%5D") to be [["a", decoded]]
+end
+
+test "net_uri_parse requeue2: format_uri rejects non-text and malformed components"
+    import net_uri_parse as U
+
+    set good to {scheme: "HTTP", username: "u", password: "p", userinfo: "ignored", host: "[FE80::1%25ETH0]", port: "080", path: "/a%2fb", query: "q=%7e", fragment: "%41"}
+    expect U.format_uri(good) to be "http://u:p@[FE80::1%25ETH0]:080/a%2fb?q=%7e#%41"
+
+    set bads to [
+        {scheme: "http", host: "h", path: 42},
+        {scheme: "http", host: "h", query: yes},
+        {scheme: "http", host: "h", fragment: []},
+        {scheme: "http", host: 42, path: "/"},
+        {scheme: "http", authority: 42, path: "/"},
+        {scheme: "http", userinfo: 42, host: "h", path: "/"},
+        {scheme: 42, host: "h", path: "/"},
+        {scheme: "http", host: "h h", path: "/"},
+        {scheme: "http", host: "[::1", path: "/"},
+        {scheme: "http", userinfo: "u@v", host: "h", path: "/"},
+        {scheme: "http", username: "u@v", host: "h", path: "/"},
+        {scheme: "http", password: "p@v", host: "h", path: "/"},
+        {scheme: "http", host: "h", path: "/a b"},
+        {scheme: "http", host: "h", query: "a=%zz"},
+        {scheme: "http", host: "h", fragment: "%"},
+        {scheme: "http", host: "h", fragment: "a#b"}
+    ]
+    for each record in bads
+        set caught to no
+        try
+            U.format_uri(record)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
