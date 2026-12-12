@@ -4,7 +4,7 @@
   "description": "Pure Redblue string distance metrics for fuzzy search: Levenshtein, Damerau-Levenshtein, Jaro-Winkler, Hamming, and normalized distance.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/ai_edit_distance.rb",
+  "main": "src/ai_edit_distance.rbl",
   "concept_id": "ai_ai_edit_distance",
   "keywords": [
     "redblue",
