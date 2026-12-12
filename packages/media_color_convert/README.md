@@ -169,6 +169,7 @@ rb test tests/media_color_convert_slice3_final_test.rbl
 rb test tests/media_color_convert_slice3_hardening3_test.rbl
 rb test tests/media_color_convert_slice3_hardening4_test.rbl
 rb test tests/media_color_convert_slice3_per_function_edge_test.rbl
+rb test tests/media_color_convert_slice3_edge_contract_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -218,3 +219,8 @@ hex encoding per position, per-nibble sRGB luminance coefficients,
 identical-color contrast identity plus a primary symmetry matrix, punctuation
 and control injection at every hex digit, HSL list/record classification
 distinctions, and extreme-lightness HSL validator coverage.
+The 9 Slice 3 contract tests add byte-order-mark rejection, exact output
+record key/channel shape checks, malformed HSL-record failure paths for
+`rgb_to_hex`, `relative_luminance`, and `contrast_ratio`, short-field
+precedence failures, hue-range guarantees, long-alias numeric-string
+rejection, and form-independent luminance/contrast equivalence.

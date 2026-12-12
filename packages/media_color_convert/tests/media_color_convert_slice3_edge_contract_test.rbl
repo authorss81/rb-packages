@@ -1,0 +1,231 @@
+test "media_color_convert slice3 contract: hex_to_rgb rejects byte-order marks and returns a three-key integer record"
+    import media_color_convert to C
+    set bad to ["\uFEFF#abc", "#abc\uFEFF", "\uFEFF0Xabc", "0xabc\uFEFF", "\uFEFF#aabbcc", "#aabbcc\uFEFF"]
+    for each value in bad
+        set rejected to no
+        try
+            C.hex_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_hex_color(value) to be no
+    end
+
+    set parsed to C.hex_to_rgb("\u00a00XAbC\u00a0")
+    set names to keys(parsed)
+    expect length(names) to be 3
+    expect "r" is in names to be yes
+    expect "g" is in names to be yes
+    expect "b" is in names to be yes
+    expect parsed.r to be 170
+    expect parsed.g to be 187
+    expect parsed.b to be 204
+    expect math.floor(parsed.r) to be parsed.r
+    expect math.floor(parsed.g) to be parsed.g
+    expect math.floor(parsed.b) to be parsed.b
+end
+
+test "media_color_convert slice3 contract: rgb_to_hex rejects malformed HSL records and always emits canonical lowercase hex"
+    import media_color_convert to C
+    set bad to [{h: 0, s: 101, l: 50}, {h: 0, s: 50, l: -1}, {h: 0, s: 50, l: 100.0001}, {hue: 0, saturation: 50, lightness: 100.0001}]
+    for each value in bad
+        set rejected to no
+        try
+            C.rgb_to_hex(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_color(value) to be no
+    end
+
+    expect C.rgb_to_hex({h: 0, s: 100, l: 50, alpha: 0}) to be "#ff0000"
+    expect C.rgb_to_hex({hue: 0, saturation: 100, lightness: 50, note: "x"}) to be "#ff0000"
+
+    set digits to "0123456789abcdef"
+    set samples to [C.rgb_to_hex(0, 0, 0), C.rgb_to_hex(18, 52, 86), C.rgb_to_hex(255, 255, 255)]
+    for each value in samples
+        expect length(value) to be 7
+        expect starts_with(value, "#") to be yes
+        set index to 1
+        while index < 7
+            expect text.index_of(digits, text.slice(value, index, 1)) is not nothing to be yes
+            set index to index + 1
+        end
+    end
+end
+
+test "media_color_convert slice3 contract: rgb_to_hsl keeps short RGB precedence and reports hue inside one turn"
+    import media_color_convert to C
+    set bad_precedence to {r: 300, g: 0, b: 0, red: 255, green: 0, blue: 0}
+    set rejected to no
+    try
+        C.rgb_to_hsl(bad_precedence)
+    catch err
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect C.is_color(bad_precedence) to be no
+
+    set long_ok to {red: 255, green: 0, blue: 0, h: [1], s: 50, l: 50}
+    set from_long to C.rgb_to_hsl(long_ok)
+    expect from_long.h to be 0
+    expect math.abs(from_long.s - 100) is less than 0.000000001 to be yes
+    expect math.abs(from_long.l - 50) is less than 0.000000001 to be yes
+
+    set names to keys(from_long)
+    expect length(names) to be 3
+    expect "h" is in names to be yes
+    expect "s" is in names to be yes
+    expect "l" is in names to be yes
+
+    set ties to ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff"]
+    for each value in ties
+        set hsl to C.rgb_to_hsl(value)
+        expect hsl.h >= 0 to be yes
+        expect hsl.h < 360 to be yes
+        expect math.floor(hsl.h) to be hsl.h
+    end
+end
+
+test "media_color_convert slice3 contract: hsl_to_rgb rejects numeric strings in long aliases and rounds to integer channels"
+    import media_color_convert to C
+    set bad to [{hue: "0", saturation: 50, lightness: 50}, {hue: 0, saturation: "50", lightness: 50}, {hue: 0, saturation: 50, lightness: "50"}]
+    for each value in bad
+        set rejected to no
+        try
+            C.hsl_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_hsl_color(value) to be no
+    end
+
+    set parsed to C.hsl_to_rgb({hue: -0.0, saturation: 100.0, lightness: 50.0})
+    expect parsed.r to be 255
+    expect parsed.g to be 0
+    expect parsed.b to be 0
+    set names to keys(parsed)
+    expect length(names) to be 3
+    expect "r" is in names to be yes
+    expect "g" is in names to be yes
+    expect "b" is in names to be yes
+
+    set fractional to C.hsl_to_rgb({h: 30, s: 33.3, l: 66.7})
+    expect math.floor(fractional.r) to be fractional.r
+    expect math.floor(fractional.g) to be fractional.g
+    expect math.floor(fractional.b) to be fractional.b
+    expect fractional.r >= 0 to be yes
+    expect fractional.r <= 255 to be yes
+end
+
+test "media_color_convert slice3 contract: relative_luminance rejects bad HSL records and agrees across equivalent forms"
+    import media_color_convert to C
+    set bad to [{h: 0, s: 101, l: 50}, {h: 0, s: 50, l: -1}, {hue: 0, saturation: 50, lightness: 100.0001}, {h: [0], s: 50, l: 50}]
+    for each value in bad
+        set rejected to no
+        try
+            C.relative_luminance(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+
+    set hex to "#123456"
+    set rgb to C.hex_to_rgb(hex)
+    set hsl to C.rgb_to_hsl(hex)
+    set base to C.relative_luminance(hex)
+    expect math.abs(C.relative_luminance({r: rgb.r, g: rgb.g, b: rgb.b, alpha: 0.5}) - base) is less than 0.000000000000001 to be yes
+    expect math.abs(C.relative_luminance({red: rgb.r, green: rgb.g, blue: rgb.b, note: nothing}) - base) is less than 0.000000000000001 to be yes
+    expect math.abs(C.relative_luminance({h: hsl.h, s: hsl.s, l: hsl.l, alpha: 0}) - base) is less than 0.000000000000001 to be yes
+    expect C.relative_luminance({r: 255, g: 255, b: 255, h: -999, s: -999, l: -999}) to be 1
+end
+
+test "media_color_convert slice3 contract: contrast_ratio rejects bad HSL records on either side and is form-independent"
+    import media_color_convert to C
+    set bad to [{h: 0, s: 101, l: 50}, {hue: 0, saturation: 50, lightness: -1}, {h: 0, s: -0.0001, l: 50}]
+    for each value in bad
+        set rejected to no
+        try
+            C.contrast_ratio(value, "#ffffff")
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        set rejected to no
+        try
+            C.contrast_ratio("#ffffff", value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+
+    set first_hex to "#336699"
+    set second_hex to "#ffffff"
+    set base to C.contrast_ratio(first_hex, second_hex)
+    set rgb to C.hex_to_rgb(first_hex)
+    set hsl to C.rgb_to_hsl(first_hex)
+    set forms to [rgb, [rgb.r, rgb.g, rgb.b], {red: rgb.r, green: rgb.g, blue: rgb.b}, {h: hsl.h, s: hsl.s, l: hsl.l}, {hue: hsl.h, saturation: hsl.s, lightness: hsl.l}]
+    for each form in forms
+        expect math.abs(C.contrast_ratio(form, second_hex) - base) is less than 0.000000000000001 to be yes
+        expect math.abs(C.contrast_ratio(second_hex, form) - base) is less than 0.000000000000001 to be yes
+    end
+    expect C.contrast_ratio("#000", "#fff") to be 21
+end
+
+test "media_color_convert slice3 contract: is_hex_color rejects byte-order marks and repeated or crossed prefixes"
+    import media_color_convert to C
+    set bad to ["\uFEFF#abc", "#abc\uFEFF", "\uFEFF0Xabc", "0x0Xabc", "0X0xabc", "#0Xabc", "0X#abc", "0x#aabbcc", "##aabbcc"]
+    for each value in bad
+        expect C.is_hex_color(value) to be no
+        set rejected to no
+        try
+            C.hex_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+
+    set corpus to [bad, [nothing, yes, no, 0, 1.5, "", " ", "#", "0x", {}, [1, 2, 3], {r: 1, g: 2, b: 3}]]
+    set failures to 0
+    for each group in corpus
+        for each value in group
+            set result to C.is_hex_color(value)
+            if result is not yes and result is not no then
+                set failures to failures + 1
+            end
+        end
+    end
+    expect failures to be 0
+end
+
+test "media_color_convert slice3 contract: is_color rejects byte-order marks and malformed RGB aliases without raising"
+    import media_color_convert to C
+    expect C.is_color("\uFEFF#abc") to be no
+    expect C.is_color("#abc\uFEFF") to be no
+    expect C.is_color({red: 300, green: 0, blue: 0, h: 0, s: 50, l: 50}) to be no
+    expect C.is_color({r: 255, g: 0, b: 0, red: 1, green: 2, blue: 3}) to be yes
+    expect C.is_color({red: 255, green: 0, blue: 0, h: [1], s: 50, l: 50}) to be yes
+    expect C.is_color([255, 0, 0, 0]) to be no
+    expect C.is_color(-0.0, 0.0, 0.0) to be yes
+    expect C.is_color(255.0, 0.0, 0.0) to be yes
+    expect C.is_color(255.0000001, 0, 0) to be no
+end
+
+test "media_color_convert slice3 contract: is_hsl_color rejects numeric strings and byte-order marks while accepting aliases with extras"
+    import media_color_convert to C
+    expect C.is_hsl_color("0", 50, 50) to be no
+    expect C.is_hsl_color({hue: "0", saturation: 50, lightness: 50}) to be no
+    expect C.is_hsl_color({h: 0, s: "50", l: 50}) to be no
+    expect C.is_hsl_color([0, 50, "50"]) to be no
+    expect C.is_hsl_color("\uFEFF0,50,50") to be no
+    expect C.is_hsl_color({h: -0.0, s: 100.0, l: 50.0}) to be yes
+    expect C.is_hsl_color({hue: 0, saturation: 100, lightness: 50, alpha: 0, note: "x"}) to be yes
+    expect C.is_hsl_color([-0.0, 100.0, 50.0]) to be yes
+    expect C.is_hsl_color({h: 0, s: yes, l: 50}) to be no
+end
