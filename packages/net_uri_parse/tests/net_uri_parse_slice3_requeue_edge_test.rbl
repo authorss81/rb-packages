@@ -1,0 +1,129 @@
+test "net_uri_parse requeue edge: parse handles unusual hosts and port boundaries"
+    import net_uri_parse as U
+
+    expect U.parse_uri("//h:").href to be "//h"
+    expect U.parse_uri("//@").href to be "//@"
+    expect U.parse_uri("http://Ex!$&'()*+,;=AMPLE.com/").host to be "ex!$&'()*+,;=ample.com"
+    expect U.parse_uri("http://[FE80::1%25EN%2D0]:000/").host to be "[fe80::1%25en%2d0]"
+    expect U.parse_uri("http://[FE80::1%25EN%2D0]:000/").port to be 0
+    expect U.parse_uri("http://h:00000065535/").port to be 65535
+
+    set bads to [
+        "http://h:00000065536/",
+        "http://[::1]:00000065536/",
+        "http://[::ffff:192.168.001.1]/",
+        "http://[v1.a b]/",
+        "http://h/a" + bytes.text([127])
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            U.parse_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse requeue edge: normalize validates records and folds mixed paths"
+    import net_uri_parse as U
+
+    expect U.normalize_uri("HTTP://[FE80::1%25EN%2D0]:080/a/%2E/b/../c") to be "http://[fe80::1%25en%2d0]/a/c"
+    expect U.normalize_uri("http://h//../x") to be "http://h/x"
+    expect U.normalize_uri("HTTP://h/%2E%2E//x") to be "http://h//x"
+
+    set bad_records to [
+        {scheme: "1bad", host: "h", path: "/"},
+        {scheme: "a/b", host: "h", path: "/"},
+        {scheme: "http", host: "h", port: 65536, path: "/"},
+        {scheme: "http", host: "h", port: "80x", path: "/"}
+    ]
+    for each record in bad_records
+        set caught to no
+        try
+            U.normalize_uri(record)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse requeue edge: join preserves encoded dots and rejects malformed bases"
+    import net_uri_parse as U
+
+    expect U.join_uri("http://h/a/b", "%2E%2E/c") to be "http://h/a/%2E%2E/c"
+    expect U.join_uri("http://h/a/b", "g/..././h") to be "http://h/a/g/.../h"
+    expect U.join_uri("http://h/a/b", "?%2E=%2E#%2E") to be "http://h/a/b?%2E=%2E#%2E"
+    expect U.join_uri("http://[FE80::1%25ETH0]:8080/a/b", "#f") to be "http://[fe80::1%25eth0]:8080/a/b#f"
+
+    set bad_bases to [
+        "http://[v1.]/a",
+        "http://u%zz@h/"
+    ]
+    for each bad in bad_bases
+        set caught to no
+        try
+            U.join_uri(bad, "b")
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse requeue edge: query_pairs rejects raw controls but decodes escapes"
+    import net_uri_parse as U
+
+    set raw_bads to [
+        "a=b c",
+        "a=\t",
+        "a=" + bytes.text([10]),
+        "a=" + bytes.text([127]),
+        "a=" + bytes.text([194, 160]),
+        "a=" + bytes.text([239, 191, 190])
+    ]
+    for each bad in raw_bads
+        set caught to no
+        try
+            U.query_pairs(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    expect U.query_pairs("café=ü&emoji=😀") to be [["café", "ü"], ["emoji", "😀"]]
+    set space to bytes.text([32])
+    set tab to bytes.text([9])
+    set del to bytes.text([127])
+    set nul to bytes.text([0])
+    expect U.query_pairs("a=%20%09%7F%00") to be [["a", space + tab + del + nul]]
+end
+
+test "net_uri_parse requeue edge: format_uri rejects invalid schemes and ports"
+    import net_uri_parse as U
+
+    expect U.format_uri({scheme: "HTTP", host: "h", port: "00080", path: "/"}) to be "http://h:00080/"
+    expect U.format_uri({scheme: "http", host: "h", port: 65535, path: "/"}) to be "http://h:65535/"
+
+    set bad_records to [
+        {scheme: "1bad", path: "/"},
+        {scheme: "a/b", path: "/"},
+        {scheme: "a b", path: "/"},
+        {scheme: "http", host: "h", port: 65536, path: "/"},
+        {scheme: "http", host: "h", port: -1, path: "/"},
+        {scheme: "http", host: "h", port: "80x", path: "/"},
+        {scheme: "http", host: "h", port: "", path: "/"}
+    ]
+    for each record in bad_records
+        set caught to no
+        try
+            U.format_uri(record)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end

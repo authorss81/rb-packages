@@ -980,6 +980,20 @@ module net_uri_parse
         set nup_fmt_query to parts.query
         set nup_fmt_fragment to parts.fragment
 
+        if nup_fmt_scheme is not nothing and to_text(nup_fmt_scheme) is not "" then
+            if not is_scheme(to_text(nup_fmt_scheme)) then
+                refuse("invalid scheme in URI record")
+            end
+        end
+
+        if nup_fmt_port is not nothing then
+            set nup_fmt_port_text to to_text(nup_fmt_port)
+            if nup_fmt_port_text is "" then
+                refuse("port cannot be empty")
+            end
+            parse_port(nup_fmt_port_text)
+        end
+
         set nup_fmt_output to ""
 
         set nup_fmt_has_scheme to no
@@ -1176,6 +1190,30 @@ module net_uri_parse
         give back collections.namedtuple(nup_record_names, nup_record_values)
     end
 
+    to validate_query_raw(value)
+        set nup_vqr_data to bytes.from_text(value)
+        set nup_vqr_index to 0
+        set nup_vqr_total to length(nup_vqr_data)
+        while nup_vqr_index is less than nup_vqr_total
+            set nup_vqr_byte to nup_vqr_data[nup_vqr_index]
+            if nup_vqr_byte is less than 32 or nup_vqr_byte is 32 or nup_vqr_byte is 127 then
+                refuse("invalid raw character in query")
+            else if nup_vqr_byte is less than 128 then
+                set nup_vqr_index to nup_vqr_index + 1
+            else
+                set nup_vqr_decoded to utf8_code_point_at(nup_vqr_data, nup_vqr_index)
+                if nup_vqr_decoded[2] is no then
+                    refuse("invalid UTF-8 in query")
+                end
+                if is_forbidden_code_point(nup_vqr_decoded[0]) then
+                    refuse("invalid character in query")
+                end
+                set nup_vqr_index to nup_vqr_decoded[1]
+            end
+        end
+        give back value
+    end
+
     to query_pairs(query)
         if query is nothing then
             give back []
@@ -1183,6 +1221,7 @@ module net_uri_parse
         if not is_text(query) then
             refuse("query_pairs expects a text query string")
         end
+        validate_query_raw(query)
 
         set nup_qp_text to query
         if starts_with(nup_qp_text, "?") then
