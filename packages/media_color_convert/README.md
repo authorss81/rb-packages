@@ -171,6 +171,7 @@ rb test tests/media_color_convert_slice3_hardening4_test.rbl
 rb test tests/media_color_convert_slice3_per_function_edge_test.rbl
 rb test tests/media_color_convert_slice3_edge_contract_test.rbl
 rb test tests/media_color_convert_slice3_hardening5_test.rbl
+rb test tests/media_color_convert_slice3_hardening6_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -232,3 +233,10 @@ formatter and WCAG API, exact identity contrast for wrapped equivalents,
 presence/absence of ASCII control characters in hex validation, signed-zero
 `is_color` classification vs. positional-HSL rejection, and wrapped/alias HSL
 validator boundary overflow.
+The 9 hardening6 tests add non-text/container rejection for `hex_to_rgb`,
+boolean/single-scalar/partial-arity failure paths for `rgb_to_hsl` and
+`hsl_to_rgb`, bare uppercase `0X` normalization across parsing, formatting,
+luminance, and validation, RGB-list forms for `relative_luminance` and
+`contrast_ratio`, missing/invalid second-argument contrast rejection, total
+`is_hex_color` behavior on containers, and boolean/scalar rejection for the
+color and HSL predicates alongside negative-fractional hue wrapping.
