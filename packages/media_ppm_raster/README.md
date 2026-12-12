@@ -182,6 +182,7 @@ rb test tests/media_ppm_raster_slice4_final_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_novel_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_fresh_edges_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
+rb test tests/media_ppm_raster_slice4_requeue_edges_test.rbl
 ```
 
 The original suite covers default and colored buffers, every color form, single
@@ -235,6 +236,8 @@ batches on a maximum-width canvas, a maximum-width fill through the fast path,
 y-major line exactness at the coordinate cap, numeric-handle export rejection,
 the inclusive negative coordinate cap on reads, maximum-dimension readers,
 non-text delete handles, and clearing a maximum-width canvas.
+
+The requeue-edge suite adds one new scenario per exported function: whole-valued floating dimensions, channels, coordinates, and endpoints accepted exactly; validation before a zero-area fill no-op; a detached `get_pixel` result; minimal handle-only borrowed records for readers and deletion; whitespace-only handles on export; and handles that never return after a registry clear.
 
 The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all

@@ -1,0 +1,139 @@
+// Requeued Slice 4 edge/failure coverage for media_ppm_raster.
+//
+// These extend (never replace) the existing suites with one additional edge or
+// failure scenario per exported function: whole-valued floating dimensions,
+// channels, and coordinates accepted exactly; validation before a zero-area
+// fill no-op; a detached get_pixel result; minimal handle-only borrowed records
+// for readers and deletion; whitespace-only handles on export; and handles that
+// never come back after a registry clear.
+
+test "requeue: new_buffer accepts whole-valued floating dimensions and background channels"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set canvas to M.new_buffer(2.0, 3.0, [1.0, 2.0, 3.0])
+    expect M.buffer_width(canvas) to be 2
+    expect M.buffer_height(canvas) to be 3
+    expect length(canvas.pixels) to be 18
+    expect M.get_pixel(canvas, 1, 2) to be {r: 1, g: 2, b: 3}
+    expect M.to_ppm(canvas) to be "P3\n2 3\n255\n1 2 3 1 2 3\n1 2 3 1 2 3\n1 2 3 1 2 3\n"
+end
+
+test "requeue: set_pixel accepts a record with whole-valued floating channels"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set canvas to M.new_buffer(2, 1)
+    set canvas to M.set_pixel(canvas, 0, 0, {r: 255.0, g: 128.0, b: 0.0})
+    expect M.get_pixel(canvas, 0, 0) to be {r: 255, g: 128, b: 0}
+    expect M.get_pixel(canvas, 1, 0) to be {r: 0, g: 0, b: 0}
+end
+
+test "requeue: set_pixels accepts whole-valued floating coordinates in list and record entries"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set canvas to M.new_buffer(3, 2)
+    set canvas to M.set_pixels(canvas, [[0.0, 0.0, [9, 8, 7]], {x: 2.0, y: 1.0, color: "#010203"}])
+    expect M.get_pixel(canvas, 0, 0) to be {r: 9, g: 8, b: 7}
+    expect M.get_pixel(canvas, 2, 1) to be {r: 1, g: 2, b: 3}
+    expect M.get_pixel(canvas, 1, 0) to be {r: 0, g: 0, b: 0}
+end
+
+test "requeue: fill_rect validates the color even when the rectangle has zero area"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set canvas to M.new_buffer(2, 2)
+    set rejected to no
+    try
+        M.fill_rect(canvas, 0, 0, 0, 2, [1, 2])
+    catch error of Runtime
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect M.to_ppm(canvas) to be "P3\n2 2\n255\n0 0 0 0 0 0\n0 0 0 0 0 0\n"
+end
+
+test "requeue: draw_line accepts whole-valued floating endpoints and rasterizes them exactly"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set canvas to M.new_buffer(3, 2)
+    set canvas to M.draw_line(canvas, 0.0, 0.0, 2.0, 1.0, [4, 5, 6])
+    expect M.get_pixel(canvas, 0, 0) to be {r: 4, g: 5, b: 6}
+    expect M.get_pixel(canvas, 2, 1) to be {r: 4, g: 5, b: 6}
+    expect M.get_pixel(canvas, 1, 0) to be {r: 4, g: 5, b: 6}
+end
+
+test "requeue: get_pixel returns a detached record that cannot mutate the canvas"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set canvas to M.new_buffer(1, 1, [10, 20, 30])
+    set pixel to M.get_pixel(canvas, 0, 0)
+    set pixel.r to 200
+    set pixel.g to 200
+    set pixel.b to 200
+    expect M.get_pixel(canvas, 0, 0) to be {r: 10, g: 20, b: 30}
+    expect M.to_ppm(canvas) to be "P3\n1 1\n255\n10 20 30\n"
+end
+
+test "requeue: buffer_width accepts a minimal borrowed record with only a handle"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set canvas to M.new_buffer(7, 2)
+    expect M.buffer_width({handle: canvas.handle}) to be 7
+end
+
+test "requeue: buffer_height accepts a minimal borrowed record with only a handle"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set canvas to M.new_buffer(2, 9)
+    expect M.buffer_height({handle: canvas.handle}) to be 9
+end
+
+test "requeue: to_ppm rejects a whitespace-only handle without exporting text"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set rejected to no
+    set message to ""
+    try
+        M.to_ppm({handle: "   "})
+    catch error of Runtime
+        set rejected to yes
+        set message to to_text(error)
+    end
+    expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
+end
+
+test "requeue: delete_buffer accepts a minimal handle-only record and leaves peers alive"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set first to M.new_buffer(1, 1, [1, 2, 3])
+    set second to M.new_buffer(1, 1, [4, 5, 6])
+    set removed to M.delete_buffer({handle: first.handle})
+    expect removed to be nothing
+    set stale_rejected to no
+    try
+        M.get_pixel(first, 0, 0)
+    catch error of Runtime
+        set stale_rejected to yes
+    end
+    expect stale_rejected to be yes
+    expect M.get_pixel(second, 0, 0) to be {r: 4, g: 5, b: 6}
+end
+
+test "requeue: clear_buffers never revives an old handle or reuses its surface"
+    import media_ppm_raster to M
+    M.clear_buffers()
+    set old to M.new_buffer(1, 1, [7, 8, 9])
+    set old_handle to old.handle
+    M.clear_buffers()
+    set fresh to M.new_buffer(1, 1, [10, 11, 12])
+    expect fresh.handle is old_handle to be no
+    set stale_rejected to no
+    try
+        M.buffer_height({handle: old_handle})
+    catch error of Runtime
+        set stale_rejected to yes
+    end
+    expect stale_rejected to be yes
+    expect M.get_pixel(fresh, 0, 0) to be {r: 10, g: 11, b: 12}
+    M.clear_buffers()
+end
