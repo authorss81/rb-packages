@@ -16,6 +16,12 @@ module ai_kmeans
         assert(no, "ai_kmeans: " + reason)
         give back nothing
     end
+    to _akm_check_extra(first, second, third)
+        if first is not nothing or second is not nothing or third is not nothing then
+            _akm_fail("unexpected extra argument")
+        end
+        give back nothing
+    end
     to _akm_is_finite_number(value)
         if not is_number(value) then
             give back no
@@ -243,7 +249,8 @@ module ai_kmeans
         end
         give back akm_no_number
     end
-    to euclidean_dist(first, second)
+    to euclidean_dist(first, second, akm_ed_extra1, akm_ed_extra2, akm_ed_extra3)
+        _akm_check_extra(akm_ed_extra1, akm_ed_extra2, akm_ed_extra3)
         set akm_ed_first to _akm_vector(first, "first vector")
         set akm_ed_second to _akm_vector(second, "second vector")
         if length(akm_ed_first) is not length(akm_ed_second) then
@@ -289,7 +296,8 @@ module ai_kmeans
         end
         give back akm_ed_result
     end
-    to assign_cluster(point, centroids)
+    to assign_cluster(point, centroids, akm_ac_extra1, akm_ac_extra2, akm_ac_extra3)
+        _akm_check_extra(akm_ac_extra1, akm_ac_extra2, akm_ac_extra3)
         set akm_ac_point to _akm_vector(point, "point")
         set akm_ac_centroids to _akm_centroids(centroids, length(akm_ac_point), "centroids")
         set akm_ac_best to 0
@@ -305,10 +313,12 @@ module ai_kmeans
         end
         give back akm_ac_best
     end
-    to assign_cluster_reversed(centroids, point)
+    to assign_cluster_reversed(centroids, point, akm_acr_extra1, akm_acr_extra2, akm_acr_extra3)
+        _akm_check_extra(akm_acr_extra1, akm_acr_extra2, akm_acr_extra3)
         give back assign_cluster(point, centroids)
     end
-    to assign_clusters(points, centroids)
+    to assign_clusters(points, centroids, akm_acs_extra1, akm_acs_extra2, akm_acs_extra3)
+        _akm_check_extra(akm_acs_extra1, akm_acs_extra2, akm_acs_extra3)
         set akm_acs_points to _akm_points(points)
         set akm_acs_centroids to _akm_centroids(centroids, length(akm_acs_points[0]), "centroids")
         set akm_acs_out to []
@@ -508,7 +518,8 @@ module ai_kmeans
         end
         give back yes
     end
-    to compute_centroids(points, first, second, third)
+    to compute_centroids(points, first, second, third, akm_cc_extra1, akm_cc_extra2, akm_cc_extra3)
+        _akm_check_extra(akm_cc_extra1, akm_cc_extra2, akm_cc_extra3)
         set akm_cc_points to _akm_points(points)
         set akm_cc_dim to length(akm_cc_points[0])
         set akm_cc_assignments to nothing
@@ -601,7 +612,8 @@ module ai_kmeans
         end
         give back akm_cc_out
     end
-    to inertia(points, first, second)
+    to inertia(points, first, second, akm_in_extra1, akm_in_extra2, akm_in_extra3)
+        _akm_check_extra(akm_in_extra1, akm_in_extra2, akm_in_extra3)
         set akm_in_points to _akm_points(points)
         set akm_in_dim to length(akm_in_points[0])
         set akm_in_centroids to nothing
@@ -654,7 +666,8 @@ module ai_kmeans
         end
         give back akm_ms_max
     end
-    to kmeans_fit(points, k, options)
+    to kmeans_fit(points, k, options, akm_kf_extra1, akm_kf_extra2, akm_kf_extra3)
+        _akm_check_extra(akm_kf_extra1, akm_kf_extra2, akm_kf_extra3)
         set akm_kf_points to _akm_points(points)
         set akm_kf_k to _akm_k(k, length(akm_kf_points), "k")
         set akm_kf_options to _akm_options(options)
@@ -679,7 +692,8 @@ module ai_kmeans
         set akm_kf_score to inertia(akm_kf_points, akm_kf_centroids, akm_kf_assignments)
         give back {k: akm_kf_k, centroids: akm_kf_centroids, cluster_centers: _akm_copy_vectors(akm_kf_centroids), cluster_centers_: _akm_copy_vectors(akm_kf_centroids), assignments: akm_kf_assignments, labels: _akm_copy_numbers(akm_kf_assignments), labels_: _akm_copy_numbers(akm_kf_assignments), inertia: akm_kf_score, inertia_: akm_kf_score, iterations: akm_kf_iterations, n_iter: akm_kf_iterations, n_iter_: akm_kf_iterations, converged: akm_kf_converged}
     end
-    to predict(point, model)
+    to predict(point, model, akm_pr_extra1, akm_pr_extra2, akm_pr_extra3)
+        _akm_check_extra(akm_pr_extra1, akm_pr_extra2, akm_pr_extra3)
         if is_record(model) then
             if "centroids" is in keys(model) then
                 give back assign_cluster(point, model.centroids)
@@ -697,7 +711,8 @@ module ai_kmeans
         _akm_fail("predict requires a fitted model or a centroid list")
         give back nothing
     end
-    to silhouette_nearest(point, centroids)
+    to silhouette_nearest(point, centroids, akm_sn_extra1, akm_sn_extra2, akm_sn_extra3)
+        _akm_check_extra(akm_sn_extra1, akm_sn_extra2, akm_sn_extra3)
         set akm_sn_point to _akm_vector(point, "point")
         set akm_sn_centroids to _akm_centroids(centroids, length(akm_sn_point), "centroids")
         if length(akm_sn_centroids) < 2 then

@@ -1,0 +1,177 @@
+// Requeued Slice 3 requeue-2 hardening for ai_kmeans (pkg-ai-158).
+//
+// Each public entry point gets a fresh edge/failure case that the earlier
+// suites do not isolate. In particular, Redblue silently discards arguments
+// beyond a function's declared parameters, so the documented "unexpected extra
+// arguments fail" contract is exercised for every public function here.
+
+test "ai_kmeans requeue2: euclidean_dist bounds single-axis extremes and rejects extra arguments"
+    import ai_kmeans to K
+    set distance to K.euclidean_dist([8.0e307], [0 - 8.0e307])
+    expect K._akm_is_finite_number(distance) to be yes
+    expect distance > 1.5e308 to be yes
+
+    set caught to no
+    try
+        K.euclidean_dist([0], [0], 42)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.euclidean_dist([3, 4], [0, 0]) to be 5
+end
+
+test "ai_kmeans requeue2: assign_cluster rejects nested centroid coordinates and extra arguments"
+    import ai_kmeans to K
+    set nested_caught to no
+    set extra_caught to no
+    try
+        K.assign_cluster([0, 0], [[0, 0], [1, [2]]])
+    catch problem
+        set nested_caught to yes
+    end
+    try
+        K.assign_cluster([0, 0], [[0, 0], [10, 10]], 0)
+    catch problem
+        set extra_caught to yes
+    end
+    expect nested_caught to be yes
+    expect extra_caught to be yes
+    expect K.assign_cluster([9, 9], [[0, 0], [10, 10]]) to be 1
+end
+
+test "ai_kmeans requeue2: assign_cluster_reversed rejects empty centroids and extra arguments"
+    import ai_kmeans to K
+    set empty_caught to no
+    set extra_caught to no
+    try
+        K.assign_cluster_reversed([], [0, 0])
+    catch problem
+        set empty_caught to yes
+    end
+    try
+        K.assign_cluster_reversed([[0, 0]], [0, 0], 1)
+    catch problem
+        set extra_caught to yes
+    end
+    expect empty_caught to be yes
+    expect extra_caught to be yes
+    expect K.assign_cluster_reversed([[0, 0], [10, 10]], [1, 1]) to be 0
+end
+
+test "ai_kmeans requeue2: assign_clusters keeps lowest-index ties for one point and rejects extras"
+    import ai_kmeans to K
+    expect K.assign_clusters([[2, 3]], [[2, 3], [2, 3]]) to be [0]
+    set caught to no
+    try
+        K.assign_clusters([[0, 0]], [[0, 0]], 0)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.assign_clusters([[9, 9]], [[0, 0], [10, 10]]) to be [1]
+end
+
+test "ai_kmeans requeue2: compute_centroids accepts an explicit nothing previous slot and rejects extras"
+    import ai_kmeans to K
+    expect K.compute_centroids([[0, 0], [2, 0]], 2, [0, 1], nothing) to be [[0, 0], [2, 0]]
+    set caught to no
+    try
+        K.compute_centroids([[0, 0]], [0], 1, nothing, 99)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.compute_centroids([[0, 0], [2, 0]], [0, 0], 1) to be [[1, 0]]
+end
+
+test "ai_kmeans requeue2: inertia accepts negative-zero assignments and rejects extras"
+    import ai_kmeans to K
+    set points to [[0, 0], [2, 0]]
+    expect K.inertia(points, [0 - 0.0, 0 - 0.0], [[1, 0]]) to be 2
+    set caught to no
+    try
+        K.inertia(points, [[0, 0], [2, 0]], [0, 1], 42)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.inertia(points, [[0, 0], [2, 0]], [0, 1]) to be 0
+end
+
+test "ai_kmeans requeue2: kmeans_fit rejects an empty init list and extra arguments"
+    import ai_kmeans to K
+    set init_caught to no
+    set extra_caught to no
+    try
+        K.kmeans_fit([[0, 0], [1, 1]], 2, {init: []})
+    catch problem
+        set init_caught to yes
+    end
+    try
+        K.kmeans_fit([[0, 0]], 1, {}, 42)
+    catch problem
+        set extra_caught to yes
+    end
+    expect init_caught to be yes
+    expect extra_caught to be yes
+    set model to K.kmeans_fit([[0, 0], [10, 0]], 2)
+    expect model.inertia to be 0
+    expect model.converged to be yes
+end
+
+test "ai_kmeans requeue2: predict rejects a scalar centroids field before later aliases and extras"
+    import ai_kmeans to K
+    set field_caught to no
+    set extra_caught to no
+    try
+        K.predict([0, 0], {centroids: 42, cluster_centers: [[0, 0], [10, 10]]})
+    catch problem
+        set field_caught to yes
+    end
+    try
+        K.predict([0, 0], [[0, 0], [10, 10]], 7)
+    catch problem
+        set extra_caught to yes
+    end
+    expect field_caught to be yes
+    expect extra_caught to be yes
+    expect K.predict([9, 9], {cluster_centers: [[0, 0], [10, 10]]}) to be 1
+end
+
+test "ai_kmeans requeue2: silhouette_nearest handles the highest own index and rejects extras"
+    import ai_kmeans to K
+    set centroids to [[0, 0], [10, 0], [100, 0]]
+    expect K.silhouette_nearest([99, 0], centroids) to be 89
+    set caught to no
+    try
+        K.silhouette_nearest([0, 0], [[0, 0], [3, 4]], 42)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.silhouette_nearest([0, 0], [[0, 0], [3, 4]]) to be 5
+end
+
+test "ai_kmeans requeue2: extra-argument failures do not disturb a later large fit"
+    import ai_kmeans to K
+    set points to []
+    set index to 0
+    while index < 600
+        set points to push(points, [index % 20, math.floor(index / 20)])
+        set index to index + 1
+    end
+    set before to K.kmeans_fit(points, 4)
+    set caught to no
+    try
+        K.kmeans_fit(points, 4, {}, 99)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set after to K.kmeans_fit(points, 4)
+    expect after.centroids to be before.centroids
+    expect after.assignments to be before.assignments
+    expect after.inertia to be before.inertia
+    expect length(after.assignments) to be 600
+end
