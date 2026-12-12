@@ -208,6 +208,8 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue_test.r
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue4_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue5_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue6_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue7_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue8_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
