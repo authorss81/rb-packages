@@ -1,0 +1,147 @@
+// Slice-3 requeue-6 hardening: one additional edge/failure group per public
+// entry point (version, clamp_ratio, format_percent, render_bar, spinner_frame,
+// eta_label, format_progress). These cases exercise real infinities, the exact
+// frame-count boundary, the largest wide-glyph bar, exact binary fractions,
+// signed zero and spurious version arguments that earlier suites leave open.
+
+test "version ignores every spurious argument type and survives infinity failures"
+    import cli_progress_bar as P
+
+    expect P.version([1, 2]) to be "0.1.0"
+    expect P.version({noise: yes}) to be "0.1.0"
+    expect P.version("noise") to be "0.1.0"
+    expect P.version(1.5) to be "0.1.0"
+
+    set cpbq6_caught to no
+    try
+        P.clamp_ratio(1e400)
+    catch error of Runtime failure
+        set cpbq6_caught to yes
+    end
+    expect cpbq6_caught to be yes
+    expect P.version() to be "0.1.0"
+end
+
+test "clamp_ratio rejects actual infinities and preserves normal boundaries"
+    import cli_progress_bar as P
+
+    expect P.clamp_ratio(2.2250738585072014e-308) to be 2.2250738585072014e-308
+    expect P.clamp_ratio(2.225073858507201e-308) to be 2.225073858507201e-308
+    expect P.clamp_ratio(1.7976931348623157e308) to be 1.0
+    expect P.clamp_ratio(0 - 0.0) to be 0.0
+
+    set cpbq6_caught to no
+    try
+        P.clamp_ratio(1e400)
+    catch error of Runtime failure
+        set cpbq6_caught to yes
+    end
+    expect cpbq6_caught to be yes
+end
+
+test "format_percent rejects infinities and formats exact binary fractions"
+    import cli_progress_bar as P
+
+    expect P.format_percent(1 / 64, {ratio: yes, decimals: 20}) to be "1.56250000000000000000%"
+    expect P.format_percent(63 / 64, {ratio: yes, decimals: 20}) to be "98.43750000000000000000%"
+    expect P.format_percent(1 / 8, {ratio: yes, decimals: 0}) to be "13%"
+
+    set cpbq6_pct_caught to no
+    try
+        P.format_percent(1e400, {ratio: yes, decimals: 2})
+    catch error of Runtime failure
+        set cpbq6_pct_caught to yes
+    end
+    expect cpbq6_pct_caught to be yes
+
+    set cpbq6_clamped_caught to no
+    try
+        P.format_percent(1e400, {ratio: no, clamp: yes})
+    catch error of Runtime failure
+        set cpbq6_clamped_caught to yes
+    end
+    expect cpbq6_clamped_caught to be yes
+end
+
+test "render_bar rejects infinite progress and fills the largest wide bar"
+    import cli_progress_bar as P
+
+    set cpbq6_caught to no
+    try
+        P.render_bar(1e400, {width: 4})
+    catch error of Runtime failure
+        set cpbq6_caught to yes
+    end
+    expect cpbq6_caught to be yes
+
+    set cpbq6_full to P.render_bar(1, {width: 10000, fill: "界", left: "", right: ""})
+    expect length(cpbq6_full) to be 5000
+
+    set cpbq6_odd to P.render_bar(1, {width: 9999, fill: "界", left: "", right: ""})
+    expect length(cpbq6_odd) to be 5000
+    expect text.slice(cpbq6_odd, 4999, 1) to be " "
+end
+
+test "spinner_frame accepts exactly the frame cap and rejects infinite indexes"
+    import cli_progress_bar as P
+
+    set cpbq6_frames to []
+    set cpbq6_index to 0
+    while cpbq6_index < 10000
+        set cpbq6_frames to push(cpbq6_frames, "f" + to_text(cpbq6_index))
+        set cpbq6_index to cpbq6_index + 1
+    end
+    expect length(cpbq6_frames) to be 10000
+    expect P.spinner_frame(0, cpbq6_frames) to be "f0"
+    expect P.spinner_frame(9999, cpbq6_frames) to be "f9999"
+    expect P.spinner_frame(10000, cpbq6_frames) to be "f0"
+    expect P.spinner_frame(0 - 1, cpbq6_frames) to be "f9999"
+    expect P.spinner_frame(0 - 10000, cpbq6_frames) to be "f0"
+    expect length(cpbq6_frames) to be 10000
+
+    set cpbq6_caught to no
+    try
+        P.spinner_frame(1e400, cpbq6_frames)
+    catch error of Runtime failure
+        set cpbq6_caught to yes
+    end
+    expect cpbq6_caught to be yes
+end
+
+test "eta_label rejects infinities and rounds signed zero and halves"
+    import cli_progress_bar as P
+
+    expect P.eta_label(0 - 0.0, {}) to be "0s"
+    expect P.eta_label(0.5, {compact: yes}) to be "0:01"
+    expect P.eta_label(1.5, {unit_style: "long"}) to be "2 seconds"
+
+    set cpbq6_caught to no
+    try
+        P.eta_label(1e400, {})
+    catch error of Runtime failure
+        set cpbq6_caught to yes
+    end
+    expect cpbq6_caught to be yes
+end
+
+test "format_progress rejects infinite counts and normalizes signed zero"
+    import cli_progress_bar as P
+
+    expect P.format_progress(0 - 0.0, 4, {width: 2, show_percent: no}) to be "[--] 0/4"
+
+    set cpbq6_current_caught to no
+    try
+        P.format_progress(1e400, 4, {width: 2})
+    catch error of Runtime failure
+        set cpbq6_current_caught to yes
+    end
+    expect cpbq6_current_caught to be yes
+
+    set cpbq6_total_caught to no
+    try
+        P.format_progress(1, 1e400, {width: 2})
+    catch error of Runtime failure
+        set cpbq6_total_caught to yes
+    end
+    expect cpbq6_total_caught to be yes
+end
