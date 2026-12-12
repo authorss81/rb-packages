@@ -307,6 +307,44 @@ existing test, or source behavior was removed, renamed, or weakened.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
 
+## Slice 3 decimal-precision hardening (pkg-data-179 requeue)
+
+Scope: close a real numeric-coercion gap where decimal byte elements were
+converted to a binary float before checking integrality. Values such as
+`255.000000000000000001` round to `255.0` as a float and were wrongly accepted;
+they are fractional decimals and must be rejected. All previous APIs and tests
+remain unchanged.
+
+### Source changes
+
+- `_dup_try_number` now inspects `decimal.to_text(value)` before conversion.
+  Decimal values whose canonical text contains a decimal point are rejected as
+  non-integral, so exactness is decided from the decimal representation rather
+  than a lossy float round-trip. Exact whole decimals such as
+  `255.000000000000000000` and negative zero still normalize to their byte.
+- The canonical `.rbl` source and legacy `.rb` mirror remain byte-for-byte
+  identical.
+
+### Tests
+
+- Added `tests/data_uuid_parse_slice3_decimal_precision_test.rbl` (13 tests),
+  one new edge case per public function: `uuid_parse`, `uuid_format`,
+  `uuid_hex`, `uuid_format_upper`, `uuid_format_compact`,
+  `uuid_format_braced`, `uuid_format_urn`, `uuid_version`, `uuid_variant`,
+  `uuid_is_valid`, `uuid_equal`, `uuid_is_nil`, and `uuid_is_max` all reject
+  high-precision fractional decimals that round to an in-range byte while
+  accepting their exact whole-decimal counterparts.
+
+### Verification
+
+- `rb test tests/data_uuid_parse_slice3_decimal_precision_test.rbl`: 13/13
+  passing.
+- Full suite: 18 test files, 146 tests, all passing.
+- `rb lint` passes for both source files and the new test file.
+- README test list now includes the decimal-precision suite.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
+
 ## Attribution
 
 The text forms, version nibble, variant bit layout, nil UUID, and Max UUID

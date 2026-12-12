@@ -39,10 +39,23 @@ module data_uuid_parse
         if type_of(value) is "decimal" then
             set dup_tn_ok to yes
             set dup_tn_number to 0
+            set dup_tn_text to ""
             try
-                set dup_tn_number to decimal.to_number(value)
-            catch dup_tn_problem
+                set dup_tn_text to decimal.to_text(value)
+            catch dup_tn_text_problem
                 set dup_tn_ok to no
+            end
+            if dup_tn_ok is yes then
+                if text.index_of(dup_tn_text, ".") is not nothing then
+                    set dup_tn_ok to no
+                end
+            end
+            if dup_tn_ok is yes then
+                try
+                    set dup_tn_number to decimal.to_number(value)
+                catch dup_tn_problem
+                    set dup_tn_ok to no
+                end
             end
             if dup_tn_ok is no then
                 give back nothing
