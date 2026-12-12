@@ -1,0 +1,99 @@
+test "slice3 requeue2 parse_toml enforces the dotted-key depth boundary"
+    import data_toml_parse as T
+    set key_path to ""
+    set index to 0
+    while index < 1024
+        if index > 0 then
+            set key_path to key_path + "."
+        end
+        set key_path to key_path + "k"
+        set index to index + 1
+    end
+    set doc to T.parse_toml(key_path + " = 1\n")
+    set walk to []
+    set index to 0
+    while index < 1024
+        append("walk", "k")
+        set index to index + 1
+    end
+    expect T.toml_get(doc, walk) to be 1
+    set rejected to no
+    try
+        T.parse_toml(key_path + ".k = 1\n")
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+
+test "slice3 requeue2 parse_toml handles empty quoted keys inside inline tables"
+    import data_toml_parse as T
+    set lb to "{"
+    set rb to "}"
+    set doc to T.parse_toml("a = " + lb + " \"\" = 1, \"b.c\" = " + lb + " \"\" = 2 " + rb + " }\n")
+    expect T.toml_get(doc, ["a", ""]) to be 1
+    expect T.toml_get(doc, ["a", "b.c", ""]) to be 2
+    set rendered to T.toml_stringify(doc)
+    set again to T.parse_toml(rendered)
+    expect T.toml_get(again, ["a", "b.c", ""]) to be 2
+    expect T.toml_stringify(again) to be rendered
+    set rejected to no
+    try
+        T.parse_toml("a = " + lb + " b = " + lb + " \"\" = 1 " + rb + ", b.c = 2 }\n")
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+
+test "slice3 requeue2 toml_get reaches literal dotted subtables and rejects malformed indexes"
+    import data_toml_parse as T
+    set doc to T.parse_toml("[\"a.b\"]\nx = 1\n[[row]]\n\"c.d\" = 2\nn = 10\n[[row]]\n\"c.d\" = 3\nn = 20\n")
+    set sub to T.toml_get(doc, ["a.b"], nothing)
+    expect T.toml_get(sub, "x") to be 1
+    expect T.toml_get(sub, ["x"]) to be 1
+    expect T.toml_get(doc, ["row", 1, "c.d"]) to be 3
+    expect T.toml_get(doc, "row.01.n") to be 20
+    expect T.toml_get(doc, "row.+1.n", "fb") to be "fb"
+    expect T.toml_get(doc, "row. 1.n", "fb") to be "fb"
+    expect T.toml_get(doc, "row.1.5.n", "fb") to be "fb"
+    expect T.toml_get(doc, ["row", 2, "n"], "fb") to be "fb"
+end
+
+test "slice3 requeue2 toml_table_keys lists literal dotted and leading-zero indexed tables"
+    import data_toml_parse as T
+    set doc to T.parse_toml("\"scalar.with.dot\" = 5\n[\"a.b\"]\nx = 1\n[[row]]\n\"c.d\" = 2\nn = 10\n[[row]]\n\"c.d\" = 3\nn = 20\n")
+    expect T.toml_table_keys(doc, ["a.b"]) to be ["x"]
+    expect T.toml_table_keys(doc, "a.b") to be ["x"]
+    expect T.toml_table_keys(doc, "scalar.with.dot") to be []
+    expect T.toml_table_keys(doc, "row.01") to be ["c.d", "n"]
+    expect T.toml_table_keys(doc, ["row", 1]) to be ["c.d", "n"]
+    expect T.toml_table_keys(doc, ["row", 1, "c.d"]) to be []
+    expect T.toml_table_keys(doc, ["row", 1, "n"]) to be []
+    expect T.toml_table_keys(doc, ["row", 9]) to be []
+end
+
+test "slice3 requeue2 toml_stringify quotes delimiter keys and rejects opaque table-array values"
+    import data_toml_parse as T
+    set cr to bytes.text([13])
+    set bs to bytes.text([8])
+    set ff to bytes.text([12])
+    set names to ["a=b", "a,b", "a[b", "a]b", "a{b", "a}b", "a" + cr + "b", "a" + bs + "b", "a" + ff + "b"]
+    set values to ["v1", "v2", "v3", "v4", "v5", "v6", "v" + cr, "v" + bs, "v" + ff]
+    set record to collections.namedtuple(names, values)
+    set rendered to T.toml_stringify(record)
+    set again to T.parse_toml(rendered)
+    set index to 0
+    while index < length(names)
+        expect T.toml_get(again, [names[index]]) to be T.toml_get(record, [names[index]])
+        set index to index + 1
+    end
+    expect T.toml_stringify(again) to be rendered
+    set rejected to no
+    try
+        T.toml_stringify({a: [{b: collections.deque([1])}]})
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
