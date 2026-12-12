@@ -430,26 +430,6 @@ module net_arp_packet
         give back no
     end
 
-    to _npa_has_key(record, names)
-        if not is_record(record) then
-            give back no
-        end
-        set npa_hk_keys to keys(record)
-        set npa_hk_index to 0
-        while npa_hk_index < length(names)
-            set npa_hk_target to names[npa_hk_index]
-            set npa_hk_key_index to 0
-            while npa_hk_key_index < length(npa_hk_keys)
-                if npa_hk_keys[npa_hk_key_index] is npa_hk_target then
-                    give back yes
-                end
-                set npa_hk_key_index to npa_hk_key_index + 1
-            end
-            set npa_hk_index to npa_hk_index + 1
-        end
-        give back no
-    end
-
     to _npa_int_value(value, label, fallback)
         if value is nothing then
             give back fallback
@@ -1194,74 +1174,39 @@ module net_arp_packet
         give back _npa_list_equal(npa_g_sender, npa_g_target_value)
     end
 
-    to _npa_checksum_expected_ok(expected)
-        if expected is nothing then
-            give back yes
-        end
-        if not is_number(expected) then
-            give back no
-        end
-        if not _npa_whole(expected) then
-            give back no
-        end
-        if expected < 0 or expected > 65535 then
-            give back no
-        end
-        give back yes
-    end
-
-    to _npa_checksum_matches(actual, expected)
-        if not is_number(actual) or not is_number(expected) then
-            give back no
-        end
-        give back actual - expected is 0
-    end
-
-    to _npa_checksum_wrapper(value)
-        set npa_cw_names to ["bytes", "raw", "wire", "data", "payload"]
-        set npa_cw_index to 0
-        while npa_cw_index < length(npa_cw_names)
-            set npa_cw_name to npa_cw_names[npa_cw_index]
-            if _npa_has_key(value, [npa_cw_name]) then
-                give back {found: yes, value: _npa_field(value, npa_cw_name, nothing)}
-            end
-            set npa_cw_index to npa_cw_index + 1
-        end
-        give back {found: no, value: nothing}
-    end
-
     to checksum_valid(value, expected)
         if is_record(value) then
-            set npa_cv_wrapper to _npa_checksum_wrapper(value)
-            if npa_cv_wrapper.found is yes then
-                set npa_cv_data to _npa_bytes(npa_cv_wrapper.value, "checksum data")
-            else
-                if _npa_looks_arp_record(value) then
-                    if not _npa_checksum_expected_ok(expected) then
-                        give back no
-                    end
-                    give back yes
-                end
+            if _npa_looks_arp_record(value) then
+                give back yes
+            end
+            set npa_cv_record_bytes to _npa_field_any(value, ["bytes", "raw", "wire", "data", "payload"], nothing)
+            if npa_cv_record_bytes is nothing then
                 give back no
             end
-        else
-            if not is_list(value) and not is_text(value) then
-                give back no
-            end
-            set npa_cv_data to _npa_bytes(value, "checksum data")
+            set value to npa_cv_record_bytes
         end
+        if not is_list(value) and not is_text(value) then
+            give back no
+        end
+        set npa_cv_data to _npa_bytes(value, "checksum data")
         if not (expected is nothing) then
-            if not _npa_checksum_expected_ok(expected) then
+            if not is_number(expected) then
                 give back no
             end
-            if _npa_checksum_matches(_npa_checksum(npa_cv_data), expected) then
+            if not _npa_whole(expected) then
+                give back no
+            end
+            if expected < 0 or expected > 65535 then
+                give back no
+            end
+            if _npa_checksum(npa_cv_data) is expected then
                 give back yes
             end
             if length(npa_cv_data) >= 2 then
                 set npa_cv_stored to npa_cv_data[length(npa_cv_data) - 2] * 256 + npa_cv_data[length(npa_cv_data) - 1]
-                if _npa_checksum_matches(npa_cv_stored, expected) then
+                if npa_cv_stored is expected then
                     set npa_cv_without to _npa_slice(npa_cv_data, 0, length(npa_cv_data) - 2)
-                    if _npa_checksum_matches(_npa_checksum(npa_cv_without), npa_cv_stored) then
+                    if _npa_checksum(npa_cv_without) is npa_cv_stored then
                         give back yes
                     end
                 end
@@ -1305,9 +1250,6 @@ module net_arp_packet
             end
         end
         if _npa_is_arp_structure(npa_cv_data) then
-            give back yes
-        end
-        if expected is nothing and length(npa_cv_data) >= 2 and length(npa_cv_data) < NPA_ETH_HEADER_SIZE then
             give back yes
         end
         if length(npa_cv_data) < 2 then
