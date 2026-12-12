@@ -1,0 +1,100 @@
+test "slice3 pass2 hardening: levenshtein preserves interior NUL and astral edits"
+    import ai_edit_distance to D
+    expect D.levenshtein("ab\u0000cd", "ab\u0000ce") to be 1
+    expect D.levenshtein("a\u0000b", "a\u0000") to be 1
+    expect D.levenshtein("xyz", "xy\u0000z") to be 1
+    expect D.levenshtein("😀x😁", "😀y😁") to be 1
+    expect D.levenshtein("😀x😁", "😀x😁") to be 0
+    set aed_p2_lev_caught to no
+    set aed_p2_lev_message to ""
+    try
+        D.levenshtein("safe", {bad: "value"})
+    catch error of Runtime failure
+        set aed_p2_lev_caught to yes
+        set aed_p2_lev_message to failure.message
+    end
+    expect aed_p2_lev_caught to be yes
+    expect contains(aed_p2_lev_message, "second must be text") to be yes
+    expect D.levenshtein("ab\u0000cd", "ab\u0000ce") to be 1
+end
+test "slice3 pass2 hardening: damerau handles interleaved and multi-column transpositions"
+    import ai_edit_distance to D
+    expect D.damerau_levenshtein("a cat", "an act") to be 2
+    expect D.damerau_levenshtein("abcd", "cdab") to be 4
+    expect D.damerau_levenshtein("abdc", "dbca") to be 3
+    expect D.damerau_levenshtein("aabbcc", "bbaacc") to be 3
+    expect D.damerau_levenshtein("a\u0000b", "ab\u0000") to be 1
+    expect D.damerau_levenshtein("a cat", "an act") to be D.damerau_levenshtein("an act", "a cat")
+    set aed_p2_dl_caught to no
+    set aed_p2_dl_message to ""
+    try
+        D.damerau_levenshtein("safe", [])
+    catch error of Runtime failure
+        set aed_p2_dl_caught to yes
+        set aed_p2_dl_message to failure.message
+    end
+    expect aed_p2_dl_caught to be yes
+    expect contains(aed_p2_dl_message, "second must be text") to be yes
+    expect D.damerau_levenshtein("a cat", "an act") to be 2
+end
+test "slice3 pass2 hardening: jaro winkler handles mixed scripts and NUL prefixes"
+    import ai_edit_distance to D
+    expect math.abs(D.jaro_winkler("JONES", "JOHNSON") - 0.8323809523809523) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("test", "tset") - 0.925) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("a\u0000bc", "a\u0000bd") - 0.8833333333333334) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("😀😀x", "😀😀y") - 0.8222222222222222) < 0.000000001 to be yes
+    expect D.jaro_winkler("test", "test") to be 1
+    set aed_p2_jw_caught to no
+    set aed_p2_jw_message to ""
+    try
+        D.jaro_winkler("safe", nothing)
+    catch error of Runtime failure
+        set aed_p2_jw_caught to yes
+        set aed_p2_jw_message to failure.message
+    end
+    expect aed_p2_jw_caught to be yes
+    expect contains(aed_p2_jw_message, "second must be text") to be yes
+    expect math.abs(D.jaro_winkler("test", "tset") - 0.925) < 0.000000001 to be yes
+end
+test "slice3 pass2 hardening: hamming counts interior NUL and astral substitutions"
+    import ai_edit_distance to D
+    expect D.hamming("abcdefg", "abXdeYg") to be 2
+    expect math.abs(D.normalized_distance("abcdefg", "abXdeYg", "hamming") - (2 / 7)) < 0.000000001 to be yes
+    expect D.hamming("éx", "ex") to be 1
+    expect D.hamming("😀", "😁") to be 1
+    expect D.normalized_distance("😀", "😁", "hamming") to be 1
+    expect D.hamming("\u0000a\u0000", "\u0000b\u0000") to be 1
+    set aed_p2_h_caught to no
+    set aed_p2_h_message to ""
+    try
+        D.hamming("safe", {bad: "value"})
+    catch error of Runtime failure
+        set aed_p2_h_caught to yes
+        set aed_p2_h_message to failure.message
+    end
+    expect aed_p2_h_caught to be yes
+    expect contains(aed_p2_h_message, "second must be text") to be yes
+    expect D.hamming("abcdefg", "abXdeYg") to be 2
+end
+test "slice3 pass2 hardening: normalized distance uses the span and rejects newline aliases before identity"
+    import ai_edit_distance to D
+    expect math.abs(D.normalized_distance("ab", "abc") - (1 / 3)) < 0.000000001 to be yes
+    expect D.normalized_distance("ab", "abc") to be D.normalized_distance("abc", "ab")
+    expect math.abs(D.normalized_distance("ab", "abc", "damerau") - (1 / 3)) < 0.000000001 to be yes
+    expect math.abs(D.normalized_distance("ab", "abc", "jaro_winkler") - 0.0888888888888889) < 0.000000001 to be yes
+    expect math.abs(D.normalized_distance("éx", "ex", "hamming") - 0.5) < 0.000000001 to be yes
+    expect D.normalized_distance("😀", "😀", "hamming") to be 0
+    set aed_p2_nd_caught to no
+    set aed_p2_nd_message to ""
+    try
+        D.normalized_distance("same", "same", "hamming\n")
+    catch error of Runtime failure
+        set aed_p2_nd_caught to yes
+        set aed_p2_nd_message to failure.message
+    end
+    expect aed_p2_nd_caught to be yes
+    expect contains(aed_p2_nd_message, "unknown distance metric") to be yes
+    expect contains(aed_p2_nd_message, "\\n") to be yes
+    expect contains(aed_p2_nd_message, "\n") to be no
+    expect D.normalized_distance("same", "same", "hamming") to be 0
+end
