@@ -1,0 +1,134 @@
+// ai_kmeans Slice 3 requeue-3 additive hardening coverage.
+//
+// One new edge or failure scenario for every public function. These are
+// additive only: no existing test or public API is removed or changed.
+
+test "requeue3: euclidean_dist handles opposite-sign minimum subnormals"
+    import ai_kmeans to K
+    set tiny to 5.0e-324
+    set distance to K.euclidean_dist([0 - tiny, 0], [tiny, 0])
+    expect distance > 0 to be yes
+    expect K._akm_is_finite_number(distance) to be yes
+    expect math.abs(distance / tiny - 2) < 0.000000001 to be yes
+    expect K.euclidean_dist([tiny, 0], [0 - tiny, 0]) to be distance
+end
+
+test "requeue3: assign_cluster selects the nearest negative subnormal centroid"
+    import ai_kmeans to K
+    set centroids to [[0], [0 - 1.0e-300], [0 - 2.0e-300], [1.0e-300]]
+    expect K.assign_cluster([0 - 0.6e-300], centroids) to be 1
+    expect K.assign_cluster([0 - 1.6e-300], centroids) to be 2
+    expect K.assign_cluster([0 - 0.6e-300], [[0], [1.0e-300], [0 - 1.0e-300]]) to be 2
+    set caught to no
+    try
+        K.assign_cluster([0], {first: [0]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3: assign_cluster_reversed keeps the lowest index for negative subnormal ties"
+    import ai_kmeans to K
+    set centroids to [[0], [0 - 0.5e-300], [0 - 0.5e-300], [3.0e-300]]
+    expect K.assign_cluster_reversed(centroids, [0 - 0.5e-300]) to be 1
+    expect K.assign_cluster_reversed([[-1.0e300], [1.0e300], [42]], [42]) to be 2
+    set caught to no
+    try
+        K.assign_cluster_reversed({first: [0]}, [0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3: assign_clusters labels negative, zero, and subnormal points non-monotonically"
+    import ai_kmeans to K
+    set points to [[0 - 5], [0], [5], [1.0e-300], [0 - 1.0e-300]]
+    set centroids to [[0], [5], [0 - 5]]
+    expect K.assign_clusters(points, centroids) to be [2, 0, 1, 0, 0]
+    set caught to no
+    try
+        K.assign_clusters(points, [[0], {value: 5}])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3: compute_centroids keeps an odd alternating maximum mean finite"
+    import ai_kmeans to K
+    set big to 1.0e308
+    set centroids to K.compute_centroids([[big, 0], [0 - big, 0], [big, 0], [0 - big, 0], [big, 0]], [0, 0, 0, 0, 0], 1)
+    expect K._akm_is_finite_number(centroids[0][0]) to be yes
+    expect math.abs(centroids[0][0] / big - 0.2) < 0.000000001 to be yes
+    expect centroids[0][1] to be 0
+    set caught to no
+    try
+        K.compute_centroids([[0], [1]], [[0], [0]], 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3: inertia accepts an unused leading centroid with explicit assignments"
+    import ai_kmeans to K
+    set points to [[0], [2], [10]]
+    set centroids to [[99], [0], [10]]
+    expect K.inertia(points, centroids, [1, 1, 2]) to be 4
+    expect K.inertia(points, [1, 1, 2], centroids) to be 4
+    set caught to no
+    try
+        K.inertia(points, [], centroids)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3: kmeans_fit converges on the second update with zero tolerance"
+    import ai_kmeans to K
+    set model to K.kmeans_fit([[0], [4]], 1, {max_iterations: 2, tolerance: 0})
+    expect model.iterations to be 2
+    expect model.converged to be yes
+    expect model.centroids to be [[2]]
+    expect model.inertia to be 8
+    set caught to no
+    try
+        K.kmeans_fit([[0], [4]], 1, {init: {name: "first"}})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3: predict rejects nested-record centroid models"
+    import ai_kmeans to K
+    set caught to no
+    try
+        K.predict([0], {centroids: [{value: 0}, {value: 1}]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set valid to K.predict([0], {cluster_centers: [[0], [10]]})
+    expect valid to be 0
+end
+
+test "requeue3: silhouette_nearest handles negative subnormal centroids"
+    import ai_kmeans to K
+    set tiny to 1.0e-300
+    set centroids to [[0], [0 - tiny], [tiny], [0 - 2 * tiny]]
+    set distance to K.silhouette_nearest([0 - 0.9 * tiny], centroids)
+    expect K._akm_is_finite_number(distance) to be yes
+    expect distance > 0 to be yes
+    expect math.abs(distance / tiny - 0.9) < 0.000000001 to be yes
+    set caught to no
+    try
+        K.silhouette_nearest({value: 0}, centroids)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
