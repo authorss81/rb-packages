@@ -3,6 +3,7 @@ module media_ppm_raster
     constant MAX_PIXELS to 1000000
     constant MAX_COORDINATE to 16777216
     constant MAX_LINE_PRODUCT to 9007199254740992
+    constant MAX_LINE_SPAN to 33554432
     constant MAX_DIMENSION to 1000000
     constant MAX_BUFFERS to 4096
     constant MAX_BATCH_ENTRIES to 1000000
@@ -504,6 +505,33 @@ module media_ppm_raster
         give back _mpr_save(mpr_buffer)
     end
     to _mpr_line_offset(major, minor, step)
+        if not _mpr_is_whole(major) then
+            _mpr_fail("line major span must be a non-negative whole number")
+        end
+        if not _mpr_is_whole(minor) then
+            _mpr_fail("line minor span must be a non-negative whole number")
+        end
+        if not _mpr_is_whole(step) then
+            _mpr_fail("line step must be a non-negative whole number")
+        end
+        if major < 0 then
+            _mpr_fail("line major span must be a non-negative whole number")
+        end
+        if minor < 0 then
+            _mpr_fail("line minor span must be a non-negative whole number")
+        end
+        if step < 0 then
+            _mpr_fail("line step must be a non-negative whole number")
+        end
+        if major > MAX_LINE_SPAN then
+            _mpr_fail("line span is too large for exact integer interpolation")
+        end
+        if minor > MAX_LINE_SPAN then
+            _mpr_fail("line span is too large for exact integer interpolation")
+        end
+        if step > MAX_LINE_SPAN then
+            _mpr_fail("line span is too large for exact integer interpolation")
+        end
         if major <= 0 then
             give back 0
         end

@@ -40,8 +40,11 @@ Coordinates, rectangle origins, and rectangle extents are capped at
 16,777,216 (`2^24`) in absolute value. This keeps `2 * dy * step`, the Bresenham
 span arithmetic, below `2^53`, so every permitted line is interpolated exactly
 by the VM's finite-number arithmetic. Values outside the inclusive cap raise a
-package-prefixed error before any arithmetic. Clipping still accepts values well
-outside a small canvas, such as `-1000000` or `1000000`.
+package-prefixed error before any arithmetic. The line interpolation helper also
+validates that each major span, minor span, and step is a non-negative whole
+number no larger than twice the coordinate cap before it multiplies. Clipping
+still accepts values well outside a small canvas, such as `-1000000` or
+`1000000`.
 
 Buffers are live objects resolved by `handle`. The handle is unguessable, so a
 buffer record cannot be forged from another buffer's numeric `id`. A handle is
@@ -183,6 +186,7 @@ rb test tests/media_ppm_raster_slice4_novel_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_fresh_edges_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 rb test tests/media_ppm_raster_slice4_requeue_edges_test.rbl
+rb test tests/media_ppm_raster_slice4_hardening_gaps_test.rbl
 ```
 
 The original suite covers default and colored buffers, every color form, single
@@ -238,6 +242,8 @@ the inclusive negative coordinate cap on reads, maximum-dimension readers,
 non-text delete handles, and clearing a maximum-width canvas.
 
 The requeue-edge suite adds one new scenario per exported function: whole-valued floating dimensions, channels, coordinates, and endpoints accepted exactly; validation before a zero-area fill no-op; a detached `get_pixel` result; minimal handle-only borrowed records for readers and deletion; whitespace-only handles on export; and handles that never return after a registry clear.
+
+The hardening-gaps suite adds one more distinct scenario per exported function: fractional dimensions rejected without consuming ids, incomplete record and scalar colors rejected atomically, an empty batch still resolving its buffer, exact right and bottom rectangle boundaries treated as no-ops, a corner-crossing line with both endpoints outside, handle-less export records, non-numeric read coordinates, padded or dashless bearer handles, list-wrapped deletion arguments, registry reuse after a saturated clear, and direct rejection of malformed line-interpolation spans.
 
 The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all
