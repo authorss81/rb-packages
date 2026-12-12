@@ -704,6 +704,12 @@ module sys_which
         end
         give back {path: sw_rl_resolved_directory.path + SW_SLASH + target, depth: sw_rl_resolved_directory.depth}
     end
+    to _sw_target_spelling(link_path, target)
+        if _sw_char_at(target, 0, length(target)) is SW_SLASH then
+            give back _sw_normalize(target)
+        end
+        give back _sw_join(_sw_dirname(link_path), target)
+    end
     to _sw_entry_is_executable(entry, entries, depth)
         if depth > SW_MAX_SYMLINK_DEPTH then
             give back no
@@ -723,7 +729,7 @@ module sys_which
             if sw_ee_target.path is nothing then
                 give back no
             end
-            set sw_ee_target_entry to _sw_lookup(entries, sw_ee_target.path)
+            set sw_ee_target_entry to _sw_lookup_canonical(entries, sw_ee_target.path, _sw_target_spelling(entry.path, entry.target))
             if sw_ee_target_entry is nothing then
                 give back no
             end
