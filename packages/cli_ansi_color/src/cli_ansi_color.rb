@@ -681,10 +681,26 @@ module cli_ansi_color
     end
 
     to _env_is_whitespace_only(cfc_eiwo_value)
+        if cfc_eiwo_value is nothing then
+            give back yes
+        end
         if is_text(cfc_eiwo_value) then
             if cfc_eiwo_value is not "" and text.trim(cfc_eiwo_value) is "" then
                 give back yes
             end
+            give back no
+        end
+        if is_list(cfc_eiwo_value) then
+            if length(cfc_eiwo_value) is 0 then
+                give back yes
+            end
+            give back no
+        end
+        if is_record(cfc_eiwo_value) then
+            if length(keys(cfc_eiwo_value)) is 0 then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
