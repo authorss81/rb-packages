@@ -352,7 +352,12 @@ module data_toml_parse
         while gp_index is less than length(path)
             set gp_part to path[gp_index]
             if is_list(gp_current) then
-                if is_number(gp_part) or (text_index is yes and _dtp_is_digit_text(gp_part)) then
+                if type_of(gp_part) is "number" or (text_index is yes and _dtp_is_digit_text(gp_part)) then
+                    if type_of(gp_part) is "number" then
+                        if floor(gp_part) is not gp_part then
+                            give back nothing
+                        end
+                    end
                     set gp_position to _dtp_to_index(gp_part)
                     if gp_position is less than 0 then
                         give back nothing
@@ -363,6 +368,9 @@ module data_toml_parse
                     set gp_current to gp_current[gp_position]
                     set gp_index to gp_index + 1
                 else
+                    if not is_text(gp_part) then
+                        give back nothing
+                    end
                     if length(gp_current) is 0 then
                         give back nothing
                     end
@@ -2445,7 +2453,7 @@ module data_toml_parse
                         end
                     end
                 else
-                    set fv_out to fv_out + _dtp_quote_string(to_text(fv_value))
+                    _dtp_fail("cannot serialize a TOML value of type " + type_of(fv_value))
                 end
             end
         end
