@@ -235,9 +235,20 @@ was required in this requeue. The legacy `.rb` test mirror
 `tests/ai_kmeans_test.rb` is also preserved and passes. No existing test or
 source behavior was changed in this requeue.
 
+Added `tests/ai_kmeans_slice3_requeue7_per_function_test.rbl`,
+`tests/ai_kmeans_slice3_requeue8_edge_test.rbl`, and
+`tests/ai_kmeans_slice3_requeue9_edge_test.rbl` — nine additional per-function
+boundary cases each. Requeue 9 adds safe-integer Euclidean diagonals,
+point/centroid input immutability for assignment APIs, an overlong previous
+centroid list in inferred-k form, unused empty inertia centroids, `k` exactly at
+and above the safe whole-number ceiling, an empty model centroid vector for
+`predict`, and a lowest-other-centroid search below a middle silhouette own
+index. All pass against the existing hardened source; no source behavior was
+changed.
+
 ## Verification
 
-- `rb test` on all 24 `.rbl` test files: 352/352 passing, exit 0.
+- `rb test` on all 27 `.rbl` test files: 379/379 passing, exit 0.
 - `rb test packages/ai_kmeans/tests/ai_kmeans_test.rb`: 80/80 passing, exit 0.
 - `rb lint` passes for the canonical source, legacy source mirror, and the new
   test file.
