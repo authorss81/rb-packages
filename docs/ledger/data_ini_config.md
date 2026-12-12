@@ -162,3 +162,25 @@ upstream source code, FFI shims, or external processes.
 - `src/data_ini_config.rb` and `modules/data_ini_config.rb` remain byte-for-byte
   identical. All 19 test files pass, `rb lint` and `rb format --check` are
   clean, and no `[BLOCKED_BY_CORE]` items were needed.
+
+## Requeue5 Addendum
+
+- Added `tests/data_ini_config_slice3_requeue5_edge_test.rbl` with nine
+  additive probes, one per public function: comment-prefix precedence over an
+  identical delimiter plus embedded BOM text, record-valued root leaves in
+  `get_key`/`has_key`, malformed canonical roots and missing-root rejection in
+  `set_key`/`set_root_key`, non-text root replacement through `set_no_value`,
+  fractional `include_root` coercion and snapshot isolation in `sections`,
+  missing-order canonical rejection in `stringify`, and empty-section
+  introspection through `section_keys`.
+- Hardened `_ini_assert_canonical_shape` and wired it into `_ini_set_config_value`,
+  `set_key`, and `stringify`: a record tagged `kind: "ini_config"` that carries
+  at least two of the canonical `order`/`root`/`sections` fields must have a
+  valid list/record canonical shape. Previously a canonical-shaped record with
+  a non-record root or a missing root silently fell through the plain-record
+  conversion path and could lose data or be mutated inconsistently. Plain
+  records with no such structural fields keep their documented interpretation.
+- `src/data_ini_config.rb` and `modules/data_ini_config.rb` remain byte-for-byte
+  identical. `bash ops-core/verify.sh data_ini_config target-repo` reports
+  `[PASS] ... (21 test file(s))`, `rb lint` and `rb format --check` are clean,
+  and no `[BLOCKED_BY_CORE]` items were needed.

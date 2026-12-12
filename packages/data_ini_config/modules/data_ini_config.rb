@@ -203,6 +203,34 @@ module data_ini_config
         end
         give back yes
     end
+    to _ini_canonical_field_count(config)
+        set count to 0
+        for each field in ["order", "root", "sections"]
+            if field is in keys(config) then
+                set count to count + 1
+            end
+        end
+        give back count
+    end
+    to _ini_assert_canonical_shape(config)
+        if not is_record(config) then
+            give back nothing
+        end
+        set names to keys(config)
+        if not ("kind" is in names) then
+            give back nothing
+        end
+        if collections.field(config, "kind") is not INI_KIND then
+            give back nothing
+        end
+        if _ini_canonical_field_count(config) < 2 then
+            give back nothing
+        end
+        if not _ini_is_config(config) then
+            _ini_fail("malformed ini config: expected list order and record root/sections")
+        end
+        give back nothing
+    end
     to _ini_from_plain_record(_ini_fpr_config)
         set _ini_fpr_root to _ini_empty_record()
         set _ini_fpr_order to []
@@ -867,6 +895,7 @@ module data_ini_config
         if not is_record(config) then
             _ini_fail("set_key expects an ini config")
         end
+        _ini_assert_canonical_shape(config)
         set config to _ini_as_config(config)
         if "options" is in keys(config) then
             if not is_record(collections.field(config, "options")) then
@@ -935,6 +964,7 @@ module data_ini_config
         if not is_record(config) then
             _ini_fail("set_key expects an ini config")
         end
+        _ini_assert_canonical_shape(config)
         set config to _ini_as_config(config)
         if value is nothing and key is not nothing then
             if not is_text(key) then
@@ -1065,6 +1095,7 @@ module data_ini_config
         if not is_record(config) then
             _ini_fail("stringify expects an ini config")
         end
+        _ini_assert_canonical_shape(config)
         set config to _ini_as_config(config)
         if "options" is in keys(config) then
             if not is_record(collections.field(config, "options")) then
