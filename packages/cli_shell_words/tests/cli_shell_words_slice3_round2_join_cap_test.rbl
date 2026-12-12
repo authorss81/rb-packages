@@ -1,0 +1,31 @@
+// Round-two Slice 3 join-cap boundary for cli_shell_words.
+//
+// Additive coverage: a single safe word may use the entire output cap, but
+// adding a separator plus any second word must raise the documented error.
+
+test "slice3r2 join_command counts separators against the exact output cap"
+    import cli_shell_words as W
+    to csw3r2j_repeat(character, count)
+        set csw3r2j_piece to character
+        while length(csw3r2j_piece) < count
+            set csw3r2j_piece to csw3r2j_piece + csw3r2j_piece
+        end
+        give back text.slice(csw3r2j_piece, 0, count)
+    end
+    to csw3r2j_join_message(value)
+        try
+            W.join_command(value)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+
+    set csw3r2j_largest to csw3r2j_repeat("x", 1048576)
+    set csw3r2j_joined to W.join_command([csw3r2j_largest])
+    expect csw3r2j_joined to be csw3r2j_largest
+    expect length(bytes.from_text(csw3r2j_joined)) to be 1048576
+
+    expect contains(csw3r2j_join_message([csw3r2j_largest, ""]), "cli_shell_words: command must be at most 1048576 bytes") to be yes
+    expect contains(csw3r2j_join_message(["", csw3r2j_largest]), "cli_shell_words: command must be at most 1048576 bytes") to be yes
+end

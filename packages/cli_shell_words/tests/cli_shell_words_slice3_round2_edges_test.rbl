@@ -1,0 +1,110 @@
+// Round-two Slice 3 hardening for cli_shell_words.
+//
+// This file is additive: it preserves every existing test and public API.
+// It covers failure tails immediately after line continuations, the exact
+// quote-output boundary for arguments that only need wrapping, the join
+// output boundary with separators, and disjointness of the public character
+// sets. Each public function gets a case that earlier suites do not pin.
+
+test "slice3r2 split_command handles CRLF after a continuation and cont malformed tails"
+    import cli_shell_words as W
+    to csw3r2_split_message(value)
+        try
+            W.split_command(value)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+
+    expect W.split_command("\\\r\n") to be ["\r"]
+    expect W.split_command(" \\\r\n ") to be ["\r"]
+    expect W.split_command("a\\\n'b'") to be ["ab"]
+
+    expect contains(csw3r2_split_message("a\\\n'b"), "cli_shell_words: unterminated quote in command") to be yes
+    expect contains(csw3r2_split_message("a\\\n\\"), "cli_shell_words: dangling backslash at end of command") to be yes
+end
+
+test "slice3r2 quote_arg rejects wrapping that pushes an accepted input over the output cap"
+    import cli_shell_words as W
+    to csw3r2_repeat(character, count)
+        set csw3r2_piece to character
+        while length(csw3r2_piece) < count
+            set csw3r2_piece to csw3r2_piece + csw3r2_piece
+        end
+        give back text.slice(csw3r2_piece, 0, count)
+    end
+    to csw3r2_quote_message(value)
+        try
+            W.quote_arg(value)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+
+    set csw3r2_ok to " " + csw3r2_repeat("a", 1048573)
+    expect length(bytes.from_text(csw3r2_ok)) to be 1048574
+    set csw3r2_quoted to W.quote_arg(csw3r2_ok)
+    expect length(bytes.from_text(csw3r2_quoted)) to be 1048576
+    expect W.unquote_arg(csw3r2_quoted) to be csw3r2_ok
+
+    set csw3r2_over to " " + csw3r2_repeat("a", 1048574)
+    expect length(bytes.from_text(csw3r2_over)) to be 1048575
+    expect contains(csw3r2_quote_message(csw3r2_over), "cli_shell_words: quoted argument must be at most 1048576 bytes") to be yes
+
+    set csw3r2_max to " " + csw3r2_repeat("a", 1048575)
+    expect length(bytes.from_text(csw3r2_max)) to be 1048576
+    expect contains(csw3r2_quote_message(csw3r2_max), "cli_shell_words: quoted argument must be at most 1048576 bytes") to be yes
+end
+
+test "slice3r2 unquote_arg handles escaped CRLF and continuation malformed tails"
+    import cli_shell_words as W
+    to csw3r2_unquote_message(value)
+        try
+            W.unquote_arg(value)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+
+    expect W.unquote_arg("\\\r\n") to be "\r\n"
+    expect W.unquote_arg("a\\\n'b'") to be "ab"
+
+    expect contains(csw3r2_unquote_message("a\\\n'b"), "cli_shell_words: unterminated quote in argument") to be yes
+    expect contains(csw3r2_unquote_message("a\\\n\\"), "cli_shell_words: dangling backslash at end of argument") to be yes
+    expect contains(csw3r2_unquote_message("\"a\\\n"), "cli_shell_words: unterminated quote in argument") to be yes
+end
+
+test "slice3r2 version is stable, non-empty and NUL free"
+    import cli_shell_words as W
+    set csw3r2_version to W.version()
+    expect length(csw3r2_version) > 0 to be yes
+    expect contains(csw3r2_version, "\u0000") to be no
+    expect W.version() to be csw3r2_version
+    expect W.version() to be "0.1.0"
+end
+
+test "slice3r2 character_sets are disjoint and reusable across calls"
+    import cli_shell_words as W
+    set csw3r2_sets to W.character_sets()
+    set csw3r2_ws to csw3r2_sets.whitespace
+    set csw3r2_safe to csw3r2_sets.safe
+    expect length(csw3r2_ws) to be 4
+
+    for each csw3r2_char in [" ", "\t", "\n", "\r"]
+        expect contains(csw3r2_ws, csw3r2_char) to be yes
+        expect contains(csw3r2_safe, csw3r2_char) to be no
+    end
+
+    for each csw3r2_char in ["a", "Z", "0", "_", "@", "%", "+", "=", ":", ",", ".", "/", "-"]
+        expect contains(csw3r2_safe, csw3r2_char) to be yes
+        expect contains(csw3r2_ws, csw3r2_char) to be no
+        expect W.quote_arg(csw3r2_char) to be csw3r2_char
+    end
+
+    set csw3r2_again to W.character_sets()
+    expect csw3r2_again.whitespace to be csw3r2_ws
+    expect csw3r2_again.safe to be csw3r2_safe
+end
