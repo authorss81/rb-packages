@@ -254,3 +254,35 @@ Verification for this pass:
   (156 tests across all suites: 11 + 12 + 9 + 8 + 4 + 5 + 110, all passing.)
 - `rb test tests/net_uri_parse_slice3_final_test.rbl`: 8/8 passing, exit 0.
 - No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Requeued Slice 3 hardening pass
+
+The package was re-inspected after requeue; all existing source and test files
+were preserved. One additional canonical `.rbl` suite closes remaining coverage
+gaps across every public entry point:
+
+- `tests/net_uri_parse_slice3_requeue_test.rbl` (5 tests, exit 0):
+  - `parse_uri`: uppercase `V` IPvFuture markers, long hex versions, mixed-case
+    addresses, query/fragment nesting, and malformed uppercase IPvFuture
+    failures;
+  - `normalize_uri`: partial records with `path: nothing`, uppercase IPvFuture
+    with default ports, encoded dot segments in rootless scheme paths, and a
+    malformed percent escape in a record username;
+  - `join_uri`: absolute scheme references with dot segments, scheme-only and
+    fragment-only references, empty base paths, uppercase IPvFuture authorities,
+    and malformed IPvFuture rejection;
+  - `query_pairs`: percent-encoded reserved separators stay literal inside
+    decoded names/values, mixed-case escapes, and a malformed trailing escape
+    failure;
+  - `format_uri`: query-only, fragment-only, scheme with query/fragment, and
+    authority-free double-slash guards.
+
+Verification for this pass:
+
+- `bash ops-core/verify.sh net_uri_parse target-repo`: exit 0,
+  `[PASS] Package 'net_uri_parse' passed delta verification (11 test file(s)).`
+  (161 tests across all suites: 5 + 11 + 12 + 9 + 8 + 5 + 5 + 5 + 4 + 5 + 110,
+  all passing.)
+- `rb lint tests/net_uri_parse_slice3_requeue_test.rbl`: exit 0.
+- No source behavior change was required; all original tests remain unchanged.
+- No `[BLOCKED_BY_CORE]` items were encountered.
