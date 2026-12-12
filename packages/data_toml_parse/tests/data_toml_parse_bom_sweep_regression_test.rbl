@@ -1,0 +1,59 @@
+test "sweep diff 2226 leading BOM without trailing newline"
+    import data_toml_parse as T
+    set src to bytes.text([239, 187, 191, 97, 32, 61, 32, 49])
+    set doc to T.parse_toml(src)
+    expect T.toml_get(doc, "a") to be 1
+    expect T.toml_table_keys(doc, []) to be ["a"]
+end
+
+test "sweep diff 2227 leading BOM with trailing newline"
+    import data_toml_parse as T
+    set src to bytes.text([239, 187, 191, 97, 32, 61, 32, 49, 10])
+    set doc to T.parse_toml(src)
+    expect T.toml_get(doc, "a") to be 1
+    expect T.toml_table_keys(doc, []) to be ["a"]
+end
+
+test "sweep diff 2228 leading BOM with compact equals"
+    import data_toml_parse as T
+    set src to bytes.text([239, 187, 191, 97, 32, 61, 49])
+    set doc to T.parse_toml(src)
+    expect T.toml_get(doc, "a") to be 1
+    expect T.toml_table_keys(doc, []) to be ["a"]
+end
+
+test "leading BOM works before tables, arrays, and CRLF lines"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "[db]\r\nport = 5432\r\nhosts = [\"a\", \"b\"]\r\n")
+    expect T.toml_get(doc, "db.port") to be 5432
+    expect T.toml_get(doc, "db.hosts.1") to be "b"
+    expect T.toml_table_keys(doc, "db") to be ["port", "hosts"]
+end
+
+test "literal UTF-8 BOM-character and raw BOM-byte forms both parse"
+    import data_toml_parse as T
+    set codepoint_bom to "\uFEFF"
+    set raw_bom to "\u00ef\u00bb\u00bf"
+    expect T.toml_get(T.parse_toml(codepoint_bom + "a = 1"), "a") to be 1
+    expect T.toml_get(T.parse_toml(raw_bom + "a = 1\n"), "a") to be 1
+end
+
+test "a BOM is accepted only as the whole leading prefix"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set sources to [" " + bom + "a = 1\n", "\n" + bom + "a = 1\n", bom + bom + "a = 1\n", "a = 1\n" + bom]
+    set all_rejected to yes
+    for each source in sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
