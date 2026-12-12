@@ -723,7 +723,13 @@ module data_csv_table
         set dct_opts_extra to _dct_normalize_aliases(extra)
         if _dct_is_table(table) then
             if is_record(dct_opts_extra) then
-                give back _dct_merge_records(table.options, dct_opts_extra)
+                set dct_opts_merged to _dct_merge_records(table.options, dct_opts_extra)
+                if "has_header" is in keys(dct_opts_extra) then
+                    if not ("include_header" is in keys(dct_opts_extra)) then
+                        set dct_opts_merged to _dct_remove_record_key(dct_opts_merged, "include_header")
+                    end
+                end
+                give back dct_opts_merged
             end
             give back table.options
         end
@@ -731,6 +737,17 @@ module data_csv_table
             give back dct_opts_extra
         end
         give back collections.namedtuple([], [])
+    end
+    to _dct_remove_record_key(record, key_name)
+        set dct_remove_names to []
+        set dct_remove_values to []
+        for each dct_remove_name in keys(record)
+            if dct_remove_name is not key_name then
+                set dct_remove_names to push(dct_remove_names, dct_remove_name)
+                set dct_remove_values to push(dct_remove_values, collections.field(record, dct_remove_name))
+            end
+        end
+        give back collections.namedtuple(dct_remove_names, dct_remove_values)
     end
     to _dct_merge_records(base, extra)
         set dct_merge_names to []
