@@ -572,6 +572,13 @@ module data_csv_table
         for each dct_make_row in rows
             set dct_make_rows to push(dct_make_rows, _dct_text_row(dct_make_row))
         end
+        if settings.strict_width then
+            for each dct_make_check in dct_make_rows
+                if length(dct_make_check) is not length(dct_make_header) then
+                    _dct_fail("row width " + to_text(length(dct_make_check)) + " does not match header width " + to_text(length(dct_make_header)))
+                end
+            end
+        end
         give back {kind: DCT_KIND, version: DCT_VERSION, header: dct_make_header, headers: dct_make_header, columns: dct_make_header, names: dct_make_header, rows: dct_make_rows, data: dct_make_rows, index: _dct_make_index(dct_make_header), options: settings}
     end
     to _dct_generated_header(width)
