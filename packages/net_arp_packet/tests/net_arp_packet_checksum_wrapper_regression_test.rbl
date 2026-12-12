@@ -1,0 +1,121 @@
+// pkg-fix-331 regression pin for checksum_valid wrapper containers and
+// expected-operand totality. Extends the existing suites unchanged.
+
+test "pkg-fix-331 wrapper byte containers raise on invalid values"
+    import net_arp_packet
+    set bads to [nothing, 0, 123, yes, no, {}, 1.5, -1, 256]
+    for each bad in bads
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({bytes: bad})
+        catch bytes_error
+            set caught to yes
+        end
+        expect caught to be yes
+
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({raw: bad})
+        catch raw_error
+            set caught to yes
+        end
+        expect caught to be yes
+
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({wire: bad})
+        catch wire_error
+            set caught to yes
+        end
+        expect caught to be yes
+
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({data: bad})
+        catch data_error
+            set caught to yes
+        end
+        expect caught to be yes
+
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({payload: bad})
+        catch payload_error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    set caught_list to no
+    try
+        net_arp_packet.checksum_valid({bytes: [0, 1, 256]})
+    catch list_error
+        set caught_list to yes
+    end
+    expect caught_list to be yes
+
+    set caught_text to no
+    try
+        net_arp_packet.checksum_valid({raw: [0, "x"]})
+    catch text_error
+        set caught_text to yes
+    end
+    expect caught_text to be yes
+end
+
+test "pkg-fix-331 expected operand is total for every scalar form"
+    import net_arp_packet
+    set data to [1, 2, 3, 4]
+    expect net_arp_packet.checksum_valid(data, 64505) to be yes
+    expect net_arp_packet.checksum_valid(data, 64505.0) to be yes
+    expect net_arp_packet.checksum_valid(data, 64506) to be no
+    expect net_arp_packet.checksum_valid(data, 64505.5) to be no
+    expect net_arp_packet.checksum_valid(data, nothing) to be yes
+    expect net_arp_packet.checksum_valid(data, yes) to be no
+    expect net_arp_packet.checksum_valid(data, no) to be no
+    expect net_arp_packet.checksum_valid(data, {}) to be no
+    expect net_arp_packet.checksum_valid(data, [64505]) to be no
+    expect net_arp_packet.checksum_valid(data, "64505") to be no
+    expect net_arp_packet.checksum_valid(data, -1) to be no
+    expect net_arp_packet.checksum_valid(data, 65536) to be no
+end
+
+test "pkg-fix-331 wrapper validation precedes ARP-shaped shortcuts"
+    import net_arp_packet
+    set bads to [nothing, 123, yes, {}]
+    for each bad in bads
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({sender_ip: [10, 0, 0, 1], target_ip: [10, 0, 0, 1], bytes: bad})
+        catch mixed_error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect net_arp_packet.checksum_valid({sender_ip: [10, 0, 0, 1], target_ip: [10, 0, 0, 1]}) to be yes
+end
+
+test "pkg-fix-331 wrapper key presence wins over later aliases"
+    import net_arp_packet
+    set good to [1, 2, 3, 4]
+    set expected to 64505
+    expect net_arp_packet.checksum_valid({bytes: good, raw: nothing}, expected) to be yes
+    expect net_arp_packet.checksum_valid({raw: good, wire: 123}, expected) to be yes
+    expect net_arp_packet.checksum_valid({wire: good, payload: {}}, expected) to be yes
+
+    set caught to no
+    try
+        net_arp_packet.checksum_valid({bytes: nothing, raw: good}, expected)
+    catch primary_error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        net_arp_packet.checksum_valid({raw: 123, wire: good}, expected)
+    catch secondary_error
+        set caught to yes
+    end
+    expect caught to be yes
+end
