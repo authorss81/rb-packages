@@ -1,0 +1,104 @@
+// Slice 3 closeout: one novel edge/failure case per public metric.
+//
+// Purely additive. These assertions cover NUL-boundary moves, alternating
+// transposition runs, the zero-window single-character Jaro-Winkler path,
+// mixed astral/NUL Hamming positions, and normalized ratios built from those
+// same inputs. Every test also checks a catchable failure path.
+test "slice3 closeout: levenshtein moves a scalar across a NUL boundary"
+    import ai_edit_distance to D
+    expect D.levenshtein("", "\u0000") to be 1
+    expect D.levenshtein("\u0000", "") to be 1
+    expect D.levenshtein("\u0000\u0000", "\u0000") to be 1
+    expect D.levenshtein("aaaa", "bbbb") to be 4
+    expect D.levenshtein("abab", "baba") to be 2
+    expect D.levenshtein("a\u0000b", "\u0000ab") to be 2
+    expect D.levenshtein("\u0000ab", "a\u0000b") to be 2
+    set aed_s3co_lev_caught to no
+    set aed_s3co_lev_message to ""
+    try
+        D.levenshtein("😀", [])
+    catch error of Runtime failure
+        set aed_s3co_lev_caught to yes
+        set aed_s3co_lev_message to failure.message
+    end
+    expect aed_s3co_lev_caught to be yes
+    expect contains(aed_s3co_lev_message, "second must be text") to be yes
+    expect D.levenshtein("a\u0000b", "a\u0000b") to be 0
+end
+test "slice3 closeout: damerau transposes alternating runs and NUL pairs"
+    import ai_edit_distance to D
+    expect D.damerau_levenshtein("abab", "baba") to be 2
+    expect D.damerau_levenshtein("baba", "abab") to be 2
+    expect D.damerau_levenshtein("\u0000a", "a\u0000") to be 1
+    expect D.damerau_levenshtein("a\u0000", "\u0000a") to be 1
+    expect D.damerau_levenshtein("😀a", "a😀") to be 1
+    expect D.damerau_levenshtein("abab", "baba") <= D.levenshtein("abab", "baba") to be yes
+    set aed_s3co_dl_caught to no
+    set aed_s3co_dl_message to ""
+    try
+        D.damerau_levenshtein("a", yes)
+    catch error of Runtime failure
+        set aed_s3co_dl_caught to yes
+        set aed_s3co_dl_message to failure.message
+    end
+    expect aed_s3co_dl_caught to be yes
+    expect contains(aed_s3co_dl_message, "second must be text") to be yes
+    expect D.damerau_levenshtein("ab", "ab") to be 0
+end
+test "slice3 closeout: jaro_winkler covers the zero-window single-scalar path"
+    import ai_edit_distance to D
+    expect math.abs(D.jaro_winkler("a", "ab") - 0.85) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("ab", "a") - 0.85) < 0.000000001 to be yes
+    expect D.jaro_winkler("a", "ba") to be 0
+    expect D.jaro_winkler("a", "xa") to be 0
+    expect D.jaro_winkler("a", "a") to be 1
+    set aed_s3co_jw_caught to no
+    set aed_s3co_jw_message to ""
+    try
+        D.jaro_winkler("a", {x: 1})
+    catch error of Runtime failure
+        set aed_s3co_jw_caught to yes
+        set aed_s3co_jw_message to failure.message
+    end
+    expect aed_s3co_jw_caught to be yes
+    expect contains(aed_s3co_jw_message, "second must be text") to be yes
+    expect D.jaro_winkler("", "a") to be 0
+    expect D.jaro_winkler("a", "") to be 0
+end
+test "slice3 closeout: hamming counts astral and NUL scalars positionally"
+    import ai_edit_distance to D
+    expect D.hamming("😀a\u0000", "😁b\u0001") to be 3
+    expect D.hamming("x😀x", "y😀y") to be 2
+    expect D.hamming("\u0000a", "\u0001a") to be 1
+    expect math.abs(D.normalized_distance("😀a", "😁b", "hamming") - 1) < 0.000000001 to be yes
+    set aed_s3co_h_caught to no
+    set aed_s3co_h_message to ""
+    try
+        D.hamming("\u0000", "")
+    catch error of Runtime failure
+        set aed_s3co_h_caught to yes
+        set aed_s3co_h_message to failure.message
+    end
+    expect aed_s3co_h_caught to be yes
+    expect contains(aed_s3co_h_message, "equal-length text") to be yes
+    expect D.hamming("😀\u0000", "😀\u0000") to be 0
+end
+test "slice3 closeout: normalized_distance reuses the new edge ratios"
+    import ai_edit_distance to D
+    expect D.normalized_distance("aaaa", "bbbb", "edit") to be 1
+    expect D.normalized_distance("abab", "baba", "dl") to be 0.5
+    expect D.normalized_distance("abab", "baba", "levenshtein") to be 0.5
+    expect math.abs(D.normalized_distance("a", "ab", "jaro") - 0.15) < 0.000000001 to be yes
+    expect D.normalized_distance("😀a", "😁b", "hamming") to be 1
+    set aed_s3co_nd_caught to no
+    set aed_s3co_nd_message to ""
+    try
+        D.normalized_distance("a", "ab", "hamming")
+    catch error of Runtime failure
+        set aed_s3co_nd_caught to yes
+        set aed_s3co_nd_message to failure.message
+    end
+    expect aed_s3co_nd_caught to be yes
+    expect contains(aed_s3co_nd_message, "equal-length text") to be yes
+    expect D.normalized_distance("abab", "baba", nothing) to be 0.5
+end
