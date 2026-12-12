@@ -1,0 +1,129 @@
+// Slice 3 requeue final edge-case tests for ai_edit_distance.
+//
+// Purely additive: every earlier test file remains unchanged. These cases pin
+// previously uncovered boundaries: a single edit at the exact work-cell
+// ceiling, an adjacent transposition at that same ceiling, Jaro-Winkler suffix
+// matching and trailing-length asymmetry, equal-length combining-mark Hamming,
+// and normalized failures that must survive the identity fast path.
+test "slice3 requeue final: levenshtein resolves one edit at the exact work ceiling"
+    import ai_edit_distance to D
+    to aed_rqf_repeat(piece, count)
+        set aed_rqf_parts to []
+        set aed_rqf_index to 0
+        while aed_rqf_index < count
+            set aed_rqf_parts to push(aed_rqf_parts, piece)
+            set aed_rqf_index to aed_rqf_index + 1
+        end
+        give back text.join(aed_rqf_parts, "")
+    end
+    set aed_rqf_base to aed_rqf_repeat("a", 499)
+    set aed_rqf_left to aed_rqf_base + "x"
+    set aed_rqf_right to aed_rqf_repeat("a", 500)
+    expect length(aed_rqf_left) to be 500
+    expect length(aed_rqf_right) to be 500
+    expect length(aed_rqf_left) * length(aed_rqf_right) to be 250000
+    expect D.levenshtein(aed_rqf_left, aed_rqf_right) to be 1
+    expect D.levenshtein(aed_rqf_right, aed_rqf_left) to be 1
+    set aed_rqf_caught to no
+    set aed_rqf_message to ""
+    try
+        D.levenshtein(aed_rqf_right + "z", aed_rqf_left)
+    catch error of Runtime failure
+        set aed_rqf_caught to yes
+        set aed_rqf_message to failure.message
+    end
+    expect aed_rqf_caught to be yes
+    expect contains(aed_rqf_message, "levenshtein input requires more than 250000 comparison cells") to be yes
+    expect D.levenshtein("kitten", "sitting") to be 3
+end
+test "slice3 requeue final: damerau transposes at the exact work ceiling"
+    import ai_edit_distance to D
+    to aed_rqf_repeat(piece, count)
+        set aed_rqf_parts to []
+        set aed_rqf_index to 0
+        while aed_rqf_index < count
+            set aed_rqf_parts to push(aed_rqf_parts, piece)
+            set aed_rqf_index to aed_rqf_index + 1
+        end
+        give back text.join(aed_rqf_parts, "")
+    end
+    set aed_rqf_base to aed_rqf_repeat("a", 498)
+    set aed_rqf_left to aed_rqf_base + "ab"
+    set aed_rqf_right to aed_rqf_base + "ba"
+    expect length(aed_rqf_left) to be 500
+    expect length(aed_rqf_right) to be 500
+    expect length(aed_rqf_left) * length(aed_rqf_right) to be 250000
+    expect D.damerau_levenshtein(aed_rqf_left, aed_rqf_right) to be 1
+    expect D.damerau_levenshtein(aed_rqf_right, aed_rqf_left) to be 1
+    expect D.levenshtein(aed_rqf_left, aed_rqf_right) to be 2
+    set aed_rqf_caught to no
+    set aed_rqf_message to ""
+    try
+        D.damerau_levenshtein(aed_rqf_left, aed_rqf_right + "z")
+    catch error of Runtime failure
+        set aed_rqf_caught to yes
+        set aed_rqf_message to failure.message
+    end
+    expect aed_rqf_caught to be yes
+    expect contains(aed_rqf_message, "damerau_levenshtein input requires more than 250000 comparison cells") to be yes
+end
+test "slice3 requeue final: jaro_winkler matches shared suffixes without a prefix boost"
+    import ai_edit_distance to D
+    expect math.abs(D.jaro_winkler("xabcx", "yabcx") - 0.8666666666666667) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("yabcx", "xabcx") - 0.8666666666666667) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("aaaa", "aaa") - 0.9416666666666667) < 0.000000001 to be yes
+    expect D.jaro_winkler("aaaa", "aaa") < 1 to be yes
+    expect D.jaro_winkler("ABC", "abc") to be 0
+    expect D.jaro_winkler("abc", "ABC") to be 0
+    expect math.abs(D.normalized_distance("xabcx", "yabcx", "jaro") - (1 - D.jaro_winkler("xabcx", "yabcx"))) < 0.000000001 to be yes
+    set aed_rqf_caught to no
+    set aed_rqf_message to ""
+    try
+        D.jaro_winkler("abc", [])
+    catch error of Runtime failure
+        set aed_rqf_caught to yes
+        set aed_rqf_message to failure.message
+    end
+    expect aed_rqf_caught to be yes
+    expect contains(aed_rqf_message, "second must be text") to be yes
+end
+test "slice3 requeue final: hamming compares reordered combining marks positionally"
+    import ai_edit_distance to D
+    expect length("e\u0301") to be 2
+    expect length("\u0301e") to be 2
+    expect D.hamming("e\u0301", "\u0301e") to be 2
+    expect D.hamming("\u0301e", "e\u0301") to be 2
+    expect D.hamming("a\u0301b", "a\u0301b") to be 0
+    expect D.hamming("a\u0301b", "a\u0301c") to be 1
+    expect math.abs(D.normalized_distance("e\u0301", "\u0301e", "hamming") - 1) < 0.000000001 to be yes
+    set aed_rqf_caught to no
+    set aed_rqf_message to ""
+    try
+        D.hamming("e\u0301", "\u0301")
+    catch error of Runtime failure
+        set aed_rqf_caught to yes
+        set aed_rqf_message to failure.message
+    end
+    expect aed_rqf_caught to be yes
+    expect contains(aed_rqf_message, "equal-length text") to be yes
+end
+test "slice3 requeue final: normalized_distance keeps codepoint divisors and metric failures"
+    import ai_edit_distance to D
+    expect math.abs(D.normalized_distance("😀😀", "😀", "edit") - 0.5) < 0.000000001 to be yes
+    expect math.abs(D.normalized_distance("😀", "😀😀", "levenshtein") - 0.5) < 0.000000001 to be yes
+    expect D.normalized_distance("e\u0301", "é", "levenshtein") to be 1
+    expect D.normalized_distance("e\u0301", "é", "damerau") to be 1
+    set aed_rqf_caught to no
+    set aed_rqf_message to ""
+    try
+        D.normalized_distance("same", "same", "jaro\u0000")
+    catch error of Runtime failure
+        set aed_rqf_caught to yes
+        set aed_rqf_message to failure.message
+    end
+    expect aed_rqf_caught to be yes
+    expect contains(aed_rqf_message, "unknown distance metric") to be yes
+    expect contains(aed_rqf_message, "\u0000") to be no
+    expect D.normalized_distance("same", "same", "jaro") to be 0
+    expect D.normalized_distance("kitten", "sitting") to be 3 / 7
+end
