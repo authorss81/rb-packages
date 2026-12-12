@@ -1,0 +1,133 @@
+// Slice 3 requeue hardening, third pass, for math_fft.
+//
+// Additive edge cases for every public entry point: a mixed-representation
+// length-31 forward transform with unordered extra record fields, a prime
+// length-13 inverse built from a DC bin plus a single complex exponential, an
+// odd-length shift of aliased arbitrary values that must return a fresh list,
+// and an odd-length magnitude spectrum with a nested record failure path.
+
+test "slice3 requeue3: fft normalizes unordered extra record fields on a length-31 signal"
+    import math_fft to F
+    set signal to []
+    set canonical to []
+    set index to 0
+    while index < 31
+        if index % 3 is 0 then
+            set signal to push(signal, {z: index, imag: 0 - index * 0.25, note: "record", real: index - 10})
+            set canonical to push(canonical, {real: index - 10, imag: 0 - index * 0.25})
+        end
+        if index % 3 is 1 then
+            set signal to push(signal, [index - 10, 0 - index * 0.25])
+            set canonical to push(canonical, {real: index - 10, imag: 0 - index * 0.25})
+        end
+        if index % 3 is 2 then
+            set signal to push(signal, index - 10)
+            set canonical to push(canonical, {real: index - 10, imag: 0})
+        end
+        set index to index + 1
+    end
+    set spectrum to F.fft(signal)
+    set reference to F.fft(canonical)
+    expect length(spectrum) to be 31
+    set index to 0
+    while index < 31
+        expect math.abs(spectrum[index].real - reference[index].real) < 0.000000001 to be yes
+        expect math.abs(spectrum[index].imag - reference[index].imag) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    expect math.abs(spectrum[0].real - 155) < 0.000000001 to be yes
+    expect math.abs(spectrum[0].imag + 77.5) < 0.000000001 to be yes
+    expect length(signal[0].note) to be 6
+    expect signal[0].z to be 0
+    expect signal[1][0] to be 0 - 9
+    expect math.abs(signal[1][1] + 0.25) < 0.000000001 to be yes
+    expect signal[2] to be 0 - 8
+end
+
+test "slice3 requeue3: ifft inverts a prime length-13 DC and single-frequency spectrum"
+    import math_fft to F
+    set spectrum to []
+    set index to 0
+    while index < 13
+        if index is 0 then
+            set spectrum to push(spectrum, {real: 65, imag: 0})
+        end
+        if index is 5 then
+            set spectrum to push(spectrum, [26, 0])
+        end
+        if index is not 0 then
+            if index is not 5 then
+                set spectrum to push(spectrum, 0)
+            end
+        end
+        set index to index + 1
+    end
+    set restored to F.ifft(spectrum)
+    expect length(restored) to be 13
+    set index to 0
+    while index < 13
+        set angle to 2 * 3.141592653589793 * 5 * index / 13
+        expect math.abs(restored[index].real - (5 + 2 * math.cos(angle))) < 0.000000001 to be yes
+        expect math.abs(restored[index].imag - 2 * math.sin(angle)) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    expect length(spectrum) to be 13
+    expect spectrum[5][0] to be 26
+    expect spectrum[5][1] to be 0
+end
+
+test "slice3 requeue3: fft_shift rotates aliased arbitrary values and returns a fresh list"
+    import math_fft to F
+    set shared to {real: 4, imag: 0 - 2, tag: "shared"}
+    set source to [shared, [1, 2, 3], nothing, "x", shared, [], {real: 0 - 1, imag: 5}]
+    set shifted to F.fft_shift(source)
+    expect length(shifted) to be 7
+    expect shifted[0].real to be 4
+    expect shifted[0].tag to be "shared"
+    expect shifted[1] to be []
+    expect shifted[2].real to be 0 - 1
+    expect shifted[3].real to be 4
+    expect shifted[4] to be [1, 2, 3]
+    expect shifted[5] to be nothing
+    expect shifted[6] to be "x"
+    set shifted to push(shifted, "tail")
+    expect length(shifted) to be 8
+    expect length(source) to be 7
+    expect source[0].real to be 4
+    expect source[1][2] to be 3
+    expect source[2] to be nothing
+    expect source[5] to be []
+end
+
+test "slice3 requeue3: magnitude_spectrum handles an odd direct path and reports a nested failure index"
+    import math_fft to F
+    set signal to [3, 0 - 1, 4, 1, 0 - 5, 9, 2, 6, 0 - 2]
+    set magnitudes to F.magnitude_spectrum(signal)
+    set spectrum to F.fft(signal)
+    expect length(magnitudes) to be 9
+    set index to 0
+    while index < 9
+        expect magnitudes[index] >= 0 to be yes
+        set expected to math.sqrt(spectrum[index].real * spectrum[index].real + spectrum[index].imag * spectrum[index].imag)
+        expect math.abs(magnitudes[index] - expected) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    expect math.abs(magnitudes[0] - 17) < 0.000000001 to be yes
+    set toxic to {real: 1, imag: {real: 2, imag: 3}}
+    set bad_signal to [1, 2, 3, 4, toxic, 6]
+    set message to ""
+    set failed to no
+    try
+        F.magnitude_spectrum(bad_signal)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "math_fft:") to be yes
+    expect contains(message, "signal[4]") to be yes
+    expect length(bad_signal) to be 6
+    expect bad_signal[4].real to be 1
+    expect bad_signal[4].imag.real to be 2
+    expect bad_signal[4].imag.imag to be 3
+end

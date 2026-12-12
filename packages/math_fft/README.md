@@ -116,10 +116,13 @@ rb test tests/math_fft_slice3_hardening_extra_test.rbl
 rb test tests/math_fft_slice3_contract_test.rbl
 rb test tests/math_fft_slice3_helper_guard_test.rbl
 rb test tests/math_fft_slice3_adversarial_test.rbl
+rb test tests/math_fft_slice3_completion_hardening_test.rbl
 rb test tests/math_fft_slice3_final_edge_test.rbl
+rb test tests/math_fft_slice3_final_gap_test.rbl
 rb test tests/math_fft_slice3_hardening_final_test.rbl
 rb test tests/math_fft_slice3_requeue_hardening_test.rbl
 rb test tests/math_fft_slice3_requeue2_hardening_test.rbl
+rb test tests/math_fft_slice3_requeue3_edge_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -191,3 +194,9 @@ reported for `fft`, `ifft`, and `magnitude_spectrum`, and the dedicated
 spectra are never mutated, that `fft_shift` still reorders arbitrary invalid
 elements without inspecting them, and that the module remains fully usable
 after each rejected input.
+
+The third requeue edge suite adds unordered extra record fields on a length-31
+mixed-representation transform, a prime length-13 inverse built from a DC bin
+plus one complex exponential, an odd-length shift of aliased arbitrary values
+that returns a fresh list, and an odd-length magnitude spectrum with a nested
+record failure that reports `signal[4]` without mutation.
