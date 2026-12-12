@@ -165,6 +165,7 @@ rb test tests/net_mac_addr_slice3_standard_test.rbl
 rb test tests/net_mac_addr_slice3_requeue_test.rbl
 rb test tests/net_mac_addr_slice3_requeue2_test.rbl
 rb test tests/net_mac_addr_slice3_requeue3_test.rbl
+rb test tests/net_mac_addr_slice3_requeue4_test.rbl
 rb test tests/net_mac_addr_slice4_test.rbl
 rb test tests/net_mac_addr_slice5_test.rbl
 rb test tests/net_mac_addr_slice6_hardening_test.rbl
@@ -219,7 +220,11 @@ whose first octet changes between the two directions. The third requeue pass
 adds file-separator edge-byte rejection, trailing separators after complete
 EUI-64 forms, four-digit hyphen-group rejection, high first-octet I/G and U/L
 classification, alternating zero/ff OUI bytes, and saturated-octet EUI-64
-conversions in both directions.
+conversions in both directions. The fourth requeue pass adds mixed CRLF/tab
+trimming, decorated and Unicode-padded rejection, near-boundary float octets,
+zero/saturated formatter outputs, later-octet bit independence for I/G and U/L,
+NBSP-padded OUI rejection, saturated-OUI EUI-64 conversion, marker-adjacent NIC
+bytes, 7f/80 modified-EUI-64 endpoints, and all-first-octet involution stress.
 
 ## Attribution
 
