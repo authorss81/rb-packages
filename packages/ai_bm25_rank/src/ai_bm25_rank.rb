@@ -114,14 +114,14 @@ module ai_bm25_rank
             if not is_text(bm25_sw_item) then
                 _bm25_fail("stopwords must be text or a list of text")
             end
-            _bm25_guard_token_chars(bm25_sw_item, "stopwords")
-            set bm25_sw_chars to bm25_sw_chars + length(bm25_sw_item)
-            if bm25_sw_chars > BM25_MAX_INPUT_CHARS then
-                _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
-            end
             set bm25_sw_word to text.trim(bm25_sw_item)
             if lower then
                 set bm25_sw_word to lowercase(bm25_sw_word)
+            end
+            _bm25_guard_token_chars(bm25_sw_word, "stopwords")
+            set bm25_sw_chars to bm25_sw_chars + length(bm25_sw_word)
+            if bm25_sw_chars > BM25_MAX_INPUT_CHARS then
+                _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
             end
             if bm25_sw_word is not "" then
                 append("bm25_sw_out", bm25_sw_word)
@@ -149,12 +149,13 @@ module ai_bm25_rank
                 if not is_text(bm25_rt_item) then
                     _bm25_fail(label + " must be text or a list of text tokens")
                 end
-                _bm25_guard_token_chars(bm25_rt_item, label + " token")
-                set bm25_rt_chars to bm25_rt_chars + length(bm25_rt_item)
+                set bm25_rt_token to text.trim(bm25_rt_item)
+                _bm25_guard_token_chars(bm25_rt_token, label + " token")
+                set bm25_rt_chars to bm25_rt_chars + length(bm25_rt_token)
                 if bm25_rt_chars > BM25_MAX_INPUT_CHARS then
                     _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
                 end
-                append("bm25_rt_out", bm25_rt_item)
+                append("bm25_rt_out", bm25_rt_token)
             end
             give back bm25_rt_out
         end
@@ -359,12 +360,13 @@ module ai_bm25_rank
                     if not is_text(bm25_d_token) then
                         _bm25_fail("corpus must be a list of documents")
                     end
-                    _bm25_guard_token_chars(bm25_d_token, "corpus token")
-                    set bm25_d_item_chars to bm25_d_item_chars + length(bm25_d_token)
+                    set bm25_d_token_clean to text.trim(bm25_d_token)
+                    _bm25_guard_token_chars(bm25_d_token_clean, "corpus token")
+                    set bm25_d_item_chars to bm25_d_item_chars + length(bm25_d_token_clean)
                     if bm25_d_item_chars > BM25_MAX_INPUT_CHARS then
                         _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
                     end
-                    append("bm25_d_raw", bm25_d_token)
+                    append("bm25_d_raw", bm25_d_token_clean)
                 end
                 set bm25_d_chars to bm25_d_chars + bm25_d_item_chars
                 if bm25_d_chars > BM25_MAX_CORPUS_CHARS then
