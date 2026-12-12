@@ -188,3 +188,22 @@ Verification:
 - `bash ops-core/verify.sh net_arp_packet .` — exit 0, 13 test files passing.
 - `rb lint packages/net_arp_packet/src/net_arp_packet.rbl` and the new test
   file — exit 0, no warnings.
+
+## pkg-fix-331 — Finite whole-number guard
+
+`_npa_whole` now rejects non-finite numeric operands by checking `value is not
+value` and `value - value is not 0` before applying `math.floor`. This keeps
+checksum expected operands, padding counts, and minimum lengths total even if a
+hostile caller supplies an infinity or NaN through a supported numeric path.
+Finite integers and integral floats behave exactly as before.
+
+The new `tests/net_arp_packet_pkg_fix_331_test.rbl` pins invalid wrapper
+containers for every alias, expected-operand totals at numeric boundaries, and
+primary-alias precedence. The `.rbl` source and `.rb` mirror remain
+byte-for-byte identical.
+
+Verification:
+
+- `bash ops-core/verify.sh net_arp_packet target-repo` — exit 0, 15 test files
+  passing.
+- `rb lint` on the source and new test file — exit 0, no warnings.

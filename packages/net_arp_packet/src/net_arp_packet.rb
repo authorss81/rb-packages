@@ -52,6 +52,12 @@ module net_arp_packet
         if not is_number(value) then
             give back no
         end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
         give back value is math.floor(value)
     end
 
