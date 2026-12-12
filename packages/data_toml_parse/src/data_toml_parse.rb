@@ -1949,6 +1949,34 @@ module data_toml_parse
         give back fz_final.value
     end
 
+    to _dtp_strip_leading_bom_bytes(value)
+        set bb_bytes to bytes.from_text(value)
+        set bb_total to length(bb_bytes)
+        if bb_total is greater than or equal to 3 then
+            if bb_bytes[0] is 239 and bb_bytes[1] is 187 and bb_bytes[2] is 191 then
+                set bb_rest to []
+                set bb_index to 3
+                while bb_index is less than bb_total
+                    append("bb_rest", bb_bytes[bb_index])
+                    set bb_index to bb_index + 1
+                end
+                give back bytes.text(bb_rest)
+            end
+        end
+        if bb_total is greater than or equal to 6 then
+            if bb_bytes[0] is 195 and bb_bytes[1] is 175 and bb_bytes[2] is 194 and bb_bytes[3] is 187 and bb_bytes[4] is 194 and bb_bytes[5] is 191 then
+                set bb_rest to []
+                set bb_index to 6
+                while bb_index is less than bb_total
+                    append("bb_rest", bb_bytes[bb_index])
+                    set bb_index to bb_index + 1
+                end
+                give back bytes.text(bb_rest)
+            end
+        end
+        give back value
+    end
+
     to _dtp_strip_leading_bom(value)
         set bom_size to length(DTP_UTF8_BOM)
         if length(value) is greater than or equal to bom_size and starts_with(value, DTP_UTF8_BOM) then
@@ -1962,7 +1990,7 @@ module data_toml_parse
         if length(value) is greater than or equal to raw_size and starts_with(value, DTP_RAW_BOM) then
             give back text.slice(value, raw_size, length(value) - raw_size)
         end
-        give back value
+        give back _dtp_strip_leading_bom_bytes(value)
     end
 
     to parse_toml(source)

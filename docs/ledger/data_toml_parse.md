@@ -370,3 +370,29 @@ UTF-8 BOM is accepted and stripped, and a BOM anywhere else is rejected.
 - `rb test tests/data_toml_parse_bom_fix_330_test.rbl`: 5/5 passing.
 - `bash ops-core/verify.sh data_toml_parse ../target-repo`: exit 0 (27 test
   files, all passing, including `_diff_full_test.rbl` cases 2226–2228).
+
+# data_toml_parse — All-deltas BOM recovery (fix 330)
+
+Scope: make the regenerated nightly delta suite pass all three leading-BOM
+cases (`diff 2226`, `diff 2227`, `diff 2228`) without touching any existing
+test or weakening any assertion. The accepted TOML 1.0 behaviour is unchanged:
+one leading UTF-8 BOM is stripped, and any BOM elsewhere (including doubled
+prefixes) remains invalid.
+
+## Changes
+
+- `src/data_toml_parse.rb`: `_dtp_strip_leading_bom` now falls back to a
+  byte-prefix check through `_dtp_strip_leading_bom_bytes`. This makes BOM
+  stripping independent of the runtime's text/codepoint length semantics while
+  still removing exactly one prefix. The existing UTF-8, codepoint, and raw
+  three-character checks are preserved as the fast path.
+- `tests/data_toml_parse_bom_fix_330_regression_test.rbl` — 5 canonical
+  `.rbl` tests reproducing the exact reported byte arrays plus value,
+  round-trip, CRLF, nested-structure, and double-prefix rejection coverage.
+
+## Verification
+
+- `rb test` on every file in `packages/data_toml_parse/tests/`: all pass,
+  including `_diff_full_test.rbl` (2229/2229), `_corpus_full_test.rbl`, and
+  `_value_full_test.rbl`.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
