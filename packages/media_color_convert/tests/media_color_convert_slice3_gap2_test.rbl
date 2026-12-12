@@ -1,0 +1,201 @@
+test "media_color_convert slice3 gap2: hex_to_rgb rejects non-ASCII homoglyphs and oversized payloads"
+    import media_color_convert to C
+    set homoglyphs to ["#\uFF21\uFF22\uFF23", "#\u0661\u0662\u0663", "0x\uFF21\uFF22\uFF23", "#\u00E9\u00E9\u00E9", "\uFF03abc"]
+    for each value in homoglyphs
+        set rejected to no
+        try
+            C.hex_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_hex_color(value) to be no
+    end
+
+    set oversize to "0x"
+    set index to 0
+    while index < 512
+        set oversize to oversize + "a"
+        set index to index + 1
+    end
+    set rejected to no
+    try
+        C.hex_to_rgb(oversize)
+    catch err
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect C.is_hex_color(oversize) to be no
+
+    set parsed to C.hex_to_rgb("\t0XAbCdEf\n")
+    expect parsed.r to be 171
+    expect parsed.g to be 205
+    expect parsed.b to be 239
+end
+
+test "media_color_convert slice3 gap2: rgb_to_hsl wraps full turns and negative full turns to zero hue"
+    import media_color_convert to C
+    set cases to [{h: 360, s: 100, l: 50}, {hue: 720, saturation: 100, lightness: 50}, {h: -360, s: 100, l: 50}, {hue: -720, saturation: 100, lightness: 50}]
+    for each value in cases
+        set hsl to C.rgb_to_hsl(value)
+        expect hsl.h to be 0
+        expect math.abs(hsl.s - 100) is less than 0.000000001 to be yes
+        expect math.abs(hsl.l - 50) is less than 0.000000001 to be yes
+    end
+
+    set with_extra to C.rgb_to_hsl({h: 0, s: 50, l: 50, red: 300})
+    expect with_extra.h to be 0
+    expect math.abs(with_extra.l - 50) is less than 0.000000001 to be yes
+    expect C.rgb_to_hex(with_extra) to be "#bf4040"
+end
+
+test "media_color_convert slice3 gap2: hsl_to_rgb returns neutral grays for saturated hue at zero saturation"
+    import media_color_convert to C
+    set hues to [0, 60, 120, 180, 240, 300, 359.999, 360, -720]
+    for each hue in hues
+        set color to C.hsl_to_rgb({h: hue, s: 0, l: 50})
+        expect color.r to be 128
+        expect color.g to be 128
+        expect color.b to be 128
+        expect color.r is color.g to be yes
+        expect color.g is color.b to be yes
+    end
+
+    set negative_zero to C.hsl_to_rgb({h: 201, s: -0.0, l: 50})
+    expect negative_zero.r to be 128
+    expect negative_zero.g to be 128
+    expect negative_zero.b to be 128
+
+    set rejected to no
+    try
+        C.hsl_to_rgb({h: 0, s: 100, l: 50, r: "bad"})
+    catch err
+        set rejected to no
+    end
+    expect rejected to be no
+    expect C.rgb_to_hex(C.hsl_to_rgb({h: 0, s: 100, l: 50, r: "bad"})) to be "#ff0000"
+end
+
+test "media_color_convert slice3 gap2: rgb_to_hex normalizes uppercase zero-x prefixes and whitespace padding"
+    import media_color_convert to C
+    expect C.rgb_to_hex("\t0XAbCdEf\n") to be "#abcdef"
+    expect C.rgb_to_hex(" #ABC ") to be "#aabbcc"
+    expect C.rgb_to_hex("\u00a00Xfff\u00a0") to be "#ffffff"
+    expect C.rgb_to_hex("0x000000") to be "#000000"
+    expect C.rgb_to_hex("0XFFFFFF") to be "#ffffff"
+
+    set bad to ["0X", "0x #abc", "# 0xabc", "#abcdefg", "#-12345", "0X\uFF21\uFF22\uFF23"]
+    for each value in bad
+        set rejected to no
+        try
+            C.rgb_to_hex(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_color(value) to be no
+    end
+end
+
+test "media_color_convert slice3 gap2: relative_luminance honors the exact 0.03928 linearization branch boundary"
+    import media_color_convert to C
+    set channels to [10, 11]
+    for each channel in channels
+        set normalized to channel / 255
+        set linear to normalized / 12.92
+        if normalized > 0.03928 then
+            set linear to math.pow((normalized + 0.055) / 1.055, 2.4)
+        end
+        set expected_red to 0.2126 * linear
+        set expected_green to 0.7152 * linear
+        set expected_blue to 0.0722 * linear
+        expect math.abs(C.relative_luminance({r: channel, g: 0, b: 0}) - expected_red) is less than 0.000000000000001 to be yes
+        expect math.abs(C.relative_luminance({r: 0, g: channel, b: 0}) - expected_green) is less than 0.000000000000001 to be yes
+        expect math.abs(C.relative_luminance({r: 0, g: 0, b: channel}) - expected_blue) is less than 0.000000000000001 to be yes
+    end
+
+    set ten to C.relative_luminance("#0a0a0a")
+    set eleven to C.relative_luminance("#0b0b0b")
+    expect eleven > ten to be yes
+    expect ten >= 0 to be yes
+    expect eleven < C.relative_luminance("#ffffff") to be yes
+end
+
+test "media_color_convert slice3 gap2: contrast_ratio anchors mid-gray and rejects non-color operands"
+    import media_color_convert to C
+    set gray_on_white to C.contrast_ratio("#777777", "#ffffff")
+    expect gray_on_white > 4.47 to be yes
+    expect gray_on_white < 4.49 to be yes
+    expect math.abs(C.contrast_ratio("#ffffff", "#777777") - gray_on_white) is less than 0.000000000000001 to be yes
+
+    set near_black to C.contrast_ratio("#000000", "#010101")
+    expect near_black > 1 to be yes
+    expect near_black < 1.1 to be yes
+
+    set bad to [nothing, yes, "#abcdefg", {r: 0, g: 0, b: 256}, {h: 0, s: 50}]
+    for each value in bad
+        set rejected to no
+        try
+            C.contrast_ratio(value, "#ffffff")
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        set rejected to no
+        try
+            C.contrast_ratio("#ffffff", value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+
+test "media_color_convert slice3 gap2: is_hex_color stays quiet on homoglyphs, combining marks, and oversize text"
+    import media_color_convert to C
+    set bad to ["#\uFF21\uFF22\uFF23", "#a\u0301bc", "0x\u0661\u0662\u0663", "\uFF03abcdef", "#abcdefg"]
+    for each value in bad
+        expect C.is_hex_color(value) to be no
+    end
+
+    set oversize to "0x"
+    set index to 0
+    while index < 64
+        set oversize to oversize + "z"
+        set index to index + 1
+    end
+    expect C.is_hex_color(oversize) to be no
+
+    expect C.is_hex_color("0XABCDEF") to be yes
+    expect C.is_hex_color("\t0xAbCdEf\n") to be yes
+    expect C.is_hex_color("\u00a0#AbC\u00a0") to be yes
+end
+
+test "media_color_convert slice3 gap2: is_color resolves alias precedence and dual-form lists deterministically"
+    import media_color_convert to C
+    expect C.is_color({r: 0, g: 0, b: 0, h: "bad", s: 101, l: -1}) to be yes
+    expect C.is_color({red: 0, green: 0, blue: 0, r: "bad"}) to be yes
+    expect C.is_color({hue: 360, saturation: 100, lightness: 50}) to be yes
+    expect C.is_color({h: 0, s: 0, l: 0, alpha: {nested: [1]}}) to be yes
+    expect C.is_color([0, 0, 0]) to be yes
+    expect C.is_color([300, 100, 50]) to be yes
+    expect C.is_color([255, 0, 0, 0]) to be no
+    expect C.is_color([256, 50, 200]) to be no
+    expect C.is_color("0XAbCdEf") to be yes
+    expect C.is_color("#abcdef0") to be no
+end
+
+test "media_color_convert slice3 gap2: is_hsl_color accepts wrapped full turns and rejects extreme just-out-of-range values"
+    import media_color_convert to C
+    expect C.is_hsl_color(360, 100, 50) to be yes
+    expect C.is_hsl_color(-360, 100, 50) to be yes
+    expect C.is_hsl_color({h: 1e300, s: 100, l: 50}) to be yes
+    expect C.is_hsl_color({hue: 720, saturation: 0, lightness: 100}) to be yes
+    expect C.is_hsl_color([-720.0, 0.0, 0.0]) to be yes
+
+    expect C.is_hsl_color({h: 0, s: 100.0000001, l: 50}) to be no
+    expect C.is_hsl_color({h: 0, s: 0, l: 100.0000001}) to be no
+    expect C.is_hsl_color({h: 0, s: 100.0000001, l: 0}) to be no
+    expect C.is_hsl_color("#fff") to be no
+    expect C.is_hsl_color({r: 0, g: 0, b: 0}) to be no
+end
