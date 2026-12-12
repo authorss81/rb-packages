@@ -1,0 +1,124 @@
+// Slice 3 final hardening pass: additional edge and failure cases per metric.
+//
+// Purely additive. These cases pin non-square prefix/suffix distances around a
+// NUL core, duplicated-character transpositions, the zero-window Jaro-Winkler
+// overlap and no-prefix-boost path, boundary-only Hamming differences, and
+// normalized ratios over insertion-only, deletion-only and transposed pairs.
+test "slice3 final hardening: levenshtein handles a NUL core with astral inserts"
+    import ai_edit_distance to D
+    set aed_s3fh_core to "a\u0000b"
+    set aed_s3fh_appended to aed_s3fh_core + "😀"
+    set aed_s3fh_prefixed to "😀" + aed_s3fh_core
+    expect length(aed_s3fh_core) to be 3
+    expect length(aed_s3fh_appended) to be 4
+    expect length(aed_s3fh_prefixed) to be 4
+    expect D.levenshtein(aed_s3fh_core, aed_s3fh_appended) to be 1
+    expect D.levenshtein(aed_s3fh_appended, aed_s3fh_core) to be 1
+    expect D.levenshtein(aed_s3fh_core, aed_s3fh_prefixed) to be 1
+    expect D.levenshtein(aed_s3fh_prefixed, aed_s3fh_core) to be 1
+    expect D.levenshtein("abcdef", "abc") to be 3
+    expect D.levenshtein("abc", "abcdef") to be 3
+    expect D.levenshtein("aaab", "aa") to be 2
+    set aed_s3fh_lev_caught to no
+    set aed_s3fh_lev_message to ""
+    try
+        D.levenshtein(aed_s3fh_core, nothing)
+    catch error of Runtime failure
+        set aed_s3fh_lev_caught to yes
+        set aed_s3fh_lev_message to failure.message
+    end
+    expect aed_s3fh_lev_caught to be yes
+    expect contains(aed_s3fh_lev_message, "second must be text") to be yes
+    expect D.levenshtein("kitten", "sitting") to be 3
+end
+test "slice3 final hardening: damerau resolves duplicated-character transpositions"
+    import ai_edit_distance to D
+    expect D.damerau_levenshtein("aab", "aba") to be 1
+    expect D.damerau_levenshtein("aba", "aab") to be 1
+    expect D.damerau_levenshtein("abca", "acba") to be 1
+    expect D.damerau_levenshtein("aba", "baa") to be 1
+    expect D.damerau_levenshtein("aabb", "bbaa") to be 3
+    expect D.damerau_levenshtein("aabbaa", "bbaabb") to be 4
+    expect D.damerau_levenshtein("abcd", "badc") to be 2
+    expect D.damerau_levenshtein("aab", "aba") <= D.levenshtein("aab", "aba") to be yes
+    set aed_s3fh_dl_caught to no
+    set aed_s3fh_dl_message to ""
+    try
+        D.damerau_levenshtein("aab", 0)
+    catch error of Runtime failure
+        set aed_s3fh_dl_caught to yes
+        set aed_s3fh_dl_message to failure.message
+    end
+    expect aed_s3fh_dl_caught to be yes
+    expect contains(aed_s3fh_dl_message, "second must be text") to be yes
+    expect D.damerau_levenshtein("CA", "ABC") to be 2
+end
+test "slice3 final hardening: jaro_winkler handles zero-window overlap without boost"
+    import ai_edit_distance to D
+    expect math.abs(D.jaro_winkler("ab", "cb") - 0.6666666666666666) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("cb", "ab") - 0.6666666666666666) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("abc", "cba") - 0.5555555555555556) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("abc", "xabc") - 0.9166666666666666) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("abcd", "badc") - 0.8333333333333334) < 0.000000001 to be yes
+    expect D.jaro_winkler("ab", "cb") < 1 to be yes
+    expect D.jaro_winkler("ab", "cb") >= 0 to be yes
+    set aed_s3fh_jw_caught to no
+    set aed_s3fh_jw_message to ""
+    try
+        D.jaro_winkler(yes, "ab")
+    catch error of Runtime failure
+        set aed_s3fh_jw_caught to yes
+        set aed_s3fh_jw_message to failure.message
+    end
+    expect aed_s3fh_jw_caught to be yes
+    expect contains(aed_s3fh_jw_message, "first must be text") to be yes
+    expect D.jaro_winkler("abcd", "abcd") to be 1
+end
+test "slice3 final hardening: hamming counts NUL and boundary-only differences"
+    import ai_edit_distance to D
+    expect D.hamming("a\u0000b\u0000c", "a\u0000b\u0000d") to be 1
+    expect D.hamming("a\u0000b\u0000c", "a\u0001b\u0000c") to be 1
+    expect D.hamming("axxxxxxxxb", "cxxxxxxxxd") to be 2
+    expect math.abs(D.normalized_distance("axxxxxxxxb", "cxxxxxxxxd", "hamming") - 0.2) < 0.000000001 to be yes
+    expect D.hamming("aa", "aa") to be 0
+    set aed_s3fh_h_caught to no
+    set aed_s3fh_h_message to ""
+    try
+        D.hamming("a\u0000b", "a\u0000b\u0000")
+    catch error of Runtime failure
+        set aed_s3fh_h_caught to yes
+        set aed_s3fh_h_message to failure.message
+    end
+    expect aed_s3fh_h_caught to be yes
+    expect contains(aed_s3fh_h_message, "equal-length text") to be yes
+    expect D.hamming("a\u0000b\u0000c", "a\u0000b\u0000c") to be 0
+end
+test "slice3 final hardening: normalized ratios cover prefix, suffix and transposition"
+    import ai_edit_distance to D
+    expect D.normalized_distance("abc", "abcdef", "levenshtein") to be 0.5
+    expect D.normalized_distance("abcdef", "abc", "dl") to be 0.5
+    expect D.normalized_distance("abc", "xabc", "edit") to be 0.25
+    expect math.abs(D.normalized_distance("ab", "cb", "jaro_winkler") - 0.3333333333333333) < 0.000000001 to be yes
+    expect D.normalized_distance("a\u0000", "a\u0000b", "damerau") to be 1 / 3
+    set aed_s3fh_nd_h_caught to no
+    set aed_s3fh_nd_h_message to ""
+    try
+        D.normalized_distance("abc", "abcd", "hamming")
+    catch error of Runtime failure
+        set aed_s3fh_nd_h_caught to yes
+        set aed_s3fh_nd_h_message to failure.message
+    end
+    expect aed_s3fh_nd_h_caught to be yes
+    expect contains(aed_s3fh_nd_h_message, "equal-length text") to be yes
+    set aed_s3fh_nd_m_caught to no
+    set aed_s3fh_nd_m_message to ""
+    try
+        D.normalized_distance("abc", "abd", "levenshtein ")
+    catch error of Runtime failure
+        set aed_s3fh_nd_m_caught to yes
+        set aed_s3fh_nd_m_message to failure.message
+    end
+    expect aed_s3fh_nd_m_caught to be yes
+    expect contains(aed_s3fh_nd_m_message, "unknown distance metric") to be yes
+    expect D.normalized_distance("abc", "xabc", "levenshtein") to be 0.25
+end
