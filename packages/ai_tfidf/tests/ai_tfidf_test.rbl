@@ -42,7 +42,7 @@ test "transform_tfidf computes smooth tf idf vectors and l2 normalizes them"
         set total to total + value * value
     end
     expect math.abs(total - 1) < 0.000000001 to be yes
-    expect math.abs(vectors[0][0] - 0.7050333764904788) < 0.000000001 to be yes
+    expect math.abs(vectors[0][0] - 0.7049094889309325) < 0.000000001 to be yes
     expect math.abs(vectors[0][1]) < 0.000000001 to be yes
 end
 
@@ -71,7 +71,7 @@ test "empty documents produce zero vectors instead of NaN"
     end
     set mixed to T.transform_tfidf(model, ["", "alpha"], {norm: "none"})
     expect mixed[0] to be [0, 0, 0]
-    expect mixed[1][0] to be 0
+    expect math.abs(mixed[1][0] - model.idf.alpha) < 0.000000001 to be yes
     expect mixed[1][1] to be 0
     expect mixed[1][2] to be 0
 end

@@ -505,14 +505,17 @@ module ai_tfidf
         if length(tfidf_m_idf_values) is not tfidf_m_size then
             _tfidf_fail("model vocabulary and idf values must have equal length")
         end
-        set tfidf_m_out to {vocabulary: tfidf_m_vocabulary, idf_values: tfidf_m_idf_values}
         if "options" is in keys(value) then
             set tfidf_m_options to collections.field(value, "options")
             if is_record(tfidf_m_options) then
-                set tfidf_m_out to collections.put(tfidf_m_out, "options", tfidf_m_options)
+                give back {
+                    vocabulary: tfidf_m_vocabulary,
+                    idf_values: tfidf_m_idf_values,
+                    options: tfidf_m_options
+                }
             end
         end
-        give back tfidf_m_out
+        give back {vocabulary: tfidf_m_vocabulary, idf_values: tfidf_m_idf_values}
     end
 
     to build_vocabulary(corpus, options)
