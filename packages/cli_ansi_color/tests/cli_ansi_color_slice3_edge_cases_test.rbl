@@ -1,0 +1,171 @@
+// Slice 3 hardening: additional edge-case and failure coverage per public API.
+//
+// Every public function already has broad nominal coverage. These focused
+// cases add one further malformed or boundary shape per function without
+// changing or deleting any existing test.
+
+test "slice3 edge cases colorize rejects malformed composite colour shapes"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set bads to [
+        {r: 256, g: 0, b: 0},
+        {r: 0, g: -1, b: 0},
+        ["1", 2, 3],
+        [yes, no, yes],
+        [[1], 2, 3],
+        {hex: "0x"},
+        {hex: "#ab\u0000c"}
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            A.colorize("x", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    // Complete numeric channels still win over extra decorative fields.
+    expect A.colorize("x", {r: 1, g: 2, b: 3, label: "edge"}) to be esc + "[38;2;1;2;3mx" + reset
+end
+
+test "slice3 edge cases strip_ansi closes adjacent string controls and unclosed tails"
+    import cli_ansi_color as A
+    set bel to "\u0007"
+    // Adjacent DCS/SOS/PM/APC controls with empty payloads vanish together.
+    expect A.strip_ansi("\u0090\u009c\u0098\u009c\u009e\u009c\u009f\u009c") to be ""
+    // Multiple DCS strings preserve only the text between their terminators.
+    expect A.strip_ansi("\u0090a\u009cb\u0090c\u009cd") to be "bd"
+    // BEL terminates a C1 OSC but not the other string controls.
+    expect A.strip_ansi("a\u009dtitle" + bel + "b") to be "ab"
+    // An unclosed DCS at the end drops its payload rather than leaking it.
+    expect A.strip_ansi("a\u0090payload") to be "a"
+end
+
+test "slice3 edge cases hex_to_ansi rejects non-switch option shapes"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set bads to [
+        [],
+        [1, 2],
+        {background: []},
+        {background: [1]},
+        {background: "maybe"},
+        "maybe",
+        2,
+        -1,
+        1.5
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            A.hex_to_ansi("#abc", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect A.hex_to_ansi("#abc", {background: yes}) to be esc + "[48;2;170;187;204m"
+end
+
+test "slice3 edge cases style_bold preserves isolated C1 and C0 controls"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.style_bold("\u009c") to be esc + "[1m\u009c" + reset
+    expect A.strip_ansi(A.style_bold("\u009c")) to be ""
+    expect A.style_bold("line\r\n") to be esc + "[1mline\r\n" + reset
+    expect A.strip_ansi(A.style_bold("line\r\n")) to be "line\r\n"
+end
+
+test "slice3 edge cases supports_color ignores Unicode-only force hints"
+    import cli_ansi_color as A
+    set blanks to ["\u00a0", "\u2003", "\u3000"]
+    for each blank in blanks
+        // A whitespace-only FORCE_COLOR is not a hint on its own.
+        expect A.supports_color({env: {FORCE_COLOR: blank}}) to be no
+        // Real positive hints still apply once the blank force is ignored.
+        expect A.supports_color({env: {FORCE_COLOR: blank, TERM: "xterm"}}) to be yes
+        // NO_COLOR still wins after the blank force is ignored.
+        expect A.supports_color({env: {FORCE_COLOR: blank, NO_COLOR: "1"}}) to be no
+        // A blank CLICOLOR_FORCE does not override a disabled tty.
+        expect A.supports_color({env: {CLICOLOR_FORCE: blank}, is_tty: no}) to be no
+    end
+    expect A.supports_color({env: {FORCE_COLOR: "\u00a0", CLICOLOR_FORCE: "1"}}) to be yes
+end
+
+test "slice3 edge cases bold preserves mixed newline and C1 payloads"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "a\r\n" + "\u009d0;title\u009c" + "b"
+    expect A.bold(payload) to be esc + "[1m" + payload + reset
+    expect A.strip_ansi(A.bold(payload)) to be "a\r\nb"
+    expect A.visible_len(A.bold(payload)) to be 4
+    set caught to no
+    try
+        A.bold({})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "slice3 edge cases dim rejects list payloads but wraps C1-only text"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set bads to [[], [1], [1, 2, 3], ["x"]]
+    for each bad in bads
+        set caught to no
+        try
+            A.dim(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect A.dim("\u009c") to be esc + "[2m\u009c" + reset
+    expect A.strip_ansi(A.dim("\u009c")) to be ""
+end
+
+test "slice3 edge cases fg_rgb resolves records before extra channel arguments"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set rgb to esc + "[38;2;1;2;3m"
+    expect A.fg_rgb("x", {r: 1, g: 2, b: 3}, "bad", 9) to be rgb + "x" + reset
+    expect A.fg_rgb("x", [1, 2, 3], "bad", 9) to be rgb + "x" + reset
+    expect A.fg_rgb("x", {hex: "#abc"}, 9, 9) to be esc + "[38;2;170;187;204mx" + reset
+    set bads to [["1", 2, 3], [yes, no, yes], [[1], 2, 3]]
+    for each bad in bads
+        set caught to no
+        try
+            A.fg_rgb("x", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "slice3 edge cases reset is an isolated text value across compounds"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect is_text(A.reset()) to be yes
+    expect length(A.reset()) to be 4
+    expect A.strip_ansi("pre" + A.reset() + A.reset() + "post") to be "prepost"
+    expect A.visible_len(A.reset() + A.reset() + "x") to be 1
+end
+
+test "slice3 edge cases visible_len drops unterminated string controls"
+    import cli_ansi_color as A
+    set bel to "\u0007"
+    expect A.visible_len("a\u0090payload") to be 1
+    expect A.visible_len("a\u009dtitle" + bel + "b") to be 2
+    expect A.visible_len("\u0090a\u009cb\u0090c\u009cd") to be 2
+    expect A.visible_len("a\u009cb") to be 2
+    expect A.visible_len("\u001b\\") to be 0
+end
