@@ -230,6 +230,7 @@ rb test tests/ai_bm25_rank_slice3_extra_test.rbl
 rb test tests/ai_bm25_rank_slice3_hardening_extra_test.rbl
 rb test tests/ai_bm25_rank_slice3_alias_edge_test.rbl
 rb test tests/ai_bm25_rank_slice3_contract_edge_test.rbl
+rb test tests/ai_bm25_rank_slice3_function_edge_test.rbl
 rb test tests/ai_bm25_rank_stress_test.rbl
 ```
 
