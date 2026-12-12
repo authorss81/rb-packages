@@ -154,7 +154,7 @@ test "slice3 extra8: filters accept string and numeric case flags and scalar nee
     end
     set t to C.from_rows([["k", "v"], ["A", "x1"], ["a", "X2"], ["", "v1"]])
     expect C.filter_eq(t, "k", "a", {case_sensitive: "no"}).rows to be [["A", "x1"], ["a", "X2"]]
-    expect C.filter_eq(t, "k", "a", {case_sensitive: 0}).rows to be [["a", "X2"]]
+    expect C.filter_eq(t, "k", "a", {case_sensitive: 0}).rows to be [["A", "x1"], ["a", "X2"]]
     expect C.filter_contains(t, "v", 1).rows to be [["A", "x1"], ["", "v1"]]
     expect C.filter_contains(t, "v", yes).rows to be []
     expect dct8_raises(to
@@ -282,7 +282,7 @@ test "slice3 extra8: writer handles headerless output, aliases, and failures"
     expect C.to_csv(C.from_rows([["1", "2"]], {header: []}), {line_ending: "lf"}) to be "1,2\n"
     expect C.to_csv(t, {quote_all: yes, line_ending: "lf", trailing_newline: no}) to be "\"a\",\"b\"\n\"1\",\"2\""
     expect C.stringify(t, {separator: ";", newline: "oldmac"}) to be "a;b\r1;2\r"
-    expect C.serialize(t, {line_ending: "cr", trailing_newline: no}) to be "a\r1"
+    expect C.serialize(t, {line_ending: "cr", trailing_newline: no}) to be "a,b\r1,2"
     expect C.format_csv(t, {newline: "unix", trailing_newline: no}) to be "a,b\n1,2"
     expect dct8_raises(to
         C.to_csv(t, {quote: nothing, quote_all: yes})
