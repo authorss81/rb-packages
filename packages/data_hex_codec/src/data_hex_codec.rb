@@ -257,9 +257,6 @@ module data_hex_codec
 
     to _dhx_decode(value, upper_only, mode, label)
         set dhx_d_text to _dhx_text(value, label)
-        if length(dhx_d_text) % 2 is not 0 then
-            _dhx_fail(label + " must have an even number of hexadecimal digits")
-        end
         set dhx_d_codes to bytes.from_text(dhx_d_text)
         if length(dhx_d_codes) is not length(dhx_d_text) then
             _dhx_fail(label + " contains a non-ASCII character")
@@ -268,7 +265,7 @@ module data_hex_codec
             _dhx_fail(label + " must be at most " + to_text(_dhx_max_hex_chars) + " characters")
         end
         if length(dhx_d_codes) % 2 is not 0 then
-            _dhx_fail(label + " contains a non-ASCII character")
+            _dhx_fail(label + " must have an even number of hexadecimal digits")
         end
         if math.floor(length(dhx_d_codes) / 2) > _dhx_max_bytes then
             _dhx_fail(label + " decodes to more than " + to_text(_dhx_max_bytes) + " bytes")

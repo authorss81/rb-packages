@@ -203,6 +203,7 @@ rb test packages/data_hex_codec/tests/data_hex_codec_slice2_hardening_test.rbl
 rb test packages/data_hex_codec/tests/data_hex_codec_edge_test.rbl
 rb test packages/data_hex_codec/tests/data_hex_codec_stress_test.rbl
 rb test packages/data_hex_codec/tests/data_hex_codec_slice3_hardening_test.rbl
+rb test packages/data_hex_codec/tests/data_hex_codec_slice3_extra_test.rbl
 ```
 
 `ops-core/verify.sh data_hex_codec` runs every test file and exits `0`.
