@@ -1,0 +1,163 @@
+// Slice-3 hardening gaps: one new edge/failure assertion per public function
+// covering malformed value types, signed zero, zero-width glyphs, hidden
+// custom-bar validation, frame-cap boundaries and option normalization.
+
+test "version stays stable after a failed call"
+    import cli_progress_bar as P
+
+    set cpbg_caught to no
+    try
+        P.clamp_ratio(nothing)
+    catch cpbg_problem
+        set cpbg_caught to yes
+    end
+    expect cpbg_caught to be yes
+    expect is_text(P.version()) to be yes
+    expect P.version() to be "0.1.0"
+    expect length(P.version()) > 0 to be yes
+end
+
+test "clamp_ratio rejects non-numeric values and normalizes signed zero"
+    import cli_progress_bar as P
+
+    expect P.clamp_ratio(0 - 0.0) to be 0.0
+
+    set cpbg_bad_values to [nothing, yes, no, [], {}]
+    for each value in cpbg_bad_values
+        set cpbg_caught to no
+        try
+            P.clamp_ratio(value)
+        catch cpbg_problem
+            set cpbg_caught to yes
+        end
+        expect cpbg_caught to be yes
+    end
+end
+
+test "format_percent rejects non-numeric values and oversized negative ratios"
+    import cli_progress_bar as P
+
+    set cpbg_bad_values to [nothing, yes, no, [], {}]
+    for each value in cpbg_bad_values
+        set cpbg_caught to no
+        try
+            P.format_percent(value, {})
+        catch cpbg_problem
+            set cpbg_caught to yes
+        end
+        expect cpbg_caught to be yes
+    end
+
+    set cpbg_overflow_caught to no
+    try
+        P.format_percent(0 - 1e307, {ratio: yes})
+    catch cpbg_overflow_problem
+        set cpbg_overflow_caught to yes
+    end
+    expect cpbg_overflow_caught to be yes
+end
+
+test "render_bar rejects malformed progress, zero-width glyphs and line breaks"
+    import cli_progress_bar as P
+
+    set cpbg_bad_values to [nothing, yes, no, [], {}]
+    for each value in cpbg_bad_values
+        set cpbg_caught to no
+        try
+            P.render_bar(value, {width: 4})
+        catch cpbg_problem
+            set cpbg_caught to yes
+        end
+        expect cpbg_caught to be yes
+    end
+
+    set cpbg_fill_caught to no
+    try
+        P.render_bar(0.5, {width: 4, fill: "\u0301"})
+    catch cpbg_fill_problem
+        set cpbg_fill_caught to yes
+    end
+    expect cpbg_fill_caught to be yes
+
+    set cpbg_left_caught to no
+    try
+        P.render_bar(0.5, {width: 4, left: "a\nb"})
+    catch cpbg_left_problem
+        set cpbg_left_caught to yes
+    end
+    expect cpbg_left_caught to be yes
+end
+
+test "spinner_frame enforces the frame cap and rejects empty frame text"
+    import cli_progress_bar as P
+
+    set cpbg_empty_caught to no
+    try
+        P.spinner_frame(0, {frames: [""]})
+    catch cpbg_empty_problem
+        set cpbg_empty_caught to yes
+    end
+    expect cpbg_empty_caught to be yes
+
+    set cpbg_frames to []
+    set cpbg_index to 0
+    while cpbg_index < 10001
+        append("cpbg_frames", "f")
+        set cpbg_index to cpbg_index + 1
+    end
+    expect length(cpbg_frames) to be 10001
+
+    set cpbg_cap_caught to no
+    try
+        P.spinner_frame(0, {frames: cpbg_frames})
+    catch cpbg_cap_problem
+        set cpbg_cap_caught to yes
+    end
+    expect cpbg_cap_caught to be yes
+end
+
+test "eta_label normalizes unit style and validates compact flags"
+    import cli_progress_bar as P
+
+    expect P.eta_label(3661, {unit_style: " LONG "}) to be "1 hour 1 minute 1 second"
+    expect P.eta_label(59.499999, {}) to be "59s"
+
+    set cpbg_compact_caught to no
+    try
+        P.eta_label(5, {compact: 1})
+    catch cpbg_compact_problem
+        set cpbg_compact_caught to yes
+    end
+    expect cpbg_compact_caught to be yes
+
+    set cpbg_style_caught to no
+    try
+        P.eta_label(5, {unit_style: 5})
+    catch cpbg_style_problem
+        set cpbg_style_caught to yes
+    end
+    expect cpbg_style_caught to be yes
+end
+
+test "format_progress rejects malformed current values and hidden custom glyphs"
+    import cli_progress_bar as P
+
+    set cpbg_bad_values to [nothing, yes, no, [], {}]
+    for each value in cpbg_bad_values
+        set cpbg_caught to no
+        try
+            P.format_progress(value, 4, {width: 4})
+        catch cpbg_problem
+            set cpbg_caught to yes
+        end
+        expect cpbg_caught to be yes
+    end
+
+    set cpbg_hidden_caught to no
+    try
+        P.format_progress(1, 2, {width: 4, fill: "##", show_percent: no, show_counts: no})
+    catch cpbg_hidden_problem
+        set cpbg_hidden_caught to yes
+    end
+    expect cpbg_hidden_caught to be yes
+end
