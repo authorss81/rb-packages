@@ -2105,7 +2105,11 @@ module data_toml_parse
             if tg_path is "" then
                 set tg_path to []
             else if _dtp_has(table, tg_path) then
-                give back _dtp_untag(collections.field(table, tg_path))
+                set tg_exact to _dtp_untag(collections.field(table, tg_path))
+                if tg_exact is nothing then
+                    give back fallback
+                end
+                give back tg_exact
             else
                 set tg_path to text.split(tg_path, ".")
             end
