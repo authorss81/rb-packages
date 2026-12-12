@@ -36,11 +36,14 @@ byte-identical so both import paths behave the same.
   such as `a\u200Db` remains two visible columns.
 - ANSI CSI, OSC, DCS, SOS, PM, APC, SS3, ESC designations and their C1 forms
   are ignored when measuring or truncating. OSC strings may end on BEL or ST;
-  DCS, SOS, PM and APC strings end only on ST. An unterminated control string is
-  treated as an incomplete escape and is dropped by
-  `truncate_width`/`pad_width` rather than copied or left open. A malformed
-  escape introducer or a dangling zero-width joiner left at the truncation
-  boundary is trimmed so padding can never be swallowed by an open sequence.
+  DCS, SOS, PM and APC strings end on ST, while CAN (`U+0018`) and SUB
+  (`U+001A`) abort any control string per ECMA-48 and leave following text
+  visible. An unterminated control string is treated as an incomplete escape
+  and is dropped by `truncate_width`/`pad_width` rather than copied or left
+  open. A malformed escape introducer (including an incomplete SS3) or a
+  dangling zero-width joiner left at the truncation boundary is trimmed so
+  padding can never be swallowed by an open sequence, and a malformed ESC
+  designation never hides the Unicode text after it.
 
 ## Functions
 
@@ -141,13 +144,17 @@ rb test tests/cli_unicode_width_slice2_hardening_test.rbl
 rb test tests/cli_unicode_width_slice2_spec_test.rbl
 rb test tests/cli_unicode_width_slice2_stress_test.rbl
 rb test tests/cli_unicode_width_slice2_edge_contracts_test.rbl
+rb test tests/cli_unicode_width_slice3_hardening_test.rbl
+rb test tests/cli_unicode_width_slice3_spec_test.rbl
+rb test tests/cli_unicode_width_slice3_stress_test.rbl
 ```
 
 The original `.rb` suites remain and pass unchanged. Together the suites cover
 ASCII, CJK and East Asian Width boundaries, script-specific combining marks,
 Hangul jamo, joiners, variation selectors, keycaps, flags, skin tones, ANSI
-escapes and C1 forms (including unterminated control strings and malformed CSI
-tails), truncation at wide-glyph boundaries, UTF-8 prefix validity, non-emoji
-ZWJ handling, large ASCII/CJK/emoji input, exact-width padding, the maximum
-width boundary, integral-float acceptance, error paths and deterministic
-malformed-corpus invariants.
+escapes and C1 forms (including unterminated control strings, malformed CSI
+tails, CAN/SUB cancellation and incomplete SS3 introducers), truncation at
+wide-glyph boundaries, UTF-8 prefix validity, non-emoji ZWJ handling, large
+ASCII/CJK/emoji input, exact-width padding, the maximum width boundary,
+integral-float acceptance, error paths, package-prefixed error messages and
+deterministic malformed-corpus invariants.

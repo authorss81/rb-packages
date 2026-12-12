@@ -132,3 +132,67 @@ implementations: Go `go-runewidth` (MIT), Rust `unicode-width`
 Width), and the ECMA-48 / xterm control-sequence reference. The implementation
 is original pure Redblue with no copied upstream source code, C shims, FFI,
 native extensions, placeholders, or external processes.
+
+## Slice 3 hardening (`pkg-cli-300`)
+
+Scope: further edge-case, malformed-input, ECMA-48 compliance and bounded
+stress coverage. Every Slice 1/2 public API, behavior and test file is
+preserved; the canonical source is still `src/cli_unicode_width.rbl` and the
+mirrored `src/cli_unicode_width.rb` remains byte-identical. No public
+signature, return shape, documented validation limit, version string or error
+prefix changed.
+
+### Source changes
+
+- `_cuw_ansi_ss3_end` now returns `-1` when an SS3 introducer (`ESC O` or C1
+  `U+008F`) is followed by no final byte. Previously the missing tail was
+  treated as a complete sequence, so `truncate_width` could return a dangling
+  `ESC O`. Incomplete SS3 tails are now trimmed before padding exactly like
+  incomplete CSI/OSC/DCS tails.
+- `_cuw_ansi_end` no longer consumes a C0 control, DEL or non-ASCII scalar as
+  the final byte of a malformed two-character ESC designation. Valid
+  `0x30`-`0x7E` finals still consume the sequence; invalid tails leave the
+  following control or Unicode scalar visible so CJK/emoji text is never
+  silently hidden by a stray ESC.
+- `_cuw_ansi_string_end` treats CAN (`U+0018`) and SUB (`U+001A`) as ECMA-48
+  cancellation for OSC/DCS/SOS/PM/APC strings, stopping the control string and
+  leaving the cancelling control (zero width) plus all following text visible.
+  BEL still terminates only OSC, and ST still terminates every string family.
+- The scanning helpers continue to advance monotonically; cancellation returns
+  the control's own offset so truncation results remain contiguous input
+  prefixes and exact-width padding stays correct.
+
+### Slice 3 tests
+
+- `tests/cli_unicode_width_slice3_hardening_test.rbl` (10 tests): incomplete
+  SS3 trimming, malformed ESC designations before CJK text, CAN/SUB
+  cancellation across ESC/C1 families with prefix/idempotence/exact-padding
+  invariants, every C0 control and DEL as a zero-width scalar, every C1 control
+  as zero width, the full width-shape rejection matrix, the text/code-point
+  error matrix with package-prefixed messages, recovery after every rejected
+  call, and an adversarial mixed-cluster width sweep.
+- `tests/cli_unicode_width_slice3_spec_test.rbl` (6 tests): printable ASCII and
+  C0/C1 boundaries, East Asian Width range boundaries including CJK, Hangul,
+  emoji and supplementary planes, zero-width mark/format/variation-selector and
+  Hangul-jamo ranges, emoji selectors/keycaps/modifiers/flags/ZWJ clusters,
+  ECMA-48 escape families with CAN/SUB cancellation and malformed designations,
+  and column-accurate real-world terminal layout including ANSI colour and
+  hyperlinks.
+- `tests/cli_unicode_width_slice3_stress_test.rbl` (5 tests): 100,000-byte ASCII
+  and 100,000-column padding, 4,000 wide CJK scalars, 800 ZWJ family emoji,
+  2,000 combining sequences, 800 flags, a 1,000-step joiner chain, a
+  deterministic malformed corpus containing CAN/SUB, incomplete SS3/CSI/OSC
+  tails and ESC-before-Unicode fragments, and 150 repeated exact-width calls
+  across width classes. All cases assert only prefix, width-bound and
+  exact-padding invariants.
+
+### Slice 3 verification
+
+- `rb test tests/cli_unicode_width_slice3_hardening_test.rbl`: 10/10 passing.
+- `rb test tests/cli_unicode_width_slice3_spec_test.rbl`: 6/6 passing.
+- `rb test tests/cli_unicode_width_slice3_stress_test.rbl`: 5/5 passing.
+- All original Slice 1/2 `.rb` and `.rbl` suites remain passing unchanged.
+- `ops-core/verify.sh cli_unicode_width target-repo`: exit 0.
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, external process calls or
+new dependencies were introduced.
