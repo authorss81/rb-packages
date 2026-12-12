@@ -1,0 +1,255 @@
+// Slice 3 requeue 3: one additional edge/failure case per exported public
+// function, focused on mixed-case options, UTF-8 contamination, and padding
+// counts that differ from the canonical remainder.
+
+test "requeue3: hexadecimal edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r3_hex_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_hex([], "lower") to be ""
+    expect C.encode_hex([0, 255], " lower ") to be "00ff"
+    expect C.encode_hex([0, 255], " OFF ") to be "00ff"
+    expect C.encode_hex([0, 255], " ON ") to be "00FF"
+    expect C.decode_hex("6162", " sTrInG ") to be "ab"
+    expect C.decode_hex("c3a9", " TEXT ") to be "é"
+    expect C.decode_hex_bytes("c3a9") to be [195, 169]
+    expect C.is_valid_hex("0é") to be no
+    expect cbc_r3_hex_raises(to
+        C.decode_hex("000é")
+    end) to be yes
+    expect cbc_r3_hex_raises(to
+        C.decode_hex_bytes("0é")
+    end) to be yes
+    expect cbc_r3_hex_raises(to
+        C.decode_hex("ff", "TEXT")
+    end) to be yes
+    expect cbc_r3_hex_raises(to
+        C.encode_hex([0, 255], "sideways")
+    end) to be yes
+    expect cbc_r3_hex_raises(to
+        C.encode_b16([0, 255], 7)
+    end) to be yes
+    expect C.decode_b16("6162", " LIST ") to be [97, 98]
+    expect C.decode_base16("6162", "bytes") to be [97, 98]
+    expect cbc_r3_hex_raises(to
+        C.decode_b16_bytes("0é")
+    end) to be yes
+    expect cbc_r3_hex_raises(to
+        C.decode_base16_bytes("abc")
+    end) to be yes
+    expect C.is_valid_b16("0é") to be no
+    expect C.is_valid_base16("0g") to be no
+end
+
+test "requeue3: Base64url edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r3_b64url_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b64url([0, 255], " PADDED ") to be "AP8="
+    expect C.encode_b64url_padded([0, 255]) to be "AP8="
+    expect C.decode_b64url("Zm9vYg", " LIST ") to be [102, 111, 111, 98]
+    expect C.decode_b64url("Zm9vYmE=", " byte ") to be [102, 111, 111, 98, 97]
+    expect C.decode_b64url_bytes("Zm9vYmE") to be [102, 111, 111, 98, 97]
+    expect C.is_valid_b64url("Zm9vYmE") to be yes
+    expect C.is_valid_b64url("Zm9vYmE=") to be yes
+    expect C.is_valid_b64url("Zm9vYmE==") to be no
+    expect cbc_r3_b64url_raises(to
+        C.decode_b64url("Zm9vYmE\u00e9")
+    end) to be yes
+    expect cbc_r3_b64url_raises(to
+        C.decode_b64url("Zm9vYmE=", "json")
+    end) to be yes
+    expect C.encode_base64url([0, 255], "padded") to be "AP8="
+    expect C.encode_base64url_padded([0, 255]) to be "AP8="
+    expect C.decode_base64url("AP8", " BYTES ") to be [0, 255]
+    expect C.decode_base64url_bytes("AP8") to be [0, 255]
+    expect C.is_valid_base64url("AP8") to be yes
+    expect C.is_valid_base64url("AP8===") to be no
+    expect cbc_r3_b64url_raises(to
+        C.decode_base64url("AP8=", "text")
+    end) to be yes
+    expect cbc_r3_b64url_raises(to
+        C.decode_base64url_bytes("AP8===")
+    end) to be yes
+end
+
+test "requeue3: Base64 edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r3_b64_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b64([0, 255], " unpadded ") to be "AP8"
+    expect C.encode_b64_padded([0, 255]) to be "AP8="
+    expect C.decode_b64("AP8", " LIST ") to be [0, 255]
+    expect C.decode_b64("AP8=", " bytes ") to be [0, 255]
+    expect C.decode_b64_bytes("AP8") to be [0, 255]
+    expect C.is_valid_b64("AP8=") to be yes
+    expect C.is_valid_b64("AP8===") to be no
+    expect cbc_r3_b64_raises(to
+        C.decode_b64("AP8=\u20ac")
+    end) to be yes
+    expect cbc_r3_b64_raises(to
+        C.decode_b64("AP8=", "text")
+    end) to be yes
+    expect C.encode_base64([0, 255], "raw") to be "AP8"
+    expect C.encode_base64_padded([0, 255]) to be "AP8="
+    expect C.decode_base64("AP8=", " BYTES ") to be [0, 255]
+    expect C.decode_base64_bytes("AP8") to be [0, 255]
+    expect C.is_valid_base64("AP8") to be yes
+    expect C.is_valid_base64("AP8===") to be no
+    expect cbc_r3_b64_raises(to
+        C.decode_base64_bytes("A===")
+    end) to be yes
+    expect cbc_r3_b64_raises(to
+        C.is_valid_base64(42)
+    end) to be no
+end
+
+test "requeue3: Base32 edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r3_b32_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b32("foob") to be "MZXW6YQ="
+    expect C.encode_b32("foob", no) to be "MZXW6YQ"
+    expect C.encode_b32_padded("foob") to be "MZXW6YQ="
+    expect C.decode_b32("mzxw6yq", " LIST ") to be [102, 111, 111, 98]
+    expect C.decode_b32("MZXW6YQ=", " bytes ") to be [102, 111, 111, 98]
+    expect C.decode_b32_bytes("MZXW6YQ") to be [102, 111, 111, 98]
+    expect C.is_valid_b32("MZXW6YQ") to be yes
+    expect C.is_valid_b32("MZXW6YQ==") to be no
+    expect cbc_r3_b32_raises(to
+        C.decode_b32("MZXW6YQ\u00e9")
+    end) to be yes
+    expect cbc_r3_b32_raises(to
+        C.decode_b32("MZXW6YQ=", "json")
+    end) to be yes
+    expect C.encode_base32("foob", "without") to be "MZXW6YQ"
+    expect C.encode_base32_padded("foob") to be "MZXW6YQ="
+    expect C.decode_base32("MZXW6YQ", " STRING ") to be "foob"
+    expect C.decode_base32_bytes("MZXW6YQ") to be [102, 111, 111, 98]
+    expect C.is_valid_base32("MZXW6YQ") to be yes
+    expect C.is_valid_base32("MZXW6YQ==") to be no
+    expect cbc_r3_b32_raises(to
+        C.decode_base32_bytes("MY=====")
+    end) to be yes
+    expect cbc_r3_b32_raises(to
+        C.encode_base32([256])
+    end) to be yes
+end
+
+test "requeue3: Base32hex edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r3_b32hex_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b32hex("foo") to be "CPNMU==="
+    expect C.encode_b32hex("foo", no) to be "CPNMU"
+    expect C.encode_b32hex_padded("foo") to be "CPNMU==="
+    expect C.decode_b32hex("cpnmu", " LIST ") to be [102, 111, 111]
+    expect C.decode_b32hex("CPNMU===", " bytes ") to be [102, 111, 111]
+    expect C.decode_b32hex_bytes("CPNMU") to be [102, 111, 111]
+    expect C.is_valid_b32hex("CPNMU") to be yes
+    expect C.is_valid_b32hex("CPNMU==") to be no
+    expect cbc_r3_b32hex_raises(to
+        C.decode_b32hex("CPNMU\u20ac")
+    end) to be yes
+    expect cbc_r3_b32hex_raises(to
+        C.decode_b32hex("CPNMU", "json")
+    end) to be yes
+    expect C.encode_base32hex("foo", "nopad") to be "CPNMU"
+    expect C.encode_base32hex_padded("foo") to be "CPNMU==="
+    expect C.decode_base32hex("CPNMU", " STRING ") to be "foo"
+    expect C.decode_base32hex_bytes("CPNMU") to be [102, 111, 111]
+    expect C.is_valid_base32hex("CPNMU") to be yes
+    expect C.is_valid_base32hex("CPNMU==") to be no
+    expect cbc_r3_b32hex_raises(to
+        C.decode_base32hex_bytes("CO=====")
+    end) to be yes
+    expect cbc_r3_b32hex_raises(to
+        C.encode_base32hex([-1])
+    end) to be yes
+end
+
+test "requeue3: aliases reject foreign bytes and bad containers"
+    import crypto_base_codec to C
+    to cbc_r3_alias_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect cbc_r3_alias_raises(to
+        C.encode_base64url([256])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.encode_base64url_padded([1.5])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.encode_base64([-1])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.encode_base64_padded(["x"])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.encode_base32([-1])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.encode_base32_padded([256])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.encode_base32hex([1.5])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.encode_base32hex_padded([nothing])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.encode_base16([256])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.decode_base64url([90, 103])
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.decode_base64(nothing)
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.decode_base32({a: 1})
+    end) to be yes
+    expect cbc_r3_alias_raises(to
+        C.decode_base32hex(yes)
+    end) to be yes
+    expect C.is_valid_base64url(nothing) to be no
+    expect C.is_valid_base64([]) to be no
+    expect C.is_valid_base32(42) to be no
+    expect C.is_valid_base32hex(no) to be no
+    expect C.is_valid_b16({a: 1}) to be no
+end
