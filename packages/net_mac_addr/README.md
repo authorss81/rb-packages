@@ -162,6 +162,7 @@ rb test tests/net_mac_addr_slice3_spec_test.rbl
 rb test tests/net_mac_addr_slice3_boundary_test.rbl
 rb test tests/net_mac_addr_slice3_extra_test.rbl
 rb test tests/net_mac_addr_slice3_standard_test.rbl
+rb test tests/net_mac_addr_slice3_requeue_test.rbl
 rb test tests/net_mac_addr_slice4_test.rbl
 rb test tests/net_mac_addr_slice5_test.rbl
 rb test tests/net_mac_addr_slice6_hardening_test.rbl
@@ -205,7 +206,11 @@ characters between every text position, text/list classification equivalence,
 and boundary octets in every EUI-64 position through modified round-trips. The
 Slice 6 suite adds type-strictness across every helper, odd and wrong compact
 lengths, separator-only inputs, mixed-case normalization, EUI-64 dotted/compact
-round-trips, marker rejection, and broadcast position sensitivity.
+round-trips, marker rejection, and broadcast position sensitivity. The requeue
+suite adds at least one fresh failure or boundary case for every public
+function: signed/decorated text, short and empty OUI lists, 3- and 8-octet
+misuse, float-valued EUI-64 broadcast checks, and modified-EUI-64 first-octet
+endpoints at `FC`/`FD`/`FE`/`FF`.
 
 ## Attribution
 
