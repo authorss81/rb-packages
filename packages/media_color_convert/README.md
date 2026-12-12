@@ -165,6 +165,9 @@ rb test tests/media_color_convert_edge_test.rbl
 rb test tests/media_color_convert_slice3_edge_test.rbl
 rb test tests/media_color_convert_edgecases_test.rbl
 rb test tests/media_color_convert_slice3_hardening2_test.rbl
+rb test tests/media_color_convert_slice3_final_test.rbl
+rb test tests/media_color_convert_slice3_hardening3_test.rbl
+rb test tests/media_color_convert_slice3_hardening4_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -202,3 +205,8 @@ RGB tie hue anchors, sub-degree HSL sector-boundary stability, nibble-position
 hex encoding, HSL lightness-extreme luminance/contrast pins, internal hex
 mutation agreement, wrapped HSL list acceptance, and whole-float HSL boundary
 checks.
+The 9 hardening4 tests add NUL/control-code hex rejection at every digit
+position, whole-float RGB list equivalence, null short-component precedence
+failures, malformed-extra tolerance, complete short-RGB precedence over
+conflicting HSL fields, near-black contrast bounds, and partial short-field to
+long-alias fallback behavior for the validators.
