@@ -1,0 +1,208 @@
+// Slice 3 additive final edge coverage. Every public entry point, including
+// each compatibility alias, gets a newly written edge or failure case that the
+// earlier suites do not exercise. Existing source and tests are untouched.
+test "final edge: tokenize treats whitespace-only stopword text as one term and honors case"
+    import ai_bm25_rank to B
+    expect B.tokenize("the cat and dog", {stopwords: "the and"}) to be ["the", "cat", "and", "dog"]
+    expect B.tokenize("The the", {lowercase: no, stopwords: ["the"]}) to be ["The"]
+    expect B.tokenize([], {min_length: 0}) to be []
+    set caught to no
+    try
+        B.tokenize("cat", {lowercase: "yes"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "final edge: term_freq keeps comma entries atomic and cases distinct without lowering"
+    import ai_bm25_rank to B
+    set counts to B.term_freq(["a,b", "A", "a", "a,b"], {lowercase: no})
+    expect keys(counts) to be ["a,b", "A", "a"]
+    expect collections.field(counts, "a,b") to be 2
+    expect collections.field(counts, "A") to be 1
+    expect collections.field(counts, "a") to be 1
+    set text_stop to B.term_freq("a b", {stopwords: "a b"})
+    expect keys(text_stop) to be ["a", "b"]
+    set caught to no
+    try
+        B.term_freq(["ok", " "], {stopwords: 5})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "final edge: idf_from_counts handles signed zero and rejects half counts and inversion"
+    import ai_bm25_rank to B
+    expect B.idf_from_counts(-0.0, -0.0) to be 0
+    expect B.idf_from_counts(0, 10) > B.idf_from_counts(10, 10) to be yes
+    set half_caught to no
+    try
+        B.idf_from_counts(0.5, 3)
+    catch problem
+        set half_caught to yes
+    end
+    set mismatch_caught to no
+    try
+        B.idf_from_counts(10, 9)
+    catch problem
+        set mismatch_caught to yes
+    end
+    expect half_caught to be yes
+    expect mismatch_caught to be yes
+end
+test "final edge: idf respects case sensitivity and validates whitespace and duplicate terms"
+    import ai_bm25_rank to B
+    set corpus to ["cat", "dog"]
+    set folded to B.idf("CAT", corpus)
+    set literal to B.idf("CAT", corpus, {lowercase: no})
+    expect literal > folded to be yes
+    expect math.abs(folded - B.idf_from_counts(1, 2)) < 0.000000001 to be yes
+    expect math.abs(literal - B.idf_from_counts(0, 2)) < 0.000000001 to be yes
+    set corpus_caught to no
+    try
+        B.idf("   ", "not a corpus")
+    catch problem
+        set corpus_caught to yes
+    end
+    set duplicate_caught to no
+    try
+        B.idf(["cat", "cat"], corpus)
+    catch problem
+        set duplicate_caught to yes
+    end
+    expect corpus_caught to be yes
+    expect duplicate_caught to be yes
+end
+test "final edge: score_doc honors case and numeric filters and validates an empty-query corpus"
+    import ai_bm25_rank to B
+    set corpus to ["Cat", "cat"]
+    expect B.score_doc("cat", "Cat", corpus, {lowercase: no}) to be 0
+    expect B.score_doc("Cat", "Cat", corpus, {lowercase: no}) > 0 to be yes
+    expect B.score_doc("42", "42", ["42"], {keep_numbers: no}) to be 0
+    expect B.score_doc("cat", "cat", []) to be 0
+    set caught to no
+    try
+        B.score_doc([], "doc", "not a corpus")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "final edge: rank_corpus filtered ties honor limit aliases and signed zero"
+    import ai_bm25_rank to B
+    set corpus to ["the", "and", "cat"]
+    set ranked to B.rank_corpus("the", corpus, {stopwords: ["the"], limit: 2})
+    expect length(ranked) to be 2
+    expect ranked[0].index to be 0
+    expect ranked[1].index to be 1
+    expect ranked[0].score to be 0
+    expect ranked[1].score to be 0
+    expect B.rank_corpus("cat", ["cat"], {limit: nothing, top_k: -0.0}) to be []
+    set caught to no
+    try
+        B.rank_corpus("cat", ["cat"], {topk: 0.5})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "final edge: tokenise preserves case and comma-stopword text semantics"
+    import ai_bm25_rank to B
+    expect B.tokenise("The the", {lowercase: no, stopwords: ["the"]}) to be ["The"]
+    expect B.tokenise("the cat", {stopwords: "the cat"}) to be ["the", "cat"]
+    expect B.tokenise("A B", {min_length: 2}) to be []
+    set caught to no
+    try
+        B.tokenise("cat", {keep_numbers: "no"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "final edge: term_frequencies keeps comma entries atomic and drops numeric-only terms"
+    import ai_bm25_rank to B
+    set counts to B.term_frequencies(["a,b", "a,b", "A"], {lowercase: no})
+    expect keys(counts) to be ["a,b", "A"]
+    expect collections.field(counts, "a,b") to be 2
+    set numeric to B.term_frequencies("42 42 x1", {keep_numbers: no})
+    expect keys(numeric) to be ["x1"]
+    expect collections.field(numeric, "x1") to be 1
+    expect length(keys(B.term_frequencies([], {min_length: 3}))) to be 0
+end
+test "final edge: inverse_document_frequency handles signed zero and case-sensitive corpora"
+    import ai_bm25_rank to B
+    expect B.inverse_document_frequency(-0.0, -0.0) to be 0
+    expect B.inverse_document_frequency(0, 4) > B.inverse_document_frequency(4, 4) to be yes
+    set corpus to ["Cat", "dog"]
+    set folded to B.inverse_document_frequency("cat", corpus)
+    set literal to B.inverse_document_frequency("cat", corpus, {lowercase: no})
+    expect literal > folded to be yes
+    set caught to no
+    try
+        B.inverse_document_frequency("   ", "not a corpus")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "final edge: score_document honors case and numeric filters and validates filtered corpora"
+    import ai_bm25_rank to B
+    set corpus to ["Cat", "cat"]
+    expect B.score_document("cat", "Cat", corpus, {lowercase: no}) to be 0
+    expect B.score_document("Cat", "Cat", corpus, {lowercase: no}) > 0 to be yes
+    expect B.score_document("42", "42", ["42", "x"], {keep_numbers: no}) to be 0
+    set caught to no
+    try
+        B.score_document("the", "the", "not a corpus", {stopwords: ["the"]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "final edge: bm25_score b one handles empty documents and disables idf"
+    import ai_bm25_rank to B
+    set corpus to ["", "cat cat", "cat dog"]
+    expect B.bm25_score("cat", "", corpus, {b: 1}) to be 0
+    set with_idf to B.bm25_score("cat", "cat cat", corpus, {b: 1})
+    set without_idf to B.bm25_score("cat", "cat cat", corpus, {b: 1, use_idf: no})
+    expect with_idf > 0 to be yes
+    expect without_idf > with_idf to be yes
+    set huge to B.bm25_score("cat", "cat cat", corpus, {k1: 1000000, b: 1})
+    expect is_number(huge) to be yes
+    expect huge > 0 to be yes
+    expect B.bm25_score("the", "cat", corpus, {stopwords: ["the"]}) to be 0
+end
+test "final edge: rank_documents zero-score ties honor limit aliases and reject fractions"
+    import ai_bm25_rank to B
+    set corpus to ["the", "and", "cat"]
+    set ranked to B.rank_documents("zebra", corpus, {limit: 2})
+    expect length(ranked) to be 2
+    expect ranked[0].index to be 0
+    expect ranked[1].index to be 1
+    expect ranked[0].score to be 0
+    expect ranked[1].score to be 0
+    expect B.rank_documents("cat", ["cat"], {limit: nothing, top_k: -0.0}) to be []
+    set caught to no
+    try
+        B.rank_documents("cat", ["cat"], {limit: 0.5})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "final edge: rank keeps case-sensitive matches and handles empty token-list corpora"
+    import ai_bm25_rank to B
+    set ranked to B.rank("cat", ["CAT", "cat"], {lowercase: no, limit: 1})
+    expect length(ranked) to be 1
+    expect ranked[0].index to be 1
+    expect ranked[0].score > 0 to be yes
+    expect length(B.rank("cat", [[], "CAT"], {lowercase: no})) to be 2
+    expect B.rank("cat", [["cat"]], {limit: nothing, topk: -0.0}) to be []
+    set caught to no
+    try
+        B.rank("cat", ["cat"], {b: 1.5})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
