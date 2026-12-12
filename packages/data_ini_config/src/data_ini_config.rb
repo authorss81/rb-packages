@@ -999,6 +999,26 @@ module data_ini_config
         end
         give back _ini_encode_text(to_text(value), settings)
     end
+    to _ini_whitespace_delimiter(delimiter)
+        if delimiter is " " then
+            give back yes
+        end
+        if delimiter is "\t" then
+            give back yes
+        end
+        if text.trim(delimiter) is "" then
+            give back yes
+        end
+        give back no
+    end
+    to _ini_non_whitespace_delimiter(delimiters)
+        for each _ini_nwd_candidate in delimiters
+            if _ini_whitespace_delimiter(_ini_nwd_candidate) is no then
+                give back _ini_nwd_candidate
+            end
+        end
+        give back nothing
+    end
     to _ini_render_pair(key, value, delimiter, delimiters, comment_prefixes, settings)
         _ini_validate_output_key(key, delimiters, comment_prefixes)
         if value is nothing then
@@ -1011,7 +1031,30 @@ module data_ini_config
             end
             give back key
         end
-        give back key + " " + delimiter + " " + _ini_value_text(value, settings)
+        set _ini_rp_delimiter to delimiter
+        set _ini_rp_value to _ini_value_text(value, settings)
+        if is_text(value) then
+            if _ini_rp_value is "" then
+                if _ini_whitespace_delimiter(_ini_rp_delimiter) then
+                    if _ini_option(settings, "strip_quotes", no) is yes then
+                        set _ini_rp_value to "\"\""
+                    else
+                        set _ini_rp_alternative to _ini_non_whitespace_delimiter(delimiters)
+                        if _ini_rp_alternative is nothing then
+                            _ini_fail("cannot serialize an empty value with a whitespace delimiter")
+                        end
+                        set _ini_rp_delimiter to _ini_rp_alternative
+                    end
+                end
+            end
+        end
+        set _ini_rp_separator to " " + _ini_rp_delimiter + " "
+        if _ini_index_of(delimiters, " ") is not -1 then
+            if _ini_rp_delimiter is not " " then
+                set _ini_rp_separator to _ini_rp_delimiter
+            end
+        end
+        give back key + _ini_rp_separator + _ini_rp_value
     end
     to stringify(config)
         if not is_record(config) then

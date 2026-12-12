@@ -1,0 +1,127 @@
+// data_ini_config Slice 3: per-function edge and failure coverage.
+test "slice3 per-function: parse_ini splits at the earliest configured whitespace delimiter"
+    import data_ini_config to I
+    set pf_space_opts to {delimiters: ["=", " "]}
+    set pf_spaced to I.parse_ini("key = value\n", pf_space_opts)
+    expect I.get_key(pf_spaced, "", "key") to be "= value"
+    set pf_tight to I.parse_ini("key=value with spaces\n[s]\na=b\n", pf_space_opts)
+    expect I.get_key(pf_tight, "", "key") to be "value with spaces"
+    expect I.get_key(pf_tight, "s", "a") to be "b"
+end
+test "slice3 per-function: parse_ini still rejects empty keys when allow_no_value is enabled"
+    import data_ini_config to I
+    set pf_bad_sources to ["= 1\n", "   = 1\n", ":\n", " = \n"]
+    set pf_all_rejected to yes
+    for each pf_source in pf_bad_sources
+        set pf_rejected to no
+        try
+            I.parse_ini(pf_source, {allow_no_value: yes})
+        catch pf_problem
+            set pf_rejected to yes
+        end
+        if pf_rejected is no then
+            set pf_all_rejected to no
+        end
+    end
+    expect pf_all_rejected to be yes
+end
+test "slice3 per-function: get_key keeps dotted keys literal for an explicit root section"
+    import data_ini_config to I
+    set pf_config to I.parse_ini("[s]\nk = v\nzero = 0\n")
+    expect I.get_key(pf_config, nothing, "s.k", "fallback") to be "fallback"
+    expect I.get_key(pf_config, "", "s.k") is nothing to be yes
+    expect I.get_key(pf_config, "s", "zero", 9) to be "0"
+    expect I.get_key(pf_config, "s", "missing", [1, 2]) to be [1, 2]
+end
+test "slice3 per-function: has_key sees falsy stored values and treats dotted arguments literally"
+    import data_ini_config to I
+    set pf_manual to {kind: "ini_config", version: "1", order: ["s"], root: collections.namedtuple(["zero", "off", "empty", "a.b"], [0, no, "", "literal"]), sections: collections.namedtuple(["s"], [collections.namedtuple(["k"], [nothing])]), options: {}}
+    expect I.has_key(pf_manual, "", "zero") to be yes
+    expect I.has_key(pf_manual, "", "off") to be yes
+    expect I.has_key(pf_manual, "", "empty") to be yes
+    expect I.has_key(pf_manual, nothing, "a.b") to be yes
+    expect I.has_key(pf_manual, "", "s.k") to be no
+    expect I.has_key(pf_manual, "s", "k") to be yes
+    expect I.has_key(pf_manual, "s") to be no
+end
+test "slice3 per-function: section_keys distinguishes canonical sections from plain records"
+    import data_ini_config to I
+    set pf_manual to {kind: "ini_config", version: "1", order: [], root: {r: "1"}, sections: {ghost: {a: "1"}, blank: {}}, options: {}}
+    expect I.section_keys(pf_manual, "ghost") to be ["a"]
+    expect I.section_keys(pf_manual, "blank") to be []
+    expect I.section_keys(pf_manual, "missing") to be []
+    expect I.section_keys(pf_manual, " ") to be []
+    expect I.section_keys({ghost: {a: "1"}}, "ghost") to be ["a"]
+    expect I.section_keys({ghost: {a: "1"}}, "GHOST") to be []
+end
+test "slice3 per-function: sections trusts canonical order instead of stray section records"
+    import data_ini_config to I
+    set pf_manual to {kind: "ini_config", version: "1", order: [], root: {}, sections: {ghost: {a: "1"}}, options: {}}
+    expect I.sections(pf_manual) to be []
+    expect I.sections(pf_manual, yes) to be [""]
+    expect I.sections({ghost: {a: "1"}}) to be ["ghost"]
+    expect I.sections({ghost: {a: "1"}}, 1) to be ["", "ghost"]
+end
+test "slice3 per-function: set_key resolves a no-value write on a new section to the root"
+    import data_ini_config to I
+    set pf_config to I.parse_ini("a = 1\n", {allow_no_value: yes})
+    set pf_config to I.set_key(pf_config, "fresh", "flag", nothing)
+    expect I.sections(pf_config) to be []
+    expect I.has_key(pf_config, "", "fresh") to be yes
+    expect I.get_key(pf_config, "", "fresh") to be "flag"
+    expect I.has_key(pf_config, "fresh", "flag") to be no
+end
+test "slice3 per-function: set_root_key round-trips padded values when strip_quotes is enabled"
+    import data_ini_config to I
+    set pf_opts to {strip_quotes: yes}
+    set pf_config to I.parse_ini("seed = 1\n", pf_opts)
+    set pf_config to I.set_root_key(pf_config, "padded", "\t spaced \t")
+    set pf_rendered to I.stringify(pf_config)
+    set pf_again to I.parse_ini(pf_rendered, pf_opts)
+    expect I.get_key(pf_again, "", "padded") to be "\t spaced \t"
+    expect I.stringify(pf_again) to be pf_rendered
+end
+test "slice3 per-function: set_no_value accepts a nothing section as the root"
+    import data_ini_config to I
+    set pf_opts to {allow_no_value: yes}
+    set pf_config to I.parse_ini("a = 1\n[s]\nb = 2\n", pf_opts)
+    set pf_config to I.set_no_value(pf_config, nothing, "flag")
+    expect I.has_key(pf_config, "", "flag") to be yes
+    expect I.get_key(pf_config, "", "flag") is nothing to be yes
+    expect I.stringify(pf_config) to be "a = 1\nflag\n\n[s]\nb = 2\n"
+    set pf_again to I.parse_ini(I.stringify(pf_config), pf_opts)
+    expect I.has_key(pf_again, "", "flag") to be yes
+end
+test "slice3 per-function: stringify avoids lossy padding when space is also a delimiter"
+    import data_ini_config to I
+    set pf_opts to {delimiters: ["=", " "]}
+    set pf_config to I.parse_ini("key=value with spaces\n[s]\na=b\n", pf_opts)
+    set pf_config to I.set_root_key(pf_config, "empty", "")
+    set pf_rendered to I.stringify(pf_config)
+    expect pf_rendered to be "key=value with spaces\nempty=\n\n[s]\na=b\n"
+    set pf_again to I.parse_ini(pf_rendered, pf_opts)
+    expect I.get_key(pf_again, "", "key") to be "value with spaces"
+    expect I.get_key(pf_again, "", "empty") to be ""
+    expect I.get_key(pf_again, "s", "a") to be "b"
+    expect I.stringify(pf_again) to be pf_rendered
+end
+test "slice3 per-function: stringify keeps empty values safe with whitespace delimiters"
+    import data_ini_config to I
+    set pf_plain_opts to {delimiters: " "}
+    set pf_plain to I.set_root_key(I.parse_ini("seed one\n", pf_plain_opts), "empty", "")
+    set pf_rejected to no
+    try
+        I.stringify(pf_plain)
+    catch pf_problem
+        set pf_rejected to yes
+    end
+    expect pf_rejected to be yes
+    set pf_quoted_opts to {delimiters: " ", strip_quotes: yes}
+    set pf_quoted to I.set_root_key(I.parse_ini("seed one\n", pf_quoted_opts), "empty", "")
+    set pf_quoted_rendered to I.stringify(pf_quoted)
+    expect I.get_key(I.parse_ini(pf_quoted_rendered, pf_quoted_opts), "", "empty") to be ""
+    set pf_fallback_opts to {delimiters: [" ", "="]}
+    set pf_fallback to I.set_root_key(I.parse_ini("seed one\n", pf_fallback_opts), "empty", "")
+    set pf_fallback_rendered to I.stringify(pf_fallback)
+    expect I.get_key(I.parse_ini(pf_fallback_rendered, pf_fallback_opts), "", "empty") to be ""
+end
