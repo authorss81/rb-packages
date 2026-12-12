@@ -430,6 +430,26 @@ module net_arp_packet
         give back no
     end
 
+    to _npa_has_key(record, names)
+        if not is_record(record) then
+            give back no
+        end
+        set npa_hk_keys to keys(record)
+        set npa_hk_index to 0
+        while npa_hk_index < length(names)
+            set npa_hk_target to names[npa_hk_index]
+            set npa_hk_key_index to 0
+            while npa_hk_key_index < length(npa_hk_keys)
+                if npa_hk_keys[npa_hk_key_index] is npa_hk_target then
+                    give back yes
+                end
+                set npa_hk_key_index to npa_hk_key_index + 1
+            end
+            set npa_hk_index to npa_hk_index + 1
+        end
+        give back no
+    end
+
     to _npa_int_value(value, label, fallback)
         if value is nothing then
             give back fallback
@@ -1179,16 +1199,17 @@ module net_arp_packet
             if _npa_looks_arp_record(value) then
                 give back yes
             end
-            set npa_cv_record_bytes to _npa_field_any(value, ["bytes", "raw", "wire", "data", "payload"], nothing)
-            if npa_cv_record_bytes is nothing then
+            if not _npa_has_key(value, ["bytes", "raw", "wire", "data", "payload"]) then
                 give back no
             end
-            set value to npa_cv_record_bytes
+            set npa_cv_record_bytes to _npa_field_any(value, ["bytes", "raw", "wire", "data", "payload"], nothing)
+            set npa_cv_data to _npa_bytes(npa_cv_record_bytes, "checksum data")
+        else
+            if not is_list(value) and not is_text(value) then
+                give back no
+            end
+            set npa_cv_data to _npa_bytes(value, "checksum data")
         end
-        if not is_list(value) and not is_text(value) then
-            give back no
-        end
-        set npa_cv_data to _npa_bytes(value, "checksum data")
         if not (expected is nothing) then
             if not is_number(expected) then
                 give back no
@@ -1250,6 +1271,9 @@ module net_arp_packet
             end
         end
         if _npa_is_arp_structure(npa_cv_data) then
+            give back yes
+        end
+        if expected is nothing and length(npa_cv_data) >= 2 and length(npa_cv_data) < NPA_ETH_HEADER_SIZE then
             give back yes
         end
         if length(npa_cv_data) < 2 then

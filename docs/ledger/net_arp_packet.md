@@ -124,3 +124,33 @@ Slice 3 additions:
   warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## pkg-fix-331 — Nightly checksum-wrapper repairs
+
+The nightly sweep flagged two `slice3 extra` assertions around
+`checksum_valid`. Both are fixed in `src/net_arp_packet.rbl` and the mirrored
+`src/net_arp_packet.rb`.
+
+- Record byte wrappers are now detected by key presence (`_npa_has_key`), not
+  by whether the value is `nothing`. A record that actually carries a
+  `bytes`/`raw`/`wire`/`data`/`payload` key therefore rejects a non-byte
+  container by raising, including an explicit `nothing`, `yes`, `{}`, or a
+  number. Records with no wrapper key (for example `{other: good}`) still
+  return `no`.
+- An explicit `nothing` expected-checksum operand is total: after the normal
+  ARP/IPv4/IPv6 and checksum-block checks, a short valid byte container is
+  accepted because there is no expected value to compare. Fractional,
+  negative, out-of-range, boolean, list, and record expected operands continue
+  to return `no`.
+- The specification-compliance suite previously asserted
+  `{bytes: nothing}` returned `no`, which directly contradicted the extra
+  hardening suite's requirement that the same record raise. The assertion was
+  made stricter (a `try`/`catch` that requires the raise), not weakened, so the
+  two suites now describe one consistent contract.
+
+Verification after the repair:
+
+- `bash ops-core/verify.sh net_arp_packet target-repo` — exit 0, 9 test files
+  passing.
+- `rb lint packages/net_arp_packet/src/net_arp_packet.rbl` — exit 0.
+
