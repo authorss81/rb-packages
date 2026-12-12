@@ -1,0 +1,134 @@
+test "regression: parse_ip combines embedded suffixes, lists, and record masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_ip("0.0.0.0/0", 0.0) to be [0, 0, 0, 0]
+    expect net_ipv4_cidr.parse_ip(["10.20.30.40", "0.0.15.255"], "20") to be [10, 20, 30, 40]
+    expect net_ipv4_cidr.parse_ip({ip: "10.20.30.40", prefix: "255.255.240.0"}, "20") to be [10, 20, 30, 40]
+    expect net_ipv4_cidr.parse_ip(["10.20.30.40", "0.0.15.255"], "21") to be nothing
+    expect net_ipv4_cidr.parse_ip({ip: "10.20.30.40", prefix: "255.255.240.0"}, "21") to be nothing
+end
+
+test "regression: parse_cidr accepts integer octets with text mask fields"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_cidr([3232235786, "255.255.255.0"]).cidr to be "192.168.1.0/24"
+    expect net_ipv4_cidr.parse_cidr([3232235786, "0.0.0.255"]).broadcast to be "192.168.1.255"
+    expect net_ipv4_cidr.parse_cidr({octets: 3232235786, cidr: "0.0.0.255"}).cidr to be "192.168.1.0/24"
+    expect net_ipv4_cidr.parse_cidr("10.20.30.40", 20.0).cidr to be "10.20.16.0/20"
+    expect net_ipv4_cidr.parse_cidr({octets: 3232235786, cidr: "255.0.255.0"}) to be nothing
+    expect net_ipv4_cidr.parse_cidr([3232235786, "255.0.255.0"]) to be nothing
+end
+
+test "regression: contains accepts hostmask prefixes for outer and block queries"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.contains("10.20.30.40", "10.20.31.255", "0.0.15.255") to be yes
+    expect net_ipv4_cidr.contains("10.20.30.40", "10.20.16.0/20", "0.0.15.255") to be yes
+    expect net_ipv4_cidr.contains([3232235786, "255.255.255.0"], "192.168.1.255") to be yes
+    expect net_ipv4_cidr.contains("10.20.30.40", "10.20.32.0/20", "0.0.15.255") to be no
+    expect net_ipv4_cidr.contains([3232235786, "255.0.255.0"], "192.168.1.255") to be no
+end
+
+test "regression: network_addr handles integer addresses in list and record forms"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr([3232235786, "255.255.255.0"]) to be "192.168.1.0"
+    expect net_ipv4_cidr.network_addr({octets: 3232235786, cidr: "0.0.0.255"}) to be "192.168.1.0"
+    expect net_ipv4_cidr.network_addr([3232235786, "255.255.255.0"], "24") to be "192.168.1.0"
+    expect net_ipv4_cidr.network_addr([3232235786, "255.255.255.0"], "16") to be nothing
+    expect net_ipv4_cidr.network_addr([3232235786, "255.0.255.0"]) to be nothing
+end
+
+test "regression: broadcast_addr handles integer addresses in list and record forms"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr([3232235786, "0.0.0.255"]) to be "192.168.1.255"
+    expect net_ipv4_cidr.broadcast_addr({octets: 3232235786, cidr: "255.255.255.0"}) to be "192.168.1.255"
+    expect net_ipv4_cidr.broadcast_addr([3232235786, "255.255.255.0"], "24") to be "192.168.1.255"
+    expect net_ipv4_cidr.broadcast_addr([3232235786, "255.255.255.0"], "16") to be nothing
+    expect net_ipv4_cidr.broadcast_addr({octets: 3232235786, cidr: "255.0.255.0"}) to be nothing
+end
+
+test "regression: format_ip validates octet-list and integer record cidr fields"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.format_ip({ip: [10, 20, 30, 40], cidr: "10.20.0.0/16"}) to be "10.20.30.40"
+    expect net_ipv4_cidr.format_ip({ip: 3232235786, cidr: "192.168.0.0/16"}) to be "192.168.1.10"
+    expect net_ipv4_cidr.format_ip({octets: [192, 168, 1, 10], cidr: "0.0.0.255"}) to be "192.168.1.10"
+    expect net_ipv4_cidr.format_ip({ip: [10, 20, 30, 40], cidr: "10.21.0.0/16"}) to be nothing
+    expect net_ipv4_cidr.format_ip({ip: 3232235786, cidr: "192.169.0.0/16"}) to be nothing
+end
+
+test "regression: ip_to_u32 validates octet-list record cidr fields"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.ip_to_u32({octets: [192, 168, 1, 10], cidr: "192.168.1.0/24"}) to be 3232235786
+    expect net_ipv4_cidr.ip_to_u32({octets: [192, 168, 1, 10], cidr: "0.0.0.255"}) to be 3232235786
+    expect net_ipv4_cidr.ip_to_u32({address: [192, 168, 1, 10], cidr: "192.168.2.0/24"}) to be nothing
+    expect net_ipv4_cidr.ip_to_u32({octets: [192, 168, 1, 10], cidr: "255.0.255.0"}) to be nothing
+end
+
+test "regression: u32_to_ip accepts integral floats and rejects record inputs"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.u32_to_ip(3232235786.0) to be "192.168.1.10"
+    expect net_ipv4_cidr.u32_to_ip(3232235786) to be "192.168.1.10"
+    expect net_ipv4_cidr.u32_to_ip(3232235786.5) to be nothing
+    expect net_ipv4_cidr.u32_to_ip({value: 3232235786}) to be nothing
+end
+
+test "regression: prefix_to_mask accepts integral float prefixes at boundaries"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.prefix_to_mask(31.0) to be "255.255.255.254"
+    expect net_ipv4_cidr.prefix_to_mask(30.0) to be "255.255.255.252"
+    expect net_ipv4_cidr.prefix_to_mask(31.5) to be nothing
+    expect net_ipv4_cidr.prefix_to_mask({bits: 31}) to be nothing
+end
+
+test "regression: mask_to_prefix accepts integral float hostmasks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.mask_to_prefix(255.0) to be 24
+    expect net_ipv4_cidr.mask_to_prefix([255.0, 255.0, 255.0, 254.0]) to be 31
+    expect net_ipv4_cidr.mask_to_prefix(2.0) to be nothing
+    expect net_ipv4_cidr.mask_to_prefix({mask: 255.0}) to be nothing
+end
+
+test "regression: network_addr_u32 accepts integer addresses with masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_u32([3232235786, "0.0.0.255"]) to be 3232235776
+    expect net_ipv4_cidr.network_addr_u32({octets: 3232235786, cidr: "255.255.255.0"}) to be 3232235776
+    expect net_ipv4_cidr.network_addr_u32([3232235786, "255.0.255.0"]) to be nothing
+    expect net_ipv4_cidr.network_addr_u32({octets: 3232235786, cidr: "255.0.255.0"}) to be nothing
+end
+
+test "regression: broadcast_addr_u32 accepts integer addresses with masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_u32([3232235786, "255.255.255.0"]) to be 3232236031
+    expect net_ipv4_cidr.broadcast_addr_u32({octets: 3232235786, cidr: "0.0.0.255"}) to be 3232236031
+    expect net_ipv4_cidr.broadcast_addr_u32([3232235786, "255.0.255.0"]) to be nothing
+    expect net_ipv4_cidr.broadcast_addr_u32({octets: 3232235786, cidr: "255.0.255.0"}) to be nothing
+end
+
+test "regression: network_addr_octets accepts hostmask suffix on integer addresses"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_octets("192.168.1.10/0.0.0.255") to be [192, 168, 1, 0]
+    expect net_ipv4_cidr.network_addr_octets([3232235786, "0.0.0.255"]) to be [192, 168, 1, 0]
+    expect net_ipv4_cidr.network_addr_octets("192.168.1.10/255.0.255.0") to be nothing
+    expect net_ipv4_cidr.network_addr_octets([3232235786, "255.0.255.0"]) to be nothing
+end
+
+test "regression: broadcast_addr_octets accepts integer addresses with masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_octets([3232235786, "255.255.255.0"]) to be [192, 168, 1, 255]
+    expect net_ipv4_cidr.broadcast_addr_octets({octets: 3232235786, cidr: "0.0.0.255"}) to be [192, 168, 1, 255]
+    expect net_ipv4_cidr.broadcast_addr_octets([3232235786, [255, 255, 255, 0]]) to be nothing
+    expect net_ipv4_cidr.broadcast_addr_octets([3232235786, "255.0.255.0"]) to be nothing
+end
+
+test "regression: cidr_to_text accepts integer addresses and bare cidr prefixes"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.cidr_to_text([3232235786, "0.0.0.255"]) to be "192.168.1.0/24"
+    expect net_ipv4_cidr.cidr_to_text({octets: 3232235786, cidr: 24}) to be "192.168.1.0/24"
+    expect net_ipv4_cidr.cidr_to_text({octets: 3232235786, cidr: 16, prefix: 24}) to be nothing
+    expect net_ipv4_cidr.cidr_to_text([3232235786, "255.0.255.0"]) to be nothing
+end
+
+test "regression: is_valid_cidr accepts integer addresses with agreeing masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.is_valid_cidr([3232235786, "255.255.255.0"], "24") to be yes
+    expect net_ipv4_cidr.is_valid_cidr({octets: 3232235786, cidr: "0.0.0.255"}, 24) to be yes
+    expect net_ipv4_cidr.is_valid_cidr({octets: 3232235786, cidr: "0.0.0.255"}, 16) to be no
+    expect net_ipv4_cidr.is_valid_cidr([3232235786, "255.0.255.0"]) to be no
+end
