@@ -2,6 +2,7 @@ module media_ppm_raster
     constant HEX_DIGITS to "0123456789abcdef"
     constant MAX_PIXELS to 1000000
     constant MAX_COORDINATE to 16777216
+    constant MAX_LINE_PRODUCT to 9007199254740992
     constant MAX_DIMENSION to 1000000
     constant MAX_BUFFERS to 4096
     constant MAX_BATCH_ENTRIES to 1000000
@@ -502,19 +503,31 @@ module media_ppm_raster
         set mpr_buffer.pixels to chain(mpr_out, mpr_suffix)
         give back _mpr_save(mpr_buffer)
     end
+    to _mpr_line_offset(major, minor, step)
+        if major <= 0 then
+            give back 0
+        end
+        if minor <= 0 then
+            give back 0
+        end
+        if step > math.floor((MAX_LINE_PRODUCT - major) / (2 * minor)) then
+            _mpr_fail("line span is too large for exact integer interpolation")
+        end
+        give back math.floor((2 * minor * step + major - 1) / (2 * major))
+    end
     to _mpr_line_point(x0, y0, dx, dy, sx, sy, x_major, step)
         if x_major is yes then
             set mpr_px to x0 + sx * step
             set mpr_py to y0
             if dx > 0 then
-                set mpr_py to y0 + sy * math.floor((2 * dy * step + dx - 1) / (2 * dx))
+                set mpr_py to y0 + sy * _mpr_line_offset(dx, dy, step)
             end
             give back {x: mpr_px, y: mpr_py}
         end
         set mpr_py to y0 + sy * step
         set mpr_px to x0
         if dy > 0 then
-            set mpr_px to x0 + sx * math.floor((2 * dx * step + dy - 1) / (2 * dy))
+            set mpr_px to x0 + sx * _mpr_line_offset(dy, dx, step)
         end
         give back {x: mpr_px, y: mpr_py}
     end
