@@ -1,0 +1,140 @@
+// Slice 4 requeue hardening for media_pcm_wave.
+//
+// Fresh edge and failure cases for each exported function. The waveform cases
+// combine a negative sub-ULP phase with a non-unit rate-multiple step so the
+// just-below-zero duty sign must survive the first sample and then advance
+// normally. The analysis helpers cover signed-zero and subnormal boundaries.
+
+test "sine_wave advances a negative sub-ULP phase at a rate-multiple step"
+    import media_pcm_wave to W
+    set phase to 0 - 5e-324
+    set tone to W.sine_wave(9, 8, 1, 1, phase)
+    expect length(tone) to be 8
+    expect tone[0] < 0 to be yes
+    expect tone[0] > 0 - 0.000000001 to be yes
+    expect tone[1] > 0 to be yes
+    expect math.abs(tone[1] - math.sin(2 * 3.141592653589793 / 8)) < 0.000000001 to be yes
+    set caught to no
+    try
+        W.sine_wave(9, 8, 1, 1, 0 - 1000000000000.5)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "square_wave holds a negative sub-ULP phase low at a near-one duty"
+    import media_pcm_wave to W
+    set phase to 0 - 5e-324
+    set duty to 0.9999999999999999
+    set pulse to W.square_wave(3, 8, 1, 1, duty, phase)
+    expect length(pulse) to be 8
+    expect pulse[0] to be 0 - 1
+    expect pulse[1] to be 1
+    expect pulse[7] to be 1
+    expect W.square_wave(3, 8, 1, 1, 1, phase) to be [1, 1, 1, 1, 1, 1, 1, 1]
+    expect W.square_wave(3, 8, 1, 1, 0, phase) to be [0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1]
+    set caught to no
+    try
+        W.square_wave(3, 8, 1, 1, 0 - 5e-324, phase)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "triangle_wave rises from a negative sub-ULP phase at a rate-multiple step"
+    import media_pcm_wave to W
+    set phase to 0 - 5e-324
+    set ramp to W.triangle_wave(9, 8, 1, 2, phase)
+    expect length(ramp) to be 8
+    expect ramp[0] < 0 to be yes
+    expect ramp[0] > 0 - 0.000000001 to be yes
+    expect math.abs(ramp[1] - 1) < 0.000000001 to be yes
+    expect math.abs(ramp[2] - 2) < 0.000000001 to be yes
+    set caught to no
+    try
+        W.triangle_wave(9, 8, 1, 2, 0 - 1000000000000.5)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "clamp_sample treats signed zero against non-negative bounds"
+    import media_pcm_wave to W
+    set tiny to 5e-324
+    expect W.clamp_sample(0 - 0.0, 0, 1) to be 0
+    expect W.clamp_sample(0 - 0.0, 0, 0) to be 0
+    expect W.clamp_sample(0 - tiny, 0, tiny) to be 0
+    expect W.clamp_sample(tiny, 0, tiny) to be tiny
+    expect W.clamp_sample(0 - tiny, 0 - tiny, 0) to be 0 - tiny
+    set caught to no
+    try
+        W.clamp_sample(0, 0, 0 - tiny)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "mix_tracks clips subnormal sums against a subnormal limit"
+    import media_pcm_wave to W
+    set tiny to 5e-324
+    expect W.mix_tracks([[tiny], [tiny]], tiny) to be [tiny]
+    expect W.mix_tracks([[0 - tiny], [0 - tiny]], tiny) to be [0 - tiny]
+    expect W.mix_tracks([[], [0 - tiny]], tiny) to be [0 - tiny]
+    expect W.mix_tracks([[tiny], [0 - tiny], [tiny]], tiny) to be [tiny]
+    set caught to no
+    try
+        W.mix_tracks([[tiny]], 0 - tiny)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "rms_level keeps subnormal squares and matches a tiny two-sample level"
+    import media_pcm_wave to W
+    set tiny to 5e-324
+    expect W.rms_level([tiny, 0, 0]) to be 0
+    expect W.rms_level([0 - tiny, 0]) to be 0
+    set level to W.rms_level([1e-160, 1e-160])
+    expect math.abs(level - 1e-160) < 1e-165 to be yes
+    set alternating to W.rms_level([1e-160, 0 - 1e-160])
+    expect math.abs(alternating - 1e-160) < 1e-165 to be yes
+    set caught to no
+    try
+        W.rms_level([1e-160, 1e151])
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "phase reduction preserves negative sub-ULP and retires the quotient cap"
+    import media_pcm_wave to W
+    set two_pi to 6.283185307179586
+    set below_one to 0.9999999999999999
+    expect W._mpw_wrap01(0 - 5e-324) to be below_one
+    expect W._mpw_reduce_phase(0 - 5e-324) to be below_one
+    expect W._mpw_wrap01(0 - 0.0) to be 0
+    expect W._mpw_reduce_phase(0 - 0.0) to be 0
+    expect W._mpw_reduce_phase(0 - (2 * two_pi)) to be 0
+    expect W.square_wave(0, 1, 1, 1, 0.5, 0 - 5e-324) to be [0 - 1]
+    set frequency to 1000000000
+    set rate to 0.000000001
+    set accepted to no
+    try
+        W._mpw_check_cycle_precision(frequency, rate, 1000000, 0 - 5e-324)
+        set accepted to yes
+    catch error
+        set accepted to no
+    end
+    expect accepted to be yes
+    set increment to (frequency mod rate) / rate
+    expect W._mpw_is_finite(increment) to be yes
+    expect increment >= 0 to be yes
+    expect increment < 1 to be yes
+    expect W._mpw_wrap01(increment) to be increment
+end
