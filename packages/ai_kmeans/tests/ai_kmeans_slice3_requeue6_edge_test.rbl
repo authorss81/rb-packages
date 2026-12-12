@@ -1,0 +1,132 @@
+// Slice 3 requeue-6 per-function edge and failure coverage for ai_kmeans.
+//
+// Each public entry point gets a fresh malformed-input or boundary case that
+// the earlier suites do not isolate: late nested/boolean coordinates, nested
+// assignment entries, boolean explicit centroids, and the maximum safe
+// iteration bound. These are additive only; no existing test or behavior is
+// removed or weakened.
+
+test "requeue6: euclidean_dist rejects NaN in the second vector and ignores signed-zero-only differences"
+    import ai_kmeans to K
+    set nan_caught to no
+    try
+        K.euclidean_dist([0, 0], [0, 0 / 0])
+    catch problem
+        set nan_caught to yes
+    end
+    expect nan_caught to be yes
+    expect K.euclidean_dist([0.0, 0 - 0.0, 1.0], [0 - 0.0, 0.0, 1.0]) to be 0
+end
+
+test "requeue6: assign_cluster validates a boolean coordinate in a later centroid"
+    import ai_kmeans to K
+    set caught to no
+    try
+        K.assign_cluster([1], [[0], [yes]])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.assign_cluster([2], [[0], [10]]) to be 0
+end
+
+test "requeue6: assign_cluster_reversed rejects a nested point coordinate after valid centroids"
+    import ai_kmeans to K
+    set caught to no
+    try
+        K.assign_cluster_reversed([[0, 0], [10, 10]], [0, [0]])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.assign_cluster_reversed([[0, 0], [10, 10]], [9, 9]) to be 1
+end
+
+test "requeue6: assign_clusters rejects a nested point vector in a later data-set position"
+    import ai_kmeans to K
+    set caught to no
+    try
+        K.assign_clusters([[0], [1], [[2]]], [[0], [10]])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.assign_clusters([[0], [10], [11]], [[0], [10]]) to be [0, 1, 1]
+end
+
+test "requeue6: compute_centroids rejects a boolean coordinate in a later point"
+    import ai_kmeans to K
+    set caught to no
+    try
+        K.compute_centroids([[0], [yes]], [0, 0], 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.compute_centroids([[0], [2], [4]], [0, 0, 0], 1) to be [[2]]
+end
+
+test "requeue6: inertia rejects a nested assignment entry and a nested point"
+    import ai_kmeans to K
+    set assignment_caught to no
+    set point_caught to no
+    try
+        K.inertia([[0], [2]], [0, [1]], [[0], [2]])
+    catch problem
+        set assignment_caught to yes
+    end
+    try
+        K.inertia([[0], [[2]]], [[0], [2]], [0, 1])
+    catch problem
+        set point_caught to yes
+    end
+    expect assignment_caught to be yes
+    expect point_caught to be yes
+    expect K.inertia([[0], [2]], [[0], [2]], [0, 1]) to be 0
+end
+
+test "requeue6: kmeans_fit rejects boolean explicit centroids and honors the max safe iteration bound"
+    import ai_kmeans to K
+    set caught to no
+    try
+        K.kmeans_fit([[0, 0], [10, 10]], 2, {centroids: [[0, 0], [yes, 10]]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set model to K.kmeans_fit([[0], [10]], 2, {centroids: [[0], [10]], tolerance: 0, max_iterations: 9.007199254740991e15})
+    expect model.iterations to be 1
+    expect model.converged to be yes
+    expect model.inertia to be 0
+end
+
+test "requeue6: predict rejects a boolean centroids field before a valid later alias"
+    import ai_kmeans to K
+    set caught to no
+    try
+        K.predict([0], {centroids: no, cluster_centers: [[0], [10]]})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.predict([9], {cluster_centers: [[0], [10]]}) to be 1
+end
+
+test "requeue6: silhouette_nearest rejects a nested point coordinate and a boolean later centroid"
+    import ai_kmeans to K
+    set point_caught to no
+    set centroid_caught to no
+    try
+        K.silhouette_nearest([0, [0]], [[0, 0], [10, 10]])
+    catch problem
+        set point_caught to yes
+    end
+    try
+        K.silhouette_nearest([0], [[0], [yes]])
+    catch problem
+        set centroid_caught to yes
+    end
+    expect point_caught to be yes
+    expect centroid_caught to be yes
+    expect K.silhouette_nearest([0], [[0], [10], [20]]) to be 10
+end

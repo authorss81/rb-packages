@@ -212,12 +212,33 @@ new edge or failure path per public function:
 - `silhouette_nearest` selecting a subnormal nearest other centroid from a
   middle own index and rejecting a record centroid vector
 
-The legacy `.rb` test mirror `tests/ai_kmeans_test.rb` is also preserved and
-passes. No existing test or source behavior was changed in this requeue.
+Added `tests/ai_kmeans_slice3_requeue6_edge_test.rbl` — 9 tests covering one
+new malformed-input or boundary path per public function:
+
+- `euclidean_dist` rejects a NaN coordinate in the second vector and returns zero
+  for signed-zero-only differences
+- `assign_cluster` validates a boolean coordinate in a later centroid after an
+  otherwise usable first centroid
+- `assign_cluster_reversed` rejects a nested point coordinate after valid
+  centroids
+- `assign_clusters` rejects a nested point vector in a later data-set position
+- `compute_centroids` rejects a boolean coordinate in a later point
+- `inertia` rejects a nested assignment entry and a nested point
+- `kmeans_fit` rejects boolean explicit centroids and accepts the maximum safe
+  whole-number iteration bound with stable centroids
+- `predict` rejects a boolean `centroids` field before a valid later alias
+- `silhouette_nearest` rejects a nested point coordinate and a boolean later
+  centroid
+
+All nine new cases pass against the existing hardened source, so no source change
+was required in this requeue. The legacy `.rb` test mirror
+`tests/ai_kmeans_test.rb` is also preserved and passes. No existing test or
+source behavior was changed in this requeue.
 
 ## Verification
 
-- `rb test` on all 23 `.rbl` test files: 343/343 passing, exit 0.
+- `rb test` on all 24 `.rbl` test files: 352/352 passing, exit 0.
+- `rb test packages/ai_kmeans/tests/ai_kmeans_test.rb`: 80/80 passing, exit 0.
 - `rb lint` passes for the canonical source, legacy source mirror, and the new
   test file.
 - `ops-core/verify.sh` is not present in this workspace checkout; package-level
