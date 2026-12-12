@@ -88,3 +88,65 @@ shape is modeled on Go `encoding/hex` (BSD-3-Clause), the Rust `hex` crate
 (MIT/Apache-2.0), and Python `binascii` (PSF-2.0). The implementation remains
 original pure Redblue with no FFI shims, native extensions, external processes,
 or placeholders.
+
+# data_hex_codec — Slice 3 Hardening Ledger
+
+Package: `packages/data_hex_codec` (pkg-data-301)
+Scope: additional edge cases, malformed inputs, spec-compliance checks, and
+stress coverage. All Slice 2 APIs and all prior tests are preserved unchanged.
+
+## Changes
+
+Source (`src/data_hex_codec.rbl`, with a byte-identical
+`src/data_hex_codec.rb` compatibility mirror):
+
+- Added `hex_decoded_len(size)`, the exact inverse of `hex_encoded_len` for
+  even non-negative whole-number character counts. Odd counts, negative and
+  fractional values, non-numeric values, decimals that are not whole, and
+  values beyond the safe integer range raise catchable errors.
+- Added `hex_normalize(value)` and `hex_normalize_upper(value)`. Both validate
+  the complete input with the existing decoder, then re-encode canonically, so
+  mixed-case or uppercase input becomes canonical lowercase or uppercase
+  without partial output on failure.
+- Option names for encoder style and decoder output mode now reject any
+  non-ASCII text before trimming. This prevents Unicode space characters or
+  lookalike letters from being normalized into valid aliases.
+- No existing function, signature, default, alphabet, return shape, or
+  valid-input behavior was removed or weakened. The compatibility `.rb` source
+  remains byte-identical to the canonical `.rbl` source.
+
+## Tests
+
+- `tests/data_hex_codec_slice3_hardening_test.rbl` — 10 tests covering:
+  - `hex_decoded_len` exactness, decimal inputs, safe-integer boundary, and
+    rejection of odd, negative, fractional, non-numeric, and oversized sizes;
+  - `hex_normalize`/`hex_normalize_upper` aliases, canonical output,
+    idempotence, and cross-normalization;
+  - normalization rejection of odd length, non-hex digits, prefixes,
+    whitespace, non-ASCII lookalikes, BOMs, emoji, and non-text values;
+  - normalization of the complete 256-byte table from lower, upper, and mixed
+    input;
+  - encoded/decoded length inverses at 0, 1, 2, 127, 128, 256, 4096, 64 KiB,
+    1 MiB, and 16 MiB boundaries;
+  - rejection of every C0 ASCII control character and DEL at high nibble, low
+    nibble, between pairs, and as a leading character;
+  - the 64-character option boundary, ASCII tab/newline trimming, rejection of
+    non-ASCII whitespace, and rejection of empty options;
+  - precise error positions and categories for both nibble positions,
+    lowercase in the uppercase decoder, odd decoded lengths, and normalization;
+  - caller text/list immutability across encode, decode, and normalization;
+  - a 20,000-byte deterministic payload through both cases, validators,
+    normalization, decoded-length calculation, and round trips.
+
+## Verification
+
+`ops-core/verify.sh data_hex_codec "$PWD"` exits 0 across 7 test files
+(90 tests total including the preserved original 22-test `.rb` suite). No
+`[BLOCKED_BY_CORE]` items were encountered.
+
+## Attribution
+
+RFC 4648 Base16; API shape modeled on Go `encoding/hex` (BSD-3-Clause), the
+Rust `hex` crate (MIT/Apache-2.0), and Python `binascii` (PSF-2.0). The
+implementation remains original pure Redblue with no FFI, native extensions,
+external processes, or placeholders.

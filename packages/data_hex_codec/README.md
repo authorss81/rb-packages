@@ -120,6 +120,34 @@ expect H.hex_encoded_len(4096) to be 8192
 expect H.hex_encoded_len(decimal.from_text("8")) to be 16
 ```
 
+### `hex_decoded_len(size)`
+
+The inverse of `hex_encoded_len`: returns exactly `size / 2` for an even
+non-negative whole-number count of hexadecimal characters. Odd counts,
+negative values, fractions, non-numeric input, and values beyond the safe
+integer range raise a catchable error.
+
+```redblue
+expect H.hex_decoded_len(0) to be 0
+expect H.hex_decoded_len(2) to be 1
+expect H.hex_decoded_len(8192) to be 4096
+expect H.hex_decoded_len(decimal.from_text("8")) to be 4
+expect H.hex_decoded_len(H.hex_encoded_len(4096)) to be 4096
+```
+
+### `hex_normalize(value)` and `hex_normalize_upper(value)`
+
+Validate hexadecimal text and return its canonical lowercase or uppercase
+form. Both accept either input letter case, raise on malformed input, and are
+idempotent. They are useful for comparisons, cache keys, and canonical storage.
+
+```redblue
+expect H.hex_normalize("DEADBEEF") to be "deadbeef"
+expect H.hex_normalize("DeAdBeEf") to be "deadbeef"
+expect H.hex_normalize_upper("deadbeef") to be "DEADBEEF"
+expect H.hex_normalize(H.hex_normalize("AbCd")) to be "abcd"
+```
+
 ## Behaviour and edge cases
 
 - Each encoded byte consumes exactly two ASCII characters, including leading
@@ -145,8 +173,12 @@ expect H.hex_encoded_len(decimal.from_text("8")) to be 16
 - Decoded text mode raises when the bytes are not valid UTF-8, including lone
   continuation bytes, overlong forms, surrogate encodings, and code points
   above `U+10FFFF`; byte mode still returns the exact byte list.
-- Style and output-mode names are trimmed, case-insensitive, and capped at 64
-  characters before normalization.
+- Style and output-mode names must be ASCII, are trimmed, are case-insensitive,
+  and are capped at 64 characters before normalization. Non-ASCII option names
+  are rejected even when they would trim to a known alias.
+- `hex_decoded_len` is exact for every even count up to
+  `2 * 4503599627370495` characters, and `hex_normalize` variants validate the
+  full input before returning any canonical text.
 
 ## Attribution
 
@@ -170,6 +202,7 @@ rb test packages/data_hex_codec/tests/data_hex_codec_hardening_test.rbl
 rb test packages/data_hex_codec/tests/data_hex_codec_slice2_hardening_test.rbl
 rb test packages/data_hex_codec/tests/data_hex_codec_edge_test.rbl
 rb test packages/data_hex_codec/tests/data_hex_codec_stress_test.rbl
+rb test packages/data_hex_codec/tests/data_hex_codec_slice3_hardening_test.rbl
 ```
 
 `ops-core/verify.sh data_hex_codec` runs every test file and exits `0`.

@@ -106,6 +106,10 @@ module data_hex_codec
         if length(style) > _dhx_max_option_length then
             _dhx_fail(label + " must be lower or upper")
         end
+        set dhx_su_codes to bytes.from_text(style)
+        if length(dhx_su_codes) is not length(style) then
+            _dhx_fail(label + " must be lower or upper")
+        end
         set dhx_su_value to text.lowercase(text.trim(style))
         if dhx_su_value is "upper" or dhx_su_value is "uppercase" or dhx_su_value is "yes" or dhx_su_value is "true" or dhx_su_value is "on" then
             give back yes
@@ -227,6 +231,10 @@ module data_hex_codec
         if length(mode) > _dhx_max_option_length then
             _dhx_fail("output mode must be text or bytes")
         end
+        set dhx_o_codes to bytes.from_text(mode)
+        if length(dhx_o_codes) is not length(mode) then
+            _dhx_fail("output mode must be text or bytes")
+        end
         set dhx_o_mode to text.lowercase(text.trim(mode))
         if dhx_o_mode is "bytes" or dhx_o_mode is "byte" or dhx_o_mode is "list" then
             give back data
@@ -345,6 +353,24 @@ module data_hex_codec
     to hex_encoded_len(size)
         set dhx_l_size to _dhx_length_value(size, "size")
         give back dhx_l_size * 2
+    end
+
+    to hex_decoded_len(size)
+        set dhx_dl_size to _dhx_length_value(size, "size")
+        if dhx_dl_size % 2 is not 0 then
+            _dhx_fail("size must be an even number of hexadecimal characters")
+        end
+        give back dhx_dl_size / 2
+    end
+
+    to hex_normalize(value)
+        set dhx_n_bytes to _dhx_decode(value, no, nothing, "hex text")
+        give back _dhx_encode(dhx_n_bytes, no)
+    end
+
+    to hex_normalize_upper(value)
+        set dhx_nu_bytes to _dhx_decode(value, no, nothing, "hex text")
+        give back _dhx_encode(dhx_nu_bytes, yes)
     end
 
     export all
