@@ -163,6 +163,7 @@ rb test tests/media_color_convert_slice3_extra_test.rbl
 rb test tests/media_color_convert_slice3_gap_test.rbl
 rb test tests/media_color_convert_edge_test.rbl
 rb test tests/media_color_convert_slice3_edge_test.rbl
+rb test tests/media_color_convert_edgecases_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -189,4 +190,9 @@ invariants, and exhaustive 256-gray hex/HSL round trips. The 9 Slice 3 edge
 tests add overlong and internal-control hex rejection, near-black/near-white
 HSL sector anchors, huge finite hue and signed-zero handling, non-numeric
 record channel rejection, wrapped-hue luminance/contrast equivalence, and
-total validator magnitude checks.
+total validator magnitude checks. The 9 per-function edge-case tests add
+position-by-position non-hex digit rejection, short-field precedence over long
+aliases with failure paths, signed-zero and whole-float formatting anchors,
+per-channel sRGB linearization thresholds, monotonic contrast against black,
+predicate/converter agreement across mutated hex text, mixed-type triple
+classification, and positional HSL-vs-RGB validator semantics.
