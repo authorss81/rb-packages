@@ -1,0 +1,131 @@
+// Slice 3 requeue-5 hardening: new edge and failure cases for every public API.
+//
+// These assertions add shapes not covered by the earlier suites: gray aliases
+// on both the bright and light families, truncated charset/DCS payloads,
+// standalone C1 controls inside styled text, extra channels after list and
+// record colours, back/front background aliases, reset composition with C1
+// forms, ESC-prefixed C1 introducers, and CLICOLOR_FORCE fall-through.
+
+test "requeue5 colorize accepts bright and light gray aliases"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    for each name in ["bright_gray", "bright-grey", "light_gray", "light_grey", "BRIGHT GREY", "Light\tGrey"]
+        expect A.colorize("x", name) to be esc + "[90mx" + reset
+    end
+    set caught to no
+    try
+        A.colorize("x", "light_gray_extra")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue5 style_bold preserves truncated charset sequences"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to esc + "(B" + esc + "("
+    expect A.style_bold(payload) to be esc + "[1m" + payload + reset
+    expect A.strip_ansi(A.style_bold(payload)) to be ""
+    expect A.visible_len(A.style_bold(payload)) to be 0
+end
+
+test "requeue5 bold aliases an unclosed DCS payload"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "\u0090payload" + esc
+    expect A.bold(payload) to be esc + "[1m" + payload + reset
+    expect A.bold(payload) to be A.style_bold(payload)
+    expect A.strip_ansi(A.bold(payload)) to be ""
+    expect A.visible_len(A.bold(payload)) to be 0
+end
+
+test "requeue5 dim wraps a standalone C1 control and preserves following text"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "\u0093next"
+    expect A.dim(payload) to be esc + "[2m" + payload + reset
+    expect A.strip_ansi(A.dim(payload)) to be "next"
+    expect A.visible_len(A.dim(payload)) to be 4
+    set caught to no
+    try
+        A.dim(0.0)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue5 fg_rgb ignores extra channels after list and record colours"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.fg_rgb("x", [1, 2, 3], 9, 9) to be esc + "[38;2;1;2;3mx" + reset
+    expect A.fg_rgb("x", {r: 1, g: 2, b: 3}, 9, 9) to be esc + "[38;2;1;2;3mx" + reset
+    set caught to no
+    try
+        A.fg_rgb("x", {r: 1, g: 2}, 9, 9)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue5 hex_to_ansi accepts back and front aliases and ignores extra fields"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set fg to esc + "[38;2;1;2;3m"
+    set bg to esc + "[48;2;1;2;3m"
+    expect A.hex_to_ansi("#010203", " BACK ") to be bg
+    expect A.hex_to_ansi("#010203", "Front") to be fg
+    expect A.hex_to_ansi("#010203", {background: yes, note: "ignored"}) to be bg
+    expect A.hex_to_ansi("#010203", {not_background: yes}) to be fg
+end
+
+test "requeue5 reset composes with C1 forms and strips to nothing"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.reset() to be reset
+    expect A.reset() + A.reset() to be reset + reset
+    expect A.strip_ansi("\u009b0m" + A.reset() + "\u009c") to be ""
+    expect A.visible_len(A.reset() + "\u009b31m") to be 0
+end
+
+test "requeue5 strip_ansi handles ESC followed by a C1 introducer"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set bel to "\u0007"
+    expect A.strip_ansi(esc + "\u009b31mX") to be "X"
+    expect A.strip_ansi(esc + "\u009dtitle" + bel + "Y") to be "Y"
+    expect A.strip_ansi(esc + esc + "\u009b31mZ") to be "Z"
+    expect A.strip_ansi(esc + "\u0090payload\u009cW") to be "W"
+end
+
+test "requeue5 visible_len counts text after ESC-prefixed C1 introducers"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.visible_len(esc + "\u009b31mX") to be 1
+    expect A.visible_len("\u0090payload" + esc + "\\ok") to be 2
+    expect A.visible_len("\u009b?25l" + "café") to be 4
+end
+
+test "requeue5 supports_color falls through disabled CLICOLOR_FORCE to real hints"
+    import cli_ansi_color as A
+    expect A.supports_color({env: {CLICOLOR_FORCE: "off", TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: "on"}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: " ", NO_COLOR: "1"}}) to be no
+    expect A.supports_color({env: {NO_COLOR: "", TERM: "dumb"}}) to be no
+    expect A.supports_color({env: [{name: "force_color", value: " true "}]}) to be yes
+    set caught to no
+    try
+        A.supports_color({env: "FORCE_COLOR=1"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
