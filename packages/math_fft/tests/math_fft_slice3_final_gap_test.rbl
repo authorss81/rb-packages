@@ -1,0 +1,117 @@
+// Final Slice 3 gap-closing hardening tests for math_fft.
+//
+// Additive coverage that earlier suites leave open: deep nested malformed
+// samples for fft, the non-list failure contract and single-pair edge for
+// ifft, aliased nested arbitrary values and fresh-list independence for
+// fft_shift, and the non-list failure contract plus single-pair magnitude for
+// magnitude_spectrum.
+
+test "slice3 final gap: fft rejects deeply nested samples and transforms a single complex pair"
+    import math_fft to F
+    set bad_samples to [
+        [[[1, 2]]],
+        [[1, 2], [3, 4]],
+        [[1, 2], 3],
+        [[[1, 2], [3, 4]]]
+    ]
+    set failures to 0
+    for each bad in bad_samples
+        set failed to no
+        try
+            F.fft([1, bad, 3])
+        catch problem
+            set failed to yes
+        end
+        if failed is not yes then
+            set failures to failures + 1
+        end
+    end
+    expect failures to be 0
+    set result to F.fft([[3, 4]])
+    expect length(result) to be 1
+    expect result[0].real to be 3
+    expect result[0].imag to be 4
+    expect length(keys(result[0])) to be 2
+end
+
+test "slice3 final gap: ifft rejects non-lists with the signal contract and handles a single pair"
+    import math_fft to F
+    set message to ""
+    set failed to no
+    try
+        F.ifft({real: 1, imag: 2})
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "math_fft:") to be yes
+    expect contains(message, "signal must be a list") to be yes
+    set restored to F.ifft([[3, 4]])
+    expect length(restored) to be 1
+    expect restored[0].real to be 3
+    expect restored[0].imag to be 4
+    expect length(keys(restored[0])) to be 2
+    set caught to no
+    try
+        F.ifft([[3, 4], {real: 1, imag: [2]}])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "slice3 final gap: fft_shift reorders aliased nested records on an even length"
+    import math_fft to F
+    set shared to {real: 7, imag: 0 - 3, tag: "s"}
+    set nested to [1, [2, 3], nothing]
+    set marker to {real: 1, imag: 0 - 1}
+    set source to [shared, nested, shared, marker]
+    set shifted to F.fft_shift(source)
+    expect length(shifted) to be 4
+    expect shifted[0].real to be 7
+    expect shifted[0].imag to be 0 - 3
+    expect shifted[1].real to be 1
+    expect shifted[1].imag to be 0 - 1
+    expect shifted[2].real to be 7
+    expect shifted[3] to be [1, [2, 3], nothing]
+    expect shared.real to be 7
+    expect shared.imag to be 0 - 3
+    expect length(source) to be 4
+    expect source[0].real to be 7
+    expect source[1][1][1] to be 3
+    set shifted to push(shifted, "tail")
+    expect length(shifted) to be 5
+    expect length(source) to be 4
+    set message to ""
+    set failed to no
+    try
+        F.fft_shift(0 - 2)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "spectrum must be a list") to be yes
+end
+
+test "slice3 final gap: magnitude_spectrum rejects non-lists with the signal contract and handles a single pair"
+    import math_fft to F
+    set message to ""
+    set failed to no
+    try
+        F.magnitude_spectrum(3.5)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "math_fft:") to be yes
+    expect contains(message, "signal must be a list") to be yes
+    set magnitudes to F.magnitude_spectrum([[3, 4]])
+    expect length(magnitudes) to be 1
+    expect math.abs(magnitudes[0] - 5) < 0.000000001 to be yes
+    set negative to F.magnitude_spectrum([[0 - 3, 0 - 4]])
+    expect length(negative) to be 1
+    expect math.abs(negative[0] - 5) < 0.000000001 to be yes
+end
