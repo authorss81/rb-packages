@@ -1,0 +1,147 @@
+// Slice 3 edge-case and failure tests for ai_edit_distance.
+//
+// Purely additive: every earlier test file is preserved unchanged. These cases
+// cover argument validation that must happen before the identity fast path,
+// metric validation for empty-equal input, and reversal-invariance properties
+// that the existing suite does not pin.
+test "slice3 edgecase: levenshtein validates equal non-text operands before identity"
+    import ai_edit_distance to D
+    set aed_ech_caught to 0
+    set aed_ech_message to ""
+    try
+        D.levenshtein(nothing, nothing)
+    catch error of Runtime failure
+        set aed_ech_caught to aed_ech_caught + 1
+        set aed_ech_message to failure.message
+    end
+    try
+        D.levenshtein(7, 7)
+    catch error of Runtime failure
+        set aed_ech_caught to aed_ech_caught + 1
+    end
+    expect aed_ech_caught to be 2
+    expect contains(aed_ech_message, "first must be text") to be yes
+    expect D.levenshtein("", "") to be 0
+end
+test "slice3 edgecase: damerau_levenshtein validates equal non-text operands before identity"
+    import ai_edit_distance to D
+    set aed_ech_caught to 0
+    set aed_ech_message to ""
+    try
+        D.damerau_levenshtein([], [])
+    catch error of Runtime failure
+        set aed_ech_caught to aed_ech_caught + 1
+        set aed_ech_message to failure.message
+    end
+    try
+        D.damerau_levenshtein({x: 1}, {x: 1})
+    catch error of Runtime failure
+        set aed_ech_caught to aed_ech_caught + 1
+    end
+    expect aed_ech_caught to be 2
+    expect contains(aed_ech_message, "first must be text") to be yes
+    expect D.damerau_levenshtein("", "") to be 0
+end
+test "slice3 edgecase: jaro_winkler validates equal non-text operands before identity"
+    import ai_edit_distance to D
+    set aed_ech_caught to 0
+    set aed_ech_message to ""
+    try
+        D.jaro_winkler({x: 1}, {x: 1})
+    catch error of Runtime failure
+        set aed_ech_caught to aed_ech_caught + 1
+        set aed_ech_message to failure.message
+    end
+    try
+        D.jaro_winkler(nothing, nothing)
+    catch error of Runtime failure
+        set aed_ech_caught to aed_ech_caught + 1
+    end
+    expect aed_ech_caught to be 2
+    expect contains(aed_ech_message, "first must be text") to be yes
+    expect D.jaro_winkler("", "") to be 1
+end
+test "slice3 edgecase: hamming validates equal non-text operands before identity"
+    import ai_edit_distance to D
+    set aed_ech_caught to 0
+    set aed_ech_message to ""
+    try
+        D.hamming(nothing, nothing)
+    catch error of Runtime failure
+        set aed_ech_caught to aed_ech_caught + 1
+        set aed_ech_message to failure.message
+    end
+    try
+        D.hamming([], [])
+    catch error of Runtime failure
+        set aed_ech_caught to aed_ech_caught + 1
+    end
+    expect aed_ech_caught to be 2
+    expect contains(aed_ech_message, "first must be text") to be yes
+    expect D.hamming("", "") to be 0
+end
+test "slice3 edgecase: normalized_distance validates the metric for empty-equal input"
+    import ai_edit_distance to D
+    set aed_ech_bad_metric to ""
+    set aed_ech_bad_type to ""
+    try
+        D.normalized_distance("", "", "not-a-metric")
+    catch error of Runtime failure
+        set aed_ech_bad_metric to failure.message
+    end
+    try
+        D.normalized_distance("", "", 9)
+    catch error of Runtime failure
+        set aed_ech_bad_type to failure.message
+    end
+    expect contains(aed_ech_bad_metric, "unknown distance metric") to be yes
+    expect contains(aed_ech_bad_type, "metric must be text") to be yes
+    expect D.normalized_distance("", "", "levenshtein") to be 0
+    expect D.normalized_distance("", "", nothing) to be 0
+end
+test "slice3 edgecase: edit distances are invariant under reversing both operands"
+    import ai_edit_distance to D
+    to aed_ech_reverse(value)
+        set aed_ech_reversed to ""
+        set aed_ech_index to length(value) - 1
+        while aed_ech_index >= 0
+            set aed_ech_reversed to aed_ech_reversed + text.slice(value, aed_ech_index, 1)
+            set aed_ech_index to aed_ech_index - 1
+        end
+        give back aed_ech_reversed
+    end
+    set aed_ech_pairs to [["abcdef", "badcfe"], ["abca", "acba"], ["abcabc", "acbacb"], ["aab", "aba"], ["banana", "ananas"]]
+    for each aed_ech_pair in aed_ech_pairs
+        set aed_ech_left to aed_ech_pair[0]
+        set aed_ech_right to aed_ech_pair[1]
+        expect D.levenshtein(aed_ech_left, aed_ech_right) to be D.levenshtein(aed_ech_reverse(aed_ech_left), aed_ech_reverse(aed_ech_right))
+        expect D.damerau_levenshtein(aed_ech_left, aed_ech_right) to be D.damerau_levenshtein(aed_ech_reverse(aed_ech_left), aed_ech_reverse(aed_ech_right))
+    end
+end
+test "slice3 edgecase: jaro_winkler distinct texts stay strictly below one at the prefix cap"
+    import ai_edit_distance to D
+    set aed_ech_left to "abcdef"
+    set aed_ech_right to "abcdeg"
+    set aed_ech_forward to D.jaro_winkler(aed_ech_left, aed_ech_right)
+    set aed_ech_reverse to D.jaro_winkler(aed_ech_right, aed_ech_left)
+    expect aed_ech_forward < 1 to be yes
+    expect aed_ech_forward > 0.9 to be yes
+    expect math.abs(aed_ech_forward - aed_ech_reverse) < 0.000000001 to be yes
+    expect D.jaro_winkler(aed_ech_left, aed_ech_left) to be 1
+end
+test "slice3 edgecase: normalized hamming keeps one-sided empty input a failure"
+    import ai_edit_distance to D
+    set aed_ech_caught to no
+    set aed_ech_message to ""
+    try
+        D.normalized_distance("", "abc", "hamming")
+    catch error of Runtime failure
+        set aed_ech_caught to yes
+        set aed_ech_message to failure.message
+    end
+    expect aed_ech_caught to be yes
+    expect contains(aed_ech_message, "equal-length text") to be yes
+    expect D.normalized_distance("", "abc", "levenshtein") to be 1
+    expect D.normalized_distance("", "abc", "damerau") to be 1
+    expect D.normalized_distance("", "abc", "jaro_winkler") to be 1
+end
