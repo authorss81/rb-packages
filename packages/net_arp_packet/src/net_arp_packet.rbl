@@ -36,6 +36,9 @@ module net_arp_packet
     end
 
     to _npa_is_byte(value)
+        if value is yes or value is no then
+            give back no
+        end
         if not is_number(value) then
             give back no
         end
@@ -55,6 +58,9 @@ module net_arp_packet
     end
 
     to _npa_whole(value)
+        if value is yes or value is no then
+            give back no
+        end
         if not is_number(value) then
             give back no
         end
@@ -1209,6 +1215,9 @@ module net_arp_packet
     to _npa_checksum_expected_ok(expected)
         if expected is nothing then
             give back yes
+        end
+        if expected is yes or expected is no then
+            give back no
         end
         if not is_number(expected) then
             give back no

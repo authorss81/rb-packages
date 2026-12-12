@@ -1,0 +1,43 @@
+// Boolean-safety pins for checksum_valid byte containers and expected operands.
+// Redblue booleans must never be accepted where a byte number or checksum is
+// required, regardless of the underlying numeric coercion rules.
+
+test "checksum container aliases reject boolean and invalid values by raising"
+    import net_arp_packet
+    set bads to [yes, no, [1, yes], [1, no], [yes], [no], [1, 2, 3, 256], [-1], [1, 2, 3, nothing]]
+    set aliases to ["bytes", "raw", "wire", "data", "payload"]
+    for each alias in aliases
+        for each bad in bads
+            set caught to no
+            try
+                if alias is "bytes" then
+                    set ignored to net_arp_packet.checksum_valid({bytes: bad})
+                else if alias is "raw" then
+                    set ignored to net_arp_packet.checksum_valid({raw: bad})
+                else if alias is "wire" then
+                    set ignored to net_arp_packet.checksum_valid({wire: bad})
+                else if alias is "data" then
+                    set ignored to net_arp_packet.checksum_valid({data: bad})
+                else
+                    set ignored to net_arp_packet.checksum_valid({payload: bad})
+                end
+            catch byte_container_error
+                set caught to yes
+            end
+            expect caught to be yes
+        end
+    end
+end
+
+test "checksum expected operands reject booleans as non-numeric"
+    import net_arp_packet
+    set data to [1, 2, 3, 4]
+    expect net_arp_packet.checksum_valid(data, 64505) to be yes
+    expect net_arp_packet.checksum_valid(data, 64505.0) to be yes
+    expect net_arp_packet.checksum_valid(data, 64506) to be no
+    expect net_arp_packet.checksum_valid(data, nothing) to be yes
+    expect net_arp_packet.checksum_valid(data, yes) to be no
+    expect net_arp_packet.checksum_valid(data, no) to be no
+    expect net_arp_packet.checksum_valid({bytes: data}, yes) to be no
+    expect net_arp_packet.checksum_valid({raw: data}, no) to be no
+end
