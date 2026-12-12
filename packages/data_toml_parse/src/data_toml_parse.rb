@@ -1949,11 +1949,13 @@ module data_toml_parse
     end
 
     to _dtp_strip_leading_bom(value)
-        if starts_with(value, DTP_UTF8_BOM) then
-            give back text.slice(value, 1, length(value) - 1)
+        set bom_size to length(DTP_UTF8_BOM)
+        if length(value) is greater than or equal to bom_size and starts_with(value, DTP_UTF8_BOM) then
+            give back text.slice(value, bom_size, length(value) - bom_size)
         end
-        if starts_with(value, DTP_RAW_BOM) then
-            give back text.slice(value, 3, length(value) - 3)
+        set raw_size to length(DTP_RAW_BOM)
+        if length(value) is greater than or equal to raw_size and starts_with(value, DTP_RAW_BOM) then
+            give back text.slice(value, raw_size, length(value) - raw_size)
         end
         give back value
     end

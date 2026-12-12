@@ -1,0 +1,46 @@
+test "bom hardening strips decoded and raw forms in empty documents"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set raw to "\u00ef\u00bb\u00bf"
+    set sources to [bom, raw, bom + "\r\n", raw + "\t # note\r\n"]
+    for each source in sources
+        expect T.parse_toml(source) to be {}
+    end
+end
+
+test "bom hardening preserves compact arrays and inline tables"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "nums=[1,2]\nobj = {x=1, y=2}\n")
+    expect T.toml_get(doc, "nums") to be [1, 2]
+    expect T.toml_get(doc, "obj.y") to be 2
+    expect T.toml_table_keys(doc) to be ["nums", "obj"]
+end
+
+test "bom hardening raw byte form works before tables and CRLF"
+    import data_toml_parse as T
+    set raw to "\u00ef\u00bb\u00bf"
+    set doc to T.parse_toml(raw + "[db]\r\nport=5432\r\n")
+    expect T.toml_get(doc, "db.port") to be 5432
+    expect T.toml_table_keys(doc, "db") to be ["port"]
+end
+
+test "bom hardening rejects mixed and repeated markers"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set raw to "\u00ef\u00bb\u00bf"
+    set sources to [bom + bom + "a = 1", raw + raw + "a = 1", bom + raw + "a = 1", raw + bom + "a = 1"]
+    set all_rejected to yes
+    for each source in sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
