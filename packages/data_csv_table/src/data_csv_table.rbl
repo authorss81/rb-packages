@@ -926,6 +926,7 @@ module data_csv_table
         give back length(_dct_header_of(table))
     end
     to has_column(table, column)
+        set dct_has_header to _dct_header_of(table)
         if is_record(column) or is_list(column) then
             give back no
         end
@@ -937,14 +938,14 @@ module data_csv_table
                 if column < 0 then
                     give back no
                 end
-                if column >= length(_dct_header_of(table)) then
+                if column >= length(dct_has_header) then
                     give back no
                 end
                 give back yes
             end
             give back no
         end
-        if _dct_index_of(_dct_header_of(table), column) is nothing then
+        if _dct_index_of(dct_has_header, column) is nothing then
             give back no
         end
         give back yes
