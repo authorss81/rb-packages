@@ -178,6 +178,10 @@ prefix changed.
   ECMA-48 escape families with CAN/SUB cancellation and malformed designations,
   and column-accurate real-world terminal layout including ANSI colour and
   hyperlinks.
+- `tests/cli_unicode_width_slice3_extra_hardening_test.rbl` (3 tests):
+  C1 CSI/OSC/DCS/SOS/PM/APC termination, BEL-versus-ST and CAN/SUB cancellation,
+  standalone and trailing introducer trimming with exact padding, and cluster
+  boundaries for variation selectors, non-emoji joiners and combining marks.
 - `tests/cli_unicode_width_slice3_stress_test.rbl` (5 tests): 100,000-byte ASCII
   and 100,000-column padding, 4,000 wide CJK scalars, 800 ZWJ family emoji,
   2,000 combining sequences, 800 flags, a 1,000-step joiner chain, a
@@ -189,6 +193,7 @@ prefix changed.
 ### Slice 3 verification
 
 - `rb test tests/cli_unicode_width_slice3_hardening_test.rbl`: 10/10 passing.
+- `rb test tests/cli_unicode_width_slice3_extra_hardening_test.rbl`: 3/3 passing.
 - `rb test tests/cli_unicode_width_slice3_spec_test.rbl`: 6/6 passing.
 - `rb test tests/cli_unicode_width_slice3_stress_test.rbl`: 5/5 passing.
 - All original Slice 1/2 `.rb` and `.rbl` suites remain passing unchanged.

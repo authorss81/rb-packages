@@ -145,6 +145,7 @@ rb test tests/cli_unicode_width_slice2_spec_test.rbl
 rb test tests/cli_unicode_width_slice2_stress_test.rbl
 rb test tests/cli_unicode_width_slice2_edge_contracts_test.rbl
 rb test tests/cli_unicode_width_slice3_hardening_test.rbl
+rb test tests/cli_unicode_width_slice3_extra_hardening_test.rbl
 rb test tests/cli_unicode_width_slice3_spec_test.rbl
 rb test tests/cli_unicode_width_slice3_stress_test.rbl
 ```
