@@ -307,8 +307,8 @@ module ai_porter_stemmer
                 give back _aps_r(word, "izer", "ize")
             end
         else if aps_s2_marker is "l" then
-            if ends_with(word, "bli") then
-                give back _aps_r(word, "bli", "ble")
+            if ends_with(word, "abli") then
+                give back _aps_r(word, "abli", "able")
             end
             if ends_with(word, "alli") then
                 give back _aps_r(word, "alli", "al")
