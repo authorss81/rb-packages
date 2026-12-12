@@ -1,0 +1,157 @@
+// Slice 3 hardening round 12 (additive): escaped class range endpoints,
+// malformed POSIX-like names, empty group normalization, rooted globstars,
+// two-list ambiguity, exact escape output and a long escaped-literal stress.
+// Local names are prefixed with g12_ so they cannot collide with internals.
+test "slice3 hardening12: glob_compile normalizes empty groups and ordered cross products"
+    import sys_glob_match to G
+    set g12_lb to "{"
+    set g12_rb to "}"
+    set g12_empty to g12_lb + g12_rb
+    set g12_mixed to "a" + g12_empty + g12_lb + ",b" + g12_rb + "c" + g12_empty
+    set g12_compiled to G.glob_compile(g12_mixed)
+    expect g12_compiled.pattern to be g12_mixed
+    expect g12_compiled.path_mode to be no
+    expect g12_compiled.regex to be "^a(?:)(?:|b)c(?:)$"
+    expect g12_compiled.alternatives to be ["ac", "abc"]
+    expect G.glob_is_match(g12_compiled, "ac") to be yes
+    expect G.glob_is_match(g12_compiled, "abc") to be yes
+    expect G.glob_is_match(g12_compiled, "abbc") to be no
+    set g12_only to G.glob_compile(g12_empty)
+    expect length(g12_only.alternatives) to be 1
+    expect g12_only.alternatives[0] to be ""
+    expect g12_only.regex to be "^(?:)$"
+    expect G.glob_is_match(g12_only, "") to be yes
+    expect G.glob_is_match(g12_only, "a") to be no
+    set g12_two to G.glob_compile("a" + g12_lb + "b,c" + g12_rb + "d" + g12_lb + "e,f" + g12_rb + "g")
+    expect g12_two.alternatives to be ["abdeg", "abdfg", "acdeg", "acdfg"]
+    expect g12_two.regex to be "^a(?:b|c)d(?:e|f)g$"
+    expect G.glob_match_list(g12_two, ["abdeg", "acdfg", "abcde", "abdfg"]) to be ["abdeg", "acdfg", "abdfg"]
+end
+test "slice3 hardening12: glob_to_regex handles malformed POSIX-like and escaped class forms"
+    import sys_glob_match to G
+    expect G.glob_to_regex("a[[:alpha]]b") to be "^a[\\[:alpha]\\]b$"
+    expect G.glob_to_regex("[[:]]") to be "^[\\[:]\\]$"
+    expect G.glob_to_regex("[\\[:alpha:]]") to be "^[\\[:alpha:]\\]$"
+    set g12_range to "[\\&-z]"
+    expect G.glob_to_regex(g12_range) to be "^[\\x26-z]$"
+    expect G.glob_to_regex({pattern: g12_range}) to be "^[\\x26-z]$"
+    expect G.glob_to_regex("x" + g12_range + "y") to be "^x[\\x26-z]y$"
+    expect G.glob_to_regex("[&~]") to be "^[\\x26\\x7e]$"
+end
+test "slice3 hardening12: glob_is_pattern distinguishes doubled-backslash wildcards and brace balance"
+    import sys_glob_match to G
+    set g12_lb to "{"
+    set g12_rb to "}"
+    expect G.glob_is_pattern("\\\\*") to be yes
+    expect G.glob_is_pattern("\\\\?") to be yes
+    expect G.glob_is_pattern("\\\\[") to be yes
+    expect G.glob_is_pattern("\\\\") to be no
+    expect G.glob_is_pattern("\\\\*abc") to be yes
+    expect G.glob_is_pattern("a" + g12_lb + "b" + g12_rb + "c") to be yes
+    expect G.glob_is_pattern(g12_lb + g12_rb + g12_rb) to be yes
+    expect G.glob_is_pattern(g12_rb + g12_lb + g12_lb) to be no
+    expect G.glob_is_pattern(g12_lb + "a,b" + g12_rb + g12_lb) to be no
+    set g12_literal to g12_lb + "a,b" + g12_rb
+    expect G.glob_is_pattern(G.glob_escape(g12_literal)) to be no
+    expect G.glob_is_pattern({pattern: G.glob_escape(g12_literal)}) to be no
+end
+test "slice3 hardening12: glob_is_match rooted globstars, malformed classes and escaped ranges"
+    import sys_glob_match to G
+    expect G.glob_is_match("**/b", "/b") to be yes
+    expect G.glob_is_match("**/b", "b") to be yes
+    expect G.glob_is_match("**/b", "a/b") to be yes
+    expect G.glob_is_match("**/b", "a//b") to be yes
+    expect G.glob_is_match("**/b", "a/b/") to be no
+    expect G.glob_is_match("**/b", "a/c") to be no
+    expect G.glob_is_match("[[:]]", ":]") to be yes
+    expect G.glob_is_match("[[:]]", "[]") to be yes
+    expect G.glob_is_match("[[:]]", ":") to be no
+    expect G.glob_is_match("[\\[:alpha:]]", "a]") to be yes
+    expect G.glob_is_match("[\\[:alpha:]]", "a") to be no
+    expect G.glob_is_match("[\\&-z]", "'") to be yes
+    expect G.glob_is_match("[\\&-z]", "&") to be yes
+    expect G.glob_is_match("[\\&-z]", "z") to be yes
+    expect G.glob_is_match("[\\&-z]", "{") to be no
+    set g12_nul to bytes.text([0])
+    to g12_bad(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect g12_bad(to ()
+        give back G.glob_is_match(G.glob_compile("*.rb"), "a.rb" + g12_nul)
+    end) to be yes
+end
+test "slice3 hardening12: glob_match_list disambiguates two-list calls and validates records"
+    import sys_glob_match to G
+    set g12_items to ["a.rb", "b.txt"]
+    expect G.glob_match_list(g12_items, ["*.rb"]) to be []
+    expect G.glob_match_list(["*.rb"], g12_items) to be ["a.rb"]
+    expect G.glob_match_list(["a.*"], g12_items) to be ["a.rb"]
+    expect G.glob_match_list([""], ["", "a"]) to be [""]
+    expect G.glob_match_list(["*.rb", ""], ["", "a.rb", "b.txt"]) to be ["", "a.rb"]
+    to g12_bad(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect g12_bad(to ()
+        give back G.glob_match_list(g12_items, [G.glob_compile("*.rb")])
+    end) to be yes
+    expect g12_bad(to ()
+        give back G.glob_match_list([G.glob_compile("*.rb"), 1], g12_items)
+    end) to be yes
+end
+test "slice3 hardening12: glob_escape exact metacharacter output and literal round trips"
+    import sys_glob_match to G
+    set g12_lb to "{"
+    set g12_rb to "}"
+    expect G.glob_escape(g12_rb + "]") to be "\\}\\]"
+    expect G.glob_escape(g12_lb + "a,b" + g12_rb) to be "\\{a,b\\}"
+    expect G.glob_escape(g12_lb + g12_rb + "[]?*\\") to be "\\{\\}\\[\\]\\?\\*\\\\"
+    set g12_literal to g12_lb + "a,b" + g12_rb + "[]?*\\"
+    set g12_escaped to G.glob_escape(g12_literal)
+    expect G.glob_is_pattern(g12_escaped) to be no
+    expect G.glob_is_match(g12_escaped, g12_literal) to be yes
+    expect G.glob_is_match(g12_escaped, g12_literal + "x") to be no
+    set g12_nul to bytes.text([0])
+    to g12_bad(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect g12_bad(to ()
+        give back G.glob_escape(g12_lb + g12_nul)
+    end) to be yes
+end
+test "slice3 hardening12: long escaped malformed class and brace text stress"
+    import sys_glob_match to G
+    set g12_lb to "{"
+    set g12_rb to "}"
+    set g12_chunk to "[[:alpha]]" + g12_lb + "a,b" + g12_rb + "[\\&-z]" + "\\*?"
+    set g12_parts to []
+    for each _g12_i from 0 to 119
+        append("g12_parts", g12_chunk)
+    end
+    set g12_literal to text.join(g12_parts, "")
+    set g12_escaped to G.glob_escape(g12_literal)
+    expect G.glob_is_pattern(g12_escaped) to be no
+    expect G.glob_is_match(g12_escaped, g12_literal) to be yes
+    expect G.glob_is_match(g12_escaped, g12_literal + "x") to be no
+    expect G.glob_compile(g12_escaped).regex to be G.glob_to_regex(g12_escaped)
+    set g12_items to []
+    for each _g12_i from 0 to 199
+        append("g12_items", g12_literal)
+        append("g12_items", g12_literal + "x")
+    end
+    expect length(G.glob_match_list(g12_escaped, g12_items)) to be 200
+end
