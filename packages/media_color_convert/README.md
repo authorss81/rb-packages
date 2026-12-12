@@ -162,6 +162,7 @@ rb test tests/media_color_convert_slice3_test.rbl
 rb test tests/media_color_convert_slice3_extra_test.rbl
 rb test tests/media_color_convert_slice3_gap_test.rbl
 rb test tests/media_color_convert_edge_test.rbl
+rb test tests/media_color_convert_slice3_edge_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -184,4 +185,8 @@ boundaries, and a hostile nested-value corpus for the validation predicates.
 The 6 edge tests pin canonical primary/secondary sector anchors, exact WCAG
 primary luminance coefficients, the AA contrast boundary between adjacent
 grays, whitespace-wrapped mixed-case short prefixes, neutral-gray HSL
-invariants, and exhaustive 256-gray hex/HSL round trips.
+invariants, and exhaustive 256-gray hex/HSL round trips. The 9 Slice 3 edge
+tests add overlong and internal-control hex rejection, near-black/near-white
+HSL sector anchors, huge finite hue and signed-zero handling, non-numeric
+record channel rejection, wrapped-hue luminance/contrast equivalence, and
+total validator magnitude checks.

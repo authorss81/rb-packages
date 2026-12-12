@@ -101,6 +101,10 @@ module media_color_convert
             set mcc_text to text.slice(mcc_text, 2, length(mcc_text) - 2)
         end
 
+        if length(mcc_text) is not 3 and length(mcc_text) is not 6 then
+            _mcc_fail("hex color must have 3 or 6 hexadecimal digits")
+        end
+
         if length(mcc_text) is 3 then
             set mcc_red to _mcc_hex_digit(text.slice(mcc_text, 0, 1))
             set mcc_green to _mcc_hex_digit(text.slice(mcc_text, 1, 1))
