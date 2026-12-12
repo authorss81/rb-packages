@@ -190,7 +190,9 @@ rb test tests/sys_semver_parse_slice3_test.rbl
 rb test tests/sys_semver_parse_slice3_hardening_extra_test.rbl
 rb test tests/sys_semver_parse_slice3_partial_bound_test.rbl
 rb test tests/sys_semver_parse_slice3_edge_matrix_test.rbl
+rb test tests/sys_semver_parse_slice3_final_edge_test.rbl
 rb test tests/sys_semver_parse_slice4_hardening_test.rbl
+rb test tests/sys_semver_parse_slice5_hardening_test.rbl
 ```
 
 ## Attribution
