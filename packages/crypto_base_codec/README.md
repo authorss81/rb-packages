@@ -205,7 +205,6 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_matrix_test.rb
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_ascii_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_trailing_bits_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue_test.rbl
-rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_unicode_totality_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -253,8 +252,4 @@ padding-only and misplaced-padding rejection across all codecs, validator
 totality on non-text values, malformed elements for every padded encoder and
 long-form alias, trimming and type failures for hexadecimal styles, canonical
 trailing-bit checks through aliases, single-byte non-UTF-8 round trips, Base32
-case folding, and Unicode-lookalike/NUL rejection. The slice3 Unicode totality
-file rejects non-ASCII whitespace and format characters across every decoder and
-validator, round-trips every UTF-8 scalar boundary through every codec and alias,
-proves encoder output is ASCII-only, and rejects control or format characters
-embedded in padding, style, and output-mode options.
+case folding, and Unicode-lookalike/NUL rejection.
