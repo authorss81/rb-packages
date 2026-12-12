@@ -1,0 +1,91 @@
+// Slice 4 final additive hardening for media_pcm_wave.
+//
+// One fresh edge or failure case for every exported function, plus a
+// negative near-integer phase helper regression. These extend the existing
+// suites without replacing or weakening any earlier assertion.
+
+test "sine_wave holds exact quarter-cycle phase at a zero-step frequency"
+    import media_pcm_wave to W
+    set half_pi to 3.141592653589793 / 2
+    set high to W.sine_wave(16, 8, 0.5, 2, half_pi)
+    expect length(high) to be 4
+    for each sample in high
+        expect math.abs(sample - 2) < 0.000000000001 to be yes
+    end
+    set low to W.sine_wave(16, 8, 0.5, 2, 0 - half_pi)
+    expect length(low) to be 4
+    for each sample in low
+        expect math.abs(sample + 2) < 0.000000000001 to be yes
+    end
+end
+
+test "square_wave validates duty at zero duration and treats equality as low"
+    import media_pcm_wave to W
+    expect W.square_wave(1, 8, 0, 1, 0.5) to be []
+    set caught to 0
+    try
+        W.square_wave(1, 8, 0, 1, 1.0000000000000002)
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.square_wave(1, 8, 0, 1, 0 - 5e-324)
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+    expect W.square_wave(1, 8, 1, 1, 0.125) to be [1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1]
+end
+
+test "triangle_wave holds exact quarter-cycle phase at a zero-step frequency"
+    import media_pcm_wave to W
+    set half_pi to 3.141592653589793 / 2
+    set high to W.triangle_wave(16, 8, 0.5, 2, half_pi)
+    expect length(high) to be 4
+    for each sample in high
+        expect math.abs(sample - 2) < 0.000000000001 to be yes
+    end
+    set low to W.triangle_wave(16, 8, 0.5, 2, 0 - half_pi)
+    expect length(low) to be 4
+    for each sample in low
+        expect math.abs(sample + 2) < 0.000000000001 to be yes
+    end
+end
+
+test "clamp_sample treats explicit null bounds as the default range"
+    import media_pcm_wave to W
+    expect W.clamp_sample(0.25, nothing, nothing) to be 0.25
+    expect W.clamp_sample(5, nothing, nothing) to be 1
+    expect W.clamp_sample(0 - 5, nothing, nothing) to be 0 - 1
+    expect W.clamp_sample(0 - 0.0, nothing, nothing) to be 0
+end
+
+test "mix_tracks clips a single track without mutating it"
+    import media_pcm_wave to W
+    set track to [2, 0 - 2, 0.5]
+    set mixed to W.mix_tracks([track], 1)
+    expect mixed to be [1, 0 - 1, 0.5]
+    expect track to be [2, 0 - 2, 0.5]
+end
+
+test "rms_level averages maximum-magnitude samples with the correct scale"
+    import media_pcm_wave to W
+    set mixed to W.rms_level([1e150, 0])
+    expect math.abs(mixed - 1e150 / math.sqrt(2)) < 1e140 to be yes
+    set negative to W.rms_level([0 - 1e150, 0 - 1e150])
+    expect math.abs(negative - 1e150) < 1e140 to be yes
+end
+
+test "phase reduction keeps a negative near-integer turn on the low side"
+    import media_pcm_wave to W
+    set two_pi to 6.283185307179586
+    set turns to 1591
+    set phase to 0 - (turns * two_pi)
+    set cycle to W._mpw_reduce_phase(phase)
+    expect cycle >= 0 to be yes
+    expect cycle < 1 to be yes
+    set just_below to W._mpw_reduce_phase(phase - 0.001)
+    expect just_below < 1 to be yes
+    expect just_below > 0.999 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.5, phase - 0.001) to be [0 - 1]
+end
