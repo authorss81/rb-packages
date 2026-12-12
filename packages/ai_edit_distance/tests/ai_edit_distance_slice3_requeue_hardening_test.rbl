@@ -1,0 +1,117 @@
+// Slice 3 requeue hardening: fresh edge and failure cases per public metric.
+//
+// Purely additive. These cases focus on end edits and repeated runs for
+// Levenshtein, astral/repeated transpositions for Damerau, the four-codepoint
+// Winkler prefix cap and no-boost threshold for Jaro-Winkler, control-character
+// Hamming comparisons, and invisible-format sanitization of unknown metrics.
+test "slice3 requeue hardening: levenshtein handles end edits and repeated runs"
+    import ai_edit_distance to D
+    expect D.levenshtein("abc", "xabcx") to be 2
+    expect D.levenshtein("xabcx", "abc") to be 2
+    expect D.levenshtein("aaaa", "aa") to be 2
+    expect D.levenshtein("aa", "aaaa") to be 2
+    expect D.levenshtein("\n\t", "\t\n") to be 2
+    expect D.levenshtein("a\u0301", "\u0301a") to be 2
+    expect D.levenshtein("🙂🙂🙂🙂x", "🙂🙂🙂🙂y") to be 1
+    set aed_rqh_lev_caught to no
+    set aed_rqh_lev_message to ""
+    try
+        D.levenshtein("abc", yes)
+    catch error of Runtime failure
+        set aed_rqh_lev_caught to yes
+        set aed_rqh_lev_message to failure.message
+    end
+    expect aed_rqh_lev_caught to be yes
+    expect contains(aed_rqh_lev_message, "second must be text") to be yes
+    expect D.levenshtein("abc", "xabcx") to be 2
+end
+test "slice3 requeue hardening: damerau transposes astral pairs and repeated runs"
+    import ai_edit_distance to D
+    expect D.damerau_levenshtein("😀😁", "😁😀") to be 1
+    expect D.damerau_levenshtein("😁😀", "😀😁") to be 1
+    expect D.damerau_levenshtein("abab", "baba") to be 2
+    expect D.damerau_levenshtein("aabbcc", "ccaabb") to be 4
+    expect D.damerau_levenshtein("\n\t", "\t\n") to be 1
+    expect D.damerau_levenshtein("a\u0301", "\u0301a") to be 1
+    expect D.damerau_levenshtein("😀😁", "😁😀") <= D.levenshtein("😀😁", "😁😀") to be yes
+    set aed_rqh_dl_caught to no
+    set aed_rqh_dl_message to ""
+    try
+        D.damerau_levenshtein("abc", yes)
+    catch error of Runtime failure
+        set aed_rqh_dl_caught to yes
+        set aed_rqh_dl_message to failure.message
+    end
+    expect aed_rqh_dl_caught to be yes
+    expect contains(aed_rqh_dl_message, "second must be text") to be yes
+    expect D.damerau_levenshtein("😀😁", "😁😀") to be 1
+end
+test "slice3 requeue hardening: jaro_winkler caps the prefix at four codepoints"
+    import ai_edit_distance to D
+    expect math.abs(D.jaro_winkler("abcdefgh", "abcdefgj") - 0.95) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("abcdef", "abcdeg") - 0.9333333333333333) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("🙂🙂🙂🙂x", "🙂🙂🙂🙂y") - 0.92) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("ab", "ac") - 0.6666666666666666) < 0.000000001 to be yes
+    expect D.jaro_winkler("a", "a") to be 1
+    expect D.jaro_winkler("a", "b") to be 0
+    set aed_rqh_jw_caught to no
+    set aed_rqh_jw_message to ""
+    try
+        D.jaro_winkler([], "abc")
+    catch error of Runtime failure
+        set aed_rqh_jw_caught to yes
+        set aed_rqh_jw_message to failure.message
+    end
+    expect aed_rqh_jw_caught to be yes
+    expect contains(aed_rqh_jw_message, "first must be text") to be yes
+    expect math.abs(D.jaro_winkler("abcdefgh", "abcdefgj") - 0.95) < 0.000000001 to be yes
+end
+test "slice3 requeue hardening: hamming counts control and combining code points"
+    import ai_edit_distance to D
+    expect D.hamming("\r\n", "\n\r") to be 2
+    expect D.hamming("\u0000\u0001", "\u0000\u0002") to be 1
+    expect D.hamming("a\u0301b", "a\u0301c") to be 1
+    expect D.hamming("\t\t", "\t ") to be 1
+    expect math.abs(D.normalized_distance("\r\n", "\n\r", "hamming") - 1) < 0.000000001 to be yes
+    set aed_rqh_h_caught to no
+    set aed_rqh_h_message to ""
+    try
+        D.hamming("abc", "")
+    catch error of Runtime failure
+        set aed_rqh_h_caught to yes
+        set aed_rqh_h_message to failure.message
+    end
+    expect aed_rqh_h_caught to be yes
+    expect contains(aed_rqh_h_message, "equal-length text") to be yes
+    expect D.hamming("\r\n", "\n\r") to be 2
+end
+test "slice3 requeue hardening: normalized_distance rejects trailing-space metrics and sanitizes formats"
+    import ai_edit_distance to D
+    set aed_rqh_metrics to ["levenshtein ", "damera u", "jaro_winkler\t", "hamming\n", "dl "]
+    for each aed_rqh_metric in aed_rqh_metrics
+        set aed_rqh_metric_caught to no
+        try
+            D.normalized_distance("a", "b", aed_rqh_metric)
+        catch error of Runtime failure
+            set aed_rqh_metric_caught to yes
+        end
+        expect aed_rqh_metric_caught to be yes
+    end
+    set aed_rqh_format_metric to "levenshtein" + "\u200e" + "\u200f" + "\u2060" + "\ufeff"
+    set aed_rqh_format_caught to no
+    set aed_rqh_format_message to ""
+    try
+        D.normalized_distance("a", "b", aed_rqh_format_metric)
+    catch error of Runtime failure
+        set aed_rqh_format_caught to yes
+        set aed_rqh_format_message to failure.message
+    end
+    expect aed_rqh_format_caught to be yes
+    expect contains(aed_rqh_format_message, "unknown distance metric") to be yes
+    expect contains(aed_rqh_format_message, "\u200e") to be no
+    expect contains(aed_rqh_format_message, "\u200f") to be no
+    expect contains(aed_rqh_format_message, "\u2060") to be no
+    expect contains(aed_rqh_format_message, "\ufeff") to be no
+    expect math.abs(D.normalized_distance("abcdefgh", "abcdefgj", "jaro_winkler") - 0.05) < 0.000000001 to be yes
+    expect D.normalized_distance("a", "b", "hamming") to be 1
+end
