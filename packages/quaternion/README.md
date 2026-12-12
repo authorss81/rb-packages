@@ -231,6 +231,7 @@ rb test tests/quaternion_slice3_extra_hardening_test.rbl
 rb test tests/quaternion_slice3_stress_edge_test.rbl
 rb test tests/quaternion_slice3_retirement_edge_test.rbl
 rb test tests/quaternion_slice3_gap_edge_test.rbl
+rb test tests/quaternion_slice3_final_edge_test.rbl
 ```
 
 Or from the repository root:
@@ -249,4 +250,5 @@ rb test packages/quaternion/tests/quaternion_slice3_extra_hardening_test.rbl
 rb test packages/quaternion/tests/quaternion_slice3_stress_edge_test.rbl
 rb test packages/quaternion/tests/quaternion_slice3_retirement_edge_test.rbl
 rb test packages/quaternion/tests/quaternion_slice3_gap_edge_test.rbl
+rb test packages/quaternion/tests/quaternion_slice3_final_edge_test.rbl
 ```

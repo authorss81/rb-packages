@@ -1251,11 +1251,19 @@ module net_arp_packet
         give back {found: no, value: nothing}
     end
 
+    to _npa_checksum_container_bytes(value)
+        set npa_ccb_wrapper to _npa_checksum_wrapper(value)
+        if npa_ccb_wrapper.found is not yes then
+            give back nothing
+        end
+        give back _npa_bytes(npa_ccb_wrapper.value, "checksum data")
+    end
+
     to checksum_valid(value, expected)
         if is_record(value) then
-            set npa_cv_wrapper to _npa_checksum_wrapper(value)
-            if npa_cv_wrapper.found is yes then
-                set npa_cv_data to _npa_bytes(npa_cv_wrapper.value, "checksum data")
+            set npa_cv_wrapped to _npa_checksum_container_bytes(value)
+            if not (npa_cv_wrapped is nothing) then
+                set npa_cv_data to npa_cv_wrapped
             else
                 if _npa_looks_arp_record(value) then
                     if not _npa_checksum_expected_ok(expected) then

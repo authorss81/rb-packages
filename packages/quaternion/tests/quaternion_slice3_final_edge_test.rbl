@@ -1,0 +1,145 @@
+test "new ignores trailing arguments while preserving full-range parts"
+    import quaternion to Q
+    set huge to 1.7976931348623157e308
+    set tiny to 5e-324
+    set value to Q.new(tiny, 0 - tiny, huge, 0 - huge, "ignored", [1, 2], {bad: yes})
+    expect Q.same(value, [tiny, 0 - tiny, huge, 0 - huge]) to be yes
+    expect value.w to be tiny
+    expect value.z to be 0 - huge
+end
+
+test "identity is idempotent under multiplication and has unit norm squared"
+    import quaternion to Q
+    set one to Q.identity()
+    expect Q.norm_squared(one) to be 1
+    expect Q.same(Q.multiply(one, one), one) to be yes
+    expect Q.same(Q.multiply(one, Q.identity()), Q.multiply(Q.identity(), one)) to be yes
+end
+
+test "conjugate flips only imaginary signs beside extreme magnitudes"
+    import quaternion to Q
+    set huge to 1.7976931348623157e308
+    set tiny to 5e-324
+    set result to Q.conjugate([huge, tiny, 0 - tiny, 0 - 0])
+    expect result.w to be huge
+    expect result.x to be 0 - tiny
+    expect result.y to be tiny
+    expect result.z to be 0
+    expect Q.same(Q.conjugate(Q.conjugate([huge, tiny, 0 - tiny, 0])), [huge, tiny, 0 - tiny, 0]) to be yes
+end
+
+test "add doubles the smallest subnormal exactly"
+    import quaternion to Q
+    set tiny to 5e-324
+    set sum to Q.add([tiny, 0 - tiny, 0, 0], [tiny, 0 - tiny, 0, 0])
+    expect sum.w to be 1e-323
+    expect sum.x to be 0 - 1e-323
+    expect Q.same(sum, [1e-323, 0 - 1e-323, 0, 0]) to be yes
+end
+
+test "subtract yields a negative subnormal from exact zero"
+    import quaternion to Q
+    set tiny to 5e-324
+    set difference to Q.subtract([0, 0, 0, 0], [tiny, 0, 0 - tiny, 0])
+    expect difference.w to be 0 - tiny
+    expect difference.y to be tiny
+    expect Q.same(difference, [0 - tiny, 0, tiny, 0]) to be yes
+end
+
+test "multiply by a negative real quaternion negates on either side"
+    import quaternion to Q
+    set value to [1, 2, 3, 4]
+    set minus_one to [-1, 0, 0, 0]
+    expect Q.same(Q.multiply(value, minus_one), [-1, -2, -3, -4]) to be yes
+    expect Q.same(Q.multiply(minus_one, value), [-1, -2, -3, -4]) to be yes
+end
+
+test "scale by exactly one preserves subnormal and extreme lanes"
+    import quaternion to Q
+    set huge to 1.7976931348623157e308
+    set tiny to 5e-324
+    set value to [tiny, 0 - tiny, huge, 0 - huge]
+    expect Q.same(Q.scale(value, 1), value) to be yes
+    expect Q.same(Q.scale(value, -1), [0 - tiny, tiny, 0 - huge, huge]) to be yes
+end
+
+test "dot is zero for distinct imaginary units and one for each self dot"
+    import quaternion to Q
+    set i to [0, 1, 0, 0]
+    set j to [0, 0, 1, 0]
+    set k to [0, 0, 0, 1]
+    expect Q.dot(i, j) to be 0
+    expect Q.dot(i, k) to be 0
+    expect Q.dot(j, k) to be 0
+    expect Q.dot(i, i) to be 1
+    expect Q.dot(j, j) to be 1
+    expect Q.dot(k, k) to be 1
+end
+
+test "norm_squared equals dot with self for a subnormal-free tuple"
+    import quaternion to Q
+    set value to [2, 3, 6, 0]
+    expect Q.norm_squared(value) to be 49
+    expect Q.norm_squared(value) to be Q.dot(value, value)
+    expect Q.norm_squared([1, 2, 2, 4]) to be 25
+end
+
+test "norm of a four-dimensional Pythagorean tuple is exact"
+    import quaternion to Q
+    expect Q.norm([2, 3, 6, 0]) to be 7
+    expect Q.norm([0, 0 - 3, 4, 0]) to be 5
+    expect Q.norm([1, 2, 2, 4]) to be 5
+end
+
+test "normalize a uniform quaternion yields exact halves"
+    import quaternion to Q
+    set result to Q.normalize([1, 1, 1, 1])
+    expect Q.same(result, [0.5, 0.5, 0.5, 0.5]) to be yes
+    expect Q.norm(result) to be 1
+end
+
+test "inverse of each imaginary unit is its negation"
+    import quaternion to Q
+    expect Q.same(Q.inverse([0, 1, 0, 0]), [0, -1, 0, 0]) to be yes
+    expect Q.same(Q.inverse([0, 0, 1, 0]), [0, 0, -1, 0]) to be yes
+    expect Q.same(Q.inverse([0, 0, 0, 1]), [0, 0, 0, -1]) to be yes
+end
+
+test "from_axis_angle half turns about basis axes are pure units"
+    import quaternion to Q
+    set pi to 3.141592653589793
+    expect Q.close(Q.from_axis_angle([1, 0, 0], pi), [0, 1, 0, 0], 0.000000000000001) to be yes
+    expect Q.close(Q.from_axis_angle([0, 1, 0], pi), [0, 0, 1, 0], 0.000000000000001) to be yes
+    expect Q.close(Q.from_axis_angle([0, 0, 1], pi), [0, 0, 0, 1], 0.000000000000001) to be yes
+    expect Q.close(Q.from_axis_angle([0, 0, 1], 2 * pi), [-1, 0, 0, 0], 0.000000000000001) to be yes
+end
+
+test "rotate a subnormal vector by identity preserves every lane exactly"
+    import quaternion to Q
+    set tiny to 5e-324
+    set result to Q.rotate([tiny, 0 - tiny, 0], Q.identity())
+    expect result.x to be tiny
+    expect result.y to be 0 - tiny
+    expect result.z to be 0
+    set from_record to Q.rotate({x: tiny, y: 0 - tiny, z: 0}, [1, 0, 0, 0])
+    expect from_record.x to be tiny
+    expect from_record.y to be 0 - tiny
+    expect from_record.z to be 0
+end
+
+test "same distinguishes adjacent representable doubles"
+    import quaternion to Q
+    set next to 1.0000000000000002
+    expect Q.same([1, 0, 0, 0], [next, 0, 0, 0]) to be no
+    expect Q.same([1.0, 0.0, 0.0, 0.0], [1, 0, 0, 0]) to be yes
+    expect Q.same([next, 0, 0, 0], [next, 0, 0, 0]) to be yes
+end
+
+test "close rejects adjacent doubles at zero tolerance and accepts them with a tiny tolerance"
+    import quaternion to Q
+    set next to 1.0000000000000002
+    expect Q.close([1, 0, 0, 0], [next, 0, 0, 0], 0) to be no
+    expect Q.close([1, 0, 0, 0], [next, 0, 0, 0], 1e-15) to be yes
+    expect Q.close([0 - next, 0, 0, 0], [0 - 1, 0, 0, 0], 0) to be no
+    expect Q.close([0 - next, 0, 0, 0], [0 - 1, 0, 0, 0], 1e-15) to be yes
+end
