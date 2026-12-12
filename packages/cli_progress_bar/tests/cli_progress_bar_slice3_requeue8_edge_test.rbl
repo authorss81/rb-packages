@@ -1,0 +1,129 @@
+// Slice-3 requeue-8 hardening: additional edge and failure coverage for every
+// public function, complementing the existing suites without duplicating them.
+// Each test targets a boundary the prior files did not exercise: long argument
+// tails, deep subnormals, the exact ratio-clamp magnitude limit, default
+// options, sub-percent bars, enormous spinner indexes, day-carry ETA values,
+// trillion-scale counts and malformed option fields.
+
+test "version ignores a long nested argument tail"
+    import cli_progress_bar as P
+
+    expect P.version(1, 2, 3, 4, 5, 6, {nested: [1]}) to be "0.1.0"
+    expect P.version([[]], {}, nothing, "x", yes, 0 - 1) to be "0.1.0"
+    expect P.version() to be "0.1.0"
+    expect is_text(P.version()) to be yes
+    expect length(P.version()) to be 5
+end
+
+test "clamp_ratio preserves deep subnormals and is idempotent"
+    import cli_progress_bar as P
+
+    expect P.clamp_ratio(2.5e-323) to be 2.5e-323
+    expect P.clamp_ratio(0 - 2.5e-323) to be 0.0
+    expect P.clamp_ratio(P.clamp_ratio(2.5e-323)) to be 2.5e-323
+    expect P.clamp_ratio(P.clamp_ratio(1.7976931348623157e308)) to be 1.0
+
+    set cpbq8_bad to "2.5e-323"
+    set cpbq8_caught to no
+    try
+        P.clamp_ratio(cpbq8_bad)
+    catch cpbq8_problem
+        set cpbq8_caught to yes
+    end
+    expect cpbq8_caught to be yes
+end
+
+test "format_percent clamps ratio mode exactly at the magnitude limit"
+    import cli_progress_bar as P
+
+    expect P.format_percent(1e306, {ratio: yes, clamp: yes}) to be "100%"
+    expect P.format_percent(0 - 1e306, {ratio: yes, clamp: yes}) to be "0%"
+    expect P.format_percent(1e306, {ratio: yes, clamp: yes, decimals: 2}) to be "100.00%"
+    expect P.format_percent(0 - 1e306, {ratio: yes, clamp: yes, decimals: 2}) to be "0.00%"
+
+    set cpbq8_message to ""
+    set cpbq8_caught to no
+    try
+        P.format_percent(1e307, {ratio: yes, clamp: yes})
+    catch error of Runtime failure
+        set cpbq8_caught to yes
+        set cpbq8_message to failure.message
+    end
+    expect cpbq8_caught to be yes
+    expect contains(cpbq8_message, "cli_progress_bar:") to be yes
+end
+
+test "render_bar accepts nothing options and sub-percent progress"
+    import cli_progress_bar as P
+
+    expect P.render_bar(0.5, nothing) to be "[##########----------]"
+    expect P.render_bar(0, nothing) to be "[--------------------]"
+    expect P.render_bar(1, nothing) to be "[####################]"
+    expect P.render_bar(0.0001, {width: 5, ratio: no, left: "", right: ""}) to be "#----"
+
+    set cpbq8_empty_caught to no
+    try
+        P.render_bar(0.5, {width: 4, empty: "\u200b"})
+    catch cpbq8_empty_problem
+        set cpbq8_empty_caught to yes
+    end
+    expect cpbq8_empty_caught to be yes
+
+    set cpbq8_head_caught to no
+    try
+        P.render_bar(0.5, {width: 4, head: "\u200b"})
+    catch cpbq8_head_problem
+        set cpbq8_head_caught to yes
+    end
+    expect cpbq8_head_caught to be yes
+end
+
+test "spinner_frame stays periodic at enormous indexes"
+    import cli_progress_bar as P
+
+    expect P.spinner_frame(1000000000000000000000, "classic") to be "|"
+    expect P.spinner_frame(0 - 1000000000000000000000, "classic") to be "|"
+    expect P.spinner_frame(1000000000000000000000, {style: "dots"}) to be "⠋"
+    expect P.spinner_frame(1000000000000000000000, ["only"]) to be "only"
+    expect P.spinner_frame(0 - 1000000000000000000000, ["only"]) to be "only"
+
+    set cpbq8_style_caught to no
+    try
+        P.spinner_frame(0, {style: nothing})
+    catch cpbq8_style_problem
+        set cpbq8_style_caught to yes
+    end
+    expect cpbq8_style_caught to be yes
+end
+
+test "eta_label carries a half-second across the day boundary"
+    import cli_progress_bar as P
+
+    expect P.eta_label(86400.5, {compact: yes}) to be "24:00:01"
+    expect P.eta_label(86400.5, {}) to be "24h 0m 1s"
+    expect P.eta_label(86400.5, {unit_style: "long"}) to be "24 hours 0 minutes 1 second"
+
+    set cpbq8_compact_caught to no
+    try
+        P.eta_label(5, {compact: nothing})
+    catch cpbq8_compact_problem
+        set cpbq8_compact_caught to yes
+    end
+    expect cpbq8_compact_caught to be yes
+end
+
+test "format_progress keeps trillion-scale counts exact"
+    import cli_progress_bar as P
+
+    expect P.format_progress(1000000000000000000000, 1000000000000000000000, {width: 2, show_percent: no}) to be "[##] 1000000000000000000000/1000000000000000000000"
+    expect P.format_progress(0, 1000000000000000000000, {width: 2, show_percent: no}) to be "[--] 0/1000000000000000000000"
+    expect P.format_progress(1, 4, {width: 1, show_percent: no, show_counts: no}) to be "[#]"
+
+    set cpbq8_label_caught to no
+    try
+        P.format_progress(1, 4, {width: 4, label: "a\tb"})
+    catch cpbq8_label_problem
+        set cpbq8_label_caught to yes
+    end
+    expect cpbq8_label_caught to be yes
+end
