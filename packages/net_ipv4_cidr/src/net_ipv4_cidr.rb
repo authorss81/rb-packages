@@ -241,7 +241,7 @@ module net_ipv4_cidr
             if value < 0 or value > 32 then
                 give back nothing
             end
-            give back value
+            give back math.floor(value)
         end
         if not is_text(value) then
             give back nothing
