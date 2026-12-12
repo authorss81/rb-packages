@@ -229,6 +229,12 @@ module net_uri_parse
         if code_point is greater than or equal to 65529 and code_point is less than or equal to 65531 then
             give back yes
         end
+        if code_point is greater than or equal to 64976 and code_point is less than or equal to 65007 then
+            give back yes
+        end
+        if code_point % 65536 is greater than or equal to 65534 then
+            give back yes
+        end
         if code_point is 69821 or code_point is 69837 then
             give back yes
         end
