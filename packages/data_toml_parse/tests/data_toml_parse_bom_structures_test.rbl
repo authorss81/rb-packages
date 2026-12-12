@@ -1,0 +1,46 @@
+test "leading UTF-8 BOM parses tables, dots, inline tables, and arrays"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "site.name = \"demo\"\ninline = { a = 1, b = [2, 3] }\n[[server]]\nport = 80\n[[server]]\nport = 443\n")
+    expect T.toml_get(doc, "site.name") to be "demo"
+    expect T.toml_get(doc, "inline.a") to be 1
+    expect T.toml_get(doc, "inline.b.1") to be 3
+    expect T.toml_get(doc, "server.0.port") to be 80
+    expect T.toml_get(doc, "server.1.port") to be 443
+    expect T.toml_table_keys(doc, []) to be ["site", "inline", "server"]
+end
+
+test "leading raw-byte BOM prefix parses with CRLF and comments"
+    import data_toml_parse as T
+    set raw_bom to "\u00ef\u00bb\u00bf"
+    set doc to T.parse_toml(raw_bom + "# leading comment\r\n[db]\r\nport = 5432\r\n")
+    expect T.toml_get(doc, "db.port") to be 5432
+    expect T.toml_table_keys(doc, "db") to be ["port"]
+end
+
+test "BOM preserves quoted keys and multiline strings verbatim"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "\"quoted key\" = '''first\nsecond'''\n")
+    expect T.toml_get(doc, "quoted key") to be "first\nsecond"
+end
+
+test "BOM-only document round-trips without emitting a BOM"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "\r\n  # comment\r\n")
+    expect T.toml_table_keys(doc, []) to be []
+    expect T.toml_stringify(doc) to be ""
+end
+
+test "BOM followed by a bare carriage return is rejected"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set rejected to no
+    try
+        T.parse_toml(bom + "\ra = 1\n")
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
