@@ -110,13 +110,13 @@ module data_base64_codec
             _b64_fail("base64 variant must be standard, url_safe, or auto")
         end
         set b64_v_text to text.lowercase(text.trim(mode))
-        if b64_v_text is "standard" or b64_v_text is "std" or b64_v_text is "base64" or b64_v_text is "normal" then
+        if b64_v_text is "standard" or b64_v_text is "std" or b64_v_text is "base64" or b64_v_text is "normal" or b64_v_text is "basic" or b64_v_text is "rfc4648" then
             give back "standard"
         end
-        if b64_v_text is "url" or b64_v_text is "url_safe" or b64_v_text is "urlsafe" or b64_v_text is "websafe" or b64_v_text is "web" then
+        if b64_v_text is "url" or b64_v_text is "url_safe" or b64_v_text is "urlsafe" or b64_v_text is "websafe" or b64_v_text is "web" or b64_v_text is "base64url" or b64_v_text is "base64_url" or b64_v_text is "base64-url" or b64_v_text is "url-safe" or b64_v_text is "url safe" then
             give back "url"
         end
-        if b64_v_text is "auto" or b64_v_text is "any" or b64_v_text is "either" then
+        if b64_v_text is "auto" or b64_v_text is "any" or b64_v_text is "either" or b64_v_text is "both" then
             give back "auto"
         end
         _b64_fail("base64 variant must be standard, url_safe, or auto")

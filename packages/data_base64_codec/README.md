@@ -87,6 +87,9 @@ expect B.base64_decode_url_safe("aGVsbG8", "text") to be "hello"
 Returns `yes` or `no` without raising for bad encoded input. By default it accepts
 either the standard or URL-safe alphabet, but never a mixture. Pass `"standard"`
 or `"url_safe"` as the optional second argument to require one exact alphabet.
+Common aliases are accepted case-insensitively, including `"base64"`, `"basic"`,
+and `"rfc4648"` for standard, and `"base64url"`, `"base64_url"`, `"url-safe"`,
+and `"websafe"` for URL-safe.
 
 ```redblue
 expect B.base64_is_valid("") to be yes
