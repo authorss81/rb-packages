@@ -10,6 +10,7 @@ module ai_kmeans
     constant AKM_SAFE_SQUARE to 1.0e100
     constant AKM_SAFE_SQUARE_LOW to 1.0e-100
     constant AKM_MAX_SUM to 1.0e308
+    constant AKM_MAX_SAFE_INTEGER to 9.007199254740991e15
     constant AKM_MAX_VECTOR_LENGTH to 1048576
     to _akm_fail(reason)
         assert(no, "ai_kmeans: " + reason)
@@ -108,6 +109,9 @@ module ai_kmeans
     to _akm_int(value, label)
         if not _akm_is_finite_number(value) then
             _akm_fail(label + " must be a whole number")
+        end
+        if math.abs(value) > AKM_MAX_SAFE_INTEGER then
+            _akm_fail(label + " is outside the supported whole-number range")
         end
         if value % 1 is not 0 then
             _akm_fail(label + " must be a whole number")

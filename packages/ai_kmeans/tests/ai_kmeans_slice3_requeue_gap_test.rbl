@@ -1,0 +1,180 @@
+// Requeued Slice 3 gap coverage for ai_kmeans (pkg-ai-158).
+//
+// One new edge or failure case for every public entry point, focused on paths
+// the earlier suites do not isolate: huge shared offsets, empty centroid
+// vectors after a match, reversed dimension checks, scalar containers, text and
+// nothing assignment entries, flat explicit seeds, non-record models, and
+// text/nested silhouette arguments. Existing suites are never replaced.
+
+test "euclidean_dist keeps a small offset on huge shared coordinates finite"
+    import ai_kmeans to K
+    set base to 1.0e300
+    set delta to 1.0e290
+    set distance to K.euclidean_dist([base, 0], [base, delta])
+    expect distance > 0 to be yes
+    expect K._akm_is_finite_number(distance) to be yes
+    expect math.abs(distance / delta - 1) < 0.000000001 to be yes
+    expect K.euclidean_dist([base], [base]) to be 0
+end
+
+test "assign_cluster rejects an empty centroid vector after a nearest match"
+    import ai_kmeans to K
+    set caught to no
+    try
+        K.assign_cluster([0, 0], [[0, 0], []])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.assign_cluster([0, 0], [[0, 0], [10, 10]]) to be 0
+end
+
+test "assign_cluster_reversed rejects a point dimension mismatch"
+    import ai_kmeans to K
+    set caught to no
+    try
+        K.assign_cluster_reversed([[0, 0], [10, 10]], [9, 9, 9])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect K.assign_cluster_reversed([[0, 0], [10, 10]], [9, 9]) to be 1
+end
+
+test "assign_clusters rejects scalar and boolean containers"
+    import ai_kmeans to K
+    set points_caught to no
+    set centroids_caught to no
+    try
+        K.assign_clusters(5, [[0, 0]])
+    catch problem
+        set points_caught to yes
+    end
+    try
+        K.assign_clusters([[0, 0]], yes)
+    catch problem
+        set centroids_caught to yes
+    end
+    expect points_caught to be yes
+    expect centroids_caught to be yes
+    expect K.assign_clusters([[9, 9]], [[0, 0], [10, 10]]) to be [1]
+end
+
+test "compute_centroids rejects text and nothing assignment entries"
+    import ai_kmeans to K
+    set text_caught to no
+    set nothing_caught to no
+    try
+        K.compute_centroids([[0, 0], [1, 1]], [0, "1"], 2)
+    catch problem
+        set text_caught to yes
+    end
+    try
+        K.compute_centroids([[0, 0], [1, 1]], [0, nothing], 2)
+    catch problem
+        set nothing_caught to yes
+    end
+    expect text_caught to be yes
+    expect nothing_caught to be yes
+    expect K.compute_centroids([[0, 0], [2, 0]], [0, 0], 1) to be [[1, 0]]
+end
+
+test "inertia rejects text and nothing assignment entries"
+    import ai_kmeans to K
+    set points to [[0, 0], [1, 1]]
+    set centroids to [[0, 0], [1, 1]]
+    set text_caught to no
+    set nothing_caught to no
+    try
+        K.inertia(points, [0, "1"], centroids)
+    catch problem
+        set text_caught to yes
+    end
+    try
+        K.inertia(points, [0, nothing], centroids)
+    catch problem
+        set nothing_caught to yes
+    end
+    expect text_caught to be yes
+    expect nothing_caught to be yes
+    expect K.inertia(points, centroids, [0, 1]) to be 0
+end
+
+test "kmeans_fit rejects flat explicit seeds and unbounded iteration limits"
+    import ai_kmeans to K
+    set points to [[0, 0], [10, 0]]
+    set centroids_caught to no
+    set init_caught to no
+    set iterations_caught to no
+    set alias_caught to no
+    try
+        K.kmeans_fit(points, 2, {centroids: [0, 10]})
+    catch problem
+        set centroids_caught to yes
+    end
+    try
+        K.kmeans_fit(points, 2, {init: [0, 10]})
+    catch problem
+        set init_caught to yes
+    end
+    try
+        K.kmeans_fit(points, 2, {max_iterations: 1.0e300})
+    catch problem
+        set iterations_caught to yes
+    end
+    try
+        K.kmeans_fit(points, 2, {max_iter: 1.0e300})
+    catch problem
+        set alias_caught to yes
+    end
+    expect centroids_caught to be yes
+    expect init_caught to be yes
+    expect iterations_caught to be yes
+    expect alias_caught to be yes
+    expect K.kmeans_fit(points, 2).inertia to be 0
+end
+
+test "predict rejects numeric and boolean models and nothing points"
+    import ai_kmeans to K
+    set number_caught to no
+    set boolean_caught to no
+    set point_caught to no
+    try
+        K.predict([0, 0], 42)
+    catch problem
+        set number_caught to yes
+    end
+    try
+        K.predict([0, 0], yes)
+    catch problem
+        set boolean_caught to yes
+    end
+    try
+        K.predict(nothing, [[0, 0], [10, 10]])
+    catch problem
+        set point_caught to yes
+    end
+    expect number_caught to be yes
+    expect boolean_caught to be yes
+    expect point_caught to be yes
+    expect K.predict([1, 1], [[0, 0], [10, 10]]) to be 0
+end
+
+test "silhouette_nearest rejects text points and nested centroid values"
+    import ai_kmeans to K
+    set point_caught to no
+    set centroid_caught to no
+    try
+        K.silhouette_nearest("point", [[0, 0], [1, 1]])
+    catch problem
+        set point_caught to yes
+    end
+    try
+        K.silhouette_nearest([0, 0], [[0, 0], [1, 1, [2]]])
+    catch problem
+        set centroid_caught to yes
+    end
+    expect point_caught to be yes
+    expect centroid_caught to be yes
+    expect K.silhouette_nearest([0, 0], [[0, 0], [3, 4]]) to be 5
+end
