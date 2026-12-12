@@ -238,6 +238,7 @@ rb test tests/cli_box_table_slice3_final_test.rbl
 rb test tests/cli_box_table_slice3_guard_test.rbl
 rb test tests/cli_box_table_slice3_adversarial_test.rbl
 rb test tests/cli_box_table_slice3_requeue_test.rbl
+rb test tests/cli_box_table_slice3_requeue2_test.rbl
 ```
 
 The suites cover padding, alignment, dividers, every built-in border style,
