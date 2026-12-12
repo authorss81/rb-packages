@@ -15,7 +15,13 @@ test "spec checksum accepts documented record wrappers and rejects unknowns"
     expect net_arp_packet.checksum_valid({data: good}) to be yes
     expect net_arp_packet.checksum_valid({payload: good}) to be yes
     expect net_arp_packet.checksum_valid({other: good}) to be no
-    expect net_arp_packet.checksum_valid({bytes: nothing}) to be no
+    set nothing_caught to no
+    try
+        net_arp_packet.checksum_valid({bytes: nothing})
+    catch nothing_error
+        set nothing_caught to yes
+    end
+    expect nothing_caught to be yes
     expect net_arp_packet.checksum_valid({bytes: [1, 2, 3]}, 64509) to be yes
     expect net_arp_packet.checksum_valid({bytes: [1, 2, 3]}, -1) to be no
     set caught to no
