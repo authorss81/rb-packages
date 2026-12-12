@@ -1,0 +1,325 @@
+test "requeue gcd keeps zero paired with the negative safe ceiling"
+    import math_rational to R
+    expect R.gcd(-9007199254740991, 0) to be 9007199254740991
+    expect R.gcd(0, -9007199254740991) to be 9007199254740991
+    set caught to no
+    try
+        R.gcd(0, 0.000000001)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue lcm keeps unit signs and rejects a negative coprime overflow"
+    import math_rational to R
+    expect R.lcm(-1, 9007199254740991) to be 9007199254740991
+    expect R.lcm(9007199254740991, -1) to be 9007199254740991
+    set caught to no
+    try
+        R.lcm(-100000007, 100000009)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue new canonicalises zero over a negative ceiling denominator"
+    import math_rational to R
+    set zero to R.new(0, -9007199254740991)
+    expect zero.numerator to be 0
+    expect zero.denominator to be 1
+    set ceiling to R.new(9007199254740991, -1)
+    expect ceiling.numerator to be -9007199254740991
+    expect ceiling.denominator to be 1
+    set caught to no
+    try
+        R.new(-9007199254740992, -1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_reduce prefers long fields and rejects an unsafe explicit denominator"
+    import math_rational to R
+    set value to R.rational_reduce({numerator: -6, denominator: -8, num: 1, den: 0})
+    expect value.numerator to be 3
+    expect value.denominator to be 4
+    set ceiling to R.rational_reduce(-9007199254740991, -9007199254740991)
+    expect ceiling.numerator to be 1
+    expect ceiling.denominator to be 1
+    set caught to no
+    try
+        R.rational_reduce(1, -9007199254740992)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_add adds two negative denominators and rejects a summed ceiling"
+    import math_rational to R
+    set value to R.rational_add([1, -2], [1, -3])
+    expect value.numerator to be -5
+    expect value.denominator to be 6
+    set caught to no
+    try
+        R.rational_add([9007199254740991, 1], [1, 1])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_sub subtracts two negative denominators and rejects a ceiling borrow"
+    import math_rational to R
+    set value to R.rational_sub([1, -2], [1, -3])
+    expect value.numerator to be -1
+    expect value.denominator to be 6
+    set caught to no
+    try
+        R.rational_sub([-9007199254740991, 1], [1, 1])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_mul cross-cancels double negatives and rejects a signed overflow"
+    import math_rational to R
+    set value to R.rational_mul([-2, -3], [4, -5])
+    expect value.numerator to be -8
+    expect value.denominator to be 15
+    set caught to no
+    try
+        R.rational_mul([-100000007, 1], [100000009, -1])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_div divides a signed zero by a negative fraction"
+    import math_rational to R
+    set value to R.rational_div([0, -5], [-3, -7])
+    expect value.numerator to be 0
+    expect value.denominator to be 1
+    set caught to no
+    try
+        R.rational_div([-100000007, 1], [1, 100000009])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_compare orders two negative denominators and rejects a partial record"
+    import math_rational to R
+    expect R.rational_compare([1, -2], [1, -3]) to be -1
+    expect R.rational_compare([1, -3], [1, -2]) to be 1
+    set caught to no
+    try
+        R.rational_compare([1, -2], {num: 1})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_equal matches double-negative forms and rejects a missing field"
+    import math_rational to R
+    expect R.rational_equal([1, -2], [-1, 2]) to be yes
+    expect R.rational_equal([-6, -8], [3, 4]) to be yes
+    set caught to no
+    try
+        R.rational_equal([1, -2], {numerator: 1})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_numerator reads a double-negative fraction and rejects zero over zero"
+    import math_rational to R
+    expect R.rational_numerator([-6, -8]) to be 3
+    expect R.rational_numerator([0, -5]) to be 0
+    set caught to no
+    try
+        R.rational_numerator([0, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_denominator canonicalises a negative zero fraction and rejects a short record"
+    import math_rational to R
+    expect R.rational_denominator([0, -5]) to be 1
+    expect R.rational_denominator([-9, -3]) to be 1
+    set caught to no
+    try
+        R.rational_denominator({den: 2})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_to_number converts double-negative values and rejects zero over zero"
+    import math_rational to R
+    expect R.rational_to_number([-3, -4]) to be 0.75
+    expect R.rational_to_number([-9, -3]) to be 3
+    set caught to no
+    try
+        R.rational_to_number([1, -0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_is_integer accepts a double-negative multiple and rejects zero over zero"
+    import math_rational to R
+    expect R.rational_is_integer([-9, -3]) to be yes
+    expect R.rational_is_integer([-1, 3]) to be no
+    set caught to no
+    try
+        R.rational_is_integer([0, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_negate leaves signed zero canonical and rejects an unsafe ceiling"
+    import math_rational to R
+    set zero to R.rational_negate([0, -5])
+    expect zero.numerator to be 0
+    expect zero.denominator to be 1
+    set positive to R.rational_negate([-2, -3])
+    expect positive.numerator to be -2
+    expect positive.denominator to be 3
+    set caught to no
+    try
+        R.rational_negate([-9007199254740992, 1])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_abs keeps signed zero canonical and rejects an unsafe negative"
+    import math_rational to R
+    set zero to R.rational_abs([0, -5])
+    expect zero.numerator to be 0
+    expect zero.denominator to be 1
+    set value to R.rational_abs([-2, -3])
+    expect value.numerator to be 2
+    expect value.denominator to be 3
+    set caught to no
+    try
+        R.rational_abs([-9007199254740992, 1])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_is_zero recognises negative zero and rejects zero over zero"
+    import math_rational to R
+    expect R.rational_is_zero([0, -5]) to be yes
+    expect R.rational_is_zero([-0, -7]) to be yes
+    expect R.rational_is_zero([1, -7]) to be no
+    set caught to no
+    try
+        R.rational_is_zero([0, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_reciprocal inverts a double-negative fraction and rejects negative zero"
+    import math_rational to R
+    set value to R.rational_reciprocal([-2, -3])
+    expect value.numerator to be 3
+    expect value.denominator to be 2
+    set caught to no
+    try
+        R.rational_reciprocal([0, -5])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_pow handles a negative odd power and rejects a fractional exponent"
+    import math_rational to R
+    set value to R.rational_pow([-2, 3], -3)
+    expect value.numerator to be -27
+    expect value.denominator to be 8
+    set caught to no
+    try
+        R.rational_pow([2, 3], 1.5)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_min selects the more negative value and rejects zero denominator"
+    import math_rational to R
+    set value to R.rational_min([1, -2], [1, -3])
+    expect value.numerator to be -1
+    expect value.denominator to be 2
+    set caught to no
+    try
+        R.rational_min([1, -2], [1, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_max selects the larger double-negative value and rejects zero denominator"
+    import math_rational to R
+    set value to R.rational_max([-1, -2], [-1, -3])
+    expect value.numerator to be 1
+    expect value.denominator to be 2
+    set caught to no
+    try
+        R.rational_max([1, 0], [1, 2])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_floor rounds a negative denominator toward minus infinity"
+    import math_rational to R
+    expect R.rational_floor([7, -3]) to be -3
+    expect R.rational_floor([-7, -3]) to be 2
+    set caught to no
+    try
+        R.rational_floor([1, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_ceil rounds a negative denominator toward plus infinity"
+    import math_rational to R
+    expect R.rational_ceil([-7, -3]) to be 3
+    expect R.rational_ceil([7, -3]) to be -2
+    set caught to no
+    try
+        R.rational_ceil([1, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_trunc trims a negative denominator toward zero"
+    import math_rational to R
+    expect R.rational_trunc([-7, -3]) to be 2
+    expect R.rational_trunc([7, -3]) to be -2
+    set caught to no
+    try
+        R.rational_trunc([1, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "requeue rational_to_text spells a double-negative value and rejects zero denominator"
+    import math_rational to R
+    expect R.rational_to_text([-7, -3]) to be "7/3"
+    expect R.rational_to_text([0, -5]) to be "0"
+    set caught to no
+    try
+        R.rational_to_text([1, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
