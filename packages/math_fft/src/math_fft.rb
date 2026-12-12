@@ -114,6 +114,20 @@ module math_fft
     to _fft_conjugate(value)
         give back {real: value.real, imag: 0 - value.imag}
     end
+    to _fft_hypot(real, imag)
+        set fft_h_a to math.abs(real)
+        set fft_h_b to math.abs(imag)
+        set fft_h_scale to fft_h_a
+        if fft_h_b > fft_h_scale then
+            set fft_h_scale to fft_h_b
+        end
+        if fft_h_scale is 0 then
+            give back 0
+        end
+        set fft_h_r to fft_h_a / fft_h_scale
+        set fft_h_i to fft_h_b / fft_h_scale
+        give back fft_h_scale * math.sqrt(fft_h_r * fft_h_r + fft_h_i * fft_h_i)
+    end
     to _fft_is_nonneg_integer(value)
         if not _fft_is_finite_number(value) then
             give back no
@@ -293,7 +307,7 @@ module math_fft
         set fft_ms_values to fft(signal)
         set fft_ms_out to []
         for each fft_ms_item in fft_ms_values
-            set fft_ms_out to push(fft_ms_out, math.sqrt(fft_ms_item.real * fft_ms_item.real + fft_ms_item.imag * fft_ms_item.imag))
+            set fft_ms_out to push(fft_ms_out, _fft_hypot(fft_ms_item.real, fft_ms_item.imag))
         end
         give back fft_ms_out
     end
