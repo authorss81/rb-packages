@@ -1,0 +1,149 @@
+// Slice-3 requeue-4 hardening: one additional edge/failure group per public
+// entry point (version, clamp_ratio, format_percent, render_bar, spinner_frame,
+// eta_label, format_progress). These cases cover clean-room inputs that the
+// earlier suites do not exercise: ignored spurious arguments, deep tiny
+// normals, multi-digit rounding carries, whitespace glyphs, frame precedence
+// over ignored style fields, and missing-value option records.
+
+test "version ignores spurious arguments and stays canonical"
+    import cli_progress_bar as P
+
+    expect P.version(1) to be "0.1.0"
+    expect P.version(nothing) to be "0.1.0"
+    expect P.version() to be "0.1.0"
+end
+
+test "clamp_ratio preserves deep tiny normals and rejects decorated numeric text"
+    import cli_progress_bar as P
+
+    expect P.clamp_ratio(1e-40) to be 1e-40
+    expect P.clamp_ratio(0 - 1e-40) to be 0.0
+
+    set cpbq4_bad_ratios to ["\t0.5\n", "+0.5", " 0.5 "]
+    for each bad in cpbq4_bad_ratios
+        set cpbq4_caught to no
+        try
+            P.clamp_ratio(bad)
+        catch cpbq4_problem
+            set cpbq4_caught to yes
+        end
+        expect cpbq4_caught to be yes
+    end
+end
+
+test "format_percent carries across multiple integer digits and rejects missing limits"
+    import cli_progress_bar as P
+
+    expect P.format_percent(999.999, {decimals: 2}) to be "1000.00%"
+    expect P.format_percent(0 - 999.999, {decimals: 2}) to be "-1000.00%"
+    expect P.format_percent(999.999, {decimals: 2, clamp: yes}) to be "100.00%"
+    expect P.format_percent(0 - 0.0000000000000000001, {decimals: 20}) to be "-0.00000000000000000010%"
+
+    set cpbq4_bad_options to [
+        {decimals: nothing},
+        {decimals: [2]},
+        {clamp: nothing}
+    ]
+    for each options in cpbq4_bad_options
+        set cpbq4_caught to no
+        try
+            P.format_percent(0.5, options)
+        catch cpbq4_problem
+            set cpbq4_caught to yes
+        end
+        expect cpbq4_caught to be yes
+    end
+end
+
+test "render_bar accepts whitespace glyphs and rejects escape-sequence heads"
+    import cli_progress_bar as P
+
+    expect P.render_bar(0.5, {width: 4, fill: " ", empty: " ", left: "|", right: "|"}) to be "|    |"
+    expect P.render_bar(0, {width: 3, fill: " ", empty: " ", left: "", right: ""}) to be "   "
+    expect P.render_bar(1, {width: 3, fill: " ", empty: " ", left: "", right: ""}) to be "   "
+    expect P.render_bar(0.5, {width: 5, fill: " ", empty: ".", head: " ", left: "", right: ""}) to be "  ..."
+
+    set cpbq4_bad_bar_options to [
+        {width: 4, head: "\u001b"},
+        {width: 4, left: "\u009f"},
+        {width: 4, right: "\u009f"}
+    ]
+    for each options in cpbq4_bad_bar_options
+        set cpbq4_caught to no
+        try
+            P.render_bar(0.5, options)
+        catch cpbq4_problem
+            set cpbq4_caught to yes
+        end
+        expect cpbq4_caught to be yes
+    end
+end
+
+test "spinner_frame honors frames over an ignored style field and rejects controls"
+    import cli_progress_bar as P
+
+    expect P.spinner_frame(1, {frames: ["a", "b"], style: 5}) to be "b"
+    expect P.spinner_frame(0, [" "]) to be " "
+    expect P.spinner_frame(0 - 9, [" ", "x"]) to be "x"
+
+    set cpbq4_bad_frames to [
+        {frames: ["a\tb"]},
+        {frames: ["\u009f"]}
+    ]
+    for each options in cpbq4_bad_frames
+        set cpbq4_caught to no
+        try
+            P.spinner_frame(0, options)
+        catch cpbq4_problem
+            set cpbq4_caught to yes
+        end
+        expect cpbq4_caught to be yes
+    end
+end
+
+test "eta_label rounds float-adjacent hour boundaries and rejects missing flags"
+    import cli_progress_bar as P
+
+    expect P.eta_label(3599.9999999999995, {}) to be "1h 0m 0s"
+    expect P.eta_label(3599.9999999999995, {compact: yes}) to be "1:00:00"
+    expect P.eta_label(59.99999999999999, {unit_style: "long"}) to be "1 minute 0 seconds"
+
+    set cpbq4_bad_options to [
+        {compact: nothing},
+        {unit_style: nothing},
+        {compact: yes, unit_style: []}
+    ]
+    for each options in cpbq4_bad_options
+        set cpbq4_caught to no
+        try
+            P.eta_label(5, options)
+        catch cpbq4_problem
+            set cpbq4_caught to yes
+        end
+        expect cpbq4_caught to be yes
+    end
+end
+
+test "format_progress handles unit totals, blank labels and missing toggles"
+    import cli_progress_bar as P
+
+    expect P.format_progress(0, 1, {width: 3, show_percent: no, show_counts: no}) to be "[---]"
+    expect P.format_progress(1, 1, {width: 3, show_percent: no, show_counts: no}) to be "[###]"
+    expect P.format_progress(1, 3, {width: 3, decimals: 2, label: " "}) to be "  [#--] 33.33% 1/3"
+
+    set cpbq4_bad_options to [
+        {decimals: nothing},
+        {show_counts: nothing},
+        {show_percent: []},
+        {label: "\u009f"}
+    ]
+    for each options in cpbq4_bad_options
+        set cpbq4_caught to no
+        try
+            P.format_progress(1, 2, options)
+        catch cpbq4_problem
+            set cpbq4_caught to yes
+        end
+        expect cpbq4_caught to be yes
+    end
+end
