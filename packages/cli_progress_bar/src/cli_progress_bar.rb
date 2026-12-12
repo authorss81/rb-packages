@@ -88,7 +88,7 @@ module cli_progress_bar
         if cpb_ri_n is not math.floor(cpb_ri_n) then
             _fail(cpb_ri_label + " must be a whole number")
         end
-        give back cpb_ri_n
+        give back math.floor(cpb_ri_n)
     end
 
     to _require_options(cpb_ro_value)
@@ -958,7 +958,7 @@ module cli_progress_bar
             set cpb_sp_validate_index to cpb_sp_validate_index + 1
         end
 
-        set cpb_sp_pos to cpb_sp_i % cpb_sp_total
+        set cpb_sp_pos to math.floor(cpb_sp_i % cpb_sp_total)
         if cpb_sp_pos < 0 then
             set cpb_sp_pos to cpb_sp_pos + cpb_sp_total
         end
