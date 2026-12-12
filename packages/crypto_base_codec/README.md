@@ -204,6 +204,7 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_extra_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_matrix_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_ascii_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_trailing_bits_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -244,4 +245,11 @@ padded and unpadded form, proving that non-zero trailing bits are never
 accepted, and pins the 64-character option-length boundary. The slice3 ASCII
 file enumerates every ASCII character as a single-character input, as a
 substitution inside a valid-length body, and as a control/whitespace option
-value, and pins all 256 hexadecimal byte encodings to their exact pairs.
+value, and pins all 256 hexadecimal byte encodings to their exact pairs. The
+slice3 requeue file adds empty-input contracts for every public encoder,
+decoder, byte helper, and validator, trimmed/case-folded output-mode aliases,
+padding-only and misplaced-padding rejection across all codecs, validator
+totality on non-text values, malformed elements for every padded encoder and
+long-form alias, trimming and type failures for hexadecimal styles, canonical
+trailing-bit checks through aliases, single-byte non-UTF-8 round trips, Base32
+case folding, and Unicode-lookalike/NUL rejection.
