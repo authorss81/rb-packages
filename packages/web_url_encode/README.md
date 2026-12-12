@@ -129,4 +129,5 @@ rb test packages/web_url_encode/tests/web_url_encode_slice3_final_hardening_test
 rb test packages/web_url_encode/tests/web_url_encode_slice3_malformed_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_spec_compliance_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_stress_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_requeue_edge_test.rbl
 ```
