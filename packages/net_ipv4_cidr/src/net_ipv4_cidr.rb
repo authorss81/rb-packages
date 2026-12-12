@@ -422,6 +422,9 @@ module net_ipv4_cidr
                 if ncid_cv_cidr_only is nothing then
                     give back nothing
                 end
+                if ncid_is_integer(ncid_cv_cidr_only) then
+                    give back nothing
+                end
                 set ncid_cv_only_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
                 if ncid_cv_only_prefix is nothing then
                     give back ncid_parse_cidr_value(ncid_cv_cidr_only)
@@ -562,6 +565,9 @@ module net_ipv4_cidr
                     if ncid_rc_record_cidr is nothing then
                         give back nothing
                     end
+                    if ncid_is_integer(ncid_rc_record_cidr) then
+                        give back nothing
+                    end
                     set ncid_rc_only_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
                     if not (ncid_rc_only_prefix is nothing) then
                         set ncid_rc_only_prefix_value to ncid_prefix_value(ncid_rc_only_prefix)
@@ -663,6 +669,9 @@ module net_ipv4_cidr
                 if ncid_pip_record is nothing then
                     give back nothing
                 end
+                if ncid_is_integer(ncid_pip_record) then
+                    give back nothing
+                end
             end
             give back ncid_parse_ip_value(ncid_pip_record)
         end
@@ -711,6 +720,9 @@ module net_ipv4_cidr
             if ncid_pi_record_ip is nothing then
                 set ncid_pi_record_ip to ncid_field_any(value, ["cidr"], nothing)
                 if ncid_pi_record_ip is nothing then
+                    give back nothing
+                end
+                if ncid_is_integer(ncid_pi_record_ip) then
                     give back nothing
                 end
             end
