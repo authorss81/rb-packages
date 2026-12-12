@@ -176,6 +176,9 @@ rb test tests/media_ppm_raster_slice4_test.rbl
 rb test tests/media_ppm_raster_slice4_edge_test.rbl
 rb test tests/media_ppm_raster_slice4_exactness_test.rbl
 rb test tests/media_ppm_raster_slice4_public_edges_test.rbl
+rb test tests/media_ppm_raster_slice4_coverage_gaps_test.rbl
+rb test tests/media_ppm_raster_slice4_remaining_edges_test.rbl
+rb test tests/media_ppm_raster_slice4_final_edges_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 ```
 
@@ -215,6 +218,14 @@ rejects empty handles, `get_pixel` rejects empty or non-text handles and
 fractional rows, stale handles are rejected by both dimension helpers,
 `delete_buffer` resolves by handle alone (including borrowed records), and
 `clear_buffers` invalidates every old handle while preserving monotonic ids.
+
+The final-edge suite adds one previously uncovered scenario per exported
+function: boolean dimensions rejected without consuming ids, exact-cap pixel
+rejection with overwrite semantics, gray-list batch colors, a full-width
+interior rectangle band with prefix and suffix rows, hex and record line
+colors, reverse-order row-major PPM export, borrowed-handle reads after
+mutation, live dimension reads despite wrong borrowed fields, double deletion
+through separate borrowed handles, and id monotonicity across repeated clears.
 
 The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all
