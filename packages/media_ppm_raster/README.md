@@ -180,6 +180,7 @@ rb test tests/media_ppm_raster_slice4_coverage_gaps_test.rbl
 rb test tests/media_ppm_raster_slice4_remaining_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_final_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_novel_edges_test.rbl
+rb test tests/media_ppm_raster_slice4_fresh_edges_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 ```
 
@@ -227,6 +228,13 @@ interior rectangle band with prefix and suffix rows, hex and record line
 colors, reverse-order row-major PPM export, borrowed-handle reads after
 mutation, live dimension reads despite wrong borrowed fields, double deletion
 through separate borrowed handles, and id monotonicity across repeated clears.
+
+The fresh-edge suite adds one more previously uncovered scenario per exported
+function: the exact maximum single dimension, final-index writes and unsorted
+batches on a maximum-width canvas, a maximum-width fill through the fast path,
+y-major line exactness at the coordinate cap, numeric-handle export rejection,
+the inclusive negative coordinate cap on reads, maximum-dimension readers,
+non-text delete handles, and clearing a maximum-width canvas.
 
 The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all
