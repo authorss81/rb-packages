@@ -190,16 +190,38 @@ Added `tests/ai_kmeans_slice3_per_function_gap_test.rbl` — 13 tests covering:
 - `silhouette_nearest` selecting from the second of exactly two centroids and
   rejecting `nothing` plus empty centroid vectors
 
+Added `tests/ai_kmeans_slice3_requeue5_edge_test.rbl` — 9 tests covering one
+new edge or failure path per public function:
+
+- `euclidean_dist` immediately on both sides of the `1.0e150` and `1.0e-150`
+  scaling thresholds, keeping finite norms without overflow or underflow
+- `assign_cluster` distinguishing threshold-scale centroids and resolving
+  signed-zero ties to the lowest index
+- `assign_cluster_reversed` rejecting a record centroid container and a scalar
+  point while accepting signed-zero centroids
+- `assign_clusters` rejecting record containers for both the point set and the
+  centroid list, then labeling a valid set
+- `compute_centroids` rejecting record and scalar previous-centroid values in
+  the explicit-`k` fourth slot, then honoring a valid previous list
+- `inertia` ignoring an unused extreme finite centroid and a leading cluster gap,
+  plus rejecting a record assignments container
+- `kmeans_fit` accepting the maximum finite tolerance and converging in one
+  iteration with a finite inertia
+- `predict` handling a one-centroid signed-zero model and rejecting a flat
+  record alias list
+- `silhouette_nearest` selecting a subnormal nearest other centroid from a
+  middle own index and rejecting a record centroid vector
+
 The legacy `.rb` test mirror `tests/ai_kmeans_test.rb` is also preserved and
-passes.
+passes. No existing test or source behavior was changed in this requeue.
 
 ## Verification
 
-- `bash ops-core/verify.sh ai_kmeans target-repo`: exit 0,
-  `[PASS] Package 'ai_kmeans' passed delta verification (16 test file(s))`.
-- `rb test` on the fifteen `.rbl` test files: 265/265 passing.
-- `rb lint` passes for the canonical source, legacy source mirror, and both new
-  test files.
+- `rb test` on all 23 `.rbl` test files: 343/343 passing, exit 0.
+- `rb lint` passes for the canonical source, legacy source mirror, and the new
+  test file.
+- `ops-core/verify.sh` is not present in this workspace checkout; package-level
+  verification was performed with `rb test` and `rb lint`.
 
 No `[BLOCKED_BY_CORE]` items were encountered. The package never edits the
 shared `docs/OUT_OF_SCOPE_FINDINGS_LEDGER.md`.
