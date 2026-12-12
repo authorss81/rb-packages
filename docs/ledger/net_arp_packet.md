@@ -207,3 +207,22 @@ Verification:
 - `bash ops-core/verify.sh net_arp_packet target-repo` — exit 0, 15 test files
   passing.
 - `rb lint` on the source and new test file — exit 0, no warnings.
+
+## pkg-fix-331 — Byte-element finiteness and container edges
+
+`_npa_is_byte` now mirrors `_npa_whole` and rejects non-finite numeric byte
+elements (NaN and infinities) before `math.floor`. Finite whole numbers in
+0..255 behave exactly as before, and invalid record wrappers still raise
+through `_npa_bytes`.
+
+`tests/net_arp_packet_checksum_container_edges_test.rbl` adds six tests for
+text and list containers across all aliases, out-of-range element rejection,
+empty containers, wrapper precedence over ARP-shaped shortcuts, expected
+operand boundaries, and bare ARP records without a wrapper key. The `.rbl`
+source and `.rb` mirror remain byte-for-byte identical.
+
+Verification:
+
+- `bash ops-core/verify.sh net_arp_packet target-repo` — exit 0, 16 test files
+  passing.
+- `rb lint` on the source and new test file — exit 0, no warnings.
