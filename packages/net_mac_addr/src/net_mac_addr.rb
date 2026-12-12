@@ -232,7 +232,7 @@ module net_mac_addr
             if nma_norm_item < 0 or nma_norm_item > 255 then
                 give back nothing
             end
-            set nma_norm_octets to push(nma_norm_octets, nma_norm_item)
+            set nma_norm_octets to push(nma_norm_octets, math.floor(nma_norm_item))
         end
         give back nma_norm_octets
     end
