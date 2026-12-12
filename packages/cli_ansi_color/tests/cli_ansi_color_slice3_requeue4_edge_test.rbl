@@ -1,0 +1,185 @@
+// Slice 3 requeue-4 hardening: fresh edge and failure cases per public API.
+//
+// Every test below targets a shape not asserted by the earlier suites:
+// unprefixed hexadecimal text is rejected by colorize, C1/ESC SS3 consumes
+// exactly one final byte, signed-zero and integral-float background switches,
+// incomplete C1 CSI payloads, integral-float colour-support switches, extra
+// fg_rgb channel arguments after a text colour, reset isolation after a caught
+// failure, and visible-length accounting after SS3 sequences. No earlier test
+// or public API is changed.
+
+test "requeue4 colorize rejects unprefixed hexadecimal text but accepts prefixes"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set bads to ["abc", "abcdef", "123", "123456", "ABCDEF"]
+    for each bad in bads
+        set caught to no
+        try
+            A.colorize("x", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect A.colorize("x", "#abc") to be esc + "[38;2;170;187;204mx" + reset
+    expect A.colorize("x", "0XABCDEF") to be esc + "[38;2;171;205;239mx" + reset
+end
+
+test "requeue4 strip_ansi SS3 consumes exactly one final and keeps multibyte text"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.strip_ansi("\u008fAB") to be "B"
+    expect A.strip_ansi(esc + "OAB") to be "B"
+    expect A.strip_ansi("\u008f") to be ""
+    expect A.strip_ansi("\u008f🙂A") to be "🙂A"
+    expect A.strip_ansi(esc + "O🙂A") to be "🙂A"
+end
+
+test "requeue4 hex_to_ansi resolves signed-zero and integral-float background records"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set fg to esc + "[38;2;170;187;204m"
+    set bg to esc + "[48;2;170;187;204m"
+    expect A.hex_to_ansi("#abc", {background: -0.0}) to be fg
+    expect A.hex_to_ansi("#abc", {background: 0.0}) to be fg
+    expect A.hex_to_ansi("#abc", {background: 1.0}) to be bg
+    expect A.hex_to_ansi("#abc", {background: " 1 "}) to be bg
+    set bads to [{background: -1.0}, {background: 2}, {background: 1.5}, {background: -0.5}]
+    for each bad in bads
+        set caught to no
+        try
+            A.hex_to_ansi("#abc", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue4 style_bold wraps an incomplete C1 CSI payload without interpreting it"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "\u009b31"
+    expect A.style_bold(payload) to be esc + "[1m" + payload + reset
+    expect A.strip_ansi(A.style_bold(payload)) to be ""
+    expect A.visible_len(A.style_bold(payload)) to be 0
+    set caught to no
+    try
+        A.style_bold(1.25)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue4 supports_color treats signed-zero and integral-float switches consistently"
+    import cli_ansi_color as A
+    expect A.supports_color({env: {FORCE_COLOR: -0.0}}) to be no
+    expect A.supports_color({env: {FORCE_COLOR: 0.0}}) to be no
+    expect A.supports_color({env: {FORCE_COLOR: 1.0}}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: 1.0}}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: -0.0, TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {CLICOLOR: -0.0, TERM: "xterm"}}) to be no
+    set caught to no
+    try
+        A.supports_color({env: {TERM: "xterm"}, is_tty: []})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be no
+    expect A.supports_color({env: {TERM: "xterm"}, is_tty: []}) to be no
+end
+
+test "requeue4 bold aliases style_bold for a C1 hyperlink payload and rejects text records"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "\u009d8;;https://example.com\u009clink\u009d8;;\u009c"
+    expect A.bold(payload) to be esc + "[1m" + payload + reset
+    expect A.bold(payload) to be A.style_bold(payload)
+    expect A.strip_ansi(A.bold(payload)) to be "link"
+    set caught to no
+    try
+        A.bold({text: "x"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue4 dim wraps an incomplete C1 CSI payload and strips it cleanly"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "\u009b48;5;196"
+    expect A.dim(payload) to be esc + "[2m" + payload + reset
+    expect A.strip_ansi(A.dim(payload)) to be ""
+    expect A.visible_len(A.dim(payload)) to be 0
+    set caught to no
+    try
+        A.dim({text: 1})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue4 fg_rgb ignores extra channel arguments after a text colour"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.fg_rgb("x", "#abc", 9, 9) to be esc + "[38;2;170;187;204mx" + reset
+    expect A.fg_rgb("x", "#000", 255, 255) to be esc + "[38;2;0;0;0mx" + reset
+    expect A.fg_rgb("x", {hex: "#fff"}, 9, 9) to be esc + "[38;2;255;255;255mx" + reset
+    set caught to no
+    try
+        A.fg_rgb("x", "#abc", 1.5, 9)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be no
+end
+
+test "requeue4 reset stays isolated after caught colour failures"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set caught to no
+    try
+        A.colorize("x", "not-a-colour")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect A.reset() to be reset
+    set index to 0
+    set all_ok to yes
+    while index < 1000
+        if A.reset() is not reset then
+            set all_ok to no
+        end
+        set index to index + 1
+    end
+    expect all_ok to be yes
+    expect A.strip_ansi(A.reset()) to be ""
+    expect A.visible_len(A.reset()) to be 0
+end
+
+test "requeue4 visible_len accounts for SS3 finals and following multibyte text"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.visible_len("\u008fAB") to be 1
+    expect A.visible_len(esc + "OAB") to be 1
+    expect A.visible_len("\u008f🙂A") to be 2
+    expect A.visible_len("\u009b31") to be 0
+    expect A.visible_len("\u009b31\r\n") to be 2
+    set caught to no
+    try
+        A.visible_len({text: "x"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
