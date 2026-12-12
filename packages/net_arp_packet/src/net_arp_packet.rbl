@@ -1194,6 +1194,22 @@ module net_arp_packet
         give back _npa_list_equal(npa_g_sender, npa_g_target_value)
     end
 
+    to _npa_checksum_expected_ok(expected)
+        if expected is nothing then
+            give back yes
+        end
+        if not is_number(expected) then
+            give back no
+        end
+        if not _npa_whole(expected) then
+            give back no
+        end
+        if expected < 0 or expected > 65535 then
+            give back no
+        end
+        give back yes
+    end
+
     to checksum_valid(value, expected)
         if is_record(value) then
             set npa_cv_wrapper_names to ["bytes", "raw", "wire", "data", "payload"]
@@ -1212,6 +1228,9 @@ module net_arp_packet
                 set npa_cv_data to _npa_bytes(npa_cv_record_bytes, "checksum data")
             else
                 if _npa_looks_arp_record(value) then
+                    if not _npa_checksum_expected_ok(expected) then
+                        give back no
+                    end
                     give back yes
                 end
                 give back no
@@ -1223,13 +1242,7 @@ module net_arp_packet
             set npa_cv_data to _npa_bytes(value, "checksum data")
         end
         if not (expected is nothing) then
-            if not is_number(expected) then
-                give back no
-            end
-            if not _npa_whole(expected) then
-                give back no
-            end
-            if expected < 0 or expected > 65535 then
+            if not _npa_checksum_expected_ok(expected) then
                 give back no
             end
             if _npa_checksum(npa_cv_data) is expected then
