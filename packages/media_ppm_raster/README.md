@@ -175,6 +175,7 @@ rb test tests/media_ppm_raster_hardening_test.rbl
 rb test tests/media_ppm_raster_slice4_test.rbl
 rb test tests/media_ppm_raster_slice4_edge_test.rbl
 rb test tests/media_ppm_raster_slice4_exactness_test.rbl
+rb test tests/media_ppm_raster_slice4_public_edges_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 ```
 
@@ -204,6 +205,16 @@ huge finite whole values (`2^53`, `1e300`, and their negatives) rejected
 atomically at every coordinate, extent, dimension, pixel, line, and rectangle
 entry point, plus exact Bresenham endpoints in all eight directions at the
 coordinate cap and handle stability across mutation and deletion.
+
+The Slice 4 public-edge suite adds one new allocation, argument, clipping, or
+lifecycle check per exported function: failed `new_buffer` calls consume no id,
+non-numeric `set_pixel` inputs are rejected atomically, unsorted multi-row
+`set_pixels` batches keep last-entry-wins semantics, failed `fill_rect` calls
+leave the canvas intact, leaving diagonals clip correctly, `to_ppm` is pure and
+rejects empty handles, `get_pixel` rejects empty or non-text handles and
+fractional rows, stale handles are rejected by both dimension helpers,
+`delete_buffer` resolves by handle alone (including borrowed records), and
+`clear_buffers` invalidates every old handle while preserving monotonic ids.
 
 The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all
