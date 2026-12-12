@@ -1,0 +1,195 @@
+// Slice 3 requeue 5: one additional edge/failure case per exported public
+// function. This suite focuses on empty-container options, nested containers
+// in byte lists, non-ASCII hex lookalikes, non-terminal padding through the
+// byte helpers, and the negative-zero byte edge that preserves numeric value
+// zero while exercising integral floating-point validation.
+
+test "requeue5: hexadecimal and Base16 edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r5_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_hex([-0.0, 255.0]) to be "00ff"
+    expect C.encode_b16([-0.0]) to be "00"
+    expect C.encode_base16([-0.0], yes) to be "00"
+    expect cbc_r5_raises(to
+        C.encode_hex([[1, 2]])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_hex("ab", ["upper"])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_b16([1], {a: 1})
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_base16([1], 0.5)
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_hex("0")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_hex("00", {})
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_hex_bytes("０0")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b16("00", [])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b16_bytes("0")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base16("00", yes)
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base16_bytes("=")
+    end) to be yes
+    expect C.is_valid_hex("00 ") to be no
+    expect C.is_valid_hex([]) to be no
+    expect C.is_valid_b16("0g") to be no
+    expect C.is_valid_base16("000") to be no
+end
+
+test "requeue5: Base64 and Base64url edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r5_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b64([-0.0]) to be "AA=="
+    expect C.encode_b64url([-0.0]) to be "AA"
+    expect C.encode_base64url([-0.0], no) to be "AA"
+    expect cbc_r5_raises(to
+        C.encode_b64url({a: 1})
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_b64url("f", [])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_b64url_padded([[0]])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_base64url("f", 0)
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_base64url_padded([[0]])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b64url("Zg", [])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b64url_bytes("Z g")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base64url("Zg", "bytes!")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base64url_bytes("Zg=")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_b64("f", [])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_b64_padded([-1])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_base64("f", 2.5)
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_base64_padded([256])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b64("Zg==", 1.5)
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b64_bytes("Zg==Zg==")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base64("Zg==", [])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base64_bytes("Zm9v\n")
+    end) to be yes
+    expect C.is_valid_b64url("\u00a0Zg") to be no
+    expect C.is_valid_b64("Zg==Zg==") to be no
+    expect C.is_valid_base64url(["Zg"]) to be no
+    expect C.is_valid_base64(yes) to be no
+end
+
+test "requeue5: Base32 and Base32hex edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r5_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b32([-0.0]) to be "AA======"
+    expect C.encode_b32hex([-0.0]) to be "00======"
+    expect C.encode_base32([-0.0], no) to be "AA"
+    expect C.encode_base32hex([-0.0], no) to be "00"
+    expect cbc_r5_raises(to
+        C.encode_b32("f", {})
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_b32_padded([[255]])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_base32("f", 0)
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_base32_padded([yes])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_b32hex("f", [])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_b32hex_padded(["x"])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_base32hex("f", 1)
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.encode_base32hex_padded([1.5])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b32("MY======", yes)
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b32_bytes("MY=====!")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base32("MY======", no)
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base32_bytes("MY+=====")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b32hex("CO======", {})
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_b32hex_bytes("CO=======")
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base32hex("CO======", [])
+    end) to be yes
+    expect cbc_r5_raises(to
+        C.decode_base32hex_bytes("CO=======")
+    end) to be yes
+    expect C.is_valid_b32("MY=======") to be no
+    expect C.is_valid_b32hex("CO=======") to be no
+    expect C.is_valid_base32({}) to be no
+    expect C.is_valid_base32hex(1.5) to be no
+end
