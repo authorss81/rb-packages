@@ -1,0 +1,71 @@
+test "pkg-fix-331 invalid wrapper containers raise before expected checks"
+    import net_arp_packet
+    set bads to [nothing, 123, yes, no, {}, 1.5, -1, 256, [1, 1.5], [1, -1], [1, 256], [1, nothing], [1, yes], [1, {}], [1, [2]]]
+    set wrappers to ["bytes", "raw", "wire", "data", "payload"]
+    for each wrapper in wrappers
+        for each bad in bads
+            set caught to no
+            try
+                if wrapper is "bytes" then
+                    net_arp_packet.checksum_valid({bytes: bad}, 64505)
+                else if wrapper is "raw" then
+                    net_arp_packet.checksum_valid({raw: bad}, 64505)
+                else if wrapper is "wire" then
+                    net_arp_packet.checksum_valid({wire: bad}, 64505)
+                else if wrapper is "data" then
+                    net_arp_packet.checksum_valid({data: bad}, 64505)
+                else
+                    net_arp_packet.checksum_valid({payload: bad}, 64505)
+                end
+            catch container_error
+                set caught to yes
+            end
+            expect caught to be yes
+        end
+    end
+end
+
+test "pkg-fix-331 expected operands are total for direct and wrapped data"
+    import net_arp_packet
+    set data to [1, 2, 3, 4]
+    set expecteds to [64505, 64505.0, 64506, 64505.5, nothing, yes, no, {}, [64505], "64505", -1, 65536, "", 0.0, 100000000000000000000]
+    set answers to [yes, yes, no, no, yes, no, no, no, no, no, no, no, no, no, no]
+    set index to 0
+    while index < length(expecteds)
+        expect net_arp_packet.checksum_valid(data, expecteds[index]) to be answers[index]
+        expect net_arp_packet.checksum_valid({bytes: data}, expecteds[index]) to be answers[index]
+        expect net_arp_packet.checksum_valid({raw: data}, expecteds[index]) to be answers[index]
+        expect net_arp_packet.checksum_valid({wire: data}, expecteds[index]) to be answers[index]
+        expect net_arp_packet.checksum_valid({data: data}, expecteds[index]) to be answers[index]
+        expect net_arp_packet.checksum_valid({payload: data}, expecteds[index]) to be answers[index]
+        set index to index + 1
+    end
+end
+
+test "pkg-fix-331 wrapper key presence wins and bare ARP records stay total"
+    import net_arp_packet
+    set good to [1, 2, 3, 4]
+    expect net_arp_packet.checksum_valid({bytes: good, raw: nothing}, 64505) to be yes
+    expect net_arp_packet.checksum_valid({raw: good, wire: 123}, 64505) to be yes
+    set caught to no
+    try
+        net_arp_packet.checksum_valid({bytes: nothing, raw: good}, 64505)
+    catch primary_error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        net_arp_packet.checksum_valid({raw: 123, wire: good}, 64505)
+    catch secondary_error
+        set caught to yes
+    end
+    expect caught to be yes
+    set arp to {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 1], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [10, 0, 0, 2]}
+    expect net_arp_packet.checksum_valid(arp) to be yes
+    expect net_arp_packet.checksum_valid(arp, nothing) to be yes
+    expect net_arp_packet.checksum_valid(arp, 0) to be yes
+    expect net_arp_packet.checksum_valid(arp, 0.0) to be yes
+    expect net_arp_packet.checksum_valid(arp, yes) to be no
+    expect net_arp_packet.checksum_valid({junk: good}) to be no
+end
