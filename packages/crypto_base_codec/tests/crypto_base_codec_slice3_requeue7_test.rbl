@@ -1,0 +1,303 @@
+// Slice 3 requeue 7: boundary payload hardening and failure coverage.
+// Every exported public function is exercised at least once with a fresh
+// payload spanning NUL-adjacent, DEL, high-bit, and 0xFF boundaries. The
+// failure asserts pin canonical alphabets, padding counts, option parsing,
+// and binary-vs-text output semantics. Existing suites are untouched.
+
+test "requeue7: hexadecimal and Base16 boundary payloads plus failures"
+    import crypto_base_codec to C
+    to cbc_r7_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set data to [1, 127, 128, 255]
+    expect C.encode_hex(data) to be "017f80ff"
+    expect C.encode_hex(data, "upper") to be "017F80FF"
+    expect C.decode_hex("017F80ff", "bytes") to be data
+    expect C.decode_hex_bytes("017f80FF") to be data
+    expect C.is_valid_hex("017F80ff") to be yes
+    expect C.is_valid_hex("017f80f") to be no
+    expect C.encode_b16(data, yes) to be "017F80FF"
+    expect C.decode_b16("017f80ff", "bytes") to be data
+    expect C.decode_b16_bytes("017F80FF") to be data
+    expect C.is_valid_b16("017f80ff") to be yes
+    expect C.is_valid_b16("017f80f") to be no
+    expect C.encode_base16(data, no) to be "017f80ff"
+    expect C.decode_base16("017f80ff", "bytes") to be data
+    expect C.decode_base16_bytes("017F80ff") to be data
+    expect C.is_valid_base16("017F80FF") to be yes
+    expect C.is_valid_base16("017f80ff0") to be no
+    expect cbc_r7_raises(to
+        C.decode_hex("017f80ff", "text")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_hex_bytes("017f80f")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_b16("017f80ff", "hexadecimal")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_b16_bytes("0x17f80ff")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base16("017f80gg", "bytes")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base16_bytes("017f80ff ")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_hex(data, "sideways")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_b16(data, "hex")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_base16(data, 0)
+    end) to be yes
+    expect C.is_valid_hex([1, 127]) to be no
+    expect C.is_valid_b16(nothing) to be no
+    expect C.is_valid_base16(" ") to be no
+end
+
+test "requeue7: Base64 and Base64url boundary payloads plus failures"
+    import crypto_base_codec to C
+    to cbc_r7_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set data to [1, 127, 128, 255]
+    expect C.encode_b64url(data) to be "AX-A_w"
+    expect C.encode_b64url(data, "padded") to be "AX-A_w=="
+    expect C.encode_b64url_padded(data) to be "AX-A_w=="
+    expect C.decode_b64url("AX-A_w==", "bytes") to be data
+    expect C.decode_b64url_bytes("AX-A_w") to be data
+    expect C.is_valid_b64url("AX-A_w==") to be yes
+    expect C.is_valid_b64url("AX+A/w==") to be no
+    expect C.encode_b64(data) to be "AX+A/w=="
+    expect C.encode_b64(data, "raw") to be "AX+A/w"
+    expect C.encode_b64_padded(data) to be "AX+A/w=="
+    expect C.decode_b64("AX+A/w==", "bytes") to be data
+    expect C.decode_b64_bytes("AX+A/w") to be data
+    expect C.is_valid_b64("AX+A/w==") to be yes
+    expect C.is_valid_b64("AX-A_w") to be no
+    expect C.encode_base64url(data, no) to be "AX-A_w"
+    expect C.encode_base64url_padded(data) to be "AX-A_w=="
+    expect C.decode_base64url("AX-A_w", "list") to be data
+    expect C.decode_base64url_bytes("AX-A_w==") to be data
+    expect C.is_valid_base64url("AX-A_w") to be yes
+    expect C.is_valid_base64url("AX-A_w===") to be no
+    expect C.encode_base64(data, yes) to be "AX+A/w=="
+    expect C.encode_base64_padded(data) to be "AX+A/w=="
+    expect C.decode_base64("AX+A/w", "byte") to be data
+    expect C.decode_base64_bytes("AX+A/w==") to be data
+    expect C.is_valid_base64("AX+A/w") to be yes
+    expect C.is_valid_base64("AX+A/w=") to be no
+    expect cbc_r7_raises(to
+        C.decode_b64url("AX-A_w", "binary")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_b64url_bytes("AX-A_w=")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_b64("AX+A/w==", "text")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_b64_bytes("AX+A/w=")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base64url("AX+A/w==", "bytes")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base64url_bytes("AX-A_w===")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base64("AX-A_w", "bytes")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base64_bytes("AX+A/w===")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_b64url(data, "url")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_b64url_padded([[1]])
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_b64(data, [])
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_b64_padded([1, 256])
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_base64url(data, {pad: yes})
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_base64url_padded([1.5])
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_base64(data, 2)
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_base64_padded([nothing])
+    end) to be yes
+    expect C.is_valid_b64url([1]) to be no
+    expect C.is_valid_b64(255.5) to be no
+    expect C.is_valid_base64url(" AX-A_w") to be no
+    expect C.is_valid_base64("AX+A/w==" + bytes.text([0])) to be no
+end
+
+test "requeue7: Base32 boundary payloads plus failures"
+    import crypto_base_codec to C
+    to cbc_r7_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set data to [1, 127, 128, 255]
+    expect C.encode_b32(data) to be "AF7YB7Y="
+    expect C.encode_b32(data, no) to be "AF7YB7Y"
+    expect C.encode_b32_padded(data) to be "AF7YB7Y="
+    expect C.decode_b32("AF7YB7Y=", "bytes") to be data
+    expect C.decode_b32("af7yb7y", "bytes") to be data
+    expect C.decode_b32_bytes("AF7YB7Y") to be data
+    expect C.is_valid_b32("af7yb7y=") to be yes
+    expect C.is_valid_b32("AF7YB7Y===") to be no
+    expect C.encode_base32(data, "none") to be "AF7YB7Y"
+    expect C.encode_base32_padded(data) to be "AF7YB7Y="
+    expect C.decode_base32("AF7YB7Y", "list") to be data
+    expect C.decode_base32_bytes("AF7YB7Y=") to be data
+    expect C.is_valid_base32("AF7YB7Y") to be yes
+    expect C.is_valid_base32("AF7YB7") to be no
+    expect cbc_r7_raises(to
+        C.decode_b32("AF7YB7Y=", "binary")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_b32_bytes("AF7YB7Y==")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base32("AF7YB7Y=1", "bytes")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base32_bytes("AF7YB7")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_b32(data, "hex")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_b32_padded([[1]])
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_base32(data, 0)
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_base32_padded([255.5])
+    end) to be yes
+    expect C.is_valid_b32([1]) to be no
+    expect C.is_valid_base32({a: 1}) to be no
+end
+
+test "requeue7: Base32hex boundary payloads plus failures"
+    import crypto_base_codec to C
+    to cbc_r7_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set data to [1, 127, 128, 255]
+    expect C.encode_b32hex(data) to be "05VO1VO="
+    expect C.encode_b32hex(data, no) to be "05VO1VO"
+    expect C.encode_b32hex_padded(data) to be "05VO1VO="
+    expect C.decode_b32hex("05VO1VO=", "bytes") to be data
+    expect C.decode_b32hex("05vo1vo", "bytes") to be data
+    expect C.decode_b32hex_bytes("05VO1VO") to be data
+    expect C.is_valid_b32hex("05vo1vo=") to be yes
+    expect C.is_valid_b32hex("05VO1VO==") to be no
+    expect C.encode_base32hex(data, "raw") to be "05VO1VO"
+    expect C.encode_base32hex_padded(data) to be "05VO1VO="
+    expect C.decode_base32hex("05VO1VO", "byte") to be data
+    expect C.decode_base32hex_bytes("05VO1VO=") to be data
+    expect C.is_valid_base32hex("05VO1VO") to be yes
+    expect C.is_valid_base32hex("05VO1VO0=") to be no
+    expect cbc_r7_raises(to
+        C.decode_b32hex("05VO1VO=", "binary")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_b32hex_bytes("05VO1VO==")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base32hex("05VO1VO=0", "bytes")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.decode_base32hex_bytes("AF7YB7Y")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_b32hex(data, "hex")
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_b32hex_padded([[1]])
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_base32hex(data, [])
+    end) to be yes
+    expect cbc_r7_raises(to
+        C.encode_base32hex_padded([-1])
+    end) to be yes
+    expect C.is_valid_b32hex([1]) to be no
+    expect C.is_valid_base32hex(yes) to be no
+end
+
+test "requeue7: every single-byte payload round trips through every codec"
+    import crypto_base_codec to C
+    set index to 0
+    while index < 256
+        set data to [index]
+        expect C.decode_hex(C.encode_hex(data), "bytes") to be data
+        expect C.decode_hex_bytes(C.encode_hex(data, "upper")) to be data
+        expect C.decode_b16(C.encode_b16(data), "bytes") to be data
+        expect C.decode_b16_bytes(C.encode_b16(data, "upper")) to be data
+        expect C.decode_base16(C.encode_base16(data), "bytes") to be data
+        expect C.decode_base16_bytes(C.encode_base16(data, "UPPER")) to be data
+        expect C.decode_b64(C.encode_b64(data), "bytes") to be data
+        expect C.decode_b64_bytes(C.encode_b64(data, no)) to be data
+        expect C.decode_b64url(C.encode_b64url(data), "bytes") to be data
+        expect C.decode_b64url_bytes(C.encode_b64url_padded(data)) to be data
+        expect C.decode_base64(C.encode_base64(data), "bytes") to be data
+        expect C.decode_base64_bytes(C.encode_base64_padded(data)) to be data
+        expect C.decode_base64url(C.encode_base64url(data), "bytes") to be data
+        expect C.decode_base64url_bytes(C.encode_base64url_padded(data)) to be data
+        expect C.decode_b32(C.encode_b32(data), "bytes") to be data
+        expect C.decode_b32_bytes(C.encode_b32(data, no)) to be data
+        expect C.decode_b32hex(C.encode_b32hex(data), "bytes") to be data
+        expect C.decode_b32hex_bytes(C.encode_b32hex_padded(data)) to be data
+        expect C.decode_base32(C.encode_base32(data), "bytes") to be data
+        expect C.decode_base32_bytes(C.encode_base32_padded(data)) to be data
+        expect C.decode_base32hex(C.encode_base32hex(data), "bytes") to be data
+        expect C.decode_base32hex_bytes(C.encode_base32hex_padded(data)) to be data
+        expect C.is_valid_hex(C.encode_hex(data)) to be yes
+        expect C.is_valid_b16(C.encode_b16(data)) to be yes
+        expect C.is_valid_base16(C.encode_base16(data)) to be yes
+        expect C.is_valid_b64(C.encode_b64(data)) to be yes
+        expect C.is_valid_b64url(C.encode_b64url(data)) to be yes
+        expect C.is_valid_base64(C.encode_base64(data)) to be yes
+        expect C.is_valid_base64url(C.encode_base64url(data)) to be yes
+        expect C.is_valid_b32(C.encode_b32(data)) to be yes
+        expect C.is_valid_b32hex(C.encode_b32hex(data)) to be yes
+        expect C.is_valid_base32(C.encode_base32(data)) to be yes
+        expect C.is_valid_base32hex(C.encode_base32hex(data)) to be yes
+        set index to index + 1
+    end
+end
