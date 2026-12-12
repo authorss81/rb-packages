@@ -188,6 +188,7 @@ rb test tests/net_ipv4_cidr_slice3_regression_test.rbl
 rb test tests/net_ipv4_cidr_slice3_spec_edge_test.rbl
 rb test tests/net_ipv4_cidr_slice3_hardening_matrix_test.rbl
 rb test tests/net_ipv4_cidr_slice3_round2_edges_test.rbl
+rb test tests/net_ipv4_cidr_slice3_final_gap_test.rbl
 ```
 
 ## Attribution
