@@ -1,0 +1,115 @@
+test "round2 edges: parse_ip accepts nested list blocks and rejects conflicting pair prefixes"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_ip([[10, 20, 30, 40], "255.255.240.0"]) to be [10, 20, 30, 40]
+    expect net_ipv4_cidr.parse_ip([{octets: [1, 2, 3, 4]}, 32]) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip([{ip: "1.2.3.4", cidr: "1.2.3.0/24"}, 16]) to be nothing
+    expect net_ipv4_cidr.parse_ip([[1, 2, 3, 4], 33]) to be nothing
+end
+
+test "round2 edges: parse_cidr accepts nested pairs and rejects non-text cidr fields"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_cidr([[10, 20, 30, 40], 12]).cidr to be "10.16.0.0/12"
+    expect net_ipv4_cidr.parse_cidr([{ip: "10.20.30.40"}, "255.240.0.0"]).cidr to be "10.16.0.0/12"
+    expect net_ipv4_cidr.parse_cidr([["1.2.3.4", 24], 16]) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: [24]}) to be nothing
+end
+
+test "round2 edges: contains handles nested outer blocks and malformed inner blocks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.contains([[10, 0, 0, 0], 8], {octets: [10, 1, 2, 3]}) to be yes
+    expect net_ipv4_cidr.contains({address: "10.0.0.0", prefix: 8}, "10.255.255.255/8") to be yes
+    expect net_ipv4_cidr.contains("10.0.0.0/8", {ip: "10.1.2.3", cidr: [24]}) to be no
+    expect net_ipv4_cidr.contains("10.0.0.0/8", [{ip: "10.1.2.3", cidr: "10.1.2.0/24"}, 16]) to be no
+end
+
+test "round2 edges: network_addr resolves nested lists and record pair elements"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr([[10, 20, 30, 40], 28]) to be "10.20.30.32"
+    expect net_ipv4_cidr.network_addr([{octets: [10, 20, 30, 40]}, "255.255.240.0"]) to be "10.20.16.0"
+    expect net_ipv4_cidr.network_addr([[10, 20, 30, 40], 33]) to be nothing
+end
+
+test "round2 edges: broadcast_addr resolves nested lists and record pair elements"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr([[10, 20, 30, 40], 28]) to be "10.20.30.47"
+    expect net_ipv4_cidr.broadcast_addr([{octets: [10, 20, 30, 40]}, "0.0.15.255"]) to be "10.20.31.255"
+    expect net_ipv4_cidr.broadcast_addr([[10, 20, 30, 40], "255.0.255.0"]) to be nothing
+end
+
+test "round2 edges: format_ip accepts float octet records and rejects cidr-only records"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.format_ip({octets: [1.0, 2.0, 3.0, 4.0]}) to be "1.2.3.4"
+    expect net_ipv4_cidr.format_ip({cidr: "1.2.3.4/24"}) to be nothing
+    expect net_ipv4_cidr.format_ip({address: "1.2.3.4", prefix: 24}) to be "1.2.3.4"
+end
+
+test "round2 edges: ip_to_u32 accepts octet lists paired with numeric cidr fields"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.ip_to_u32({ip: [1, 2, 3, 4], cidr: 24}) to be 16909060
+    expect net_ipv4_cidr.ip_to_u32({octets: [1, 2, 3, 4], prefix: 24}) to be 16909060
+    expect net_ipv4_cidr.ip_to_u32({ip: [1, 2, 3, 4], cidr: 33}) to be nothing
+end
+
+test "round2 edges: u32_to_ip rejects records and booleans"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.u32_to_ip({octets: [1, 2, 3, 4]}) to be nothing
+    expect net_ipv4_cidr.u32_to_ip(yes) to be nothing
+    expect net_ipv4_cidr.u32_to_ip(no) to be nothing
+end
+
+test "round2 edges: prefix_to_mask rejects fractional mid-range values and record pairs"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.prefix_to_mask(24.5) to be nothing
+    expect net_ipv4_cidr.prefix_to_mask(" 0x18 ") to be nothing
+    expect net_ipv4_cidr.prefix_to_mask([24, 25]) to be nothing
+end
+
+test "round2 edges: mask_to_prefix accepts octet records and rejects booleans"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.mask_to_prefix({octets: [255, 255, 255, 0]}) to be 24
+    expect net_ipv4_cidr.mask_to_prefix({ip: "255.255.255.0", cidr: 24}) to be 24
+    expect net_ipv4_cidr.mask_to_prefix(yes) to be nothing
+end
+
+test "round2 edges: network_addr_u32 accepts numeric record cidr and nested pairs"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_u32({ip: "10.20.30.40", cidr: 20}) to be 169086976
+    expect net_ipv4_cidr.network_addr_u32([[10, 20, 30, 40], 28]) to be 169090592
+    expect net_ipv4_cidr.network_addr_u32(["10.20.30.40/24", 16]) to be nothing
+end
+
+test "round2 edges: broadcast_addr_u32 accepts numeric record cidr and nested pairs"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_u32({ip: "10.20.30.40", cidr: 20}) to be 169091071
+    expect net_ipv4_cidr.broadcast_addr_u32([[10, 20, 30, 40], 28]) to be 169090607
+    expect net_ipv4_cidr.broadcast_addr_u32(["10.20.30.40/24", 16]) to be nothing
+end
+
+test "round2 edges: network_addr_octets accepts numeric record cidr and nested pairs"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_octets({ip: "10.20.30.40", cidr: 20}) to be [10, 20, 16, 0]
+    expect net_ipv4_cidr.network_addr_octets([[10, 20, 30, 40], 28]) to be [10, 20, 30, 32]
+    expect net_ipv4_cidr.network_addr_octets(["10.20.30.40/24", 16]) to be nothing
+end
+
+test "round2 edges: broadcast_addr_octets accepts numeric record cidr and nested pairs"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_octets({ip: "10.20.30.40", cidr: 20}) to be [10, 20, 31, 255]
+    expect net_ipv4_cidr.broadcast_addr_octets([[10, 20, 30, 40], 28]) to be [10, 20, 30, 47]
+    expect net_ipv4_cidr.broadcast_addr_octets(["10.20.30.40/24", 16]) to be nothing
+end
+
+test "round2 edges: cidr_to_text accepts numeric record cidr and nested pairs"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.cidr_to_text({ip: "10.20.30.40", cidr: 20}) to be "10.20.16.0/20"
+    expect net_ipv4_cidr.cidr_to_text([[10, 20, 30, 40], 28]) to be "10.20.30.32/28"
+    expect net_ipv4_cidr.cidr_to_text(["10.20.30.40/24", 16]) to be nothing
+end
+
+test "round2 edges: is_valid_cidr accepts numeric record cidr and nested pairs"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.is_valid_cidr({ip: "10.20.30.40", cidr: 20}) to be yes
+    expect net_ipv4_cidr.is_valid_cidr([[10, 20, 30, 40], 28]) to be yes
+    expect net_ipv4_cidr.is_valid_cidr(["10.20.30.40/24", 16]) to be no
+    expect net_ipv4_cidr.is_valid_cidr({ip: "10.20.30.40", cidr: [24]}) to be no
+end
