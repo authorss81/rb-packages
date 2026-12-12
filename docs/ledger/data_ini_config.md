@@ -137,6 +137,30 @@ New canonical-Redblue suites:
   clean, exit 0.
 - No `[BLOCKED_BY_CORE]` items.
 
+## Resumed hardening pass
+
+The interrupted attempt left additional valid `.rbl` suites in `tests/`
+(`edge_public`, `final_edge`, `final_hardening`, `hardening_more`, `new_edge`,
+and the resumed gap suite). They are preserved and still pass. The resumed pass
+added:
+
+- `tests/data_ini_config_slice3_gap_test.rbl` — 9 tests: section headers that
+  contain configured delimiter and comment characters, dotted `get_key`/
+  `has_key` continuing past an earlier missing split, no-value to value
+  `set_key` replacement preserving key position, plain-record `[options]`
+  sections staying out of parser settings during `set_root_key`, atomic
+  `set_no_value` failures for non-text/empty/bracketed targets, canonical
+  `sections` order, structured boolean/number/list/record serialization,
+  dotted `has_key` parity, and insertion-order `section_keys` for plain and
+  parsed records.
+
+Current verification:
+
+- `bash ops-core/verify.sh data_ini_config target-repo`: exit 0, 15 test
+  files, 237/237 assertions passing.
+- No `[BLOCKED_BY_CORE]` items. No source changes were needed in this pass;
+  the existing hardened implementation already satisfies the new edge tests.
+
 ## Attribution
 
 Format semantics remain modelled on Python configparser (PSF-2.0), the Rust

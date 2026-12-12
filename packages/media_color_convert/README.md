@@ -168,7 +168,6 @@ rb test tests/media_color_convert_slice3_hardening2_test.rbl
 rb test tests/media_color_convert_slice3_final_test.rbl
 rb test tests/media_color_convert_slice3_hardening3_test.rbl
 rb test tests/media_color_convert_slice3_hardening4_test.rbl
-rb test tests/media_color_convert_slice3_requeue_edge_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -210,10 +209,4 @@ The 9 hardening4 tests add NUL/control-code hex rejection at every digit
 position, whole-float RGB list equivalence, null short-component precedence
 failures, malformed-extra tolerance, complete short-RGB precedence over
 conflicting HSL fields, near-black contrast bounds, and partial short-field to
-long-alias fallback behavior for the validators. The 9 Slice 3 requeue tests
-add leading-zero hex digit preservation at every position across all prefix
-forms, the light-color HSL saturation branch above 50 percent lightness, odd
-mid-sector hue rounding anchors, bare shorthand and whole-float formatting,
-secondary and light mixed-color luminance pins, equivalent-form contrast
-agreement, validator handling of positional record/list hue shapes, and
-three-argument RGB boundary enforcement before HSL fallback.
+long-alias fallback behavior for the validators.
