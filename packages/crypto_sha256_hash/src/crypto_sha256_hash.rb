@@ -292,7 +292,7 @@ module crypto_sha256_hash
         if not _csh_state_ok(state) then
             _csh_fail("state contains an invalid hash, buffer, or length field")
         end
-        give back state
+        give back {hash: state.hash, buffer: state.buffer, length: state.length}
     end
     to _csh_hash_bytes(hash)
         set csh_hb_bytes to []
