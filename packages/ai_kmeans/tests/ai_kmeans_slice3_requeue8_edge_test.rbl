@@ -1,0 +1,191 @@
+// ai_kmeans Slice 3 requeue-8 additive edge, failure, and stress coverage.
+//
+// One new scenario for every public function: long subnormal vectors, large
+// centroid lists, sparse inferred clusters, huge equal-point inertia, a larger
+// deterministic fit, fitted-model prediction consistency, and long silhouette
+// searches. No existing test or public API is removed or changed.
+
+test "requeue8: euclidean_dist keeps a long subnormal-scale vector finite"
+    import ai_kmeans to K
+    set first to []
+    set second to []
+    set index to 0
+    while index < 512
+        set first to push(first, 1.0e-160)
+        set second to push(second, 0)
+        set index to index + 1
+    end
+    set distance to K.euclidean_dist(first, second)
+    expect K._akm_is_finite_number(distance) to be yes
+    expect distance > 0 to be yes
+    expect math.abs(distance / (math.sqrt(512) * 1.0e-160) - 1) < 0.000000001 to be yes
+    set caught to no
+    try
+        K.euclidean_dist(first, second, nothing, nothing, 0)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue8: assign_cluster finds the last of a thousand centroids"
+    import ai_kmeans to K
+    set centroids to []
+    set index to 0
+    while index < 1001
+        set centroids to push(centroids, [index, 0])
+        set index to index + 1
+    end
+    expect K.assign_cluster([1000, 0], centroids) to be 1000
+    expect K.assign_cluster([0, 0], centroids) to be 0
+    expect K.assign_cluster([1000, 0], [[0, 0], [1000, 0], [1000, 0]]) to be 1
+    set caught to no
+    try
+        K.assign_cluster([0, 0], centroids, 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue8: assign_cluster_reversed finds the nearest among many centroids"
+    import ai_kmeans to K
+    set centroids to []
+    set index to 0
+    while index < 501
+        set centroids to push(centroids, [0 - index, 0])
+        set index to index + 1
+    end
+    expect K.assign_cluster_reversed(centroids, [0 - 500, 0]) to be 500
+    expect K.assign_cluster_reversed(centroids, [0 - 0.25, 0]) to be 0
+    set caught to no
+    try
+        K.assign_cluster_reversed(centroids, [0 - 500, 0], 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue8: assign_clusters keeps tie boundaries across a thousand points"
+    import ai_kmeans to K
+    set points to []
+    set index to 0
+    while index < 1001
+        set points to push(points, [index, 0])
+        set index to index + 1
+    end
+    set labels to K.assign_clusters(points, [[0, 0], [500, 0], [1000, 0]])
+    expect length(labels) to be 1001
+    expect labels[249] to be 0
+    expect labels[250] to be 0
+    expect labels[251] to be 1
+    expect labels[749] to be 1
+    expect labels[750] to be 1
+    expect labels[751] to be 2
+    expect labels[1000] to be 2
+end
+
+test "requeue8: compute_centroids fills inferred middle gaps from previous centroids"
+    import ai_kmeans to K
+    set points to [[0], [2], [100], [104]]
+    set assignments to [0.0, 0.0, 3.0, 3.0]
+    set previous to [[0 - 1], [0 - 2], [0 - 3], [0 - 4]]
+    set centroids to K.compute_centroids(points, assignments, nothing, previous)
+    expect centroids to be [[1], [0 - 2], [0 - 3], [102]]
+    expect K.compute_centroids(points, assignments, 4, previous) to be centroids
+    set caught to no
+    try
+        K.compute_centroids(points, assignments, nothing, [[0 - 1], [0 - 2], [0 - 3], [no]])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue8: inertia derives overflow-safe centroids for huge equal points"
+    import ai_kmeans to K
+    set big to 1.0e308
+    set points to [[big, 0 - big], [big, 0 - big], [big, 0 - big]]
+    expect K.inertia(points, [0, 2, 2]) to be 0
+    expect K.inertia(points, [[big, 0 - big], [big, 0 - big], [big, 0 - big]], [0, 2, 2]) to be 0
+    set caught to no
+    try
+        K.inertia(points, [0, 2, 2], [[big, 0 - big]])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue8: kmeans_fit stays stable on two thousand clustered points"
+    import ai_kmeans to K
+    set points to []
+    set index to 0
+    while index < 2000
+        set group to index % 7
+        set offset to math.floor(index / 7)
+        set points to push(points, [group * 100 + offset % 5])
+        set index to index + 1
+    end
+    set model to K.kmeans_fit(points, 7, {max_iterations: 100, tolerance: 0})
+    expect length(model.centroids) to be 7
+    expect length(model.assignments) to be 2000
+    expect model.iterations >= 1 to be yes
+    expect K._akm_is_finite_number(model.inertia) to be yes
+    expect model.inertia >= 0 to be yes
+    expect K.inertia(points, model.centroids, model.assignments) to be model.inertia
+    set out_of_range to 0
+    for each label in model.assignments
+        if label < 0 or label > 6 then
+            set out_of_range to out_of_range + 1
+        end
+    end
+    expect out_of_range to be 0
+end
+
+test "requeue8: predict agrees with fitted labels on a thousand points"
+    import ai_kmeans to K
+    set points to []
+    set index to 0
+    while index < 1000
+        set points to push(points, [index % 20, math.floor(index / 20) % 10])
+        set index to index + 1
+    end
+    set model to K.kmeans_fit(points, 5, {max_iterations: 100})
+    set mismatches to 0
+    set index to 0
+    while index < 1000
+        if K.predict(points[index], model) is not model.assignments[index] then
+            set mismatches to mismatches + 1
+        end
+        set index to index + 1
+    end
+    expect mismatches to be 0
+    set caught to no
+    try
+        K.predict([0, 0], {centroids: []})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue8: silhouette_nearest searches a long ordered centroid list"
+    import ai_kmeans to K
+    set centroids to []
+    set index to 0
+    while index < 201
+        set centroids to push(centroids, [index * 10])
+        set index to index + 1
+    end
+    expect K.silhouette_nearest([1000], centroids) to be 10
+    expect K.silhouette_nearest([1005], centroids) to be 5
+    set caught to no
+    try
+        K.silhouette_nearest([0, 0], centroids)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
