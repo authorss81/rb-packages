@@ -238,7 +238,13 @@ module math_fft
         give back fft_r2_work
     end
     to _fft_direct(values)
+        if not is_list(values) then
+            give back _fft_fail("direct input must be a list")
+        end
         set fft_d_n to length(values)
+        if fft_d_n < 1 then
+            give back _fft_fail("direct input must not be empty")
+        end
         set fft_d_result to []
         set fft_d_k to 0
         while fft_d_k < fft_d_n
@@ -256,6 +262,9 @@ module math_fft
         give back fft_d_result
     end
     to _fft_conjugated(values)
+        if not is_list(values) then
+            give back _fft_fail("conjugated input must be a list")
+        end
         set fft_cg_out to []
         for each fft_cg_item in values
             set fft_cg_out to push(fft_cg_out, _fft_conjugate(fft_cg_item))

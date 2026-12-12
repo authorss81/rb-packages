@@ -117,6 +117,7 @@ rb test tests/math_fft_slice3_contract_test.rbl
 rb test tests/math_fft_slice3_helper_guard_test.rbl
 rb test tests/math_fft_slice3_adversarial_test.rbl
 rb test tests/math_fft_slice3_final_edge_test.rbl
+rb test tests/math_fft_slice3_hardening_final_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -174,3 +175,9 @@ pair rejection for every transform, closed-form two-bin inverse transforms,
 DC-spike shift placement with repeated-shift identity, complex cancellation in
 the magnitude spectrum, zero-signal magnitudes for lengths zero through six,
 and explicit rejection of invalid lengths by the exported radix-2 helper.
+
+The final Slice 3 hardening suite adds an impulse at the last direct-path
+index, pair-valued record-field rejection for every transform, a closed-form
+single-bin negative-imaginary inverse, two-element shifts of invalid elements,
+complex direct-path magnitude checks, and explicit guards on the exported
+direct and conjugation helpers.
