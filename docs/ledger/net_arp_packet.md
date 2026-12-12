@@ -167,3 +167,24 @@ of functional `push`. This removes quadratic list copying for the exact
 65535-byte frame-budget boundary cases, which otherwise stalled the edge and
 spec verification suites. No public behaviour changed; the `.rbl` source and
 its `.rb` mirror stay byte-for-byte identical.
+
+## pkg-fix-331 — Regression pin and wrapper helper
+
+The nightly `slice3 extra` checksum assertions are pinned by
+`tests/net_arp_packet_checksum_nightly_regression_test.rbl`. It exercises every
+wrapper alias (`bytes`, `raw`, `wire`, `data`, `payload`) with non-byte
+containers that must raise, the full expected-operand type matrix, wrapper
+precedence over ARP-shaped shortcuts, and expected-operand totality for every
+alias.
+
+The record-wrapper scan is factored into `_npa_checksum_wrapper`, which returns
+an explicit key-presence marker so a wrapper value of `nothing` is still
+rejected by raising instead of falling through to a later alias or returning
+`no`. Behaviour is otherwise unchanged, and `src/net_arp_packet.rb` remains a
+byte-for-byte mirror of the canonical `.rbl` source.
+
+Verification:
+
+- `bash ops-core/verify.sh net_arp_packet .` — exit 0, 13 test files passing.
+- `rb lint packages/net_arp_packet/src/net_arp_packet.rbl` and the new test
+  file — exit 0, no warnings.

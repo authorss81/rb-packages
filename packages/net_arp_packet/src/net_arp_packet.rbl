@@ -1210,22 +1210,24 @@ module net_arp_packet
         give back yes
     end
 
+    to _npa_checksum_wrapper(value)
+        set npa_cw_names to ["bytes", "raw", "wire", "data", "payload"]
+        set npa_cw_index to 0
+        while npa_cw_index < length(npa_cw_names)
+            set npa_cw_name to npa_cw_names[npa_cw_index]
+            if _npa_has_key(value, [npa_cw_name]) then
+                give back {found: yes, value: _npa_field(value, npa_cw_name, nothing)}
+            end
+            set npa_cw_index to npa_cw_index + 1
+        end
+        give back {found: no, value: nothing}
+    end
+
     to checksum_valid(value, expected)
         if is_record(value) then
-            set npa_cv_wrapper_names to ["bytes", "raw", "wire", "data", "payload"]
-            set npa_cv_wrapper_found to no
-            set npa_cv_record_bytes to nothing
-            set npa_cv_wrapper_index to 0
-            while npa_cv_wrapper_index < length(npa_cv_wrapper_names)
-                if _npa_has_key(value, [npa_cv_wrapper_names[npa_cv_wrapper_index]]) then
-                    set npa_cv_record_bytes to _npa_field(value, npa_cv_wrapper_names[npa_cv_wrapper_index], nothing)
-                    set npa_cv_wrapper_found to yes
-                    break
-                end
-                set npa_cv_wrapper_index to npa_cv_wrapper_index + 1
-            end
-            if npa_cv_wrapper_found then
-                set npa_cv_data to _npa_bytes(npa_cv_record_bytes, "checksum data")
+            set npa_cv_wrapper to _npa_checksum_wrapper(value)
+            if npa_cv_wrapper.found is yes then
+                set npa_cv_data to _npa_bytes(npa_cv_wrapper.value, "checksum data")
             else
                 if _npa_looks_arp_record(value) then
                     if not _npa_checksum_expected_ok(expected) then
