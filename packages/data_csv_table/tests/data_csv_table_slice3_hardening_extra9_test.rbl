@@ -1,0 +1,514 @@
+// Slice 3 extra9: composite-cell rejection plus one novel input boundary per
+// public entry point. Scalar normalization is preserved; nested lists and
+// records are not valid cells.
+
+test "slice3 extra9: parse_rows rejects composite sources and keeps inner BOM text"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set bom to "﻿"
+    expect dct9_raises(to
+        C.parse_rows([["a"]])
+    end) to be yes
+    expect dct9_raises(to
+        C.parse_rows({a: "b"})
+    end) to be yes
+    expect C.parse_rows("a," + bom + "b") to be [["a", bom + "b"]]
+end
+
+test "slice3 extra9: from_rows rejects composite header and cell values"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.from_rows([[["a"]], ["1"]])
+    end) to be yes
+    expect dct9_raises(to
+        C.from_rows([["a"], [{b: 1}]])
+    end) to be yes
+    expect dct9_raises(to
+        C.from_rows([["a"]], {header: [[1, 2]]})
+    end) to be yes
+end
+
+test "slice3 extra9: parse_csv rejects composite sources and headers"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.parse_csv([["a", "b"]])
+    end) to be yes
+    expect dct9_raises(to
+        C.parse_csv("", {header: [{a: 1}]})
+    end) to be yes
+    expect C.parse_csv("1,2\n", {has_header: no}) .rows to be [["1", "2"]]
+end
+
+test "slice3 extra9: parse alias rejects record sources"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.parse({text: "a,b"})
+    end) to be yes
+    expect C.parse("a,b", {has_header: no}) .header to be ["column_1", "column_2"]
+end
+
+test "slice3 extra9: parse_table alias rejects list sources"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.parse_table([["a", "b"]])
+    end) to be yes
+    expect C.parse_table("a;b", {delimiter: ";"}).header to be ["a", "b"]
+end
+
+test "slice3 extra9: from_csv alias rejects record sources"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.from_csv({csv: "a,b"})
+    end) to be yes
+    expect C.from_csv("a,b").header to be ["a", "b"]
+end
+
+test "slice3 extra9: headers keeps a literal BOM inside raw header cells"
+    import data_csv_table to C
+    set bom to "﻿"
+    expect C.headers([[bom + "a", "b"]]) to be [bom + "a", "b"]
+    expect C.headers([["a", bom]]) to be ["a", bom]
+end
+
+test "slice3 extra9: columns keeps control and newline characters in names"
+    import data_csv_table to C
+    set table to {kind: "data_csv_table.table", header: ["a\nb", "c\td"], rows: [], options: {}}
+    expect C.columns(table) to be ["a\nb", "c\td"]
+end
+
+test "slice3 extra9: column_names rejects composite hand-built header cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a", [1, 2]], rows: [], options: {}}
+    expect dct9_raises(to
+        C.column_names(table)
+    end) to be yes
+end
+
+test "slice3 extra9: rows rejects composite cells in raw and table rows"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.rows([["a"], [[1, 2]]])
+    end) to be yes
+    set table to {kind: "data_csv_table.table", header: ["a"], rows: [[{x: 1}]], options: {}}
+    expect dct9_raises(to
+        C.rows(table)
+    end) to be yes
+end
+
+test "slice3 extra9: row_count rejects a non-list raw header row"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.row_count([1, ["a"]])
+    end) to be yes
+    expect C.row_count([[], [], []]) to be 2
+end
+
+test "slice3 extra9: column_count rejects composite raw header cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.column_count([[[1, 2]]])
+    end) to be yes
+    expect C.column_count([["a"], ["b", "c"]]) to be 1
+end
+
+test "slice3 extra9: has_column rejects composite table headers"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: [[1, 2]], rows: [], options: {}}
+    expect dct9_raises(to
+        C.has_column(table, 0)
+    end) to be yes
+    expect C.has_column({kind: "data_csv_table.table", header: ["a\tb"], rows: [], options: {}}, "a\tb") to be yes
+end
+
+test "slice3 extra9: select_col rejects composite row cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["x", [1, 2]]], options: {}}
+    expect dct9_raises(to
+        C.select_col(table, "b")
+    end) to be yes
+    expect C.select_col(table, "a") to be ["x"]
+end
+
+test "slice3 extra9: column_values rejects record row cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a"], rows: [[{x: 1}]], options: {}}
+    expect dct9_raises(to
+        C.column_values(table, "a")
+    end) to be yes
+end
+
+test "slice3 extra9: select_columns rejects nested list selectors"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a", "b"], ["1", "2"]])
+    expect dct9_raises(to
+        C.select_columns(table, [["a"]])
+    end) to be yes
+    expect C.select_columns(table, ["b", "a"]).header to be ["b", "a"]
+end
+
+test "slice3 extra9: filter_eq rejects composite target values"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a"], ["1"]])
+    expect dct9_raises(to
+        C.filter_eq(table, "a", [1, 2])
+    end) to be yes
+    expect dct9_raises(to
+        C.filter_eq(table, "a", {value: "1"})
+    end) to be yes
+end
+
+test "slice3 extra9: filter_contains rejects composite needles"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a"], ["abc"]])
+    expect dct9_raises(to
+        C.filter_contains(table, "a", [1, 2])
+    end) to be yes
+    expect C.filter_contains(table, "a", "b").rows to be [["abc"]]
+end
+
+test "slice3 extra9: group_count rejects composite group cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a"], rows: [[[1, 2]]], options: {}}
+    expect dct9_raises(to
+        C.group_count(table, "a")
+    end) to be yes
+end
+
+test "slice3 extra9: group_counts rejects composite group cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a"], rows: [[{k: 1}]], options: {}}
+    expect dct9_raises(to
+        C.group_counts(table, "a")
+    end) to be yes
+end
+
+test "slice3 extra9: value_counts rejects composite group cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a"], rows: [[[1]]], options: {}}
+    expect dct9_raises(to
+        C.value_counts(table, "a")
+    end) to be yes
+end
+
+test "slice3 extra9: get_cell rejects composite stored cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a"], rows: [[[1, 2]]], options: {}}
+    expect dct9_raises(to
+        C.get_cell(table, 0, "a")
+    end) to be yes
+end
+
+test "slice3 extra9: set_cell rejects composite replacement values"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a"], ["1"]])
+    expect dct9_raises(to
+        C.set_cell(table, 0, "a", [1, 2])
+    end) to be yes
+    expect C.set_cell(table, 0, "a", nothing).rows to be [[""]]
+end
+
+test "slice3 extra9: add_row rejects composite cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a", "b"], ["1", "2"]])
+    expect dct9_raises(to
+        C.add_row(table, ["3", [4]])
+    end) to be yes
+    expect dct9_raises(to
+        C.add_row(table, ["3", {b: 4}])
+    end) to be yes
+end
+
+test "slice3 extra9: add_column rejects composite fill and value cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a"], ["1"]])
+    expect dct9_raises(to
+        C.add_column(table, "b", [[2]], "")
+    end) to be yes
+    expect dct9_raises(to
+        C.add_column(table, "b", [], [2])
+    end) to be yes
+end
+
+test "slice3 extra9: to_records rejects composite row cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a"], rows: [[[1, 2]]], options: {}}
+    expect dct9_raises(to
+        C.to_records(table)
+    end) to be yes
+end
+
+test "slice3 extra9: from_records rejects composite record field values"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.from_records([{a: [1, 2]}])
+    end) to be yes
+    expect dct9_raises(to
+        C.from_records([{a: {b: 1}}])
+    end) to be yes
+end
+
+test "slice3 extra9: to_csv rejects composite cells in raw rows"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect dct9_raises(to
+        C.to_csv([["a"], [[1, 2]]])
+    end) to be yes
+    expect dct9_raises(to
+        C.to_csv([["a"], [{b: 1}]])
+    end) to be yes
+end
+
+test "slice3 extra9: stringify rejects composite table headers"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: [[1, 2]], rows: [], options: {}}
+    expect dct9_raises(to
+        C.stringify(table)
+    end) to be yes
+end
+
+test "slice3 extra9: serialize rejects composite table row cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a"], rows: [[{b: 1}]], options: {}}
+    expect dct9_raises(to
+        C.serialize(table)
+    end) to be yes
+end
+
+test "slice3 extra9: format_csv rejects composite table row cells"
+    import data_csv_table to C
+    to dct9_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    set table to {kind: "data_csv_table.table", header: ["a"], rows: [[[1, 2]]], options: {}}
+    expect dct9_raises(to
+        C.format_csv(table)
+    end) to be yes
+    expect C.format_csv(C.from_rows([["a"], [1]])) to be "a\r\n1\r\n"
+end

@@ -170,6 +170,9 @@ rb test tests/data_csv_table_slice3_final_test.rbl
 rb test tests/data_csv_table_slice3_mutation_normalization_test.rbl
 rb test tests/data_csv_table_slice3_hardening_extra5_test.rbl
 rb test tests/data_csv_table_slice3_hardening_extra6_test.rbl
+rb test tests/data_csv_table_slice3_hardening_extra7_test.rbl
+rb test tests/data_csv_table_slice3_hardening_extra8_test.rbl
+rb test tests/data_csv_table_slice3_hardening_extra9_test.rbl
 ```
 
 The canonical source is `src/data_csv_table.rbl`; `src/data_csv_table.rb`
@@ -240,6 +243,9 @@ Slice 3 hardening adds:
   ragged raw reads, normalized hand-built cells, float selector failures,
   empty group keys, alias-specific option errors, and `to_csv` raw-list
   `strict_width` enforcement.
+- Compound cell values (lists and records) are rejected consistently across
+  construction, parsing headers, reading, filtering, grouping, mutation,
+  record conversion, and serialization instead of being stringified.
 - A canonical `src/data_csv_table.rbl` mirror registered through the package
   and repository module paths, while the existing `.rb` source stays valid.
 

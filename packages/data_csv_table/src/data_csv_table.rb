@@ -459,6 +459,9 @@ module data_csv_table
         if is_text(value) then
             give back value
         end
+        if is_list(value) or is_record(value) then
+            _dct_fail("cell values must be text, numbers, booleans, or nothing")
+        end
         if value is nothing then
             give back ""
         end
