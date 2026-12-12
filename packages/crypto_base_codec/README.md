@@ -205,6 +205,7 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_matrix_test.rb
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_ascii_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_trailing_bits_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue4_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The

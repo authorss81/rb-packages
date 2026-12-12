@@ -1,0 +1,367 @@
+// Slice 3 requeue 4: additional edge-case and failure coverage for every
+// exported public function. These assertions focus on integral floating-point
+// byte values, control-character wrapped option names, inclusive option-length
+// boundaries with valid content, byte-helper failure paths, and embedded
+// control characters inside option names. Existing suites are untouched.
+
+test "requeue4: integral float byte values are accepted by every encoder"
+    import crypto_base_codec to C
+    to cbc_r4_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_hex([0.0, 255.0]) to be "00ff"
+    expect C.encode_b16([0.0, 255.0]) to be "00ff"
+    expect C.encode_base16([0.0, 255.0], "upper") to be "00FF"
+    expect C.encode_b64([0.0, 255.0]) to be "AP8="
+    expect C.encode_b64_padded([0.0, 255.0]) to be "AP8="
+    expect C.encode_base64([0.0, 255.0], no) to be "AP8"
+    expect C.encode_base64_padded([0.0, 255.0]) to be "AP8="
+    expect C.encode_b64url([0.0, 255.0]) to be "AP8"
+    expect C.encode_b64url_padded([0.0, 255.0]) to be "AP8="
+    expect C.encode_base64url([0.0, 255.0], "padded") to be "AP8="
+    expect C.encode_base64url_padded([0.0, 255.0]) to be "AP8="
+    expect C.encode_b32([0.0, 255.0]) to be "AD7Q===="
+    expect C.encode_b32_padded([0.0, 255.0]) to be "AD7Q===="
+    expect C.encode_base32([0.0, 255.0], no) to be "AD7Q"
+    expect C.encode_base32_padded([0.0, 255.0]) to be "AD7Q===="
+    expect C.encode_b32hex([0.0, 255.0]) to be "03VG===="
+    expect C.encode_b32hex_padded([0.0, 255.0]) to be "03VG===="
+    expect C.encode_base32hex([0.0, 255.0], no) to be "03VG"
+    expect C.encode_base32hex_padded([0.0, 255.0]) to be "03VG===="
+    expect cbc_r4_raises(to
+        C.encode_hex([255.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b16([0.1])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base16([-0.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b64([0.1])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b64_padded([255.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base64([-0.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base64_padded([0.1])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b64url([255.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b64url_padded([0.1])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base64url([-0.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base64url_padded([255.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b32([0.1])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b32_padded([-0.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base32([255.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base32_padded([0.1])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b32hex([-0.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b32hex_padded([255.5])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base32hex([0.1])
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base32hex_padded([-0.5])
+    end) to be yes
+end
+
+test "requeue4: control-wrapped option names are trimmed for every codec"
+    import crypto_base_codec to C
+    expect C.encode_hex([10, 11], "\tUPPER\n") to be "0A0B"
+    expect C.encode_b16([10, 11], "\r\n upper \t") to be "0A0B"
+    expect C.encode_base16([10, 11], "\nLOWER\t") to be "0a0b"
+    expect C.encode_b64("f", "\tPADDED\n") to be "Zg=="
+    expect C.encode_b64("f", "\n RAW \t") to be "Zg"
+    expect C.encode_b64_padded("f") to be "Zg=="
+    expect C.encode_b64url("f", "\tPAD\n") to be "Zg=="
+    expect C.encode_b64url("f", "\n unpadded \t") to be "Zg"
+    expect C.encode_b64url_padded("f") to be "Zg=="
+    expect C.encode_b32("f", "\tNONE\n") to be "MY"
+    expect C.encode_b32("f", "\r\n PADDED \t") to be "MY======"
+    expect C.encode_b32_padded("f") to be "MY======"
+    expect C.encode_b32hex("f", "\twithout\n") to be "CO"
+    expect C.encode_b32hex("f", "\r\n standard \t") to be "CO======"
+    expect C.encode_b32hex_padded("f") to be "CO======"
+    expect C.encode_base64url("f", "\tPADDED\n") to be "Zg=="
+    expect C.encode_base64("f", "\n RAW \t") to be "Zg"
+    expect C.encode_base32("f", "\tNONE\n") to be "MY"
+    expect C.encode_base32hex("f", "\r\n STANDARD \t") to be "CO======"
+    expect C.decode_hex("6162", "\tbytes\n") to be [97, 98]
+    expect C.decode_b16("6162", "\r\n LIST \t") to be [97, 98]
+    expect C.decode_base16("6162", "\n TEXT \t") to be "ab"
+    expect C.decode_b64("Zg==", "\ttext\n") to be "f"
+    expect C.decode_b64("Zg==", "\r\n BYTES \t") to be [102]
+    expect C.decode_base64("Zg==", "\n list \t") to be [102]
+    expect C.decode_b64url("Zg", "\tSTRING\n") to be "f"
+    expect C.decode_b64url("Zg", "\r\n byte \t") to be [102]
+    expect C.decode_base64url("Zg", "\n Bytes \t") to be [102]
+    expect C.decode_b32("MY======", "\tstring\n") to be "f"
+    expect C.decode_b32("MY======", "\r\n BYTES \t") to be [102]
+    expect C.decode_base32("MY", "\n text \t") to be "f"
+    expect C.decode_b32hex("CO======", "\tlist\n") to be [102]
+    expect C.decode_b32hex("CO", "\r\n TEXT \t") to be "f"
+    expect C.decode_base32hex("CO", "\n Byte \t") to be [102]
+    expect C.decode_hex_bytes("6162") to be [97, 98]
+    expect C.decode_b16_bytes("6162") to be [97, 98]
+    expect C.decode_base16_bytes("6162") to be [97, 98]
+    expect C.decode_b64_bytes("Zg==") to be [102]
+    expect C.decode_base64_bytes("Zg") to be [102]
+    expect C.decode_b64url_bytes("Zg") to be [102]
+    expect C.decode_base64url_bytes("Zg==") to be [102]
+    expect C.decode_b32_bytes("MY======") to be [102]
+    expect C.decode_base32_bytes("MY") to be [102]
+    expect C.decode_b32hex_bytes("CO======") to be [102]
+    expect C.decode_base32hex_bytes("CO") to be [102]
+end
+
+test "requeue4: valid option content at the 64-character boundary is accepted"
+    import crypto_base_codec to C
+    to cbc_r4_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    to cbc_r4_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set style64 to cbc_r4_repeat(" ", 59) + "upper"
+    set style65 to cbc_r4_repeat(" ", 60) + "upper"
+    set pad64 to cbc_r4_repeat(" ", 62) + "no"
+    set pad65 to cbc_r4_repeat(" ", 63) + "no"
+    set mode64 to cbc_r4_repeat(" ", 59) + "bytes"
+    set mode65 to cbc_r4_repeat(" ", 60) + "bytes"
+    expect length(style64) to be 64
+    expect length(style65) to be 65
+    expect length(pad64) to be 64
+    expect length(pad65) to be 65
+    expect length(mode64) to be 64
+    expect length(mode65) to be 65
+    expect C.encode_hex([255], style64) to be "FF"
+    expect cbc_r4_raises(to
+        C.encode_hex([255], style65)
+    end) to be yes
+    expect C.encode_b64("f", pad64) to be "Zg"
+    expect C.encode_b64url("f", pad64) to be "Zg"
+    expect C.encode_b32("f", pad64) to be "MY"
+    expect C.encode_b32hex("f", pad64) to be "CO"
+    expect C.encode_base64("f", pad64) to be "Zg"
+    expect C.encode_base64url("f", pad64) to be "Zg"
+    expect C.encode_base32("f", pad64) to be "MY"
+    expect C.encode_base32hex("f", pad64) to be "CO"
+    expect cbc_r4_raises(to
+        C.encode_b64("f", pad65)
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b64url("f", pad65)
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b32("f", pad65)
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b32hex("f", pad65)
+    end) to be yes
+    expect C.decode_hex("00", mode64) to be [0]
+    expect C.decode_b64("AA==", mode64) to be [0]
+    expect C.decode_b64url("AA", mode64) to be [0]
+    expect C.decode_b32("AA======", mode64) to be [0]
+    expect C.decode_b32hex("00======", mode64) to be [0]
+    expect C.decode_b16("00", mode64) to be [0]
+    expect C.decode_base64("AA==", mode64) to be [0]
+    expect C.decode_base64url("AA", mode64) to be [0]
+    expect C.decode_base32("AA======", mode64) to be [0]
+    expect C.decode_base32hex("00======", mode64) to be [0]
+    expect C.decode_base16("00", mode64) to be [0]
+    expect cbc_r4_raises(to
+        C.decode_hex("00", mode65)
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b64("AA==", mode65)
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b64url("AA", mode65)
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b32("AA======", mode65)
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b32hex("00======", mode65)
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b16("00", mode65)
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_base16("00", mode65)
+    end) to be yes
+end
+
+test "requeue4: embedded control characters inside option names are rejected"
+    import crypto_base_codec to C
+    to cbc_r4_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect cbc_r4_raises(to
+        C.encode_b64("f", "pa\tdded")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b64url("f", "un\npadded")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b32("f", "no\rpad")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b32hex("f", "stand\u0000ard")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_hex([255], "up\tper")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_b16([255], "lo\nwer")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.encode_base16([255], "off\r")
+    end) to be no
+    expect cbc_r4_raises(to
+        C.decode_hex("00", "by\ttes")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b64("AA==", "te\nxt")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b64url("AA", "list\r")
+    end) to be no
+    expect cbc_r4_raises(to
+        C.decode_b32("AA======", "str\ting")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b32hex("00======", "byte\u0000s")
+    end) to be yes
+end
+
+test "requeue4: validators reject control-wrapped bodies and numeric floats"
+    import crypto_base_codec to C
+    expect C.is_valid_hex("00\t") to be no
+    expect C.is_valid_b16("ff\n") to be no
+    expect C.is_valid_base16("ff ") to be no
+    expect C.is_valid_b64("Zm9v\n") to be no
+    expect C.is_valid_b64(" Zg==") to be no
+    expect C.is_valid_base64("Zg==\r") to be no
+    expect C.is_valid_b64url("\rZg") to be no
+    expect C.is_valid_b64url("Zg\t") to be no
+    expect C.is_valid_base64url("Zg ") to be no
+    expect C.is_valid_b32("MY======\t") to be no
+    expect C.is_valid_b32("MY ") to be no
+    expect C.is_valid_base32("\nMY") to be no
+    expect C.is_valid_b32hex("CO======\r") to be no
+    expect C.is_valid_b32hex(" CO") to be no
+    expect C.is_valid_base32hex("CO\n") to be no
+    expect C.is_valid_hex(0.0) to be no
+    expect C.is_valid_b16(1.0) to be no
+    expect C.is_valid_base16(-0.0) to be no
+    expect C.is_valid_b64(255.0) to be no
+    expect C.is_valid_b64url(0.5) to be no
+    expect C.is_valid_base64(255.0) to be no
+    expect C.is_valid_base64url(-1.0) to be no
+    expect C.is_valid_b32(1.5) to be no
+    expect C.is_valid_b32hex(-0.5) to be no
+    expect C.is_valid_base32(100.0) to be no
+    expect C.is_valid_base32hex(0.25) to be no
+end
+
+test "requeue4: byte helpers decode mixed-case and binary bodies exactly"
+    import crypto_base_codec to C
+    to cbc_r4_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.decode_hex_bytes("FF") to be [255]
+    expect C.decode_b16_bytes("Ff") to be [255]
+    expect C.decode_base16_bytes("fF") to be [255]
+    expect C.decode_b64_bytes("/w==") to be [255]
+    expect C.decode_base64_bytes("/w") to be [255]
+    expect C.decode_b64url_bytes("_w") to be [255]
+    expect C.decode_base64url_bytes("_w==") to be [255]
+    expect C.decode_b32_bytes("74======") to be [255]
+    expect C.decode_b32_bytes("74") to be [255]
+    expect C.decode_base32_bytes("74") to be [255]
+    expect C.decode_b32hex_bytes("VS======") to be [255]
+    expect C.decode_b32hex_bytes("vs") to be [255]
+    expect C.decode_base32hex_bytes("VS") to be [255]
+    expect cbc_r4_raises(to
+        C.decode_hex_bytes("F")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b16_bytes("FG")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_base16_bytes("0x")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b64_bytes("/w=")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_base64_bytes("=w==")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b64url_bytes("_w=")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_base64url_bytes("+w")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b32_bytes("74=")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_base32_bytes("74=====")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_b32hex_bytes("VS=")
+    end) to be yes
+    expect cbc_r4_raises(to
+        C.decode_base32hex_bytes("vs====")
+    end) to be yes
+end
