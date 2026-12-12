@@ -1,0 +1,104 @@
+// Slice 4 requeue extra edge/failure regressions for media_pcm_wave.
+//
+// Each exported function gets a fresh case not covered by the earlier suites:
+// zero-duration and exact negative quarter-cycle phases, exact duty equality,
+// a half-rate degenerate triangle, one-sided default clamp bounds, unequal
+// track padding with an explicit limit, and maximum-magnitude RMS sums.
+
+test "sine_wave handles zero duration and an exact negative quarter cycle"
+    import media_pcm_wave to W
+    set pi to 3.141592653589793
+    expect W.sine_wave(1, 8, 0, 1, 0 - 1e-300) to be []
+    expect W.sine_wave(0, 1, 1, 1, 0 - pi / 2) to be [0 - 1]
+    set caught to no
+    try
+        W.sine_wave(1, 8, 0 / 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "square_wave resolves an exact negative quarter-cycle duty boundary"
+    import media_pcm_wave to W
+    set pi to 3.141592653589793
+    set phase to 0 - pi / 2
+    expect W.square_wave(0, 1, 1, 1, 0.75, phase) to be [0 - 1]
+    expect W.square_wave(0, 1, 1, 1, 0.7500000000000001, phase) to be [1]
+    expect W.square_wave(0, 1, 1, 0, 0.5, 0 - 5e-324) to be [0]
+    set caught to no
+    try
+        W.square_wave(1, 8, 1, 1, 0 / 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "triangle_wave handles a half-rate degenerate signal and exact negative quarter cycle"
+    import media_pcm_wave to W
+    set pi to 3.141592653589793
+    expect W.triangle_wave(4, 8, 1) to be [0, 0, 0, 0, 0, 0, 0, 0]
+    expect W.triangle_wave(0, 1, 1, 1, 0 - pi / 2) to be [0 - 1]
+    set caught to no
+    try
+        W.triangle_wave(1, 8, 1, 0 / 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "clamp_sample applies one-sided defaults and rejects a NaN bound"
+    import media_pcm_wave to W
+    expect W.clamp_sample(1, nothing, 1) to be 1
+    expect W.clamp_sample(0 - 1, 0 - 1, nothing) to be 0 - 1
+    expect W.clamp_sample(5, nothing, nothing) to be 1
+    expect W.clamp_sample(0 - 5, nothing, nothing) to be 0 - 1
+    set caught to 0
+    try
+        W.clamp_sample(0, 0 / 0, 1)
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.clamp_sample(0, 0 - 1, 0 / 0)
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+end
+
+test "mix_tracks pads unequal tracks and clips a negative explicit limit"
+    import media_pcm_wave to W
+    expect W.mix_tracks([[1, 2, 3], [0.5]], 10) to be [1.5, 2, 3]
+    expect W.mix_tracks([[], [5, 0 - 5]], 5) to be [5, 0 - 5]
+    expect W.mix_tracks([[], [0 - 7]], 3) to be [0 - 3]
+    set caught to 0
+    try
+        W.mix_tracks([1])
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.mix_tracks([[1]], 0 / 0)
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+end
+
+test "rms_level averages three maximum samples and rejects NaN input"
+    import media_pcm_wave to W
+    set level to W.rms_level([1e150, 1e150, 1e150])
+    expect math.abs(level - 1e150) < 1e140 to be yes
+    expect W.rms_level([0]) to be 0
+    expect W.rms_level([0 - 0.0]) to be 0
+    set caught to no
+    try
+        W.rms_level([1e150, 0 / 0])
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
