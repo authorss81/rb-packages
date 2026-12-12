@@ -1,0 +1,176 @@
+// Slice 3 gap hardening for media_audio_resample.
+//
+// Focus: failure paths that were not exercised at equal rates, inferred
+// channel widths, sample-magnitude boundaries, and a bounded frame-list stress
+// pass. These tests extend the existing suites without changing any behavior
+// asserted elsewhere.
+test "resample_linear rejects ragged frames even when rates are equal"
+    import media_audio_resample to A
+    set bad_frames to [[[1, 2], [3]], [[1], [2, 3]], [[1, 2], []], [[], [1, 2]]]
+    for each bad in bad_frames
+        set caught to no
+        set message to ""
+        try
+            A.resample_linear(bad, 2, 2)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
+        expect text.contains(message, "samples") to be yes
+    end
+    set valid to [[1, 2], [3, 4]]
+    expect A.resample_linear(valid, 2, 2) to be valid
+end
+test "resample_sinc rejects ragged frames even when rates are equal"
+    import media_audio_resample to A
+    set bad_frames to [[[1, 2], [3]], [[1, 2], []], [[], [1, 2]], [[1, 2], [3, 4, 5]]]
+    for each bad in bad_frames
+        set caught to no
+        set message to ""
+        try
+            A.resample_sinc(bad, 3, 3)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
+        expect text.contains(message, "samples") to be yes
+    end
+    set valid to [[1, 2], [3, 4]]
+    expect A.resample_sinc(valid, 3, 3) to be valid
+    set up to A.resample_sinc([0, 1, 0, -1, 0], 5, 10, 1)
+    expect length(up) to be 10
+    set index to 0
+    while index < length(up)
+        expect up[index] is up[index] to be yes
+        expect math.abs(up[index]) < 10 to be yes
+        set index to index + 1
+    end
+end
+test "convert_channels rejects malformed frames when channel counts match"
+    import media_audio_resample to A
+    set bad_frames to [[[1, 2], [3, 4, 5]], [[1, 2], []], [[1, 2], "nope"], [[1, "two"], [3, 4]]]
+    for each bad in bad_frames
+        set caught to no
+        set message to ""
+        try
+            A.convert_channels(bad, 2, 2)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
+    end
+    set valid to [[1, 2], [3, 4]]
+    expect A.convert_channels(valid, 2, 2) to be valid
+    expect A.convert_channels([1, 2], 2, 8) to be [1, 2, 1, 2, 1, 2, 1, 2]
+end
+test "audio_duration rejects malformed inferred frame widths and empty frames"
+    import media_audio_resample to A
+    set bad_frames to [[[1, 2], [3]], [[1, 2], []], [[], [1, 2]], [[]]]
+    for each bad in bad_frames
+        set caught to no
+        set message to ""
+        try
+            A.audio_duration(bad, 4)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
+        expect text.contains(message, "channels") to be yes
+    end
+    set wide to []
+    set index to 0
+    while index < 257
+        set wide to push(wide, 0)
+        set index to index + 1
+    end
+    set wide_caught to no
+    try
+        A.audio_duration([wide], 4)
+    catch error of Runtime
+        set wide_caught to yes
+    end
+    expect wide_caught to be yes
+    expect A.audio_duration([[1, 2], [3, 4], [5, 6]], 4) to be 0.75
+end
+test "sample magnitude cap is inclusive for every public function"
+    import media_audio_resample to A
+    set cap to 1e300
+    set over to 1e301
+    expect A.resample_linear([cap, 0 - cap], 2, 2) to be [cap, 0 - cap]
+    expect A.resample_sinc([cap, 0 - cap], 2, 2) to be [cap, 0 - cap]
+    expect A.convert_channels([cap, 0 - cap], 2, 1) to be [0]
+    expect A.convert_channels([cap], 1, 2) to be [cap, cap]
+    expect A.audio_duration([cap, 0 - cap], 2) to be 1
+    set linear_caught to no
+    try
+        A.resample_linear([over], 1, 2)
+    catch error of Runtime
+        set linear_caught to yes
+    end
+    set sinc_caught to no
+    try
+        A.resample_sinc([over], 1, 2)
+    catch error of Runtime
+        set sinc_caught to yes
+    end
+    set convert_caught to no
+    try
+        A.convert_channels([over], 1, 2)
+    catch error of Runtime
+        set convert_caught to yes
+    end
+    set duration_caught to no
+    try
+        A.audio_duration([over], 1)
+    catch error of Runtime
+        set duration_caught to yes
+    end
+    expect linear_caught to be yes
+    expect sinc_caught to be yes
+    expect convert_caught to be yes
+    expect duration_caught to be yes
+end
+test "frame-list stress keeps shape and finite values across the pipeline"
+    import media_audio_resample to A
+    set frames to []
+    set index to 0
+    while index < 1024
+        set frames to push(frames, [index % 13 - 6, 0 - index % 11 + 5, index % 7 - 3, index % 5 - 2])
+        set index to index + 1
+    end
+    set linear to A.resample_linear(frames, 1024, 1500)
+    expect length(linear) to be 1500
+    set index to 0
+    while index < length(linear)
+        expect length(linear[index]) to be 4
+        expect linear[index][0] is linear[index][0] to be yes
+        expect linear[index][3] is linear[index][3] to be yes
+        set index to index + 1
+    end
+    set sinc to A.resample_sinc(frames, 1024, 768)
+    expect length(sinc) to be 768
+    set index to 0
+    while index < length(sinc)
+        expect length(sinc[index]) to be 4
+        expect math.abs(sinc[index][0]) < 100 to be yes
+        expect math.abs(sinc[index][3]) < 100 to be yes
+        set index to index + 1
+    end
+    set mono to A.convert_channels(frames, 4, 1)
+    expect length(mono) to be 1024
+    set index to 0
+    while index < length(mono)
+        expect length(mono[index]) to be 1
+        expect math.abs(mono[index][0]) < 100 to be yes
+        set index to index + 1
+    end
+    expect A.audio_duration(frames, 2048) to be 0.5
+end
