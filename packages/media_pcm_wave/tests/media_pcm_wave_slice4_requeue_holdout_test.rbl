@@ -1,0 +1,153 @@
+// Slice 4 requeue holdout regressions for media_pcm_wave.
+//
+// Additive coverage for each exported function and the internal phase helpers:
+// non-finite sample rates and durations that were not yet exercised, exact
+// negative-cycle phase equality, a negative sub-ULP phase carried across a
+// stepping buffer for square and triangle, infinite clamp values, boolean
+// samples in mix/RMS, subnormal signed-zero mixing, and negative phases whose
+// wrapped fraction rounds all the way up to one.
+
+test "sine_wave rejects non-finite sample rates and preserves a negative full-cycle phase"
+    import media_pcm_wave to W
+    set caught to 0
+    try
+        W.sine_wave(1, 0 / 0, 1)
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.sine_wave(1, 0 - (1.0 / 0.0), 1)
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+    set pi to 3.141592653589793
+    expect W.sine_wave(1, 8, 1, 1, 0 - 2 * pi) to be W.sine_wave(1, 8, 1)
+    expect W.sine_wave(1, 8, 1, 1, 0 - 4 * pi) to be W.sine_wave(1, 8, 1)
+end
+
+test "square_wave rejects non-finite required parameters and advances a negative sub-ULP duty"
+    import media_pcm_wave to W
+    set caught to 0
+    try
+        W.square_wave(0 / 0, 8, 1)
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.square_wave(1, 8, 0 / 0)
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+    set phase to 0 - 1e-320
+    expect W.square_wave(1, 8, 1, 1, 0.5, phase) to be [0 - 1, 1, 1, 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1]
+    expect W.square_wave(1, 8, 1, 1, 0.25, phase) to be [0 - 1, 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1]
+    expect W.square_wave(1, 8, 1, 1, 0.75, phase) to be [0 - 1, 1, 1, 1, 1, 1, 0 - 1, 0 - 1]
+end
+
+test "triangle_wave rejects non-finite rate and phase and steps a quarter-cycle increment"
+    import media_pcm_wave to W
+    set caught to 0
+    try
+        W.triangle_wave(1, 0 / 0, 1)
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.triangle_wave(1, 8, 1, 1, 0 - (1.0 / 0.0))
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+    expect W.triangle_wave(2, 8, 1) to be [0, 1, 0, 0 - 1, 0, 1, 0, 0 - 1]
+    set ramp to W.triangle_wave(2, 8, 1, 1, 0 - 1e-320)
+    expect length(ramp) to be 8
+    expect ramp[0] < 0 to be yes
+    expect ramp[0] > 0 - 0.000000001 to be yes
+    expect math.abs(ramp[1] - 1) < 0.000000001 to be yes
+    expect math.abs(ramp[2]) < 0.000000001 to be yes
+    expect math.abs(ramp[3] + 1) < 0.000000001 to be yes
+end
+
+test "clamp_sample rejects infinite values and accepts subnormal bounds"
+    import media_pcm_wave to W
+    set caught to 0
+    try
+        W.clamp_sample(1.0 / 0.0)
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.clamp_sample(0 - (1.0 / 0.0), 0 - 1, 1)
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+    set tiny to 1e-320
+    expect W.clamp_sample(tiny, 0 - tiny, tiny) to be tiny
+    expect W.clamp_sample(0 - tiny, 0 - tiny, 0) to be 0 - tiny
+end
+
+test "mix_tracks rejects boolean samples and cancels subnormal signed zeros"
+    import media_pcm_wave to W
+    set caught to 0
+    try
+        W.mix_tracks([[1, no]])
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.mix_tracks([[no]])
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+    expect W.mix_tracks([[0.0], [0 - 0.0]]) to be [0]
+    expect W.mix_tracks([[0 - 1e-320], [1e-320]]) to be [0]
+    expect W.mix_tracks([[0 - 1e-320], [0 - 1e-320]], 1e-320) to be [0 - 1e-320]
+end
+
+test "rms_level rejects negative infinity and boolean samples and scales three samples"
+    import media_pcm_wave to W
+    set caught to 0
+    try
+        W.rms_level([0 - (1.0 / 0.0)])
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.rms_level([no])
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+    set expected to math.sqrt(2.0 / 3.0) * 1e150
+    expect math.abs(W.rms_level([1e150, 0, 0 - 1e150]) - expected) < 1e140 to be yes
+    expect W.rms_level([0 - 0.0, 0.0, 0 - 0.0]) to be 0
+end
+
+test "wrap01 and reduce_phase keep negative phases that round to one just below one"
+    import media_pcm_wave to W
+    set next_below_one to 0.9999999999999999
+    set values to [
+        0 - 1e-17,
+        0 - 1e-50,
+        0 - 1e-100,
+        0 - 1e-200,
+        0 - 1e-308
+    ]
+    for each value in values
+        expect W._mpw_wrap01(value) to be next_below_one
+    end
+    for each value in values
+        expect W._mpw_reduce_phase(value) to be next_below_one
+        expect W.square_wave(0, 1, 1, 1, 0.5, value) to be [0 - 1]
+        expect W.square_wave(0, 1, 1, 1, 0.9999999999999999, value) to be [0 - 1]
+        expect W.sine_wave(0, 1, 1, 1, value)[0] < 0 to be yes
+        expect W.triangle_wave(0, 1, 1, 1, value)[0] < 0 to be yes
+    end
+    expect W._mpw_wrap01(0 - 0.0) to be 0
+    expect W._mpw_wrap01(0 - 1) to be 0
+    expect W._mpw_reduce_phase(0 - 0.0) to be 0
+end
