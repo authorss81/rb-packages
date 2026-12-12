@@ -1,0 +1,89 @@
+// Slice 3 hardening: case-sensitivity and metric-punctuation edge cases.
+//
+// Purely additive. Text arguments are never case-folded or Unicode-normalized;
+// only metric names are matched case-insensitively. These tests pin that
+// distinction for every public function and add failure paths for metrics that
+// use lookalike punctuation instead of the documented ASCII separators.
+test "slice3 hardening case: levenshtein treats text as case-sensitive scalars"
+    import ai_edit_distance to D
+    expect D.levenshtein("A", "a") to be 1
+    expect D.levenshtein("ABC", "abc") to be 3
+    expect D.levenshtein("Aa", "aA") to be 2
+    expect D.levenshtein("A", "A") to be 0
+    expect D.levenshtein("abc", "abc") to be D.levenshtein("ABC", "ABC")
+    set aed_case_lev_caught to no
+    try
+        D.levenshtein("a", nothing)
+    catch error of Runtime failure
+        set aed_case_lev_caught to yes
+    end
+    expect aed_case_lev_caught to be yes
+end
+test "slice3 hardening case: damerau_levenshtein never folds case for transpositions"
+    import ai_edit_distance to D
+    expect D.damerau_levenshtein("aB", "ab") to be 1
+    expect D.damerau_levenshtein("AB", "ab") to be 2
+    expect D.damerau_levenshtein("Ab", "ab") to be 1
+    expect D.damerau_levenshtein("ab", "ba") to be 1
+    expect D.damerau_levenshtein("AB", "BA") to be 1
+    expect D.damerau_levenshtein("AB", "ab") to be D.damerau_levenshtein("ab", "AB")
+    set aed_case_dl_caught to no
+    try
+        D.damerau_levenshtein(nothing, "a")
+    catch error of Runtime failure
+        set aed_case_dl_caught to yes
+    end
+    expect aed_case_dl_caught to be yes
+end
+test "slice3 hardening case: jaro_winkler is case-sensitive and symmetric"
+    import ai_edit_distance to D
+    expect D.jaro_winkler("ABC", "abc") to be 0
+    expect math.abs(D.jaro_winkler("Abc", "abc") - 0.7777777777777777) < 0.000000001 to be yes
+    expect math.abs(D.jaro_winkler("abc", "Abc") - D.jaro_winkler("Abc", "abc")) < 0.000000001 to be yes
+    expect D.jaro_winkler("Abc", "Abc") to be 1
+    set aed_case_jw_caught to no
+    try
+        D.jaro_winkler("a", [])
+    catch error of Runtime failure
+        set aed_case_jw_caught to yes
+    end
+    expect aed_case_jw_caught to be yes
+end
+test "slice3 hardening case: hamming counts every case difference"
+    import ai_edit_distance to D
+    expect D.hamming("ABC", "abc") to be 3
+    expect D.hamming("aBc", "abc") to be 1
+    expect D.hamming("ABC", "ABC") to be 0
+    expect D.hamming("AB", "ab") to be 2
+    set aed_case_h_caught to no
+    try
+        D.hamming("ABC", "AB")
+    catch error of Runtime failure
+        set aed_case_h_caught to yes
+    end
+    expect aed_case_h_caught to be yes
+end
+test "slice3 hardening failure: normalized_distance rejects lookalike metric punctuation"
+    import ai_edit_distance to D
+    set aed_lookalike_metrics to ["damerau\u2011levenshtein", "jaro\u2013winkler", "jaro\u00a0winkler", "levenshtein\u200b", "damera\u00adulevenshtein"]
+    for each aed_lookalike_metric in aed_lookalike_metrics
+        set aed_lookalike_caught to no
+        try
+            D.normalized_distance("a", "b", aed_lookalike_metric)
+        catch error of Runtime failure
+            set aed_lookalike_caught to yes
+        end
+        expect aed_lookalike_caught to be yes
+    end
+end
+test "slice3 hardening case: normalized_distance preserves text case for every metric"
+    import ai_edit_distance to D
+    expect D.normalized_distance("ABC", "abc") to be 1
+    expect D.normalized_distance("ABC", "abc", "levenshtein") to be 1
+    expect D.normalized_distance("ABC", "abc", "damerau") to be 1
+    expect D.normalized_distance("ABC", "abc", "hamming") to be 1
+    expect D.normalized_distance("ABC", "abc", "JARO") to be 1
+    expect D.normalized_distance("ABC", "ABC") to be 0
+    expect math.abs(D.normalized_distance("Abc", "abc") - 0.3333333333333333) < 0.000000001 to be yes
+    expect math.abs(D.normalized_distance("Abc", "abc", "jaro_winkler") - D.normalized_distance("abc", "Abc", "jaro_winkler")) < 0.000000001 to be yes
+end
