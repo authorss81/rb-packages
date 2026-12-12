@@ -1,0 +1,114 @@
+// Slice-3 requeue-5 hardening: one additional edge/failure group per public
+// entry point (version, clamp_ratio, format_percent, render_bar, spinner_frame,
+// eta_label, format_progress). These complement the earlier suites with
+// subnormal ratios, exact half-away-from-zero boundaries, double-width glyph
+// column accounting, spinner aliases, whitespace glyphs and cross-call
+// determinism after malformed input.
+
+test "version stays canonical after malformed calls"
+    import cli_progress_bar as P
+
+    set cpbq5_before to P.version()
+    set cpbq5_caught to no
+    try
+        P.render_bar(0.5, {width: "wide"})
+    catch cpbq5_problem
+        set cpbq5_caught to yes
+    end
+    expect cpbq5_caught to be yes
+    expect P.version() to be cpbq5_before
+    expect length(P.version()) to be 5
+end
+
+test "clamp_ratio preserves subnormal ratios and floors negative subnormals"
+    import cli_progress_bar as P
+
+    expect P.clamp_ratio(5e-324) to be 5e-324
+    expect P.clamp_ratio(0 - 5e-324) to be 0.0
+    expect P.clamp_ratio(1 - 5e-324) to be 1 - 5e-324
+end
+
+test "format_percent rounds exact ratio halves and handles percent negative zero"
+    import cli_progress_bar as P
+
+    expect P.format_percent(0.005, {ratio: yes, decimals: 0}) to be "1%"
+    expect P.format_percent(0 - 0.005, {ratio: yes, decimals: 0}) to be "-1%"
+    expect P.format_percent(0.000000055, {ratio: yes, decimals: 6}) to be "0.000006%"
+    expect P.format_percent(0 - 0.0, {decimals: 3}) to be "0.000%"
+    expect P.format_percent(0 - 0.0, {ratio: yes, clamp: yes, decimals: 2}) to be "0.00%"
+end
+
+test "render_bar handles whitespace, wide heads and odd double-width widths"
+    import cli_progress_bar as P
+
+    expect P.render_bar(0.5, {width: 4, fill: "\u00a0", empty: ".", left: "", right: ""}) to be "\u00a0\u00a0.."
+    expect P.render_bar(0.1, {width: 2, head: "界", left: "", right: ""}) to be "界"
+    expect P.render_bar(0.5, {width: 4, fill: "界", empty: "😀", head: "界", left: "", right: ""}) to be "界😀"
+    expect P.render_bar(0.5, {width: 7, fill: "界", empty: "😀", head: "界", left: "", right: ""}) to be "界界😀 "
+end
+
+test "spinner_frame supports ascii/arrow aliases and rejects missing frames"
+    import cli_progress_bar as P
+
+    expect P.spinner_frame(2, "ascii") to be "-"
+    expect P.spinner_frame(3, "ascii") to be "\\"
+    expect P.spinner_frame(3, "arrow") to be "↗"
+    expect P.spinner_frame(0, ["🚀"]) to be "🚀"
+    expect P.spinner_frame(0, ["e\u0301"]) to be "e\u0301"
+
+    set cpbq5_caught to no
+    try
+        P.spinner_frame(0, {frames: nothing})
+    catch cpbq5_problem
+        set cpbq5_caught to yes
+    end
+    expect cpbq5_caught to be yes
+end
+
+test "eta_label rounds sub-second and minute halves and formats whole days"
+    import cli_progress_bar as P
+
+    expect P.eta_label(0.5, {}) to be "1s"
+    expect P.eta_label(119.5, {}) to be "2m 0s"
+    expect P.eta_label(86400, {}) to be "24h 0m 0s"
+    expect P.eta_label(86400, {unit_style: "long"}) to be "24 hours 0 minutes 0 seconds"
+end
+
+test "format_progress accepts width-one labels and emoji and guards decorations"
+    import cli_progress_bar as P
+
+    expect P.format_progress(0, 1, {width: 1, label: "x", show_percent: no, show_counts: no}) to be "x [-]"
+    expect P.format_progress(1, 2, {width: 2, label: "🚀", show_percent: no, show_counts: no}) to be "🚀 [#-]"
+
+    set cpbq5_bad_options to [
+        {width: 4, left: "\u009f"},
+        {width: 4, right: "\u009f"}
+    ]
+    for each options in cpbq5_bad_options
+        set cpbq5_caught to no
+        try
+            P.format_progress(1, 2, options)
+        catch cpbq5_problem
+            set cpbq5_caught to yes
+        end
+        expect cpbq5_caught to be yes
+    end
+end
+
+test "all public formatters stay deterministic across repeated sweeps"
+    import cli_progress_bar as P
+
+    set cpbq5_index to 0
+    while cpbq5_index < 64
+        set cpbq5_ratio to cpbq5_index / 64
+        set cpbq5_bar to P.render_bar(cpbq5_ratio, {width: 9})
+        expect P.render_bar(cpbq5_ratio, {width: 9}) to be cpbq5_bar
+        expect length(cpbq5_bar) to be 11
+        expect P.clamp_ratio(cpbq5_ratio) to be cpbq5_ratio
+        expect contains(P.format_percent(cpbq5_ratio, {ratio: yes, decimals: 3}), "%") to be yes
+        expect P.spinner_frame(cpbq5_index, "dots") to be P.spinner_frame(cpbq5_index + 10, "dots")
+        expect contains(P.eta_label(cpbq5_index * 7, {}), "s") to be yes
+        expect contains(P.format_progress(cpbq5_index, 64, {width: 9}), "/64") to be yes
+        set cpbq5_index to cpbq5_index + 1
+    end
+end
