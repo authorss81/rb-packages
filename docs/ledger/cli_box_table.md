@@ -238,18 +238,37 @@ the final adversarial edge cases:
   width fail, and truncated ESC, CSI and OSC payloads are rejected across
   `pad_cell`, boxes and table cells.
 
+New canonical `tests/cli_box_table_slice3_requeue_test.rbl` (6 tests) closes
+the requeue-specific gaps without changing the public surface:
+
+- `pad_cell` and `align_right` reject a two-code-point grapheme fill whose
+  visible width is one column, fullwidth one-character fills whose width is
+  two columns, and non-text alignments, while zero-width cells still pad by
+  visible columns.
+- Column-list dividers reject `nothing`, record and list width entries, and
+  numeric dividers validate every custom-style glyph even when the vertical
+  glyph is not drawn.
+- Box content rejects records at both the top level and inside a line list, a
+  trailing newline renders a real empty line, and an OSC-8 hyperlink title is
+  measured by visible width while its escape bytes are preserved.
+- Table records with headers but no rows/data fail, column widths reject record
+  entries, textual `strict_width: "on"` still fails ragged rows, and textual
+  booleans for `has_header`, `show_header`, `include_header` and
+  `row_separators` resolve deterministically.
+
 ## Verification
 
 - `bash ops-core/verify.sh cli_box_table target-repo` (run from the ops root):
-  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (12 test
-  file(s))` with 126/126 tests passing (40 original + 13 edge/spec + 14
+  exit 0, `[PASS] Package 'cli_box_table' passed delta verification (13 test
+  file(s))` with 132/132 tests passing (40 original + 13 edge/spec + 14
   hardening + 5 more hardening + 7 stress + 3 slice3 hardening + 5 slice3 edge
   + 7 slice3 paths + 5 slice3 remediation + 10 slice3 final + 8 slice3 guard
-  + 8 slice3 adversarial). This `rb` build takes a test file path rather than a
-  tests directory, so the gate invokes every suite file individually.
+  + 8 slice3 adversarial + 6 slice3 requeue). This `rb` build takes a test file
+  path rather than a tests directory, so the gate invokes every suite file
+  individually.
 - `rb lint packages/cli_box_table/src/cli_box_table.rb` exits 0.
 - `rb lint` exits 0 for every canonical `.rbl` test file, including the new
-  `tests/cli_box_table_slice3_adversarial_test.rbl`.
+  `tests/cli_box_table_slice3_requeue_test.rbl`.
 
 No `[BLOCKED_BY_CORE]` items.
 

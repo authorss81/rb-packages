@@ -237,6 +237,7 @@ rb test tests/cli_box_table_slice3_remediation_test.rbl
 rb test tests/cli_box_table_slice3_final_test.rbl
 rb test tests/cli_box_table_slice3_guard_test.rbl
 rb test tests/cli_box_table_slice3_adversarial_test.rbl
+rb test tests/cli_box_table_slice3_requeue_test.rbl
 ```
 
 The suites cover padding, alignment, dividers, every built-in border style,
@@ -251,4 +252,8 @@ marks, line-separator normalization, control-free fills and border glyphs,
 degenerate structures, long dividers and boxes, 200-row tables and 64-column
 layouts, vertical padding around row separators, partial custom-style glyph
 fallbacks, C1 OSC-8 links, ANSI right alignment, 50-row ragged tables and
-512-column dividers and boxes.
+512-column dividers and boxes. The requeue suite adds grapheme/fullwidth fill
+rejection, non-numeric divider column widths, unused custom-style glyph
+validation, record box content, trailing empty box lines, OSC-8 title
+measurement, header-only table records, record column widths, textual
+strict-width booleans and hidden-header aliases.
