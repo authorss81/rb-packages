@@ -179,6 +179,7 @@ rb test tests/media_ppm_raster_slice4_public_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_coverage_gaps_test.rbl
 rb test tests/media_ppm_raster_slice4_remaining_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_final_edges_test.rbl
+rb test tests/media_ppm_raster_slice4_novel_edges_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 ```
 
