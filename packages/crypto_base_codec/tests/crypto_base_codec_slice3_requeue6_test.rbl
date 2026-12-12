@@ -1,0 +1,229 @@
+// Slice 3 requeue 6: one more edge/failure case per exported public function.
+// This suite centers on the single byte 0x80, whose one-byte payload is not
+// valid UTF-8, so default decoders must return a byte list while explicit
+// text mode must fail. It also pins padded aliases, singular byte/list mode
+// spellings, wrong padding counts, and nested/non-text container rejection.
+
+test "requeue6: hexadecimal and Base16 edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r6_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_hex([128]) to be "80"
+    expect C.encode_hex([171], "LOWERCASE") to be "ab"
+    expect C.encode_b16([171], yes) to be "AB"
+    expect C.encode_base16([171], " lower ") to be "ab"
+    expect C.decode_hex("80") to be [128]
+    expect C.decode_hex("80", "byte") to be [128]
+    expect C.decode_hex_bytes("AB") to be [171]
+    expect C.decode_b16("80", "list") to be [128]
+    expect C.decode_b16_bytes("ab") to be [171]
+    expect C.decode_base16("80", "bytes") to be [128]
+    expect C.decode_base16_bytes("AB") to be [171]
+    expect C.is_valid_hex("80") to be yes
+    expect C.is_valid_b16("AB") to be yes
+    expect C.is_valid_base16("ab") to be yes
+    expect cbc_r6_raises(to
+        C.encode_hex([[128]], no)
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_b16([128], {style: "upper"})
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_base16([128], "sideways")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_hex("80", "text")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_hex_bytes("8")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b16("80", "text")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b16_bytes("gg")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base16("80", yes)
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base16_bytes("0x80")
+    end) to be yes
+    expect C.is_valid_hex([128]) to be no
+    expect C.is_valid_b16({a: 1}) to be no
+    expect C.is_valid_base16(nothing) to be no
+end
+
+test "requeue6: Base64 and Base64url edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r6_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b64url([128]) to be "gA"
+    expect C.encode_b64url([128], "standard") to be "gA=="
+    expect C.encode_b64url_padded([128]) to be "gA=="
+    expect C.encode_b64([128]) to be "gA=="
+    expect C.encode_b64([128], "raw") to be "gA"
+    expect C.encode_b64_padded([128]) to be "gA=="
+    expect C.decode_b64url("gA") to be [128]
+    expect C.decode_b64url("gA==", "list") to be [128]
+    expect C.decode_b64url_bytes("gA==") to be [128]
+    expect C.decode_b64("gA") to be [128]
+    expect C.decode_b64("gA==", "byte") to be [128]
+    expect C.decode_b64_bytes("gA") to be [128]
+    expect C.encode_base64url([128], no) to be "gA"
+    expect C.encode_base64url_padded([128]) to be "gA=="
+    expect C.decode_base64url("gA==", " BYTES ") to be [128]
+    expect C.decode_base64url_bytes("gA") to be [128]
+    expect C.encode_base64([128], "none") to be "gA"
+    expect C.encode_base64_padded([128]) to be "gA=="
+    expect C.decode_base64("gA==", "list") to be [128]
+    expect C.decode_base64_bytes("gA") to be [128]
+    expect C.is_valid_b64url("gA==") to be yes
+    expect C.is_valid_b64("gA") to be yes
+    expect C.is_valid_base64url("gA===") to be no
+    expect C.is_valid_base64("gA===") to be no
+    expect cbc_r6_raises(to
+        C.encode_b64url([128], {pad: yes})
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_b64url_padded([[128]])
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_b64([128], [])
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_b64_padded([128, [0]])
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b64url("gA===", "bytes")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b64url_bytes("gA=")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b64("gA===", "bytes")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b64_bytes("gA=")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_base64url([128], "standard!")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_base64url_padded([[128]])
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base64url("gA==", "text")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base64url_bytes("gA===")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_base64([128], 1.5)
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_base64_padded([128, [0]])
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base64("gA==", {mode: "bytes"})
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base64_bytes("gA===")
+    end) to be yes
+end
+
+test "requeue6: Base32 and Base32hex edge and failure surface"
+    import crypto_base_codec to C
+    to cbc_r6_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b32([128]) to be "QA======"
+    expect C.encode_b32([128], "raw") to be "QA"
+    expect C.encode_b32_padded([128]) to be "QA======"
+    expect C.encode_b32hex([128]) to be "G0======"
+    expect C.encode_b32hex([128], "without") to be "G0"
+    expect C.encode_b32hex_padded([128]) to be "G0======"
+    expect C.decode_b32("qa======") to be [128]
+    expect C.decode_b32("QA", "list") to be [128]
+    expect C.decode_b32_bytes("QA======") to be [128]
+    expect C.decode_b32hex("g0======") to be [128]
+    expect C.decode_b32hex("G0", "byte") to be [128]
+    expect C.decode_b32hex_bytes("G0======") to be [128]
+    expect C.encode_base32([128], "off") to be "QA"
+    expect C.encode_base32_padded([128]) to be "QA======"
+    expect C.decode_base32("QA======", " BYTES ") to be [128]
+    expect C.decode_base32_bytes("qa") to be [128]
+    expect C.encode_base32hex([128], "nopad") to be "G0"
+    expect C.encode_base32hex_padded([128]) to be "G0======"
+    expect C.decode_base32hex("G0======", "list") to be [128]
+    expect C.decode_base32hex_bytes("g0") to be [128]
+    expect C.is_valid_b32("QA======") to be yes
+    expect C.is_valid_b32hex("G0======") to be yes
+    expect C.is_valid_base32("QA=====") to be no
+    expect C.is_valid_base32hex("G0=====") to be no
+    expect cbc_r6_raises(to
+        C.encode_b32([128], {pad: no})
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_b32_padded([128, [0]])
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_b32hex([128], 0)
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_b32hex_padded([[128]])
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b32("QA=====", "bytes")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b32_bytes("QA=======")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b32hex("G0=====", "bytes")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_b32hex_bytes("G0=======")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_base32([128], "off!")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_base32_padded([128, [0]])
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base32("QA======", "text")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base32_bytes("QA=====")
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_base32hex([128], -1)
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.encode_base32hex_padded([[128]])
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base32hex("G0======", no)
+    end) to be yes
+    expect cbc_r6_raises(to
+        C.decode_base32hex_bytes("G0=====")
+    end) to be yes
+end
