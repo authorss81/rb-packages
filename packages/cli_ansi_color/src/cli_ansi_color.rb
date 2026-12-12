@@ -244,10 +244,15 @@ module cli_ansi_color
     end
 
     to _hex_rgb(cfc_hr_value)
-        set cfc_hr_text to text.lowercase(text.trim(_require_text(cfc_hr_value, "hex color")))
-        set cfc_hr_trimmed to _trim_separator_edges(cfc_hr_text)
+        set cfc_hr_raw to text.lowercase(_require_text(cfc_hr_value, "hex color"))
+        set cfc_hr_trimmed to _trim_separator_edges(cfc_hr_raw)
         if starts_with(cfc_hr_trimmed, "#") or starts_with(cfc_hr_trimmed, "0x") then
             set cfc_hr_text to cfc_hr_trimmed
+        else
+            if cfc_hr_raw is not cfc_hr_trimmed then
+                _fail("hex color must not have surrounding separators without a prefix")
+            end
+            set cfc_hr_text to cfc_hr_raw
         end
         if starts_with(cfc_hr_text, "#") then
             set cfc_hr_text to text.slice(cfc_hr_text, 1, length(cfc_hr_text) - 1)
