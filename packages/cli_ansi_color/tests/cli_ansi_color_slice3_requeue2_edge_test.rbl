@@ -1,0 +1,209 @@
+// Slice 3 requeue-2 hardening: fresh edge and failure cases per public API.
+//
+// Each public function gains at least one boundary or malformed-input case
+// that is distinct from the earlier suites: empty/large payloads, C0 control
+// preservation, OSC terminators, colour-support precedence corners and
+// invalid option containers. Existing tests are preserved unchanged.
+
+test "requeue2 colorize handles empty payloads and palette boundaries"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.colorize("", "red") to be esc + "[31m" + reset
+    expect A.colorize("x", 0) to be esc + "[38;5;0mx" + reset
+    expect A.colorize("x", 255) to be esc + "[38;5;255mx" + reset
+    expect A.colorize("\u0000\t\n", "bright_cyan") to be esc + "[96m\u0000\t\n" + reset
+end
+
+test "requeue2 colorize rejects empty, unknown and malformed specifications"
+    import cli_ansi_color as A
+    set bads to [
+        "",
+        "   ",
+        "\u00a0",
+        "bright__",
+        "#",
+        "0x",
+        "#12",
+        "#1234",
+        "#gggggg",
+        [0, 0],
+        [0, 0, 0, 0],
+        {r: 0, g: 1},
+        {hex: "#12"},
+        yes,
+        nothing
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            A.colorize("x", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue2 style_bold preserves empty and already-styled payloads"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set inner to esc + "[31mx" + reset
+    expect A.style_bold("") to be esc + "[1m" + reset
+    expect A.style_bold(inner) to be esc + "[1m" + inner + reset
+    expect A.strip_ansi(A.style_bold(inner)) to be "x"
+end
+
+test "requeue2 bold matches style_bold at boundaries and rejects containers"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.bold("") to be esc + "[1m" + reset
+    expect A.bold("\u0000\u007f") to be A.style_bold("\u0000\u007f")
+    set bads to [nothing, yes, no, 0.0, {value: ""}, []]
+    for each bad in bads
+        set caught to no
+        try
+            A.bold(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue2 dim keeps multiline C0 payloads and rejects nested containers"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.dim("\u0000\n\t\u007f") to be esc + "[2m\u0000\n\t\u007f" + reset
+    set bads to [{text: []}, [nothing], nothing, 0.0]
+    for each bad in bads
+        set caught to no
+        try
+            A.dim(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue2 fg_rgb accepts black records and rejects incomplete channels"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.fg_rgb("", {r: 0, g: 0, b: 0}) to be esc + "[38;2;0;0;0m" + reset
+    expect A.fg_rgb("x", {red: 0, green: 0, blue: 0}) to be esc + "[38;2;0;0;0mx" + reset
+    set bads to [
+        [],
+        [0],
+        [0, 0],
+        [0, 0, 0, 0],
+        {r: 0, g: 0},
+        {red: 0, green: 0},
+        {r: 0, g: 0, b: 0.5},
+        {r: 0, g: 0, b: 256}
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            A.fg_rgb("x", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue2 hex_to_ansi covers zero, white and invalid switch containers"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.hex_to_ansi("#000000") to be esc + "[38;2;0;0;0m"
+    expect A.hex_to_ansi("0XFFFFFF", {background: "fg"}) to be esc + "[38;2;255;255;255m"
+    expect A.hex_to_ansi("#000", {}) to be esc + "[38;2;0;0;0m"
+    set bad_hex to ["#0000000", "#12345", "#ggg", "0x", nothing, yes]
+    for each bad in bad_hex
+        set caught to no
+        try
+            A.hex_to_ansi(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set bad_options to [
+        {background: "middle"},
+        {background: []},
+        {background: 2},
+        {background: {background: []}}
+    ]
+    for each bad in bad_options
+        set caught to no
+        try
+            A.hex_to_ansi("#abc", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue2 reset is stable, idempotent and empty under stripping"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.reset() to be esc + "[0m"
+    expect A.reset() to be A.reset()
+    expect A.strip_ansi(A.reset() + A.reset() + A.reset()) to be ""
+    expect A.visible_len(A.reset() + A.reset()) to be 0
+end
+
+test "requeue2 strip_ansi preserves plain C0 controls and lone terminators"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.strip_ansi("") to be ""
+    expect A.strip_ansi("\u0000\u0007\u007fx") to be "\u0000\u0007\u007fx"
+    expect A.strip_ansi("\u001b\u0007") to be "\u0007"
+    expect A.strip_ansi("\u001b\u001b[31mx") to be "x"
+    expect A.strip_ansi(esc + "]0;title\u0007x") to be "x"
+    expect A.strip_ansi(esc + "]8;;https://example.com" + esc + "\\link" + esc + "]8;;" + esc + "\\") to be "link"
+    expect A.strip_ansi("\u009d0;title\u0007x") to be "x"
+end
+
+test "requeue2 visible_len handles empty, controls and only escapes"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.visible_len("") to be 0
+    expect A.visible_len("\u0000\u007f") to be 2
+    expect A.visible_len(esc + "[31m" + esc + "[0m") to be 0
+    expect A.visible_len("a\u0000" + esc + "]0;t\u0007" + "b") to be 3
+end
+
+test "requeue2 supports_color respects precedence corners and malformed envs"
+    import cli_ansi_color as A
+    // FORCE_COLOR wins over NO_COLOR, but an off switch still disables.
+    expect A.supports_color({env: {FORCE_COLOR: "1", NO_COLOR: "1"}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: "0", TERM: "xterm"}}) to be no
+    // Empty and whitespace-only NO_COLOR values are ignored.
+    expect A.supports_color({env: {NO_COLOR: "", TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {NO_COLOR: "   ", TERM: "xterm"}}) to be yes
+    // TERM=dumb disables even when another provider hint is present.
+    expect A.supports_color({env: {TERM: "dumb", COLORTERM: "truecolor"}, is_tty: yes}) to be no
+    // NO_COLOR outranks CLICOLOR_FORCE after the FORCE_COLOR check.
+    expect A.supports_color({env: {NO_COLOR: "1", CLICOLOR_FORCE: "1"}}) to be no
+    // Malformed list entries are skipped; an empty list plus a tty still works.
+    expect A.supports_color({env: ["NO_COLOR=", "TERM=xterm"]}) to be yes
+    expect A.supports_color({env: [1, {value: "NO_COLOR=1"}], is_tty: yes}) to be yes
+    expect A.supports_color({env: []}) to be no
+    set bads to ["x", 1, [1, 2]]
+    for each bad in bads
+        set caught to no
+        try
+            A.supports_color(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
