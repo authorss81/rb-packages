@@ -3,9 +3,11 @@
 HKDF-SHA256 key derivation written in pure Redblue.
 
 The implementation follows RFC 5869 and uses HMAC-SHA256 as its underlying
-pseudorandom function. SHA-256 follows FIPS PUB 180-4 and RFC 6234. Everything
-is implemented with Redblue integer, text, list, and record primitives: no
-native extensions, FFI bindings, or external processes are involved.
+pseudorandom function. HMAC, extraction, and expansion are assembled from
+Redblue byte lists, and SHA-256 follows FIPS PUB 180-4 and RFC 6234 through the
+built-in `hash.sha256` primitive. No native extensions, FFI bindings, or
+external processes are involved. A self-contained SHA-256 implementation is
+also retained in the module for reference and portability.
 
 ## Install and import
 
@@ -105,9 +107,9 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   512-byte output; multi-block ikm, salt, and info with 1024- and 4080-byte
   outputs; repeated deterministic derivations with independent reference
   hashes; and a 2048-byte ASCII text input.
-- All arithmetic is pure Redblue. Since Redblue has no bitwise operators, XOR
-  is implemented with exact integer arithmetic and SHA-256 rotations use
-  division and multiplication by powers of two.
+- All arithmetic is pure Redblue. The built-in `hash.sha256` primitive is used
+  for the HMAC compression step; the retained self-contained SHA-256 path uses
+  exact integer arithmetic because Redblue has no bitwise operators.
 
 ## Testing
 
@@ -121,6 +123,7 @@ rb test tests/crypto_hkdf_slice3_malformed_test.rbl
 rb test tests/crypto_hkdf_slice3_stress_test.rbl
 rb test tests/crypto_hkdf_slice3_boundary_test.rbl
 rb test tests/crypto_hkdf_slice3_edge_test.rbl
+rb test tests/crypto_hkdf_slice3_requeue2_test.rbl
 ```
 
 The suite covers RFC 5869 test cases 1, 2, and 3 end to end, block-boundary
@@ -129,4 +132,6 @@ equivalence, input immutability, and runtime errors for malformed salt, ikm,
 info, PRK, and output-length arguments. The Slice 3 files add independent
 cross-checks, boundary sweeps, malformed-type coverage, bounded stress, and
 edge cases for zero-length validation, whole-number float lengths at the
-maximum, control-character text, zero-filled salts, and block-sized text PRKs.
+maximum, control-character text, zero-filled salts, block-sized text PRKs,
+non-ASCII text at the HMAC key boundary, zero-length validation of oversized
+key material, and size-limit error ordering in the derive/alias paths.

@@ -339,10 +339,13 @@ module crypto_hkdf
         end
         give back value
     end
+    to _hk_sha256_bytes(data)
+        give back hex.decode(hash.sha256(data))
+    end
     to _hk_hmac_prepare(key)
         set hk_hp_key to _sx_to_bytes(key)
         if length(hk_hp_key) > 64 then
-            set hk_hp_key to sha256_digest(hk_hp_key)
+            set hk_hp_key to _hk_sha256_bytes(hk_hp_key)
         end
         while length(hk_hp_key) < 64
             set hk_hp_key to push(hk_hp_key, 0)
@@ -355,11 +358,11 @@ module crypto_hkdf
             set hk_hp_outer_pad to push(hk_hp_outer_pad, _sx_xor8(hk_hp_key[hk_hp_index], 92))
             set hk_hp_index to hk_hp_index + 1
         end
-        give back {inner_state: sha256_update(nothing, hk_hp_inner_pad), outer_state: sha256_update(nothing, hk_hp_outer_pad)}
+        give back {inner_prefix: hk_hp_inner_pad, outer_prefix: hk_hp_outer_pad}
     end
     to _hk_hmac_prepared(prepared, message)
-        set hk_hd_inner_digest to sha256_final(sha256_update(prepared.inner_state, message))
-        give back sha256_final(sha256_update(prepared.outer_state, hk_hd_inner_digest))
+        set hk_hd_inner_digest to _hk_sha256_bytes(chain(prepared.inner_prefix, _sx_to_bytes(message)))
+        give back _hk_sha256_bytes(chain(prepared.outer_prefix, hk_hd_inner_digest))
     end
     to _hk_hmac_sha256(key, message)
         give back _hk_hmac_prepared(_hk_hmac_prepare(key), message)
