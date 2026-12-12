@@ -748,6 +748,11 @@ module web_cookie_parse
                 set wcp_attr_key to _attribute_key(wcp_attr_name)
                 if wcp_attr_key is not "" then
                     set wcp_attr_keep to yes
+                    if is_text(wcp_attr_value) then
+                        if length(wcp_attr_value) > wcp_max_attribute_length then
+                            set wcp_attr_keep to no
+                        end
+                    end
                     if _is_flag_attribute(wcp_attr_key) then
                         set wcp_attr_value to yes
                     else if wcp_attr_key is "max_age" then
