@@ -1,0 +1,104 @@
+test "gapfill hardening: parse_ip trims padded hosts and rejects conflicting embedded prefixes"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.parse_ip(" 172.20.130.200 ") to be [172, 20, 130, 200]
+    expect net_ipv4_cidr.parse_ip("172.20.130.200/25", 26) to be nothing
+    expect net_ipv4_cidr.parse_ip({address: "172.20.130.200/25"}, 26) to be nothing
+end
+
+test "gapfill hardening: parse_cidr masks host bits and rejects non-contiguous slash masks"
+    import net_ipv4_cidr
+    set block to net_ipv4_cidr.parse_cidr("172.20.130.200/25")
+    expect block.cidr to be "172.20.130.128/25"
+    expect block.network to be "172.20.130.128"
+    expect block.broadcast to be "172.20.130.255"
+    expect block.size to be 128
+    expect net_ipv4_cidr.parse_cidr("172.20.130.200/255.0.255.0") to be nothing
+end
+
+test "gapfill hardening: contains respects /25 boundaries and rejects larger blocks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.contains("172.20.130.0/25", "172.20.130.127") to be yes
+    expect net_ipv4_cidr.contains("172.20.130.0/25", "172.20.130.128") to be no
+    expect net_ipv4_cidr.contains("172.20.130.0/25", "172.20.130.0/24") to be no
+end
+
+test "gapfill hardening: network_addr aligns low /25 host and rejects prefix conflict"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr("172.20.130.255", 25) to be "172.20.130.128"
+    expect net_ipv4_cidr.network_addr("172.20.130.255/25", 26) to be nothing
+end
+
+test "gapfill hardening: broadcast_addr completes /25 block and rejects prefix conflict"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr("172.20.130.128", 25) to be "172.20.130.255"
+    expect net_ipv4_cidr.broadcast_addr("172.20.130.128/25", 24) to be nothing
+end
+
+test "gapfill hardening: format_ip accepts octets and rejects CIDR suffixed text"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.format_ip([172, 20, 130, 200]) to be "172.20.130.200"
+    expect net_ipv4_cidr.format_ip(2887025352) to be "172.20.130.200"
+    expect net_ipv4_cidr.format_ip("172.20.130.200/25") to be nothing
+end
+
+test "gapfill hardening: ip_to_u32 accepts dotted quad and rejects CIDR suffixed text"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.ip_to_u32("172.20.130.200") to be 2887025352
+    expect net_ipv4_cidr.ip_to_u32("172.20.130.200/25") to be nothing
+end
+
+test "gapfill hardening: u32_to_ip renders integer values and rejects numeric text"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.u32_to_ip(2887025352) to be "172.20.130.200"
+    expect net_ipv4_cidr.u32_to_ip("2887025352") to be nothing
+end
+
+test "gapfill hardening: prefix_to_mask maps /25 and rejects signed text"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.prefix_to_mask(25) to be "255.255.255.128"
+    expect net_ipv4_cidr.prefix_to_mask("+25") to be nothing
+end
+
+test "gapfill hardening: mask_to_prefix maps /25 and hostmask and rejects non-contiguous masks"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.mask_to_prefix("255.255.255.128") to be 25
+    expect net_ipv4_cidr.mask_to_prefix("0.0.0.255") to be 24
+    expect net_ipv4_cidr.mask_to_prefix("255.255.0.255") to be nothing
+end
+
+test "gapfill hardening: network_addr_u32 aligns /25 and rejects prefix conflict"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_u32("172.20.130.200", 25) to be 2887025280
+    expect net_ipv4_cidr.network_addr_u32("172.20.130.200/26", 25) to be nothing
+end
+
+test "gapfill hardening: broadcast_addr_u32 completes /25 and rejects out-of-range prefix"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_u32("172.20.130.128", 25) to be 2887025407
+    expect net_ipv4_cidr.broadcast_addr_u32("172.20.130.128", "33") to be nothing
+end
+
+test "gapfill hardening: network_addr_octets masks /28 and rejects prefix conflict"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.network_addr_octets("172.20.130.200", 28) to be [172, 20, 130, 192]
+    expect net_ipv4_cidr.network_addr_octets("172.20.130.200/28", 27) to be nothing
+end
+
+test "gapfill hardening: broadcast_addr_octets completes /28 and rejects fractional prefix"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.broadcast_addr_octets("172.20.130.192", 28) to be [172, 20, 130, 207]
+    expect net_ipv4_cidr.broadcast_addr_octets("172.20.130.192", 28.5) to be nothing
+end
+
+test "gapfill hardening: cidr_to_text canonicalises /28 and rejects prefix conflict"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.cidr_to_text("172.20.130.200", 28) to be "172.20.130.192/28"
+    expect net_ipv4_cidr.cidr_to_text("172.20.130.200/28", 27) to be nothing
+end
+
+test "gapfill hardening: is_valid_cidr accepts /28 and rejects conflicts and out-of-range prefixes"
+    import net_ipv4_cidr
+    expect net_ipv4_cidr.is_valid_cidr("172.20.130.200/28") to be yes
+    expect net_ipv4_cidr.is_valid_cidr("172.20.130.200/28", 27) to be no
+    expect net_ipv4_cidr.is_valid_cidr("172.20.130.200", 33) to be no
+end
