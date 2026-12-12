@@ -1,0 +1,199 @@
+// Slice 3 hardening: final edge and failure pass.
+//
+// One new edge-case or failure assertion per public function. These focus on
+// shapes not asserted by the earlier suites: mixed-case aliases and integral
+// float palette entries, oversized string controls crossing scan chunks,
+// deeply nested background records, NUL/DEL-only style payloads, blank force
+// switches, integral float RGB triples, reset composition and oversized
+// visible-length measurements. Earlier suites are preserved unchanged.
+
+test "slice3 edge pass colorize accepts mixed-case aliases and float palette entries"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.colorize("x", "BRIGHT-RED") to be esc + "[91mx" + reset
+    expect A.colorize("x", " Dark\u00a0Grey ") to be esc + "[90mx" + reset
+    expect A.colorize("x", "LIGHT_green") to be esc + "[92mx" + reset
+    expect A.colorize("x", 255.0) to be esc + "[38;5;255mx" + reset
+    expect A.colorize("x", -0.0) to be esc + "[38;5;0mx" + reset
+    set caught to no
+    try
+        A.colorize("x", "BRIGHT__")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "slice3 edge pass strip_ansi removes oversized string controls crossing chunks"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set bel to "\u0007"
+    set st to esc + "\\"
+    set payload to "osc-data-"
+    while length(payload) < 260000
+        set payload to payload + payload
+    end
+    set osc to esc + "]0;" + payload + bel
+    set dcs to esc + "P" + payload + st
+    set c1_osc to "\u009d0;" + payload + "\u009c"
+    expect A.strip_ansi("A" + osc + "B") to be "AB"
+    expect A.strip_ansi("A" + dcs + "B") to be "AB"
+    expect A.strip_ansi("A" + c1_osc + "B") to be "AB"
+    expect A.visible_len("A" + osc + "B") to be 2
+    expect A.visible_len("A" + dcs + "B") to be 2
+end
+
+test "slice3 edge pass hex_to_ansi unwraps deeply nested background records"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set fg to esc + "[38;2;170;187;204m"
+    set bg to esc + "[48;2;170;187;204m"
+    set nested to yes
+    set depth to 0
+    while depth < 4000
+        set nested to {background: nested}
+        set depth to depth + 1
+    end
+    expect A.hex_to_ansi("#abc", nested) to be bg
+    set nested to no
+    set depth to 0
+    while depth < 4000
+        set nested to {background: nested}
+        set depth to depth + 1
+    end
+    expect A.hex_to_ansi("#abc", nested) to be fg
+    set bads to ["   ", "\t\n", "\u00a0\u2003"]
+    for each bad in bads
+        set caught to no
+        try
+            A.hex_to_ansi(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "slice3 edge pass style_bold wraps lone ESC DEL and NUL payloads"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.style_bold("\u0000") to be esc + "[1m\u0000" + reset
+    expect A.style_bold("\u001b") to be esc + "[1m\u001b" + reset
+    expect A.style_bold("\u007f") to be esc + "[1m\u007f" + reset
+    expect A.strip_ansi(A.style_bold("\u001b")) to be ""
+    expect A.strip_ansi(A.style_bold("\u007f")) to be "\u007f"
+    set caught to no
+    try
+        A.style_bold([1])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "slice3 edge pass supports_color handles blank force and negative no-color shapes"
+    import cli_ansi_color as A
+    expect A.supports_color({env: {CLICOLOR_FORCE: ""}}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: " \t\n", TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {NO_COLOR: no}}) to be no
+    expect A.supports_color({env: {NO_COLOR: 0}}) to be no
+    expect A.supports_color({env: {FORCE_COLOR: "2"}, is_tty: no}) to be yes
+    expect A.supports_color({env: {TERM: "xterm"}, is_tty: 2}) to be no
+    expect A.supports_color({env: {TERM: "xterm"}, is_tty: 2.0}) to be no
+    set caught to no
+    try
+        A.supports_color([["TERM", "xterm"]])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "slice3 edge pass bold wraps NUL and truncated CSI payloads"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.bold("\u0000") to be esc + "[1m\u0000" + reset
+    expect A.strip_ansi(A.bold("\u0000")) to be "\u0000"
+    expect A.bold("\u001b[") to be esc + "[1m\u001b[" + reset
+    expect A.strip_ansi(A.bold("\u001b[")) to be ""
+    set caught to no
+    try
+        A.bold({text: "x"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "slice3 edge pass dim wraps NUL and DEL payloads"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.dim("\u0000") to be esc + "[2m\u0000" + reset
+    expect A.dim("\u007f") to be esc + "[2m\u007f" + reset
+    expect A.strip_ansi(A.dim("\u0000\u001b[31m")) to be "\u0000"
+    set caught to no
+    try
+        A.dim({text: "x"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "slice3 edge pass fg_rgb accepts integral float triples and rejects text records"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.fg_rgb("x", 1.0, 2.0, 3.0) to be esc + "[38;2;1;2;3mx" + reset
+    expect A.fg_rgb("x", -0.0, 255.0, 128.0) to be esc + "[38;2;0;255;128mx" + reset
+    expect A.fg_rgb("x", {red: 1.0, green: 2.0, blue: 3.0}) to be esc + "[38;2;1;2;3mx" + reset
+    set caught to no
+    try
+        A.fg_rgb("x", {text: "#fff"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        A.fg_rgb("x", " ", 1, 2)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "slice3 edge pass reset stays pure through control-heavy concatenation"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.strip_ansi(A.reset() + "\u009b0m") to be ""
+    expect A.strip_ansi(A.reset() + esc + "\\") to be ""
+    expect A.visible_len(A.reset() + "\u0000" + A.reset()) to be 1
+    expect length(A.reset() + A.reset()) to be 8
+    expect text.index_of(A.reset(), "\u0007") to be nothing
+end
+
+test "slice3 edge pass visible_len handles oversized strings and text records"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set bel to "\u0007"
+    set payload to "visible-"
+    while length(payload) < 260000
+        set payload to payload + payload
+    end
+    expect A.visible_len("A" + esc + "]0;" + payload + bel + "B") to be 2
+    expect A.visible_len("A" + esc + "P" + payload + esc + "\\" + "B") to be 2
+    expect A.visible_len("\u0000" + esc + "[31m\u007f") to be 2
+    set caught to no
+    try
+        A.visible_len({text: "x"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
