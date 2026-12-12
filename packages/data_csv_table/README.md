@@ -168,6 +168,7 @@ rb test tests/data_csv_table_slice3_audit_test.rbl
 rb test tests/data_csv_table_slice3_hardening_extra4_test.rbl
 rb test tests/data_csv_table_slice3_final_test.rbl
 rb test tests/data_csv_table_slice3_mutation_normalization_test.rbl
+rb test tests/data_csv_table_slice3_hardening_extra5_test.rbl
 ```
 
 The canonical source is `src/data_csv_table.rbl`; `src/data_csv_table.rb`
@@ -228,6 +229,10 @@ Slice 3 hardening adds:
 - Final composition coverage for BOM/comment/trim/skip options, quote-all
   escape/comment byte stability, comment-looking raw cells, projection and
   mutation option preservation, and scalar filter/group/fill normalization.
+- Extra5 alias and edge coverage for parse/writer entry points, descriptor
+  probes, constructor header modes, record raggedness, mutation padding and
+  duplicate policy, scalar filter/group normalization, parser option
+  composition, and writer strict-width/comment-quoting failures.
 - A canonical `src/data_csv_table.rbl` mirror registered through the package
   and repository module paths, while the existing `.rb` source stays valid.
 
