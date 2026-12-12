@@ -570,6 +570,30 @@ module web_mime_sniff
         give back no
     end
 
+    to has_malformed_authority_marker(value)
+        set wms_marker to text.index_of(value, "://")
+        if wms_marker is nothing then
+            give back no
+        end
+        if wms_marker is 0 then
+            give back yes
+        end
+        set wms_prefix to lowercase(text.slice(value, 0, wms_marker))
+        set wms_letters to "abcdefghijklmnopqrstuvwxyz"
+        if text.index_of(wms_letters, text.slice(wms_prefix, 0, 1)) is nothing then
+            give back yes
+        end
+        set wms_scheme_chars to "abcdefghijklmnopqrstuvwxyz0123456789+-."
+        set wms_index to 1
+        while wms_index < length(wms_prefix)
+            if text.index_of(wms_scheme_chars, text.slice(wms_prefix, wms_index, 1)) is nothing then
+                give back yes
+            end
+            set wms_index to wms_index + 1
+        end
+        give back no
+    end
+
     to strip_path_parameters(value)
         set wms_semi to text.index_of(value, ";")
         if wms_semi is nothing then
@@ -626,6 +650,9 @@ module web_mime_sniff
             give back ""
         end
         set wms_v to strip_query_and_fragment(wms_v)
+        if has_malformed_authority_marker(wms_v) then
+            give back ""
+        end
         if has_non_path_scheme(wms_v) then
             give back ""
         end
@@ -646,7 +673,7 @@ module web_mime_sniff
         set wms_v to strip_url_authority(wms_v)
         set wms_base to basename(wms_v)
         set wms_base_raw to wms_base
-        set wms_base to strip_path_parameters(wms_base)
+        set wms_base to trim(strip_path_parameters(wms_base))
         if wms_base is not wms_base_raw then
             if text.last_index_of(wms_base, ".") is nothing then
                 give back ""
@@ -689,12 +716,15 @@ module web_mime_sniff
             give back nothing
         end
         set wms_v to strip_query_and_fragment(wms_v)
+        if has_malformed_authority_marker(wms_v) then
+            give back nothing
+        end
         if has_non_path_scheme(wms_v) then
             give back nothing
         end
         set wms_v to strip_url_authority(wms_v)
         set wms_base to basename(wms_v)
-        set wms_base to strip_path_parameters(wms_base)
+        set wms_base to trim(strip_path_parameters(wms_base))
         if wms_base is "" or wms_base is "." or wms_base is ".." then
             give back nothing
         end

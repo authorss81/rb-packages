@@ -12,7 +12,10 @@
 - Added edge-control hardening: C0 controls are checked before whitespace trimming, so CR, LF, CRLF, vertical tab, form feed, NUL, and DEL can no longer hide at the leading or trailing edge of an extension, path, or media type. Ordinary surrounding space, non-breaking space, and horizontal tab still trim; interior horizontal tab remains valid only as RFC 9110 optional whitespace in media types.
 - Added `tests/web_mime_sniff_slice3_trim_injection_test.rbl` covering edge line-break/header-injection shapes, CRLF smuggling, preserved whitespace trimming, and interior-control regressions.
 - Updated the two legacy edge expectations that previously accepted a trailing LF in extension/media lookups so they now fail closed with the rest of the C0 edge rules.
-- Verified: `rb test` on all package test files via `ops-core/verify.sh web_mime_sniff target-repo` → PASS (11 test files, 100 tests, 0 failed).
+- Added final edge hardening for malformed authority markers: values whose `://` prefix is empty or not an RFC 3986 scheme token (for example `://host/file.txt`, `1http://host/file.txt`, `a_b://host/file.txt`) now fail closed in both extension and path helpers. Valid hierarchical schemes (`http://`, `git+ssh://`, `file:///`) and Windows drive paths are unchanged.
+- Matrix/path parameters may now carry ordinary whitespace before the semicolon (`file.txt ;v=1`), which is trimmed after parameter stripping. Interior tabs and other controls still fail closed.
+- Added `tests/web_mime_sniff_slice3_final_hardening_test.rbl` covering malformed authority markers, spaced matrix parameters, vendor media subtype tokens, and structured suffix casing across all four public helpers.
+- Verified: `rb test` on all package test files via `ops-core/verify.sh web_mime_sniff .` → PASS (13 test files, 111 tests, 0 failed).
 
 ## Status
 

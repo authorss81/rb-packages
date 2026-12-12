@@ -163,12 +163,13 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_web_formats_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_unicode_controls_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_schemes_params_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_trim_injection_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_final_hardening_test.rbl
 ```
 
 The original `.rb` test remains supported and is mirrored byte-for-byte by the
 canonical `.rbl` nominal suite. New Slice 3 tests use the canonical `.rbl`
 extension and cover edge cases, additional real-world URL/header shapes,
 malformed input, RFC-style specification compliance, deterministic bounded
-stress sweeps, Unicode control rejection, web payload formats, and opaque URI
-scheme/matrix-parameter boundaries. See `docs/ledger/web_mime_sniff.md` for the
-hardening notes.
+stress sweeps, Unicode control rejection, web payload formats, opaque URI
+scheme/matrix-parameter boundaries, malformed authority markers, and spaced
+matrix parameters. See `docs/ledger/web_mime_sniff.md` for the hardening notes.
