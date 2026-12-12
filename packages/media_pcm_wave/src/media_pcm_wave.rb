@@ -188,18 +188,21 @@ module media_pcm_wave
 
     to _mpw_wrap01(value)
         set mpw_w_value to _mpw_number(value, "value")
-        set mpw_w_wrapped to mpw_w_value - math.floor(mpw_w_value)
+        set mpw_w_lower to math.floor(mpw_w_value)
+        set mpw_w_wrapped to mpw_w_value - mpw_w_lower
         if mpw_w_wrapped < 0 then
             set mpw_w_wrapped to mpw_w_wrapped + 1
         end
-        if mpw_w_wrapped >= 1 then
-            if mpw_w_value < 0 then
+        if mpw_w_value < 0 then
+            if mpw_w_wrapped >= 1 then
                 give back MPW_NEXT_BELOW_ONE
             end
-            set mpw_w_wrapped to 0
+            if mpw_w_wrapped is 0 and mpw_w_value is not mpw_w_lower then
+                give back MPW_NEXT_BELOW_ONE
+            end
         end
-        if mpw_w_wrapped is 0 and mpw_w_value < 0 and mpw_w_value is not math.floor(mpw_w_value) then
-            give back MPW_NEXT_BELOW_ONE
+        if mpw_w_wrapped >= 1 then
+            set mpw_w_wrapped to 0
         end
         give back mpw_w_wrapped
     end
