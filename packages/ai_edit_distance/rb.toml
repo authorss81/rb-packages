@@ -5,5 +5,6 @@ description = "Pure Redblue string distance metrics for fuzzy search: Levenshtei
 license = "MIT"
 concept_id = 'ai_ai_edit_distance'
 authors = ["authorss81"]
-entry = "src/ai_edit_distance.rb"
+main = "src/ai_edit_distance.rbl"
+entry = "src/ai_edit_distance.rbl"
 attribution = "Port of the distance metric conventions from strsim-rs (MIT, https://github.com/danielstjules/strsim-rs): levenshtein, unrestricted damerau_levenshtein, jaro_winkler, hamming, and normalized distances."
