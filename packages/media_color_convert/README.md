@@ -168,11 +168,6 @@ rb test tests/media_color_convert_slice3_hardening2_test.rbl
 rb test tests/media_color_convert_slice3_final_test.rbl
 rb test tests/media_color_convert_slice3_hardening3_test.rbl
 rb test tests/media_color_convert_slice3_hardening4_test.rbl
-rb test tests/media_color_convert_slice3_per_function_edge_test.rbl
-rb test tests/media_color_convert_slice3_edge_contract_test.rbl
-rb test tests/media_color_convert_slice3_hardening5_test.rbl
-rb test tests/media_color_convert_slice3_hardening6_test.rbl
-rb test tests/media_color_convert_slice3_requeue_edge_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -215,36 +210,3 @@ position, whole-float RGB list equivalence, null short-component precedence
 failures, malformed-extra tolerance, complete short-RGB precedence over
 conflicting HSL fields, near-black contrast bounds, and partial short-field to
 long-alias fallback behavior for the validators.
-The 9 per-function edge tests add Unicode-whitespace trimming with embedded
-zero-width/control rejection, exhaustive 256-gray neutrality and HSL
-record-fallback boundaries, validation at zero/full lightness, all-256-channel
-hex encoding per position, per-nibble sRGB luminance coefficients,
-identical-color contrast identity plus a primary symmetry matrix, punctuation
-and control injection at every hex digit, HSL list/record classification
-distinctions, and extreme-lightness HSL validator coverage.
-The 9 Slice 3 contract tests add byte-order-mark rejection, exact output
-record key/channel shape checks, malformed HSL-record failure paths for
-`rgb_to_hex`, `relative_luminance`, and `contrast_ratio`, short-field
-precedence failures, hue-range guarantees, long-alias numeric-string
-rejection, and form-independent luminance/contrast equivalence.
-The 9 hardening5 tests add ASCII CRLF/tab/form-feed hex padding with interior
-control rejection, signed-zero and full-turn RGB-to-HSL normalization, hues
-immediately adjacent to a full turn, full-turn/alias HSL records across every
-formatter and WCAG API, exact identity contrast for wrapped equivalents,
-presence/absence of ASCII control characters in hex validation, signed-zero
-`is_color` classification vs. positional-HSL rejection, and wrapped/alias HSL
-validator boundary overflow.
-The 9 hardening6 tests add non-text/container rejection for `hex_to_rgb`,
-boolean/single-scalar/partial-arity failure paths for `rgb_to_hsl` and
-`hsl_to_rgb`, bare uppercase `0X` normalization across parsing, formatting,
-luminance, and validation, RGB-list forms for `relative_luminance` and
-`contrast_ratio`, missing/invalid second-argument contrast rejection, total
-`is_hex_color` behavior on containers, and boolean/scalar rejection for the
-color and HSL predicates alongside negative-fractional hue wrapping.
-The 9 requeue edge tests add U+3000/U+2029 hex padding with wedged-separator
-and crossed-uppercase-prefix rejection, whole-float long-alias fallback for
-`rgb_to_hsl`, partial-long-alias versus invalid-short-trio handling for
-`hsl_to_rgb`, long-RGB-over-short-HSL precedence for `rgb_to_hex` and
-`relative_luminance`, alias-precedence contrast with uppercase-operand
-rejection, alias-group fallback classification for `is_color` and
-`is_hsl_color`, and exotic-whitespace totals for `is_hex_color`.

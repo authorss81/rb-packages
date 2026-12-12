@@ -190,70 +190,16 @@ Added `tests/ai_kmeans_slice3_per_function_gap_test.rbl` — 13 tests covering:
 - `silhouette_nearest` selecting from the second of exactly two centroids and
   rejecting `nothing` plus empty centroid vectors
 
-Added `tests/ai_kmeans_slice3_requeue5_edge_test.rbl` — 9 tests covering one
-new edge or failure path per public function:
-
-- `euclidean_dist` immediately on both sides of the `1.0e150` and `1.0e-150`
-  scaling thresholds, keeping finite norms without overflow or underflow
-- `assign_cluster` distinguishing threshold-scale centroids and resolving
-  signed-zero ties to the lowest index
-- `assign_cluster_reversed` rejecting a record centroid container and a scalar
-  point while accepting signed-zero centroids
-- `assign_clusters` rejecting record containers for both the point set and the
-  centroid list, then labeling a valid set
-- `compute_centroids` rejecting record and scalar previous-centroid values in
-  the explicit-`k` fourth slot, then honoring a valid previous list
-- `inertia` ignoring an unused extreme finite centroid and a leading cluster gap,
-  plus rejecting a record assignments container
-- `kmeans_fit` accepting the maximum finite tolerance and converging in one
-  iteration with a finite inertia
-- `predict` handling a one-centroid signed-zero model and rejecting a flat
-  record alias list
-- `silhouette_nearest` selecting a subnormal nearest other centroid from a
-  middle own index and rejecting a record centroid vector
-
-Added `tests/ai_kmeans_slice3_requeue6_edge_test.rbl` — 9 tests covering one
-new malformed-input or boundary path per public function:
-
-- `euclidean_dist` rejects a NaN coordinate in the second vector and returns zero
-  for signed-zero-only differences
-- `assign_cluster` validates a boolean coordinate in a later centroid after an
-  otherwise usable first centroid
-- `assign_cluster_reversed` rejects a nested point coordinate after valid
-  centroids
-- `assign_clusters` rejects a nested point vector in a later data-set position
-- `compute_centroids` rejects a boolean coordinate in a later point
-- `inertia` rejects a nested assignment entry and a nested point
-- `kmeans_fit` rejects boolean explicit centroids and accepts the maximum safe
-  whole-number iteration bound with stable centroids
-- `predict` rejects a boolean `centroids` field before a valid later alias
-- `silhouette_nearest` rejects a nested point coordinate and a boolean later
-  centroid
-
-All nine new cases pass against the existing hardened source, so no source change
-was required in this requeue. The legacy `.rb` test mirror
-`tests/ai_kmeans_test.rb` is also preserved and passes. No existing test or
-source behavior was changed in this requeue.
-
-Added `tests/ai_kmeans_slice3_requeue7_per_function_test.rbl`,
-`tests/ai_kmeans_slice3_requeue8_edge_test.rbl`, and
-`tests/ai_kmeans_slice3_requeue9_edge_test.rbl` — nine additional per-function
-boundary cases each. Requeue 9 adds safe-integer Euclidean diagonals,
-point/centroid input immutability for assignment APIs, an overlong previous
-centroid list in inferred-k form, unused empty inertia centroids, `k` exactly at
-and above the safe whole-number ceiling, an empty model centroid vector for
-`predict`, and a lowest-other-centroid search below a middle silhouette own
-index. All pass against the existing hardened source; no source behavior was
-changed.
+The legacy `.rb` test mirror `tests/ai_kmeans_test.rb` is also preserved and
+passes.
 
 ## Verification
 
-- `rb test` on all 27 `.rbl` test files: 379/379 passing, exit 0.
-- `rb test packages/ai_kmeans/tests/ai_kmeans_test.rb`: 80/80 passing, exit 0.
-- `rb lint` passes for the canonical source, legacy source mirror, and the new
-  test file.
-- `ops-core/verify.sh` is not present in this workspace checkout; package-level
-  verification was performed with `rb test` and `rb lint`.
+- `bash ops-core/verify.sh ai_kmeans target-repo`: exit 0,
+  `[PASS] Package 'ai_kmeans' passed delta verification (16 test file(s))`.
+- `rb test` on the fifteen `.rbl` test files: 265/265 passing.
+- `rb lint` passes for the canonical source, legacy source mirror, and both new
+  test files.
 
 No `[BLOCKED_BY_CORE]` items were encountered. The package never edits the
 shared `docs/OUT_OF_SCOPE_FINDINGS_LEDGER.md`.

@@ -203,34 +203,6 @@ module data_ini_config
         end
         give back yes
     end
-    to _ini_canonical_field_count(config)
-        set count to 0
-        for each field in ["order", "root", "sections"]
-            if field is in keys(config) then
-                set count to count + 1
-            end
-        end
-        give back count
-    end
-    to _ini_assert_canonical_shape(config)
-        if not is_record(config) then
-            give back nothing
-        end
-        set names to keys(config)
-        if not ("kind" is in names) then
-            give back nothing
-        end
-        if collections.field(config, "kind") is not INI_KIND then
-            give back nothing
-        end
-        if _ini_canonical_field_count(config) < 2 then
-            give back nothing
-        end
-        if not _ini_is_config(config) then
-            _ini_fail("malformed ini config: expected list order and record root/sections")
-        end
-        give back nothing
-    end
     to _ini_from_plain_record(_ini_fpr_config)
         set _ini_fpr_root to _ini_empty_record()
         set _ini_fpr_order to []
@@ -747,17 +719,10 @@ module data_ini_config
                     end
                     set dotted_cursor to 0
                     set dotted_remaining to dotted_source
-                    set dotted_start to 0
-                    if starts_with(dotted_source, ".") then
-                        set dotted_start to 1
-                    end
                     while text.index_of(dotted_remaining, ".") is not nothing
                         set dotted_offset to text.index_of(dotted_remaining, ".")
                         set dotted_index to dotted_cursor + dotted_offset
-                        set dotted_section to ""
-                        if dotted_index > dotted_start then
-                            set dotted_section to text.slice(dotted_source, dotted_start, dotted_index - dotted_start)
-                        end
+                        set dotted_section to text.slice(dotted_source, 0, dotted_index)
                         set dotted_key to text.slice(dotted_source, dotted_index + 1, length(dotted_source) - dotted_index - 1)
                         set dotted to _ini_lookup_value(config, dotted_section, dotted_key)
                         if dotted.found is yes then
@@ -802,17 +767,10 @@ module data_ini_config
             if is_text(dotted_source) then
                 set dotted_cursor to 0
                 set dotted_remaining to dotted_source
-                set dotted_start to 0
-                if starts_with(dotted_source, ".") then
-                    set dotted_start to 1
-                end
                 while text.index_of(dotted_remaining, ".") is not nothing
                     set dotted_offset to text.index_of(dotted_remaining, ".")
                     set dotted_index to dotted_cursor + dotted_offset
-                    set dotted_section to ""
-                    if dotted_index > dotted_start then
-                        set dotted_section to text.slice(dotted_source, dotted_start, dotted_index - dotted_start)
-                    end
+                    set dotted_section to text.slice(dotted_source, 0, dotted_index)
                     set dotted_key to text.slice(dotted_source, dotted_index + 1, length(dotted_source) - dotted_index - 1)
                     if _ini_lookup_value(config, dotted_section, dotted_key).found is yes then
                         give back yes
@@ -895,13 +853,7 @@ module data_ini_config
         if not is_record(config) then
             _ini_fail("set_key expects an ini config")
         end
-        _ini_assert_canonical_shape(config)
         set config to _ini_as_config(config)
-        if "options" is in keys(config) then
-            if not is_record(collections.field(config, "options")) then
-                _ini_fail("config options must be a record")
-            end
-        end
         set target_section to section
         set target_key to key
         set target_value to value
@@ -964,7 +916,6 @@ module data_ini_config
         if not is_record(config) then
             _ini_fail("set_key expects an ini config")
         end
-        _ini_assert_canonical_shape(config)
         set config to _ini_as_config(config)
         if value is nothing and key is not nothing then
             if not is_text(key) then
@@ -1034,26 +985,6 @@ module data_ini_config
         end
         give back _ini_encode_text(to_text(value), settings)
     end
-    to _ini_whitespace_delimiter(delimiter)
-        if delimiter is " " then
-            give back yes
-        end
-        if delimiter is "\t" then
-            give back yes
-        end
-        if text.trim(delimiter) is "" then
-            give back yes
-        end
-        give back no
-    end
-    to _ini_non_whitespace_delimiter(delimiters)
-        for each _ini_nwd_candidate in delimiters
-            if _ini_whitespace_delimiter(_ini_nwd_candidate) is no then
-                give back _ini_nwd_candidate
-            end
-        end
-        give back nothing
-    end
     to _ini_render_pair(key, value, delimiter, delimiters, comment_prefixes, settings)
         _ini_validate_output_key(key, delimiters, comment_prefixes)
         if value is nothing then
@@ -1066,36 +997,12 @@ module data_ini_config
             end
             give back key
         end
-        set _ini_rp_delimiter to delimiter
-        set _ini_rp_value to _ini_value_text(value, settings)
-        if is_text(value) then
-            if _ini_rp_value is "" then
-                if _ini_whitespace_delimiter(_ini_rp_delimiter) then
-                    if _ini_option(settings, "strip_quotes", no) is yes then
-                        set _ini_rp_value to "\"\""
-                    else
-                        set _ini_rp_alternative to _ini_non_whitespace_delimiter(delimiters)
-                        if _ini_rp_alternative is nothing then
-                            _ini_fail("cannot serialize an empty value with a whitespace delimiter")
-                        end
-                        set _ini_rp_delimiter to _ini_rp_alternative
-                    end
-                end
-            end
-        end
-        set _ini_rp_separator to " " + _ini_rp_delimiter + " "
-        if _ini_index_of(delimiters, " ") is not -1 then
-            if _ini_rp_delimiter is not " " then
-                set _ini_rp_separator to _ini_rp_delimiter
-            end
-        end
-        give back key + _ini_rp_separator + _ini_rp_value
+        give back key + " " + delimiter + " " + _ini_value_text(value, settings)
     end
     to stringify(config)
         if not is_record(config) then
             _ini_fail("stringify expects an ini config")
         end
-        _ini_assert_canonical_shape(config)
         set config to _ini_as_config(config)
         if "options" is in keys(config) then
             if not is_record(collections.field(config, "options")) then
@@ -1134,11 +1041,7 @@ module data_ini_config
         if length(lines) is 0 then
             give back ""
         end
-        set rendered to text.join(lines, "\n") + "\n"
-        if starts_with(rendered, INI_BOM) then
-            set rendered to INI_BOM + rendered
-        end
-        give back rendered
+        give back text.join(lines, "\n") + "\n"
     end
     export parse_ini, get_key, set_key, set_root_key, set_no_value, sections, stringify, has_key, section_keys
 end

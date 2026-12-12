@@ -63,8 +63,6 @@ module cli_ansi_color
         gray: 90,
         grey: 90,
         bright_black: 90,
-        bright_gray: 90,
-        bright_grey: 90,
         bright_red: 91,
         bright_green: 92,
         bright_yellow: 93,
@@ -74,8 +72,6 @@ module cli_ansi_color
         bright_cyan: 96,
         bright_white: 97,
         light_black: 90,
-        light_gray: 90,
-        light_grey: 90,
         light_red: 91,
         light_green: 92,
         light_yellow: 93,
@@ -148,40 +144,32 @@ module cli_ansi_color
     end
 
     to _background_flag(cfc_bf_value)
-        // Unwrap nested {background: ...} records iteratively so hostile or
-        // deeply generated option trees cannot exhaust the call stack.
-        set cfc_bf_current to cfc_bf_value
-        set cfc_bf_depth to 0
-        while is_record(cfc_bf_current)
-            if cfc_bf_depth > 100000 then
-                _fail("background option nesting is too deep")
-            end
-            if not _has_field(cfc_bf_current, "background") then
-                give back no
-            end
-            set cfc_bf_current to _field(cfc_bf_current, "background", nothing)
-            set cfc_bf_depth to cfc_bf_depth + 1
-        end
-        if cfc_bf_current is nothing then
+        if cfc_bf_value is nothing then
             give back no
         end
-        if cfc_bf_current is yes then
+        if cfc_bf_value is yes then
             give back yes
         end
-        if cfc_bf_current is no then
+        if cfc_bf_value is no then
             give back no
         end
-        if is_number(cfc_bf_current) then
-            if cfc_bf_current is 1 then
+        if is_record(cfc_bf_value) then
+            if not _has_field(cfc_bf_value, "background") then
+                give back no
+            end
+            give back _background_flag(_field(cfc_bf_value, "background", nothing))
+        end
+        if is_number(cfc_bf_value) then
+            if cfc_bf_value is 1 then
                 give back yes
             end
-            if cfc_bf_current is 0 then
+            if cfc_bf_value is 0 then
                 give back no
             end
             _fail("background option must be yes/no, 0/1, a text switch, or a record")
         end
-        if is_text(cfc_bf_current) then
-            set cfc_bf_word to text.lowercase(text.trim(cfc_bf_current))
+        if is_text(cfc_bf_value) then
+            set cfc_bf_word to text.lowercase(text.trim(cfc_bf_value))
             if cfc_bf_word is "bg" or cfc_bf_word is "background" or cfc_bf_word is "back" or cfc_bf_word is "yes" or cfc_bf_word is "true" or cfc_bf_word is "1" or cfc_bf_word is "on" then
                 give back yes
             end
@@ -223,10 +211,6 @@ module cli_ansi_color
         end
         if cfc_ch_value < 0 or cfc_ch_value > 255 then
             _fail(cfc_ch_label + " must be between 0 and 255")
-        end
-        // Normalise negative zero so generated SGR codes never contain "-0".
-        if cfc_ch_value is 0 then
-            give back 0
         end
         give back cfc_ch_value
     end

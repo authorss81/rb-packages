@@ -2,8 +2,6 @@ module media_ppm_raster
     constant HEX_DIGITS to "0123456789abcdef"
     constant MAX_PIXELS to 1000000
     constant MAX_COORDINATE to 16777216
-    constant MAX_LINE_PRODUCT to 9007199254740992
-    constant MAX_LINE_SPAN to 33554432
     constant MAX_DIMENSION to 1000000
     constant MAX_BUFFERS to 4096
     constant MAX_BATCH_ENTRIES to 1000000
@@ -238,14 +236,10 @@ module media_ppm_raster
             _mpr_fail("repeat count must be at most " + to_text(MAX_REPEAT_COUNT))
         end
         set mpr_values_length to length(values)
-        if count is 0 or mpr_values_length is 0 then
-            give back []
-        end
-        if mpr_values_length > MAX_REPEAT_ELEMENTS then
-            _mpr_fail("repeated source must contain at most " + to_text(MAX_REPEAT_ELEMENTS) + " values")
-        end
-        if count > math.floor(MAX_REPEAT_ELEMENTS / mpr_values_length) then
-            _mpr_fail("repeated result must contain at most " + to_text(MAX_REPEAT_ELEMENTS) + " values")
+        if mpr_values_length > 0 then
+            if count > math.floor(MAX_REPEAT_ELEMENTS / mpr_values_length) then
+                _mpr_fail("repeated result must contain at most " + to_text(MAX_REPEAT_ELEMENTS) + " values")
+            end
         end
         set mpr_repeated to []
         set mpr_block to values
@@ -508,58 +502,19 @@ module media_ppm_raster
         set mpr_buffer.pixels to chain(mpr_out, mpr_suffix)
         give back _mpr_save(mpr_buffer)
     end
-    to _mpr_line_offset(major, minor, step)
-        if not _mpr_is_whole(major) then
-            _mpr_fail("line major span must be a non-negative whole number")
-        end
-        if not _mpr_is_whole(minor) then
-            _mpr_fail("line minor span must be a non-negative whole number")
-        end
-        if not _mpr_is_whole(step) then
-            _mpr_fail("line step must be a non-negative whole number")
-        end
-        if major < 0 then
-            _mpr_fail("line major span must be a non-negative whole number")
-        end
-        if minor < 0 then
-            _mpr_fail("line minor span must be a non-negative whole number")
-        end
-        if step < 0 then
-            _mpr_fail("line step must be a non-negative whole number")
-        end
-        if major > MAX_LINE_SPAN then
-            _mpr_fail("line span is too large for exact integer interpolation")
-        end
-        if minor > MAX_LINE_SPAN then
-            _mpr_fail("line span is too large for exact integer interpolation")
-        end
-        if step > MAX_LINE_SPAN then
-            _mpr_fail("line span is too large for exact integer interpolation")
-        end
-        if major <= 0 then
-            give back 0
-        end
-        if minor <= 0 then
-            give back 0
-        end
-        if step > math.floor((MAX_LINE_PRODUCT - major) / (2 * minor)) then
-            _mpr_fail("line span is too large for exact integer interpolation")
-        end
-        give back math.floor((2 * minor * step + major - 1) / (2 * major))
-    end
     to _mpr_line_point(x0, y0, dx, dy, sx, sy, x_major, step)
         if x_major is yes then
             set mpr_px to x0 + sx * step
             set mpr_py to y0
             if dx > 0 then
-                set mpr_py to y0 + sy * _mpr_line_offset(dx, dy, step)
+                set mpr_py to y0 + sy * math.floor((2 * dy * step + dx - 1) / (2 * dx))
             end
             give back {x: mpr_px, y: mpr_py}
         end
         set mpr_py to y0 + sy * step
         set mpr_px to x0
         if dy > 0 then
-            set mpr_px to x0 + sx * _mpr_line_offset(dy, dx, step)
+            set mpr_px to x0 + sx * math.floor((2 * dx * step + dy - 1) / (2 * dy))
         end
         give back {x: mpr_px, y: mpr_py}
     end

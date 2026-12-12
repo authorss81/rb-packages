@@ -259,7 +259,7 @@ module net_uri_parse
     to utf8_code_point_at(data, index)
         set nup_utf8_b0 to data[index]
         if nup_utf8_b0 is less than 128 then
-            give back [nup_utf8_b0, index + 1, yes]
+            give back [nup_utf8_b0, index + 1]
         end
         set nup_utf8_needed to 0
         set nup_utf8_code_point to 0
@@ -273,35 +273,23 @@ module net_uri_parse
             set nup_utf8_needed to 4
             set nup_utf8_code_point to nup_utf8_b0 - 240
         else
-            give back [65533, index + 1, no]
+            give back [65533, index + 1]
         end
         set nup_utf8_index to index + 1
         set nup_utf8_seen to 1
         while nup_utf8_seen is less than nup_utf8_needed
             if nup_utf8_index is greater than or equal to length(data) then
-                give back [65533, length(data), no]
+                give back [65533, length(data)]
             end
             set nup_utf8_byte to data[nup_utf8_index]
             if nup_utf8_byte is less than 128 or nup_utf8_byte is greater than 191 then
-                give back [65533, index + 1, no]
+                give back [65533, index + 1]
             end
             set nup_utf8_code_point to nup_utf8_code_point * 64 + nup_utf8_byte - 128
             set nup_utf8_index to nup_utf8_index + 1
             set nup_utf8_seen to nup_utf8_seen + 1
         end
-        if nup_utf8_needed is 3 and nup_utf8_code_point is less than 2048 then
-            give back [65533, nup_utf8_index, no]
-        end
-        if nup_utf8_needed is 4 and nup_utf8_code_point is less than 65536 then
-            give back [65533, nup_utf8_index, no]
-        end
-        if nup_utf8_code_point is greater than or equal to 55296 and nup_utf8_code_point is less than or equal to 57343 then
-            give back [65533, nup_utf8_index, no]
-        end
-        if nup_utf8_code_point is greater than 1114111 then
-            give back [65533, nup_utf8_index, no]
-        end
-        give back [nup_utf8_code_point, nup_utf8_index, yes]
+        give back [nup_utf8_code_point, nup_utf8_index]
     end
 
     to validate_percent_encoding(value, component)
@@ -325,18 +313,9 @@ module net_uri_parse
                 if is_forbidden_ascii_byte(nup_vpe_byte, component) then
                     refuse("invalid character in " + component)
                 end
-                if component is "userinfo" and (nup_vpe_byte is 47 or nup_vpe_byte is 63) then
-                    refuse("invalid character in " + component)
-                end
-                if component is "path" and nup_vpe_byte is 63 then
-                    refuse("invalid character in " + component)
-                end
                 set nup_vpe_index to nup_vpe_index + 1
             else
                 set nup_vpe_decoded to utf8_code_point_at(nup_vpe_data, nup_vpe_index)
-                if nup_vpe_decoded[2] is no then
-                    refuse("invalid UTF-8 in " + component)
-                end
                 if is_forbidden_code_point(nup_vpe_decoded[0]) then
                     refuse("invalid character in " + component)
                 end
@@ -659,9 +638,6 @@ module net_uri_parse
             if nup_vh_close is nothing then
                 refuse("an IPv6 host needs a closing ']'")
             end
-            if nup_vh_close is not length(host) - 1 then
-                refuse("unexpected text after an IPv6 host")
-            end
             set nup_vh_interior to text.slice(host, 1, nup_vh_close - 1)
             if nup_vh_interior is "" then
                 refuse("an IPv6 host literal cannot be empty")
@@ -846,15 +822,6 @@ module net_uri_parse
                 set nup_np_output to []
             end
         end
-        if relative is yes and absolute is no and length(nup_np_output) is greater than 0 then
-            if nup_np_output[0] is "" then
-                set nup_np_guarded to ["."]
-                for each nup_np_guard_item in nup_np_output
-                    append("nup_np_guarded", nup_np_guard_item)
-                end
-                set nup_np_output to nup_np_guarded
-            end
-        end
         give back join(nup_np_output, "/")
     end
 
@@ -998,70 +965,6 @@ module net_uri_parse
         set nup_fmt_query to parts.query
         set nup_fmt_fragment to parts.fragment
 
-        if nup_fmt_scheme is not nothing and not is_text(nup_fmt_scheme) then
-            refuse("scheme must be text in URI record")
-        end
-        if nup_fmt_authority is not nothing and not is_text(nup_fmt_authority) then
-            refuse("authority must be text in URI record")
-        end
-        if nup_fmt_userinfo is not nothing and not is_text(nup_fmt_userinfo) then
-            refuse("userinfo must be text in URI record")
-        end
-        if nup_fmt_username is not nothing and not is_text(nup_fmt_username) then
-            refuse("username must be text in URI record")
-        end
-        if nup_fmt_password is not nothing and not is_text(nup_fmt_password) then
-            refuse("password must be text in URI record")
-        end
-        if nup_fmt_host is not nothing and not is_text(nup_fmt_host) then
-            refuse("host must be text in URI record")
-        end
-        if nup_fmt_path is not nothing and not is_text(nup_fmt_path) then
-            refuse("path must be text in URI record")
-        end
-        if nup_fmt_query is not nothing and not is_text(nup_fmt_query) then
-            refuse("query must be text in URI record")
-        end
-        if nup_fmt_fragment is not nothing and not is_text(nup_fmt_fragment) then
-            refuse("fragment must be text in URI record")
-        end
-
-        if nup_fmt_userinfo is not nothing then
-            validate_percent_encoding(nup_fmt_userinfo, "userinfo")
-        end
-        if nup_fmt_username is not nothing then
-            validate_percent_encoding(nup_fmt_username, "userinfo")
-        end
-        if nup_fmt_password is not nothing then
-            validate_percent_encoding(nup_fmt_password, "userinfo")
-        end
-        if nup_fmt_host is not nothing then
-            validate_host(nup_fmt_host)
-        end
-        if nup_fmt_path is not nothing then
-            validate_percent_encoding(nup_fmt_path, "path")
-        end
-        if nup_fmt_query is not nothing then
-            validate_percent_encoding(nup_fmt_query, "query")
-        end
-        if nup_fmt_fragment is not nothing then
-            validate_percent_encoding(nup_fmt_fragment, "fragment")
-        end
-
-        if nup_fmt_scheme is not nothing and to_text(nup_fmt_scheme) is not "" then
-            if not is_scheme(to_text(nup_fmt_scheme)) then
-                refuse("invalid scheme in URI record")
-            end
-        end
-
-        if nup_fmt_port is not nothing then
-            set nup_fmt_port_text to to_text(nup_fmt_port)
-            if nup_fmt_port_text is "" then
-                refuse("port cannot be empty")
-            end
-            parse_port(nup_fmt_port_text)
-        end
-
         set nup_fmt_output to ""
 
         set nup_fmt_has_scheme to no
@@ -1100,10 +1003,8 @@ module net_uri_parse
 
         if nup_fmt_path is not nothing then
             set nup_fmt_path_text to to_text(nup_fmt_path)
-            if nup_fmt_authority is nothing and nup_fmt_has_authority_parts is no then
+            if nup_fmt_authority is nothing then
                 set nup_fmt_path_text to protect_path_from_authority(nup_fmt_path_text, nup_fmt_has_scheme)
-            else if nup_fmt_path_text is not "" and not starts_with(nup_fmt_path_text, "/") then
-                set nup_fmt_path_text to "/" + nup_fmt_path_text
             end
             set nup_fmt_output to nup_fmt_output + nup_fmt_path_text
         end
@@ -1258,33 +1159,6 @@ module net_uri_parse
         give back collections.namedtuple(nup_record_names, nup_record_values)
     end
 
-    to validate_query_raw(value)
-        set nup_vqr_data to bytes.from_text(value)
-        set nup_vqr_index to 0
-        set nup_vqr_total to length(nup_vqr_data)
-        while nup_vqr_index is less than nup_vqr_total
-            set nup_vqr_byte to nup_vqr_data[nup_vqr_index]
-            if nup_vqr_byte is less than 32 or nup_vqr_byte is 32 or nup_vqr_byte is 127 then
-                refuse("invalid raw character in query")
-            else if nup_vqr_byte is less than 128 then
-                if nup_vqr_byte is not 35 and is_forbidden_ascii_byte(nup_vqr_byte, "query") then
-                    refuse("invalid raw character in query")
-                end
-                set nup_vqr_index to nup_vqr_index + 1
-            else
-                set nup_vqr_decoded to utf8_code_point_at(nup_vqr_data, nup_vqr_index)
-                if nup_vqr_decoded[2] is no then
-                    refuse("invalid UTF-8 in query")
-                end
-                if is_forbidden_code_point(nup_vqr_decoded[0]) then
-                    refuse("invalid character in query")
-                end
-                set nup_vqr_index to nup_vqr_decoded[1]
-            end
-        end
-        give back value
-    end
-
     to query_pairs(query)
         if query is nothing then
             give back []
@@ -1292,7 +1166,6 @@ module net_uri_parse
         if not is_text(query) then
             refuse("query_pairs expects a text query string")
         end
-        validate_query_raw(query)
 
         set nup_qp_text to query
         if starts_with(nup_qp_text, "?") then

@@ -205,11 +205,6 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_matrix_test.rb
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_ascii_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_trailing_bits_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue_test.rbl
-rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue4_test.rbl
-rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue5_test.rbl
-rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue6_test.rbl
-rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue7_test.rbl
-rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue8_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -257,8 +252,4 @@ padding-only and misplaced-padding rejection across all codecs, validator
 totality on non-text values, malformed elements for every padded encoder and
 long-form alias, trimming and type failures for hexadecimal styles, canonical
 trailing-bit checks through aliases, single-byte non-UTF-8 round trips, Base32
-case folding, and Unicode-lookalike/NUL rejection. The slice3 requeue 6 file
-adds a per-function single-byte 0x80 case: default decoders must return a byte
-list while explicit text mode fails, padded aliases and singular byte/list mode
-spellings are pinned, wrong padding counts are rejected, and every encoder
-rejects nested or non-text containers.
+case folding, and Unicode-lookalike/NUL rejection.

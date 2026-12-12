@@ -77,22 +77,6 @@ The new tests lock these behaviors down rather than altering them.
   - neutral-gray HSL invariants (zero hue/saturation, exact lightness,
     HSL/hex/RGB round trips);
   - exhaustive 256-gray hex and HSL round trips.
-- `tests/media_color_convert_slice3_gap3_test.rbl` — 9 additional per-function
-  edge tests:
-  - crossed/duplicated hex prefixes (`#0X`, trailing `#`, `##`) and
-    heavy whitespace padding;
-  - textual/boolean RGB record channels rejected while whole-float forms pass;
-  - textual/boolean HSL components rejected across positional, list, short,
-    and long-alias forms;
-  - RGB-to-hex extra-key precedence plus text/boolean and fractional rejection;
-  - relative luminance rejecting text/boolean channels while accepting padded
-    uppercase hex and float channels;
-  - contrast identity for shorthand/expanded, prefixed, and HSL-equivalent
-    forms plus malformed operands;
-  - validator container safety and padded-hex acceptance;
-  - whole-float triples accepted by `is_color` in every documented form;
-  - signed-zero/whole-float `is_hsl_color` acceptance with malformed extras
-    rejected.
 
 ## Verification
 
@@ -100,7 +84,6 @@ The new tests lock these behaviors down rather than altering them.
 - `rb test tests/media_color_convert_hardening_test.rbl`: 14/14 passing.
 - `rb test tests/media_color_convert_stress_test.rbl`: 5/5 passing.
 - `rb test tests/media_color_convert_edge_test.rbl`: 6/6 passing.
-- `rb test tests/media_color_convert_slice3_gap3_test.rbl`: 9/9 passing.
 - `rb lint` passes for the source and all test files.
 - `bash ops-core/verify.sh media_color_convert <target-repo>`: exit 0,
   `[PASS] Package 'media_color_convert' passed delta verification`.

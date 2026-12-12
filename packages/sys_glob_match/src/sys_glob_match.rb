@@ -104,10 +104,10 @@ module sys_glob_match
             give back "\\^"
         end
         if character is "&" then
-            give back "\\x26"
+            give back "\\&"
         end
         if character is "~" then
-            give back "\\x7e"
+            give back "\\~"
         end
         give back character
     end

@@ -459,9 +459,6 @@ module data_csv_table
         if is_text(value) then
             give back value
         end
-        if is_list(value) or is_record(value) then
-            _dct_fail("cell values must be text, numbers, booleans, or nothing")
-        end
         if value is nothing then
             give back ""
         end
@@ -726,13 +723,7 @@ module data_csv_table
         set dct_opts_extra to _dct_normalize_aliases(extra)
         if _dct_is_table(table) then
             if is_record(dct_opts_extra) then
-                set dct_opts_merged to _dct_merge_records(table.options, dct_opts_extra)
-                if "has_header" is in keys(dct_opts_extra) then
-                    if not ("include_header" is in keys(dct_opts_extra)) then
-                        set dct_opts_merged to _dct_remove_record_key(dct_opts_merged, "include_header")
-                    end
-                end
-                give back dct_opts_merged
+                give back _dct_merge_records(table.options, dct_opts_extra)
             end
             give back table.options
         end
@@ -740,17 +731,6 @@ module data_csv_table
             give back dct_opts_extra
         end
         give back collections.namedtuple([], [])
-    end
-    to _dct_remove_record_key(record, key_name)
-        set dct_remove_names to []
-        set dct_remove_values to []
-        for each dct_remove_name in keys(record)
-            if dct_remove_name is not key_name then
-                set dct_remove_names to push(dct_remove_names, dct_remove_name)
-                set dct_remove_values to push(dct_remove_values, collections.field(record, dct_remove_name))
-            end
-        end
-        give back collections.namedtuple(dct_remove_names, dct_remove_values)
     end
     to _dct_merge_records(base, extra)
         set dct_merge_names to []
@@ -926,7 +906,6 @@ module data_csv_table
         give back length(_dct_header_of(table))
     end
     to has_column(table, column)
-        set dct_has_header to _dct_header_of(table)
         if is_record(column) or is_list(column) then
             give back no
         end
@@ -938,14 +917,14 @@ module data_csv_table
                 if column < 0 then
                     give back no
                 end
-                if column >= length(dct_has_header) then
+                if column >= length(_dct_header_of(table)) then
                     give back no
                 end
                 give back yes
             end
             give back no
         end
-        if _dct_index_of(dct_has_header, column) is nothing then
+        if _dct_index_of(_dct_header_of(table), column) is nothing then
             give back no
         end
         give back yes

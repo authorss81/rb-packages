@@ -295,7 +295,6 @@ module math_rational
     end
     to _mr_udigits_divmod_by_number(dividend, divisor)
         set mr_dn_digits to _mr_udigits_trim(dividend)
-        _mr_udigits_validate(mr_dn_digits, "dividend")
         set mr_dn_divisor to _mr_require_whole(divisor, "divisor")
         set mr_dn_divisor to _mr_abs(mr_dn_divisor)
         if mr_dn_divisor is 0 then
@@ -336,7 +335,7 @@ module math_rational
     end
     to _mr_exact_div(value, divisor)
         set mr_ed_parts to _mr_udivmod_positive(value, divisor)
-        if value < 0 and divisor > 0 or value > 0 and divisor < 0 then
+        if value < 0 then
             give back 0 - mr_ed_parts.quotient
         end
         give back mr_ed_parts.quotient
@@ -634,11 +633,10 @@ module math_rational
         end
         set mr_pow_result to {numerator: 1, denominator: 1}
         while mr_pow_exponent > 0
-            set mr_pow_halves to _mr_udivmod_positive(mr_pow_exponent, 2)
-            if mr_pow_halves.remainder is 1 then
+            if mr_pow_exponent % 2 is 1 then
                 set mr_pow_result to rational_mul(mr_pow_result, mr_pow_base)
             end
-            set mr_pow_exponent to mr_pow_halves.quotient
+            set mr_pow_exponent to math.floor(mr_pow_exponent / 2)
             if mr_pow_exponent > 0 then
                 set mr_pow_base to rational_mul(mr_pow_base, mr_pow_base)
             end

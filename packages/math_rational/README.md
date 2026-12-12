@@ -195,7 +195,6 @@ rb test tests/math_rational_slice3_robustness_test.rbl
 rb test tests/math_rational_slice3_fuzz_regression_test.rbl
 rb test tests/math_rational_slice3_helper_guard_test.rbl
 rb test tests/math_rational_slice3_contract_guard_test.rbl
-rb test tests/math_rational_slice3_requeue_exhaustive_test.rbl
 ```
 
 The original `.rb` suites remain runnable and unchanged. The Slice 3 suites

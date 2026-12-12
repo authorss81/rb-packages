@@ -3,9 +3,6 @@ module data_toml_parse
     constant DTP_HEX_CHARS to "0123456789abcdef"
     constant DTP_WRAPPER_TAG to nothing
     constant DTP_MAX_DEPTH to 1024
-    constant DTP_UTF8_BOM to bytes.text([239, 187, 191])
-    constant DTP_CODEPOINT_BOM to "\uFEFF"
-    constant DTP_RAW_BOM to "\u00ef\u00bb\u00bf"
 
     set _dtp_source to ""
     set _dtp_chars to []
@@ -1949,62 +1946,14 @@ module data_toml_parse
         give back fz_final.value
     end
 
-    to _dtp_strip_leading_bom_bytes(value)
-        set bb_bytes to bytes.from_text(value)
-        set bb_total to length(bb_bytes)
-        if bb_total is greater than or equal to 3 then
-            if bb_bytes[0] is 239 and bb_bytes[1] is 187 and bb_bytes[2] is 191 then
-                set bb_rest to []
-                set bb_index to 3
-                while bb_index is less than bb_total
-                    append("bb_rest", bb_bytes[bb_index])
-                    set bb_index to bb_index + 1
-                end
-                give back bytes.text(bb_rest)
-            end
-        end
-        if bb_total is greater than or equal to 6 then
-            if bb_bytes[0] is 195 and bb_bytes[1] is 175 and bb_bytes[2] is 194 and bb_bytes[3] is 187 and bb_bytes[4] is 194 and bb_bytes[5] is 191 then
-                set bb_rest to []
-                set bb_index to 6
-                while bb_index is less than bb_total
-                    append("bb_rest", bb_bytes[bb_index])
-                    set bb_index to bb_index + 1
-                end
-                give back bytes.text(bb_rest)
-            end
-        end
-        give back nothing
-    end
-
-    to _dtp_strip_text_prefix(value, prefix)
-        set tp_size to length(prefix)
-        if tp_size is greater than 0 and length(value) is greater than or equal to tp_size and starts_with(value, prefix) then
-            give back text.slice(value, tp_size, length(value) - tp_size)
-        end
-        give back nothing
-    end
-
-    to _dtp_strip_leading_bom(value)
-        set bom_bytes_stripped to _dtp_strip_leading_bom_bytes(value)
-        if bom_bytes_stripped is not nothing then
-            give back bom_bytes_stripped
-        end
-        for each bom_prefix in [DTP_UTF8_BOM, DTP_CODEPOINT_BOM, DTP_RAW_BOM]
-            set bom_stripped to _dtp_strip_text_prefix(value, bom_prefix)
-            if bom_stripped is not nothing then
-                give back bom_stripped
-            end
-        end
-        give back value
-    end
-
     to parse_toml(source)
         set _dtp_active to no
         if not is_text(source) then
             _dtp_fail("parse_toml expects text")
         end
-        set source to _dtp_strip_leading_bom(source)
+        if starts_with(source, bytes.text([239, 187, 191])) then
+            set source to text.slice(source, 1, length(source) - 1)
+        end
         set _dtp_source to source
         set _dtp_chars to _dtp_chars_from_text(source)
         set _dtp_pos to 0

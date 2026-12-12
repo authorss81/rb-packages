@@ -929,10 +929,7 @@ module cli_progress_bar
         else if is_record(cpb_sp_options) then
             if _has_field(cpb_sp_options, "frames") then
                 set cpb_sp_custom to _field(cpb_sp_options, "frames", nothing)
-                if not is_list(cpb_sp_custom) then
-                    _fail("frames must be a non-empty list")
-                end
-                if length(cpb_sp_custom) < 1 then
+                if not is_list(cpb_sp_custom) or length(cpb_sp_custom) < 1 then
                     _fail("frames must be a non-empty list")
                 end
                 set cpb_sp_frames to cpb_sp_custom

@@ -216,15 +216,6 @@ module media_pcm_wave
         give back mpw_cr_remainder
     end
 
-    to _mpw_cycle_from_remainder(remainder)
-        set mpw_cf_remainder to _mpw_number(remainder, "remainder")
-        set mpw_cf_cycle to _mpw_wrap01(mpw_cf_remainder / MPW_TWO_PI)
-        if mpw_cf_cycle is 0 and mpw_cf_remainder < 0 then
-            give back MPW_NEXT_BELOW_ONE
-        end
-        give back mpw_cf_cycle
-    end
-
     to _mpw_reduce_phase(phase)
         set mpw_rp_phase to _mpw_phase(phase, "phase")
         if math.abs(mpw_rp_phase) <= MPW_DIRECT_PHASE_LIMIT then
@@ -241,7 +232,12 @@ module media_pcm_wave
         end
         set mpw_rp_turns to math.round(mpw_rp_phase / MPW_TWO_PI)
         set mpw_rp_remainder to _mpw_compensated_remainder(mpw_rp_phase, mpw_rp_turns)
-        give back _mpw_cycle_from_remainder(mpw_rp_remainder)
+        set mpw_rp_quotient to mpw_rp_remainder / MPW_TWO_PI
+        set mpw_rp_cycle to _mpw_wrap01(mpw_rp_quotient)
+        if mpw_rp_cycle is 0 and mpw_rp_remainder < 0 then
+            give back MPW_NEXT_BELOW_ONE
+        end
+        give back mpw_rp_cycle
     end
 
     to sine_wave(frequency, sample_rate, duration, amplitude, phase)

@@ -181,10 +181,7 @@ are easy to get wrong:
   non-text pattern-list entries still raise instead of being skipped.
 - Yes/no options such as `split`, `pre_tokenize`, `byte_level`, and `bytes`
   reject non-boolean values, including on empty inputs and list-input
-  `count_tokens` calls. List-input `count_tokens` validates `split` and
-  `pre_tokenize` before returning the list length.
-- Multi-character literal delimiters split as a unit, while empty `by` aliases
-  are rejected. Three-component merge keys raise instead of being truncated.
+  `count_tokens` calls.
 - Option aliases are case-insensitive, `mode` takes precedence over `by`, and an
   explicit pattern argument takes precedence over an option pattern. Text
   patterns and pattern lists are accepted by `encode_bpe` alongside records.
@@ -239,11 +236,9 @@ rb test tests/ai_tiktoken_slice3_final_edge_test.rbl
 rb test tests/ai_tiktoken_slice3_requeue_test.rbl
 rb test tests/ai_tiktoken_slice3_requeue_extra_test.rbl
 rb test tests/ai_tiktoken_slice3_requeue_hardening_test.rbl
-rb test tests/ai_tiktoken_slice3_requeue2_hardening_test.rbl
-rb test tests/ai_tiktoken_slice3_requeue3_hardening_test.rbl
 ```
 
 The suite includes the original `.rb` contract tests plus canonical `.rbl`
 pre-tokenization, hardening, stress, edge-case, spec-compliance, extended
 contract, invalid-input, BPE-algorithm, final gap-coverage, and requeue tests
-(138 tests total).
+(129 tests total).
