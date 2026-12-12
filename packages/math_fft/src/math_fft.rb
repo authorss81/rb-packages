@@ -178,6 +178,15 @@ module math_fft
         if not _fft_is_nonneg_integer(bits) then
             give back _fft_fail("bit reverse width must be a non-negative integer")
         end
+        set fft_br_probe to index
+        set fft_br_needed to 0
+        while fft_br_probe > 0
+            set fft_br_probe to math.floor(fft_br_probe / 2)
+            set fft_br_needed to fft_br_needed + 1
+        end
+        if fft_br_needed > bits then
+            give back _fft_fail("bit reverse index must fit into the requested bit width")
+        end
         set fft_br_source to index
         set fft_br_result to 0
         set fft_br_position to 0

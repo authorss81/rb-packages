@@ -123,6 +123,7 @@ rb test tests/math_fft_slice3_hardening_final_test.rbl
 rb test tests/math_fft_slice3_requeue_hardening_test.rbl
 rb test tests/math_fft_slice3_requeue2_hardening_test.rbl
 rb test tests/math_fft_slice3_requeue3_edge_test.rbl
+rb test tests/math_fft_slice3_requeue4_edge_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error

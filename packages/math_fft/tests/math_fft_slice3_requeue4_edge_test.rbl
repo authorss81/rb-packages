@@ -1,0 +1,216 @@
+// Slice 3 requeue hardening, fourth pass, for math_fft.
+//
+// Edge cases left open by the earlier suites: square composite lengths on the
+// direct DFT path, subnormal and extreme finite magnitudes, a single-bin inverse
+// at a composite direct length, opaque deeply nested shift payloads, and an
+// explicit guard that the exported bit-reverse helper rejects indices that
+// cannot fit into the requested width.
+
+test "slice3 requeue4: fft handles square composite direct lengths"
+    import math_fft to F
+    set lengths to [49, 81, 121]
+    for each n in lengths
+        set signal to []
+        set total_real to 0
+        set total_imag to 0
+        set index to 0
+        while index < n
+            set real_value to index * 7 % 11 - 5
+            set imag_value to index * 5 % 13 - 6
+            set signal to push(signal, {real: real_value, imag: imag_value})
+            set total_real to total_real + real_value
+            set total_imag to total_imag + imag_value
+            set index to index + 1
+        end
+        set spectrum to F.fft(signal)
+        expect length(spectrum) to be n
+        expect math.abs(spectrum[0].real - total_real) < 0.000001 to be yes
+        expect math.abs(spectrum[0].imag - total_imag) < 0.000001 to be yes
+        set restored to F.ifft(spectrum)
+        expect length(restored) to be n
+        set max_error to 0
+        set index to 0
+        while index < n
+            set real_error to math.abs(restored[index].real - signal[index].real)
+            if real_error > max_error then
+                set max_error to real_error
+            end
+            set imaginary_error to math.abs(restored[index].imag - signal[index].imag)
+            if imaginary_error > max_error then
+                set max_error to imaginary_error
+            end
+            set index to index + 1
+        end
+        expect max_error < 0.000000001 to be yes
+    end
+end
+
+test "slice3 requeue4: fft reports a malformed first sample without mutation"
+    import math_fft to F
+    set signal to [{real: 1, imag: [0]}]
+    set message to ""
+    set failed to no
+    try
+        F.fft(signal)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "math_fft:") to be yes
+    expect contains(message, "signal[0]") to be yes
+    expect length(signal) to be 1
+    expect signal[0].real to be 1
+    expect signal[0].imag to be [0]
+end
+
+test "slice3 requeue4: ifft expands a single bin at composite direct length and handles subnormals"
+    import math_fft to F
+    set n to 49
+    set frequency to 5
+    set spectrum to []
+    set index to 0
+    while index < n
+        if index is frequency then
+            set spectrum to push(spectrum, n)
+        else
+            set spectrum to push(spectrum, 0)
+        end
+        set index to index + 1
+    end
+    set restored to F.ifft(spectrum)
+    expect length(restored) to be n
+    set index to 0
+    while index < n
+        set angle to 2 * 3.141592653589793 * frequency * index / n
+        expect math.abs(restored[index].real - math.cos(angle)) < 0.000000001 to be yes
+        expect math.abs(restored[index].imag - math.sin(angle)) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    set subnormal to 1.0e-320
+    set single to F.ifft([subnormal])
+    expect length(single) to be 1
+    expect math.abs(single[0].real / subnormal - 1) < 0.000000001 to be yes
+    expect single[0].imag to be 0
+    set bad_spectrum to [{real: [0], imag: 1}]
+    set message to ""
+    set failed to no
+    try
+        F.ifft(bad_spectrum)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "signal[0]") to be yes
+    expect bad_spectrum[0].real to be [0]
+    expect bad_spectrum[0].imag to be 1
+end
+
+test "slice3 requeue4: fft_shift moves opaque nested values without inspecting them"
+    import math_fft to F
+    set empty_record to {}
+    set nested to [[[]]]
+    set only_field to {tag: "only"}
+    set source to [empty_record, nested, "", 0, nothing, only_field]
+    set shifted to F.fft_shift(source)
+    expect length(shifted) to be 6
+    expect shifted[0] to be 0
+    expect shifted[1] to be nothing
+    expect length(keys(shifted[2])) to be 1
+    expect shifted[2].tag to be "only"
+    expect length(keys(shifted[3])) to be 0
+    expect length(shifted[4]) to be 1
+    expect length(shifted[4][0]) to be 1
+    expect length(shifted[4][0][0]) to be 0
+    expect shifted[5] to be ""
+    expect length(source) to be 6
+    expect length(keys(source[0])) to be 0
+    expect length(source[1][0][0]) to be 0
+    expect length(keys(source[5])) to be 1
+    set shifted to push(shifted, "tail")
+    expect length(shifted) to be 7
+    expect length(source) to be 6
+end
+
+test "slice3 requeue4: magnitude_spectrum scales mixed extreme and subnormal components"
+    import math_fft to F
+    set huge to 1.0e308
+    set tiny to 1.0e-308
+    set subnormal to 1.0e-320
+    set magnitudes to F.magnitude_spectrum([{real: huge, imag: tiny}, 0, 0])
+    expect length(magnitudes) to be 3
+    set index to 0
+    while index < 3
+        expect math.abs(magnitudes[index] / huge - 1) < 0.000000001 to be yes
+        expect magnitudes[index] >= 0 to be yes
+        set index to index + 1
+    end
+    set tiny_magnitudes to F.magnitude_spectrum([{real: 0, imag: 0 - subnormal}])
+    expect length(tiny_magnitudes) to be 1
+    expect math.abs(tiny_magnitudes[0] / subnormal - 1) < 0.000000001 to be yes
+    set pure_subnormal to F.magnitude_spectrum([subnormal])
+    expect math.abs(pure_subnormal[0] / subnormal - 1) < 0.000000001 to be yes
+    set bad_signal to [{real: [1], imag: 0}, 1]
+    set message to ""
+    set failed to no
+    try
+        F.magnitude_spectrum(bad_signal)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "signal[0]") to be yes
+    expect length(bad_signal) to be 2
+    expect bad_signal[0].real to be [1]
+    expect bad_signal[1] to be 1
+end
+
+test "slice3 requeue4: infinite division is rejected by the language before coercion"
+    import math_fft to F
+    set failures to 0
+    set probes to ["fft", "ifft", "magnitude"]
+    for each probe in probes
+        set failed to no
+        try
+            if probe is "fft" then
+                F.fft([1.0 / 0.0])
+            end
+            if probe is "ifft" then
+                F.ifft([1.0 / 0.0])
+            end
+            if probe is "magnitude" then
+                F.magnitude_spectrum([1.0 / 0.0])
+            end
+        catch problem
+            set failed to yes
+        end
+        if failed is not yes then
+            set failures to failures + 1
+        end
+    end
+    expect failures to be 0
+end
+
+test "slice3 requeue4: bit reverse rejects indices that do not fit the requested width"
+    import math_fft to F
+    set bad_pairs to [[8, 3], [16, 4], [1, 0], [2, 1], [7, 2]]
+    set failures to 0
+    for each pair in bad_pairs
+        set failed to no
+        try
+            F._fft_bit_reverse(pair[0], pair[1])
+        catch problem
+            set failed to yes
+        end
+        if failed is not yes then
+            set failures to failures + 1
+        end
+    end
+    expect failures to be 0
+    expect F._fft_bit_reverse(0, 0) to be 0
+    expect F._fft_bit_reverse(7, 3) to be 7
+    expect F._fft_bit_reverse(15, 4) to be 15
+    expect F._fft_bit_reverse(8, 4) to be 1
+end
