@@ -1,0 +1,68 @@
+test "bom accepts a leading UTF-8 byte order mark with every line ending"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set sources to [bom + "a = 1", bom + "a = 1\n", bom + "a = 1\r\n", bom + "a = 1\n\n", bom + "a = 1\nb = 2\n"]
+    set all_accepted to yes
+    for each source in sources
+        set accepted to no
+        try
+            T.parse_toml(source)
+            set accepted to yes
+        catch problem
+            set accepted to no
+        end
+        if accepted is no then
+            set all_accepted to no
+        end
+    end
+    expect all_accepted to be yes
+end
+
+test "bom does not change parsed values, tables, or arrays"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "title = \"demo\"\n[db]\nport = 5432\nhosts = [\"a\", \"b\"]\n")
+    expect T.toml_get(doc, "title") to be "demo"
+    expect T.toml_get(doc, "db.port") to be 5432
+    expect T.toml_get(doc, "db.hosts.1") to be "b"
+    expect T.toml_table_keys(doc, "db") to be ["port", "hosts"]
+end
+
+test "bom only and BOM plus whitespace or comments is an empty document"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set sources to [bom, bom + "\n", bom + "  \t\n", bom + "# comment\n", bom + "  # comment"]
+    for each source in sources
+        set doc to T.parse_toml(source)
+        expect T.toml_table_keys(doc) to be []
+    end
+end
+
+test "bom is accepted only at the very start of the document"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set sources to [" " + bom + "a = 1\n", "\n" + bom + "a = 1\n", bom + bom + "a = 1\n", "a = 1\n" + bom, "# comment\n" + bom + "a = 1\n"]
+    set all_rejected to yes
+    for each source in sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "bom characters inside strings and comments are ordinary text"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "text = \"" + bom + "x\"\n# " + bom + " comment\n")
+    expect T.toml_get(doc, "text") to be bom + "x"
+    set rendered to T.toml_stringify(doc)
+    set again to T.parse_toml(rendered)
+    expect T.toml_get(again, "text") to be bom + "x"
+end
