@@ -238,10 +238,14 @@ module media_ppm_raster
             _mpr_fail("repeat count must be at most " + to_text(MAX_REPEAT_COUNT))
         end
         set mpr_values_length to length(values)
-        if mpr_values_length > 0 then
-            if count > math.floor(MAX_REPEAT_ELEMENTS / mpr_values_length) then
-                _mpr_fail("repeated result must contain at most " + to_text(MAX_REPEAT_ELEMENTS) + " values")
-            end
+        if count is 0 or mpr_values_length is 0 then
+            give back []
+        end
+        if mpr_values_length > MAX_REPEAT_ELEMENTS then
+            _mpr_fail("repeated source must contain at most " + to_text(MAX_REPEAT_ELEMENTS) + " values")
+        end
+        if count > math.floor(MAX_REPEAT_ELEMENTS / mpr_values_length) then
+            _mpr_fail("repeated result must contain at most " + to_text(MAX_REPEAT_ELEMENTS) + " values")
         end
         set mpr_repeated to []
         set mpr_block to values
