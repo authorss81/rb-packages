@@ -973,9 +973,14 @@ module net_uri_parse
             set nup_fmt_output to nup_fmt_output + lowercase(to_text(nup_fmt_scheme)) + ":"
         end
 
-        if nup_fmt_authority is not nothing then
+        set nup_fmt_has_authority_parts to no
+        if nup_fmt_username is not nothing or nup_fmt_userinfo is not nothing or nup_fmt_host is not nothing or nup_fmt_port is not nothing then
+            set nup_fmt_has_authority_parts to yes
+        end
+
+        if nup_fmt_authority is not nothing or nup_fmt_has_authority_parts then
             set nup_fmt_output to nup_fmt_output + "//"
-            if nup_fmt_username is nothing and nup_fmt_userinfo is nothing and nup_fmt_host is nothing and nup_fmt_port is nothing then
+            if nup_fmt_has_authority_parts is no then
                 set nup_fmt_output to nup_fmt_output + to_text(nup_fmt_authority)
             else
                 if nup_fmt_username is not nothing then
