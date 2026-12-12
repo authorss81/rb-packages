@@ -143,3 +143,22 @@ Format semantics remain modelled on Python configparser (PSF-2.0), the Rust
 `ini` crate (MIT/Apache-2.0), and Go `gopkg.in/ini.v1` (Apache-2.0). This slice
 adds original pure Redblue tests and small validation fixes; it uses no
 upstream source code, FFI shims, or external processes.
+
+## Requeue3 Addendum
+
+- Added `tests/data_ini_config_slice3_requeue3_edge_test.rbl` with nine
+  additive probes, one per public function: unicode/empty delimiter options,
+  dotted lookups through plain records, literal dotted writes plus malformed
+  option-record rejection, dotted root writes, bracket-text no-value keys,
+  mixed plain-record section discovery, custom-delimiter emission with comments
+  disabled, dotted falsy `has_key` leaves, and literal dotted/bracket key
+  introspection after mutation.
+- Hardened `_ini_set_config_value` (used by `set_key`, `set_root_key`, and
+  `set_no_value`) to reject a canonical config whose explicit `options` field
+  is not a record before any mutation. Previously such a config was mutated
+  even though `stringify` would later reject it, leaving no atomic failure.
+  Plain records still follow the documented conversion path with normalized
+  default options.
+- `src/data_ini_config.rb` and `modules/data_ini_config.rb` remain byte-for-byte
+  identical. All 19 test files pass, `rb lint` and `rb format --check` are
+  clean, and no `[BLOCKED_BY_CORE]` items were needed.

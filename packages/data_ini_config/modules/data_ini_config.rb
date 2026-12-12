@@ -868,6 +868,11 @@ module data_ini_config
             _ini_fail("set_key expects an ini config")
         end
         set config to _ini_as_config(config)
+        if "options" is in keys(config) then
+            if not is_record(collections.field(config, "options")) then
+                _ini_fail("config options must be a record")
+            end
+        end
         set target_section to section
         set target_key to key
         set target_value to value

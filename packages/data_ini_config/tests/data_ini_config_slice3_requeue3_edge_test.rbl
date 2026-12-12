@@ -1,0 +1,131 @@
+// data_ini_config Slice 3 requeue3 hardening tests.
+//
+// One additive edge or failure probe per public function. These cover
+// unicode and empty delimiter options, plain-record dotted lookups, literal
+// dotted writes, malformed option records during mutation, bracketed key
+// text, mixed plain-record section discovery, custom-delimiter emission with
+// comments disabled, dotted has_key on plain records, and literal dotted
+// section-key introspection. Locals use the rq3_ prefix.
+
+test "slice3 requeue3: parse_ini accepts unicode delimiters and rejects empty delimiter text"
+    import data_ini_config to I
+    set rq3_opts to {delimiters: "§", comment_prefixes: []}
+    set rq3_config to I.parse_ini("a§1§x\n[s]\nb§2\n", rq3_opts)
+    expect I.get_key(rq3_config, "", "a") to be "1§x"
+    expect I.get_key(rq3_config, "s", "b") to be "2"
+    expect I.sections(rq3_config) to be ["s"]
+    expect I.stringify(rq3_config) to be "a § 1§x\n\n[s]\nb § 2\n"
+    expect I.stringify(I.parse_ini(I.stringify(rq3_config), rq3_opts)) to be I.stringify(rq3_config)
+    set rq3_rejected to no
+    try
+        I.parse_ini("a=1\n", {delimiters: ""})
+    catch rq3_problem
+        set rq3_rejected to yes
+    end
+    expect rq3_rejected to be yes
+end
+
+test "slice3 requeue3: get_key resolves dotted paths through plain records"
+    import data_ini_config to I
+    set rq3_plain to collections.namedtuple(["s", "a.b"], [{k: "v"}, "root"])
+    expect I.get_key(rq3_plain, "s.k") to be "v"
+    expect I.get_key(rq3_plain, "a.b") to be "root"
+    expect I.get_key(rq3_plain, "s", "missing", 7) to be 7
+    expect I.get_key([], "s.k", ["fallback"]) to be ["fallback"]
+end
+
+test "slice3 requeue3: set_key keeps dotted names literal and rejects malformed option records"
+    import data_ini_config to I
+    set rq3_config to I.parse_ini("root = 1\n[s]\nk = v\n")
+    set rq3_config to I.set_key(rq3_config, "s", "a.b", "x")
+    expect I.get_key(rq3_config, "s", "a.b") to be "x"
+    expect I.has_key(rq3_config, "a", "b") to be no
+    expect I.sections(rq3_config) to be ["s"]
+    set rq3_config to I.set_key(rq3_config, "", "r.k", "y")
+    expect I.get_key(rq3_config, "", "r.k") to be "y"
+    expect I.has_key(rq3_config, "r", "k") to be no
+    set rq3_bad to {kind: "ini_config", order: [], root: {}, sections: {}, options: "bad"}
+    set rq3_rejected to no
+    try
+        I.set_key(rq3_bad, "", "k", "v")
+    catch rq3_problem
+        set rq3_rejected to yes
+    end
+    expect rq3_rejected to be yes
+    expect I.section_keys(rq3_bad, "") to be []
+end
+
+test "slice3 requeue3: set_root_key writes dotted root keys without touching same-named sections"
+    import data_ini_config to I
+    set rq3_config to I.parse_ini("a = 1\n[s]\nk = v\n")
+    set rq3_config to I.set_root_key(rq3_config, "s.k", "dot")
+    expect I.get_key(rq3_config, "", "s.k") to be "dot"
+    expect I.get_key(rq3_config, "s", "k") to be "v"
+    expect I.section_keys(rq3_config, "") to be ["a", "s.k"]
+    set rq3_rendered to I.stringify(rq3_config)
+    expect rq3_rendered to be "a = 1\ns.k = dot\n\n[s]\nk = v\n"
+    set rq3_again to I.parse_ini(rq3_rendered)
+    expect I.get_key(rq3_again, "", "s.k") to be "dot"
+    expect I.get_key(rq3_again, "s", "k") to be "v"
+end
+
+test "slice3 requeue3: set_no_value accepts bracket text that does not start a key"
+    import data_ini_config to I
+    set rq3_opts to {allow_no_value: yes}
+    set rq3_config to I.parse_ini("[s]\nx = 1\n", rq3_opts)
+    set rq3_config to I.set_no_value(rq3_config, "s", "a]b.c")
+    expect I.has_key(rq3_config, "s", "a]b.c") to be yes
+    expect I.get_key(rq3_config, "s", "a]b.c") is nothing to be yes
+    set rq3_rendered to I.stringify(rq3_config)
+    expect rq3_rendered to be "[s]\nx = 1\na]b.c\n"
+    set rq3_again to I.parse_ini(rq3_rendered, rq3_opts)
+    expect I.has_key(rq3_again, "s", "a]b.c") to be yes
+    expect I.stringify(rq3_again) to be rq3_rendered
+end
+
+test "slice3 requeue3: sections reports only nested fields from mixed plain records"
+    import data_ini_config to I
+    set rq3_plain to {a: "1", s: {k: "v"}, empty: {}}
+    expect I.sections(rq3_plain) to be ["s", "empty"]
+    expect I.sections(rq3_plain, yes) to be ["", "s", "empty"]
+    expect I.sections(rq3_plain, "0") to be ["s", "empty"]
+    expect I.section_keys(rq3_plain, "s") to be ["k"]
+    expect I.section_keys(rq3_plain, "empty") to be []
+end
+
+test "slice3 requeue3: stringify emits names with custom delimiters when comments are disabled"
+    import data_ini_config to I
+    set rq3_config to {kind: "ini_config", order: ["s"], root: collections.namedtuple(["#r"], ["v"]), sections: {s: collections.namedtuple(["a]b"], ["1"])}, options: {delimiters: "§", comment_prefixes: []}}
+    set rq3_rendered to I.stringify(rq3_config)
+    expect rq3_rendered to be "#r § v\n\n[s]\na]b § 1\n"
+    set rq3_again to I.parse_ini(rq3_rendered, {delimiters: "§", comment_prefixes: []})
+    expect I.get_key(rq3_again, "", "#r") to be "v"
+    expect I.get_key(rq3_again, "s", "a]b") to be "1"
+    expect I.stringify(rq3_again) to be rq3_rendered
+end
+
+test "slice3 requeue3: has_key finds falsy plain-record leaves through dotted paths"
+    import data_ini_config to I
+    set rq3_plain to collections.namedtuple(["s", "a.b"], [{k: nothing, z: 0}, ""])
+    expect I.has_key(rq3_plain, "s.k") to be yes
+    expect I.has_key(rq3_plain, "s.z") to be yes
+    expect I.has_key(rq3_plain, "a.b") to be yes
+    expect I.has_key(rq3_plain, "s.missing") to be no
+    expect I.has_key(rq3_plain, "s") to be no
+    expect I.has_key(rq3_plain, "", "a.b") to be yes
+end
+
+test "slice3 requeue3: section_keys keeps dotted and bracket key text literal after mutations"
+    import data_ini_config to I
+    set rq3_opts to {allow_no_value: yes}
+    set rq3_config to I.parse_ini("[s]\na = 1\n", rq3_opts)
+    set rq3_config to I.set_key(rq3_config, "s", "b.c", "2")
+    set rq3_config to I.set_no_value(rq3_config, "s", "d]e")
+    expect I.section_keys(rq3_config, "s") to be ["a", "b.c", "d]e"]
+    expect I.section_keys(rq3_config, "S") to be []
+    expect I.get_key(rq3_config, "s", "b.c") to be "2"
+    expect I.get_key(rq3_config, "s", "d]e") is nothing to be yes
+    set rq3_folded to I.parse_ini("[S]\nA = 1\n", {case_sensitive: no, allow_no_value: yes})
+    set rq3_folded to I.set_key(rq3_folded, "s", "b.c", "2")
+    expect I.section_keys(rq3_folded, "S") to be ["a", "b.c"]
+end
