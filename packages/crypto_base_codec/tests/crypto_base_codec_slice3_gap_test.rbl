@@ -1,0 +1,277 @@
+// Slice 3 requeue (third pass): one new edge or failure assertion for every
+// public function. The fixtures below are distinct from the canonical,
+// hardening, alignment, limit, trailing-bit, stress, and earlier requeue suites.
+
+test "gap: hexadecimal encoders, decoders, and validators"
+    import crypto_base_codec to C
+    to cbc_gap_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_hex([0, 255], " OFF ") to be "00ff"
+    expect C.encode_hex([0, 255], " ON ") to be "00FF"
+    expect C.decode_hex("00ff", "BYTES") to be [0, 255]
+    expect C.decode_hex("4142", " Text ") to be "AB"
+    expect C.decode_hex_bytes("") to be []
+    expect C.is_valid_hex("00FF") to be yes
+    expect C.is_valid_hex("00F") to be no
+    expect C.encode_b16([0, 255], "Upper") to be "00FF"
+    expect C.decode_b16("4142", "string") to be "AB"
+    expect C.decode_b16_bytes("00FF") to be [0, 255]
+    expect C.is_valid_b16("00FF") to be yes
+    expect C.is_valid_b16("0x00") to be no
+    expect C.encode_base16([0, 255], yes) to be "00FF"
+    expect C.decode_base16("4142") to be "AB"
+    expect C.decode_base16_bytes("00ff") to be [0, 255]
+    expect C.is_valid_base16("00ff") to be yes
+    expect C.is_valid_base16("00f") to be no
+    expect cbc_gap_raises(to
+        C.encode_hex([0, 256])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_b16([-1])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_base16([1.5])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_hex("00ff", "octal")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_hex_bytes("0")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b16("00ff", "number")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b16_bytes("gg")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base16("00ff", "records")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base16_bytes("g")
+    end) to be yes
+end
+test "gap: Base64url encoders, decoders, and validators"
+    import crypto_base_codec to C
+    to cbc_gap_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b64url([255]) to be "_w"
+    expect C.encode_b64url([0, 255], "unpadded") to be "AP8"
+    expect C.encode_b64url([0, 255], " padded ") to be "AP8="
+    expect C.encode_b64url([255, 255, 255]) to be "____"
+    expect C.encode_b64url_padded([0, 255]) to be "AP8="
+    expect C.decode_b64url("_w", "bytes") to be [255]
+    expect C.decode_b64url("AP8", "ByTeS") to be [0, 255]
+    expect C.decode_b64url("___-", "bytes") to be [255, 255, 254]
+    expect C.decode_b64url_bytes("") to be []
+    expect C.is_valid_b64url("_w==") to be yes
+    expect C.is_valid_b64url("_w=") to be no
+    expect C.is_valid_b64url("/w==") to be no
+    expect C.encode_base64url([0, 255]) to be "AP8"
+    expect C.encode_base64url_padded([0, 255]) to be "AP8="
+    expect C.decode_base64url("AP8", "bytes") to be [0, 255]
+    expect C.decode_base64url_bytes("AP8=") to be [0, 255]
+    expect C.is_valid_base64url("AP8=") to be yes
+    expect C.is_valid_base64url("AP8+") to be no
+    expect cbc_gap_raises(to
+        C.encode_b64url([256])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_base64url([-1])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b64url("_w", "text")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b64url("AP8", "bad")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b64url_bytes("/w==")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base64url("AP8", "records")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base64url_bytes("!")
+    end) to be yes
+end
+test "gap: standard Base64 encoders, decoders, and validators"
+    import crypto_base_codec to C
+    to cbc_gap_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b64([255]) to be "/w=="
+    expect C.encode_b64([0, 255], no) to be "AP8"
+    expect C.encode_b64([255, 255, 255]) to be "////"
+    expect C.encode_b64([255, 255, 254]) to be "///+"
+    expect C.encode_b64_padded([0, 255]) to be "AP8="
+    expect C.decode_b64("AP8=", "bytes") to be [0, 255]
+    expect C.decode_b64("///+", "ByTeS") to be [255, 255, 254]
+    expect C.decode_b64_bytes("AP8") to be [0, 255]
+    expect C.is_valid_b64("/w==") to be yes
+    expect C.is_valid_b64("_w") to be no
+    expect C.is_valid_b64("/w=") to be no
+    expect C.encode_base64([0, 255]) to be "AP8="
+    expect C.encode_base64([0, 255], "raw") to be "AP8"
+    expect C.encode_base64_padded([0, 255]) to be "AP8="
+    expect C.decode_base64("AP8=", "bytes") to be [0, 255]
+    expect C.decode_base64_bytes("AP8") to be [0, 255]
+    expect C.is_valid_base64("AP8=") to be yes
+    expect C.is_valid_base64("AP8-") to be no
+    expect cbc_gap_raises(to
+        C.encode_b64(["x"])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_b64_padded([-1])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_base64([0.5])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_base64_padded(["x"])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b64("/w==", "binary")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b64_bytes("bad!")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base64("AP8=", "records")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base64_bytes("!")
+    end) to be yes
+end
+test "gap: Base32 encoders, decoders, and validators"
+    import crypto_base_codec to C
+    to cbc_gap_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b32([255]) to be "74======"
+    expect C.encode_b32([0, 255], no) to be "AD7Q"
+    expect C.encode_b32([0, 255], yes) to be "AD7Q===="
+    expect C.encode_b32([1, 2, 3, 4, 5]) to be "AEBAGBAF"
+    expect C.encode_b32([0, 0, 0, 0, 0]) to be "AAAAAAAA"
+    expect C.encode_b32_padded([0, 255]) to be "AD7Q===="
+    expect C.decode_b32("74", "bytes") to be [255]
+    expect C.decode_b32("ad7q", "ByTeS") to be [0, 255]
+    expect C.decode_b32("AEBAGBAF", "bytes") to be [1, 2, 3, 4, 5]
+    expect C.decode_b32_bytes("") to be []
+    expect C.is_valid_b32("74======") to be yes
+    expect C.is_valid_b32("74=====") to be no
+    expect C.is_valid_b32("7") to be no
+    expect C.encode_base32([0, 255]) to be "AD7Q===="
+    expect C.encode_base32([0, 255], "raw") to be "AD7Q"
+    expect C.encode_base32_padded([0, 255]) to be "AD7Q===="
+    expect C.decode_base32("AD7Q", "bytes") to be [0, 255]
+    expect C.decode_base32_bytes("ad7q") to be [0, 255]
+    expect C.is_valid_base32("AD7Q====") to be yes
+    expect C.is_valid_base32("AD7Q===") to be no
+    expect cbc_gap_raises(to
+        C.encode_b32([1.5])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_b32_padded(["0"])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_base32([256])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_base32_padded([-2])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b32("74======", "hex")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b32("74", "text")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b32_bytes("7")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base32("AD7Q", "records")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base32_bytes("!")
+    end) to be yes
+end
+test "gap: Base32hex encoders, decoders, and validators"
+    import crypto_base_codec to C
+    to cbc_gap_raises(action)
+        try
+            action()
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect C.encode_b32hex([255]) to be "VS======"
+    expect C.encode_b32hex([0, 255], no) to be "03VG"
+    expect C.encode_b32hex([0, 255], "true") to be "03VG===="
+    expect C.encode_b32hex([1, 2, 3, 4, 5]) to be "04106105"
+    expect C.encode_b32hex_padded([0, 255]) to be "03VG===="
+    expect C.decode_b32hex("VS", "bytes") to be [255]
+    expect C.decode_b32hex("03vg", "ByTeS") to be [0, 255]
+    expect C.decode_b32hex("04106105", "bytes") to be [1, 2, 3, 4, 5]
+    expect C.decode_b32hex_bytes("") to be []
+    expect C.is_valid_b32hex("VS======") to be yes
+    expect C.is_valid_b32hex("vs======") to be yes
+    expect C.is_valid_b32hex("VS=====") to be no
+    expect C.encode_base32hex([0, 255], no) to be "03VG"
+    expect C.encode_base32hex([0, 255], "padded") to be "03VG===="
+    expect C.encode_base32hex_padded([0, 255]) to be "03VG===="
+    expect C.decode_base32hex("03VG", "bytes") to be [0, 255]
+    expect C.decode_base32hex_bytes("03vg") to be [0, 255]
+    expect C.is_valid_base32hex("03VG====") to be yes
+    expect C.is_valid_base32hex("03VG===") to be no
+    expect cbc_gap_raises(to
+        C.encode_b32hex([256])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_b32hex_padded(["A"])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_base32hex([2.5])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.encode_base32hex_padded([300])
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b32hex("VS", "text")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b32hex("VS", "hex")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_b32hex_bytes("V")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base32hex("03VG", "records")
+    end) to be yes
+    expect cbc_gap_raises(to
+        C.decode_base32hex_bytes("!")
+    end) to be yes
+end
