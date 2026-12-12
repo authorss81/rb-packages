@@ -283,6 +283,20 @@ module web_cookie_parse
         end
         give back wcp_single_pairs
     end
+    // Convert an explicit record entry in a header list into one literal pair.
+    // The record is already separated into a name and value, so separators and
+    // equals signs inside either field must never be re-parsed as extra cookies.
+    to _record_cookie_pair(record)
+        set wcp_record_pair_name to trim(_as_text(_field(record, "name", ""), ""))
+        set wcp_record_pair_value to trim(_as_text(_field(record, "value", ""), ""))
+        if wcp_record_pair_name is "" or starts_with(wcp_record_pair_name, "$") then
+            give back nothing
+        end
+        if length(wcp_record_pair_name) > wcp_max_name_length or length(wcp_record_pair_value) > wcp_max_value_length then
+            give back nothing
+        end
+        give back {name: wcp_record_pair_name, value: wcp_record_pair_value}
+    end
     // Return the raw [{name, value}] entries in header order.
     to _cookie_pairs(header)
         set wcp_pairs to []
@@ -303,12 +317,10 @@ module web_cookie_parse
                         end
                     end
                 else if is_record(wcp_pairs_header_item) then
-                    set wcp_pairs_record_text to _as_text(_field(wcp_pairs_header_item, "name", ""), "") + "=" + _as_text(_field(wcp_pairs_header_item, "value", ""), "")
-                    for each wcp_pairs_header_pair in _single_header_pairs(wcp_pairs_record_text)
-                        if wcp_pairs_count < wcp_max_cookie_count then
-                            set wcp_pairs to push(wcp_pairs, wcp_pairs_header_pair)
-                            set wcp_pairs_count to wcp_pairs_count + 1
-                        end
+                    set wcp_pairs_record_pair to _record_cookie_pair(wcp_pairs_header_item)
+                    if wcp_pairs_record_pair is not nothing and wcp_pairs_count < wcp_max_cookie_count then
+                        set wcp_pairs to push(wcp_pairs, wcp_pairs_record_pair)
+                        set wcp_pairs_count to wcp_pairs_count + 1
                     end
                 end
             end
@@ -836,28 +848,7 @@ module web_cookie_parse
         set wcp_set_attr_entries to _attribute_entries_from_segments(wcp_set_segments, 1)
         give back _parse_set_cookie_record(wcp_set_name, wcp_set_value, wcp_set_attr_entries)
     end
-    // Parse one Set-Cookie value, or a list of them, into cookie records.
-    to parse_set_cookie(header)
-        if is_record(header) then
-            if _has_field(header, "name") or _has_field(header, "value") or _has_field(header, "attributes") then
-                give back header
-            end
-            give back _parse_set_cookie_record("", "", _attribute_entries_from_record(header, yes))
-        end
-        if is_list(header) then
-            set wcp_set_list_result to []
-            for each wcp_set_list_item in header
-                if is_record(wcp_set_list_item) then
-                    set wcp_set_list_result to push(wcp_set_list_result, wcp_set_list_item)
-                else
-                    set wcp_set_list_result to push(wcp_set_list_result, _parse_set_cookie_text(wcp_set_list_item))
-                end
-            end
-            give back wcp_set_list_result
-        end
-        give back _parse_set_cookie_text(header)
-    end
-    to _attribute_entries_from_list(items)
+    to _attribute_entries_from_list(items, canonical)
         set wcp_attr_list_entries to []
         set wcp_attr_list_count to 0
         for each wcp_attr_list_item in items
@@ -868,7 +859,7 @@ module web_cookie_parse
                 if _has_field(wcp_attr_list_item, "name") then
                     set wcp_attr_list_key to _attribute_key(_as_text(_field(wcp_attr_list_item, "name", ""), ""))
                     if wcp_attr_list_key is not "" then
-                        set wcp_attr_list_value to _structured_attribute_value(wcp_attr_list_key, _field(wcp_attr_list_item, "value", yes), no)
+                        set wcp_attr_list_value to _structured_attribute_value(wcp_attr_list_key, _field(wcp_attr_list_item, "value", yes), canonical)
                         if wcp_attr_list_value is not nothing then
                             set wcp_attr_list_entries to _put_entry(wcp_attr_list_entries, wcp_attr_list_key, wcp_attr_list_value)
                             set wcp_attr_list_count to wcp_attr_list_count + 1
@@ -877,7 +868,7 @@ module web_cookie_parse
                 else if _has_field(wcp_attr_list_item, "key") then
                     set wcp_attr_list_key to _attribute_key(_as_text(_field(wcp_attr_list_item, "key", ""), ""))
                     if wcp_attr_list_key is not "" then
-                        set wcp_attr_list_value to _structured_attribute_value(wcp_attr_list_key, _field(wcp_attr_list_item, "value", yes), no)
+                        set wcp_attr_list_value to _structured_attribute_value(wcp_attr_list_key, _field(wcp_attr_list_item, "value", yes), canonical)
                         if wcp_attr_list_value is not nothing then
                             set wcp_attr_list_entries to _put_entry(wcp_attr_list_entries, wcp_attr_list_key, wcp_attr_list_value)
                             set wcp_attr_list_count to wcp_attr_list_count + 1
@@ -888,7 +879,7 @@ module web_cookie_parse
                 if length(wcp_attr_list_item) >= 2 then
                     set wcp_attr_list_key to _attribute_key(_as_text(wcp_attr_list_item[0], ""))
                     if wcp_attr_list_key is not "" then
-                        set wcp_attr_list_value to _structured_attribute_value(wcp_attr_list_key, wcp_attr_list_item[1], no)
+                        set wcp_attr_list_value to _structured_attribute_value(wcp_attr_list_key, wcp_attr_list_item[1], canonical)
                         if wcp_attr_list_value is not nothing then
                             set wcp_attr_list_entries to _put_entry(wcp_attr_list_entries, wcp_attr_list_key, wcp_attr_list_value)
                             set wcp_attr_list_count to wcp_attr_list_count + 1
@@ -917,6 +908,47 @@ module web_cookie_parse
         end
         give back wcp_attr_list_entries
     end
+    // Parse one Set-Cookie value, or a list of them, into cookie records.
+    to parse_set_cookie(header)
+        if is_record(header) then
+            if _has_field(header, "name") or _has_field(header, "value") then
+                give back header
+            end
+            if _has_field(header, "attributes") then
+                set wcp_set_record_attrs to _field(header, "attributes", nothing)
+                if is_record(wcp_set_record_attrs) then
+                    give back _parse_set_cookie_record("", "", _attribute_entries_from_record(wcp_set_record_attrs, yes))
+                end
+                if is_list(wcp_set_record_attrs) then
+                    give back _parse_set_cookie_record("", "", _attribute_entries_from_list(wcp_set_record_attrs, yes))
+                end
+                if is_text(wcp_set_record_attrs) then
+                    if _header_label(wcp_set_record_attrs) is "cookie" or length(wcp_set_record_attrs) > wcp_max_header_length then
+                        give back _parse_set_cookie_record("", "", [])
+                    end
+                    set wcp_set_record_segments to _split_quoted(_header_value(wcp_set_record_attrs), ";")
+                    set wcp_set_record_start to 0
+                    if _header_label(wcp_set_record_attrs) is "set-cookie" then
+                        set wcp_set_record_start to 1
+                    end
+                    give back _parse_set_cookie_record("", "", _attribute_entries_from_segments(wcp_set_record_segments, wcp_set_record_start))
+                end
+            end
+            give back _parse_set_cookie_record("", "", _attribute_entries_from_record(header, yes))
+        end
+        if is_list(header) then
+            set wcp_set_list_result to []
+            for each wcp_set_list_item in header
+                if is_record(wcp_set_list_item) then
+                    set wcp_set_list_result to push(wcp_set_list_result, wcp_set_list_item)
+                else
+                    set wcp_set_list_result to push(wcp_set_list_result, _parse_set_cookie_text(wcp_set_list_item))
+                end
+            end
+            give back wcp_set_list_result
+        end
+        give back _parse_set_cookie_text(header)
+    end
     // Return only the attributes of a Set-Cookie value, or of an attribute list.
     // A leading cookie pair is stripped only when the source is explicitly
     // labeled "Set-Cookie:"; unlabeled text is treated as attribute-only so an
@@ -940,7 +972,7 @@ module web_cookie_parse
             give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_segments, 0))
         end
         if is_list(source) then
-            give back _attributes_record(_attribute_entries_from_list(source))
+            give back _attributes_record(_attribute_entries_from_list(source, no))
         end
         if is_record(source) then
             if _has_field(source, "attributes") then
@@ -949,7 +981,7 @@ module web_cookie_parse
                     give back _attributes_record(_attribute_entries_from_record(wcp_attrs_nested, no))
                 end
                 if is_list(wcp_attrs_nested) then
-                    give back _attributes_record(_attribute_entries_from_list(wcp_attrs_nested))
+                    give back _attributes_record(_attribute_entries_from_list(wcp_attrs_nested, no))
                 end
                 if is_text(wcp_attrs_nested) then
                     if _header_label(wcp_attrs_nested) is "cookie" or length(wcp_attrs_nested) > wcp_max_header_length then
@@ -1205,10 +1237,11 @@ module web_cookie_parse
         if not is_record(wcp_serialize_options) then
             set wcp_serialize_options to {}
         end
-        if length(wcp_serialize_name) > wcp_max_name_length or length(wcp_serialize_value) > wcp_max_value_length then
+        set wcp_serialize_trimmed_name to trim(wcp_serialize_name)
+        if length(wcp_serialize_trimmed_name) > wcp_max_name_length or length(wcp_serialize_value) > wcp_max_value_length then
             give back ""
         end
-        set wcp_serialize_token to _encode_token(trim(wcp_serialize_name))
+        set wcp_serialize_token to _encode_token(wcp_serialize_trimmed_name)
         if wcp_serialize_token is "" then
             give back ""
         end
