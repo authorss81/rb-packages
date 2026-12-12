@@ -4,6 +4,7 @@ module data_toml_parse
     constant DTP_WRAPPER_TAG to nothing
     constant DTP_MAX_DEPTH to 1024
     constant DTP_UTF8_BOM to bytes.text([239, 187, 191])
+    constant DTP_CODEPOINT_BOM to "\uFEFF"
     constant DTP_RAW_BOM to "\u00ef\u00bb\u00bf"
 
     set _dtp_source to ""
@@ -1952,6 +1953,10 @@ module data_toml_parse
         set bom_size to length(DTP_UTF8_BOM)
         if length(value) is greater than or equal to bom_size and starts_with(value, DTP_UTF8_BOM) then
             give back text.slice(value, bom_size, length(value) - bom_size)
+        end
+        set codepoint_size to length(DTP_CODEPOINT_BOM)
+        if length(value) is greater than or equal to codepoint_size and starts_with(value, DTP_CODEPOINT_BOM) then
+            give back text.slice(value, codepoint_size, length(value) - codepoint_size)
         end
         set raw_size to length(DTP_RAW_BOM)
         if length(value) is greater than or equal to raw_size and starts_with(value, DTP_RAW_BOM) then
