@@ -719,10 +719,17 @@ module data_ini_config
                     end
                     set dotted_cursor to 0
                     set dotted_remaining to dotted_source
+                    set dotted_start to 0
+                    if starts_with(dotted_source, ".") then
+                        set dotted_start to 1
+                    end
                     while text.index_of(dotted_remaining, ".") is not nothing
                         set dotted_offset to text.index_of(dotted_remaining, ".")
                         set dotted_index to dotted_cursor + dotted_offset
-                        set dotted_section to text.slice(dotted_source, 0, dotted_index)
+                        set dotted_section to ""
+                        if dotted_index > dotted_start then
+                            set dotted_section to text.slice(dotted_source, dotted_start, dotted_index - dotted_start)
+                        end
                         set dotted_key to text.slice(dotted_source, dotted_index + 1, length(dotted_source) - dotted_index - 1)
                         set dotted to _ini_lookup_value(config, dotted_section, dotted_key)
                         if dotted.found is yes then
@@ -767,10 +774,17 @@ module data_ini_config
             if is_text(dotted_source) then
                 set dotted_cursor to 0
                 set dotted_remaining to dotted_source
+                set dotted_start to 0
+                if starts_with(dotted_source, ".") then
+                    set dotted_start to 1
+                end
                 while text.index_of(dotted_remaining, ".") is not nothing
                     set dotted_offset to text.index_of(dotted_remaining, ".")
                     set dotted_index to dotted_cursor + dotted_offset
-                    set dotted_section to text.slice(dotted_source, 0, dotted_index)
+                    set dotted_section to ""
+                    if dotted_index > dotted_start then
+                        set dotted_section to text.slice(dotted_source, dotted_start, dotted_index - dotted_start)
+                    end
                     set dotted_key to text.slice(dotted_source, dotted_index + 1, length(dotted_source) - dotted_index - 1)
                     if _ini_lookup_value(config, dotted_section, dotted_key).found is yes then
                         give back yes

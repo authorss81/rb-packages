@@ -1,0 +1,190 @@
+// Slice 3 round-2 hardening for data_ini_config.
+//
+// Additive edge and failure coverage for every public function: textual option
+// coercion, leading-dot dotted lookups, inactive-delimiter keys, rejection of
+// unsafe writes, no-value replacement without reordering, scalar-only plain
+// records, malformed config order rejection, literal root has_key semantics,
+// dotted section introspection, and a BOM/CRLF stress round-trip.
+// Locals use the s3r2_ prefix to avoid colliding with module state.
+
+test "slice3 round2: parse_ini coerces textual booleans and rejects empty keys"
+    import data_ini_config to I
+    set s3r2_folded to I.parse_ini("[S]\nA = 1\n[s]\na = 2\n", {strict: "false", case_sensitive: "off"})
+    expect I.sections(s3r2_folded) to be ["s"]
+    expect I.section_keys(s3r2_folded, "s") to be ["a"]
+    expect I.get_key(s3r2_folded, "S", "A") to be "2"
+    set s3r2_marker to I.parse_ini("flag\nroot = 1\n", {allow_no_value: "yes"})
+    expect I.has_key(s3r2_marker, "", "flag") to be yes
+    expect I.get_key(s3r2_marker, "", "flag") is nothing to be yes
+    expect I.get_key(s3r2_marker, "", "root") to be "1"
+    set s3r2_rejected to no
+    try
+        I.parse_ini("=\n")
+    catch s3r2_problem
+        set s3r2_rejected to yes
+    end
+    expect s3r2_rejected to be yes
+end
+
+test "slice3 round2: get_key resolves leading-dot dotted expressions and folded sections"
+    import data_ini_config to I
+    set s3r2_config to I.parse_ini("root = 1\n[a.b]\nc = 2\n")
+    expect I.get_key(s3r2_config, ".root") to be "1"
+    expect I.get_key(s3r2_config, ".a.b.c") to be "2"
+    expect I.get_key(s3r2_config, ".missing") is nothing to be yes
+    expect I.get_key(s3r2_config, "a.b", "c") to be "2"
+    set s3r2_folded to I.parse_ini("[S]\nK = value\n", {case_sensitive: no})
+    expect I.get_key(s3r2_folded, ".s.k") to be "value"
+    expect I.get_key(s3r2_folded, ".s.missing") is nothing to be yes
+end
+
+test "slice3 round2: set_key rejects active delimiters but permits inactive ones"
+    import data_ini_config to I
+    set s3r2_config to I.parse_ini("seed = 1\n")
+    set s3r2_rejected to no
+    try
+        I.set_key(s3r2_config, "", "a:b", "v")
+    catch s3r2_problem
+        set s3r2_rejected to yes
+    end
+    expect s3r2_rejected to be yes
+    set s3r2_rejected to no
+    try
+        I.set_key(s3r2_config, "bad\nsection", "k", "v")
+    catch s3r2_problem
+        set s3r2_rejected to yes
+    end
+    expect s3r2_rejected to be yes
+    expect I.stringify(s3r2_config) to be "seed = 1\n"
+    set s3r2_custom to I.parse_ini("seed | 1\n", {delimiters: "|"})
+    set s3r2_custom to I.set_key(s3r2_custom, "s", "a:b", "v")
+    expect I.get_key(s3r2_custom, "s", "a:b") to be "v"
+    expect I.section_keys(s3r2_custom, "s") to be ["a:b"]
+    expect I.stringify(s3r2_custom) to be "seed | 1\n\n[s]\na:b | v\n"
+end
+
+test "slice3 round2: set_root_key rejects unsafe keys and folds updates in place"
+    import data_ini_config to I
+    set s3r2_config to I.parse_ini("seed = 1\n")
+    set s3r2_nul to bytes.text([0])
+    set s3r2_bad to ["", "#flag", ";flag", "[flag", "a\nb", "a\rb", "a" + s3r2_nul]
+    set s3r2_all_rejected to yes
+    for each s3r2_key in s3r2_bad
+        set s3r2_rejected to no
+        try
+            I.set_root_key(s3r2_config, s3r2_key, "value")
+        catch s3r2_problem
+            set s3r2_rejected to yes
+        end
+        if s3r2_rejected is no then
+            set s3r2_all_rejected to no
+        end
+    end
+    expect s3r2_all_rejected to be yes
+    expect I.stringify(s3r2_config) to be "seed = 1\n"
+    set s3r2_folded to I.parse_ini("First = 1\nlast = 2\n", {case_sensitive: no})
+    set s3r2_folded to I.set_root_key(s3r2_folded, "FIRST", "9")
+    expect I.section_keys(s3r2_folded, "") to be ["first", "last"]
+    expect I.get_key(s3r2_folded, "", "first") to be "9"
+    expect I.stringify(s3r2_folded) to be "first = 9\nlast = 2\n"
+end
+
+test "slice3 round2: set_no_value replaces values in place and refuses unsafe keys"
+    import data_ini_config to I
+    set s3r2_config to I.parse_ini("a = 1\nb = 2\n[s]\nx = 3\ny = 4\n", {allow_no_value: yes})
+    set s3r2_config to I.set_no_value(s3r2_config, "", "a")
+    expect I.section_keys(s3r2_config, "") to be ["a", "b"]
+    expect I.get_key(s3r2_config, "", "a") is nothing to be yes
+    expect I.stringify(s3r2_config) to be "a\nb = 2\n\n[s]\nx = 3\ny = 4\n"
+    set s3r2_config to I.set_no_value(s3r2_config, "s", "y")
+    expect I.section_keys(s3r2_config, "s") to be ["x", "y"]
+    expect I.get_key(s3r2_config, "s", "y") is nothing to be yes
+    expect I.stringify(s3r2_config) to be "a\nb = 2\n\n[s]\nx = 3\ny\n"
+    set s3r2_before to I.stringify(s3r2_config)
+    set s3r2_rejected to no
+    try
+        I.set_no_value(s3r2_config, "", "#flag")
+    catch s3r2_problem
+        set s3r2_rejected to yes
+    end
+    expect s3r2_rejected to be yes
+    expect I.stringify(s3r2_config) to be s3r2_before
+end
+
+test "slice3 round2: sections handles scalar-only records and textual truthiness"
+    import data_ini_config to I
+    expect I.sections({a: "1", b: "2"}) to be []
+    expect I.sections({a: "1", s: {b: "2"}}, "TRUE") to be ["", "s"]
+    expect I.sections({a: "1", s: {b: "2"}}, "off") to be ["s"]
+    expect I.sections(I.parse_ini("[a]\nx = 1\n"), "FALSE") to be ["a"]
+    expect I.sections(I.parse_ini("[a]\nx = 1\n"), " 1 ") to be ["", "a"]
+end
+
+test "slice3 round2: stringify rejects duplicated, missing and extra order entries"
+    import data_ini_config to I
+    set s3r2_empty to collections.namedtuple([], [])
+    set s3r2_bad to [{kind: "ini_config", order: ["a", "a"], root: s3r2_empty, sections: collections.namedtuple(["a"], [{x: "1"}]), options: {}}, {kind: "ini_config", order: ["a", "b"], root: s3r2_empty, sections: collections.namedtuple(["a"], [{x: "1"}]), options: {}}, {kind: "ini_config", order: ["a"], root: s3r2_empty, sections: collections.namedtuple(["a", "b"], [{x: "1"}, {y: "2"}]), options: {}}, {kind: "ini_config", order: [], root: s3r2_empty, sections: s3r2_empty, options: "not a record"}]
+    set s3r2_all_rejected to yes
+    for each s3r2_case in s3r2_bad
+        set s3r2_rejected to no
+        try
+            I.stringify(s3r2_case)
+        catch s3r2_problem
+            set s3r2_rejected to yes
+        end
+        if s3r2_rejected is no then
+            set s3r2_all_rejected to no
+        end
+    end
+    expect s3r2_all_rejected to be yes
+    expect I.stringify(I.parse_ini("[a]\nx = 1\n")) to be "[a]\nx = 1\n"
+end
+
+test "slice3 round2: has_key keeps explicit nothing sections literal and supports dots"
+    import data_ini_config to I
+    set s3r2_config to I.parse_ini("root = 1\n[a.b]\nc = 2\n")
+    expect I.has_key(s3r2_config, "a.b.c") to be yes
+    expect I.has_key(s3r2_config, ".root") to be yes
+    expect I.has_key(s3r2_config, ".a.b.c") to be yes
+    expect I.has_key(s3r2_config, nothing, "root") to be yes
+    expect I.has_key(s3r2_config, nothing, "a.b.c") to be no
+    expect I.has_key(s3r2_config, "a.b", "c") to be yes
+    expect I.has_key(s3r2_config, "a.b", "missing") to be no
+end
+
+test "slice3 round2: section_keys handles scalar records, dotted names and folding"
+    import data_ini_config to I
+    expect I.section_keys({a: "1"}, "") to be ["a"]
+    expect I.section_keys({a: "1", s: {b: "2"}}, "s") to be ["b"]
+    set s3r2_config to I.parse_ini("[a.b]\nc = 1\n[d]\ne = 2\n")
+    expect I.section_keys(s3r2_config, "a.b") to be ["c"]
+    expect I.section_keys(s3r2_config, "missing") to be []
+    set s3r2_folded to I.parse_ini("[S]\nA = 1\nB = 2\n", {case_sensitive: no})
+    expect I.section_keys(s3r2_folded, "s") to be ["a", "b"]
+end
+
+test "slice3 round2: parse and stringify survive a BOM/CRLF multi-section stress document"
+    import data_ini_config to I
+    set s3r2_lines to ["top = value"]
+    set s3r2_index to 0
+    while s3r2_index < 120
+        set s3r2_name to "section_" + to_text(s3r2_index)
+        set s3r2_lines to push(s3r2_lines, "[" + s3r2_name + "]")
+        set s3r2_lines to push(s3r2_lines, "alpha = a_" + to_text(s3r2_index))
+        set s3r2_lines to push(s3r2_lines, "beta = b_" + to_text(s3r2_index))
+        set s3r2_lines to push(s3r2_lines, "gamma = ünïcode_" + to_text(s3r2_index))
+        set s3r2_index to s3r2_index + 1
+    end
+    set s3r2_bom to bytes.text([239, 187, 191])
+    set s3r2_source to s3r2_bom + text.join(s3r2_lines, "\r\n") + "\r\n"
+    set s3r2_config to I.parse_ini(s3r2_source)
+    expect length(I.sections(s3r2_config)) to be 120
+    expect I.get_key(s3r2_config, "", "top") to be "value"
+    expect I.get_key(s3r2_config, "section_0", "alpha") to be "a_0"
+    expect I.get_key(s3r2_config, "section_119", "gamma") to be "ünïcode_119"
+    expect length(I.section_keys(s3r2_config, "section_60")) to be 3
+    set s3r2_rendered to I.stringify(s3r2_config)
+    set s3r2_again to I.parse_ini(s3r2_rendered)
+    expect I.stringify(s3r2_again) to be s3r2_rendered
+    expect I.get_key(s3r2_again, "section_75", "beta") to be "b_75"
+end
