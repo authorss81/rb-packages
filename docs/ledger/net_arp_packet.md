@@ -161,3 +161,9 @@ its value is `nothing`. An invalid primary wrapper therefore raises instead of
 silently falling through to a later valid alias; the totality regression suite
 covers this precedence and `ops-core/verify.sh net_arp_packet` remains exit 0
 with 10 test files passing.
+
+The builder and byte-copy helpers now grow output lists with `append` instead
+of functional `push`. This removes quadratic list copying for the exact
+65535-byte frame-budget boundary cases, which otherwise stalled the edge and
+spec verification suites. No public behaviour changed; the `.rbl` source and
+its `.rb` mirror stay byte-for-byte identical.
