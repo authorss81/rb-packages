@@ -14,8 +14,11 @@
 // (MIT/Apache-2.0), Python wcwidth (MIT) and the Unicode Standard Annex #11.
 module cli_unicode_width
     constant CUW_VERSION to "0.2.0"
+    constant CUW_VS15 to 65038
     constant CUW_VS16 to 65039
     constant CUW_KEYCAP to 8419
+    constant CUW_TAG_LOW to 917536
+    constant CUW_TAG_HIGH to 917631
     constant CUW_CAN to 24
     constant CUW_SUB to 26
     constant CUW_MAX_WIDTH to 1000000
@@ -689,9 +692,14 @@ module cli_unicode_width
             if cuw_ce_end < length(source) then
                 set cuw_ce_code to _cuw_code_at(source, cuw_ce_end)
                 set cuw_ce_span to _cuw_span(source, cuw_ce_end)
-                if cuw_ce_code is CUW_VS16 or cuw_ce_code >= 127995 and cuw_ce_code <= 127999 then
+                if cuw_ce_code is CUW_VS16 or cuw_ce_code is CUW_VS15 or cuw_ce_code >= 127995 and cuw_ce_code <= 127999 then
                     set cuw_ce_end to cuw_ce_end + cuw_ce_span
                     set cuw_ce_more to yes
+                else if cuw_ce_code >= CUW_TAG_LOW and cuw_ce_code <= CUW_TAG_HIGH then
+                    if _cuw_is_emoji_base(cuw_ce_base) then
+                        set cuw_ce_end to cuw_ce_end + cuw_ce_span
+                        set cuw_ce_more to yes
+                    end
                 else if cuw_ce_code is CUW_KEYCAP then
                     if _cuw_is_keycap_base(cuw_ce_base) then
                         set cuw_ce_end to cuw_ce_end + cuw_ce_span

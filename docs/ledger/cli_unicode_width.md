@@ -201,3 +201,35 @@ prefix changed.
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, external process calls or
 new dependencies were introduced.
+
+## Slice 3 extended hardening (`pkg-cli-300`)
+
+Additional edge-case and specification coverage was layered onto the Slice 3
+work; all earlier public APIs, return shapes, validation limits and test files
+remain unchanged.
+
+### Source changes
+
+- Grapheme clustering now consumes the text-presentation selector `VS15`
+  (`U+FE0E`) alongside `VS16`; presentation selectors remain attached to their
+  base scalar without changing the documented VS15/VS16 widths.
+- Emoji tag sequences (`U+E0020`..`U+E007F`, including the tag terminator) are
+  consumed into the preceding emoji cluster when the base is an emoji scalar,
+  so subdivision flags such as `🏴󠁧󠁢󠁥󠁮󠁧󠁿` stay one two-column cluster through
+  truncation and padding. The mirrored `src/cli_unicode_width.rb` remains
+  byte-identical to `src/cli_unicode_width.rbl`.
+
+### Extended tests
+
+- `tests/cli_unicode_width_slice3_extended_test.rbl` (7 tests): VS15/VS16
+  atomicity across every width, emoji tag-sequence subdivision flags and their
+  zero-width tag scalars, malformed ESC designations with multiple
+  intermediates before CJK text, CAN/SUB cancellation around CJK/emoji columns,
+  the full width/code-point acceptance and rejection matrix, a deterministic
+  mixed malformed corpus, and bounded repeats of tag flags, text hearts and
+  emoji-presentation hearts.
+- `ops-core/verify.sh cli_unicode_width target-repo` passes all 13 test files
+  (including the preserved `.rb` suites) with exit 0.
+
+No `[BLOCKED_BY_CORE]` items and no placeholder markers were introduced during
+this extension.

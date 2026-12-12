@@ -30,7 +30,9 @@ byte-identical so both import paths behave the same.
   script-specific combining marks, Hangul medial/final jamo
   (`U+1160`..`U+11FF`), zero-width joiners (`U+200D`), variation selectors
   (`U+FE00`..`U+FE0F`), keycaps and skin-tone modifiers contribute **0**
-  columns.
+  columns. Text (`VS15`) and emoji (`VS16`) presentation selectors stay attached
+  to their base scalar, and emoji tag sequences such as subdivision flags remain
+  one cluster.
 - Regional-indicator pairs (flags) count as one two-column glyph. A ZWJ is
   joined only when it sits between two emoji-base scalars, so non-emoji text
   such as `a\u200Db` remains two visible columns.
@@ -148,14 +150,15 @@ rb test tests/cli_unicode_width_slice3_hardening_test.rbl
 rb test tests/cli_unicode_width_slice3_extra_hardening_test.rbl
 rb test tests/cli_unicode_width_slice3_spec_test.rbl
 rb test tests/cli_unicode_width_slice3_stress_test.rbl
+rb test tests/cli_unicode_width_slice3_extended_test.rbl
 ```
 
 The original `.rb` suites remain and pass unchanged. Together the suites cover
 ASCII, CJK and East Asian Width boundaries, script-specific combining marks,
-Hangul jamo, joiners, variation selectors, keycaps, flags, skin tones, ANSI
-escapes and C1 forms (including unterminated control strings, malformed CSI
-tails, CAN/SUB cancellation and incomplete SS3 introducers), truncation at
-wide-glyph boundaries, UTF-8 prefix validity, non-emoji ZWJ handling, large
-ASCII/CJK/emoji input, exact-width padding, the maximum width boundary,
-integral-float acceptance, error paths, package-prefixed error messages and
-deterministic malformed-corpus invariants.
+Hangul jamo, joiners, variation selectors, keycaps, flags, skin tones, emoji tag
+sequences, ANSI escapes and C1 forms (including unterminated control strings,
+malformed CSI tails, CAN/SUB cancellation and incomplete SS3 introducers),
+truncation at wide-glyph boundaries, UTF-8 prefix validity, non-emoji ZWJ
+handling, large ASCII/CJK/emoji input, exact-width padding, the maximum width
+boundary, integral-float acceptance, error paths, package-prefixed error
+messages and deterministic malformed-corpus invariants.
