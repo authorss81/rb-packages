@@ -1,0 +1,409 @@
+// Additional Slice 3 hardening for math_rational.
+//
+// Every exported public function gets at least one fresh edge or failure case
+// that is not present in the earlier public-edge matrix: mixed record/list
+// shapes, zero operands, shortcut fields, malformed containers, and overflow
+// paths. Existing tests and working APIs are left untouched.
+
+test "gcd treats zero operands and non-numeric labels as errors"
+    import math_rational to R
+    expect R.gcd(0, 17) to be 17
+    expect R.gcd(-0, 0) to be 0
+    set failed to no
+    try
+        R.gcd("9", 3)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    set fractional to no
+    try
+        R.gcd(2.5, 5)
+    catch problem
+        set fractional to yes
+    end
+    expect fractional to be yes
+end
+
+test "lcm handles zero times nonzero and mixed invalid operands"
+    import math_rational to R
+    expect R.lcm(0, -5) to be 0
+    expect R.lcm(-6, -8) to be 24
+    set failed to no
+    try
+        R.lcm(1.5, 2)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    set bad_container to no
+    try
+        R.lcm([], 2)
+    catch problem
+        set bad_container to yes
+    end
+    expect bad_container to be yes
+end
+
+test "new normalises signed zeros and rejects non-numeric parts"
+    import math_rational to R
+    set safe to 9007199254740991
+    expect R.rational_to_text(R.new(0, -safe)) to be "0"
+    expect R.rational_to_text(R.new(-safe, -safe)) to be "1"
+    expect R.rational_to_text(R.new(-6, -8)) to be "3/4"
+    set failed to no
+    try
+        R.new("6", 8)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_reduce accepts shortcut records and rejects missing fields"
+    import math_rational to R
+    expect R.rational_to_text(R.rational_reduce([10, -4])) to be "-5/2"
+    expect R.rational_to_text(R.rational_reduce({num: -10, den: -20})) to be "1/2"
+    expect R.rational_to_text(R.rational_reduce(-0.0)) to be "0"
+    set failed to no
+    try
+        R.rational_reduce({num: 1})
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_add mixes numbers, lists, and shortcut records"
+    import math_rational to R
+    expect R.rational_to_text(R.rational_add(1, [1, 2])) to be "3/2"
+    expect R.rational_to_text(R.rational_add({num: 1, den: 3}, {num: 1, den: 6})) to be "1/2"
+    expect R.rational_to_text(R.rational_add([1, 3], [-1, 3])) to be "0"
+    set failed to no
+    try
+        R.rational_add([1, 2], [1, 0])
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_sub handles whole numbers and cancelling fractions"
+    import math_rational to R
+    expect R.rational_to_text(R.rational_sub(3, 7)) to be "-4"
+    expect R.rational_to_text(R.rational_sub([1, 2], [1, 2])) to be "0"
+    expect R.rational_to_text(R.rational_sub({num: 5, den: 6}, [1, 3])) to be "1/2"
+    set failed to no
+    try
+        R.rational_sub([1, 2], [])
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_mul handles negative denominators and malformed shapes"
+    import math_rational to R
+    set safe to 9007199254740991
+    expect R.rational_to_text(R.rational_mul([2, 3], [-3, 4])) to be "-1/2"
+    expect R.rational_to_text(R.rational_mul({num: -5, den: -10}, 2)) to be "1"
+    expect R.rational_to_text(R.rational_mul([0, -7], [safe, 1])) to be "0"
+    set failed to no
+    try
+        R.rational_mul([1, 0], 2)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    set bad_shape to no
+    try
+        R.rational_mul({num: 1}, [1, 2])
+    catch problem
+        set bad_shape to yes
+    end
+    expect bad_shape to be yes
+end
+
+test "rational_div divides by whole numbers and rejects zero dividends' divisor"
+    import math_rational to R
+    expect R.rational_to_text(R.rational_div([1, 3], [2, 5])) to be "5/6"
+    expect R.rational_to_text(R.rational_div([4, 7], 2)) to be "2/7"
+    expect R.rational_to_text(R.rational_div({num: 1, den: -2}, {num: 1, den: -4})) to be "2"
+    set failed to no
+    try
+        R.rational_div([1, 2], [0, 1])
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    set bad_shape to no
+    try
+        R.rational_div([1, 2], {num: 1})
+    catch problem
+        set bad_shape to yes
+    end
+    expect bad_shape to be yes
+end
+
+test "rational_compare orders numbers against fractions and rejects bad records"
+    import math_rational to R
+    expect R.rational_compare(1, [2, 3]) to be 1
+    expect R.rational_compare([1, -2], [-1, 2]) to be 0
+    expect R.rational_compare({num: -1, den: 3}, [0, 5]) to be -1
+    set failed to no
+    try
+        R.rational_compare({num: 1}, [1, 2])
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_equal matches whole numbers and unequal close fractions"
+    import math_rational to R
+    expect R.rational_equal(4, [8, 2]) to be yes
+    expect R.rational_equal([1, 3], [1, 4]) to be no
+    expect R.rational_equal({num: -6, den: 8}, [-3, 4]) to be yes
+    set failed to no
+    try
+        R.rational_equal(nothing, 1)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_numerator reads shortcut records and rejects booleans"
+    import math_rational to R
+    expect R.rational_numerator({num: -10, den: -20}) to be 1
+    expect R.rational_numerator(12) to be 12
+    expect R.rational_numerator([0, -4]) to be 0
+    set failed to no
+    try
+        R.rational_numerator(yes)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_denominator reads shortcut records and rejects nothing"
+    import math_rational to R
+    expect R.rational_denominator({num: 9, den: -12}) to be 4
+    expect R.rational_denominator([0, -9]) to be 1
+    expect R.rational_denominator(-3) to be 1
+    set failed to no
+    try
+        R.rational_denominator(nothing)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_to_number preserves exact whole and negative values"
+    import math_rational to R
+    set safe to 9007199254740991
+    expect R.rational_to_number([safe, safe]) to be 1
+    expect R.rational_to_number([1, -2]) to be -0.5
+    expect R.rational_to_number([0, 17]) to be 0
+    set failed to no
+    try
+        R.rational_to_number("1/2")
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_is_integer recognises exact division and rejects partial records"
+    import math_rational to R
+    expect R.rational_is_integer([100, -25]) to be yes
+    expect R.rational_is_integer([0, -7]) to be yes
+    expect R.rational_is_integer({num: 8, den: 3}) to be no
+    set failed to no
+    try
+        R.rational_is_integer({numerator: 1})
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_negate flips shortcut records and rejects long lists"
+    import math_rational to R
+    set safe to 9007199254740991
+    expect R.rational_to_text(R.rational_negate([safe, -safe])) to be "1"
+    expect R.rational_to_text(R.rational_negate({num: -7, den: -14})) to be "-1/2"
+    expect R.rational_to_text(R.rational_negate([0, 5])) to be "0"
+    set failed to no
+    try
+        R.rational_negate([1, 2, 3])
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_abs normalises shortcut records and rejects booleans"
+    import math_rational to R
+    expect R.rational_to_text(R.rational_abs({num: -9, den: -3})) to be "3"
+    expect R.rational_to_text(R.rational_abs([0, -7])) to be "0"
+    expect R.rational_to_text(R.rational_abs([-5, 10])) to be "1/2"
+    set failed to no
+    try
+        R.rational_abs(no)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_is_zero sees shortcut zero records and rejects text"
+    import math_rational to R
+    set safe to 9007199254740991
+    expect R.rational_is_zero({num: 0, den: -safe}) to be yes
+    expect R.rational_is_zero([0, -1]) to be yes
+    expect R.rational_is_zero({num: 1, den: -safe}) to be no
+    set failed to no
+    try
+        R.rational_is_zero("0")
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_reciprocal inverts shortcut records and rejects partial records"
+    import math_rational to R
+    set safe to 9007199254740991
+    expect R.rational_denominator(R.rational_reciprocal([safe, -1])) to be safe
+    expect R.rational_to_text(R.rational_reciprocal({num: -4, den: -8})) to be "2"
+    expect R.rational_to_text(R.rational_reciprocal([-1, 3])) to be "-3"
+    set failed to no
+    try
+        R.rational_reciprocal({num: 1})
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    set zero_failed to no
+    try
+        R.rational_reciprocal({num: 0, den: -4})
+    catch problem
+        set zero_failed to yes
+    end
+    expect zero_failed to be yes
+end
+
+test "rational_pow handles shortcut bases, negative exponents, and overflow"
+    import math_rational to R
+    expect R.rational_to_text(R.rational_pow({num: 2, den: -3}, -3)) to be "-27/8"
+    expect R.rational_to_text(R.rational_pow([-1, 2], 5)) to be "-1/32"
+    expect R.rational_to_text(R.rational_pow([0, -9], 0)) to be "1"
+    set failed to no
+    try
+        R.rational_pow([2, 3], "2")
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    set overflowed to no
+    try
+        R.rational_pow([2, 1], 60)
+    catch problem
+        set overflowed to yes
+    end
+    expect overflowed to be yes
+end
+
+test "rational_min mixes shortcut records and rejects malformed divisors"
+    import math_rational to R
+    expect R.rational_to_text(R.rational_min({num: 5, den: -10}, [1, 4])) to be "-1/2"
+    expect R.rational_to_text(R.rational_min(2, [5, 3])) to be "5/3"
+    expect R.rational_to_text(R.rational_min([-1, 2], [-1, 3])) to be "-1/2"
+    set failed to no
+    try
+        R.rational_min([1, 2], {num: 1})
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_max mixes shortcut records and rejects text operands"
+    import math_rational to R
+    expect R.rational_to_text(R.rational_max({num: 5, den: -10}, [1, 4])) to be "1/4"
+    expect R.rational_to_text(R.rational_max(2, [5, 3])) to be "2"
+    expect R.rational_to_text(R.rational_max({num: -1, den: 3}, {num: -1, den: 2})) to be "-1/3"
+    set failed to no
+    try
+        R.rational_max("[1,2]", [1, 2])
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_floor handles shortcut records and rejects booleans"
+    import math_rational to R
+    expect R.rational_floor({num: -7, den: 3}) to be -3
+    expect R.rational_floor({num: 7, den: -3}) to be -3
+    expect R.rational_floor([0, -11]) to be 0
+    set failed to no
+    try
+        R.rational_floor(yes)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_ceil handles shortcut records and rejects text"
+    import math_rational to R
+    expect R.rational_ceil({num: -7, den: 3}) to be -2
+    expect R.rational_ceil({num: 7, den: -3}) to be -2
+    expect R.rational_ceil([1, -2]) to be 0
+    set failed to no
+    try
+        R.rational_ceil("7/3")
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_trunc handles shortcut records and rejects nothing"
+    import math_rational to R
+    expect R.rational_trunc({num: -7, den: 3}) to be -2
+    expect R.rational_trunc({num: 7, den: -3}) to be -2
+    expect R.rational_trunc([-1, -2]) to be 0
+    set failed to no
+    try
+        R.rational_trunc(nothing)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+end
+
+test "rational_to_text prints shortcut records and rejects invalid containers"
+    import math_rational to R
+    expect R.rational_to_text({num: 6, den: -8}) to be "-3/4"
+    expect R.rational_to_text({num: -12, den: -3}) to be "4"
+    expect R.rational_to_text([0, -9007199254740991]) to be "0"
+    set failed to no
+    try
+        R.rational_to_text(nothing)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    set bad_length to no
+    try
+        R.rational_to_text([1, 2, 3])
+    catch problem
+        set bad_length to yes
+    end
+    expect bad_length to be yes
+end
