@@ -357,3 +357,16 @@ UTF-8 BOM is accepted and stripped, and a BOM anywhere else is rejected.
 
 - `rb test tests/data_toml_parse_bom_regression_test.rbl`: 4/4 passing.
 - `bash ops-core/verify.sh data_toml_parse target-repo`: exit 0.
+
+## Follow-up verification
+
+- `src/data_toml_parse.rb` keeps the corrected multi-byte BOM strip: length is
+  measured with `length(DTP_UTF8_BOM)`/`length(DTP_RAW_BOM)` rather than the
+  former one-character slice, so all three reported byte sequences parse.
+- `tests/data_toml_parse_bom_fix_330_test.rbl` — 5 additional regression tests
+  cover leading BOM byte/codepoint/raw forms, CRLF structure, nested tables and
+  array tables, single-prefix-only stripping, BOM-only documents, and that a
+  leading BOM never masks later syntax errors.
+- `rb test tests/data_toml_parse_bom_fix_330_test.rbl`: 5/5 passing.
+- `bash ops-core/verify.sh data_toml_parse ../target-repo`: exit 0 (27 test
+  files, all passing, including `_diff_full_test.rbl` cases 2226–2228).

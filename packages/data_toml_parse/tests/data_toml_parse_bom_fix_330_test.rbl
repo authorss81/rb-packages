@@ -1,0 +1,71 @@
+test "fix 330 leading BOM forms parse to the same value and key list"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set codepoint_bom to "\uFEFF"
+    set raw_bom to "\u00ef\u00bb\u00bf"
+    set sources to [bom + "a = 1", bom + "a = 1\n", bom + "a = 1\r\n", codepoint_bom + "a = 1", raw_bom + "a = 1"]
+    for each source in sources
+        set doc to T.parse_toml(source)
+        expect T.toml_get(doc, "a") to be 1
+        expect T.toml_table_keys(doc) to be ["a"]
+    end
+end
+
+test "fix 330 leading BOM preserves tables, arrays, and array tables"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "title = \"demo\"\n[db]\r\nport = 5432\r\nhosts = [\"a\", \"b\"]\r\n[[items]]\r\nname = \"first\"\n[[items]]\nname = \"second\"\n")
+    expect T.toml_get(doc, "title") to be "demo"
+    expect T.toml_get(doc, "db.port") to be 5432
+    expect T.toml_get(doc, "db.hosts.1") to be "b"
+    expect T.toml_get(doc, "items.1.name") to be "second"
+    expect T.toml_table_keys(doc, "db") to be ["port", "hosts"]
+end
+
+test "fix 330 leading BOM is stripped only once and only as a prefix"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set bad_sources to [bom + bom + "a = 1\n", " " + bom + "a = 1\n", "\n" + bom + "a = 1\n", "# comment\n" + bom + "a = 1\n", "a = 1\n" + bom]
+    set all_rejected to yes
+    for each source in bad_sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "fix 330 leading BOM does not hide later syntax errors"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set bad_sources to [bom + "= 1\n", bom + "[broken\n", bom + "a = \n", bom + "a = 1\nb\n"]
+    set all_rejected to yes
+    for each source in bad_sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "fix 330 BOM-only documents and BOM plus comments are empty"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set sources to [bom, bom + "\n", bom + "\r\n", bom + "  \t\n", bom + "# comment\n", bom + "  # comment"]
+    for each source in sources
+        set doc to T.parse_toml(source)
+        expect T.toml_table_keys(doc) to be []
+    end
+end
