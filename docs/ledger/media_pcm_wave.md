@@ -462,12 +462,33 @@ remainder-based increment.
   every canonical test file, and this ledger records the thirteenth file
   (`media_pcm_wave_slice4_wrap_hardening_test.rbl`) and the repaired total.
 
+## Slice 4 requeue edge extension
+
+- Added `tests/media_pcm_wave_slice4_requeue_edge_test.rbl` (canonical `.rbl`,
+  no source or existing test changes) with one fresh edge/failure case per
+  exported function:
+  - `sine_wave` rejects negative durations and holds a negative sub-ULP phase
+    sign when the full-cycle frequency yields a zero per-sample step.
+  - `square_wave` rejects negative durations and treats signed-zero duty cycles
+    as the low boundary while preserving the sub-ULP negative phase sign.
+  - `triangle_wave` rejects negative durations and holds a negative sub-ULP
+    phase sign when the per-sample step is exactly zero.
+  - `clamp_sample` preserves subnormal-width intervals and rejects their
+    one-subnormal reversal.
+  - `mix_tracks` rejects a signed-zero limit and clips a subnormal sum at a
+    subnormal custom limit.
+  - `rms_level` scales maximum-magnitude samples across silence and still
+    rejects a one-ulp magnitude overflow inside a cancelling list.
+- No source changes were required: the existing `_mpw_wrap01` quotient
+  underflow guard, direct/compensated phase reduction guards, and
+  remainder-based increment already preserve the negative sub-ULP duty sign.
+
 ## Verification
 
-- `rb test` for all thirteen files: 161/161 passing
-  (25 + 49 + 3 + 9 + 20 + 7 + 5 + 14 + 10 + 5 + 5 + 5 + 4).
+- `rb test` for all seventeen files: 192/192 passing
+  (25 + 49 + 3 + 9 + 20 + 7 + 5 + 14 + 10 + 5 + 5 + 5 + 4 + 8 + 9 + 8 + 6).
 - `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
-  `[PASS] Package 'media_pcm_wave' passed delta verification (13 test file(s))`.
+  `[PASS] Package 'media_pcm_wave' passed delta verification (17 test file(s))`.
 - `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 
