@@ -189,7 +189,13 @@ module math_fft
         give back fft_br_result
     end
     to _fft_radix2(values)
+        if not is_list(values) then
+            give back _fft_fail("radix2 input must be a list")
+        end
         set fft_r2_n to length(values)
+        if not _fft_is_power_of_two(fft_r2_n) then
+            give back _fft_fail("radix2 length must be a power of two")
+        end
         set fft_r2_bits to _fft_log2(fft_r2_n)
         set fft_r2_work to []
         set fft_r2_index to 0

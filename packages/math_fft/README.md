@@ -116,6 +116,7 @@ rb test tests/math_fft_slice3_hardening_extra_test.rbl
 rb test tests/math_fft_slice3_contract_test.rbl
 rb test tests/math_fft_slice3_helper_guard_test.rbl
 rb test tests/math_fft_slice3_adversarial_test.rbl
+rb test tests/math_fft_slice3_final_edge_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -167,3 +168,9 @@ spectra for every length through sixteen, exact short `fft_shift` permutations,
 conjugate symmetry up to length sixty-four, a 997-sample prime-length round
 trip, a 2048-sample radix-2 constant signal, and exhaustive shape-predicate
 coverage including large power-of-two classification.
+
+The Slice 3 final edge suite adds negative-zero complex records, nested empty
+pair rejection for every transform, closed-form two-bin inverse transforms,
+DC-spike shift placement with repeated-shift identity, complex cancellation in
+the magnitude spectrum, zero-signal magnitudes for lengths zero through six,
+and explicit rejection of invalid lengths by the exported radix-2 helper.
