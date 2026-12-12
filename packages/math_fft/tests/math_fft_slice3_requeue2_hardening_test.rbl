@@ -1,0 +1,113 @@
+// Slice 3 requeue hardening, second pass, for math_fft.
+//
+// Every public entry point gets an additive failure-contract case that pins the
+// documented error prefix and offending sample position while proving rejected
+// inputs are never mutated. These assertions complement the existing suites,
+// which check that errors are raised but not what they report.
+
+test "slice3 requeue2: fft names the offending sample index and leaves input intact"
+    import math_fft to F
+    set signal to [1, 2, {real: 3, imag: [4]}, 5]
+    set message to ""
+    set failed to no
+    try
+        F.fft(signal)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "math_fft:") to be yes
+    expect contains(message, "signal[2]") to be yes
+    expect length(signal) to be 4
+    expect signal[0] to be 1
+    expect signal[1] to be 2
+    expect signal[2].real to be 3
+    expect signal[2].imag to be [4]
+    expect signal[3] to be 5
+    set non_list_message to ""
+    set non_list_failed to no
+    try
+        F.fft("not a spectrum")
+    catch error of Runtime failure
+        set non_list_failed to yes
+        set non_list_message to failure.message
+    end
+    expect non_list_failed to be yes
+    expect contains(non_list_message, "signal must be a list") to be yes
+end
+
+test "slice3 requeue2: ifft names the malformed bin position and leaves spectrum intact"
+    import math_fft to F
+    set spectrum to [{real: 1, imag: 0}, {real: 2, imag: nothing}, {real: 3, imag: 0}]
+    set message to ""
+    set failed to no
+    try
+        F.ifft(spectrum)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "math_fft:") to be yes
+    expect contains(message, "signal[1]") to be yes
+    expect length(spectrum) to be 3
+    expect spectrum[0].real to be 1
+    expect spectrum[1].real to be 2
+    expect spectrum[1].imag to be nothing
+    expect spectrum[2].real to be 3
+end
+
+test "slice3 requeue2: fft_shift rejects non-lists with its own message and never inspects elements"
+    import math_fft to F
+    set message to ""
+    set failed to no
+    try
+        F.fft_shift(42)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "math_fft:") to be yes
+    expect contains(message, "spectrum must be a list") to be yes
+    set source to [nothing, {real: 1}, [1, 2, 3], "x"]
+    set shifted to F.fft_shift(source)
+    expect shifted[0] to be [1, 2, 3]
+    expect shifted[1] to be "x"
+    expect shifted[2] to be nothing
+    expect length(keys(shifted[3])) to be 1
+    expect shifted[3].real to be 1
+    expect length(source) to be 4
+    expect source[0] to be nothing
+    expect source[1].real to be 1
+    expect source[2][2] to be 3
+    expect source[3] to be "x"
+end
+
+test "slice3 requeue2: magnitude_spectrum names the offending sample and leaves input intact"
+    import math_fft to F
+    set signal to [1, 2, 3, {real: 4, imag: [5]}]
+    set message to ""
+    set failed to no
+    try
+        F.magnitude_spectrum(signal)
+    catch error of Runtime failure
+        set failed to yes
+        set message to failure.message
+    end
+    expect failed to be yes
+    expect contains(message, "math_fft:") to be yes
+    expect contains(message, "signal[3]") to be yes
+    expect length(signal) to be 4
+    expect signal[0] to be 1
+    expect signal[1] to be 2
+    expect signal[2] to be 3
+    expect signal[3].real to be 4
+    expect signal[3].imag to be [5]
+    set magnitudes to F.magnitude_spectrum([3, 3, 3, 3])
+    expect length(magnitudes) to be 4
+    expect magnitudes[1] to be 0
+    expect magnitudes[2] to be 0
+    expect magnitudes[3] to be 0
+end

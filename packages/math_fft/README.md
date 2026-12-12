@@ -118,6 +118,8 @@ rb test tests/math_fft_slice3_helper_guard_test.rbl
 rb test tests/math_fft_slice3_adversarial_test.rbl
 rb test tests/math_fft_slice3_final_edge_test.rbl
 rb test tests/math_fft_slice3_hardening_final_test.rbl
+rb test tests/math_fft_slice3_requeue_hardening_test.rbl
+rb test tests/math_fft_slice3_requeue2_hardening_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -181,3 +183,11 @@ index, pair-valued record-field rejection for every transform, a closed-form
 single-bin negative-imaginary inverse, two-element shifts of invalid elements,
 complex direct-path magnitude checks, and explicit guards on the exported
 direct and conjugation helpers.
+
+The Slice 3 requeue suites pin the failure contract for every public entry
+point. They assert the `math_fft:` error prefix, the offending sample index
+reported for `fft`, `ifft`, and `magnitude_spectrum`, and the dedicated
+`fft_shift` non-list message. They also verify that rejected signals and
+spectra are never mutated, that `fft_shift` still reorders arbitrary invalid
+elements without inspecting them, and that the module remains fully usable
+after each rejected input.
