@@ -163,6 +163,7 @@ rb test tests/net_mac_addr_slice3_boundary_test.rbl
 rb test tests/net_mac_addr_slice3_extra_test.rbl
 rb test tests/net_mac_addr_slice3_standard_test.rbl
 rb test tests/net_mac_addr_slice3_requeue_test.rbl
+rb test tests/net_mac_addr_slice3_requeue2_test.rbl
 rb test tests/net_mac_addr_slice4_test.rbl
 rb test tests/net_mac_addr_slice5_test.rbl
 rb test tests/net_mac_addr_slice6_hardening_test.rbl
@@ -210,7 +211,10 @@ round-trips, marker rejection, and broadcast position sensitivity. The requeue
 suite adds at least one fresh failure or boundary case for every public
 function: signed/decorated text, short and empty OUI lists, 3- and 8-octet
 misuse, float-valued EUI-64 broadcast checks, and modified-EUI-64 first-octet
-endpoints at `FC`/`FD`/`FE`/`FF`.
+endpoints at `FC`/`FD`/`FE`/`FF`. The second requeue pass adds padded eighth-
+octet forms, underscore and wrong-width variants, ten-octet list rejection,
+fractional predicate inputs, marker-adjacent bytes, and modified-EUI-64 values
+whose first octet changes between the two directions.
 
 ## Attribution
 
