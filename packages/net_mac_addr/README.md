@@ -164,6 +164,7 @@ rb test tests/net_mac_addr_slice3_extra_test.rbl
 rb test tests/net_mac_addr_slice3_standard_test.rbl
 rb test tests/net_mac_addr_slice3_requeue_test.rbl
 rb test tests/net_mac_addr_slice3_requeue2_test.rbl
+rb test tests/net_mac_addr_slice3_requeue3_test.rbl
 rb test tests/net_mac_addr_slice4_test.rbl
 rb test tests/net_mac_addr_slice5_test.rbl
 rb test tests/net_mac_addr_slice6_hardening_test.rbl
@@ -214,7 +215,11 @@ misuse, float-valued EUI-64 broadcast checks, and modified-EUI-64 first-octet
 endpoints at `FC`/`FD`/`FE`/`FF`. The second requeue pass adds padded eighth-
 octet forms, underscore and wrong-width variants, ten-octet list rejection,
 fractional predicate inputs, marker-adjacent bytes, and modified-EUI-64 values
-whose first octet changes between the two directions.
+whose first octet changes between the two directions. The third requeue pass
+adds file-separator edge-byte rejection, trailing separators after complete
+EUI-64 forms, four-digit hyphen-group rejection, high first-octet I/G and U/L
+classification, alternating zero/ff OUI bytes, and saturated-octet EUI-64
+conversions in both directions.
 
 ## Attribution
 

@@ -93,6 +93,11 @@ module net_mac_addr
         if length(nma_of_hex) % 2 is not 0 then
             give back nothing
         end
+        if length(nma_of_hex) is not 12 then
+            if length(nma_of_hex) is not 16 then
+                give back nothing
+            end
+        end
         set nma_of_octets to []
         set nma_of_index to 0
         while nma_of_index < length(nma_of_hex)
