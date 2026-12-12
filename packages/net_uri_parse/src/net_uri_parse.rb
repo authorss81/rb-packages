@@ -846,6 +846,15 @@ module net_uri_parse
                 set nup_np_output to []
             end
         end
+        if relative is yes and absolute is no and length(nup_np_output) is greater than 0 then
+            if nup_np_output[0] is "" then
+                set nup_np_guarded to ["."]
+                for each nup_np_guard_item in nup_np_output
+                    append("nup_np_guarded", nup_np_guard_item)
+                end
+                set nup_np_output to nup_np_guarded
+            end
+        end
         give back join(nup_np_output, "/")
     end
 
