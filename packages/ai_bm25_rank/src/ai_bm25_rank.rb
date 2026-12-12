@@ -526,7 +526,7 @@ module ai_bm25_rank
         if bm25_l_value is nothing then
             give back nothing
         end
-        set bm25_l_int to _bm25_int(bm25_l_value, "limit")
+        set bm25_l_int to _bm25_count(bm25_l_value, "limit")
         if bm25_l_int < 0 then
             _bm25_fail("limit must not be negative")
         end
