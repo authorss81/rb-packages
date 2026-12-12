@@ -1,0 +1,121 @@
+// Slice 3 requeue hardening for data_ini_config.
+//
+// One additional uncovered boundary per public function: BOM directly before a
+// section plus disabled/blank comment prefixes, numeric three-argument
+// fallbacks, explicit root no-value writes through set_key and set_root_key,
+// inactive delimiters in no-value keys, numeric include_root coercion, BOM
+// text preserved inside values, leading-dot has_key lookups, and snapshot
+// isolation for section_keys. Locals use the rq_ prefix.
+
+test "slice3 requeue: parse_ini strips BOM before a section and treats blank comment prefixes as disabled"
+    import data_ini_config to I
+    set rq_bom to bytes.text([239, 187, 191])
+    set rq_config to I.parse_ini(rq_bom + "[S]\r\nflag\r\n", {allow_no_value: yes})
+    expect I.sections(rq_config) to be ["S"]
+    expect I.has_key(rq_config, "S", "flag") to be yes
+    expect I.get_key(rq_config, "S", "flag") is nothing to be yes
+    set rq_markers to I.parse_ini("#a = 1\n;b = 2\n", {comment_prefixes: ""})
+    expect I.get_key(rq_markers, "", "#a") to be "1"
+    expect I.get_key(rq_markers, "", ";b") to be "2"
+    set rq_rejected to no
+    try
+        I.parse_ini("a = 1\n", {comment_prefixes: "\n"})
+    catch rq_problem
+        set rq_rejected to yes
+    end
+    expect rq_rejected to be yes
+end
+test "slice3 requeue: get_key uses non-text three-argument fallbacks only when the root key is missing"
+    import data_ini_config to I
+    set rq_config to I.parse_ini("root = 1\n")
+    expect I.get_key(rq_config, "root", 7) to be "1"
+    expect I.get_key(rq_config, "missing", 7) to be 7
+    expect I.get_key(rq_config, "missing", no) to be no
+    expect I.get_key(rq_config, "missing", ["fallback"]) to be ["fallback"]
+    expect I.has_key(rq_config, "missing", 7) to be no
+end
+test "slice3 requeue: set_key writes an explicit root no-value only when allow_no_value is enabled"
+    import data_ini_config to I
+    set rq_config to I.parse_ini("a = 1\nb = 2\n", {allow_no_value: yes})
+    set rq_config to I.set_key(rq_config, "", "a", nothing)
+    expect I.has_key(rq_config, "", "a") to be yes
+    expect I.get_key(rq_config, "", "a") is nothing to be yes
+    expect I.get_key(rq_config, "", "b") to be "2"
+    expect I.stringify(rq_config) to be "a\nb = 2\n"
+    set rq_again to I.parse_ini(I.stringify(rq_config), {allow_no_value: yes})
+    expect I.has_key(rq_again, "", "a") to be yes
+    expect I.get_key(rq_again, "", "a") is nothing to be yes
+    expect I.stringify(rq_again) to be I.stringify(rq_config)
+end
+test "slice3 requeue: set_root_key can write a no-value root key without changing neighbours"
+    import data_ini_config to I
+    set rq_config to I.parse_ini("first = 1\nlast = 9\n", {allow_no_value: yes})
+    set rq_config to I.set_root_key(rq_config, "flag", nothing)
+    expect I.section_keys(rq_config, "") to be ["first", "last", "flag"]
+    expect I.has_key(rq_config, "", "flag") to be yes
+    expect I.get_key(rq_config, "", "flag") is nothing to be yes
+    expect I.get_key(rq_config, "", "last") to be "9"
+    expect I.stringify(rq_config) to be "first = 1\nlast = 9\nflag\n"
+end
+test "slice3 requeue: set_no_value accepts inactive delimiters in a marker key and rejects an empty key"
+    import data_ini_config to I
+    set rq_options to {allow_no_value: yes, delimiters: "|", comment_prefixes: []}
+    set rq_config to I.parse_ini("seed | 1\n", rq_options)
+    set rq_config to I.set_no_value(rq_config, "", "a=b:c#d")
+    expect I.has_key(rq_config, "", "a=b:c#d") to be yes
+    expect I.get_key(rq_config, "", "a=b:c#d") is nothing to be yes
+    set rq_rendered to I.stringify(rq_config)
+    expect rq_rendered to be "seed | 1\na=b:c#d\n"
+    set rq_again to I.parse_ini(rq_rendered, rq_options)
+    expect I.has_key(rq_again, "", "a=b:c#d") to be yes
+    expect I.stringify(rq_again) to be rq_rendered
+    set rq_rejected to no
+    try
+        I.set_no_value(rq_config, "", "")
+    catch rq_problem
+        set rq_rejected to yes
+    end
+    expect rq_rejected to be yes
+    expect I.section_keys(rq_config, "") to be ["seed", "a=b:c#d"]
+end
+test "slice3 requeue: sections coerces numeric include_root text without treating zero as true"
+    import data_ini_config to I
+    set rq_config to I.parse_ini("r = 1\n[a]\nk = 2\n")
+    expect I.sections(rq_config, " 0 ") to be ["a"]
+    expect I.sections(rq_config, "1") to be ["", "a"]
+    expect I.sections(rq_config, "no") to be ["a"]
+    expect I.sections(rq_config, "yes") to be ["", "a"]
+end
+test "slice3 requeue: stringify preserves BOM text that is not at the document start"
+    import data_ini_config to I
+    set rq_bom to bytes.text([239, 187, 191])
+    set rq_config to I.parse_ini("seed = 1\n")
+    set rq_config to I.set_key(rq_config, "", "bom", "x" + rq_bom + "y")
+    expect I.get_key(rq_config, "", "bom") to be "x" + rq_bom + "y"
+    set rq_rendered to I.stringify(rq_config)
+    expect rq_rendered to be "seed = 1\nbom = x" + rq_bom + "y\n"
+    set rq_again to I.parse_ini(rq_rendered)
+    expect I.get_key(rq_again, "", "bom") to be "x" + rq_bom + "y"
+    expect I.stringify(rq_again) to be rq_rendered
+end
+test "slice3 requeue: has_key supports leading-dot dotted lookups and rejects empty explicit keys"
+    import data_ini_config to I
+    set rq_config to I.parse_ini("root = 1\n[s]\nk = 2\n")
+    expect I.has_key(rq_config, ".root") to be yes
+    expect I.has_key(rq_config, ".missing") to be no
+    expect I.has_key(rq_config, "s", "") to be no
+    expect I.has_key(rq_config, "", "") to be no
+    expect I.has_key(rq_config, "s.", "k") to be no
+end
+test "slice3 requeue: section_keys returns an isolated snapshot for root and named sections"
+    import data_ini_config to I
+    set rq_config to I.parse_ini("a = 1\n[s]\nb = 2\n")
+    set rq_root to I.section_keys(rq_config, "")
+    set rq_section to I.section_keys(rq_config, "s")
+    set rq_root to push(rq_root, "ghost")
+    set rq_section to push(rq_section, "ghost")
+    expect I.section_keys(rq_config, "") to be ["a"]
+    expect I.section_keys(rq_config, "s") to be ["b"]
+    expect rq_root to be ["a", "ghost"]
+    expect rq_section to be ["b", "ghost"]
+end
