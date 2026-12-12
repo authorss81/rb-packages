@@ -157,6 +157,23 @@ SP 800-38D block-format invariants that higher-level round trips can mask:
   the explicit 16-byte path across AES-128/192/256 and 8-, 12-, and 13-byte
   nonces, while 15- and 17-byte tags fail closed.
 
+New `tests/crypto_aes_gcm_slice3_hardening_final_test.rbl` (4 tests) adds:
+
+- A 1024-byte multi-block message under AES-192 with a 17-byte non-96-bit nonce,
+  checked against reference-GCM prefix/suffix/tag bytes and decrypted, plus
+  rejection when a middle ciphertext byte is changed and when the nonce list is
+  one byte past the 4096-byte cap.
+- A reference-GCM vector whose 12-byte tag is supplied as UTF-8 text (including
+  NUL, control, and backslash bytes), accepted both as a separate tag and as an
+  inline record tag, and rejected when tampered, extended, or supplied as
+  multibyte text that encodes to 48 bytes.
+- `aes_gcm_seal` equivalence between embedded-NUL text and encoded byte lists
+  for plaintext and AAD at tag length 14, with reopen and AAD tamper failure,
+  plus rejection of an out-of-range tag length.
+- `aes_gcm_open` on a combined ciphertext-plus-tag payload supplied as UTF-8
+  text, including rejection of the default 16-byte expectation, an appended
+  byte, and a value shorter than the requested 12-byte tag.
+
 ## Verification
 
 `rb test tests/crypto_aes_gcm_test.rb` → 50/50 passed.
@@ -176,6 +193,8 @@ SP 800-38D block-format invariants that higher-level round trips can mask:
 `rb test tests/crypto_aes_gcm_slice3_boundary_test.rbl` → 5/5 passed.
 
 `rb test tests/crypto_aes_gcm_slice3_spec_test.rbl` → 5/5 passed.
+
+`rb test tests/crypto_aes_gcm_slice3_hardening_final_test.rbl` → 4/4 passed.
 
 `ops-core/verify.sh crypto_aes_gcm` exits 0.
 
