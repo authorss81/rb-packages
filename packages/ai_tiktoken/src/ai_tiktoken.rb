@@ -1626,6 +1626,7 @@ module ai_tiktoken
     to count_tokens(value, vocab, merges, options)
         _tk_options_check(options, "count_tokens options", no)
         if is_list(value) then
+            _tk_should_split(options)
             set tk_ct_reverse to _tk_vocab_reverse(vocab)
             _tk_merge_ranks(merges)
             set tk_ct_byte_level to _tk_byte_level(options, vocab)

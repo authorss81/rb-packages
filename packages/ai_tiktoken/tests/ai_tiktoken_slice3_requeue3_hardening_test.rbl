@@ -1,0 +1,99 @@
+// Third requeue pass for pkg-ai-167: multi-character literal delimiters,
+// empty by aliases, three-component merge keys, non-byte-alphabet text tokens,
+// boolean token elements, and split-switch validation on list input.
+
+test "split_pattern handles multi-character literal delimiters and empty by aliases"
+    import ai_tiktoken to T
+    expect T.split_pattern("a::b::c", "::") to be ["a", "b", "c"]
+    expect T.split_pattern("::a::", "::") to be ["a"]
+    expect T.split_pattern("a::b", "::", {mode: "match"}) to be ["::"]
+    set bad_by to no
+    try
+        T.split_pattern("abc", "b", {by: ""})
+    catch problem
+        set bad_by to yes
+    end
+    expect bad_by to be yes
+    expect T.split_pattern("a::b", "::", {by: "delimiter"}) to be ["a", "b"]
+end
+
+test "encode_bpe rejects three-component text and record merge keys"
+    import ai_tiktoken to T
+    set vocab to {a: 0, b: 1, c: 2, ab: 3, abc: 4}
+    set bad_text to no
+    set bad_record to no
+    set bad_nul_text to no
+    try
+        T.encode_bpe("abc", vocab, ["a b c"], {byte_level: no})
+    catch problem
+        set bad_text to yes
+    end
+    try
+        T.encode_bpe("abc", vocab, [collections.namedtuple(["a b c"], [0])], {byte_level: no})
+    catch problem
+        set bad_record to yes
+    end
+    try
+        T.encode_bpe("abc", vocab, ["a\u0000b\u0000c"], {byte_level: no})
+    catch problem
+        set bad_nul_text to yes
+    end
+    expect bad_text to be yes
+    expect bad_record to be yes
+    expect bad_nul_text to be yes
+    expect T.encode_bpe("abc", vocab, ["a b", "ab c"], {byte_level: no}) to be [4]
+end
+
+test "decode_bpe rejects boolean token elements and non-byte-alphabet text"
+    import ai_tiktoken to T
+    set bad_bool to no
+    set bad_text to no
+    set bad_list_text to no
+    try
+        T.decode_bpe([yes])
+    catch problem
+        set bad_bool to yes
+    end
+    try
+        T.decode_bpe(["日"], nothing)
+    catch problem
+        set bad_text to yes
+    end
+    try
+        T.decode_bpe(["日", 104], nothing)
+    catch problem
+        set bad_list_text to yes
+    end
+    expect bad_bool to be yes
+    expect bad_text to be yes
+    expect bad_list_text to be yes
+    expect T.decode_bpe(["日"], nothing, {byte_level: no}) to be "日"
+    expect T.decode_bpe(["ab"], nothing, {byte_level: no}) to be "ab"
+end
+
+test "count_tokens validates split switches on list input"
+    import ai_tiktoken to T
+    set bad_split to no
+    set bad_pre_tokenize to no
+    set bad_empty_split to no
+    try
+        T.count_tokens([1], nothing, [], {split: "bad"})
+    catch problem
+        set bad_split to yes
+    end
+    try
+        T.count_tokens([], nothing, [], {pre_tokenize: 0})
+    catch problem
+        set bad_pre_tokenize to yes
+    end
+    try
+        T.count_tokens([], nothing, [], {split: 1})
+    catch problem
+        set bad_empty_split to yes
+    end
+    expect bad_split to be yes
+    expect bad_pre_tokenize to be yes
+    expect bad_empty_split to be yes
+    expect T.count_tokens([1, 2, 3], nothing, [], {split: no}) to be 3
+    expect T.count_tokens([], nothing, [], {pre_tokenize: yes}) to be 0
+end
