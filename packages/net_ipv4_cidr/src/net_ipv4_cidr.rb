@@ -181,7 +181,36 @@ module net_ipv4_cidr
         give back fallback
     end
 
+    to ncid_record_cidr_conflicts(record)
+        set ncid_rcc_cidr to ncid_field_any(record, ["cidr"], nothing)
+        if not is_text(ncid_rcc_cidr) then
+            give back no
+        end
+        if text.index_of(ncid_rcc_cidr, "/") is nothing then
+            give back no
+        end
+        set ncid_rcc_block to ncid_parse_cidr_value(ncid_rcc_cidr)
+        if ncid_rcc_block is nothing then
+            give back no
+        end
+        set ncid_rcc_ip to ncid_field_any(record, ["ip", "address", "octets", "addr", "host", "network", "network_addr"], nothing)
+        if ncid_rcc_ip is nothing then
+            give back no
+        end
+        set ncid_rcc_ip_u32 to ncid_ip_to_u32(ncid_rcc_ip)
+        if ncid_rcc_ip_u32 is nothing then
+            give back no
+        end
+        if ncid_rcc_ip_u32 < ncid_rcc_block.network_u32 or ncid_rcc_ip_u32 > ncid_rcc_block.broadcast_u32 then
+            give back yes
+        end
+        give back no
+    end
+
     to ncid_record_fields_consistent(record)
+        if ncid_record_cidr_conflicts(record) then
+            give back no
+        end
         set ncid_rfc_cidr to ncid_field_any(record, ["cidr"], nothing)
         set ncid_rfc_prefix to ncid_field_any(record, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
         if ncid_rfc_prefix is nothing then
@@ -193,7 +222,7 @@ module net_ipv4_cidr
             end
             give back yes
         end
-        set ncid_rfc_prefix_value to ncid_prefix_value(ncid_rfc_prefix)
+        set ncid_rfc_prefix_value to ncid_prefix_or_mask_value(ncid_rfc_prefix)
         if ncid_rfc_prefix_value is nothing then
             give back no
         end
@@ -416,6 +445,9 @@ module net_ipv4_cidr
 
     to ncid_parse_cidr_value(value)
         if is_record(value) then
+            if ncid_record_cidr_conflicts(value) then
+                give back nothing
+            end
             set ncid_cv_ip to ncid_field_any(value, ["ip", "address", "octets", "addr", "host", "network", "network_addr"], nothing)
             if ncid_cv_ip is nothing then
                 set ncid_cv_cidr_only to ncid_field_any(value, ["cidr"], nothing)
@@ -429,7 +461,7 @@ module net_ipv4_cidr
                 if ncid_cv_only_prefix is nothing then
                     give back ncid_parse_cidr_value(ncid_cv_cidr_only)
                 end
-                set ncid_cv_only_prefix_value to ncid_prefix_value(ncid_cv_only_prefix)
+                set ncid_cv_only_prefix_value to ncid_prefix_or_mask_value(ncid_cv_only_prefix)
                 if ncid_cv_only_prefix_value is nothing then
                     give back nothing
                 end
@@ -460,7 +492,7 @@ module net_ipv4_cidr
                     end
                 end
             end
-            set ncid_cv_prefix_value to ncid_prefix_value(ncid_cv_prefix)
+            set ncid_cv_prefix_value to ncid_prefix_or_mask_value(ncid_cv_prefix)
             if ncid_cv_prefix_value is nothing then
                 give back nothing
             end
@@ -554,11 +586,14 @@ module net_ipv4_cidr
 
     to ncid_resolve_cidr(value, prefix)
         if not (prefix is nothing) then
-            set ncid_rc_prefix to ncid_prefix_value(prefix)
+            set ncid_rc_prefix to ncid_prefix_or_mask_value(prefix)
             if ncid_rc_prefix is nothing then
                 give back nothing
             end
             if is_record(value) then
+                if ncid_record_cidr_conflicts(value) then
+                    give back nothing
+                end
                 set ncid_rc_record_ip to ncid_field_any(value, ["ip", "address", "octets", "addr", "host", "network", "network_addr"], nothing)
                 if ncid_rc_record_ip is nothing then
                     set ncid_rc_record_cidr to ncid_field_any(value, ["cidr"], nothing)
@@ -570,7 +605,7 @@ module net_ipv4_cidr
                     end
                     set ncid_rc_only_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
                     if not (ncid_rc_only_prefix is nothing) then
-                        set ncid_rc_only_prefix_value to ncid_prefix_value(ncid_rc_only_prefix)
+                        set ncid_rc_only_prefix_value to ncid_prefix_or_mask_value(ncid_rc_only_prefix)
                         if ncid_rc_only_prefix_value is nothing then
                             give back nothing
                         end
@@ -605,7 +640,7 @@ module net_ipv4_cidr
                     end
                 end
                 if not (ncid_rc_record_prefix is nothing) then
-                    set ncid_rc_record_prefix_value to ncid_prefix_value(ncid_rc_record_prefix)
+                    set ncid_rc_record_prefix_value to ncid_prefix_or_mask_value(ncid_rc_record_prefix)
                     if ncid_rc_record_prefix_value is nothing then
                         give back nothing
                     end
@@ -716,6 +751,9 @@ module net_ipv4_cidr
         set ncid_pi_record_prefix_value to nothing
         set ncid_pi_record_cidr_values to []
         while is_record(value)
+            if ncid_record_cidr_conflicts(value) then
+                give back nothing
+            end
             set ncid_pi_record_ip to ncid_field_any(value, ["ip", "address", "octets", "addr", "host", "network", "network_addr"], nothing)
             if ncid_pi_record_ip is nothing then
                 set ncid_pi_record_ip to ncid_field_any(value, ["cidr"], nothing)
@@ -734,7 +772,7 @@ module net_ipv4_cidr
             end
             set ncid_pi_record_prefix to ncid_field_any(value, ["prefix", "prefix_len", "prefix_length", "bits"], nothing)
             if not (ncid_pi_record_prefix is nothing) then
-                set ncid_pi_record_prefix_candidate to ncid_prefix_value(ncid_pi_record_prefix)
+                set ncid_pi_record_prefix_candidate to ncid_prefix_or_mask_value(ncid_pi_record_prefix)
                 if ncid_pi_record_prefix_candidate is nothing then
                     give back nothing
                 end
