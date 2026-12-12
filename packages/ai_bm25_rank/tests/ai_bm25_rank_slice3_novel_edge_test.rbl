@@ -1,0 +1,126 @@
+// Slice 3 novel edge coverage: at least one additional edge-case or failure
+// path for every public entry point, including aliases, exercising inputs that
+// the existing suites do not already cover.
+test "novel edge: tokenize filters Unicode numeric-only tokens and list marks"
+    import ai_bm25_rank to B
+    set mark to bytes.text([204, 129])
+    expect B.tokenize("abc ١٢٣ १२३ x1", {keep_numbers: no}) to be ["abc", "x1"]
+    expect B.tokenize(["foo", mark, "bar"]) to be ["foo", "bar"]
+    expect B.tokenize(mark + "word", {min_length: 4}) to be [mark + "word"]
+end
+test "novel edge: term_freq ignores punctuation-only stopword text"
+    import ai_bm25_rank to B
+    set mark to bytes.text([204, 129])
+    expect keys(B.term_freq("  !!! CAT ", {stopwords: " , ,, "})) to be ["cat"]
+    set counts to B.term_freq([mark, "cat", "CAT", mark], {stopwords: " , "})
+    expect keys(counts) to be ["cat"]
+    expect collections.field(counts, "cat") to be 2
+end
+test "novel edge: idf counts empty documents and lowercases text terms"
+    import ai_bm25_rank to B
+    expect math.abs(B.idf("cat", ["", "cat", ""]) - 0.9808292530117263) < 0.000000001 to be yes
+    expect math.abs(B.idf("cat", ["", ""]) - 1.791759469228055) < 0.000000001 to be yes
+    expect math.abs(B.idf("CAT", ["", "cat"]) - 0.6931471805599453) < 0.000000001 to be yes
+end
+test "novel edge: idf_from_counts evaluates zero and saturated document frequency"
+    import ai_bm25_rank to B
+    expect math.abs(B.idf_from_counts(0, 1) - 1.3862943611198906) < 0.000000001 to be yes
+    expect math.abs(B.idf_from_counts(1, 1) - 0.2876820724517809) < 0.000000001 to be yes
+    expect B.idf_from_counts(0, 1) > B.idf_from_counts(1, 1) to be yes
+end
+test "novel edge: score_doc validates the document even with an empty query"
+    import ai_bm25_rank to B
+    set caught to no
+    try
+        B.score_doc("", 5, ["cat"])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect B.score_doc("", "cat", ["cat"]) to be 0
+end
+test "novel edge: rank_corpus zero limit still validates the corpus and options"
+    import ai_bm25_rank to B
+    set corpus_caught to no
+    try
+        B.rank_corpus("", [["cat", 5]], {limit: 0})
+    catch problem
+        set corpus_caught to yes
+    end
+    set options_caught to no
+    try
+        B.rank_corpus("", ["cat"], {limit: 0, b: 2})
+    catch problem
+        set options_caught to yes
+    end
+    expect corpus_caught to be yes
+    expect options_caught to be yes
+    expect B.rank_corpus("", ["cat"], {limit: 0}) to be []
+end
+test "novel edge: tokenise mirrors Unicode number filtering and mark dropping"
+    import ai_bm25_rank to B
+    set mark to bytes.text([204, 129])
+    expect B.tokenise("a ١٢ x1", {keep_numbers: no}) to be ["a", "x1"]
+    expect B.tokenise(["foo", mark], {stopwords: "foo"}) to be []
+end
+test "novel edge: term_frequencies ignores punctuation-only stopword text"
+    import ai_bm25_rank to B
+    set mark to bytes.text([204, 129])
+    set counts to B.term_frequencies([mark, "cat", mark], {stopwords: " , "})
+    expect keys(counts) to be ["cat"]
+    expect collections.field(counts, "cat") to be 1
+end
+test "novel edge: inverse_document_frequency counts empty documents"
+    import ai_bm25_rank to B
+    set corpus to ["", "CAT", ""]
+    expect math.abs(B.inverse_document_frequency("cat", corpus) - 0.9808292530117263) < 0.000000001 to be yes
+    expect B.inverse_document_frequency("zebra", ["", ""]) > 0 to be yes
+end
+test "novel edge: score_document validates the document even with an empty query"
+    import ai_bm25_rank to B
+    set caught to no
+    try
+        B.score_document("", 5, ["cat"])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect B.score_document("", "cat", ["cat"]) to be 0
+end
+test "novel edge: bm25_score accepts negative zero and unit b"
+    import ai_bm25_rank to B
+    set corpus to ["cat cat dog", "cat dog dog"]
+    set negative_zero to B.bm25_score("cat", "cat cat dog", corpus, {b: -0.0})
+    set zero to B.bm25_score("cat", "cat cat dog", corpus, {b: 0})
+    expect math.abs(negative_zero - zero) < 0.000000001 to be yes
+    expect math.abs(B.bm25_score("cat", "cat cat dog", corpus, {b: 1}) - B.score_doc("cat", "cat cat dog", corpus, {b: 1})) < 0.000000001 to be yes
+end
+test "novel edge: rank_documents zero limit still validates the corpus"
+    import ai_bm25_rank to B
+    set caught to no
+    try
+        B.rank_documents("", [["cat", 5]], {limit: 0})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect B.rank_documents("cat", ["cat"], {limit: -0.0}) to be []
+end
+test "novel edge: rank zero limit still validates the corpus and topk"
+    import ai_bm25_rank to B
+    set corpus_caught to no
+    try
+        B.rank("", [["cat", 5]], {limit: 0})
+    catch problem
+        set corpus_caught to yes
+    end
+    set topk_caught to no
+    try
+        B.rank("", ["cat"], {topk: 1.5})
+    catch problem
+        set topk_caught to yes
+    end
+    expect corpus_caught to be yes
+    expect topk_caught to be yes
+    expect B.rank("", ["cat"], {limit: 0}) to be []
+end

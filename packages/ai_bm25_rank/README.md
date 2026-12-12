@@ -217,8 +217,8 @@ expect caught to be yes
 Run the package tests from this directory. The original `.rb` suite is kept
 unchanged; the `.rbl` suites add the canonical nominal contract, Slice 3
 hardening, additional Slice 3 edge/spec coverage, contract-edge coverage for
-identifier/numeric/keyword-like terms and parser-produced option records, and
-bounded stress coverage.
+identifier/numeric/keyword-like terms and parser-produced option records, novel
+per-function edge coverage, and bounded stress coverage.
 
 ```sh
 rb test tests/ai_bm25_rank_test.rb
@@ -231,6 +231,9 @@ rb test tests/ai_bm25_rank_slice3_hardening_extra_test.rbl
 rb test tests/ai_bm25_rank_slice3_alias_edge_test.rbl
 rb test tests/ai_bm25_rank_slice3_contract_edge_test.rbl
 rb test tests/ai_bm25_rank_slice3_function_edge_test.rbl
+rb test tests/ai_bm25_rank_slice3_gaps_test.rbl
+rb test tests/ai_bm25_rank_slice3_final_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice3_novel_edge_test.rbl
 rb test tests/ai_bm25_rank_stress_test.rbl
 ```
 
