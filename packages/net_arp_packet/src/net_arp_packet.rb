@@ -39,6 +39,12 @@ module net_arp_packet
         if not is_number(value) then
             give back no
         end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
         if not (value is math.floor(value)) then
             give back no
         end
@@ -50,6 +56,12 @@ module net_arp_packet
 
     to _npa_whole(value)
         if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
             give back no
         end
         give back value is math.floor(value)
@@ -100,7 +112,7 @@ module net_arp_packet
             if not _npa_is_byte(npa_b_item) then
                 _npa_fail(label + " byte at index " + to_text(npa_b_index) + " must be a whole number between 0 and 255")
             end
-            set npa_b_out to push(npa_b_out, npa_b_item)
+            append("npa_b_out", npa_b_item)
             set npa_b_index to npa_b_index + 1
         end
         give back npa_b_out
@@ -114,7 +126,7 @@ module net_arp_packet
         set npa_s_index to start
         set npa_s_stop to start + count
         while npa_s_index < npa_s_stop
-            set npa_s_out to push(npa_s_out, data[npa_s_index])
+            append("npa_s_out", data[npa_s_index])
             set npa_s_index to npa_s_index + 1
         end
         give back npa_s_out
@@ -170,7 +182,7 @@ module net_arp_packet
             if npa_htb_value is nothing then
                 give back nothing
             end
-            set npa_htb_out to push(npa_htb_out, npa_htb_value)
+            append("npa_htb_out", npa_htb_value)
             set npa_htb_index to npa_htb_index + 2
         end
         give back npa_htb_out
@@ -268,7 +280,7 @@ module net_arp_packet
                 if not _npa_is_byte(value[npa_pm_index]) then
                     _npa_fail(label + " octet at index " + to_text(npa_pm_index) + " must be between 0 and 255")
                 end
-                set npa_pm_out to push(npa_pm_out, value[npa_pm_index])
+                append("npa_pm_out", value[npa_pm_index])
                 set npa_pm_index to npa_pm_index + 1
             end
             give back npa_pm_out
@@ -331,7 +343,7 @@ module net_arp_packet
             if npa_ti_octet is nothing then
                 give back nothing
             end
-            set npa_ti_out to push(npa_ti_out, npa_ti_octet)
+            append("npa_ti_out", npa_ti_octet)
         end
         give back npa_ti_out
     end
@@ -347,7 +359,7 @@ module net_arp_packet
                 if not _npa_is_byte(value[npa_pi_index]) then
                     _npa_fail(label + " octet at index " + to_text(npa_pi_index) + " must be between 0 and 255")
                 end
-                set npa_pi_out to push(npa_pi_out, value[npa_pi_index])
+                append("npa_pi_out", value[npa_pi_index])
                 set npa_pi_index to npa_pi_index + 1
             end
             give back npa_pi_out
@@ -375,7 +387,7 @@ module net_arp_packet
         end
         set npa_mt_parts to []
         for each npa_mt_byte in value
-            set npa_mt_parts to push(npa_mt_parts, _npa_byte_hex(npa_mt_byte))
+            append("npa_mt_parts", _npa_byte_hex(npa_mt_byte))
         end
         give back join(npa_mt_parts, ":")
     end
@@ -386,7 +398,7 @@ module net_arp_packet
         end
         set npa_it_parts to []
         for each npa_it_byte in value
-            set npa_it_parts to push(npa_it_parts, to_text(npa_it_byte))
+            append("npa_it_parts", to_text(npa_it_byte))
         end
         give back join(npa_it_parts, ".")
     end
@@ -426,6 +438,26 @@ module net_arp_packet
                 give back yes
             end
             set npa_ha_index to npa_ha_index + 1
+        end
+        give back no
+    end
+
+    to _npa_has_key(record, names)
+        if not is_record(record) then
+            give back no
+        end
+        set npa_hk_keys to keys(record)
+        set npa_hk_index to 0
+        while npa_hk_index < length(names)
+            set npa_hk_target to names[npa_hk_index]
+            set npa_hk_key_index to 0
+            while npa_hk_key_index < length(npa_hk_keys)
+                if npa_hk_keys[npa_hk_key_index] is npa_hk_target then
+                    give back yes
+                end
+                set npa_hk_key_index to npa_hk_key_index + 1
+            end
+            set npa_hk_index to npa_hk_index + 1
         end
         give back no
     end
@@ -833,25 +865,25 @@ module net_arp_packet
         set npa_ba_tha to _npa_parse_mac(_npa_field_any(npa_ba_spec, _npa_target_mac_names(), nothing), "target MAC")
         set npa_ba_tpa to _npa_parse_ip(_npa_field_any(npa_ba_spec, _npa_target_ip_names(), nothing), "target IPv4")
         set npa_ba_out to []
-        set npa_ba_out to push(npa_ba_out, math.floor(npa_ba_htype / 256))
-        set npa_ba_out to push(npa_ba_out, npa_ba_htype % 256)
-        set npa_ba_out to push(npa_ba_out, math.floor(npa_ba_ptype / 256))
-        set npa_ba_out to push(npa_ba_out, npa_ba_ptype % 256)
-        set npa_ba_out to push(npa_ba_out, npa_ba_hlen)
-        set npa_ba_out to push(npa_ba_out, npa_ba_plen)
-        set npa_ba_out to push(npa_ba_out, math.floor(npa_ba_opcode / 256))
-        set npa_ba_out to push(npa_ba_out, npa_ba_opcode % 256)
+        append("npa_ba_out", math.floor(npa_ba_htype / 256))
+        append("npa_ba_out", npa_ba_htype % 256)
+        append("npa_ba_out", math.floor(npa_ba_ptype / 256))
+        append("npa_ba_out", npa_ba_ptype % 256)
+        append("npa_ba_out", npa_ba_hlen)
+        append("npa_ba_out", npa_ba_plen)
+        append("npa_ba_out", math.floor(npa_ba_opcode / 256))
+        append("npa_ba_out", npa_ba_opcode % 256)
         for each npa_ba_value in npa_ba_sha
-            set npa_ba_out to push(npa_ba_out, npa_ba_value)
+            append("npa_ba_out", npa_ba_value)
         end
         for each npa_ba_value in npa_ba_spa
-            set npa_ba_out to push(npa_ba_out, npa_ba_value)
+            append("npa_ba_out", npa_ba_value)
         end
         for each npa_ba_value in npa_ba_tha
-            set npa_ba_out to push(npa_ba_out, npa_ba_value)
+            append("npa_ba_out", npa_ba_value)
         end
         for each npa_ba_value in npa_ba_tpa
-            set npa_ba_out to push(npa_ba_out, npa_ba_value)
+            append("npa_ba_out", npa_ba_value)
         end
         give back npa_ba_out
     end
@@ -933,15 +965,15 @@ module net_arp_packet
         set npa_be_payload_bytes_value to _npa_payload_bytes(npa_be_payload, "Ethernet payload")
         set npa_be_out to []
         for each npa_be_value in npa_be_dst_bytes
-            set npa_be_out to push(npa_be_out, npa_be_value)
+            append("npa_be_out", npa_be_value)
         end
         for each npa_be_value in npa_be_src_bytes
-            set npa_be_out to push(npa_be_out, npa_be_value)
+            append("npa_be_out", npa_be_value)
         end
-        set npa_be_out to push(npa_be_out, math.floor(npa_be_ethertype_value / 256))
-        set npa_be_out to push(npa_be_out, npa_be_ethertype_value % 256)
+        append("npa_be_out", math.floor(npa_be_ethertype_value / 256))
+        append("npa_be_out", npa_be_ethertype_value % 256)
         for each npa_be_value in npa_be_payload_bytes_value
-            set npa_be_out to push(npa_be_out, npa_be_value)
+            append("npa_be_out", npa_be_value)
         end
         if length(npa_be_out) > NPA_MAX_FRAME_LENGTH then
             _npa_fail("Ethernet frame length exceeds the maximum of 65535 bytes")
@@ -959,7 +991,7 @@ module net_arp_packet
                 end
                 set npa_be_pad_index to 0
                 while npa_be_pad_index < npa_be_padding
-                    set npa_be_out to push(npa_be_out, 0)
+                    append("npa_be_out", 0)
                     set npa_be_pad_index to npa_be_pad_index + 1
                 end
             else
@@ -968,7 +1000,7 @@ module net_arp_packet
                     _npa_fail("Ethernet frame length exceeds the maximum of 65535 bytes")
                 end
                 for each npa_be_value in npa_be_pad_bytes
-                    set npa_be_out to push(npa_be_out, npa_be_value)
+                    append("npa_be_out", npa_be_value)
                 end
             end
         end
@@ -980,7 +1012,7 @@ module net_arp_packet
                 _npa_fail("minimum Ethernet frame length exceeds the maximum of 65535 bytes")
             end
             while length(npa_be_out) < npa_be_min_length
-                set npa_be_out to push(npa_be_out, 0)
+                append("npa_be_out", 0)
             end
         end
         give back npa_be_out
@@ -1174,39 +1206,74 @@ module net_arp_packet
         give back _npa_list_equal(npa_g_sender, npa_g_target_value)
     end
 
-    to checksum_valid(value, expected)
-        if is_record(value) then
-            if _npa_looks_arp_record(value) then
-                give back yes
-            end
-            set npa_cv_record_bytes to _npa_field_any(value, ["bytes", "raw", "wire", "data", "payload"], nothing)
-            if npa_cv_record_bytes is nothing then
-                give back no
-            end
-            set value to npa_cv_record_bytes
+    to _npa_checksum_expected_ok(expected)
+        if expected is nothing then
+            give back yes
         end
-        if not is_list(value) and not is_text(value) then
+        if not is_number(expected) then
             give back no
         end
-        set npa_cv_data to _npa_bytes(value, "checksum data")
+        if not _npa_whole(expected) then
+            give back no
+        end
+        if expected < 0 or expected > 65535 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _npa_checksum_matches(actual, expected)
+        if not is_number(actual) or not is_number(expected) then
+            give back no
+        end
+        give back actual - expected is 0
+    end
+
+    to _npa_checksum_wrapper(value)
+        set npa_cw_names to ["bytes", "raw", "wire", "data", "payload"]
+        set npa_cw_index to 0
+        while npa_cw_index < length(npa_cw_names)
+            set npa_cw_name to npa_cw_names[npa_cw_index]
+            if _npa_has_key(value, [npa_cw_name]) then
+                give back {found: yes, value: _npa_field(value, npa_cw_name, nothing)}
+            end
+            set npa_cw_index to npa_cw_index + 1
+        end
+        give back {found: no, value: nothing}
+    end
+
+    to checksum_valid(value, expected)
+        if is_record(value) then
+            set npa_cv_wrapper to _npa_checksum_wrapper(value)
+            if npa_cv_wrapper.found is yes then
+                set npa_cv_data to _npa_bytes(npa_cv_wrapper.value, "checksum data")
+            else
+                if _npa_looks_arp_record(value) then
+                    if not _npa_checksum_expected_ok(expected) then
+                        give back no
+                    end
+                    give back yes
+                end
+                give back no
+            end
+        else
+            if not is_list(value) and not is_text(value) then
+                give back no
+            end
+            set npa_cv_data to _npa_bytes(value, "checksum data")
+        end
         if not (expected is nothing) then
-            if not is_number(expected) then
+            if not _npa_checksum_expected_ok(expected) then
                 give back no
             end
-            if not _npa_whole(expected) then
-                give back no
-            end
-            if expected < 0 or expected > 65535 then
-                give back no
-            end
-            if _npa_checksum(npa_cv_data) is expected then
+            if _npa_checksum_matches(_npa_checksum(npa_cv_data), expected) then
                 give back yes
             end
             if length(npa_cv_data) >= 2 then
                 set npa_cv_stored to npa_cv_data[length(npa_cv_data) - 2] * 256 + npa_cv_data[length(npa_cv_data) - 1]
-                if npa_cv_stored is expected then
+                if _npa_checksum_matches(npa_cv_stored, expected) then
                     set npa_cv_without to _npa_slice(npa_cv_data, 0, length(npa_cv_data) - 2)
-                    if _npa_checksum(npa_cv_without) is npa_cv_stored then
+                    if _npa_checksum_matches(_npa_checksum(npa_cv_without), npa_cv_stored) then
                         give back yes
                     end
                 end
@@ -1250,6 +1317,9 @@ module net_arp_packet
             end
         end
         if _npa_is_arp_structure(npa_cv_data) then
+            give back yes
+        end
+        if expected is nothing and length(npa_cv_data) >= 2 and length(npa_cv_data) < NPA_ETH_HEADER_SIZE then
             give back yes
         end
         if length(npa_cv_data) < 2 then
