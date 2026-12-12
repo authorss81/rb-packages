@@ -182,6 +182,7 @@ rb test tests/net_ipv4_cidr_slice3_new_edges_test.rbl
 rb test tests/net_ipv4_cidr_slice3_gap_test.rbl
 rb test tests/net_ipv4_cidr_slice3_uncovered_edges_test.rbl
 rb test tests/net_ipv4_cidr_slice3_final_hardening_test.rbl
+rb test tests/net_ipv4_cidr_slice3_malformed_matrix_test.rbl
 ```
 
 ## Attribution
