@@ -1,0 +1,114 @@
+// Slice-3 requeue-11 hardening: one fresh edge/failure case per public
+// function, covering spurious version arguments, subnormal ratio bounds,
+// clamped ratio-mode overflow formatting, zero-width glyph rejection,
+// fractional spinner indexes, zero-width spinner frames, ESC frames,
+// sub-half ETA rounding, compact style validation and hidden empty glyphs.
+
+test "version ignores mixed spurious argument shapes without drifting"
+    import cli_progress_bar as P
+
+    expect P.version({nested: [1, 2, 3]}, [], nothing, yes, no, 1e308) to be "0.1.0"
+    expect P.version({}) to be "0.1.0"
+    expect length(P.version()) to be 5
+end
+
+test "clamp_ratio preserves the smallest positive subnormal"
+    import cli_progress_bar as P
+
+    expect P.clamp_ratio(5e-324) to be 5e-324
+    expect P.clamp_ratio(0 - 5e-324) to be 0.0
+    expect P.clamp_ratio(5e-324) > 0 to be yes
+
+    set cpbq11_bad_ratio to no
+    try
+        P.clamp_ratio(nothing)
+    catch cpbq11_ratio_problem
+        set cpbq11_bad_ratio to yes
+    end
+    expect cpbq11_bad_ratio to be yes
+end
+
+test "format_percent clamps huge ratios with twenty decimals"
+    import cli_progress_bar as P
+
+    expect P.format_percent(1e306, {ratio: yes, clamp: yes, decimals: 20}) to be "100.00000000000000000000%"
+    expect P.format_percent(0 - 1e306, {ratio: yes, clamp: yes, decimals: 20}) to be "0.00000000000000000000%"
+
+    set cpbq11_unclamped_overflow to no
+    try
+        P.format_percent(1e306, {ratio: yes, decimals: 20})
+    catch cpbq11_percent_problem
+        set cpbq11_unclamped_overflow to yes
+    end
+    expect cpbq11_unclamped_overflow to be yes
+end
+
+test "render_bar rejects zero-width head and empty glyphs"
+    import cli_progress_bar as P
+
+    set cpbq11_bad_head to no
+    try
+        P.render_bar(0.5, {width: 4, head: "\u0301"})
+    catch cpbq11_head_problem
+        set cpbq11_bad_head to yes
+    end
+    expect cpbq11_bad_head to be yes
+
+    set cpbq11_bad_empty to no
+    try
+        P.render_bar(0.5, {width: 4, empty: "\u200b"})
+    catch cpbq11_empty_problem
+        set cpbq11_bad_empty to yes
+    end
+    expect cpbq11_bad_empty to be yes
+end
+
+test "spinner_frame accepts whole-number floats and zero-width frames"
+    import cli_progress_bar as P
+
+    expect P.spinner_frame(2.0, ["a", "b", "c"]) to be "c"
+    expect P.spinner_frame(0 - 6, ["a", "b", "c"]) to be "a"
+    expect P.spinner_frame(0, ["\u0301"]) to be "\u0301"
+
+    set cpbq11_esc_frame to no
+    try
+        P.spinner_frame(0, ["ok\u001b"])
+    catch cpbq11_esc_problem
+        set cpbq11_esc_frame to yes
+    end
+    expect cpbq11_esc_frame to be yes
+end
+
+test "eta_label rounds just below half and validates compact styles"
+    import cli_progress_bar as P
+
+    expect P.eta_label(3599.4999999999995, {}) to be "59m 59s"
+    expect P.eta_label(0.49999999999999994, {compact: yes}) to be "0:00"
+
+    set cpbq11_drift_style to no
+    try
+        P.eta_label(5, {compact: yes, unit_style: "medium"})
+    catch cpbq11_eta_problem
+        set cpbq11_drift_style to yes
+    end
+    expect cpbq11_drift_style to be yes
+end
+
+test "format_progress rejects hidden zero-width empty glyphs"
+    import cli_progress_bar as P
+
+    expect P.format_progress(0, 4, {width: 4, show_percent: no, show_counts: no}) to be "[----]"
+
+    set cpbq11_hidden_empty to no
+    try
+        P.format_progress(1, 2, {
+            width: 4,
+            empty: "\u200b",
+            show_percent: no,
+            show_counts: no
+        })
+    catch cpbq11_progress_problem
+        set cpbq11_hidden_empty to yes
+    end
+    expect cpbq11_hidden_empty to be yes
+end
