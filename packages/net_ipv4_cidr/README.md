@@ -176,6 +176,10 @@ rb test tests/net_ipv4_cidr_slice3_cidr_fields_test.rbl
 rb test tests/net_ipv4_cidr_slice3_hardening_test.rbl
 rb test tests/net_ipv4_cidr_slice3_stress_test.rbl
 rb test tests/net_ipv4_cidr_slice3_edge_cases_test.rbl
+rb test tests/net_ipv4_cidr_slice3_adversarial_test.rbl
+rb test tests/net_ipv4_cidr_slice3_final_edge_test.rbl
+rb test tests/net_ipv4_cidr_slice3_new_edges_test.rbl
+rb test tests/net_ipv4_cidr_slice3_gap_test.rbl
 ```
 
 ## Attribution
