@@ -1,0 +1,252 @@
+test "media_color_convert hardening5: hex_to_rgb trims ASCII CRLF, tab, and form-feed but rejects interior controls"
+    import media_color_convert to C
+    expect C.rgb_to_hex(C.hex_to_rgb(" \t\r\n#AbC \r\n\t ")) to be "#aabbcc"
+    expect C.rgb_to_hex(C.hex_to_rgb("\u000b 0XfFf \u000c")) to be "#ffffff"
+    expect C.rgb_to_hex(C.hex_to_rgb("\r\nabc\r\n")) to be "#aabbcc"
+    expect C.rgb_to_hex(C.hex_to_rgb("\t123456\n")) to be "#123456"
+
+    set bad to ["#1\n2345", "#12\t345", "#1234\r5", "0x1\n2345", "0x12\t345", " \r\n#a\r\nbc\r\n "]
+    for each value in bad
+        set rejected to no
+        try
+            C.hex_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_hex_color(value) to be no
+    end
+end
+
+test "media_color_convert hardening5: rgb_to_hsl normalizes signed-zero channels and full-turn HSL records"
+    import media_color_convert to C
+    set zero to C.rgb_to_hsl(-0.0, -0.0, -0.0)
+    expect zero.h to be 0
+    expect zero.s to be 0
+    expect zero.l to be 0
+
+    set zero_list to C.rgb_to_hsl([-0.0, 0.0, -0.0])
+    expect zero_list.h to be 0
+    expect zero_list.s to be 0
+    expect zero_list.l to be 0
+
+    set zero_record to C.rgb_to_hsl({r: 0.0, g: -0.0, b: -0.0})
+    expect zero_record.h to be 0
+    expect zero_record.s to be 0
+    expect zero_record.l to be 0
+
+    set green to C.rgb_to_hsl(-0.0, 255.0, -0.0)
+    expect green.h to be 120
+    expect green.s to be 100
+    expect green.l to be 50
+
+    set wrapped_white to C.rgb_to_hsl({h: 720, s: -0.0, l: 100.0})
+    expect wrapped_white.h to be 0
+    expect wrapped_white.s to be 0
+    expect wrapped_white.l to be 100
+
+    set rejected to no
+    try
+        C.rgb_to_hsl(-0.0, -0.0, nothing)
+    catch err
+        set rejected to yes
+    end
+    expect rejected to be yes
+
+    set rejected to no
+    try
+        C.rgb_to_hsl([-0.0, -0.0000001, 0.0])
+    catch err
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+
+test "media_color_convert hardening5: hsl_to_rgb snaps hues adjacent to a full turn to the canonical primary"
+    import media_color_convert to C
+    expect C.rgb_to_hex(C.hsl_to_rgb({h: 359.999999, s: 100, l: 50})) to be "#ff0000"
+    expect C.rgb_to_hex(C.hsl_to_rgb({h: 360.000001, s: 100, l: 50})) to be "#ff0000"
+    expect C.rgb_to_hex(C.hsl_to_rgb({h: -0.000001, s: 100, l: 50})) to be "#ff0000"
+    expect C.rgb_to_hex(C.hsl_to_rgb({h: -360.000001, s: 100, l: 50})) to be "#ff0000"
+
+    set black to C.hsl_to_rgb({h: 720, s: -0.0, l: 0})
+    expect black.r to be 0
+    expect black.g to be 0
+    expect black.b to be 0
+
+    set white to C.hsl_to_rgb({h: -360, s: -0.0, l: 100})
+    expect white.r to be 255
+    expect white.g to be 255
+    expect white.b to be 255
+
+    set bad to [{h: 359.999999, s: 100, l: 100.0000001}, {h: 360.000001, s: 100.0000001, l: 50}, {h: -360.000001, s: 100, l: -0.0000001}, {h: nothing, s: 0, l: 50}]
+    for each value in bad
+        set rejected to no
+        try
+            C.hsl_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_hsl_color(value) to be no
+    end
+end
+
+test "media_color_convert hardening5: rgb_to_hex canonicalizes full-turn and long-alias HSL records"
+    import media_color_convert to C
+    expect C.rgb_to_hex({h: 360, s: 100, l: 50}) to be "#ff0000"
+    expect C.rgb_to_hex({h: -360, s: 100, l: 50}) to be "#ff0000"
+    expect C.rgb_to_hex({h: 720, s: 100, l: 50}) to be "#ff0000"
+    expect C.rgb_to_hex({hue: 1080, saturation: 100, lightness: 50}) to be "#ff0000"
+    expect C.rgb_to_hex({h: -720, s: -0.0, l: 0}) to be "#000000"
+    expect C.rgb_to_hex({hue: 360, saturation: -0.0, lightness: 100}) to be "#ffffff"
+
+    set bad to [{h: 360, s: 100, l: 100.0000001}, {h: 360, s: 100.0000001, l: 50}, {h: 360, s: 100}, [360, 100, 50, 0]]
+    for each value in bad
+        set rejected to no
+        try
+            C.rgb_to_hex(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_color(value) to be no
+    end
+
+    set rejected to no
+    try
+        C.rgb_to_hex([360, 100, 50])
+    catch err
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect C.is_color([360, 100, 50]) to be yes
+end
+
+test "media_color_convert hardening5: relative_luminance treats full-turn HSL records as their canonical hex colors"
+    import media_color_convert to C
+    expect C.relative_luminance({h: 360, s: 100, l: 50}) to be C.relative_luminance("#ff0000")
+    expect C.relative_luminance({h: -360, s: 100, l: 50}) to be C.relative_luminance("#ff0000")
+    expect C.relative_luminance({hue: 1080, saturation: 100, lightness: 50}) to be C.relative_luminance("#ff0000")
+    expect C.relative_luminance({h: 720, s: -0.0, l: 0}) to be 0
+    expect C.relative_luminance({h: -720, s: 0, l: 100}) to be 1
+
+    set bad to [{h: 360, s: 100.0000001, l: 50}, {h: 360, s: 100, l: 100.0000001}, {h: 360, s: 100}, [360, 100, 50]]
+    for each value in bad
+        set rejected to no
+        try
+            C.relative_luminance(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+
+test "media_color_convert hardening5: contrast_ratio is exactly one for full-turn equivalents and reaches the white extreme"
+    import media_color_convert to C
+    expect C.contrast_ratio({h: 360, s: 100, l: 50}, "#ff0000") to be 1
+    expect C.contrast_ratio("#ff0000", {h: -360, s: 100, l: 50}) to be 1
+    expect C.contrast_ratio({hue: 1080, saturation: 100, lightness: 50}, "#ff0000") to be 1
+
+    set wrapped_white to {h: 720, s: -0.0, l: 100}
+    set wrapped_black to {h: -720, s: 0, l: 0}
+    expect C.contrast_ratio(wrapped_white, "#ffffff") to be 1
+    expect C.contrast_ratio(wrapped_black, "#000000") to be 1
+    expect C.contrast_ratio(wrapped_black, wrapped_white) to be 21
+    expect C.contrast_ratio(wrapped_white, wrapped_black) to be 21
+
+    set bad to [{h: 360, s: 100, l: 100.0000001}, {h: 360, s: 100}, [360, 100, 50]]
+    for each value in bad
+        set rejected to no
+        try
+            C.contrast_ratio(value, "#ffffff")
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+
+        set rejected to no
+        try
+            C.contrast_ratio("#ffffff", value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+
+test "media_color_convert hardening5: is_hex_color accepts ASCII-padded colors and rejects every interior ASCII control"
+    import media_color_convert to C
+    set valid to [" \t\r\n#AbC \r\n\t ", "\u000b 0XfFf \u000c", "\r\nabc\r\n", "\t123456\n"]
+    set expected to ["#aabbcc", "#ffffff", "#aabbcc", "#123456"]
+    set index to 0
+    while index < length(valid)
+        expect C.is_hex_color(valid[index]) to be yes
+        expect C.rgb_to_hex(C.hex_to_rgb(valid[index])) to be expected[index]
+        set index to index + 1
+    end
+
+    set controls to ["\r", "\n", "\t", "\u000b", "\u000c"]
+    set failures to 0
+    for each control in controls
+        set positions to ["#a" + control + "bccc", "#aa" + control + "bcc", "#aab" + control + "cc", "#aabc" + control + "c", "#aabcc" + control, "0xab" + control + "cd"]
+        for each candidate in positions
+            if C.is_hex_color(candidate) is not no then
+                set failures to failures + 1
+            end
+            set accepted to no
+            try
+                C.hex_to_rgb(candidate)
+                set accepted to yes
+            catch err
+                set accepted to no
+            end
+            if accepted is yes then
+                set failures to failures + 1
+            end
+        end
+    end
+    expect failures to be 0
+
+    expect C.is_hex_color(" \r\n0x \t") to be no
+    expect C.is_hex_color("#\r\n") to be no
+end
+
+test "media_color_convert hardening5: is_color classifies signed-zero RGB triples and full-turn HSL forms without raising"
+    import media_color_convert to C
+    expect C.is_color(-0.0, -0.0, -0.0) to be yes
+    expect C.is_color(255.0, 0.0, -0.0) to be yes
+    expect C.is_color({r: -0.0, g: 255.0, b: 0.0}) to be yes
+    expect C.is_color([-0.0, 255.0, -0.0]) to be yes
+    expect C.is_color({h: 360, s: 100, l: 50}) to be yes
+    expect C.is_color({hue: 1080, saturation: 100, lightness: 50}) to be yes
+    expect C.is_color([360, 100, 50]) to be yes
+
+    expect C.is_color(300, 100, 50) to be no
+    expect C.is_color(-0.0000001, 0, 0) to be no
+    expect C.is_color({h: 360, s: 100, l: 100.0000001}) to be no
+    expect C.is_color([360, 100, 50, 0]) to be no
+    expect C.is_color({r: 255, g: -0.0, b: nothing}) to be no
+end
+
+test "media_color_convert hardening5: is_hsl_color accepts wrapped full turns and signed-zero extremes but rejects boundary overflow"
+    import media_color_convert to C
+    expect C.is_hsl_color(360, 100, 50) to be yes
+    expect C.is_hsl_color(-360, -0.0, 100.0) to be yes
+    expect C.is_hsl_color({h: -360, s: -0.0, l: 100.0}) to be yes
+    expect C.is_hsl_color([720, 100, 50]) to be yes
+    expect C.is_hsl_color({h: 360, s: 100, l: 50, hue: "bad", saturation: 101, lightness: -1}) to be yes
+
+    set invalid to [[360, 100, 50, 0], {h: 360, s: 100.0000001, l: 50}, {h: 360, s: 100, l: -0.0000001}, {h: nothing, s: -0.0, l: 0}, "#ffff00"]
+    for each value in invalid
+        expect C.is_hsl_color(value) to be no
+        set rejected to no
+        try
+            C.hsl_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
