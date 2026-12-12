@@ -194,4 +194,5 @@ rb test tests/media_pcm_wave_slice4_requeue_test.rbl
 rb test tests/media_pcm_wave_slice4_requeue_edge_test.rbl
 rb test tests/media_pcm_wave_slice4_requeue_final_test.rbl
 rb test tests/media_pcm_wave_slice4_requeue_holdout_test.rbl
+rb test tests/media_pcm_wave_slice4_requeue_round2_test.rbl
 ```

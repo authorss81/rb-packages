@@ -1,0 +1,103 @@
+// Slice 4 requeue round-2 additive edge/failure regressions for media_pcm_wave.
+//
+// One fresh edge or failure case per exported function, focused on negative
+// sub-ULP sign persistence through zero-step buffers, negative phase caps,
+// negative quarter-cycle triangle boundaries, maximum-magnitude clamping,
+// boolean mix limits, and subnormal RMS underflow.
+
+test "sine_wave rejects a negative cap overflow and holds a sub-ULP sign through a zero-step buffer"
+    import media_pcm_wave to W
+    set caught to 0
+    try
+        W.sine_wave(0, 1, 1, 1, 0 - 1000000000001)
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 1
+    set tone to W.sine_wave(16, 8, 0.5, 1, 0 - 1e-300)
+    expect length(tone) to be 4
+    for each sample in tone
+        expect sample < 0 to be yes
+        expect sample > 0 - 0.000000001 to be yes
+    end
+end
+
+test "square_wave holds negative sub-ULP duty through a zero-step buffer at every boundary"
+    import media_pcm_wave to W
+    set phase to 0 - 1e-320
+    for each duty in [0.25, 0.5, 0.75, 0.9999999999999999]
+        set pulse to W.square_wave(24, 8, 0.5, 1, duty, phase)
+        expect length(pulse) to be 4
+        for each sample in pulse
+            expect sample to be 0 - 1
+        end
+    end
+    expect W.square_wave(24, 8, 0.5, 1, 0, phase) to be [0 - 1, 0 - 1, 0 - 1, 0 - 1]
+    expect W.square_wave(24, 8, 0.5, 1, 1, phase) to be [1, 1, 1, 1]
+end
+
+test "triangle_wave maps negative quarter-cycle boundaries and rejects a negative cap overflow"
+    import media_pcm_wave to W
+    set caught to 0
+    try
+        W.triangle_wave(0, 1, 1, 1, 0 - 1000000000001)
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 1
+    set half_pi to 3.141592653589793 / 2
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, 0 - half_pi)[0] + 1) < 0.000000001 to be yes
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, 0 - 3 * half_pi)[0] - 1) < 0.000000001 to be yes
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, 0 - 3.141592653589793)[0]) < 0.000000001 to be yes
+end
+
+test "clamp_sample accepts equal bounds at the maximum sample magnitude"
+    import media_pcm_wave to W
+    expect W.clamp_sample(1e150, 1e150, 1e150) to be 1e150
+    expect W.clamp_sample(0 - 1e150, 0 - 1e150, 0 - 1e150) to be 0 - 1e150
+    expect W.clamp_sample(1e150, 0, 1e150) to be 1e150
+    expect W.clamp_sample(0 - 1e150, 0 - 1e150, 0) to be 0 - 1e150
+end
+
+test "mix_tracks rejects a boolean limit and pads all-empty tracks at the magnitude cap"
+    import media_pcm_wave to W
+    set caught to 0
+    try
+        W.mix_tracks([[1]], yes)
+    catch error
+        set caught to caught + 1
+    end
+    try
+        W.mix_tracks([[1]], no)
+    catch error
+        set caught to caught + 1
+    end
+    expect caught to be 2
+    expect W.mix_tracks([[], []], 1e150) to be []
+    expect W.mix_tracks([[1e150], [0 - 1e150]], 1e150) to be [0]
+end
+
+test "rms_level underflows subnormal squares to silence"
+    import media_pcm_wave to W
+    expect W.rms_level([5e-324]) to be 0
+    expect W.rms_level([0 - 5e-324]) to be 0
+    expect W.rms_level([1e-200, 0 - 1e-200]) to be 0
+end
+
+test "wrap01 and reduce_phase keep representable positive sub-ULP values on the leading edge"
+    import media_pcm_wave to W
+    for each value in [1e-320, 1e-300, 1e-17]
+        expect W._mpw_wrap01(value) to be value
+        set cycle to W._mpw_reduce_phase(value)
+        expect cycle > 0 to be yes
+        expect cycle < 0.01 to be yes
+        expect W.square_wave(0, 1, 1, 1, 0.5, value) to be [1]
+        expect W.sine_wave(0, 1, 1, 1, value)[0] >= 0 to be yes
+        expect W.triangle_wave(0, 1, 1, 1, value)[0] >= 0 to be yes
+    end
+    for each value in [5e-324, 1e-323]
+        expect W._mpw_wrap01(value) to be value
+        expect W._mpw_reduce_phase(value) to be 0
+        expect W.square_wave(0, 1, 1, 1, 0.5, value) to be [1]
+    end
+end
