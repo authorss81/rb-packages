@@ -325,6 +325,12 @@ module net_uri_parse
                 if is_forbidden_ascii_byte(nup_vpe_byte, component) then
                     refuse("invalid character in " + component)
                 end
+                if component is "userinfo" and (nup_vpe_byte is 47 or nup_vpe_byte is 63) then
+                    refuse("invalid character in " + component)
+                end
+                if component is "path" and nup_vpe_byte is 63 then
+                    refuse("invalid character in " + component)
+                end
                 set nup_vpe_index to nup_vpe_index + 1
             else
                 set nup_vpe_decoded to utf8_code_point_at(nup_vpe_data, nup_vpe_index)
