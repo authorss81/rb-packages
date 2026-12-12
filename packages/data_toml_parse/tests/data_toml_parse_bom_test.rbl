@@ -66,3 +66,13 @@ test "bom characters inside strings and comments are ordinary text"
     set again to T.parse_toml(rendered)
     expect T.toml_get(again, "text") to be bom + "x"
 end
+
+test "bom is also stripped when supplied as three raw byte characters"
+    import data_toml_parse as T
+    set raw to "\u00ef\u00bb\u00bf"
+    set doc to T.parse_toml(raw + "a = 1")
+    expect T.toml_get(doc, "a") to be 1
+    expect T.toml_table_keys(doc) to be ["a"]
+    set doc2 to T.parse_toml(raw + "a = 1\n")
+    expect T.toml_get(doc2, "a") to be 1
+end

@@ -4,6 +4,7 @@ module data_toml_parse
     constant DTP_WRAPPER_TAG to nothing
     constant DTP_MAX_DEPTH to 1024
     constant DTP_UTF8_BOM to bytes.text([239, 187, 191])
+    constant DTP_RAW_BOM to "\u00ef\u00bb\u00bf"
 
     set _dtp_source to ""
     set _dtp_chars to []
@@ -1947,14 +1948,22 @@ module data_toml_parse
         give back fz_final.value
     end
 
+    to _dtp_strip_leading_bom(value)
+        if starts_with(value, DTP_UTF8_BOM) then
+            give back text.slice(value, 1, length(value) - 1)
+        end
+        if starts_with(value, DTP_RAW_BOM) then
+            give back text.slice(value, 3, length(value) - 3)
+        end
+        give back value
+    end
+
     to parse_toml(source)
         set _dtp_active to no
         if not is_text(source) then
             _dtp_fail("parse_toml expects text")
         end
-        if starts_with(source, DTP_UTF8_BOM) then
-            set source to text.slice(source, 1, length(source) - 1)
-        end
+        set source to _dtp_strip_leading_bom(source)
         set _dtp_source to source
         set _dtp_chars to _dtp_chars_from_text(source)
         set _dtp_pos to 0
