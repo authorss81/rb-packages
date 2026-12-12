@@ -741,6 +741,12 @@ module net_hostname_validate
                 if pd_input[pd_position] >= 128 then
                     give back nothing
                 end
+                // The literal portion of a legal A-label can only contain LDH
+                // octets. Reject punctuation, whitespace, and control bytes here
+                // rather than carrying them into UTS46 mapping and label checks.
+                if not nhv_is_ldh_code(pd_input[pd_position]) then
+                    give back nothing
+                end
                 set pd_output to push(pd_output, pd_input[pd_position])
                 set pd_position to pd_position + 1
             end
