@@ -1,0 +1,204 @@
+test "new rejects too few components and keeps mixed integer-float parts"
+    import quaternion to Q
+    set caught to no
+    try
+        set missing to Q.new(1, 2, 3)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set value to Q.new(1, 2.5, 0 - 3, 4)
+    expect Q.same(value, [1, 2.5, -3, 4]) to be yes
+end
+
+test "identity ignores superfluous arguments and stays canonical"
+    import quaternion to Q
+    set with_extra to Q.identity(1, 2, 3, 4)
+    expect Q.same(with_extra, [1, 0, 0, 0]) to be yes
+    expect Q.same(Q.multiply(Q.identity(), [0, 0, 0, 0]), [0, 0, 0, 0]) to be yes
+end
+
+test "conjugate rejects missing input and returns a record for a list"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.conjugate()
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set result to Q.conjugate([1, 0 - 2, 3, 0 - 4])
+    expect is_record(result) to be yes
+    expect Q.same(result, [1, 2, 0 - 3, 4]) to be yes
+end
+
+test "add rejects a missing second operand and canonicalizes signed-zero sums"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.add(Q.identity())
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set sum to Q.add([-0.0, 0.0, -0.0, 0.0], [-0.0, -0.0, 0.0, -0.0])
+    expect Q.same(sum, [0, 0, 0, 0]) to be yes
+end
+
+test "subtract rejects a missing second operand and cancels signed zeros"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.subtract(Q.identity())
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set difference to Q.subtract([0.0, -0.0, 0.0, -0.0], [-0.0, 0.0, -0.0, 0.0])
+    expect Q.same(difference, [0, 0, 0, 0]) to be yes
+end
+
+test "multiply rejects a missing second operand and zero times huge is canonical zero"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.multiply(Q.identity())
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set huge to [1.7976931348623157e308, -1.7976931348623157e308, 1e300, -1e300]
+    expect Q.same(Q.multiply([-0.0, 0.0, -0.0, 0.0], huge), [0, 0, 0, 0]) to be yes
+end
+
+test "scale rejects a missing factor and negative-zero factor clears noisy parts"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.scale(Q.identity())
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set value to [1.5, -2.5, 1e300, -1e300]
+    expect Q.same(Q.scale(value, -0.0), [0, 0, 0, 0]) to be yes
+end
+
+test "dot rejects a missing second operand and negative-zero parts contribute zero"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.dot(Q.identity())
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect Q.dot([-0.0, 0.0, -0.0, 0.0], [1e308, -1e308, 1e308, -1e308]) to be 0
+end
+
+test "norm_squared rejects a missing input and negative-zero parts stay zero"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.norm_squared()
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect Q.norm_squared([-0.0, -0.0, -0.0, -0.0]) to be 0
+end
+
+test "norm rejects a missing input and a single largest finite part stays finite"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.norm()
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set large to 1.7976931348623157e308
+    expect Q.norm([large, 0, -0.0, 0]) to be large
+end
+
+test "normalize rejects a missing input and handles a negative subnormal real part"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.normalize()
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect Q.same(Q.normalize([-5e-324, 0, 0, 0]), [-1, 0, 0, 0]) to be yes
+end
+
+test "inverse rejects a missing input and inverts a tiny pure imaginary part"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.inverse()
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set result to Q.inverse([0, 1e-308, -0.0, 0])
+    expect Q.same(result, [0, -1e308, 0, 0]) to be yes
+end
+
+test "from_axis_angle rejects a missing angle and a tiny angle stays near identity"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.from_axis_angle([0, 0, 1])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set tiny to Q.from_axis_angle([1, -2, 3], 5e-324)
+    expect Q.close(tiny, Q.identity(), 1e-300) to be yes
+end
+
+test "rotate rejects a missing rotation and an all negative-zero rotation"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.rotate([1, 2, 3])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set rejected to no
+    try
+        Q.rotate([1, 2, 3], [-0.0, -0.0, -0.0, -0.0])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+end
+
+test "same rejects a missing right operand and distinguishes zero from subnormal"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.same(Q.identity())
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect Q.same([-0.0, 0.0, -0.0, 0.0], [0, 0, 0, 0]) to be yes
+    expect Q.same([0, 0, 0, 0], [5e-324, 0, 0, 0]) to be no
+end
+
+test "close rejects a missing tolerance and resolves opposite subnormals"
+    import quaternion to Q
+    set caught to no
+    try
+        Q.close(Q.identity(), Q.identity())
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect Q.close([5e-324, 0, 0, 0], [-5e-324, 0, 0, 0], 5e-324) to be no
+    expect Q.close([5e-324, 0, 0, 0], [-5e-324, 0, 0, 0], 1e-323) to be yes
+end
