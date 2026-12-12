@@ -653,6 +653,9 @@ module net_uri_parse
             if nup_vh_close is nothing then
                 refuse("an IPv6 host needs a closing ']'")
             end
+            if nup_vh_close is not length(host) - 1 then
+                refuse("unexpected text after an IPv6 host")
+            end
             set nup_vh_interior to text.slice(host, 1, nup_vh_close - 1)
             if nup_vh_interior is "" then
                 refuse("an IPv6 host literal cannot be empty")

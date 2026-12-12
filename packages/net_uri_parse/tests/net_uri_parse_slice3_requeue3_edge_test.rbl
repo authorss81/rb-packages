@@ -1,0 +1,104 @@
+test "net_uri_parse requeue3: parse rejects raw vertical bars and non-text nothing"
+    import net_uri_parse as U
+
+    set bads to [
+        "http://h/a|b",
+        "http://h/?a=1|b=2",
+        "http://h/#a|b",
+        "http://u|v@h/",
+        "http://h|evil/"
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            U.parse_uri(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    set caught to no
+    try
+        U.parse_uri(nothing)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "net_uri_parse requeue3: normalize decodes escaped host dots and rejects nothing"
+    import net_uri_parse as U
+
+    expect U.normalize_uri("http://ex%2Eample.com/") to be "http://ex.ample.com/"
+    expect U.normalize_uri(U.normalize_uri("http://ex%2Eample.com/")) to be "http://ex.ample.com/"
+
+    set caught to no
+    try
+        U.normalize_uri(nothing)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "net_uri_parse requeue3: join handles absent fragments and rejects nothing inputs"
+    import net_uri_parse as U
+
+    expect U.join_uri("http://h/a/b?x=1#f", "g#") to be "http://h/a/g#"
+    expect U.join_uri("http://h/a/b?x=1#f", "?y=2#z") to be "http://h/a/b?y=2#z"
+
+    set caught to no
+    try
+        U.join_uri(nothing, "x")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        U.join_uri("x", nothing)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "net_uri_parse requeue3: query_pairs decodes escaped bars and rejects raw bars"
+    import net_uri_parse as U
+
+    expect U.query_pairs("a=%7C&b=%7c") to be [["a", "|"], ["b", "|"]]
+
+    set bads to ["a=1|b=2", "?a=1|b=2"]
+    for each bad in bads
+        set caught to no
+        try
+            U.query_pairs(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "net_uri_parse requeue3: format_uri rejects trailing IPv6 text and fractional ports"
+    import net_uri_parse as U
+
+    set bads to [
+        {scheme: "http", host: "[::1]evil", path: "/"},
+        {scheme: "http", host: "[v1.a]x", path: "/"},
+        {scheme: "http", host: "h", port: 80.5, path: "/"}
+    ]
+    for each record in bads
+        set caught to no
+        try
+            U.format_uri(record)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    expect U.format_uri({username: "u", host: "h", query: "", fragment: ""}) to be "//u@h?#"
+end
