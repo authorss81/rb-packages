@@ -1977,18 +1977,20 @@ module data_toml_parse
         give back value
     end
 
+    to _dtp_strip_text_prefix(value, prefix)
+        set tp_size to length(prefix)
+        if tp_size is greater than 0 and length(value) is greater than or equal to tp_size and starts_with(value, prefix) then
+            give back text.slice(value, tp_size, length(value) - tp_size)
+        end
+        give back nothing
+    end
+
     to _dtp_strip_leading_bom(value)
-        set bom_size to length(DTP_UTF8_BOM)
-        if length(value) is greater than or equal to bom_size and starts_with(value, DTP_UTF8_BOM) then
-            give back text.slice(value, bom_size, length(value) - bom_size)
-        end
-        set codepoint_size to length(DTP_CODEPOINT_BOM)
-        if length(value) is greater than or equal to codepoint_size and starts_with(value, DTP_CODEPOINT_BOM) then
-            give back text.slice(value, codepoint_size, length(value) - codepoint_size)
-        end
-        set raw_size to length(DTP_RAW_BOM)
-        if length(value) is greater than or equal to raw_size and starts_with(value, DTP_RAW_BOM) then
-            give back text.slice(value, raw_size, length(value) - raw_size)
+        for each bom_prefix in [DTP_UTF8_BOM, DTP_CODEPOINT_BOM, DTP_RAW_BOM]
+            set bom_stripped to _dtp_strip_text_prefix(value, bom_prefix)
+            if bom_stripped is not nothing then
+                give back bom_stripped
+            end
         end
         give back _dtp_strip_leading_bom_bytes(value)
     end

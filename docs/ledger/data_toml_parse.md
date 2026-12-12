@@ -396,3 +396,27 @@ prefixes) remains invalid.
   including `_diff_full_test.rbl` (2229/2229), `_corpus_full_test.rbl`, and
   `_value_full_test.rbl`.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+# data_toml_parse — BOM strip refactor and structural hardening (pkg-fix-330)
+
+Scope: keep diffs 2226–2228 green while making the leading-BOM path easier to
+audit and extending structural coverage. No public API, return shape, or
+previously passing assertion changed.
+
+## Changes
+
+- `src/data_toml_parse.rb`: extracted `_dtp_strip_text_prefix` and made
+  `_dtp_strip_leading_bom` try the UTF-8, codepoint, and raw prefixes through
+  that helper before falling back to the byte-prefix check. Exactly one leading
+  prefix is removed; placement and double-prefix rejection are unchanged.
+- `tests/data_toml_parse_bom_structure_extra_test.rbl` — 8 canonical Redblue
+  tests covering BOM before dotted keys, inline tables, array tables with
+  subtables, quoted Unicode keys, BOM characters inside string values,
+  multiline/literal strings, whitespace/comment-only documents, misplaced
+  prefixes, and stringify round-trips.
+
+## Verification
+
+- `rb test tests/data_toml_parse_bom_structure_extra_test.rbl`: 8/8 passing.
+- `bash ops-core/verify.sh data_toml_parse`: exit 0 (30 test files, all pass).
+- No `[BLOCKED_BY_CORE]` condition was encountered.

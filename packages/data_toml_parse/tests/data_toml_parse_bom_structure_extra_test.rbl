@@ -1,0 +1,86 @@
+test "leading BOM before dotted keys and inline tables is stripped"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "a.b.c = 1\npoint = { x = 2, y = 3 }\n")
+    expect T.toml_get(doc, "a.b.c") to be 1
+    expect T.toml_get(doc, "point.x") to be 2
+    expect T.toml_get(doc, "point.y") to be 3
+    expect T.toml_table_keys(doc) to be ["a", "point"]
+end
+
+test "leading BOM before array tables with nested subtables is stripped"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "[[servers]]\nname = \"one\"\n[servers.meta]\nport = 80\n[[servers]]\nname = \"two\"\n")
+    expect T.toml_get(doc, "servers.0.name") to be "one"
+    expect T.toml_get(doc, "servers.0.meta.port") to be 80
+    expect T.toml_get(doc, "servers.1.name") to be "two"
+    expect T.toml_get(doc, "servers.1.meta", nothing) to be nothing
+end
+
+test "leading BOM before quoted unicode keys keeps the key intact"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "\"\u00e9\" = \"value\"\n\"a b\" = true\n")
+    expect T.toml_get(doc, "\u00e9") to be "value"
+    expect T.toml_get(doc, "a b") to be yes
+    expect T.toml_table_keys(doc) to be ["\u00e9", "a b"]
+end
+
+test "leading BOM is stripped without touching BOM characters inside values"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "label = \"\uFEFFinside\"\nraw = \"x\uFEFFy\"\n")
+    expect T.toml_get(doc, "label") to be "\uFEFFinside"
+    expect T.toml_get(doc, "raw") to be "x\uFEFFy"
+end
+
+test "leading BOM followed by multiline and literal strings parses cleanly"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "basic = \"\"\"line one\nline two\"\"\"\nliteral = '''raw \\ text'''\n")
+    expect T.toml_get(doc, "basic") to be "line one\nline two"
+    expect T.toml_get(doc, "literal") to be "raw \\ text"
+end
+
+test "leading BOM with only CRLF whitespace or comments is an empty document"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set sources to [bom + "\r\n", bom + "\r\n\r\n", bom + " \t\r\n# x\r\n", bom + "# x\r\n  \t"]
+    for each source in sources
+        set doc to T.parse_toml(source)
+        expect T.toml_table_keys(doc, []) to be []
+        expect T.toml_stringify(doc) to be ""
+    end
+end
+
+test "a BOM appears only as the first bytes of the source"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set sources to [bom + "\n" + bom + "a = 1\n", bom + bom + "a = 1\n", bom + "a = 1\n" + bom, "\t" + bom + "a = 1\n", bom + " \t" + bom + "[t]\nx = 1\n"]
+    set all_rejected to yes
+    for each source in sources
+        set rejected to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected to yes
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
+end
+
+test "leading BOM documents round-trip through stringify and reparse"
+    import data_toml_parse as T
+    set bom to bytes.text([239, 187, 191])
+    set doc to T.parse_toml(bom + "name = \"demo\"\n[db]\nport = 5432\nhosts = [\"a\", \"b\"]\n[[items]]\nid = 1\n[[items]]\nid = 2\n")
+    set again to T.parse_toml(T.toml_stringify(doc))
+    expect T.toml_get(again, "name") to be "demo"
+    expect T.toml_get(again, "db.port") to be 5432
+    expect T.toml_get(again, "db.hosts.0") to be "a"
+    expect T.toml_get(again, "items.0.id") to be 1
+    expect T.toml_get(again, "items.1.id") to be 2
+end
