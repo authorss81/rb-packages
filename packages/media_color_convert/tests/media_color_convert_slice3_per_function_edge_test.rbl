@@ -1,0 +1,281 @@
+test "media_color_convert slice3 per-function edge: hex_to_rgb trims unicode whitespace but rejects embedded zero-width and vertical controls"
+    import media_color_convert to C
+    set padded to ["\u00a0#AbC\u00a0", "\u2003#AbC\u2003", "\u2028#AbC\u2028", "\u000b0XaBc\u000c"]
+    for each value in padded
+        set parsed to C.hex_to_rgb(value)
+        expect parsed.r to be 170
+        expect parsed.g to be 187
+        expect parsed.b to be 204
+        expect C.rgb_to_hex(parsed) to be "#aabbcc"
+        expect C.is_hex_color(value) to be yes
+    end
+
+    set bad to ["#\u200babc", "0x\u200babc", "a\u000bbbc", "aa\u000cbcc", "#\u00a0abc", "0x\u2028abc"]
+    for each value in bad
+        set rejected to no
+        try
+            C.hex_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_hex_color(value) to be no
+    end
+end
+
+test "media_color_convert slice3 per-function edge: rgb_to_hsl is neutral for all grays and only records may carry HSL fallback"
+    import media_color_convert to C
+    set failures to 0
+    set value to 0
+    while value <= 255
+        set gray to C.rgb_to_hsl({r: value, g: value, b: value})
+        if gray.h is not 0 then
+            set failures to failures + 1
+        end
+        if gray.s is not 0 then
+            set failures to failures + 1
+        end
+        if math.abs(gray.l - value / 255 * 100) > 0.000000000001 then
+            set failures to failures + 1
+        end
+        set value to value + 1
+    end
+    expect failures to be 0
+
+    set from_record to C.rgb_to_hsl({h: 300, s: 100, l: 50})
+    expect math.abs(from_record.h - 300) is less than 0.000000001 to be yes
+    expect math.abs(from_record.s - 100) is less than 0.000000001 to be yes
+    expect math.abs(from_record.l - 50) is less than 0.000000001 to be yes
+
+    set wrapped_record to C.rgb_to_hsl({hue: -30, saturation: 100, lightness: 50})
+    expect math.abs(wrapped_record.h - 330) is less than 0.2 to be yes
+
+    set bad_lists to [[300, 100, 50], [18, 52, nothing], [18, -1, 52], [18, 52, 255.5]]
+    for each bad in bad_lists
+        set rejected to no
+        try
+            C.rgb_to_hsl(bad)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+
+test "media_color_convert slice3 per-function edge: hsl_to_rgb validates even at zero and full lightness"
+    import media_color_convert to C
+    expect C.hsl_to_rgb({h: 123, s: 100, l: 0}).r to be 0
+    expect C.hsl_to_rgb({h: 123, s: 100, l: 0}).g to be 0
+    expect C.hsl_to_rgb({h: 123, s: 100, l: 0}).b to be 0
+    expect C.hsl_to_rgb({h: 123, s: 100, l: 100}).r to be 255
+    expect C.hsl_to_rgb({h: 123, s: 100, l: 100}).g to be 255
+    expect C.hsl_to_rgb({h: 123, s: 100, l: 100}).b to be 255
+
+    set bad_records to [{h: 0, s: 100.0001, l: 0}, {h: 0, s: -0.0001, l: 100}, {h: 0, s: 50, l: 100.0001}, {h: 0, s: 50, l: -0.0001}, {h: nothing, s: 0, l: 0}, {h: yes, s: 100, l: 100}]
+    for each bad in bad_records
+        set rejected to no
+        try
+            C.hsl_to_rgb(bad)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_hsl_color(bad) to be no
+    end
+end
+
+test "media_color_convert slice3 per-function edge: rgb_to_hex encodes all 256 channel values per position"
+    import media_color_convert to C
+    set digits to "0123456789abcdef"
+    set value to 0
+    while value <= 255
+        set high to math.floor(value / 16)
+        set low to value - high * 16
+        set pair to text.slice(digits, high, 1) + text.slice(digits, low, 1)
+        expect C.rgb_to_hex(value, 0, 0) to be "#" + pair + "0000"
+        expect C.rgb_to_hex(0, value, 0) to be "#00" + pair + "00"
+        expect C.rgb_to_hex(0, 0, value) to be "#0000" + pair
+        expect C.rgb_to_hex(value, value, value) to be "#" + pair + pair + pair
+        set value to value + 1
+    end
+
+    set bad_values to [[255, 0, 255.0000001], [255, 0, -0.0000001], [255, 0, "255"], {r: 255, g: 0, b: 255.0000001}, {r: 255, g: 0, b: "255"}]
+    for each bad in bad_values
+        set rejected to no
+        try
+            C.rgb_to_hex(bad)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_color(bad) to be no
+    end
+end
+
+test "media_color_convert slice3 per-function edge: relative_luminance matches the sRGB formula for every nibble channel"
+    import media_color_convert to C
+    set digits to "0123456789abcdef"
+    set index to 0
+    while index < 16
+        set digit to text.slice(digits, index, 1)
+        set channel to index * 17
+        set normalized to channel / 255
+        set linear to normalized / 12.92
+        if normalized > 0.03928 then
+            set linear to math.pow((normalized + 0.055) / 1.055, 2.4)
+        end
+        expect math.abs(C.relative_luminance("#" + digit + "00") - 0.2126 * linear) is less than 0.000000000001 to be yes
+        expect math.abs(C.relative_luminance("#0" + digit + "0") - 0.7152 * linear) is less than 0.000000000001 to be yes
+        expect math.abs(C.relative_luminance("#00" + digit) - 0.0722 * linear) is less than 0.000000000001 to be yes
+        expect C.relative_luminance("#" + digit + digit + digit) to be C.relative_luminance("#" + digit + digit + digit + digit + digit + digit)
+        set index to index + 1
+    end
+
+    set bad to ["#aa\u200bbbb", "0x\u200babc", "#\u000babc", [0, 0, 255.0000001]]
+    for each value in bad
+        set rejected to no
+        try
+            C.relative_luminance(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+
+test "media_color_convert slice3 per-function edge: contrast_ratio is exactly one for identical arbitrary colors and symmetric across primaries"
+    import media_color_convert to C
+    set colors to ["#123456", "#abcdef", "#ff8000", "#00ff7f", {h: 210, s: 50, l: 40}, [18, 52, 86]]
+    for each color in colors
+        expect C.contrast_ratio(color, color) to be 1
+        expect C.contrast_ratio("#abcdef", color) to be C.contrast_ratio(color, "#abcdef")
+    end
+
+    set primaries to ["#000000", "#ffffff", "#ff0000", "#00ff00", "#0000ff", "#336699"]
+    for each first in primaries
+        for each second in primaries
+            set ratio to C.contrast_ratio(first, second)
+            expect ratio >= 1 to be yes
+            expect ratio <= 21 to be yes
+            expect C.contrast_ratio(second, first) to be ratio
+        end
+    end
+
+    set bad to ["#aa\u200bbbb", {r: 0, g: 0, b: 255.0000001}, {h: 0, s: 50}]
+    for each value in bad
+        set rejected to no
+        try
+            C.contrast_ratio(value, "#ffffff")
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+
+        set rejected to no
+        try
+            C.contrast_ratio("#ffffff", value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+
+test "media_color_convert slice3 per-function edge: is_hex_color rejects every punctuation and control injection point"
+    import media_color_convert to C
+    set bad_chars to ["!", "@", "$", "%", "^", "&", "*", "(", ")", "=", "[", "]", "{", "}", ";", ":", "'", "\"", "\\", "|", "~", "`", "?", "/", "<", ">", "\u000b", "\u000c", "\u200b"]
+    set checked to 0
+    set failures to 0
+    for each bad in bad_chars
+        set position to 0
+        while position < 6
+            set candidate to ""
+            set index to 0
+            while index < 6
+                if index is position then
+                    set candidate to candidate + bad
+                else
+                    set candidate to candidate + "a"
+                end
+                set index to index + 1
+            end
+            set accepted to no
+            try
+                C.hex_to_rgb("#" + candidate)
+                set accepted to yes
+            catch err
+                set accepted to no
+            end
+            if accepted is yes then
+                set failures to failures + 1
+            end
+            if C.is_hex_color("#" + candidate) is not no then
+                set failures to failures + 1
+            end
+            set checked to checked + 1
+            set position to position + 1
+        end
+    end
+    expect checked to be 174
+    expect failures to be 0
+
+    set all_digits to "0123456789abcdefABCDEF"
+    set index to 0
+    while index < length(all_digits)
+        set digit to text.slice(all_digits, index, 1)
+        expect C.is_hex_color("#" + digit + digit + digit) to be yes
+        set index to index + 1
+    end
+end
+
+test "media_color_convert slice3 per-function edge: is_color handles HSL records, HSL lists, and unicode-wrapped hex distinctly"
+    import media_color_convert to C
+    set valid to [{h: 300, s: 100, l: 50}, {hue: -30, saturation: 100, lightness: 50}, [300, 100, 50], "\u00a0#AbC\u00a0", {red: 255, green: 0, blue: 0, h: 999, s: 999, l: 999}]
+    for each value in valid
+        expect C.is_color(value) to be yes
+    end
+    expect C.rgb_to_hex({h: 300, s: 100, l: 50}) to be "#ff00ff"
+    expect C.rgb_to_hex({hue: -30, saturation: 100, lightness: 50}) to be "#ff0080"
+    expect C.rgb_to_hex("\u00a0#AbC\u00a0") to be "#aabbcc"
+    expect C.rgb_to_hex({red: 255, green: 0, blue: 0, h: 999, s: 999, l: 999}) to be "#ff0000"
+
+    set rejected to no
+    try
+        C.rgb_to_hex([300, 100, 50])
+    catch err
+        set rejected to yes
+    end
+    expect rejected to be yes
+
+    set invalid to [{h: 300, s: 101, l: 50}, [300, 101, 50], [300, 100, 50, 0], "#\u200babc", {h: 0, s: 50}, {r: 0, g: 0, b: 255.0000001}]
+    for each value in invalid
+        expect C.is_color(value) to be no
+        set rejected to no
+        try
+            C.rgb_to_hex(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+
+test "media_color_convert slice3 per-function edge: is_hsl_color validates at lightness extremes and rejects nested hue values"
+    import media_color_convert to C
+    set valid to [{h: 123, s: 100.0, l: 0.0}, {h: -1e300, s: -0.0, l: 100.0}, [1e300, 0.0, 100.0], {h: 0, s: 0, l: 0, hue: "bad", saturation: 101, lightness: -1}]
+    for each value in valid
+        expect C.is_hsl_color(value) to be yes
+    end
+
+    set invalid to [{h: [0], s: 0, l: 0}, {h: 0, s: 100.0000001, l: 0}, {h: 0, s: 0, l: -0.0000001}, {h: 0, s: yes, l: 0}, "#fff", [0, 50, 50, 0], {h: 0, s: 50}]
+    for each value in invalid
+        expect C.is_hsl_color(value) to be no
+        set rejected to no
+        try
+            C.hsl_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end

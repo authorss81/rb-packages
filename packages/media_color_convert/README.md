@@ -168,6 +168,7 @@ rb test tests/media_color_convert_slice3_hardening2_test.rbl
 rb test tests/media_color_convert_slice3_final_test.rbl
 rb test tests/media_color_convert_slice3_hardening3_test.rbl
 rb test tests/media_color_convert_slice3_hardening4_test.rbl
+rb test tests/media_color_convert_slice3_per_function_edge_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -210,3 +211,10 @@ position, whole-float RGB list equivalence, null short-component precedence
 failures, malformed-extra tolerance, complete short-RGB precedence over
 conflicting HSL fields, near-black contrast bounds, and partial short-field to
 long-alias fallback behavior for the validators.
+The 9 per-function edge tests add Unicode-whitespace trimming with embedded
+zero-width/control rejection, exhaustive 256-gray neutrality and HSL
+record-fallback boundaries, validation at zero/full lightness, all-256-channel
+hex encoding per position, per-nibble sRGB luminance coefficients,
+identical-color contrast identity plus a primary symmetry matrix, punctuation
+and control injection at every hex digit, HSL list/record classification
+distinctions, and extreme-lightness HSL validator coverage.
