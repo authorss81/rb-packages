@@ -1,0 +1,174 @@
+// Slice-3 requeue-9 hardening: fresh edge/failure coverage for every public
+// function. The cases target malformed index/count fractions, control
+// characters that survive naive trimming, signed zero at maximum precision,
+// subnormal durations and wide-glyph stress at the width ceiling.
+
+test "version ignores hostile argument payloads while every formatter fails"
+    import cli_progress_bar as P
+
+    set cpbq9_payload to {frames: ["a\nb"], style: "\u0000", width: 0, label: "\u202e"}
+    set cpbq9_index to 0
+    while cpbq9_index < 32
+        expect P.version(cpbq9_payload, [cpbq9_payload]) to be "0.1.0"
+
+        set cpbq9_caught to 0
+        try
+            P.clamp_ratio("not-a-number")
+        catch cpbq9_problem
+            set cpbq9_caught to cpbq9_caught + 1
+        end
+        try
+            P.format_percent(nothing, {})
+        catch cpbq9_problem
+            set cpbq9_caught to cpbq9_caught + 1
+        end
+        try
+            P.render_bar(0.5, {width: 0})
+        catch cpbq9_problem
+            set cpbq9_caught to cpbq9_caught + 1
+        end
+        try
+            P.spinner_frame(0, {frames: []})
+        catch cpbq9_problem
+            set cpbq9_caught to cpbq9_caught + 1
+        end
+        try
+            P.eta_label(0 - 1, {})
+        catch cpbq9_problem
+            set cpbq9_caught to cpbq9_caught + 1
+        end
+        try
+            P.format_progress(1, 0, {})
+        catch cpbq9_problem
+            set cpbq9_caught to cpbq9_caught + 1
+        end
+        expect cpbq9_caught to be 6
+        expect P.version() to be "0.1.0"
+        set cpbq9_index to cpbq9_index + 1
+    end
+end
+
+test "clamp_ratio is monotonic and idempotent across a dense sweep"
+    import cli_progress_bar as P
+
+    set cpbq9_previous to 0 - 1.0
+    set cpbq9_index to 0
+    while cpbq9_index <= 400
+        set cpbq9_value to (cpbq9_index - 200) / 100.0
+        set cpbq9_clamped to P.clamp_ratio(cpbq9_value)
+        expect cpbq9_clamped >= cpbq9_previous to be yes
+        expect cpbq9_clamped >= 0.0 to be yes
+        expect cpbq9_clamped <= 1.0 to be yes
+        expect P.clamp_ratio(cpbq9_clamped) to be cpbq9_clamped
+        if cpbq9_value < 0 then
+            expect cpbq9_clamped to be 0.0
+        else if cpbq9_value > 1 then
+            expect cpbq9_clamped to be 1.0
+        else
+            expect cpbq9_clamped to be cpbq9_value
+        end
+        set cpbq9_previous to cpbq9_clamped
+        set cpbq9_index to cpbq9_index + 1
+    end
+end
+
+test "format_percent normalizes signed zero and caps extreme decimals"
+    import cli_progress_bar as P
+
+    expect P.format_percent(0 - 0.0, {decimals: 20}) to be "0.00000000000000000000%"
+    expect P.format_percent(0 - 0.0, {ratio: yes, decimals: 20}) to be "0.00000000000000000000%"
+    expect P.format_percent(100, {decimals: 2, clamp: yes}) to be "100.00%"
+
+    set cpbq9_caught to no
+    try
+        P.format_percent(0.5, {ratio: yes, decimals: 1e308})
+    catch cpbq9_problem
+        set cpbq9_caught to yes
+    end
+    expect cpbq9_caught to be yes
+end
+
+test "render_bar rejects vertical tabs in decorations and survives widest mixed glyphs"
+    import cli_progress_bar as P
+
+    set cpbq9_left_caught to no
+    try
+        P.render_bar(0.5, {width: 4, left: "a\u000bb"})
+    catch cpbq9_problem
+        set cpbq9_left_caught to yes
+    end
+    expect cpbq9_left_caught to be yes
+
+    set cpbq9_right_caught to no
+    try
+        P.render_bar(0.5, {width: 4, right: "a\u000cb"})
+    catch cpbq9_problem
+        set cpbq9_right_caught to yes
+    end
+    expect cpbq9_right_caught to be yes
+
+    set cpbq9_bar to P.render_bar(0.5, {width: 10000, fill: "界", empty: "😀", head: "界", left: "", right: ""})
+    expect length(cpbq9_bar) >= 1 to be yes
+    expect length(cpbq9_bar) <= 10000 to be yes
+    expect P.render_bar(0.5, {width: 10000, fill: "界", empty: "😀", head: "界", left: "", right: ""}) to be cpbq9_bar
+end
+
+test "spinner_frame rejects tab-normalized styles and carriage-return frames"
+    import cli_progress_bar as P
+
+    set cpbq9_style_caught to no
+    try
+        P.spinner_frame(0, "dots\t")
+    catch cpbq9_problem
+        set cpbq9_style_caught to yes
+    end
+    expect cpbq9_style_caught to be yes
+
+    set cpbq9_frame_caught to no
+    try
+        P.spinner_frame(0, {frames: ["a\rb"]})
+    catch cpbq9_problem
+        set cpbq9_frame_caught to yes
+    end
+    expect cpbq9_frame_caught to be yes
+
+    expect P.spinner_frame(0, {frames: ["a", "b"], style: 5}) to be "a"
+end
+
+test "eta_label handles subnormal seconds and rejects invalid compact styles"
+    import cli_progress_bar as P
+
+    expect P.eta_label(5e-324, {}) to be "0s"
+    expect P.eta_label(60, {compact: yes}) to be "1:00"
+    expect P.eta_label(5, {unit_style: " Short "}) to be "5s"
+
+    set cpbq9_compact_caught to no
+    try
+        P.eta_label(5, {compact: yes, unit_style: 5})
+    catch cpbq9_problem
+        set cpbq9_compact_caught to yes
+    end
+    expect cpbq9_compact_caught to be yes
+end
+
+test "format_progress rejects fractional current and hidden extreme decimals"
+    import cli_progress_bar as P
+
+    set cpbq9_current_caught to no
+    try
+        P.format_progress(1.5, 4, {width: 4})
+    catch cpbq9_problem
+        set cpbq9_current_caught to yes
+    end
+    expect cpbq9_current_caught to be yes
+
+    set cpbq9_decimals_caught to no
+    try
+        P.format_progress(1, 2, {width: 4, decimals: 1e308, show_percent: no})
+    catch cpbq9_problem
+        set cpbq9_decimals_caught to yes
+    end
+    expect cpbq9_decimals_caught to be yes
+
+    expect P.format_progress(0, 4, {width: 1, label: " ", show_percent: no, show_counts: no}) to be "  [-]"
+end
