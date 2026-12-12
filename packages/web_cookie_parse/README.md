@@ -139,8 +139,10 @@ input is explicitly labeled `Set-Cookie:`; unlabeled text is treated as
 attribute-only, so an unknown leading attribute such as `X-Custom=1` is
 preserved (and a bare `sid=xyz` is kept as an unknown `sid` attribute).
 `Cookie:` request headers contribute no attributes because they contain
-cookies, not attributes. Attribute names are normalized to snake_case, so
-`HttpOnly`, `http-only`, and `http_only` all become `http_only`.
+cookies, not attributes. A labeled `Set-Cookie:` header that contains only
+attributes keeps its first known attribute instead of mistaking it for a cookie
+pair. Attribute names are normalized to snake_case, so `HttpOnly`,
+`http-only`, and `http_only` all become `http_only`.
 
 ```redblue
 set attrs to web_cookie_parse.cookie_attributes("sid=xyz; Path=/; SameSite=None; Secure")
@@ -195,6 +197,9 @@ Specific behaviours:
   1,024-attribute cap. `parse_set_cookie` canonicalises structured `SameSite`
   and `Priority` spellings; `cookie_attributes` validates them but preserves a
   valid `Priority` spelling.
+- A malformed pair in a `pairs` list is skipped when the same name has an
+  earlier or later real value, and nested lists inside a header list are
+  ignored without discarding the surrounding headers.
 
 The test suite exercises large Cookie headers, thousands of duplicate names,
 20 KB values, hundreds of attributes, and large Set-Cookie lists. Slice 3 adds
@@ -204,7 +209,9 @@ caps, attribute-count caps, and repeated round-trip stability. An additional
 audit suite covers quoted attribute validation, case-insensitive header labels,
 duplicate ordering, `SameSite=None` enforcement, option aliases, the exact
 131,072-character header boundary, and safe reserialization of hostile
-parse-derived text.
+parse-derived text. A Slice 4 suite covers nested header-list entries, exact
+serialization boundaries, junk Set-Cookie lists, labeled attribute-only
+headers, and malformed pair fallbacks.
 
 ## Tests
 
@@ -220,6 +227,9 @@ rb test tests/web_cookie_parse_slice3_stress_test.rbl
 rb test tests/web_cookie_parse_slice3_audit_test.rbl
 rb test tests/web_cookie_parse_slice3_agent_hardening_test.rbl
 rb test tests/web_cookie_parse_slice3_edge_test.rbl
+rb test tests/web_cookie_parse_slice3_final_test.rbl
+rb test tests/web_cookie_parse_slice3_hardening2_test.rbl
+rb test tests/web_cookie_parse_slice4_edge_test.rbl
 ```
 
 ## License

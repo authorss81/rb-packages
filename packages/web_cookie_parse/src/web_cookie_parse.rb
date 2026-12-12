@@ -370,18 +370,24 @@ module web_cookie_parse
         give back collections.namedtuple(wcp_parse_names, wcp_parse_ordered_values)
     end
     to _pair_list_value(items, name)
+        set wcp_pair_list_result to nothing
         for each wcp_pair_list_item in items
             if is_record(wcp_pair_list_item) then
                 if _field(wcp_pair_list_item, "name", nothing) is name then
-                    give back _field(wcp_pair_list_item, "value", nothing)
+                    set wcp_pair_list_candidate to _field(wcp_pair_list_item, "value", nothing)
+                    if wcp_pair_list_result is nothing and wcp_pair_list_candidate is not nothing then
+                        set wcp_pair_list_result to wcp_pair_list_candidate
+                    end
                 end
             else if is_list(wcp_pair_list_item) then
                 if length(wcp_pair_list_item) >= 2 and wcp_pair_list_item[0] is name then
-                    give back wcp_pair_list_item[1]
+                    if wcp_pair_list_result is nothing and wcp_pair_list_item[1] is not nothing then
+                        set wcp_pair_list_result to wcp_pair_list_item[1]
+                    end
                 end
             end
         end
-        give back nothing
+        give back wcp_pair_list_result
     end
     to get_cookie_value(source, name)
         if not is_text(name) then
@@ -665,6 +671,22 @@ module web_cookie_parse
         end
         give back _is_flag_attribute(key)
     end
+    // A labeled Set-Cookie may omit the cookie pair and contain only attributes.
+    // Recognize a known attribute or flag in the first segment so it is not
+    // mistaken for a cookie name and silently dropped.
+    to _is_attribute_segment(segment)
+        set wcp_attribute_segment_text to trim(segment)
+        if wcp_attribute_segment_text is "" then
+            give back no
+        end
+        set wcp_attribute_segment_equals to text.index_of(wcp_attribute_segment_text, "=")
+        if wcp_attribute_segment_equals is nothing then
+            set wcp_attribute_segment_name to wcp_attribute_segment_text
+        else
+            set wcp_attribute_segment_name to trim(text.slice(wcp_attribute_segment_text, 0, wcp_attribute_segment_equals))
+        end
+        give back _is_known_attribute(_attribute_key(wcp_attribute_segment_name))
+    end
     // Validate a structured attribute value the same way wire text is validated.
     // Flags become booleans; Max-Age, SameSite, and required-value attributes are
     // dropped when invalid. Priority keeps its original spelling unless the
@@ -890,11 +912,14 @@ module web_cookie_parse
                 if _header_label(wcp_attr_list_item) is not "cookie" and length(wcp_attr_list_item) <= wcp_max_header_length then
                     set wcp_attr_list_text to _header_value(wcp_attr_list_item)
                     if wcp_attr_list_text is not "" then
+                        set wcp_attr_list_segments to _split_quoted(wcp_attr_list_text, ";")
                         set wcp_attr_list_start to 0
                         if _header_label(wcp_attr_list_item) is "set-cookie" then
                             set wcp_attr_list_start to 1
+                            if length(wcp_attr_list_segments) > 0 and _is_attribute_segment(wcp_attr_list_segments[0]) then
+                                set wcp_attr_list_start to 0
+                            end
                         end
-                        set wcp_attr_list_segments to _split_quoted(wcp_attr_list_text, ";")
                         for each wcp_attr_list_entry in _attribute_entries_from_segments(wcp_attr_list_segments, wcp_attr_list_start)
                             if wcp_attr_list_count >= wcp_max_attribute_count then
                                 give back wcp_attr_list_entries
@@ -966,7 +991,11 @@ module web_cookie_parse
             end
             if _header_label(source) is "set-cookie" then
                 set wcp_attrs_segments to _split_quoted(_header_value(source), ";")
-                give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_segments, 1))
+                set wcp_attrs_start to 1
+                if length(wcp_attrs_segments) > 0 and _is_attribute_segment(wcp_attrs_segments[0]) then
+                    set wcp_attrs_start to 0
+                end
+                give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_segments, wcp_attrs_start))
             end
             set wcp_attrs_segments to _split_quoted(_header_value(source), ";")
             give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_segments, 0))
@@ -989,7 +1018,11 @@ module web_cookie_parse
                     end
                     if _header_label(wcp_attrs_nested) is "set-cookie" then
                         set wcp_attrs_nested_segments to _split_quoted(_header_value(wcp_attrs_nested), ";")
-                        give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_nested_segments, 1))
+                        set wcp_attrs_nested_start to 1
+                        if length(wcp_attrs_nested_segments) > 0 and _is_attribute_segment(wcp_attrs_nested_segments[0]) then
+                            set wcp_attrs_nested_start to 0
+                        end
+                        give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_nested_segments, wcp_attrs_nested_start))
                     end
                     set wcp_attrs_nested_segments to _split_quoted(_header_value(wcp_attrs_nested), ";")
                     give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_nested_segments, 0))
