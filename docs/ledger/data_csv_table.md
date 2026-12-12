@@ -35,7 +35,9 @@ Source (`src/data_csv_table.rb`, mirrored through
   being silently treated as an empty or partial table.
 - Made `to_csv` enforce `strict_width` for table records, rejecting ragged
   rows on output just as the constructors and `add_row` already do on input;
-  explicit writer options can still override the table setting.
+  explicit writer options can still override the table setting. Raw row lists
+  now use their first row as the header-width baseline when `strict_width` is
+  enabled, so ragged raw output is rejected there too.
 - Made text column lookup use the table `index` when it is a valid record and
   fall back to the ordered header otherwise, preserving first-occurrence
   duplicate semantics while tolerating index-less reconstructed tables.
@@ -167,6 +169,16 @@ through writer/parser round-trips, `add_column` fill behavior for short and
 long value lists on ragged rows, and integral-float indexes across mutation,
 selection, and projection while proving the source table stays immutable.
 
+New canonical `tests/data_csv_table_slice3_hardening_extra6_test.rbl` (31
+tests) provides at least one distinct edge or failure case for every public
+entry point: partial multi-character comment prefixes, tab delimiters, BOM-only
+inputs with parser options, explicit empty headers, normalized duplicate
+header rejection, strict-width constructor and parser failures, alias-specific
+invalid options, raw and hand-built descriptor normalization, normalized
+first-occurrence column/row selectors, float selector failures, empty and
+ragged group keys, normalized record conversion, header-inclusion writer
+options, and raw-list `strict_width` rejection.
+
 ## Canonical source mirror
 
 `src/data_csv_table.rbl` is the canonical source entry point and
@@ -192,8 +204,9 @@ the canonical `.rbl` file.
 - `rb test tests/data_csv_table_slice3_final_test.rbl`: 5/5 passing.
 - `rb test tests/data_csv_table_slice3_mutation_normalization_test.rbl`: 3/3 passing.
 - `rb test tests/data_csv_table_slice3_edge_cases_extra5_test.rbl`: 4/4 passing.
+- `rb test tests/data_csv_table_slice3_hardening_extra6_test.rbl`: 31/31 passing.
 - `bash ops-core/verify.sh data_csv_table target-repo`: exit 0,
-  `[PASS] Package 'data_csv_table' passed delta verification (14 test
+  `[PASS] Package 'data_csv_table' passed delta verification (16 test
   file(s))`.
 
 No `[BLOCKED_BY_CORE]` items were encountered.

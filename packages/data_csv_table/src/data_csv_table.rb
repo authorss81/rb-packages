@@ -1294,10 +1294,16 @@ module data_csv_table
         else
             _dct_fail("to_csv expects a csv table or a list of rows")
         end
-        if dct_csv_is_table and dct_csv_settings.strict_width then
-            for each dct_csv_checked_row in dct_csv_rows
-                if length(dct_csv_checked_row) is not length(dct_csv_header) then
-                    _dct_fail("row width " + to_text(length(dct_csv_checked_row)) + " does not match header width " + to_text(length(dct_csv_header)))
+        if dct_csv_settings.strict_width then
+            set dct_csv_check_width to length(dct_csv_header)
+            if not dct_csv_is_table and length(dct_csv_rows) > 0 then
+                set dct_csv_check_width to length(dct_csv_rows[0])
+            end
+            if dct_csv_is_table or length(dct_csv_rows) > 0 then
+                for each dct_csv_checked_row in dct_csv_rows
+                    if length(dct_csv_checked_row) is not dct_csv_check_width then
+                        _dct_fail("row width " + to_text(length(dct_csv_checked_row)) + " does not match header width " + to_text(dct_csv_check_width))
+                    end
                 end
             end
         end

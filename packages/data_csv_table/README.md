@@ -169,6 +169,7 @@ rb test tests/data_csv_table_slice3_hardening_extra4_test.rbl
 rb test tests/data_csv_table_slice3_final_test.rbl
 rb test tests/data_csv_table_slice3_mutation_normalization_test.rbl
 rb test tests/data_csv_table_slice3_hardening_extra5_test.rbl
+rb test tests/data_csv_table_slice3_hardening_extra6_test.rbl
 ```
 
 The canonical source is `src/data_csv_table.rbl`; `src/data_csv_table.rb`
@@ -224,8 +225,8 @@ Slice 3 hardening adds:
   grouping, projection, and mutation, plus alias entry-point equivalence and
   quote-disabled literal quote/backslash fields.
 - Rejection of malformed table records whose `rows` contain non-list entries,
-  and writer-side `strict_width` enforcement for table records so ragged rows
-  cannot be serialized when the option is enabled.
+  and writer-side `strict_width` enforcement for table records and raw row
+  lists so ragged rows cannot be serialized when the option is enabled.
 - Final composition coverage for BOM/comment/trim/skip options, quote-all
   escape/comment byte stability, comment-looking raw cells, projection and
   mutation option preservation, and scalar filter/group/fill normalization.
@@ -233,6 +234,12 @@ Slice 3 hardening adds:
   probes, constructor header modes, record raggedness, mutation padding and
   duplicate policy, scalar filter/group normalization, parser option
   composition, and writer strict-width/comment-quoting failures.
+- Extra6 coverage provides at least one distinct edge or failure case for
+  every public entry point, including partial comment prefixes, tab
+  delimiters, explicit empty headers, normalized duplicate rejection,
+  ragged raw reads, normalized hand-built cells, float selector failures,
+  empty group keys, alias-specific option errors, and `to_csv` raw-list
+  `strict_width` enforcement.
 - A canonical `src/data_csv_table.rbl` mirror registered through the package
   and repository module paths, while the existing `.rb` source stays valid.
 
