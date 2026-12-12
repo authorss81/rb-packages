@@ -176,9 +176,12 @@ are easy to get wrong:
   sequences decode to `U+FFFD` without raising.
 - Stress tests cover long text round trips, large invalid-byte runs, and
   iterative merge chains of 2,000 merges without quadratic map copies.
-- `encode_bpe` and text input to `count_tokens` validate option patterns even
-  when the input text is empty, so malformed regexes and non-text pattern-list
-  entries still raise instead of being skipped.
+- `split_pattern`, `encode_bpe`, and text input to `count_tokens` validate
+  custom patterns even when the input text is empty, so malformed regexes and
+  non-text pattern-list entries still raise instead of being skipped.
+- Yes/no options such as `split`, `pre_tokenize`, `byte_level`, and `bytes`
+  reject non-boolean values, including on empty inputs and list-input
+  `count_tokens` calls.
 - Option aliases are case-insensitive, `mode` takes precedence over `by`, and an
   explicit pattern argument takes precedence over an option pattern. Text
   patterns and pattern lists are accepted by `encode_bpe` alongside records.
@@ -230,9 +233,10 @@ rb test tests/ai_tiktoken_slice3_extra_test.rbl
 rb test tests/ai_tiktoken_slice3_bpe_algorithm_test.rbl
 rb test tests/ai_tiktoken_slice3_edges_extra_test.rbl
 rb test tests/ai_tiktoken_slice3_final_edge_test.rbl
+rb test tests/ai_tiktoken_slice3_requeue_test.rbl
 ```
 
 The suite includes the original `.rb` contract tests plus canonical `.rbl`
 pre-tokenization, hardening, stress, edge-case, spec-compliance, extended
-contract, invalid-input, BPE-algorithm, and final gap-coverage tests
-(114 tests total).
+contract, invalid-input, BPE-algorithm, final gap-coverage, and requeue tests
+(120 tests total).

@@ -997,6 +997,21 @@ module ai_tiktoken
         give back tk_gm_out
     end
 
+    to _tk_validate_pattern(pattern)
+        if pattern is "" then
+            give back nothing
+        end
+        if pattern is DEFAULT_PATTERN or pattern is BASE_PATTERN then
+            give back nothing
+        end
+        try
+            regex.match("", pattern)
+        catch problem
+            _tk_fail("invalid split pattern")
+        end
+        give back nothing
+    end
+
     to split_pattern(value, pattern, options)
         set tk_sp_text to _tk_check_input_size(_tk_text(value, "split_pattern text"), "split_pattern text")
         if is_record(pattern) and options is nothing then
@@ -1038,6 +1053,9 @@ module ai_tiktoken
             set tk_sp_is_default to yes
         end
         set tk_sp_mode to _tk_mode(options, tk_sp_pattern)
+        if tk_sp_is_default is no and tk_sp_pattern is not "" then
+            _tk_validate_pattern(tk_sp_pattern)
+        end
         if tk_sp_pattern is "" then
             give back _tk_chars(tk_sp_text)
         end
@@ -1116,21 +1134,6 @@ module ai_tiktoken
             give back yes
         end
         give back no
-    end
-
-    to _tk_validate_pattern(pattern)
-        if pattern is "" then
-            give back nothing
-        end
-        if pattern is DEFAULT_PATTERN or pattern is BASE_PATTERN then
-            give back nothing
-        end
-        try
-            regex.match("", pattern)
-        catch problem
-            _tk_fail("invalid split pattern")
-        end
-        give back nothing
     end
 
     to _tk_pieces(value, options)
