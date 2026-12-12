@@ -187,6 +187,7 @@ rb test tests/media_ppm_raster_slice4_fresh_edges_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 rb test tests/media_ppm_raster_slice4_requeue_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_hardening_gaps_test.rbl
+rb test tests/media_ppm_raster_slice4_requeue_probe_test.rbl
 ```
 
 The original suite covers default and colored buffers, every color form, single
@@ -244,6 +245,8 @@ non-text delete handles, and clearing a maximum-width canvas.
 The requeue-edge suite adds one new scenario per exported function: whole-valued floating dimensions, channels, coordinates, and endpoints accepted exactly; validation before a zero-area fill no-op; a detached `get_pixel` result; minimal handle-only borrowed records for readers and deletion; whitespace-only handles on export; and handles that never return after a registry clear.
 
 The hardening-gaps suite adds one more distinct scenario per exported function: fractional dimensions rejected without consuming ids, incomplete record and scalar colors rejected atomically, an empty batch still resolving its buffer, exact right and bottom rectangle boundaries treated as no-ops, a corner-crossing line with both endpoints outside, handle-less export records, non-numeric read coordinates, padded or dashless bearer handles, list-wrapped deletion arguments, registry reuse after a saturated clear, and direct rejection of malformed line-interpolation spans.
+
+The requeue-probe suite adds another distinct scenario per exported function: extra background-record fields tolerated, gray and four-channel alpha inputs on single writes, named color records with extra entry fields in batches, cap+1 rectangle origins rejected atomically, cap-width rows drawn from floating-point endpoints, boolean bearer handles rejected by export, reads, dimension helpers, and deletion, and monotonic ids preserved when `clear_buffers` follows a rejected allocation.
 
 The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all
