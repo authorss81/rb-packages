@@ -1196,8 +1196,19 @@ module net_arp_packet
 
     to checksum_valid(value, expected)
         if is_record(value) then
-            if _npa_has_key(value, ["bytes", "raw", "wire", "data", "payload"]) then
-                set npa_cv_record_bytes to _npa_field_any(value, ["bytes", "raw", "wire", "data", "payload"], nothing)
+            set npa_cv_wrapper_names to ["bytes", "raw", "wire", "data", "payload"]
+            set npa_cv_wrapper_found to no
+            set npa_cv_record_bytes to nothing
+            set npa_cv_wrapper_index to 0
+            while npa_cv_wrapper_index < length(npa_cv_wrapper_names)
+                if _npa_has_key(value, [npa_cv_wrapper_names[npa_cv_wrapper_index]]) then
+                    set npa_cv_record_bytes to _npa_field(value, npa_cv_wrapper_names[npa_cv_wrapper_index], nothing)
+                    set npa_cv_wrapper_found to yes
+                    break
+                end
+                set npa_cv_wrapper_index to npa_cv_wrapper_index + 1
+            end
+            if npa_cv_wrapper_found then
                 set npa_cv_data to _npa_bytes(npa_cv_record_bytes, "checksum data")
             else
                 if _npa_looks_arp_record(value) then

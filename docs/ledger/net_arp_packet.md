@@ -154,3 +154,10 @@ Verification after the repair:
   passing.
 - `rb lint packages/net_arp_packet/src/net_arp_packet.rbl` — exit 0.
 
+
+Follow-up hardening: a record's first present wrapper key (`bytes`, `raw`,
+`wire`, `data`, `payload`) now determines the checksum byte container even when
+its value is `nothing`. An invalid primary wrapper therefore raises instead of
+silently falling through to a later valid alias; the totality regression suite
+covers this precedence and `ops-core/verify.sh net_arp_packet` remains exit 0
+with 10 test files passing.

@@ -83,3 +83,22 @@ test "checksum record wrappers honour expected operands"
     expect net_arp_packet.checksum_valid({raw: data}, nothing) to be yes
     expect net_arp_packet.checksum_valid({wire: data}, yes) to be no
 end
+
+test "checksum wrapper key presence wins over later aliases"
+    import net_arp_packet
+    set caught to no
+    try
+        net_arp_packet.checksum_valid({bytes: nothing, raw: [1, 2, 3, 4]})
+    catch primary_error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        net_arp_packet.checksum_valid({raw: 123, wire: [1, 2, 3, 4]})
+    catch secondary_error
+        set caught to yes
+    end
+    expect caught to be yes
+end
