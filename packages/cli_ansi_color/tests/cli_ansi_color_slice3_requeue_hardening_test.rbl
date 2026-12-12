@@ -1,0 +1,191 @@
+// Slice 3 requeue hardening: one additional edge/failure case per public API.
+//
+// Every public function already has broad nominal coverage in the existing
+// suites. These cases target remaining malformed or boundary shapes:
+// separator-contaminated hex prefixes, ESC nF abort/resync, C1 CSI aborts,
+// container-valued environment switches, truncated CSI payloads and reset
+// interaction with incomplete escapes. Existing tests are preserved.
+
+test "requeue colorize rejects inner hex separators and non-text payloads"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.colorize("nested", {hex: " \t#AbCdEf "}) to be esc + "[38;2;171;205;239mnested" + reset
+    set bad_colors to ["# f ff", "0x ff", "#ab\u00a0cdef", "#ab_cd", "0x_abcdef"]
+    for each bad in bad_colors
+        set caught to no
+        try
+            A.colorize("x", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set bad_payloads to [nothing, yes, 1, 1.5, [], {text: "x"}]
+    for each bad in bad_payloads
+        set caught to no
+        try
+            A.colorize(bad, "red")
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue strip_ansi resyncs after ESC nF intermediates and aborts"
+    import cli_ansi_color as A
+    expect A.strip_ansi("\u001b(\u0000x") to be "\u0000x"
+    expect A.strip_ansi("\u001b((B") to be ""
+    expect A.strip_ansi("\u001b)0A") to be "A"
+    expect A.strip_ansi("\u001b*BZ") to be "Z"
+    expect A.strip_ansi("\u001b(\rB") to be "\rB"
+    expect A.strip_ansi("left\u001b(B\u001b[31mright") to be "leftright"
+end
+
+test "requeue hex_to_ansi trims padded prefixes and rejects nested numeric switches"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.hex_to_ansi(" \t0XAbCdEf\u00a0", {background: {background: "BG"}}) to be esc + "[48;2;171;205;239m"
+    expect A.hex_to_ansi("- #000 -", {background: {background: "foreground"}}) to be esc + "[38;2;0;0;0m"
+    set bads to [
+        {background: {background: 2}},
+        {background: {background: -0.5}},
+        {background: {background: {background: []}}}
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            A.hex_to_ansi("#abc", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set caught to no
+    try
+        A.hex_to_ansi(nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue style_bold wraps truncated CSI payloads and rejects containers"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "\u001b[38;2"
+    expect A.style_bold(payload) to be esc + "[1m" + payload + reset
+    expect A.strip_ansi(A.style_bold(payload)) to be ""
+    set bads to [nothing, yes, 1, 1.5, [], {text: "x"}]
+    for each bad in bads
+        set caught to no
+        try
+            A.style_bold(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue supports_color treats container env values as disable markers"
+    import cli_ansi_color as A
+    expect A.supports_color({env: {NO_COLOR: []}, is_tty: yes}) to be no
+    expect A.supports_color({env: {NO_COLOR: {}}, is_tty: yes}) to be no
+    expect A.supports_color({env: {NO_COLOR: 0.0, TERM: "xterm"}}) to be no
+    expect A.supports_color({env: {FORCE_COLOR: {}}, is_tty: no}) to be no
+    expect A.supports_color({env: [{name: "NO_COLOR", value: []}, "TERM=xterm"], is_tty: yes}) to be no
+    expect A.supports_color({env: [{name: "FORCE_COLOR", value: 0.0}, "TERM=xterm"]}) to be no
+end
+
+test "requeue bold preserves truncated payload bytes and rejects containers"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "\u001b[38;2"
+    expect A.bold(payload) to be esc + "[1m" + payload + reset
+    expect A.strip_ansi(A.bold(payload)) to be ""
+    set bads to [nothing, yes, 0.0, [""], {text: "x"}]
+    for each bad in bads
+        set caught to no
+        try
+            A.bold(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue dim drops bare C1 CSI and truncated private CSI on strip"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.dim("\u009b") to be esc + "[2m\u009b" + reset
+    expect A.strip_ansi(A.dim("\u009b")) to be ""
+    set payload to "\u001b[?25"
+    expect A.dim(payload) to be esc + "[2m" + payload + reset
+    expect A.strip_ansi(A.dim(payload)) to be ""
+    set bads to [nothing, yes, 2.5, [], {text: "x"}]
+    for each bad in bads
+        set caught to no
+        try
+            A.dim(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue fg_rgb trims unicode-padded text hex and rejects partial records"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.fg_rgb("x", "\u00a0#AbC\u00a0") to be esc + "[38;2;170;187;204mx" + reset
+    expect A.fg_rgb("x", {hex: "\t0XAbCdEf\u00a0"}) to be esc + "[38;2;171;205;239mx" + reset
+    set bads to [
+        "\u00a0",
+        "#ab\u00a0cdef",
+        {r: 1, g: 2, red: 3, green: 4},
+        {hex: "#abc", r: 1, g: 2, b: 3.5},
+        {r: 1, g: 2, red: 4, green: 5}
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            A.fg_rgb("x", bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "requeue reset stays isolated beside incomplete escape sequences"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.reset() to be "\u001b" + "[0m"
+    expect A.strip_ansi(A.reset() + "\u001b[1m") to be ""
+    expect A.strip_ansi("\u001b[1m" + A.reset() + "x") to be "x"
+    expect A.visible_len("\u001b[1m" + A.reset() + "x" + A.reset() + "\u001b") to be 1
+    expect A.strip_ansi("\u001b" + A.reset() + "\u001b(") to be ""
+end
+
+test "requeue visible_len counts bytes preserved after C1 CSI and ESC nF aborts"
+    import cli_ansi_color as A
+    expect A.visible_len("\u009b") to be 0
+    expect A.visible_len("\u001b(") to be 0
+    expect A.visible_len("a\u009b\u0000b") to be 3
+    expect A.visible_len("a\u001b(\u0000b") to be 3
+    set caught to no
+    try
+        A.visible_len({text: "x"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
