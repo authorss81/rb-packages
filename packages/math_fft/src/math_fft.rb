@@ -115,6 +115,12 @@ module math_fft
         give back {real: value.real, imag: 0 - value.imag}
     end
     to _fft_hypot(real, imag)
+        if not _fft_is_finite_number(real) then
+            give back _fft_fail("hypot components must be finite numbers")
+        end
+        if not _fft_is_finite_number(imag) then
+            give back _fft_fail("hypot components must be finite numbers")
+        end
         set fft_h_a to math.abs(real)
         set fft_h_b to math.abs(imag)
         set fft_h_scale to fft_h_a
