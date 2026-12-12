@@ -58,6 +58,7 @@ Applies RFC 3986 syntax-based normalization to a text URI or to a record returne
 - decodes percent-encoded unreserved characters and uppercases remaining escapes;
 - removes `.` and `..` path segments while preserving leading `../`, essential leading `./` segments, and trailing separators in relative paths, and clamps `..` at the root of rootless scheme paths;
 - guards a normalized path that would begin with `//` when no authority is present by inserting a leading `.` segment, so `normalize_uri("urn:/a/..//x")` returns `urn:/.//x` and reparsing cannot mistake the path for an authority;
+- guards a relative path whose first segment would be read as a scheme after dot-segment removal, so `normalize_uri("a/../b:c")` returns `./b:c` and `normalize_uri("a/../http://evil")` returns `./http://evil` instead of becoming an absolute URI;
 - applies the same forbidden raw character checks as `parse_uri`;
 
 ### `join_uri(base, reference)`
@@ -70,7 +71,7 @@ Decodes an `application/x-www-form-urlencoded` query into an ordered list of `[n
 
 ### `format_uri(record)`
 
-Serializes a record with the component fields used by `parse_uri`. This is a formatter, not a validator or sanitizer: callers are responsible for supplying well-formed fields, and malformed records may produce malformed URIs. When `username`, `userinfo`, `host`, and `port` are all `nothing`, the raw `authority` field is serialized as-is; otherwise the individual component fields take precedence. If no authority is serialized and the path begins with `//`, a leading `.` segment is inserted so the path cannot be reparsed as an authority. Records returned by `parse_uri` round-trip through `format_uri`.
+Serializes a record with the component fields used by `parse_uri`. This is a formatter, not a validator or sanitizer: callers are responsible for supplying well-formed fields, and malformed records may produce malformed URIs. When `username`, `userinfo`, `host`, and `port` are all `nothing`, the raw `authority` field is serialized as-is; otherwise the individual component fields take precedence. If no authority is serialized and the path begins with `//`, a leading `.` segment is inserted so the path cannot be reparsed as an authority. If no scheme or authority is serialized and the first path segment would be read as a scheme, a leading `./` is inserted so the path cannot be reparsed as an absolute URI. Records returned by `parse_uri` round-trip through `format_uri`.
 
 ## License
 

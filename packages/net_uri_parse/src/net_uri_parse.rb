@@ -917,9 +917,28 @@ module net_uri_parse
         }
     end
 
-    to protect_path_from_authority(path)
+    to path_starts_with_scheme(path)
+        if path is "" then
+            give back no
+        end
+        set nup_pss_first to path
+        set nup_pss_slash to text.index_of(path, "/")
+        if nup_pss_slash is not nothing then
+            set nup_pss_first to text.slice(path, 0, nup_pss_slash)
+        end
+        set nup_pss_colon to text.index_of(nup_pss_first, ":")
+        if nup_pss_colon is nothing or nup_pss_colon is 0 then
+            give back no
+        end
+        give back is_scheme(text.slice(nup_pss_first, 0, nup_pss_colon))
+    end
+
+    to protect_path_from_authority(path, has_scheme)
         if starts_with(path, "//") then
             give back "/." + path
+        end
+        if has_scheme is no and path_starts_with_scheme(path) then
+            give back "./" + path
         end
         give back path
     end
@@ -942,7 +961,9 @@ module net_uri_parse
 
         set nup_fmt_output to ""
 
+        set nup_fmt_has_scheme to no
         if nup_fmt_scheme is not nothing and to_text(nup_fmt_scheme) is not "" then
+            set nup_fmt_has_scheme to yes
             set nup_fmt_output to nup_fmt_output + lowercase(to_text(nup_fmt_scheme)) + ":"
         end
 
@@ -972,7 +993,7 @@ module net_uri_parse
         if nup_fmt_path is not nothing then
             set nup_fmt_path_text to to_text(nup_fmt_path)
             if nup_fmt_authority is nothing then
-                set nup_fmt_path_text to protect_path_from_authority(nup_fmt_path_text)
+                set nup_fmt_path_text to protect_path_from_authority(nup_fmt_path_text, nup_fmt_has_scheme)
             end
             set nup_fmt_output to nup_fmt_output + nup_fmt_path_text
         end
