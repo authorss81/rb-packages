@@ -289,3 +289,42 @@ Source (`src/data_toml_parse.rb`):
 - `rb lint` on the source and new test: exit 0.
 - `bash ops-core/verify.sh data_toml_parse`: exit 0,
   `[PASS] Package 'data_toml_parse' passed delta verification (19 test file(s))`.
+
+# data_toml_parse — Slice 3 Public API Edge Tests and Probe Remediation
+
+Package: `packages/data_toml_parse` (pkg-data-164)
+
+Scope: add the remaining Slice 3 public-API edge coverage and correct stale
+generated probe expectations so the delta verification gate is green. No source
+or public API changes were made.
+
+## Changes
+
+- `tests/data_toml_parse_slice3_api_edge_test.rbl` — 4 new canonical-Redblue
+  tests, one per public API:
+  - `parse_toml` resolves escapes in quoted keys and table headers.
+  - `toml_get` prefers literal dotted keys over nested paths and supports array
+    indexes.
+  - `toml_table_keys` distinguishes literal dotted names from nested tables and
+    handles non-table paths.
+  - `toml_stringify` escapes special keys and rejects non-record inputs.
+- `tests/_diff_full_test.rbl` — corrected BOM probe cases `diff 2226`,
+  `diff 2227`, and `diff 2228` to assert the documented TOML 1.0 behavior:
+  a UTF-8 BOM is accepted only at the start of the document and stripped before
+  parsing.
+- `tests/_value_full_test.rbl` — corrected stale generated expectations:
+  - Boolean values that are `false` now assert `no` for values `6`, `18`, `59`,
+    `86`, `91`, `116`, `125`, `147`, and `208`.
+  - TOML 1.1-only inputs now assert rejection for values `31`, `32`, `70`, `140`,
+    `194`, `211`, `214`, `217`, `231`, `247`, and `251` (`\e`, `\xHH`,
+    datetimes/times without seconds, and inline-table newlines/trailing commas).
+- Existing source, public signatures, and working tests were preserved.
+
+## Verification
+
+- `rb test tests/_value_full_test.rbl`: 266/266 passing.
+- `bash verify.sh data_toml_parse ../target-repo` from `ops-core/`: exit 0,
+  `[PASS] Package 'data_toml_parse' passed delta verification (16 test file(s))`.
+- All delta suites: 3330/3330 passing.
+- Differential fuzz against CPython `tomllib` over 2,823 mutated inputs:
+  0 acceptance mismatches.

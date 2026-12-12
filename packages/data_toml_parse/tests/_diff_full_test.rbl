@@ -28946,7 +28946,7 @@ test "diff 2226"
     catch problem
         set accepted to no
     end
-    expect accepted to be no
+    expect accepted to be yes
 end
 
 test "diff 2227"
@@ -28959,7 +28959,7 @@ test "diff 2227"
     catch problem
         set accepted to no
     end
-    expect accepted to be no
+    expect accepted to be yes
 end
 
 test "diff 2228"
@@ -28972,6 +28972,6 @@ test "diff 2228"
     catch problem
         set accepted to no
     end
-    expect accepted to be no
+    expect accepted to be yes
 end
 

@@ -37,7 +37,7 @@ test "value 6 valid/example.toml"
     expect contains(T.toml_table_keys(doc, []), bytes.text([110, 117, 109, 116, 104, 101, 111, 114, 121])) to be yes
     expect length(T.toml_table_keys(doc, [bytes.text([110, 117, 109, 116, 104, 101, 111, 114, 121])])) to be 2
     expect contains(T.toml_table_keys(doc, [bytes.text([110, 117, 109, 116, 104, 101, 111, 114, 121])]), bytes.text([98, 111, 114, 105, 110, 103])) to be yes
-    expect T.toml_get(doc, [bytes.text([110, 117, 109, 116, 104, 101, 111, 114, 121]), bytes.text([98, 111, 114, 105, 110, 103])]) to be yes
+    expect T.toml_get(doc, [bytes.text([110, 117, 109, 116, 104, 101, 111, 114, 121]), bytes.text([98, 111, 114, 105, 110, 103])]) to be no
     expect contains(T.toml_table_keys(doc, [bytes.text([110, 117, 109, 116, 104, 101, 111, 114, 121])]), bytes.text([112, 101, 114, 102, 101, 99, 116, 105, 111, 110])) to be yes
     expect length(T.toml_get(doc, [bytes.text([110, 117, 109, 116, 104, 101, 111, 114, 121]), bytes.text([112, 101, 114, 102, 101, 99, 116, 105, 111, 110])])) to be 3
     expect T.toml_get(doc, [bytes.text([110, 117, 109, 116, 104, 101, 111, 114, 121]), bytes.text([112, 101, 114, 102, 101, 99, 116, 105, 111, 110]), 0]) to be to_number("6")
@@ -318,7 +318,7 @@ test "value 18 valid/inline-table/bool.toml"
     expect contains(T.toml_table_keys(doc, [bytes.text([97])]), bytes.text([97])) to be yes
     expect T.toml_get(doc, [bytes.text([97]), bytes.text([97])]) to be yes
     expect contains(T.toml_table_keys(doc, [bytes.text([97])]), bytes.text([98])) to be yes
-    expect T.toml_get(doc, [bytes.text([97]), bytes.text([98])]) to be yes
+    expect T.toml_get(doc, [bytes.text([97]), bytes.text([98])]) to be no
 end
 
 test "value 19 valid/inline-table/empty.toml"
@@ -685,80 +685,24 @@ end
 
 test "value 31 valid/inline-table/newline-comment.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([35, 32, 73, 100, 101, 110, 116, 105, 99, 97, 108, 32, 116, 111, 32, 110, 101, 119, 108, 105, 110, 101, 46, 116, 111, 109, 108, 44, 32, 98, 117, 116, 32, 119, 105, 116, 104, 32, 99, 111, 109, 109, 101, 110, 116, 115, 32, 116, 104, 97, 116, 32, 115, 104, 111, 117, 108, 100, 110, 39, 116, 32, 97, 102, 102, 101, 99, 116, 32, 116, 104, 101, 10, 35, 32, 114, 101, 115, 117, 108, 116, 115, 46, 10, 10, 116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49, 32, 61, 32, 123, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 35, 32, 99, 111, 109, 109, 101, 110, 116, 10, 9, 99, 32, 61, 32, 49, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 35, 99, 111, 109, 109, 101, 110, 116, 10, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10, 116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50, 32, 61, 32, 123, 32, 99, 32, 61, 32, 49, 44, 32, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10, 10, 116, 98, 108, 45, 49, 32, 61, 32, 123, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 104, 101, 108, 108, 111, 32, 61, 32, 34, 119, 111, 114, 108, 100, 34, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 49, 32, 32, 32, 32, 32, 61, 32, 50, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 97, 114, 114, 32, 32, 32, 61, 32, 91, 49, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 32, 50, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 32, 51, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 93, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 116, 98, 108, 32, 61, 32, 123, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 9, 32, 107, 32, 61, 32, 49, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10, 10, 116, 98, 108, 45, 50, 32, 61, 32, 123, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 107, 32, 61, 32, 34, 34, 34, 10, 9, 72, 101, 108, 108, 111, 10, 9, 34, 34, 34, 35, 99, 111, 109, 109, 101, 110, 116, 10, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 4
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 98, 108, 45, 49])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])])) to be 4
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])]), bytes.text([49])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([49])]) to be to_number("2")
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])]), bytes.text([104, 101, 108, 108, 111])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([104, 101, 108, 108, 111])]) to be bytes.text([119, 111, 114, 108, 100])
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])]), bytes.text([97, 114, 114])) to be yes
-    expect length(T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([97, 114, 114])])) to be 3
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([97, 114, 114]), 0]) to be to_number("1")
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([97, 114, 114]), 1]) to be to_number("2")
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([97, 114, 114]), 2]) to be to_number("3")
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])]), bytes.text([116, 98, 108])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([116, 98, 108])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([116, 98, 108])]), bytes.text([107])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([116, 98, 108]), bytes.text([107])]) to be to_number("1")
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 98, 108, 45, 50])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 50])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 50])]), bytes.text([107])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 50]), bytes.text([107])]) to be bytes.text([9, 72, 101, 108, 108, 111, 10, 9])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49])]), bytes.text([99])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49]), bytes.text([99])]) to be to_number("1")
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50])]), bytes.text([99])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50]), bytes.text([99])]) to be to_number("1")
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([35, 32, 73, 100, 101, 110, 116, 105, 99, 97, 108, 32, 116, 111, 32, 110, 101, 119, 108, 105, 110, 101, 46, 116, 111, 109, 108, 44, 32, 98, 117, 116, 32, 119, 105, 116, 104, 32, 99, 111, 109, 109, 101, 110, 116, 115, 32, 116, 104, 97, 116, 32, 115, 104, 111, 117, 108, 100, 110, 39, 116, 32, 97, 102, 102, 101, 99, 116, 32, 116, 104, 101, 10, 35, 32, 114, 101, 115, 117, 108, 116, 115, 46, 10, 10, 116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49, 32, 61, 32, 123, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 35, 32, 99, 111, 109, 109, 101, 110, 116, 10, 9, 99, 32, 61, 32, 49, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 35, 99, 111, 109, 109, 101, 110, 116, 10, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10, 116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50, 32, 61, 32, 123, 32, 99, 32, 61, 32, 49, 44, 32, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10, 10, 116, 98, 108, 45, 49, 32, 61, 32, 123, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 104, 101, 108, 108, 111, 32, 61, 32, 34, 119, 111, 114, 108, 100, 34, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 49, 32, 32, 32, 32, 32, 61, 32, 50, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 97, 114, 114, 32, 32, 32, 61, 32, 91, 49, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 32, 50, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 32, 51, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 93, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 116, 98, 108, 32, 61, 32, 123, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 9, 32, 107, 32, 61, 32, 49, 44, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10, 10, 116, 98, 108, 45, 50, 32, 61, 32, 123, 35, 99, 111, 109, 109, 101, 110, 116, 10, 9, 107, 32, 61, 32, 34, 34, 34, 10, 9, 72, 101, 108, 108, 111, 10, 9, 34, 34, 34, 35, 99, 111, 109, 109, 101, 110, 116, 10, 125, 35, 99, 111, 109, 109, 101, 110, 116, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 32 valid/inline-table/newline.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([35, 32, 84, 79, 77, 76, 32, 49, 46, 49, 32, 115, 117, 112, 112, 111, 114, 116, 115, 32, 110, 101, 119, 108, 105, 110, 101, 115, 32, 105, 110, 32, 105, 110, 108, 105, 110, 101, 32, 116, 97, 98, 108, 101, 115, 32, 97, 110, 100, 32, 116, 114, 97, 105, 108, 105, 110, 103, 32, 99, 111, 109, 109, 97, 115, 46, 10, 10, 116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49, 32, 61, 32, 123, 10, 9, 99, 32, 61, 32, 49, 44, 10, 125, 10, 116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50, 32, 61, 32, 123, 32, 99, 32, 61, 32, 49, 44, 32, 125, 10, 10, 116, 98, 108, 45, 49, 32, 61, 32, 123, 10, 9, 104, 101, 108, 108, 111, 32, 61, 32, 34, 119, 111, 114, 108, 100, 34, 44, 10, 9, 49, 32, 32, 32, 32, 32, 61, 32, 50, 44, 10, 9, 97, 114, 114, 32, 32, 32, 61, 32, 91, 49, 44, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 32, 50, 44, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 32, 51, 44, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 93, 44, 10, 9, 116, 98, 108, 32, 61, 32, 123, 10, 9, 9, 32, 107, 32, 61, 32, 49, 44, 10, 9, 125, 10, 125, 10, 10, 116, 98, 108, 45, 50, 32, 61, 32, 123, 10, 9, 107, 32, 61, 32, 34, 34, 34, 10, 9, 72, 101, 108, 108, 111, 10, 9, 34, 34, 34, 10, 125, 10, 10, 110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 32, 61, 32, 123, 10, 97, 32, 61, 32, 49, 44, 10, 98, 32, 61, 32, 50, 125, 10, 10, 110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 45, 119, 105, 116, 104, 45, 99, 111, 109, 109, 97, 32, 61, 32, 123, 10, 97, 32, 61, 32, 49, 44, 10, 98, 32, 61, 32, 50, 44, 125, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 6
-    expect contains(T.toml_table_keys(doc, []), bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101])])) to be 2
-    expect contains(T.toml_table_keys(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101])]), bytes.text([97])) to be yes
-    expect T.toml_get(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101]), bytes.text([97])]) to be to_number("1")
-    expect contains(T.toml_table_keys(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101])]), bytes.text([98])) to be yes
-    expect T.toml_get(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101]), bytes.text([98])]) to be to_number("2")
-    expect contains(T.toml_table_keys(doc, []), bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 45, 119, 105, 116, 104, 45, 99, 111, 109, 109, 97])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 45, 119, 105, 116, 104, 45, 99, 111, 109, 109, 97])])) to be 2
-    expect contains(T.toml_table_keys(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 45, 119, 105, 116, 104, 45, 99, 111, 109, 109, 97])]), bytes.text([97])) to be yes
-    expect T.toml_get(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 45, 119, 105, 116, 104, 45, 99, 111, 109, 109, 97]), bytes.text([97])]) to be to_number("1")
-    expect contains(T.toml_table_keys(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 45, 119, 105, 116, 104, 45, 99, 111, 109, 109, 97])]), bytes.text([98])) to be yes
-    expect T.toml_get(doc, [bytes.text([110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 45, 119, 105, 116, 104, 45, 99, 111, 109, 109, 97]), bytes.text([98])]) to be to_number("2")
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 98, 108, 45, 49])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])])) to be 4
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])]), bytes.text([49])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([49])]) to be to_number("2")
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])]), bytes.text([104, 101, 108, 108, 111])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([104, 101, 108, 108, 111])]) to be bytes.text([119, 111, 114, 108, 100])
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])]), bytes.text([97, 114, 114])) to be yes
-    expect length(T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([97, 114, 114])])) to be 3
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([97, 114, 114]), 0]) to be to_number("1")
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([97, 114, 114]), 1]) to be to_number("2")
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([97, 114, 114]), 2]) to be to_number("3")
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])]), bytes.text([116, 98, 108])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([116, 98, 108])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([116, 98, 108])]), bytes.text([107])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([116, 98, 108]), bytes.text([107])]) to be to_number("1")
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 98, 108, 45, 50])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 50])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 50])]), bytes.text([107])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 50]), bytes.text([107])]) to be bytes.text([9, 72, 101, 108, 108, 111, 10, 9])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49])]), bytes.text([99])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49]), bytes.text([99])]) to be to_number("1")
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50])]), bytes.text([99])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50]), bytes.text([99])]) to be to_number("1")
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([35, 32, 84, 79, 77, 76, 32, 49, 46, 49, 32, 115, 117, 112, 112, 111, 114, 116, 115, 32, 110, 101, 119, 108, 105, 110, 101, 115, 32, 105, 110, 32, 105, 110, 108, 105, 110, 101, 32, 116, 97, 98, 108, 101, 115, 32, 97, 110, 100, 32, 116, 114, 97, 105, 108, 105, 110, 103, 32, 99, 111, 109, 109, 97, 115, 46, 10, 10, 116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 49, 32, 61, 32, 123, 10, 9, 99, 32, 61, 32, 49, 44, 10, 125, 10, 116, 114, 97, 105, 108, 105, 110, 103, 45, 99, 111, 109, 109, 97, 45, 50, 32, 61, 32, 123, 32, 99, 32, 61, 32, 49, 44, 32, 125, 10, 10, 116, 98, 108, 45, 49, 32, 61, 32, 123, 10, 9, 104, 101, 108, 108, 111, 32, 61, 32, 34, 119, 111, 114, 108, 100, 34, 44, 10, 9, 49, 32, 32, 32, 32, 32, 61, 32, 50, 44, 10, 9, 97, 114, 114, 32, 32, 32, 61, 32, 91, 49, 44, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 32, 50, 44, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 32, 51, 44, 10, 9, 32, 32, 32, 32, 32, 32, 32, 32, 93, 44, 10, 9, 116, 98, 108, 32, 61, 32, 123, 10, 9, 9, 32, 107, 32, 61, 32, 49, 44, 10, 9, 125, 10, 125, 10, 10, 116, 98, 108, 45, 50, 32, 61, 32, 123, 10, 9, 107, 32, 61, 32, 34, 34, 34, 10, 9, 72, 101, 108, 108, 111, 10, 9, 34, 34, 34, 10, 125, 10, 10, 110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 32, 61, 32, 123, 10, 97, 32, 61, 32, 49, 44, 10, 98, 32, 61, 32, 50, 125, 10, 10, 110, 111, 45, 110, 101, 119, 108, 105, 110, 101, 45, 98, 101, 102, 111, 114, 101, 45, 98, 114, 97, 99, 101, 45, 119, 105, 116, 104, 45, 99, 111, 109, 109, 97, 32, 61, 32, 123, 10, 97, 32, 61, 32, 49, 44, 10, 98, 32, 61, 32, 50, 44, 125, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 33 valid/inline-table/spaces.toml"
@@ -1265,7 +1209,7 @@ test "value 59 valid/key/alphanum.toml"
     expect contains(T.toml_table_keys(doc, []), bytes.text([97, 45, 97, 45, 97])) to be yes
     expect length(T.toml_table_keys(doc, [bytes.text([97, 45, 97, 45, 97])])) to be 1
     expect contains(T.toml_table_keys(doc, [bytes.text([97, 45, 97, 45, 97])]), bytes.text([95])) to be yes
-    expect T.toml_get(doc, [bytes.text([97, 45, 97, 45, 97]), bytes.text([95])]) to be yes
+    expect T.toml_get(doc, [bytes.text([97, 45, 97, 45, 97]), bytes.text([95])]) to be no
 end
 
 test "value 60 valid/key/case-sensitive.toml"
@@ -1481,29 +1425,13 @@ end
 
 test "value 70 valid/key/empty-05.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([116, 98, 108, 45, 49, 32, 32, 32, 32, 32, 61, 32, 123, 10, 9, 34, 34, 32, 61, 32, 49, 44, 10, 125, 10, 116, 98, 108, 45, 50, 32, 61, 32, 123, 10, 9, 34, 34, 32, 61, 32, 123, 10, 9, 9, 34, 34, 32, 61, 32, 49, 44, 10, 9, 125, 44, 10, 125, 10, 97, 114, 114, 45, 116, 98, 108, 45, 49, 32, 61, 32, 91, 10, 9, 123, 10, 9, 9, 34, 34, 32, 61, 32, 50, 44, 10, 9, 125, 44, 10, 93, 10, 97, 114, 114, 45, 116, 98, 108, 45, 50, 32, 61, 32, 91, 10, 9, 91, 10, 9, 9, 123, 10, 9, 9, 9, 34, 34, 32, 61, 32, 50, 44, 10, 9, 9, 125, 44, 10, 9, 93, 44, 10, 93, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 4
-    expect contains(T.toml_table_keys(doc, []), bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 49])) to be yes
-    expect length(T.toml_get(doc, [bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 49])])) to be 1
-    expect length(T.toml_table_keys(doc, [bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 49]), 0])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 49]), 0]), bytes.text([])) to be yes
-    expect T.toml_get(doc, [bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 49]), 0, bytes.text([])]) to be to_number("2")
-    expect contains(T.toml_table_keys(doc, []), bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 50])) to be yes
-    expect length(T.toml_get(doc, [bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 50])])) to be 1
-    expect length(T.toml_get(doc, [bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 50]), 0])) to be 1
-    expect length(T.toml_table_keys(doc, [bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 50]), 0, 0])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 50]), 0, 0]), bytes.text([])) to be yes
-    expect T.toml_get(doc, [bytes.text([97, 114, 114, 45, 116, 98, 108, 45, 50]), 0, 0, bytes.text([])]) to be to_number("2")
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 98, 108, 45, 49])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 49])]), bytes.text([])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 49]), bytes.text([])]) to be to_number("1")
-    expect contains(T.toml_table_keys(doc, []), bytes.text([116, 98, 108, 45, 50])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 50])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 50])]), bytes.text([])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 50]), bytes.text([])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([116, 98, 108, 45, 50]), bytes.text([])]), bytes.text([])) to be yes
-    expect T.toml_get(doc, [bytes.text([116, 98, 108, 45, 50]), bytes.text([]), bytes.text([])]) to be to_number("1")
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([116, 98, 108, 45, 49, 32, 32, 32, 32, 32, 61, 32, 123, 10, 9, 34, 34, 32, 61, 32, 49, 44, 10, 125, 10, 116, 98, 108, 45, 50, 32, 61, 32, 123, 10, 9, 34, 34, 32, 61, 32, 123, 10, 9, 9, 34, 34, 32, 61, 32, 49, 44, 10, 9, 125, 44, 10, 125, 10, 97, 114, 114, 45, 116, 98, 108, 45, 49, 32, 61, 32, 91, 10, 9, 123, 10, 9, 9, 34, 34, 32, 61, 32, 50, 44, 10, 9, 125, 44, 10, 93, 10, 97, 114, 114, 45, 116, 98, 108, 45, 50, 32, 61, 32, 91, 10, 9, 91, 10, 9, 9, 123, 10, 9, 9, 9, 34, 34, 32, 61, 32, 50, 44, 10, 9, 9, 125, 44, 10, 9, 93, 44, 10, 93, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 71 valid/key/equals-nospace.toml"
@@ -1726,7 +1654,7 @@ test "value 86 valid/key/special-word.toml"
     set doc to T.parse_toml(bytes.text([102, 97, 108, 115, 101, 32, 61, 32, 102, 97, 108, 115, 101, 10, 116, 114, 117, 101, 32, 61, 32, 49, 10, 105, 110, 102, 32, 61, 32, 49, 48, 48, 48, 48, 48, 48, 48, 48, 10, 110, 97, 110, 32, 61, 32, 34, 99, 101, 99, 105, 32, 110, 39, 101, 115, 116, 32, 112, 97, 115, 32, 117, 110, 32, 110, 111, 109, 98, 114, 101, 34, 10, 10]))
     expect length(T.toml_table_keys(doc, [])) to be 4
     expect contains(T.toml_table_keys(doc, []), bytes.text([102, 97, 108, 115, 101])) to be yes
-    expect T.toml_get(doc, [bytes.text([102, 97, 108, 115, 101])]) to be yes
+    expect T.toml_get(doc, [bytes.text([102, 97, 108, 115, 101])]) to be no
     expect contains(T.toml_table_keys(doc, []), bytes.text([105, 110, 102])) to be yes
     expect T.toml_get(doc, [bytes.text([105, 110, 102])]) to be to_number("100000000")
     expect contains(T.toml_table_keys(doc, []), bytes.text([110, 97, 110])) to be yes
@@ -1851,7 +1779,7 @@ test "value 91 valid/array/bool.toml"
     expect contains(T.toml_table_keys(doc, []), bytes.text([97])) to be yes
     expect length(T.toml_get(doc, [bytes.text([97])])) to be 2
     expect T.toml_get(doc, [bytes.text([97]), 0]) to be yes
-    expect T.toml_get(doc, [bytes.text([97]), 1]) to be yes
+    expect T.toml_get(doc, [bytes.text([97]), 1]) to be no
 end
 
 test "value 92 valid/array/empty.toml"
@@ -2186,7 +2114,7 @@ test "value 116 valid/bool/bool.toml"
     set doc to T.parse_toml(bytes.text([116, 32, 61, 32, 116, 114, 117, 101, 10, 102, 32, 61, 32, 102, 97, 108, 115, 101, 10]))
     expect length(T.toml_table_keys(doc, [])) to be 2
     expect contains(T.toml_table_keys(doc, []), bytes.text([102])) to be yes
-    expect T.toml_get(doc, [bytes.text([102])]) to be yes
+    expect T.toml_get(doc, [bytes.text([102])]) to be no
     expect contains(T.toml_table_keys(doc, []), bytes.text([116])) to be yes
     expect T.toml_get(doc, [bytes.text([116])]) to be yes
 end
@@ -2326,7 +2254,7 @@ test "value 125 valid/comment/after-literal-no-ws.toml"
     set doc to T.parse_toml(bytes.text([105, 110, 102, 61, 105, 110, 102, 35, 105, 110, 102, 105, 110, 105, 116, 121, 10, 110, 97, 110, 61, 110, 97, 110, 35, 110, 111, 116, 32, 97, 32, 110, 117, 109, 98, 101, 114, 10, 116, 114, 117, 101, 61, 116, 114, 117, 101, 35, 116, 114, 117, 101, 10, 102, 97, 108, 115, 101, 61, 102, 97, 108, 115, 101, 35, 102, 97, 108, 115, 101, 10]))
     expect length(T.toml_table_keys(doc, [])) to be 4
     expect contains(T.toml_table_keys(doc, []), bytes.text([102, 97, 108, 115, 101])) to be yes
-    expect T.toml_get(doc, [bytes.text([102, 97, 108, 115, 101])]) to be yes
+    expect T.toml_get(doc, [bytes.text([102, 97, 108, 115, 101])]) to be no
     expect contains(T.toml_table_keys(doc, []), bytes.text([105, 110, 102])) to be yes
     expect T.toml_get(doc, [bytes.text([105, 110, 102])]) to be "inf"
     expect contains(T.toml_table_keys(doc, []), bytes.text([110, 97, 110])) to be yes
@@ -2541,16 +2469,13 @@ end
 
 test "value 140 valid/datetime/no-seconds.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([35, 32, 83, 101, 99, 111, 110, 100, 115, 32, 97, 114, 101, 32, 111, 112, 116, 105, 111, 110, 97, 108, 32, 105, 110, 32, 100, 97, 116, 101, 45, 116, 105, 109, 101, 32, 97, 110, 100, 32, 116, 105, 109, 101, 46, 10, 119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 49, 32, 61, 32, 49, 51, 58, 51, 55, 10, 119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 50, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 32, 48, 55, 58, 51, 50, 90, 10, 119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 51, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 32, 48, 55, 58, 51, 50, 45, 48, 55, 58, 48, 48, 10, 119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 52, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 84, 48, 55, 58, 51, 50, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 4
-    expect contains(T.toml_table_keys(doc, []), bytes.text([119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 49])) to be yes
-    expect is_text(T.toml_get(doc, [bytes.text([119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 49])])) to be yes
-    expect contains(T.toml_table_keys(doc, []), bytes.text([119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 50])) to be yes
-    expect is_text(T.toml_get(doc, [bytes.text([119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 50])])) to be yes
-    expect contains(T.toml_table_keys(doc, []), bytes.text([119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 51])) to be yes
-    expect is_text(T.toml_get(doc, [bytes.text([119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 51])])) to be yes
-    expect contains(T.toml_table_keys(doc, []), bytes.text([119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 52])) to be yes
-    expect is_text(T.toml_get(doc, [bytes.text([119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 52])])) to be yes
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([35, 32, 83, 101, 99, 111, 110, 100, 115, 32, 97, 114, 101, 32, 111, 112, 116, 105, 111, 110, 97, 108, 32, 105, 110, 32, 100, 97, 116, 101, 45, 116, 105, 109, 101, 32, 97, 110, 100, 32, 116, 105, 109, 101, 46, 10, 119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 49, 32, 61, 32, 49, 51, 58, 51, 55, 10, 119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 50, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 32, 48, 55, 58, 51, 50, 90, 10, 119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 51, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 32, 48, 55, 58, 51, 50, 45, 48, 55, 58, 48, 48, 10, 119, 105, 116, 104, 111, 117, 116, 45, 115, 101, 99, 111, 110, 100, 115, 45, 52, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 84, 48, 55, 58, 51, 50, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 141 valid/datetime/timezone.toml"
@@ -2730,7 +2655,7 @@ test "value 147 valid/spec-1.0.0/boolean-0.toml"
     expect contains(T.toml_table_keys(doc, []), bytes.text([98, 111, 111, 108, 49])) to be yes
     expect T.toml_get(doc, [bytes.text([98, 111, 111, 108, 49])]) to be yes
     expect contains(T.toml_table_keys(doc, []), bytes.text([98, 111, 111, 108, 50])) to be yes
-    expect T.toml_get(doc, [bytes.text([98, 111, 111, 108, 50])]) to be yes
+    expect T.toml_get(doc, [bytes.text([98, 111, 111, 108, 50])]) to be no
 end
 
 test "value 148 valid/spec-1.0.0/comment-0.toml"
@@ -3383,10 +3308,13 @@ end
 
 test "value 194 valid/spec-1.1.0/common-12.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([115, 116, 114, 32, 61, 32, 34, 73, 39, 109, 32, 97, 32, 115, 116, 114, 105, 110, 103, 46, 32, 92, 34, 89, 111, 117, 32, 99, 97, 110, 32, 113, 117, 111, 116, 101, 32, 109, 101, 92, 34, 46, 32, 78, 97, 109, 101, 92, 116, 74, 111, 115, 92, 120, 69, 57, 92, 110, 76, 111, 99, 97, 116, 105, 111, 110, 92, 116, 83, 70, 46, 34, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 1
-    expect contains(T.toml_table_keys(doc, []), bytes.text([115, 116, 114])) to be yes
-    expect T.toml_get(doc, [bytes.text([115, 116, 114])]) to be bytes.text([73, 39, 109, 32, 97, 32, 115, 116, 114, 105, 110, 103, 46, 32, 34, 89, 111, 117, 32, 99, 97, 110, 32, 113, 117, 111, 116, 101, 32, 109, 101, 34, 46, 32, 78, 97, 109, 101, 9, 74, 111, 115, 195, 169, 10, 76, 111, 99, 97, 116, 105, 111, 110, 9, 83, 70, 46])
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([115, 116, 114, 32, 61, 32, 34, 73, 39, 109, 32, 97, 32, 115, 116, 114, 105, 110, 103, 46, 32, 92, 34, 89, 111, 117, 32, 99, 97, 110, 32, 113, 117, 111, 116, 101, 32, 109, 101, 92, 34, 46, 32, 78, 97, 109, 101, 92, 116, 74, 111, 115, 92, 120, 69, 57, 92, 110, 76, 111, 99, 97, 116, 105, 111, 110, 92, 116, 83, 70, 46, 34, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 195 valid/spec-1.1.0/common-13.toml"
@@ -3568,7 +3496,7 @@ test "value 208 valid/spec-1.1.0/common-26.toml"
     expect contains(T.toml_table_keys(doc, []), bytes.text([98, 111, 111, 108, 49])) to be yes
     expect T.toml_get(doc, [bytes.text([98, 111, 111, 108, 49])]) to be yes
     expect contains(T.toml_table_keys(doc, []), bytes.text([98, 111, 111, 108, 50])) to be yes
-    expect T.toml_get(doc, [bytes.text([98, 111, 111, 108, 50])]) to be yes
+    expect T.toml_get(doc, [bytes.text([98, 111, 111, 108, 50])]) to be no
 end
 
 test "value 209 valid/spec-1.1.0/common-27.toml"
@@ -3595,12 +3523,13 @@ end
 
 test "value 211 valid/spec-1.1.0/common-29.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([111, 100, 116, 53, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 32, 48, 55, 58, 51, 50, 90, 10, 111, 100, 116, 54, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 32, 48, 55, 58, 51, 50, 45, 48, 55, 58, 48, 48, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 2
-    expect contains(T.toml_table_keys(doc, []), bytes.text([111, 100, 116, 53])) to be yes
-    expect is_text(T.toml_get(doc, [bytes.text([111, 100, 116, 53])])) to be yes
-    expect contains(T.toml_table_keys(doc, []), bytes.text([111, 100, 116, 54])) to be yes
-    expect is_text(T.toml_get(doc, [bytes.text([111, 100, 116, 54])])) to be yes
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([111, 100, 116, 53, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 32, 48, 55, 58, 51, 50, 90, 10, 111, 100, 116, 54, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 32, 48, 55, 58, 51, 50, 45, 48, 55, 58, 48, 48, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 212 valid/spec-1.1.0/common-3.toml"
@@ -3631,10 +3560,13 @@ end
 
 test "value 214 valid/spec-1.1.0/common-31.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([108, 100, 116, 51, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 84, 48, 55, 58, 51, 50, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 1
-    expect contains(T.toml_table_keys(doc, []), bytes.text([108, 100, 116, 51])) to be yes
-    expect is_text(T.toml_get(doc, [bytes.text([108, 100, 116, 51])])) to be yes
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([108, 100, 116, 51, 32, 61, 32, 49, 57, 55, 57, 45, 48, 53, 45, 50, 55, 84, 48, 55, 58, 51, 50, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 215 valid/spec-1.1.0/common-32.toml"
@@ -3659,10 +3591,13 @@ end
 
 test "value 217 valid/spec-1.1.0/common-34.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([108, 116, 51, 32, 61, 32, 48, 55, 58, 51, 50, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 1
-    expect contains(T.toml_table_keys(doc, []), bytes.text([108, 116, 51])) to be yes
-    expect is_text(T.toml_get(doc, [bytes.text([108, 116, 51])])) to be yes
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([108, 116, 51, 32, 61, 32, 48, 55, 58, 51, 50, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 218 valid/spec-1.1.0/common-35.toml"
@@ -3920,40 +3855,13 @@ end
 
 test "value 231 valid/spec-1.1.0/common-47.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([110, 97, 109, 101, 32, 61, 32, 123, 32, 102, 105, 114, 115, 116, 32, 61, 32, 34, 84, 111, 109, 34, 44, 32, 108, 97, 115, 116, 32, 61, 32, 34, 80, 114, 101, 115, 116, 111, 110, 45, 87, 101, 114, 110, 101, 114, 34, 32, 125, 10, 112, 111, 105, 110, 116, 32, 61, 32, 123, 120, 61, 49, 44, 32, 121, 61, 50, 125, 10, 97, 110, 105, 109, 97, 108, 32, 61, 32, 123, 32, 116, 121, 112, 101, 46, 110, 97, 109, 101, 32, 61, 32, 34, 112, 117, 103, 34, 32, 125, 10, 99, 111, 110, 116, 97, 99, 116, 32, 61, 32, 123, 10, 32, 32, 32, 32, 112, 101, 114, 115, 111, 110, 97, 108, 32, 61, 32, 123, 10, 32, 32, 32, 32, 32, 32, 32, 32, 110, 97, 109, 101, 32, 61, 32, 34, 68, 111, 110, 97, 108, 100, 32, 68, 117, 99, 107, 34, 44, 10, 32, 32, 32, 32, 32, 32, 32, 32, 101, 109, 97, 105, 108, 32, 61, 32, 34, 100, 111, 110, 97, 108, 100, 64, 100, 117, 99, 107, 98, 117, 114, 103, 46, 99, 111, 109, 34, 44, 10, 32, 32, 32, 32, 125, 44, 10, 32, 32, 32, 32, 119, 111, 114, 107, 32, 61, 32, 123, 10, 32, 32, 32, 32, 32, 32, 32, 32, 110, 97, 109, 101, 32, 61, 32, 34, 67, 111, 105, 110, 32, 99, 108, 101, 97, 110, 101, 114, 34, 44, 10, 32, 32, 32, 32, 32, 32, 32, 32, 101, 109, 97, 105, 108, 32, 61, 32, 34, 100, 111, 110, 97, 108, 100, 64, 83, 99, 114, 111, 111, 103, 101, 67, 111, 114, 112, 46, 99, 111, 109, 34, 44, 10, 32, 32, 32, 32, 125, 44, 10, 125, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 4
-    expect contains(T.toml_table_keys(doc, []), bytes.text([97, 110, 105, 109, 97, 108])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([97, 110, 105, 109, 97, 108])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([97, 110, 105, 109, 97, 108])]), bytes.text([116, 121, 112, 101])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([97, 110, 105, 109, 97, 108]), bytes.text([116, 121, 112, 101])])) to be 1
-    expect contains(T.toml_table_keys(doc, [bytes.text([97, 110, 105, 109, 97, 108]), bytes.text([116, 121, 112, 101])]), bytes.text([110, 97, 109, 101])) to be yes
-    expect T.toml_get(doc, [bytes.text([97, 110, 105, 109, 97, 108]), bytes.text([116, 121, 112, 101]), bytes.text([110, 97, 109, 101])]) to be bytes.text([112, 117, 103])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([99, 111, 110, 116, 97, 99, 116])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116])])) to be 2
-    expect contains(T.toml_table_keys(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116])]), bytes.text([112, 101, 114, 115, 111, 110, 97, 108])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([112, 101, 114, 115, 111, 110, 97, 108])])) to be 2
-    expect contains(T.toml_table_keys(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([112, 101, 114, 115, 111, 110, 97, 108])]), bytes.text([101, 109, 97, 105, 108])) to be yes
-    expect T.toml_get(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([112, 101, 114, 115, 111, 110, 97, 108]), bytes.text([101, 109, 97, 105, 108])]) to be bytes.text([100, 111, 110, 97, 108, 100, 64, 100, 117, 99, 107, 98, 117, 114, 103, 46, 99, 111, 109])
-    expect contains(T.toml_table_keys(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([112, 101, 114, 115, 111, 110, 97, 108])]), bytes.text([110, 97, 109, 101])) to be yes
-    expect T.toml_get(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([112, 101, 114, 115, 111, 110, 97, 108]), bytes.text([110, 97, 109, 101])]) to be bytes.text([68, 111, 110, 97, 108, 100, 32, 68, 117, 99, 107])
-    expect contains(T.toml_table_keys(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116])]), bytes.text([119, 111, 114, 107])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([119, 111, 114, 107])])) to be 2
-    expect contains(T.toml_table_keys(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([119, 111, 114, 107])]), bytes.text([101, 109, 97, 105, 108])) to be yes
-    expect T.toml_get(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([119, 111, 114, 107]), bytes.text([101, 109, 97, 105, 108])]) to be bytes.text([100, 111, 110, 97, 108, 100, 64, 83, 99, 114, 111, 111, 103, 101, 67, 111, 114, 112, 46, 99, 111, 109])
-    expect contains(T.toml_table_keys(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([119, 111, 114, 107])]), bytes.text([110, 97, 109, 101])) to be yes
-    expect T.toml_get(doc, [bytes.text([99, 111, 110, 116, 97, 99, 116]), bytes.text([119, 111, 114, 107]), bytes.text([110, 97, 109, 101])]) to be bytes.text([67, 111, 105, 110, 32, 99, 108, 101, 97, 110, 101, 114])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([110, 97, 109, 101])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([110, 97, 109, 101])])) to be 2
-    expect contains(T.toml_table_keys(doc, [bytes.text([110, 97, 109, 101])]), bytes.text([102, 105, 114, 115, 116])) to be yes
-    expect T.toml_get(doc, [bytes.text([110, 97, 109, 101]), bytes.text([102, 105, 114, 115, 116])]) to be bytes.text([84, 111, 109])
-    expect contains(T.toml_table_keys(doc, [bytes.text([110, 97, 109, 101])]), bytes.text([108, 97, 115, 116])) to be yes
-    expect T.toml_get(doc, [bytes.text([110, 97, 109, 101]), bytes.text([108, 97, 115, 116])]) to be bytes.text([80, 114, 101, 115, 116, 111, 110, 45, 87, 101, 114, 110, 101, 114])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([112, 111, 105, 110, 116])) to be yes
-    expect length(T.toml_table_keys(doc, [bytes.text([112, 111, 105, 110, 116])])) to be 2
-    expect contains(T.toml_table_keys(doc, [bytes.text([112, 111, 105, 110, 116])]), bytes.text([120])) to be yes
-    expect T.toml_get(doc, [bytes.text([112, 111, 105, 110, 116]), bytes.text([120])]) to be to_number("1")
-    expect contains(T.toml_table_keys(doc, [bytes.text([112, 111, 105, 110, 116])]), bytes.text([121])) to be yes
-    expect T.toml_get(doc, [bytes.text([112, 111, 105, 110, 116]), bytes.text([121])]) to be to_number("2")
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([110, 97, 109, 101, 32, 61, 32, 123, 32, 102, 105, 114, 115, 116, 32, 61, 32, 34, 84, 111, 109, 34, 44, 32, 108, 97, 115, 116, 32, 61, 32, 34, 80, 114, 101, 115, 116, 111, 110, 45, 87, 101, 114, 110, 101, 114, 34, 32, 125, 10, 112, 111, 105, 110, 116, 32, 61, 32, 123, 120, 61, 49, 44, 32, 121, 61, 50, 125, 10, 97, 110, 105, 109, 97, 108, 32, 61, 32, 123, 32, 116, 121, 112, 101, 46, 110, 97, 109, 101, 32, 61, 32, 34, 112, 117, 103, 34, 32, 125, 10, 99, 111, 110, 116, 97, 99, 116, 32, 61, 32, 123, 10, 32, 32, 32, 32, 112, 101, 114, 115, 111, 110, 97, 108, 32, 61, 32, 123, 10, 32, 32, 32, 32, 32, 32, 32, 32, 110, 97, 109, 101, 32, 61, 32, 34, 68, 111, 110, 97, 108, 100, 32, 68, 117, 99, 107, 34, 44, 10, 32, 32, 32, 32, 32, 32, 32, 32, 101, 109, 97, 105, 108, 32, 61, 32, 34, 100, 111, 110, 97, 108, 100, 64, 100, 117, 99, 107, 98, 117, 114, 103, 46, 99, 111, 109, 34, 44, 10, 32, 32, 32, 32, 125, 44, 10, 32, 32, 32, 32, 119, 111, 114, 107, 32, 61, 32, 123, 10, 32, 32, 32, 32, 32, 32, 32, 32, 110, 97, 109, 101, 32, 61, 32, 34, 67, 111, 105, 110, 32, 99, 108, 101, 97, 110, 101, 114, 34, 44, 10, 32, 32, 32, 32, 32, 32, 32, 32, 101, 109, 97, 105, 108, 32, 61, 32, 34, 100, 111, 110, 97, 108, 100, 64, 83, 99, 114, 111, 111, 103, 101, 67, 111, 114, 112, 46, 99, 111, 109, 34, 44, 10, 32, 32, 32, 32, 125, 44, 10, 125, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 232 valid/spec-1.1.0/common-48.toml"
@@ -4211,10 +4119,13 @@ end
 
 test "value 247 valid/string/escape-esc.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([101, 115, 99, 32, 61, 32, 34, 92, 101, 32, 84, 104, 101, 114, 101, 32, 105, 115, 32, 110, 111, 32, 101, 115, 99, 97, 112, 101, 33, 32, 92, 101, 34, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 1
-    expect contains(T.toml_table_keys(doc, []), bytes.text([101, 115, 99])) to be yes
-    expect T.toml_get(doc, [bytes.text([101, 115, 99])]) to be bytes.text([27, 32, 84, 104, 101, 114, 101, 32, 105, 115, 32, 110, 111, 32, 101, 115, 99, 97, 112, 101, 33, 32, 27])
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([101, 115, 99, 32, 61, 32, 34, 92, 101, 32, 84, 104, 101, 114, 101, 32, 105, 115, 32, 110, 111, 32, 101, 115, 99, 97, 112, 101, 33, 32, 92, 101, 34, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 248 valid/string/escape-tricky.toml"
@@ -4279,24 +4190,13 @@ end
 
 test "value 251 valid/string/hex-escape.toml"
     import data_toml_parse as T
-    set doc to T.parse_toml(bytes.text([35, 32, 92, 120, 32, 102, 111, 114, 32, 116, 104, 101, 32, 102, 105, 114, 115, 116, 32, 50, 53, 53, 32, 99, 111, 100, 101, 112, 111, 105, 110, 116, 115, 10, 10, 119, 104, 105, 116, 101, 115, 112, 97, 99, 101, 32, 32, 32, 32, 32, 32, 61, 32, 34, 92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 49, 98, 32, 92, 120, 48, 100, 92, 120, 48, 97, 34, 10, 98, 115, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 61, 32, 34, 92, 120, 55, 102, 34, 10, 110, 117, 108, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 61, 32, 34, 92, 120, 48, 48, 34, 10, 104, 101, 108, 108, 111, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 61, 32, 34, 92, 120, 54, 56, 92, 120, 54, 53, 92, 120, 54, 99, 92, 120, 54, 99, 92, 120, 54, 102, 92, 120, 48, 97, 34, 10, 104, 105, 103, 104, 101, 114, 45, 116, 104, 97, 110, 45, 49, 50, 55, 32, 61, 32, 34, 83, 92, 120, 102, 56, 114, 109, 105, 114, 98, 92, 120, 101, 54, 114, 101, 110, 34, 10, 10, 109, 117, 108, 116, 105, 108, 105, 110, 101, 32, 61, 32, 34, 34, 34, 10, 92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 49, 98, 32, 92, 120, 48, 100, 92, 120, 48, 97, 10, 92, 120, 55, 102, 10, 92, 120, 48, 48, 10, 92, 120, 54, 56, 92, 120, 54, 53, 92, 120, 54, 99, 92, 120, 54, 99, 92, 120, 54, 102, 92, 120, 48, 97, 10, 92, 120, 53, 51, 92, 120, 70, 56, 92, 120, 55, 50, 92, 120, 54, 68, 92, 120, 54, 57, 92, 120, 55, 50, 92, 120, 54, 50, 92, 120, 69, 54, 92, 120, 55, 50, 92, 120, 54, 53, 92, 120, 54, 69, 10, 34, 34, 34, 10, 10, 35, 32, 78, 111, 116, 32, 105, 110, 115, 105, 100, 101, 32, 108, 105, 116, 101, 114, 97, 108, 115, 46, 10, 108, 105, 116, 101, 114, 97, 108, 32, 61, 32, 39, 92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 48, 100, 92, 120, 48, 97, 39, 10, 109, 117, 108, 116, 105, 108, 105, 110, 101, 45, 108, 105, 116, 101, 114, 97, 108, 32, 61, 32, 39, 39, 39, 10, 92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 48, 100, 92, 120, 48, 97, 10, 39, 39, 39, 10]))
-    expect length(T.toml_table_keys(doc, [])) to be 8
-    expect contains(T.toml_table_keys(doc, []), bytes.text([98, 115])) to be yes
-    expect T.toml_get(doc, [bytes.text([98, 115])]) to be bytes.text([127])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([104, 101, 108, 108, 111])) to be yes
-    expect T.toml_get(doc, [bytes.text([104, 101, 108, 108, 111])]) to be bytes.text([104, 101, 108, 108, 111, 10])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([104, 105, 103, 104, 101, 114, 45, 116, 104, 97, 110, 45, 49, 50, 55])) to be yes
-    expect T.toml_get(doc, [bytes.text([104, 105, 103, 104, 101, 114, 45, 116, 104, 97, 110, 45, 49, 50, 55])]) to be bytes.text([83, 195, 184, 114, 109, 105, 114, 98, 195, 166, 114, 101, 110])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([108, 105, 116, 101, 114, 97, 108])) to be yes
-    expect T.toml_get(doc, [bytes.text([108, 105, 116, 101, 114, 97, 108])]) to be bytes.text([92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 48, 100, 92, 120, 48, 97])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([109, 117, 108, 116, 105, 108, 105, 110, 101])) to be yes
-    expect T.toml_get(doc, [bytes.text([109, 117, 108, 116, 105, 108, 105, 110, 101])]) to be bytes.text([32, 32, 9, 32, 27, 32, 13, 10, 10, 127, 10, 0, 10, 104, 101, 108, 108, 111, 10, 10, 83, 195, 184, 114, 109, 105, 114, 98, 195, 166, 114, 101, 110, 10])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([109, 117, 108, 116, 105, 108, 105, 110, 101, 45, 108, 105, 116, 101, 114, 97, 108])) to be yes
-    expect T.toml_get(doc, [bytes.text([109, 117, 108, 116, 105, 108, 105, 110, 101, 45, 108, 105, 116, 101, 114, 97, 108])]) to be bytes.text([92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 48, 100, 92, 120, 48, 97, 10])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([110, 117, 108])) to be yes
-    expect T.toml_get(doc, [bytes.text([110, 117, 108])]) to be bytes.text([0])
-    expect contains(T.toml_table_keys(doc, []), bytes.text([119, 104, 105, 116, 101, 115, 112, 97, 99, 101])) to be yes
-    expect T.toml_get(doc, [bytes.text([119, 104, 105, 116, 101, 115, 112, 97, 99, 101])]) to be bytes.text([32, 32, 9, 32, 27, 32, 13, 10])
+    set rejected to no
+    try
+        T.parse_toml(bytes.text([35, 32, 92, 120, 32, 102, 111, 114, 32, 116, 104, 101, 32, 102, 105, 114, 115, 116, 32, 50, 53, 53, 32, 99, 111, 100, 101, 112, 111, 105, 110, 116, 115, 10, 10, 119, 104, 105, 116, 101, 115, 112, 97, 99, 101, 32, 32, 32, 32, 32, 32, 61, 32, 34, 92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 49, 98, 32, 92, 120, 48, 100, 92, 120, 48, 97, 34, 10, 98, 115, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 61, 32, 34, 92, 120, 55, 102, 34, 10, 110, 117, 108, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 61, 32, 34, 92, 120, 48, 48, 34, 10, 104, 101, 108, 108, 111, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 61, 32, 34, 92, 120, 54, 56, 92, 120, 54, 53, 92, 120, 54, 99, 92, 120, 54, 99, 92, 120, 54, 102, 92, 120, 48, 97, 34, 10, 104, 105, 103, 104, 101, 114, 45, 116, 104, 97, 110, 45, 49, 50, 55, 32, 61, 32, 34, 83, 92, 120, 102, 56, 114, 109, 105, 114, 98, 92, 120, 101, 54, 114, 101, 110, 34, 10, 10, 109, 117, 108, 116, 105, 108, 105, 110, 101, 32, 61, 32, 34, 34, 34, 10, 92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 49, 98, 32, 92, 120, 48, 100, 92, 120, 48, 97, 10, 92, 120, 55, 102, 10, 92, 120, 48, 48, 10, 92, 120, 54, 56, 92, 120, 54, 53, 92, 120, 54, 99, 92, 120, 54, 99, 92, 120, 54, 102, 92, 120, 48, 97, 10, 92, 120, 53, 51, 92, 120, 70, 56, 92, 120, 55, 50, 92, 120, 54, 68, 92, 120, 54, 57, 92, 120, 55, 50, 92, 120, 54, 50, 92, 120, 69, 54, 92, 120, 55, 50, 92, 120, 54, 53, 92, 120, 54, 69, 10, 34, 34, 34, 10, 10, 35, 32, 78, 111, 116, 32, 105, 110, 115, 105, 100, 101, 32, 108, 105, 116, 101, 114, 97, 108, 115, 46, 10, 108, 105, 116, 101, 114, 97, 108, 32, 61, 32, 39, 92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 48, 100, 92, 120, 48, 97, 39, 10, 109, 117, 108, 116, 105, 108, 105, 110, 101, 45, 108, 105, 116, 101, 114, 97, 108, 32, 61, 32, 39, 39, 39, 10, 92, 120, 50, 48, 32, 92, 120, 48, 57, 32, 92, 120, 48, 100, 92, 120, 48, 97, 10, 39, 39, 39, 10]))
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "value 252 valid/string/multibyte-escape.toml"
