@@ -1118,14 +1118,33 @@ module ai_tiktoken
         give back no
     end
 
-    to _tk_pieces(value, options)
-        if value is "" then
-            give back []
+    to _tk_validate_pattern(pattern)
+        if pattern is "" then
+            give back nothing
         end
+        if pattern is DEFAULT_PATTERN or pattern is BASE_PATTERN then
+            give back nothing
+        end
+        try
+            regex.match("", pattern)
+        catch problem
+            _tk_fail("invalid split pattern")
+        end
+        give back nothing
+    end
+
+    to _tk_pieces(value, options)
         if not _tk_should_split(options) then
+            if value is "" then
+                give back []
+            end
             give back [value]
         end
         set tk_pc_pattern to _tk_options_pattern(options)
+        if value is "" then
+            _tk_validate_pattern(tk_pc_pattern)
+            give back []
+        end
         if tk_pc_pattern is "" then
             give back _tk_chars(value)
         end

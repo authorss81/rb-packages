@@ -60,6 +60,11 @@ decode lossiness are unchanged.
 - Option-alias precedence is now exercised explicitly: `split` over
   `pre_tokenize`, `byte_level` over `bytes`, `pattern` over `split_pattern` over
   `token_pattern`, and `mode` over `by`. Existing behavior is unchanged.
+- `_tk_pieces` now resolves and validates a custom option pattern before the
+  empty-text fast path. Previously `encode_bpe("", ..., {pattern: "("})` and the
+  equivalent `count_tokens` call returned `[]`/`0` without surfacing the invalid
+  pattern. Built-in and empty patterns bypass the probe, so valid empty-input
+  calls are unchanged.
 - All existing validation for vocabularies, merges, token lists, options, merge
   keys, byte-level alphabets, malformed UTF-8, and the input cap is unchanged.
 
@@ -139,8 +144,13 @@ Added canonical `.rbl` suites:
   clean recovery, Unicode whitespace run auto-detection (`\u202f`, `\u3000`,
   `\u2000`, `\u1680`, `\u205f`, NEL, line separator) versus explicit match
   mode, and whitespace-only/control-only byte-level round trips.
+- `tests/ai_tiktoken_slice3_final_edge_test.rbl` (4 tests) — replacement
+  metacharacters in custom match patterns, literal NUL delimiters, empty-input
+  custom patterns, boolean pattern-list entries, empty-input option-pattern
+  validation in `encode_bpe` and `count_tokens`, scalar-vocabulary rejection on
+  empty decode lists, whole-number float token ids, and empty-list validation.
 
-Total: 104 tests across the original and new suites.
+Total: 114 tests across the original and new suites.
 
 ## Known limitation
 
