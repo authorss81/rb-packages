@@ -1,0 +1,148 @@
+// Slice 3 requeue-3 hardening: one fresh edge or failure case per public API.
+//
+// These assertions deliberately use shapes not present in the earlier suites:
+// signed-zero record/list channels, C1-only styling payloads, vertical-tab
+// padded hexadecimal prefixes, C1 CSI intermediates and aborted CSI controls,
+// mixed-case environment list entries, and invalid top-level option types.
+// No existing test or public API is changed.
+
+test "requeue3 colorize normalises signed zero channels and rejects short-record precedence"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.colorize("", {r: -0.0, g: 0.0, b: 255.0}) to be esc + "[38;2;0;0;255m" + reset
+    expect A.colorize("z", [255.0, -0.0, 0.0]) to be esc + "[38;2;255;0;0mz" + reset
+    set caught to no
+    try
+        // Complete r/g/b keys win over the long fields, so the bad r fails.
+        A.colorize("x", {r: nothing, g: 1, b: 2, red: 1, green: 2, blue: 3})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3 style_bold preserves C1 CSI payload and rejects an empty record"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set payload to "\u009b31m"
+    expect A.style_bold(payload) to be esc + "[1m" + payload + reset
+    expect A.strip_ansi(A.style_bold(payload)) to be ""
+    set caught to no
+    try
+        A.style_bold({})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3 bold aliases a C1 ST payload and rejects a fractional value"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.bold("\u009c") to be esc + "[1m\u009c" + reset
+    expect A.strip_ansi(A.bold("\u009c")) to be ""
+    set caught to no
+    try
+        A.bold(1.5)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3 dim wraps a lone C1 OSC introducer and rejects a list value"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.dim("\u009d") to be esc + "[2m\u009d" + reset
+    expect A.strip_ansi(A.dim("\u009d")) to be ""
+    set caught to no
+    try
+        A.dim([1])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3 fg_rgb accepts signed-zero list channels and rejects fractional positional channels"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    expect A.fg_rgb("", [-0.0, 0.0, -0.0]) to be esc + "[38;2;0;0;0m" + reset
+    set caught to no
+    try
+        A.fg_rgb("x", 1, 2.5, 3)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3 hex_to_ansi trims vertical tabs and rejects a list switch"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    expect A.hex_to_ansi("\u000b0XFF8000\u000c", yes) to be esc + "[48;2;255;128;0m"
+    expect A.hex_to_ansi("\u000b#0Ff\u000c") to be esc + "[38;2;0;255;255m"
+    set caught to no
+    try
+        A.hex_to_ansi("#abc", [yes])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3 reset strips from mixed C0/C1 payload without visible width"
+    import cli_ansi_color as A
+    set esc to "\u001b"
+    set reset to esc + "[0m"
+    set sample to "A" + "\u0000" + reset + "\u009c" + "B"
+    expect A.strip_ansi(sample) to be "A\u0000B"
+    expect A.visible_len(sample) to be 3
+end
+
+test "requeue3 strip_ansi handles C1 CSI intermediates and aborted CSI controls"
+    import cli_ansi_color as A
+    expect A.strip_ansi("a\u009b!pb") to be "ab"
+    expect A.strip_ansi("a\u009b\u0001b") to be "a\u0001b"
+    expect A.strip_ansi("a\u009b?25hb") to be "ab"
+    set caught to no
+    try
+        A.strip_ansi(1.5)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3 visible_len measures C1 CSI intermediates and aborted controls"
+    import cli_ansi_color as A
+    expect A.visible_len("a\u009b!pb") to be 2
+    expect A.visible_len("a\u009d0;t\u009cb") to be 2
+    expect A.visible_len("a\u009b\u001fb") to be 3
+    set caught to no
+    try
+        A.visible_len(no)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "requeue3 supports_color handles mixed-case list names and rejects scalar env"
+    import cli_ansi_color as A
+    expect A.supports_color({env: ["nO_cOlOr=1"], is_tty: yes}) to be no
+    expect A.supports_color({env: {tErM: "xterm"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {cOlOrTeRm: "truecolor"}}) to be yes
+    set caught to no
+    try
+        A.supports_color({env: yes, is_tty: yes})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
