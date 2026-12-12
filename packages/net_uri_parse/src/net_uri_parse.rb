@@ -259,7 +259,7 @@ module net_uri_parse
     to utf8_code_point_at(data, index)
         set nup_utf8_b0 to data[index]
         if nup_utf8_b0 is less than 128 then
-            give back [nup_utf8_b0, index + 1]
+            give back [nup_utf8_b0, index + 1, yes]
         end
         set nup_utf8_needed to 0
         set nup_utf8_code_point to 0
@@ -273,23 +273,35 @@ module net_uri_parse
             set nup_utf8_needed to 4
             set nup_utf8_code_point to nup_utf8_b0 - 240
         else
-            give back [65533, index + 1]
+            give back [65533, index + 1, no]
         end
         set nup_utf8_index to index + 1
         set nup_utf8_seen to 1
         while nup_utf8_seen is less than nup_utf8_needed
             if nup_utf8_index is greater than or equal to length(data) then
-                give back [65533, length(data)]
+                give back [65533, length(data), no]
             end
             set nup_utf8_byte to data[nup_utf8_index]
             if nup_utf8_byte is less than 128 or nup_utf8_byte is greater than 191 then
-                give back [65533, index + 1]
+                give back [65533, index + 1, no]
             end
             set nup_utf8_code_point to nup_utf8_code_point * 64 + nup_utf8_byte - 128
             set nup_utf8_index to nup_utf8_index + 1
             set nup_utf8_seen to nup_utf8_seen + 1
         end
-        give back [nup_utf8_code_point, nup_utf8_index]
+        if nup_utf8_needed is 3 and nup_utf8_code_point is less than 2048 then
+            give back [65533, nup_utf8_index, no]
+        end
+        if nup_utf8_needed is 4 and nup_utf8_code_point is less than 65536 then
+            give back [65533, nup_utf8_index, no]
+        end
+        if nup_utf8_code_point is greater than or equal to 55296 and nup_utf8_code_point is less than or equal to 57343 then
+            give back [65533, nup_utf8_index, no]
+        end
+        if nup_utf8_code_point is greater than 1114111 then
+            give back [65533, nup_utf8_index, no]
+        end
+        give back [nup_utf8_code_point, nup_utf8_index, yes]
     end
 
     to validate_percent_encoding(value, component)
@@ -316,6 +328,9 @@ module net_uri_parse
                 set nup_vpe_index to nup_vpe_index + 1
             else
                 set nup_vpe_decoded to utf8_code_point_at(nup_vpe_data, nup_vpe_index)
+                if nup_vpe_decoded[2] is no then
+                    refuse("invalid UTF-8 in " + component)
+                end
                 if is_forbidden_code_point(nup_vpe_decoded[0]) then
                     refuse("invalid character in " + component)
                 end
@@ -1003,8 +1018,10 @@ module net_uri_parse
 
         if nup_fmt_path is not nothing then
             set nup_fmt_path_text to to_text(nup_fmt_path)
-            if nup_fmt_authority is nothing then
+            if nup_fmt_authority is nothing and nup_fmt_has_authority_parts is no then
                 set nup_fmt_path_text to protect_path_from_authority(nup_fmt_path_text, nup_fmt_has_scheme)
+            else if nup_fmt_path_text is not "" and not starts_with(nup_fmt_path_text, "/") then
+                set nup_fmt_path_text to "/" + nup_fmt_path_text
             end
             set nup_fmt_output to nup_fmt_output + nup_fmt_path_text
         end

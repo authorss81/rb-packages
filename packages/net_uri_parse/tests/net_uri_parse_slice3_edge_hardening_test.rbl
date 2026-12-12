@@ -1,0 +1,127 @@
+test "net_uri_parse edge hardening: parse rejects BOM and raw Unicode hosts while keeping escapes opaque"
+    import net_uri_parse as U
+
+    set bom to bytes.text([239, 187, 191])
+    set victims to [
+        "http://h/a" + bom + "b",
+        "http://h/?q=" + bom,
+        "http://h/#" + bom,
+        "http://u" + bom + "@h/",
+        "http://" + bytes.text([195, 169]) + ".com/"
+    ]
+    for each victim in victims
+        set caught to no
+        try
+            U.parse_uri(victim)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    set replacement to bytes.text([239, 191, 189])
+    expect U.parse_uri("http://h/" + replacement).path to be "/" + replacement
+    expect U.parse_uri("http://h/%ED%A0%80").path to be "/%ED%A0%80"
+    expect U.parse_uri("http://%C3%A9.com/").host to be "%C3%A9.com"
+    expect U.normalize_uri("http://h/%ED%A0%80") to be "http://h/%ED%A0%80"
+end
+
+test "net_uri_parse edge hardening: normalize rejects BOM and canonicalizes trailing paths"
+    import net_uri_parse as U
+
+    set bom to bytes.text([239, 187, 191])
+    set caught to no
+    try
+        U.normalize_uri("HTTP://h/a" + bom + "/./b")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set unicode_host to {scheme: "http", authority: "", userinfo: nothing, username: nothing, password: nothing, host: bytes.text([195, 169]) + ".com", port: nothing, path: "/", query: nothing, fragment: nothing}
+    set caught to no
+    try
+        U.normalize_uri(unicode_host)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    expect U.normalize_uri("HTTP://h/a/./b/../c/") to be "http://h/a/c/"
+    expect U.normalize_uri("http://h/" + bytes.text([239, 191, 189]) + "/./") to be "http://h/" + bytes.text([239, 191, 189]) + "/"
+end
+
+test "net_uri_parse edge hardening: join rejects malformed bases and replaces every authority part"
+    import net_uri_parse as U
+
+    set bad_bases to [
+        "http://[::1",
+        "http://h:65536/a",
+        "http://h/a" + bytes.text([239, 187, 191]),
+        "http://h/?q=%zz"
+    ]
+    for each bad in bad_bases
+        set caught to no
+        try
+            U.join_uri(bad, "b")
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    expect U.join_uri("http://a/b?q#f", "//user:pw@[::1]:8080/x/../y") to be "http://user:pw@[::1]:8080/y"
+    expect U.join_uri("http://a/b?q#f", "//@h/") to be "http://@h/"
+    expect U.parse_uri(U.join_uri("http://a/b?q#f", "//@h/")).username to be ""
+end
+
+test "net_uri_parse edge hardening: query_pairs rejects whitespace and truncated escape hunks"
+    import net_uri_parse as U
+
+    set tab to bytes.text([9])
+    set bads to [
+        "a=% 20",
+        "a=%4 ",
+        "a=%2 0",
+        "a=%" + tab + "41",
+        "% 1=x",
+        "a=ok&b=%41%2 "
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            U.query_pairs(bad)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    expect U.query_pairs("a=%2B+%26") to be [["a", "+ &"]]
+    expect U.query_pairs("a=%2b%2B") to be [["a", "++"]]
+end
+
+test "net_uri_parse edge hardening: format_uri keeps relative paths under an authority"
+    import net_uri_parse as U
+
+    set host_relative to U.format_uri({scheme: "http", host: "h", path: "x"})
+    expect host_relative to be "http://h/x"
+    expect U.parse_uri(host_relative).host to be "h"
+    expect U.parse_uri(host_relative).path to be "/x"
+
+    set raw_relative to U.format_uri({authority: "h", path: "b:c"})
+    expect raw_relative to be "//h/b:c"
+    expect U.parse_uri(raw_relative).scheme is nothing to be yes
+    expect U.parse_uri(raw_relative).host to be "h"
+    expect U.parse_uri(raw_relative).path to be "/b:c"
+
+    set user_relative to U.format_uri({username: "u", host: "h", path: "x/../y"})
+    expect user_relative to be "//u@h/x/../y"
+    expect U.parse_uri(user_relative).username to be "u"
+    expect U.parse_uri(user_relative).path to be "/x/../y"
+
+    set empty_authority to U.format_uri({authority: "", path: "x"})
+    expect empty_authority to be "///x"
+    expect U.parse_uri(empty_authority).authority to be ""
+    expect U.parse_uri(empty_authority).path to be "/x"
+end
