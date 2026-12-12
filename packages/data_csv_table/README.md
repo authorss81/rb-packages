@@ -175,6 +175,7 @@ rb test tests/data_csv_table_slice3_hardening_extra8_test.rbl
 rb test tests/data_csv_table_slice3_hardening_extra9_test.rbl
 rb test tests/data_csv_table_slice3_hardening_extra10_test.rbl
 rb test tests/data_csv_table_slice3_hardening_extra11_test.rbl
+rb test tests/data_csv_table_slice3_requeue_edge_test.rbl
 ```
 
 The canonical source is `src/data_csv_table.rbl`; `src/data_csv_table.rb`
