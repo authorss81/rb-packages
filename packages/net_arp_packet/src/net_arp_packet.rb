@@ -1196,14 +1196,15 @@ module net_arp_packet
 
     to checksum_valid(value, expected)
         if is_record(value) then
-            if _npa_looks_arp_record(value) then
-                give back yes
-            end
-            if not _npa_has_key(value, ["bytes", "raw", "wire", "data", "payload"]) then
+            if _npa_has_key(value, ["bytes", "raw", "wire", "data", "payload"]) then
+                set npa_cv_record_bytes to _npa_field_any(value, ["bytes", "raw", "wire", "data", "payload"], nothing)
+                set npa_cv_data to _npa_bytes(npa_cv_record_bytes, "checksum data")
+            else
+                if _npa_looks_arp_record(value) then
+                    give back yes
+                end
                 give back no
             end
-            set npa_cv_record_bytes to _npa_field_any(value, ["bytes", "raw", "wire", "data", "payload"], nothing)
-            set npa_cv_data to _npa_bytes(npa_cv_record_bytes, "checksum data")
         else
             if not is_list(value) and not is_text(value) then
                 give back no

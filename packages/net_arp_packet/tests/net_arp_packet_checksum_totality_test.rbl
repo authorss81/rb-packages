@@ -1,0 +1,85 @@
+// Regression coverage for checksum_valid record containers and expected-byte
+// operand totality. Extends (does not replace) the existing suites.
+
+test "checksum record containers reject invalid values across every alias"
+    import net_arp_packet
+    set bads to [nothing, 123, yes, {}, 1.5]
+    for each bad in bads
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({bytes: bad})
+        catch bytes_error
+            set caught to yes
+        end
+        expect caught to be yes
+
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({raw: bad})
+        catch raw_error
+            set caught to yes
+        end
+        expect caught to be yes
+
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({wire: bad})
+        catch wire_error
+            set caught to yes
+        end
+        expect caught to be yes
+
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({data: bad})
+        catch data_error
+            set caught to yes
+        end
+        expect caught to be yes
+
+        set caught to no
+        try
+            net_arp_packet.checksum_valid({payload: bad})
+        catch payload_error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "checksum record containers validate before ARP-shaped shortcuts"
+    import net_arp_packet
+    set caught to no
+    try
+        net_arp_packet.checksum_valid({sender_ip: [10, 0, 0, 1], target_ip: [10, 0, 0, 1], bytes: nothing})
+    catch mixed_error
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "checksum expected operand is total for every scalar container"
+    import net_arp_packet
+    set data to [1, 2, 3, 4]
+    expect net_arp_packet.checksum_valid(data, 64505) to be yes
+    expect net_arp_packet.checksum_valid(data, 64505.0) to be yes
+    expect net_arp_packet.checksum_valid(data, 64506) to be no
+    expect net_arp_packet.checksum_valid(data, 64505.5) to be no
+    expect net_arp_packet.checksum_valid(data, nothing) to be yes
+    expect net_arp_packet.checksum_valid(data, yes) to be no
+    expect net_arp_packet.checksum_valid(data, no) to be no
+    expect net_arp_packet.checksum_valid(data, {}) to be no
+    expect net_arp_packet.checksum_valid(data, [64505]) to be no
+    expect net_arp_packet.checksum_valid(data, "64505") to be no
+    expect net_arp_packet.checksum_valid(data, -1) to be no
+    expect net_arp_packet.checksum_valid(data, 65536) to be no
+end
+
+test "checksum record wrappers honour expected operands"
+    import net_arp_packet
+    set data to [1, 2, 3, 4]
+    expect net_arp_packet.checksum_valid({bytes: data}, 64505) to be yes
+    expect net_arp_packet.checksum_valid({bytes: data}, 64506) to be no
+    expect net_arp_packet.checksum_valid({raw: data}, nothing) to be yes
+    expect net_arp_packet.checksum_valid({wire: data}, yes) to be no
+end
