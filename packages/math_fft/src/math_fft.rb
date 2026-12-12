@@ -196,12 +196,13 @@ module math_fft
         if not _fft_is_power_of_two(fft_r2_n) then
             give back _fft_fail("radix2 length must be a power of two")
         end
+        set fft_r2_values to _fft_complex_list(values)
         set fft_r2_bits to _fft_log2(fft_r2_n)
         set fft_r2_work to []
         set fft_r2_index to 0
         while fft_r2_index < fft_r2_n
             set fft_r2_source to _fft_bit_reverse(fft_r2_index, fft_r2_bits)
-            set fft_r2_work to push(fft_r2_work, values[fft_r2_source])
+            set fft_r2_work to push(fft_r2_work, fft_r2_values[fft_r2_source])
             set fft_r2_index to fft_r2_index + 1
         end
         set fft_r2_size to 2
@@ -245,6 +246,7 @@ module math_fft
         if fft_d_n < 1 then
             give back _fft_fail("direct input must not be empty")
         end
+        set fft_d_values to _fft_complex_list(values)
         set fft_d_result to []
         set fft_d_k to 0
         while fft_d_k < fft_d_n
@@ -253,7 +255,7 @@ module math_fft
             while fft_d_j < fft_d_n
                 set fft_d_angle to (0 - 2) * _fft_pi() * fft_d_k * fft_d_j / fft_d_n
                 set fft_d_twiddle to {real: math.cos(fft_d_angle), imag: math.sin(fft_d_angle)}
-                set fft_d_sum to _fft_add(fft_d_sum, _fft_mul(values[fft_d_j], fft_d_twiddle))
+                set fft_d_sum to _fft_add(fft_d_sum, _fft_mul(fft_d_values[fft_d_j], fft_d_twiddle))
                 set fft_d_j to fft_d_j + 1
             end
             set fft_d_result to push(fft_d_result, fft_d_sum)
@@ -266,7 +268,8 @@ module math_fft
             give back _fft_fail("conjugated input must be a list")
         end
         set fft_cg_out to []
-        for each fft_cg_item in values
+        set fft_cg_values to _fft_complex_list(values)
+        for each fft_cg_item in fft_cg_values
             set fft_cg_out to push(fft_cg_out, _fft_conjugate(fft_cg_item))
         end
         give back fft_cg_out

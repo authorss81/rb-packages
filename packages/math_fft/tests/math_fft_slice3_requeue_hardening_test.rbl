@@ -1,0 +1,187 @@
+// Slice 3 requeue hardening tests for math_fft.
+//
+// One additive edge/failure case for every documented public entry point plus
+// coverage for the exported transform helpers after their sample-normalization
+// guards. No earlier suite is modified.
+
+test "slice3 requeue: fft handles aliased complex records on the direct path"
+    import math_fft to F
+    set shared to {real: 1.5, imag: 0 - 2.5, unit: "V"}
+    set signal to [shared, shared, shared, shared, shared]
+    set spectrum to F.fft(signal)
+    expect length(spectrum) to be 5
+    expect math.abs(spectrum[0].real - 7.5) < 0.000000001 to be yes
+    expect math.abs(spectrum[0].imag + 12.5) < 0.000000001 to be yes
+    set index to 1
+    while index < 5
+        expect math.abs(spectrum[index].real) < 0.000000001 to be yes
+        expect math.abs(spectrum[index].imag) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    set index to 0
+    while index < 5
+        expect length(keys(spectrum[index])) to be 2
+        set index to index + 1
+    end
+    expect shared.real to be 1.5
+    expect shared.imag to be 0 - 2.5
+    expect shared.unit to be "V"
+    set bad to [1, 2, {real: 3, imag: [4]}]
+    set failed to no
+    try
+        F.fft(bad)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    expect bad[0] to be 1
+    expect bad[1] to be 2
+    expect bad[2].real to be 3
+    expect bad[2].imag to be [4]
+end
+
+test "slice3 requeue: ifft accepts mixed two-bin forms with negative zero"
+    import math_fft to F
+    set pair to [4, 0 - 0.0]
+    set record to {real: 0, imag: 0}
+    set spectrum to [pair, record]
+    set restored to F.ifft(spectrum)
+    expect length(restored) to be 2
+    expect math.abs(restored[0].real - 2) < 0.000000001 to be yes
+    expect math.abs(restored[0].imag) < 0.000000001 to be yes
+    expect math.abs(restored[1].real - 2) < 0.000000001 to be yes
+    expect math.abs(restored[1].imag) < 0.000000001 to be yes
+    expect length(keys(restored[0])) to be 2
+    expect length(keys(restored[1])) to be 2
+    expect pair[0] to be 4
+    expect pair[1] to be 0 - 0.0
+    expect record.real to be 0
+    expect record.imag to be 0
+    set bad to [[1, 2], {real: 3, imag: [4]}]
+    set failed to no
+    try
+        F.ifft(bad)
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    expect bad[0][0] to be 1
+    expect bad[0][1] to be 2
+    expect bad[1].real to be 3
+    expect bad[1].imag to be [4]
+end
+
+test "slice3 requeue: fft_shift returns an independent list for odd arbitrary values"
+    import math_fft to F
+    set marker to {real: 1, imag: 2}
+    set source to [marker, nothing, "x"]
+    set shifted to F.fft_shift(source)
+    expect length(shifted) to be 3
+    expect shifted[0] to be "x"
+    expect shifted[1].real to be 1
+    expect shifted[1].imag to be 2
+    expect shifted[2] to be nothing
+    set shifted to push(shifted, "tail")
+    expect length(shifted) to be 4
+    expect length(source) to be 3
+    expect source[0].real to be 1
+    expect source[1] to be nothing
+    expect source[2] to be "x"
+    set empty_shift to F.fft_shift([])
+    set empty_shift to push(empty_shift, 1)
+    expect length(empty_shift) to be 1
+    set single_shift to F.fft_shift([marker])
+    set single_shift to push(single_shift, 2)
+    expect length(single_shift) to be 2
+    expect length(source) to be 3
+end
+
+test "slice3 requeue: magnitude_spectrum stays finite near the double limit"
+    import math_fft to F
+    set near_limit to F.magnitude_spectrum([{real: 3e307, imag: 4e307, unit: "V"}])
+    expect length(near_limit) to be 1
+    expect math.abs(near_limit[0] / 5e307 - 1) < 0.000000001 to be yes
+    expect near_limit[0] <= 1.7976931348623157e308 to be yes
+    set signal to [{real: 0, imag: 0 - 4e307}, 0, 0, 0, 0]
+    set magnitudes to F.magnitude_spectrum(signal)
+    expect length(magnitudes) to be 5
+    set index to 0
+    while index < 5
+        expect math.abs(magnitudes[index] / 4e307 - 1) < 0.000000001 to be yes
+        expect magnitudes[index] >= 0 to be yes
+        set index to index + 1
+    end
+    set toxic to {real: 3e307, imag: [4e307]}
+    set failed to no
+    try
+        F.magnitude_spectrum([toxic])
+    catch problem
+        set failed to yes
+    end
+    expect failed to be yes
+    expect toxic.real to be 3e307
+    expect toxic.imag to be [4e307]
+end
+
+test "slice3 requeue: exported transform helpers normalize documented sample forms"
+    import math_fft to F
+    set direct_scalar to F._fft_direct([1, 0, 0])
+    set direct_record to F._fft_direct([{real: 1, imag: 0}, {real: 0, imag: 0}, {real: 0, imag: 0}])
+    expect length(direct_scalar) to be 3
+    expect length(direct_record) to be 3
+    set index to 0
+    while index < 3
+        expect math.abs(direct_scalar[index].real - 1) < 0.000000001 to be yes
+        expect math.abs(direct_scalar[index].imag) < 0.000000001 to be yes
+        expect math.abs(direct_record[index].real - 1) < 0.000000001 to be yes
+        expect math.abs(direct_record[index].imag) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    set radix_scalar to F._fft_radix2([1, 0, 0, 0])
+    set radix_pair to F._fft_radix2([[1, 0], [0, 0], [0, 0], [0, 0]])
+    expect length(radix_scalar) to be 4
+    expect length(radix_pair) to be 4
+    set index to 0
+    while index < 4
+        expect math.abs(radix_scalar[index].real - 1) < 0.000000001 to be yes
+        expect math.abs(radix_scalar[index].imag) < 0.000000001 to be yes
+        expect math.abs(radix_pair[index].real - 1) < 0.000000001 to be yes
+        expect math.abs(radix_pair[index].imag) < 0.000000001 to be yes
+        set index to index + 1
+    end
+    set conjugated to F._fft_conjugated([1, [2, 3], {real: 4, imag: 5, tag: "x"}])
+    expect length(conjugated) to be 3
+    expect conjugated[0].real to be 1
+    expect conjugated[0].imag to be 0
+    expect conjugated[1].real to be 2
+    expect conjugated[1].imag to be 0 - 3
+    expect conjugated[2].real to be 4
+    expect conjugated[2].imag to be 0 - 5
+    expect F._fft_conjugated([]) to be []
+    set failures to 0
+    set bad_probes to [
+        ["radix", [1, "x", 0, 0]],
+        ["direct", [1, nothing, 0]],
+        ["conjugated", [1, {real: 2, imag: [3]}]]
+    ]
+    for each probe in bad_probes
+        set failed to no
+        try
+            if probe[0] is "radix" then
+                F._fft_radix2(probe[1])
+            end
+            if probe[0] is "direct" then
+                F._fft_direct(probe[1])
+            end
+            if probe[0] is "conjugated" then
+                F._fft_conjugated(probe[1])
+            end
+        catch problem
+            set failed to yes
+        end
+        if failed is not yes then
+            set failures to failures + 1
+        end
+    end
+    expect failures to be 0
+end
