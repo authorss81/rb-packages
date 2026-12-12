@@ -172,6 +172,7 @@ rb test tests/media_color_convert_slice3_per_function_edge_test.rbl
 rb test tests/media_color_convert_slice3_edge_contract_test.rbl
 rb test tests/media_color_convert_slice3_hardening5_test.rbl
 rb test tests/media_color_convert_slice3_hardening6_test.rbl
+rb test tests/media_color_convert_slice3_requeue_edge_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -240,3 +241,10 @@ luminance, and validation, RGB-list forms for `relative_luminance` and
 `contrast_ratio`, missing/invalid second-argument contrast rejection, total
 `is_hex_color` behavior on containers, and boolean/scalar rejection for the
 color and HSL predicates alongside negative-fractional hue wrapping.
+The 9 requeue edge tests add U+3000/U+2029 hex padding with wedged-separator
+and crossed-uppercase-prefix rejection, whole-float long-alias fallback for
+`rgb_to_hsl`, partial-long-alias versus invalid-short-trio handling for
+`hsl_to_rgb`, long-RGB-over-short-HSL precedence for `rgb_to_hex` and
+`relative_luminance`, alias-precedence contrast with uppercase-operand
+rejection, alias-group fallback classification for `is_color` and
+`is_hsl_color`, and exotic-whitespace totals for `is_hex_color`.

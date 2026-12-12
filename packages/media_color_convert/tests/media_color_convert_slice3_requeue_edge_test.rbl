@@ -1,0 +1,168 @@
+test "media_color_convert requeue edge: hex_to_rgb accepts U+3000/U+2029 padding but rejects wedged separators and crossed uppercase prefixes"
+    import media_color_convert to C
+    expect C.rgb_to_hex(C.hex_to_rgb("\u3000ABCDEF\u3000")) to be "#abcdef"
+    expect C.rgb_to_hex(C.hex_to_rgb("\u2029#AbCdEf\u2029")) to be "#abcdef"
+    expect C.rgb_to_hex(C.hex_to_rgb("\u30000XABC\u3000")) to be "#aabbcc"
+    expect C.rgb_to_hex(C.hex_to_rgb("\u20290Xabcdef\u2029")) to be "#abcdef"
+
+    set bad to ["#\u3000abc", "0x\u3000abc", "ab\u3000cdef", "ABC\u2029DEF", "#0XAbC", "0X#AbC"]
+    for each value in bad
+        set rejected to no
+        try
+            C.hex_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_hex_color(value) to be no
+    end
+end
+
+test "media_color_convert requeue edge: rgb_to_hsl falls back from partial short fields to whole-float long aliases"
+    import media_color_convert to C
+    set from_long_rgb to C.rgb_to_hsl({r: "bad", red: 0.0, green: 0.0, blue: 255.0})
+    expect from_long_rgb.h to be 240
+    expect from_long_rgb.s to be 100
+    expect from_long_rgb.l to be 50
+
+    set from_long_hsl to C.rgb_to_hsl({h: "bad", hue: 120.0, saturation: 100.0, lightness: 50.0})
+    expect from_long_hsl.h to be 120
+    expect from_long_hsl.s to be 100
+    expect from_long_hsl.l to be 50
+
+    set bad to [{R: 255, G: 0, B: 0}, {H: 0, S: 100, L: 50}, {red: 255, green: 0}, {h: 0, s: 100}]
+    for each value in bad
+        set rejected to no
+        try
+            C.rgb_to_hsl(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_color(value) to be no
+    end
+end
+
+test "media_color_convert requeue edge: hsl_to_rgb prefers partial long aliases but rejects a complete invalid short trio"
+    import media_color_convert to C
+    set wrapped to C.hsl_to_rgb({h: "bad", hue: -720, saturation: 100, lightness: 50})
+    expect wrapped.r to be 255
+    expect wrapped.g to be 0
+    expect wrapped.b to be 0
+
+    set tiny_negative to C.hsl_to_rgb({h: -0.0000000001, s: 100.0, l: 50.0})
+    expect tiny_negative.r to be 255
+    expect tiny_negative.g to be 0
+    expect tiny_negative.b to be 0
+
+    set bad to [{h: 0, s: 50, l: -0.0000001, hue: 0, saturation: 50, lightness: 50}, {H: 0, S: 100, L: 50}, [0, 50, 50, 0]]
+    for each value in bad
+        set rejected to no
+        try
+            C.hsl_to_rgb(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_hsl_color(value) to be no
+    end
+end
+
+test "media_color_convert requeue edge: rgb_to_hex honors long RGB over short HSL and short HSL over long HSL"
+    import media_color_convert to C
+    expect C.rgb_to_hex({red: 18, green: 52, blue: 86, h: 0, s: 100, l: 50}) to be "#123456"
+    expect C.rgb_to_hex({red: 0.0, green: 0.0, blue: 0.0, h: 0, s: 100, l: 50}) to be "#000000"
+    expect C.rgb_to_hex({h: 0, s: 100, l: 50, hue: 120, saturation: 100, lightness: 50}) to be "#ff0000"
+    expect C.rgb_to_hex({red: 255.0, green: 0.0, blue: 255.0}) to be "#ff00ff"
+
+    set bad to [{R: 255, G: 0, B: 0}, {H: 0, S: 100, L: 50}, [255, 0, 255, 0], {red: 255, green: 0}]
+    for each value in bad
+        set rejected to no
+        try
+            C.rgb_to_hex(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_color(value) to be no
+    end
+end
+
+test "media_color_convert requeue edge: relative_luminance resolves long RGB before short HSL and rejects uppercase records"
+    import media_color_convert to C
+    expect C.relative_luminance({red: 0, green: 0, blue: 0, h: 0, s: 100, l: 50}) to be 0
+    expect C.relative_luminance({red: 255, green: 255, blue: 255, h: 0, s: 0, l: 0}) to be 1
+    set green to C.relative_luminance({h: "bad", hue: 120, saturation: 100, lightness: 50})
+    expect math.abs(green - 0.7152) is less than 0.000000000001 to be yes
+
+    set bad to [{R: 255, G: 255, B: 255}, {red: 0, green: 0}, {H: 0, S: 100, L: 50}]
+    for each value in bad
+        set rejected to no
+        try
+            C.relative_luminance(value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+        expect C.is_color(value) to be no
+    end
+end
+
+test "media_color_convert requeue edge: contrast_ratio resolves aliases by precedence and rejects uppercase operands"
+    import media_color_convert to C
+    expect C.contrast_ratio({red: 0, green: 0, blue: 0, h: 0, s: 100, l: 50}, {red: 255, green: 255, blue: 255, h: 0, s: 0, l: 0}) to be 21
+    expect C.contrast_ratio({red: 18, green: 52, blue: 86}, "#123456") to be 1
+    expect C.contrast_ratio({h: "bad", hue: 120, saturation: 100, lightness: 50}, "#00ff00") to be 1
+    expect C.contrast_ratio({r: 0, g: 0, b: 0, red: 255, green: 255, blue: 255}, "#ffffff") to be 21
+
+    set bad to [{R: 0, G: 0, B: 0}, {H: 0, S: 100, L: 50}, {red: 0, green: 0}]
+    for each value in bad
+        set rejected to no
+        try
+            C.contrast_ratio(value, "#ffffff")
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+
+        set rejected to no
+        try
+            C.contrast_ratio("#ffffff", value)
+        catch err
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+
+test "media_color_convert requeue edge: is_hex_color accepts exotic whitespace padding but rejects crossed uppercase prefixes"
+    import media_color_convert to C
+    expect C.is_hex_color("\u3000#AbCdEf\u3000") to be yes
+    expect C.is_hex_color("\u20290XABCDEF\u2029") to be yes
+    expect C.is_hex_color("\u30000xAbC\u3000") to be yes
+    expect C.is_hex_color("#0XAbC") to be no
+    expect C.is_hex_color("0X#AbC") to be no
+    expect C.is_hex_color("ABC\u3000DEF") to be no
+    expect C.is_hex_color("\u2029\u3000\u2029") to be no
+    expect C.is_hex_color({r: 0, g: 0, b: 0}) to be no
+end
+
+test "media_color_convert requeue edge: is_color falls back across incomplete alias groups without raising"
+    import media_color_convert to C
+    expect C.is_color({red: 255, green: 0, blue: 0, h: "bad", s: 101, l: -1}) to be yes
+    expect C.is_color({red: 255, green: 0, hue: 0, saturation: 100, lightness: 50}) to be yes
+    expect C.is_color({r: 300, g: 0, b: 0, red: 255, green: 0, blue: 0}) to be no
+    expect C.is_color({R: 255, G: 0, B: 0}) to be no
+    expect C.is_color({H: 0, S: 100, L: 50}) to be no
+    expect C.is_color({red: 255, green: 0}, 0, 0) to be no
+end
+
+test "media_color_convert requeue edge: is_hsl_color honors complete short keys over long aliases and accepts alias-only records"
+    import media_color_convert to C
+    expect C.is_hsl_color({hue: -720, saturation: -0.0, lightness: 100, r: 1, g: 2, b: 3}) to be yes
+    expect C.is_hsl_color({h: 0, s: 50, l: 50, hue: {bad: 1}, saturation: 101, lightness: -1}) to be yes
+    expect C.is_hsl_color({h: 0, s: -0.0000001, l: 50, hue: 0, saturation: 50, lightness: 50}) to be no
+    expect C.is_hsl_color({hue: 0, saturation: 50, r: 1, g: 2, b: 3}) to be no
+    expect C.is_hsl_color({H: 0, S: 50, L: 50}) to be no
+    expect C.is_hsl_color([0, 50, 50], yes, yes) to be no
+end
