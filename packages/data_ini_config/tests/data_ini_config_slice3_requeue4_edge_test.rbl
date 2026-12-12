@@ -1,0 +1,99 @@
+// Slice 3 requeue4: one additional uncovered edge or failure path per public
+// function. Additive only; every local name is prefixed with rq4_ so it cannot
+// collide with earlier suites.
+
+test "slice3 requeue4: parse_ini treats a quote delimiter as a literal first-occurrence split"
+    import data_ini_config to I
+    set rq4_opts to {delimiters: ["\""], comment_prefixes: []}
+    set rq4_config to I.parse_ini("key\"a\"b\n", rq4_opts)
+    expect I.get_key(rq4_config, "", "key") to be "a\"b"
+    set rq4_rendered to I.stringify(rq4_config)
+    set rq4_again to I.parse_ini(rq4_rendered, rq4_opts)
+    expect I.get_key(rq4_again, "", "key") to be "a\"b"
+    expect I.stringify(rq4_again) to be rq4_rendered
+end
+
+test "slice3 requeue4: get_key ignores a malformed canonical section record"
+    import data_ini_config to I
+    set rq4_config to {kind: "ini_config", order: ["s"], root: collections.namedtuple(["r"], ["1"]), sections: {s: "not a record"}, options: {}}
+    expect I.get_key(rq4_config, "s", "k", "fallback") to be "fallback"
+    expect I.get_key(rq4_config, "s", "k") is nothing to be yes
+    expect I.get_key(rq4_config, "", "r", "fallback") to be "1"
+end
+
+test "slice3 requeue4: set_key permits an inactive equals sign and stripped quotes inside a value"
+    import data_ini_config to I
+    set rq4_opts to {delimiters: ["\""]}
+    set rq4_config to I.parse_ini("seed\"1\n", rq4_opts)
+    set rq4_config to I.set_key(rq4_config, "", "a=b", "c\"d")
+    expect I.get_key(rq4_config, "", "seed") to be "1"
+    expect I.get_key(rq4_config, "", "a=b") to be "c\"d"
+    set rq4_rendered to I.stringify(rq4_config)
+    set rq4_again to I.parse_ini(rq4_rendered, rq4_opts)
+    expect I.get_key(rq4_again, "", "a=b") to be "c\"d"
+    expect I.stringify(rq4_again) to be rq4_rendered
+end
+
+test "slice3 requeue4: set_root_key preserves a leading BOM root key through serialization"
+    import data_ini_config to I
+    set rq4_bom to bytes.text([239, 187, 191])
+    set rq4_config to I.parse_ini("")
+    set rq4_config to I.set_root_key(rq4_config, rq4_bom + "key", "v")
+    expect I.get_key(rq4_config, "", rq4_bom + "key") to be "v"
+    set rq4_rendered to I.stringify(rq4_config)
+    set rq4_again to I.parse_ini(rq4_rendered)
+    expect I.get_key(rq4_again, "", rq4_bom + "key") to be "v"
+    expect I.stringify(rq4_again) to be rq4_rendered
+end
+
+test "slice3 requeue4: set_no_value allows an inactive equals sign in a no-value root key"
+    import data_ini_config to I
+    set rq4_opts to {allow_no_value: yes, delimiters: [":"]}
+    set rq4_config to I.parse_ini("x: 1\n", rq4_opts)
+    set rq4_config to I.set_no_value(rq4_config, "", "a=b")
+    expect I.has_key(rq4_config, "", "a=b") to be yes
+    expect I.get_key(rq4_config, "", "a=b") is nothing to be yes
+    set rq4_rendered to I.stringify(rq4_config)
+    expect rq4_rendered to be "x : 1\na=b\n"
+    set rq4_again to I.parse_ini(rq4_rendered, rq4_opts)
+    expect I.has_key(rq4_again, "", "a=b") to be yes
+    expect I.get_key(rq4_again, "", "a=b") is nothing to be yes
+end
+
+test "slice3 requeue4: sections mirrors duplicate names in canonical order without validating them"
+    import data_ini_config to I
+    set rq4_config to {kind: "ini_config", order: ["s", "s"], root: collections.namedtuple([], []), sections: {s: {k: "v"}}, options: {}}
+    expect I.sections(rq4_config) to be ["s", "s"]
+    expect I.sections(rq4_config, yes) to be ["", "s", "s"]
+    expect I.sections(rq4_config, "0") to be ["s", "s"]
+end
+
+test "slice3 requeue4: stringify emits a key containing an inactive equals only when comments are disabled"
+    import data_ini_config to I
+    set rq4_opts to {delimiters: [":"], comment_prefixes: []}
+    set rq4_config to I.parse_ini("", rq4_opts)
+    set rq4_config to I.set_root_key(rq4_config, "#a=b", "v")
+    expect I.get_key(rq4_config, "", "#a=b") to be "v"
+    set rq4_rendered to I.stringify(rq4_config)
+    expect rq4_rendered to be "#a=b : v\n"
+    set rq4_again to I.parse_ini(rq4_rendered, rq4_opts)
+    expect I.get_key(rq4_again, "", "#a=b") to be "v"
+    expect I.stringify(rq4_again) to be rq4_rendered
+end
+
+test "slice3 requeue4: has_key distinguishes a stored empty key from a malformed section record"
+    import data_ini_config to I
+    set rq4_config to {kind: "ini_config", order: ["s"], root: collections.namedtuple([""], ["v"]), sections: {s: "not a record"}, options: {}}
+    expect I.has_key(rq4_config, "", "") to be yes
+    expect I.get_key(rq4_config, "", "") to be "v"
+    expect I.has_key(rq4_config, "s", "k") to be no
+    expect I.has_key(rq4_config, "s") to be no
+end
+
+test "slice3 requeue4: section_keys preserves an empty key name inside a section record"
+    import data_ini_config to I
+    set rq4_config to {kind: "ini_config", order: ["s"], root: collections.namedtuple([], []), sections: {s: collections.namedtuple([""], ["v"])}, options: {}}
+    expect I.section_keys(rq4_config, "s") to be [""]
+    expect I.section_keys(rq4_config, "S") to be []
+    expect I.get_key(rq4_config, "s", "") to be "v"
+end

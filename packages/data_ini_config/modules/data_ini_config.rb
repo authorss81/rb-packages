@@ -1103,7 +1103,11 @@ module data_ini_config
         if length(lines) is 0 then
             give back ""
         end
-        give back text.join(lines, "\n") + "\n"
+        set rendered to text.join(lines, "\n") + "\n"
+        if starts_with(rendered, INI_BOM) then
+            set rendered to INI_BOM + rendered
+        end
+        give back rendered
     end
     export parse_ini, get_key, set_key, set_root_key, set_no_value, sections, stringify, has_key, section_keys
 end
