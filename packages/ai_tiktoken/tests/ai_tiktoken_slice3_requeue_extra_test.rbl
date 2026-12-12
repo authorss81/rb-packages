@@ -30,7 +30,7 @@ test "split_pattern detects whitespace quantifiers longer than the probe window"
     expect T.split_pattern("a" + gap + "b", "\\s{200,}") to be ["a", "b"]
     expect T.split_pattern("a" + gap + "b", "\\s{300,}") to be ["a", "b"]
     expect T.split_pattern("a" + gap + "b", "\\s{200,}", {mode: "match"}) to be [gap]
-    expect T.split_pattern("a" + gap[0:129] + "b", "\\s{129,}") to be ["a", "b"]
+    expect T.split_pattern("a" + text.slice(gap, 0, 129) + "b", "\\s{129,}") to be ["a", "b"]
 end
 
 test "encode_bpe honors higher-priority aliases and alternate merge field names"
