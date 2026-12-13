@@ -316,3 +316,44 @@ ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
 Result: 129 tests total (the prior 125 across 13 files plus 4 ASCII tests), all
 passing; delta verification exits 0 over 14 test files. No `[BLOCKED_BY_CORE]`
 items were encountered.
+
+## Slice 3 requeue: restored gap suite and complementary per-function pass
+
+The interrupted attempt left `tests/crypto_base_codec_slice3_gap_test.rbl`
+deleted in the working tree even though it was present in the committed tree
+and passing. It was restored unchanged: it supplies a fresh edge or failure
+assertion for every public function, covering trimmed hexadecimal styles,
+mixed-case output modes on long-form aliases, binary vectors for Base64url,
+Base64, Base32, and Base32hex, padded aliases, and malformed
+element/mode/padding rejection on every entry point.
+
+A new `tests/crypto_base_codec_slice3_requeue3_test.rbl` (6 tests) adds a second
+independent per-function pass with fixtures that the canonical, hardening,
+alignment, limit, trailing-bit, stress, earlier requeue, and gap suites do not
+use:
+
+- Fresh six-byte and five-byte binary vectors (`AQIDBAUG`, `-_z9_v8`,
+  `+vv8/f7/`, `7P6P37Q=`, `VFUFRVG=`) exercise every padded, unpadded, byte,
+  and long-form entry point, including validator agreement and canonical
+  re-encoding behavior.
+- Mixed-case and surrounding-whitespace mode/style/padding spellings are
+  accepted while embedded separators such as `"padding pls"`, `"tex t"`, and
+  `"middle"` are rejected.
+- Whole-number float byte values (`0.0`, `255.0`, `2.0`) are accepted as
+  documented byte values, while out-of-range, fractional, boolean, string,
+  `nothing`, and oversized list elements raise.
+- Every long-form alias has at least one malformed-input failure path in
+  addition to its nominal assertion, so no alias can silently bypass the
+  canonical decoder/validator.
+
+No source, manifest, README contract, or existing test was removed or weakened.
+The existing implementation already satisfied every new assertion, so no source
+change was required.
+
+```sh
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_gap_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue3_test.rbl
+```
+
+Result: 176 tests total across 21 test files, all passing. No
+`[BLOCKED_BY_CORE]` items were encountered.

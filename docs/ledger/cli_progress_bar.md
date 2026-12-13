@@ -469,3 +469,43 @@ repository-root `modules/cli_progress_bar.rb` copy.
 - `rb lint` on the new test file and the unchanged source: clean.
 
 No `[BLOCKED_BY_CORE]` findings were encountered.
+
+## Slice 3 hardening extension (requeue-4 representable boundaries)
+
+The requeue pass preserved every public API, default, return shape and existing
+test. No behavioural source change was required; the package-local `modules/`
+copy was resynchronised with the already-hardened `src/cli_progress_bar.rb`
+(`_require_int` and the spinner modulo now return `math.floor(...)`, matching
+`src/`).
+
+### Tests
+
+- `tests/cli_progress_bar_slice3_requeue4_edge_test.rbl` — 7 canonical tests,
+  one additive case per public entry point:
+  - `version` stays canonical through 32 repeated wide-fill failure calls.
+  - `clamp_ratio` preserves the representable doubles immediately below one
+    and above zero, saturates the next value above one, and normalises
+    negative zero.
+  - `format_percent` pads `1e-19` and `1e20` at twenty decimals in both ratio
+    and percentage modes without binary tails.
+  - `render_bar` keeps the smallest subnormal partial visible, caps the largest
+    representable ratio below one to a partial bar, and accounts for a wide
+    fill at sub-epsilon progress.
+  - `spinner_frame` wraps `+2^60` and `-2^60` indexes for an eight-frame list,
+    accepts combining-mark and variation-selector frames, and ignores unknown
+    record fields.
+  - `eta_label` rounds epsilon-adjacent half-second values consistently in
+    short and compact forms and rejects the maximum finite double with a
+    package-prefixed magnitude error.
+  - `format_progress` composes exact `1e18` counts in both directions, max
+    twenty-decimal percentages, and a width-1 wide-fill failure.
+
+### Verification
+
+- `rb test tests/cli_progress_bar_slice3_requeue4_edge_test.rbl`: 7/7 passing.
+- All prior test files still pass unchanged.
+- `bash ops-core/verify.sh cli_progress_bar target-repo`: exit 0,
+  `[PASS] Package 'cli_progress_bar' passed delta verification (26 test file(s))`.
+- `rb lint` on the new test file and the package-local module copy: clean.
+
+No `[BLOCKED_BY_CORE]` findings were encountered.
