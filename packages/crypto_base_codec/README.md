@@ -206,6 +206,10 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_ascii_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_trailing_bits_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_unicode_totality_test.rbl
+<<<<<<< ours
+=======
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_gap_test.rbl
+>>>>>>> theirs
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -257,4 +261,12 @@ case folding, and Unicode-lookalike/NUL rejection. The slice3 Unicode totality
 file rejects non-ASCII whitespace and format characters across every decoder and
 validator, round-trips every UTF-8 scalar boundary through every codec and alias,
 proves encoder output is ASCII-only, and rejects control or format characters
+<<<<<<< ours
 embedded in padding, style, and output-mode options.
+=======
+embedded in padding, style, and output-mode options. The slice3 gap file adds a
+fresh edge or failure assertion for every public function, including trimmed
+hexadecimal styles, mixed-case output modes on long-form aliases, single-byte
+binary vectors for Base64url, Base64, Base32, and Base32hex, unpadded padded
+aliases, and malformed element/mode/padding rejection on every entry point.
+>>>>>>> theirs
