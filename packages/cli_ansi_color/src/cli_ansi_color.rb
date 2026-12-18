@@ -47,6 +47,10 @@ module cli_ansi_color
     constant SCAN_SS3 to 4
     constant SCAN_ESC_INTERMEDIATE to 5
     constant SCAN_CHUNK_BYTES to 250000
+    constant CONTROL_PATTERN to "[\u0000-\u001f\u007f-\u009f]"
+    constant SAFE_LABEL_MAX to 32
+    constant BACKGROUND_MAX_DEPTH to 64
+    constant ENV_FILE_CANDIDATES to ["/proc/self/environ", "/proc/thread-self/environ"]
 
     constant NAMED_COLORS to {
         black: 30,
@@ -144,42 +148,57 @@ module cli_ansi_color
     end
 
     to _background_flag(cfc_bf_value)
-        if cfc_bf_value is nothing then
-            give back no
-        end
-        if cfc_bf_value is yes then
-            give back yes
-        end
-        if cfc_bf_value is no then
-            give back no
-        end
-        if is_record(cfc_bf_value) then
-            if not _has_field(cfc_bf_value, "background") then
+        set cfc_bf_current to cfc_bf_value
+        set cfc_bf_depth to 0
+        while yes
+            if cfc_bf_current is nothing then
                 give back no
             end
-            give back _background_flag(_field(cfc_bf_value, "background", nothing))
-        end
-        if is_number(cfc_bf_value) then
-            if cfc_bf_value is 1 then
+            if cfc_bf_current is yes then
                 give back yes
             end
-            if cfc_bf_value is 0 then
+            if cfc_bf_current is no then
                 give back no
             end
-            _fail("background option must be yes/no, 0/1, a text switch, or a record")
-        end
-        if is_text(cfc_bf_value) then
-            set cfc_bf_word to text.lowercase(text.trim(cfc_bf_value))
-            if cfc_bf_word is "bg" or cfc_bf_word is "background" or cfc_bf_word is "back" or cfc_bf_word is "yes" or cfc_bf_word is "true" or cfc_bf_word is "1" or cfc_bf_word is "on" then
-                give back yes
+            if is_record(cfc_bf_current) then
+                set cfc_bf_depth to cfc_bf_depth + 1
+                if cfc_bf_depth > BACKGROUND_MAX_DEPTH then
+                    _fail("background option nesting is too deep")
+                end
+                if not _has_field(cfc_bf_current, "background") then
+                    give back no
+                end
+                set cfc_bf_current to _field(cfc_bf_current, "background", nothing)
+            else if is_number(cfc_bf_current) then
+                if cfc_bf_current is 1 then
+                    give back yes
+                end
+                if cfc_bf_current is 0 then
+                    give back no
+                end
+                _fail("background option must be yes/no, 0/1, a text switch, or a record")
+            else if is_text(cfc_bf_current) then
+                set cfc_bf_word to text.lowercase(text.trim(cfc_bf_current))
+                if cfc_bf_word is "bg" or cfc_bf_word is "background" or cfc_bf_word is "back" or cfc_bf_word is "yes" or cfc_bf_word is "true" or cfc_bf_word is "1" or cfc_bf_word is "on" then
+                    give back yes
+                end
+                if cfc_bf_word is "fg" or cfc_bf_word is "foreground" or cfc_bf_word is "front" or cfc_bf_word is "no" or cfc_bf_word is "false" or cfc_bf_word is "0" or cfc_bf_word is "off" then
+                    give back no
+                end
+                _fail("background option must be yes/no, bg/fg, or a record")
+            else
+                _fail("background option must be yes/no, 0/1, a text switch, or a record")
             end
-            if cfc_bf_word is "fg" or cfc_bf_word is "foreground" or cfc_bf_word is "front" or cfc_bf_word is "no" or cfc_bf_word is "false" or cfc_bf_word is "0" or cfc_bf_word is "off" then
-                give back no
-            end
-            _fail("background option must be yes/no, bg/fg, or a record")
         end
-        _fail("background option must be yes/no, 0/1, a text switch, or a record")
         give back no
+    end
+
+    to _safe_label(cfc_sl_value)
+        set cfc_sl_clean to regex.replace(cfc_sl_value, CONTROL_PATTERN, "?")
+        if length(cfc_sl_clean) > SAFE_LABEL_MAX then
+            give back text.slice(cfc_sl_clean, 0, SAFE_LABEL_MAX) + "..."
+        end
+        give back cfc_sl_clean
     end
 
     to _require_text(cfc_rt_value, cfc_rt_label)
@@ -332,7 +351,7 @@ module cli_ansi_color
             end
             set cfc_cc_code to _named_code(cfc_cc_name)
             if cfc_cc_code is nothing then
-                _fail("unknown color '" + cfc_cc_name + "'")
+                _fail("unknown color '" + _safe_label(cfc_cc_name) + "'")
             end
             give back to_text(cfc_cc_code)
         end
@@ -637,37 +656,57 @@ module cli_ansi_color
         give back []
     end
 
-    to _process_environment()
-        set cfc_pe_entries to []
-        set cfc_pe_exists to no
-        try
-            set cfc_pe_exists to files.exists("/proc/self/environ")
-        catch cfc_pe_exists_error
-            set cfc_pe_exists to no
+    to _parse_environment_text(cfc_pet_raw)
+        set cfc_pet_entries to []
+        if not is_text(cfc_pet_raw) then
+            give back cfc_pet_entries
         end
-        if cfc_pe_exists is not yes then
-            give back cfc_pe_entries
-        end
-        set cfc_pe_raw to nothing
-        try
-            set cfc_pe_raw to files.read("/proc/self/environ")
-        catch cfc_pe_read_error
-            set cfc_pe_raw to nothing
-        end
-        if cfc_pe_raw is nothing then
-            give back cfc_pe_entries
-        end
-        for each cfc_pe_part in text.split(cfc_pe_raw, "\u0000")
-            set cfc_pe_equals to text.index_of(cfc_pe_part, "=")
-            if cfc_pe_equals is not nothing then
-                if cfc_pe_equals > 0 then
-                    set cfc_pe_name to text.slice(cfc_pe_part, 0, cfc_pe_equals)
-                    set cfc_pe_value to text.slice(cfc_pe_part, cfc_pe_equals + 1, length(cfc_pe_part) - cfc_pe_equals - 1)
-                    set cfc_pe_entries to push(cfc_pe_entries, {name: cfc_pe_name, value: cfc_pe_value})
+        for each cfc_pet_part in text.split(cfc_pet_raw, "\u0000")
+            set cfc_pet_equals to text.index_of(cfc_pet_part, "=")
+            if cfc_pet_equals is not nothing then
+                if cfc_pet_equals > 0 then
+                    set cfc_pet_name to text.slice(cfc_pet_part, 0, cfc_pet_equals)
+                    set cfc_pet_value to text.slice(cfc_pet_part, cfc_pet_equals + 1, length(cfc_pet_part) - cfc_pet_equals - 1)
+                    set cfc_pet_entries to push(cfc_pet_entries, {name: cfc_pet_name, value: cfc_pet_value})
                 end
             end
         end
-        give back cfc_pe_entries
+        give back cfc_pet_entries
+    end
+
+    to _read_environment_file(cfc_ref_path)
+        set cfc_ref_exists to no
+        try
+            set cfc_ref_exists to files.exists(cfc_ref_path)
+        catch cfc_ref_exists_error
+            set cfc_ref_exists to no
+        end
+        if cfc_ref_exists is not yes then
+            give back nothing
+        end
+        set cfc_ref_raw to nothing
+        try
+            set cfc_ref_raw to files.read(cfc_ref_path)
+        catch cfc_ref_read_error
+            set cfc_ref_raw to nothing
+        end
+        if not is_text(cfc_ref_raw) then
+            give back nothing
+        end
+        give back _parse_environment_text(cfc_ref_raw)
+    end
+
+    to _process_environment()
+        for each cfc_pe_path in ENV_FILE_CANDIDATES
+            set cfc_pe_entries to _read_environment_file(cfc_pe_path)
+            if cfc_pe_entries is not nothing then
+                give back cfc_pe_entries
+            end
+        end
+        // Explicit fallback outside Linux/proc hosts: no readable process
+        // environment is available, so callers get an empty environment and
+        // can pass env or env_file for portable detection.
+        give back []
     end
 
     to _env_is_blank(cfc_eib_value)
@@ -717,6 +756,17 @@ module cli_ansi_color
         set cfc_sp_environment to []
         if _has_field(cfc_sp_config, "env") then
             set cfc_sp_environment to _normalize_environment(_field(cfc_sp_config, "env", {}))
+        else if _has_field(cfc_sp_config, "env_file") then
+            set cfc_sp_env_file to _field(cfc_sp_config, "env_file", "")
+            if not is_text(cfc_sp_env_file) then
+                _fail("env_file must be text")
+            end
+            set cfc_sp_entries to _read_environment_file(cfc_sp_env_file)
+            if cfc_sp_entries is nothing then
+                set cfc_sp_environment to []
+            else
+                set cfc_sp_environment to cfc_sp_entries
+            end
         else
             set cfc_sp_environment to _process_environment()
         end

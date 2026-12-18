@@ -147,9 +147,12 @@ or `"NAME=value"` texts. Environment variable names and hint values are compared
 case-insensitively and hints are ignored when they contain only whitespace;
 malformed list entries without a name or `=` are skipped. Boolean and numeric
 `yes`/`1` and `no`/`0` switches are accepted for `is_tty` and force/disable
-variables. When `env` is omitted the package reads the process environment from
-`/proc/self/environ` on hosts that expose it. When `is_tty` is omitted, detection
-relies on the environment hints and defaults to `no` if no hint is present.
+variables. When `env` is omitted the package tries the NUL-separated process environment
+files `/proc/self/environ` and `/proc/thread-self/environ` in order. Hosts
+without `/proc` use an explicit empty-environment fallback, so pass `env` (or
+`env_file`, a path to a NUL-separated environment snapshot) for portable
+detection outside Linux. When `is_tty` is omitted, detection relies on the
+environment hints and defaults to `no` if no hint is present.
 
 ## Error behaviour
 
