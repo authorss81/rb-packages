@@ -22,7 +22,7 @@ test "validate_crc_chunks rejects empty, over-count, and over-budget lists"
         append("body", index % 256)
         set index to index + 1
     end
-    set max_page to P.build_page({body: body})
+    set max_page to P.build_page({body: body, end_packet: no})
     expect length(max_page) to be 65307
     expect P.validate_crc_chunks([max_page]) to be yes
     set over_budget to []

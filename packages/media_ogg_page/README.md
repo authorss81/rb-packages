@@ -30,10 +30,17 @@ expect header.crc_ok to be yes
 ```
 
 Every function accepts either a text value (encoded as UTF-8 bytes) or a list of
-byte values from `0` to `255`. Parsing and building accept at most `262,144`
-bytes. Larger inputs are rejected before their bytes are parsed or hashed; the
-parser returns a structured `too_large` record and builder functions raise a
-catchable `media_ogg_page:` error.
+byte values from `0` to `255`. Byte values must be integral numbers; decimal
+values are rejected, and integral numeric values are coerced to canonical whole
+numbers. `parse_page` offsets accept the same numeric forms as the rest of the
+API: whole bare numbers, finite whole `decimal` values, and plain decimal text
+(whitespace is trimmed; fractional, negative, exponential, or non-numeric values
+return `bad_offset`). Parsing and building accept at most `262,144` bytes.
+Larger inputs are rejected before their bytes are parsed or hashed, with text
+checked by UTF-8 byte length (not character count) in bounded chunks; the parser
+returns a structured `too_large` record and builder functions raise a catchable
+`media_ogg_page:` error. `is_ogg_page` inspects only the four-character `OggS`
+prefix before rejecting oversized text.
 
 The CRC helpers are deliberately tighter because interpreted CRC hashing is
 linear and relatively expensive. `compute_crc32` and `validate_crc` accept at
@@ -75,8 +82,10 @@ On success the record contains `ok: yes` and fields including:
 - `granule_position_unsigned` (also `granule_unsigned` and
   `granulepos_unsigned`) for the raw two's-complement bit pattern
 - `checksum`, `crc`, `computed_crc`, `crc_ok`, `crc_verified`
-- `segment_count`, `segments` (also `lacing` and `segment_table`)
-- `body_length`, `body` (also `data` and `payload`)
+- `segment_count`, `segments` (also `lacing` and `segment_table`, each an
+  independent defensive copy)
+- `body_length`, `body` (also `data` and `payload`, each an independent
+  defensive copy)
 - `header_size`, `body_offset`, `next`, `page_size`, `total_size`
 - `has_continuation`, `continuation_count`, `continued_segments`,
   `packet_count`, `ends_packet`
@@ -111,12 +120,16 @@ supplied buffer; `header_size` and `page_size` are page-relative lengths.
 
 ### `compute_crc32(data, zero_checksum)`
 
-Computes the Ogg CRC-32 over at most `65,307` bytes. When `data` starts with
-`OggS`, is at least 26 bytes long, and `zero_checksum` is omitted, the four bytes
-at offset 22 are automatically zeroed before hashing, so `compute_crc32(page)`
-reproduces the stored page checksum. Pass `yes` or `no` to force the behaviour.
-Larger inputs raise a catchable `media_ogg_page:` error instead of spending an
-unbounded amount of time hashing.
+Computes the Ogg CRC-32 over at most `65,307` bytes. When `zero_checksum` is
+omitted, the four bytes at offset 22 are automatically zeroed only when `data`
+is exactly one structurally valid page: it must start with `OggS`, be at least
+27 bytes long, have version `0`, no reserved header-type bits, a complete lacing
+table, and a body whose length is sized exactly by that lacing table. Any other
+`OggS`-prefixed payload (truncated tables, trailing bytes, bad version or header
+type, etc.) is hashed verbatim, so `compute_crc32` does not silently discard
+bytes 22 through 25 of non-page data. Pass `yes` or `no` to force zeroing on or
+off. Larger inputs raise a catchable `media_ogg_page:` error instead of spending
+an unbounded amount of time hashing.
 
 The catalogue check value for the ASCII input `123456789` is `2309065087`
 (`0x89A1897F`).
@@ -128,18 +141,29 @@ header, no reserved header-type bits, and a little-endian checksum at offset 22
 matching the Ogg CRC-32 computed over that page with the checksum field zeroed.
 Concatenated pages are all validated, and trailing bytes that do not form a
 complete valid page make the function return `no`. Malformed, structurally
-invalid, too-short, or over-cap input returns `no` without raising. The input is
-capped at `65,307` bytes (one maximum-size page) per call.
+invalid, too-short, or over-cap input returns `no` without raising. A top-level
+or list-byte type error raises a catchable `media_ogg_page:` error, matching
+`compute_crc32` and `lacing_segments`. The input is capped at `65,307` bytes (one
+maximum-size page) per call.
 
 ### `validate_crc_chunks(chunks)`
 
 Validates a non-empty list of page-aligned byte buffers by applying
-`validate_crc` to each one and returning `yes` only when every chunk passes.
-This keeps each individual CRC computation within the one-page budget while
-allowing streams to be checked in caller-controlled slices. To bound total work,
-a list may contain at most `65,536` chunks and at most `16,777,216` bytes in
-total; an empty list or a list over either limit returns `no`. A non-list
-argument raises a catchable `media_ogg_page:` error.
+`validate_crc` semantics to each one and returning `yes` only when every chunk
+passes. This keeps each individual CRC computation within the one-page budget
+while allowing streams to be checked in caller-controlled slices. To bound total
+work, a list may contain at most `65,536` chunks and at most `1,048,576` UTF-8
+bytes (1 MiB) in total; text chunks are accounted by their encoded byte length
+(not character count), so multi-byte text cannot evade the budget. An empty list
+or a list over either limit returns `no`. A non-list argument or a chunk with a
+bad type raises a catchable `media_ogg_page:` error.
+
+`validate_crc` inherits the same split contract for a single page buffer:
+oversized text or list input returns `no` (no exception), while a non-text,
+non-list argument or a buffer whose entries are not whole bytes raises a
+catchable `media_ogg_page:` error. Callers that must handle arbitrary values
+should catch the error, and callers that only need a boolean for size or
+checksum failures can branch on the return value.
 
 ### `lacing_segments(segment_table, from_page)`
 
@@ -147,17 +171,30 @@ Analyses a list of lacing values and returns `count`, `body_length`,
 `has_continuation`, `cont_count`, `continued_segments`, `packet_count`,
 `ends_packet`, and `last`. A lacing value of `255` marks a packet that continues
 into the next segment; any value below `255` ends the current packet. Tables
-larger than 255 entries are rejected. By convention an empty lacing table reports
-`ends_packet: yes` because it leaves no packet open, even though it contains no
-packet itself.
+larger than 255 entries are rejected. An empty lacing table contains no packet
+and leaves no packet open, so it reports `packet_count: 0` and `ends_packet: no`
+with `last: nothing`.
+
+In `lacing_segments` (and the `lacing_segments` result fields of
+`parse_page_header`/`parse_page`), `has_continuation` and its alias `continued`
+mean "this lacing table contains at least one `255` lacing value" and
+`cont_count`/`continued_segments` count and index those lacing values. This is a
+lacing-table property, not the page header's continuation flag: a table like
+`[255, 10]` reports `has_continuation: yes` with `ends_packet: yes` because the
+255-byte segment continues into the next lacing value and the final `10` closes
+the packet. Conversely a page whose header has `continued` set but whose lacing
+is `[3]` reports header `continued: yes` and `has_continuation: no`. Use
+`ends_packet` to tell whether a packet remains open at the end of the page.
 
 When the optional `from_page` argument is omitted, an input that is a complete,
 CRC-valid Ogg page is recognised as a page and analysed from its segment table,
-with `from_page: yes` added to the result. A list whose first four values happen
-to be `OggS` is not treated as a page unless its whole byte sequence is also a
-valid page. Pass `from_page: no` to force table interpretation, or
-`from_page: yes` (or call `page_lacing(page)`) to require a complete valid page;
-an invalid page raises a catchable `media_ogg_page:` error.
+with `from_page: yes` added to the result. Any `OggS`-prefixed input that is not
+exactly one complete valid page (including corrupt headers and concatenated
+multi-page input) raises a catchable `media_ogg_page:` error instead of being
+silently reinterpreted as a lacing table. Pass `from_page: no` to force raw
+table interpretation, or `from_page: yes` (or call `page_lacing(page)`) to
+require a complete valid page; an invalid page raises a catchable
+`media_ogg_page:` error.
 
 ### `build_page(options)`
 
@@ -169,22 +206,45 @@ options record accepts:
   from the body in 255-byte chunks with a terminating zero lacing when a lacing
   slot remains. A 65,025-byte body therefore derives 255 continuation lacing
   values and leaves the packet open rather than adding an impossible 256th value.
+  If a lacing table is supplied without an explicit `body`, `build_page`
+  rejects the call unless `synthesize_body: yes` is also passed; with that
+  explicit opt-in it synthesizes a zero-filled body matching the lacing sum (up
+  to 65,025 zero bytes). Pass `body` explicitly (including `body: []` for an
+  empty body) instead of relying on synthesis.
 - `header_type` (`0` to `7`), or the booleans `continued`, `bos`, and `eos`
 - `granule_position` (signed `-1` through `2^63-1`, or an unsigned
   `0` through `2^64-1` bit pattern), `serial`, and `sequence`. A bare Redblue
   number outside the exact integer range `-2^53+1` through `2^53-1` is rejected;
-  pass a `decimal` or decimal text value for larger positions.
+  pass a `decimal` or decimal text value for larger positions. Both decimal text
+  and direct `decimal` values are bounded to at most 64 characters and must be
+  plain non-exponential decimals before any arithmetic is performed.
 - `version` (default `0`) and `end_packet` (default `yes`). Nonzero `version`
-  values are emitted only as a fixture-building escape hatch; the parser rejects
-  them with `bad_version`. `end_packet: no` asks for a page whose final lacing
-  value is `255`, so it is only representable when the body length is a positive
-  multiple of `255` (for example `255` or `510` bytes). An empty body or any
-  other length raises a catchable `media_ogg_page:` error instead of silently
-  emitting a page that ends the packet. When `segments` is supplied directly,
-  the caller controls the lacing table and `end_packet` is not consulted.
+  values are rejected unless `allow_invalid_version: yes` is also passed; that
+  explicit fixture escape hatch emits pages the parser rejects with
+  `bad_version`. `end_packet: no` asks for a page whose final lacing value is
+  `255`, so it is only representable when the body length is a positive multiple
+  of `255` (for example `255` or `510` bytes). An empty body or any other length
+  raises a catchable `media_ogg_page:` error instead of silently emitting a page
+  that ends the packet. A `65,025`-byte body needs 255 continuation laces and no
+  room for a terminating zero lacing, so `end_packet: yes` fails at that boundary
+  while `end_packet: no` emits the open page. When `segments` is supplied
+  directly, the caller controls the lacing table; if an `end_packet` alias is
+also supplied explicitly it must agree with whether that table closes a packet
+(its final lacing value is not `255`; an empty table reports `ends_packet: no`),
+otherwise `build_page` raises a catchable conflict error. Without an explicit
+`end_packet`, the lacing table alone is used.
 
 Options explicitly set to `nothing` are treated as absent, so the next alias or
-the default value applies.
+the default value applies. Unknown option names are rejected rather than
+silently falling back to defaults. Two aliases for the same option (for example
+`body` and `data`, or `segments` and `lacing`) may both be passed only when they
+carry equal values after normalization (for example `serial: 1`,
+`serial_number: "1"`, and `serial_number: decimal.from_text("1")` are equal, as
+are `body: "abc"` and `body: [97, 98, 99]`); conflicting values raise a
+catchable `media_ogg_page:` error. When a numeric `header_type` (or
+`header_flags`/`flags`) is supplied together with boolean flag options, the
+supplied booleans must agree with the numeric bits; inconsistent combinations
+raise a catchable `media_ogg_page:` error.
 
 Lacing tables with more than 255 entries, lacing sums that disagree with the
 body length, reserved header-type bits, unsafe bare-number granule positions,

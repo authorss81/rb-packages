@@ -25,8 +25,20 @@ module media_ogg_page
     constant OGG_MAX_INPUT_BYTES to 262144
     constant OGG_MAX_CRC_BYTES to 65307
     constant OGG_MAX_CRC_CHUNKS to 65536
-    constant OGG_MAX_CRC_STREAM_BYTES to 16777216
+    constant OGG_MAX_CRC_STREAM_BYTES to 1048576
     constant OGG_SAFE_NUMBER_LIMIT to 9007199254740991
+    constant OGG_MAX_DECIMAL_TEXT to 64
+    constant OGG_BUILD_PAGE_KEYS to [
+        "version", "stream_structure_version", "allow_invalid_version",
+        "header_type", "header_flags", "flags",
+        "continued", "continued_packet", "bos", "beginning_of_stream",
+        "eos", "end_of_stream",
+        "body", "data", "payload", "segments", "lacing", "segment_table",
+        "synthesize_body", "end_packet", "ends_packet", "complete_packet",
+        "granule_position", "granule", "granulepos",
+        "serial", "serial_number", "stream_serial", "stream_serial_number",
+        "sequence", "sequence_number", "page_sequence", "page_sequence_number", "seq"
+    ]
 
     set _mop_zero to decimal.from_text("0")
     set _mop_one to decimal.from_text("1")
@@ -78,9 +90,36 @@ module media_ogg_page
         give back yes
     end
 
+    to _mop_text_within_byte_cap(twc_value, twc_cap)
+        set twc_chars to length(twc_value)
+        if twc_chars > twc_cap then
+            give back no
+        end
+        // Every code point is at least one byte and at most four UTF-8 bytes.
+        // Small strings are therefore provably within the cap without a scan.
+        if twc_chars * 4 <= twc_cap then
+            give back yes
+        end
+        set twc_total to 0
+        set twc_index to 0
+        while twc_index < twc_chars
+            set twc_take to 1024
+            if twc_chars - twc_index < twc_take then
+                set twc_take to twc_chars - twc_index
+            end
+            set twc_chunk to text.slice(twc_value, twc_index, twc_take)
+            set twc_total to twc_total + length(bytes.from_text(twc_chunk))
+            if twc_total > twc_cap then
+                give back no
+            end
+            set twc_index to twc_index + twc_take
+        end
+        give back yes
+    end
+
     to _mop_bytes(value, label)
         if is_text(value) then
-            if length(value) > OGG_MAX_INPUT_BYTES then
+            if not _mop_text_within_byte_cap(value, OGG_MAX_INPUT_BYTES) then
                 _mop_fail(label + " must be at most " + to_text(OGG_MAX_INPUT_BYTES) + " bytes")
             end
             set mop_b_text to bytes.from_text(value)
@@ -96,19 +135,21 @@ module media_ogg_page
             _mop_fail(label + " must be at most " + to_text(OGG_MAX_INPUT_BYTES) + " bytes")
         end
         set mop_b_index to 0
+        set mop_b_copy to []
         while mop_b_index < length(value)
             set mop_b_item to value[mop_b_index]
             if not _mop_is_byte(mop_b_item) then
                 _mop_fail(label + " byte at index " + to_text(mop_b_index) + " must be a whole number from 0 to 255")
             end
+            append("mop_b_copy", math.floor(mop_b_item))
             set mop_b_index to mop_b_index + 1
         end
-        give back value
+        give back mop_b_copy
     end
 
     to _mop_try_bytes(value)
         if is_text(value) then
-            if length(value) > OGG_MAX_INPUT_BYTES then
+            if not _mop_text_within_byte_cap(value, OGG_MAX_INPUT_BYTES) then
                 give back {ok: no, data: [], error_code: "too_large", error: "media_ogg_page: Ogg page must be at most " + to_text(OGG_MAX_INPUT_BYTES) + " bytes"}
             end
             set mop_tb_text to bytes.from_text(value)
@@ -124,13 +165,15 @@ module media_ogg_page
             give back {ok: no, data: [], error_code: "too_large", error: "media_ogg_page: Ogg page must be at most " + to_text(OGG_MAX_INPUT_BYTES) + " bytes"}
         end
         set mop_tb_index to 0
+        set mop_tb_copy to []
         while mop_tb_index < length(value)
             if not _mop_is_byte(value[mop_tb_index]) then
                 give back {ok: no, data: [], error_code: "bad_type", error: "Ogg page byte at index " + to_text(mop_tb_index) + " must be a whole number from 0 to 255"}
             end
+            append("mop_tb_copy", math.floor(value[mop_tb_index]))
             set mop_tb_index to mop_tb_index + 1
         end
-        give back {ok: yes, data: value, error_code: "", error: ""}
+        give back {ok: yes, data: mop_tb_copy, error_code: "", error: ""}
     end
 
     to _mop_try_crc_bytes(value)
@@ -139,7 +182,7 @@ module media_ogg_page
                 give back {ok: no, data: [], error_code: "too_large", error: "CRC input must be at most " + to_text(OGG_MAX_CRC_BYTES) + " bytes (one maximum Ogg page)"}
             end
         else if is_text(value) then
-            if length(value) > OGG_MAX_CRC_BYTES then
+            if not _mop_text_within_byte_cap(value, OGG_MAX_CRC_BYTES) then
                 give back {ok: no, data: [], error_code: "too_large", error: "CRC input must be at most " + to_text(OGG_MAX_CRC_BYTES) + " bytes (one maximum Ogg page)"}
             end
         end
@@ -163,6 +206,16 @@ module media_ogg_page
         give back mop_s_out
     end
 
+    to _mop_copy_list(values)
+        set mop_cl_out to []
+        set mop_cl_index to 0
+        while mop_cl_index < length(values)
+            append("mop_cl_out", values[mop_cl_index])
+            set mop_cl_index to mop_cl_index + 1
+        end
+        give back mop_cl_out
+    end
+
     to _mop_capture_matches_at(data, offset)
         if length(data) - offset < 4 then
             give back no
@@ -183,14 +236,16 @@ module media_ogg_page
 
     to is_ogg_page(value)
         if is_text(value) then
-            if length(value) > OGG_MAX_INPUT_BYTES then
+            if not _mop_text_within_byte_cap(value, OGG_MAX_INPUT_BYTES) then
                 give back no
             end
-            set mop_iop_text_bytes to bytes.from_text(value)
-            if length(mop_iop_text_bytes) > OGG_MAX_INPUT_BYTES then
+            if length(value) < 4 then
                 give back no
             end
-            give back _mop_capture_matches(mop_iop_text_bytes)
+            if text.slice(value, 0, 4) is not OGG_CAPTURE_TEXT then
+                give back no
+            end
+            give back yes
         end
         if is_list(value) then
             if length(value) < 4 or length(value) > OGG_MAX_INPUT_BYTES then
@@ -246,8 +301,57 @@ module media_ogg_page
         give back mop_gs_value
     end
 
+    to _mop_decimal_is_bounded(value)
+        if type_of(value) is not "decimal" then
+            give back no
+        end
+        try
+            set mop_db_text to to_text(value)
+        catch mop_db_problem
+            give back no
+        end
+        if length(mop_db_text) > OGG_MAX_DECIMAL_TEXT then
+            give back no
+        end
+        if text.contains(mop_db_text, "e") or text.contains(mop_db_text, "E") then
+            give back no
+        end
+        give back yes
+    end
+
+    to _mop_decimal_is_finite(value)
+        if type_of(value) is not "decimal" then
+            give back no
+        end
+        if not _mop_decimal_is_bounded(value) then
+            give back no
+        end
+        try
+            if value is not value then
+                give back no
+            end
+            set mop_df_diff to value - value
+            if mop_df_diff is not _mop_zero then
+                give back no
+            end
+            set mop_df_probe to value % _mop_one
+            if mop_df_probe is not mop_df_probe then
+                give back no
+            end
+        catch mop_df_problem
+            give back no
+        end
+        give back yes
+    end
+
     to _mop_decimal(value, label)
         if type_of(value) is "decimal" then
+            if not _mop_decimal_is_bounded(value) then
+                _mop_fail(label + " numeric value must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters as a plain non-exponential decimal")
+            end
+            if not _mop_decimal_is_finite(value) then
+                _mop_fail(label + " must be a finite whole number")
+            end
             give back value
         end
         if is_number(value) then
@@ -260,15 +364,27 @@ module media_ogg_page
             give back decimal.from_number(value)
         end
         if is_text(value) then
+            if length(value) > OGG_MAX_DECIMAL_TEXT then
+                _mop_fail(label + " numeric text must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters")
+            end
             set mop_d_text to text.trim(value)
             if length(mop_d_text) is 0 then
                 _mop_fail(label + " must not be empty")
+            end
+            if length(mop_d_text) > OGG_MAX_DECIMAL_TEXT then
+                _mop_fail(label + " numeric text must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters")
+            end
+            if text.contains(mop_d_text, "e") or text.contains(mop_d_text, "E") then
+                _mop_fail(label + " must be a plain whole number without an exponent")
             end
             set mop_d_parsed to _mop_zero
             try
                 set mop_d_parsed to decimal.from_text(mop_d_text)
             catch mop_d_problem
                 _mop_fail(label + " must be a whole number")
+            end
+            if not _mop_decimal_is_finite(mop_d_parsed) then
+                _mop_fail(label + " must be a finite whole number")
             end
             give back mop_d_parsed
         end
@@ -278,6 +394,9 @@ module media_ogg_page
 
     to _mop_uint_bytes(value, count, label)
         set mop_ub_value to _mop_decimal(value, label)
+        if not _mop_decimal_is_finite(mop_ub_value) then
+            _mop_fail(label + " must be a finite whole number")
+        end
         if mop_ub_value % _mop_one is not _mop_zero then
             _mop_fail(label + " must be a whole number")
         end
@@ -303,6 +422,9 @@ module media_ogg_page
 
     to _mop_granule_bytes(value)
         set mop_gb_value to _mop_decimal(value, "granule_position")
+        if not _mop_decimal_is_finite(mop_gb_value) then
+            _mop_fail("granule_position must be a finite whole number")
+        end
         if mop_gb_value % _mop_one is not _mop_zero then
             _mop_fail("granule_position must be a whole number")
         end
@@ -336,8 +458,14 @@ module media_ogg_page
         give back mop_zc_out
     end
 
-    to _mop_xor_table()
-        if length(_mop_xor_table_cache) is 0 then
+    to _mop_xor_table_ref()
+        set mop_xtr_rebuild to no
+        if length(_mop_xor_table_cache) is not 65536 then
+            set mop_xtr_rebuild to yes
+        else if _mop_xor_table_cache[0] is not 0 or _mop_xor_table_cache[256] is not 1 or _mop_xor_table_cache[257] is not 0 or _mop_xor_table_cache[65535] is not 0 then
+            set mop_xtr_rebuild to yes
+        end
+        if mop_xtr_rebuild is yes then
             set mop_xt_nibble to []
             set mop_xt_left to 0
             while mop_xt_left < 16
@@ -379,8 +507,14 @@ module media_ogg_page
         give back _mop_xor_table_cache
     end
 
+    to _mop_xor_table()
+        // Hand callers a copy so a returned table cannot poison the cache
+        // used by later CRC computations.
+        give back _mop_copy_list(_mop_xor_table_ref())
+    end
+
     to _mop_xor8(left, right)
-        set mop_x8_table to _mop_xor_table()
+        set mop_x8_table to _mop_xor_table_ref()
         give back mop_x8_table[left * 256 + right]
     end
 
@@ -400,8 +534,14 @@ module media_ogg_page
         give back mop_x32_result
     end
 
-    to _mop_crc_table()
-        if length(_mop_crc_table_cache) is 0 then
+    to _mop_crc_table_ref()
+        set mop_ctr_rebuild to no
+        if length(_mop_crc_table_cache) is not 256 then
+            set mop_ctr_rebuild to yes
+        else if _mop_crc_table_cache[0] is not 0 or _mop_crc_table_cache[1] is not 79764919 or _mop_crc_table_cache[255] is not 2985771188 then
+            set mop_ctr_rebuild to yes
+        end
+        if mop_ctr_rebuild is yes then
             set mop_ct_table to []
             set mop_ct_entry to 0
             while mop_ct_entry < 256
@@ -423,10 +563,16 @@ module media_ogg_page
         give back _mop_crc_table_cache
     end
 
+    to _mop_crc_table()
+        // Hand callers a copy so a returned table cannot poison the cache
+        // used by later CRC computations.
+        give back _mop_copy_list(_mop_crc_table_ref())
+    end
+
     to _mop_crc_update(crc, data)
         set mop_cu_value to crc
-        set mop_cu_table to _mop_crc_table()
-        set mop_cu_xor to _mop_xor_table()
+        set mop_cu_table to _mop_crc_table_ref()
+        set mop_cu_xor to _mop_xor_table_ref()
         for each mop_cu_byte in data
             set mop_cu_b0 to mop_cu_value % 256
             set mop_cu_b1 to math.floor(mop_cu_value / 256) % 256
@@ -443,6 +589,36 @@ module media_ogg_page
         give back mop_cu_value
     end
 
+    to _mop_is_complete_page_structure(data)
+        if length(data) < OGG_MIN_HEADER_SIZE then
+            give back no
+        end
+        if not _mop_capture_matches(data) then
+            give back no
+        end
+        if data[4] is not 0 then
+            give back no
+        end
+        if data[5] >= 8 then
+            give back no
+        end
+        set mop_ic_segment_count to data[26]
+        set mop_ic_table_end to OGG_MIN_HEADER_SIZE + mop_ic_segment_count
+        if length(data) < mop_ic_table_end then
+            give back no
+        end
+        set mop_ic_body_length to 0
+        set mop_ic_index to OGG_MIN_HEADER_SIZE
+        while mop_ic_index < mop_ic_table_end
+            set mop_ic_body_length to mop_ic_body_length + data[mop_ic_index]
+            set mop_ic_index to mop_ic_index + 1
+        end
+        if length(data) is not mop_ic_table_end + mop_ic_body_length then
+            give back no
+        end
+        give back yes
+    end
+
     to compute_crc32(value, zero_checksum_field)
         set mop_cc_conv to _mop_try_crc_bytes(value)
         if mop_cc_conv.ok is no then
@@ -455,7 +631,7 @@ module media_ogg_page
         else if zero_checksum_field is no then
             set mop_cc_zero to no
         else if zero_checksum_field is nothing then
-            if length(mop_cc_data) >= OGG_CHECKSUM_END and _mop_capture_matches(mop_cc_data) then
+            if _mop_is_complete_page_structure(mop_cc_data) then
                 set mop_cc_zero to yes
             end
         else
@@ -514,6 +690,9 @@ module media_ogg_page
     to validate_crc(value)
         set mop_vc_conv to _mop_try_crc_bytes(value)
         if mop_vc_conv.ok is no then
+            if mop_vc_conv.error_code is "bad_type" then
+                _mop_fail(mop_vc_conv.error)
+            end
             give back no
         end
         give back _mop_validate_crc_data(mop_vc_conv.data)
@@ -532,29 +711,54 @@ module media_ogg_page
         set mop_vcc_total to 0
         for each mop_vcc_chunk in chunks
             if is_list(mop_vcc_chunk) then
+                if length(mop_vcc_chunk) > OGG_MAX_CRC_STREAM_BYTES - mop_vcc_total then
+                    give back no
+                end
                 set mop_vcc_total to mop_vcc_total + length(mop_vcc_chunk)
             else if is_text(mop_vcc_chunk) then
-                set mop_vcc_total to mop_vcc_total + length(mop_vcc_chunk)
-            end
-            if mop_vcc_total > OGG_MAX_CRC_STREAM_BYTES then
-                give back no
+                // Character count is a lower bound for UTF-8 byte length, so
+                // reject oversized chunks before any text-to-bytes allocation.
+                if length(mop_vcc_chunk) > OGG_MAX_CRC_STREAM_BYTES - mop_vcc_total then
+                    give back no
+                end
+                if length(mop_vcc_chunk) <= OGG_MAX_CRC_BYTES then
+                    set mop_vcc_text_bytes to bytes.from_text(mop_vcc_chunk)
+                    if length(mop_vcc_text_bytes) > OGG_MAX_CRC_STREAM_BYTES - mop_vcc_total then
+                        give back no
+                    end
+                    set mop_vcc_total to mop_vcc_total + length(mop_vcc_text_bytes)
+                else
+                    // Too large for a single page chunk; defer exact rejection
+                    // to the bounded second pass without converting it here.
+                    set mop_vcc_total to mop_vcc_total + length(mop_vcc_chunk)
+                end
+            else
+                _mop_fail("Ogg page must be text or a list of byte values")
             end
         end
         set mop_vcc_total to 0
-        set mop_vcc_converted to []
         for each mop_vcc_chunk in chunks
+            if is_list(mop_vcc_chunk) then
+                if length(mop_vcc_chunk) > OGG_MAX_CRC_STREAM_BYTES - mop_vcc_total then
+                    give back no
+                end
+            else if is_text(mop_vcc_chunk) then
+                if length(mop_vcc_chunk) > OGG_MAX_CRC_STREAM_BYTES - mop_vcc_total then
+                    give back no
+                end
+            end
             set mop_vcc_conv to _mop_try_crc_bytes(mop_vcc_chunk)
             if mop_vcc_conv.ok is no then
+                if mop_vcc_conv.error_code is "bad_type" then
+                    _mop_fail(mop_vcc_conv.error)
+                end
                 give back no
             end
             set mop_vcc_total to mop_vcc_total + length(mop_vcc_conv.data)
             if mop_vcc_total > OGG_MAX_CRC_STREAM_BYTES then
                 give back no
             end
-            append("mop_vcc_converted", mop_vcc_conv.data)
-        end
-        for each mop_vcc_data in mop_vcc_converted
-            if _mop_validate_crc_data(mop_vcc_data) is not yes then
+            if _mop_validate_crc_data(mop_vcc_conv.data) is not yes then
                 give back no
             end
         end
@@ -562,9 +766,14 @@ module media_ogg_page
     end
 
     to _mop_lacing_analyze(segments)
-        set mop_ls_segments to segments
-        if length(mop_ls_segments) > OGG_MAX_SEGMENTS then
+        if length(segments) > OGG_MAX_SEGMENTS then
             _mop_fail("segment table cannot contain more than " + to_text(OGG_MAX_SEGMENTS) + " lacing values")
+        end
+        set mop_ls_segments to []
+        set mop_ls_copy_index to 0
+        while mop_ls_copy_index < length(segments)
+            append("mop_ls_segments", segments[mop_ls_copy_index])
+            set mop_ls_copy_index to mop_ls_copy_index + 1
         end
         set mop_ls_body_length to 0
         set mop_ls_cont_indices to []
@@ -580,13 +789,24 @@ module media_ogg_page
             end
             set mop_ls_index to mop_ls_index + 1
         end
-        set mop_ls_ends_packet to yes
+        // An empty lacing table contains no packet at all: nothing is
+        // completed (packet_count stays 0) and no packet is left open, so
+        // ends_packet is no rather than the "yes" used for a closed table.
+        set mop_ls_ends_packet to no
         set mop_ls_last to nothing
         if length(mop_ls_segments) > 0 then
             set mop_ls_last to mop_ls_segments[length(mop_ls_segments) - 1]
-            if mop_ls_last is 255 then
-                set mop_ls_ends_packet to no
+            if mop_ls_last is not 255 then
+                set mop_ls_ends_packet to yes
             end
+        end
+        set mop_ls_segments_out to []
+        set mop_ls_lacing_out to []
+        set mop_ls_out_index to 0
+        while mop_ls_out_index < length(mop_ls_segments)
+            append("mop_ls_segments_out", mop_ls_segments[mop_ls_out_index])
+            append("mop_ls_lacing_out", mop_ls_segments[mop_ls_out_index])
+            set mop_ls_out_index to mop_ls_out_index + 1
         end
         set mop_ls_has_continuation to no
         if length(mop_ls_cont_indices) > 0 then
@@ -596,8 +816,8 @@ module media_ogg_page
             ok: yes,
             count: length(mop_ls_segments),
             segment_count: length(mop_ls_segments),
-            segments: mop_ls_segments,
-            lacing: mop_ls_segments,
+            segments: mop_ls_segments_out,
+            lacing: mop_ls_lacing_out,
             body_length: mop_ls_body_length,
             body_size: mop_ls_body_length,
             has_continuation: mop_ls_has_continuation,
@@ -609,6 +829,13 @@ module media_ogg_page
             ends_packet: mop_ls_ends_packet,
             last: mop_ls_last
         }
+    end
+
+    to _mop_flag(header_type, place)
+        if math.floor(header_type / place) % 2 is 1 then
+            give back yes
+        end
+        give back no
     end
 
     to _mop_lacing_from_page(data)
@@ -644,14 +871,34 @@ module media_ogg_page
         set mop_lfp_info.from_page to yes
         set mop_lfp_info.version to data[4]
         set mop_lfp_info.header_type to data[5]
+        set mop_lfp_info.header_flags to data[5]
+        set mop_lfp_info.flags to data[5]
+        set mop_lfp_continued to _mop_flag(data[5], 1)
+        set mop_lfp_bos to _mop_flag(data[5], 2)
+        set mop_lfp_eos to _mop_flag(data[5], 4)
+        set mop_lfp_info.continued to mop_lfp_continued
+        set mop_lfp_info.continued_packet to mop_lfp_continued
+        set mop_lfp_info.bos to mop_lfp_bos
+        set mop_lfp_info.beginning_of_stream to mop_lfp_bos
+        set mop_lfp_info.eos to mop_lfp_eos
+        set mop_lfp_info.end_of_stream to mop_lfp_eos
         set mop_lfp_info.serial to _mop_u32le(data, 14)
+        set mop_lfp_info.serial_number to _mop_u32le(data, 14)
+        set mop_lfp_info.stream_serial to _mop_u32le(data, 14)
+        set mop_lfp_info.stream_serial_number to _mop_u32le(data, 14)
         set mop_lfp_info.sequence to _mop_u32le(data, 18)
+        set mop_lfp_info.sequence_number to _mop_u32le(data, 18)
+        set mop_lfp_info.page_sequence to _mop_u32le(data, 18)
         set mop_lfp_info.granule_position to _mop_u64_signed(_mop_u64le(data, 6))
+        set mop_lfp_info.granule to _mop_u64_signed(_mop_u64le(data, 6))
+        set mop_lfp_info.granulepos to _mop_u64_signed(_mop_u64le(data, 6))
+        set mop_lfp_info.granule_position_unsigned to _mop_u64le(data, 6)
+        set mop_lfp_info.granule_unsigned to _mop_u64le(data, 6)
+        set mop_lfp_info.granulepos_unsigned to _mop_u64le(data, 6)
         give back mop_lfp_info
     end
 
     to lacing_segments(value, from_page)
-        set mop_ls_data to _mop_bytes(value, "segment table or page")
         set mop_ls_mode to nothing
         if from_page is yes then
             set mop_ls_mode to yes
@@ -660,6 +907,27 @@ module media_ogg_page
         else if from_page is not nothing then
             _mop_fail("from_page must be yes or no")
         end
+        if is_list(value) then
+            if length(value) > OGG_MAX_INPUT_BYTES then
+                _mop_fail("segment table or page must be at most " + to_text(OGG_MAX_INPUT_BYTES) + " bytes")
+            end
+            if length(value) > OGG_MAX_SEGMENTS then
+                if mop_ls_mode is no then
+                    _mop_fail("segment table cannot contain more than " + to_text(OGG_MAX_SEGMENTS) + " lacing values")
+                end
+                if mop_ls_mode is nothing and not _mop_capture_matches(value) then
+                    _mop_fail("segment table cannot contain more than " + to_text(OGG_MAX_SEGMENTS) + " lacing values")
+                end
+            end
+        else if is_text(value) then
+            if length(value) > OGG_MAX_INPUT_BYTES then
+                _mop_fail("segment table or page must be at most " + to_text(OGG_MAX_INPUT_BYTES) + " bytes")
+            end
+            if length(value) > OGG_MAX_SEGMENTS and mop_ls_mode is no then
+                _mop_fail("segment table cannot contain more than " + to_text(OGG_MAX_SEGMENTS) + " lacing values")
+            end
+        end
+        set mop_ls_data to _mop_bytes(value, "segment table or page")
         if mop_ls_mode is no then
             give back _mop_lacing_analyze(mop_ls_data)
         end
@@ -670,6 +938,9 @@ module media_ogg_page
         if mop_ls_mode is yes then
             _mop_fail("input is not a complete valid Ogg page")
         end
+        if _mop_capture_matches(mop_ls_data) then
+            _mop_fail("OggS-prefixed input must be exactly one complete valid Ogg page; pass from_page: no to analyse it as a raw lacing table")
+        end
         give back _mop_lacing_analyze(mop_ls_data)
     end
 
@@ -677,19 +948,16 @@ module media_ogg_page
         give back lacing_segments(value, yes)
     end
 
-    to _mop_flag(header_type, place)
-        if math.floor(header_type / place) % 2 is 1 then
-            give back yes
-        end
-        give back no
-    end
-
     to _mop_parse_error(code, message, version, header_type, segment_count, segments, body_length, expected_size, actual_size)
         set mop_pe_result to _mop_error(code, message)
         set mop_pe_result.version to version
         set mop_pe_result.header_type to header_type
         set mop_pe_result.segment_count to segment_count
-        set mop_pe_result.segments to segments
+        if is_list(segments) then
+            set mop_pe_result.segments to _mop_copy_list(segments)
+        else
+            set mop_pe_result.segments to segments
+        end
         set mop_pe_result.body_length to body_length
         set mop_pe_result.expected_size to expected_size
         set mop_pe_result.actual_size to actual_size
@@ -756,6 +1024,13 @@ module media_ogg_page
         set mop_ph_continued to _mop_flag(mop_ph_header_type, 1)
         set mop_ph_bos to _mop_flag(mop_ph_header_type, 2)
         set mop_ph_eos to _mop_flag(mop_ph_header_type, 4)
+        set mop_ph_segments_view to _mop_copy_list(mop_ph_segments)
+        set mop_ph_lacing_view to _mop_copy_list(mop_ph_segments)
+        set mop_ph_segment_table_view to _mop_copy_list(mop_ph_segments)
+        set mop_ph_body_view to _mop_copy_list(mop_ph_body)
+        set mop_ph_data_view to _mop_copy_list(mop_ph_body)
+        set mop_ph_payload_view to _mop_copy_list(mop_ph_body)
+        set mop_ph_magic_view to _mop_copy_list(OGG_CAPTURE)
         set mop_ph_result to {
             ok: yes,
             valid: yes,
@@ -765,7 +1040,7 @@ module media_ogg_page
             reason: "",
             message: "",
             capture: OGG_CAPTURE_TEXT,
-            magic: OGG_CAPTURE,
+            magic: mop_ph_magic_view,
             capture_pattern: OGG_CAPTURE_TEXT,
             version: mop_ph_version,
             stream_structure_version: mop_ph_version,
@@ -801,14 +1076,14 @@ module media_ogg_page
             crc_verified: wants,
             segment_count: mop_ph_segment_count,
             page_segments: mop_ph_segment_count,
-            segments: mop_ph_segments,
-            lacing: mop_ph_segments,
-            segment_table: mop_ph_segments,
+            segments: mop_ph_segments_view,
+            lacing: mop_ph_lacing_view,
+            segment_table: mop_ph_segment_table_view,
             body_length: mop_ph_body_length,
             body_size: mop_ph_body_length,
-            body: mop_ph_body,
-            data: mop_ph_body,
-            payload: mop_ph_body,
+            body: mop_ph_body_view,
+            data: mop_ph_data_view,
+            payload: mop_ph_payload_view,
             header_size: mop_ph_header_size,
             body_offset: start + mop_ph_header_size,
             offset: start,
@@ -854,18 +1129,41 @@ module media_ogg_page
             give back _mop_error(mop_pp_conv.error_code, mop_pp_conv.error)
         end
         set mop_pp_start to 0
-        if offset is not nothing then
-            if not _mop_is_whole(offset) then
-                give back _mop_error("bad_offset", "offset must be a whole number")
-            end
-            if offset < 0 then
-                give back _mop_error("bad_offset", "offset must not be negative")
-            end
-            set mop_pp_start to offset
-        end
         set mop_pp_data to mop_pp_conv.data
-        if mop_pp_start > length(mop_pp_data) then
-            give back _mop_error("truncated_header", "offset is beyond the end of the input")
+        if offset is not nothing then
+            if is_number(offset) then
+                if not _mop_is_whole(offset) then
+                    give back _mop_error("bad_offset", "offset must be a whole number")
+                end
+                if offset < 0 then
+                    give back _mop_error("bad_offset", "offset must not be negative")
+                end
+                if offset > length(mop_pp_data) then
+                    give back _mop_error("truncated_header", "offset is beyond the end of the input")
+                end
+                set mop_pp_start to math.floor(offset)
+            else
+                set mop_pp_offset_ok to yes
+                set mop_pp_offset_value to _mop_zero
+                try
+                    set mop_pp_offset_value to _mop_decimal(offset, "offset")
+                catch mop_pp_problem
+                    set mop_pp_offset_ok to no
+                end
+                if mop_pp_offset_ok is no then
+                    give back _mop_error("bad_offset", "offset must be a whole number")
+                end
+                if mop_pp_offset_value % _mop_one is not _mop_zero then
+                    give back _mop_error("bad_offset", "offset must be a whole number")
+                end
+                if mop_pp_offset_value < _mop_zero then
+                    give back _mop_error("bad_offset", "offset must not be negative")
+                end
+                if mop_pp_offset_value > decimal.from_number(length(mop_pp_data)) then
+                    give back _mop_error("truncated_header", "offset is beyond the end of the input")
+                end
+                set mop_pp_start to decimal.to_number(mop_pp_offset_value)
+            end
         end
         set mop_pp_wants to _mop_verify_wanted(verify_crc)
         if mop_pp_wants is nothing then
@@ -884,6 +1182,38 @@ module media_ogg_page
             end
         end
         give back fallback
+    end
+
+    to _mop_alias_normalize(value, label)
+        if label is "version" or label is "header_type" or label is "granule_position" or label is "serial" or label is "sequence" then
+            give back _mop_decimal(value, label)
+        end
+        if label is "body" or label is "segments" then
+            give back _mop_bytes(value, label)
+        end
+        give back value
+    end
+
+    to _mop_alias(options, names, label, fallback)
+        set mop_oa_found to no
+        set mop_oa_value to fallback
+        for each mop_oa_name in names
+            if mop_oa_name is in keys(options) then
+                set mop_oa_candidate to collections.field(options, mop_oa_name)
+                if mop_oa_candidate is not nothing then
+                    set mop_oa_candidate to _mop_alias_normalize(mop_oa_candidate, label)
+                    if mop_oa_found is yes then
+                        if mop_oa_candidate is not mop_oa_value then
+                            _mop_fail("conflicting values supplied for " + label + " aliases")
+                        end
+                    else
+                        set mop_oa_found to yes
+                        set mop_oa_value to mop_oa_candidate
+                    end
+                end
+            end
+        end
+        give back mop_oa_value
     end
 
     to _mop_yes_no(value, label)
@@ -914,7 +1244,10 @@ module media_ogg_page
         end
         if mop_ds_remaining > 0 then
             append("mop_ds_segments", mop_ds_remaining)
-        else if end_packet is yes and length(mop_ds_segments) < OGG_MAX_SEGMENTS then
+        else if end_packet is yes then
+            if length(mop_ds_segments) >= OGG_MAX_SEGMENTS then
+                _mop_fail("end_packet yes cannot be represented at the 255-lace boundary; use end_packet no for an open continuation page or split the packet")
+            end
             append("mop_ds_segments", 0)
         end
         give back mop_ds_segments
@@ -943,19 +1276,40 @@ module media_ogg_page
         if not is_record(options) then
             _mop_fail("build_page options must be a record")
         end
-        set mop_bp_version to _mop_decimal(_mop_option(options, ["version", "stream_structure_version"], 0), "version")
+        for each mop_bp_key in keys(options)
+            if not (mop_bp_key is in OGG_BUILD_PAGE_KEYS) then
+                _mop_fail("unknown build_page option; see README for supported option names")
+            end
+        end
+        set mop_bp_version to _mop_decimal(_mop_alias(options, ["version", "stream_structure_version"], "version", 0), "version")
         if mop_bp_version < _mop_zero or mop_bp_version > _mop_255 then
             _mop_fail("version must be between 0 and 255")
         end
         if mop_bp_version % _mop_one is not _mop_zero then
             _mop_fail("version must be a whole number")
         end
-        set mop_bp_header_type_value to _mop_option(options, ["header_type", "header_flags", "flags"], nothing)
+        set mop_bp_allow_invalid to _mop_yes_no(_mop_option(options, ["allow_invalid_version"], no), "allow_invalid_version")
+        if mop_bp_version is not _mop_zero and mop_bp_allow_invalid is not yes then
+            _mop_fail("version must be 0 unless allow_invalid_version is yes; nonzero versions produce fixture pages that the parser rejects as bad_version")
+        end
+        set mop_bp_header_type_value to _mop_alias(options, ["header_type", "header_flags", "flags"], "header_type", nothing)
+        set mop_bp_continued_value to _mop_alias(options, ["continued", "continued_packet"], "continued", nothing)
+        set mop_bp_bos_value to _mop_alias(options, ["bos", "beginning_of_stream"], "bos", nothing)
+        set mop_bp_eos_value to _mop_alias(options, ["eos", "end_of_stream"], "eos", nothing)
         set mop_bp_header_type to 0
         if mop_bp_header_type_value is nothing then
-            set mop_bp_continued to _mop_yes_no(_mop_option(options, ["continued", "continued_packet"], no), "continued")
-            set mop_bp_bos to _mop_yes_no(_mop_option(options, ["bos", "beginning_of_stream"], no), "bos")
-            set mop_bp_eos to _mop_yes_no(_mop_option(options, ["eos", "end_of_stream"], no), "eos")
+            set mop_bp_continued to no
+            if mop_bp_continued_value is not nothing then
+                set mop_bp_continued to _mop_yes_no(mop_bp_continued_value, "continued")
+            end
+            set mop_bp_bos to no
+            if mop_bp_bos_value is not nothing then
+                set mop_bp_bos to _mop_yes_no(mop_bp_bos_value, "bos")
+            end
+            set mop_bp_eos to no
+            if mop_bp_eos_value is not nothing then
+                set mop_bp_eos to _mop_yes_no(mop_bp_eos_value, "eos")
+            end
             if mop_bp_continued is yes then
                 set mop_bp_header_type to mop_bp_header_type + 1
             end
@@ -977,15 +1331,34 @@ module media_ogg_page
                 _mop_fail("header_type uses reserved flag bits; it must be between 0 and 7")
             end
             set mop_bp_header_type to decimal.to_number(mop_bp_ht)
+            if mop_bp_continued_value is not nothing then
+                set mop_bp_continued to _mop_yes_no(mop_bp_continued_value, "continued")
+                if _mop_flag(mop_bp_header_type, 1) is not mop_bp_continued then
+                    _mop_fail("conflicting values supplied for header_type and continued flags")
+                end
+            end
+            if mop_bp_bos_value is not nothing then
+                set mop_bp_bos to _mop_yes_no(mop_bp_bos_value, "bos")
+                if _mop_flag(mop_bp_header_type, 2) is not mop_bp_bos then
+                    _mop_fail("conflicting values supplied for header_type and bos flags")
+                end
+            end
+            if mop_bp_eos_value is not nothing then
+                set mop_bp_eos to _mop_yes_no(mop_bp_eos_value, "eos")
+                if _mop_flag(mop_bp_header_type, 4) is not mop_bp_eos then
+                    _mop_fail("conflicting values supplied for header_type and eos flags")
+                end
+            end
         end
-        set mop_bp_body_value to _mop_option(options, ["body", "data", "payload"], nothing)
+        set mop_bp_synthesize_body to _mop_yes_no(_mop_option(options, ["synthesize_body"], no), "synthesize_body")
+        set mop_bp_body_value to _mop_alias(options, ["body", "data", "payload"], "body", nothing)
         set mop_bp_has_body to no
         set mop_bp_body to []
         if mop_bp_body_value is not nothing then
             set mop_bp_has_body to yes
             set mop_bp_body to _mop_bytes(mop_bp_body_value, "body")
         end
-        set mop_bp_segments_value to _mop_option(options, ["segments", "lacing", "segment_table"], nothing)
+        set mop_bp_segments_value to _mop_alias(options, ["segments", "lacing", "segment_table"], "segments", nothing)
         set mop_bp_segments to []
         if mop_bp_segments_value is not nothing then
             set mop_bp_segments to _mop_bytes(mop_bp_segments_value, "segment table")
@@ -1001,22 +1374,51 @@ module media_ogg_page
                     _mop_fail("body length " + to_text(length(mop_bp_body)) + " does not match the lacing sum " + to_text(mop_bp_sum))
                 end
             else
+                if mop_bp_synthesize_body is not yes then
+                    _mop_fail("segments requires an explicit body (pass body: [] for an empty body) unless synthesize_body is yes")
+                end
+                // Explicit opt-in: synthesize a zero-filled body of the
+                // matching lacing sum when synthesize_body is yes.
                 set mop_bp_index to 0
                 while mop_bp_index < mop_bp_sum
                     append("mop_bp_body", 0)
                     set mop_bp_index to mop_bp_index + 1
                 end
             end
+            // Reject contradictory cross-field options: an explicit
+            // end_packet flag must agree with whether the supplied lacing
+            // table actually closes a packet (last value is not 255; an
+            // empty table closes none, so its ends_packet is no).
+            set mop_bp_ep_given to no
+            for each mop_bp_ep_name in ["end_packet", "ends_packet", "complete_packet"]
+                if mop_bp_ep_name is in keys(options) then
+                    if collections.field(options, mop_bp_ep_name) is not nothing then
+                        set mop_bp_ep_given to yes
+                    end
+                end
+            end
+            if mop_bp_ep_given is yes then
+                set mop_bp_ep_requested to _mop_yes_no(_mop_alias(options, ["end_packet", "ends_packet", "complete_packet"], "end_packet", yes), "end_packet")
+                set mop_bp_ep_derived to no
+                if length(mop_bp_segments) > 0 then
+                    if mop_bp_segments[length(mop_bp_segments) - 1] is not 255 then
+                        set mop_bp_ep_derived to yes
+                    end
+                end
+                if mop_bp_ep_requested is not mop_bp_ep_derived then
+                    _mop_fail("conflicting values supplied for segments and end_packet")
+                end
+            end
         else
-            set mop_bp_end_packet to _mop_yes_no(_mop_option(options, ["end_packet", "ends_packet", "complete_packet"], yes), "end_packet")
+            set mop_bp_end_packet to _mop_yes_no(_mop_alias(options, ["end_packet", "ends_packet", "complete_packet"], "end_packet", yes), "end_packet")
             set mop_bp_segments to _mop_derive_segments(mop_bp_body, mop_bp_end_packet)
         end
         if length(mop_bp_segments) > OGG_MAX_SEGMENTS then
             _mop_fail("segment count " + to_text(length(mop_bp_segments)) + " exceeds " + to_text(OGG_MAX_SEGMENTS))
         end
-        set mop_bp_granule to _mop_granule_bytes(_mop_option(options, ["granule_position", "granule", "granulepos"], 0))
-        set mop_bp_serial to _mop_uint_bytes(_mop_option(options, ["serial", "serial_number", "stream_serial", "stream_serial_number"], 0), 4, "serial")
-        set mop_bp_sequence to _mop_uint_bytes(_mop_option(options, ["sequence", "sequence_number", "page_sequence", "page_sequence_number", "seq"], 0), 4, "sequence")
+        set mop_bp_granule to _mop_granule_bytes(_mop_alias(options, ["granule_position", "granule", "granulepos"], "granule_position", 0))
+        set mop_bp_serial to _mop_uint_bytes(_mop_alias(options, ["serial", "serial_number", "stream_serial", "stream_serial_number"], "serial", 0), 4, "serial")
+        set mop_bp_sequence to _mop_uint_bytes(_mop_alias(options, ["sequence", "sequence_number", "page_sequence", "page_sequence_number", "seq"], "sequence", 0), 4, "sequence")
         set mop_bp_page to []
         for each mop_bp_capture_byte in OGG_CAPTURE
             append("mop_bp_page", mop_bp_capture_byte)

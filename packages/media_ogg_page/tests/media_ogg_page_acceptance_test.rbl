@@ -79,7 +79,7 @@ test "malformed headers return structured errors and builder rejects lacing mism
     set bad_capture to P.parse_page_header([88, 103, 103, 83])
     expect bad_capture.ok to be no
     expect bad_capture.error_code to be "bad_capture"
-    set bad_version_page to P.build_page({body: [], version: 1})
+    set bad_version_page to P.build_page({body: [], version: 1, allow_invalid_version: yes})
     set bad_version to P.parse_page_header(bad_version_page)
     expect bad_version.ok to be no
     expect bad_version.error_code to be "bad_version"

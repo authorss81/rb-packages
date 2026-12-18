@@ -70,7 +70,13 @@ test "validate_crc accepts the fixture and rejects a flipped body byte"
     expect header.crc_ok to be no
     expect header.body_length to be 265
     expect P.validate_crc([79, 103, 103, 83]) to be no
-    expect P.validate_crc(nothing) to be no
+    set caught_nothing to no
+    try
+        P.validate_crc(nothing)
+    catch error of Runtime
+        set caught_nothing to yes
+    end
+    expect caught_nothing to be yes
 end
 test "parse_page_header can skip the CRC check on request"
     import media_ogg_page to P
@@ -97,7 +103,7 @@ test "parse_page_header returns structured errors for malformed pages"
     set bad_capture to P.parse_page_header([88, 103, 103, 83])
     expect bad_capture.ok to be no
     expect bad_capture.error_code to be "bad_capture"
-    set bad_version_page to P.build_page({body: [], version: 1})
+    set bad_version_page to P.build_page({body: [], version: 1, allow_invalid_version: yes})
     set bad_version to P.parse_page_header(bad_version_page)
     expect bad_version.ok to be no
     expect bad_version.error_code to be "bad_version"
@@ -158,7 +164,7 @@ test "lacing_segments tracks 255 continuation values"
     expect empty.count to be 0
     expect empty.body_length to be 0
     expect empty.has_continuation to be no
-    expect empty.ends_packet to be yes
+    expect empty.ends_packet to be no
     set single to P.lacing_segments([0])
     expect single.count to be 1
     expect single.body_length to be 0
@@ -201,12 +207,20 @@ test "build_page round-trips the fixture and derives lacing values"
     expect empty[27] to be 0
     expect length(empty) to be 28
     expect P.validate_crc(empty) to be yes
-    set padded to P.build_page({body: []})
+    set padded to P.build_page({body: [0, 0, 0], segments: [3]})
+    expect length(padded) to be 31
+    expect length(padded) > length(empty) to be yes
     expect padded[0] to be 79
     expect padded[1] to be 103
     expect padded[2] to be 103
     expect padded[3] to be 83
     expect padded[4] to be 0
+    expect padded[26] to be 1
+    expect padded[27] to be 3
+    expect padded[28] to be 0
+    expect padded[29] to be 0
+    expect padded[30] to be 0
+    expect P.validate_crc(padded) to be yes
 end
 test "build_page preserves continued packet flags and sequence numbers"
     import media_ogg_page to P
