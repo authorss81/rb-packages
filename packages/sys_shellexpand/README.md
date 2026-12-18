@@ -129,9 +129,17 @@ Error records contain:
 - `input` and `value` where relevant
 - `details` with the same code, message and location fields
 
-Codes include `undefined_variable`, `cyclic_variable`, `user_not_found`,
-`home_not_found`, `pwd_not_found`, `oldpwd_not_found`, `invalid_user`,
-`unsafe_home`, `path_traversal`, and `output_too_large`.
+Codes include `undefined_variable`, `cyclic_variable`, `max_depth_exceeded`,
+`user_not_found`, `home_not_found`, `pwd_not_found`, `oldpwd_not_found`,
+`invalid_user`, `unsafe_home`, `path_traversal`, and `output_too_large`.
+
+In recursive strict mode, reaching `max_depth` while any active reference
+remains returns `max_depth_exceeded` instead of silently reporting a partially
+expanded result. Recursive strict errors normally report the resolved source
+`position` with `position_unknown: no` and `provenance: "resolved"`. If the
+provenance search exhausts its node, reference or character budget, the record
+sets `position` and `index` to `nothing`, `position_unknown: yes`, and
+`provenance: "truncated"` rather than inventing position `0`.
 
 ## Escaping and quoting
 
@@ -147,11 +155,22 @@ untouched; this package expands named environment variables only.
 ## Limits
 
 - Input and expanded text are capped at 1,048,576 characters.
-- Environment maps and lists are capped at 100,000 entries and are indexed once
-  per call, so individual lookups are constant time even for large maps.
+- Environment maps and lists are capped at 100,000 entries and 8,388,608 total
+  characters per call, and are validated and indexed once per call. The prepared
+  lookup stores already-validated text values, so repeated lookups do not
+  rescan values and large or aliased maps cannot amplify validation work.
+- Nested `users`/`USERS`/`homes`/`HOMES` records are retained as tilde user
+  containers and kept separate from scalar variables, so a scalar `users` value
+  remains usable as `$users`.
 - Unclosed `${` runs are scanned once, not rescanned per dollar sign.
 - Full expansion is capped at 8 passes by default; `max_depth` must be a whole
-  number from 1 through 8.
+  number from 1 through 8. Strict mode fails with `max_depth_exceeded` when
+  unresolved references remain after the pass budget; non-strict mode returns
+  the partial expansion.
+- Path traversal checks normalize both `/` and `\` separators, so mixed-slash
+  `..` segments in tilde homes, tilde remainders and environment values inserted
+  into tilde paths are rejected with `path_traversal` (non-tilde environment
+  expansion keeps backslashes literal).
 - NUL input and the reserved private-use sentinel characters U+E000 through
   U+E003 are rejected with a catchable error so escape sentinels can never
   corrupt output.

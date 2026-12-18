@@ -164,3 +164,124 @@ test "malformed environment values are rejected before expansion"
     expect S.expand_env("plain", {users: {alice: "/home/alice"}}) to be "plain"
     expect S.expand_env("plain", {PORT: 8080}) to be "plain"
 end
+test "tilde expansion enforces the output size boundary"
+    import sys_shellexpand to S
+    to sse_repeat_char(character, count)
+        set piece to character
+        while length(piece) < count
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, count)
+    end
+    set filler to sse_repeat_char("a", 1048573)
+    set exact_home to "/" + filler
+    expect length(S.expand_tilde("~/x", {HOME: exact_home})) to be 1048576
+    set over_home to "/" + filler + "a"
+    set over to S.expand_tilde("~/x", {HOME: over_home})
+    expect over.ok to be no
+    expect over.error_code to be "output_too_large"
+    set huge_remainder to "~/" + sse_repeat_char("b", 1048574)
+    set rem_over to S.expand_tilde(huge_remainder, {HOME: "/" + sse_repeat_char("a", 10)})
+    expect rem_over.ok to be no
+    expect rem_over.error_code to be "output_too_large"
+end
+test "non-finite numeric environment values are rejected"
+    import sys_shellexpand to S
+    set d to "$"
+    to sse_num_message(environment)
+        try
+            S.expand_env("plain", environment)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set bad_numbers to []
+    try
+        append("bad_numbers", 0.0 / 0.0)
+    catch error of Runtime failure
+        set bad_numbers to bad_numbers
+    end
+    try
+        append("bad_numbers", 1.0 / 0.0)
+    catch error of Runtime failure
+        set bad_numbers to bad_numbers
+    end
+    try
+        append("bad_numbers", -1.0 / 0.0)
+    catch error of Runtime failure
+        set bad_numbers to bad_numbers
+    end
+    for each bad_number in bad_numbers
+        expect contains(sse_num_message({A: bad_number}), "finite number") to be yes
+        expect contains(sse_num_message({users: {alice: bad_number}}), "finite number") to be yes
+    end
+    expect S.expand_env(d + "A", {A: 42}) to be "42"
+    expect S.expand_env(d + "A", {A: -3.5}) to be "-3.5"
+end
+test "environment expansion enforces the output cap incrementally"
+    import sys_shellexpand to S
+    set d to "$"
+    set chunk to "abcdefghij"
+    to sse_env_repeat(character, count)
+        set piece to character
+        while length(piece) < count
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, count)
+    end
+    set big to sse_env_repeat("x", 600000)
+    set over to S.expand_env(d + "A" + d + "A", {A: big})
+    expect over.ok to be no
+    expect over.error_code to be "output_too_large"
+    set many to {A: big}
+    set pattern_parts to []
+    set idx to 0
+    while idx < 6000
+        append("pattern_parts", d + "A")
+        set idx to idx + 1
+    end
+    set huge to S.expand_env(text.join(pattern_parts, ""), many)
+    expect huge.ok to be no
+    expect huge.error_code to be "output_too_large"
+end
+test "users containers stay separate from scalar variables and list entries"
+    import sys_shellexpand to S
+    set d to "$"
+    set nested to {users: {alice: "/home/alice"}, HOME: "/home/a"}
+    expect S.expand_tilde("~alice", nested) to be "/home/alice"
+    expect S.expand_env(d + "users", nested) to be d + "users"
+    expect S.expand_env(d + "users", nested, "strict").error_code to be "undefined_variable"
+    expect S.lookup_var("users", nested) to be nothing
+    set scalar to {users: "scalar-users", HOME: "/home/a"}
+    expect S.expand_env(d + "users", scalar) to be "scalar-users"
+    expect S.lookup_var("users", scalar) to be "scalar-users"
+    expect S.expand_tilde("~alice", scalar).error_code to be "user_not_found"
+    set scalar_upper to {USERS: "upper-scalar"}
+    expect S.expand_env(d + "USERS", scalar_upper) to be "upper-scalar"
+    expect S.lookup_var("USERS", scalar_upper) to be "upper-scalar"
+    set listed to ["users=listed-scalar", "homes=listed-homes"]
+    expect S.expand_env(d + "users/" + d + "homes", listed) to be "listed-scalar/listed-homes"
+    expect S.expand_tilde("~alice", listed).error_code to be "user_not_found"
+end
+test "long trailing home slashes and dense closed braces stay bounded"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    set trail to "/"
+    while length(trail) < 20000
+        set trail to trail + trail
+    end
+    expect S.expand_tilde("~/x", {HOME: "/home/a" + trail}) to be "/home/a/x"
+    set parts to []
+    set expected to []
+    set idx to 0
+    while idx < 2000
+        append("parts", d + o + "A" + c)
+        append("expected", "v")
+        set idx to idx + 1
+    end
+    expect S.expand_env(text.join(parts, ""), {A: "v"}) to be text.join(expected, "")
+    expect S.expand_full(text.join(parts, ""), {A: d + o + "B" + c, B: "v"}) to be text.join(expected, "")
+end

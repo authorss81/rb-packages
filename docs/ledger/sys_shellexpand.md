@@ -40,7 +40,16 @@ two-argument calls remain supported.
 - Double-quoted spans follow shell escaping for `$`, backtick, `"` and `\`.
 - Recursive strict errors report `position` and `input` relative to the
   original call. Environment expansion cannot introduce parent traversal into
-  a tilde-expanded path.
+  a tilde-expanded path, including backslash-separated traversal forms.
+- Environment validation enforces an aggregate character budget before
+  rescanning values, and prepared lookups reuse validated text. Strict
+  recursive expansion fails with `max_depth_exceeded` when references remain at
+  the depth limit, and provenance budget exhaustion reports an explicit unknown
+  truncated marker instead of position 0.
+- Tilde trailing-slash trimming and brace scanning are linear/bounded; the
+  binary lookup comparator compares UTF-8 bytes directly without per-comparison
+  temporary sorts. `users`/`homes` containers are retained separately from
+  scalar environment variables.
 
 ## Tests
 

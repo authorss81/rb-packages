@@ -119,6 +119,49 @@ test "environment expansion cannot reintroduce parent traversal into tilde paths
     expect S.expand_env(d + "A", {A: "../etc"}) to be "../etc"
     expect S.expand_full(d + "A", {A: d + "B", B: "../etc"}) to be "../etc"
     expect S.expand_full("~/safe/" + d + "A", {HOME: "/home/a", A: "docs"}) to be "/home/a/safe/docs"
+    expect S.expand_tilde("~alice/\\../etc", {alice: "/home/alice"}).error_code to be "path_traversal"
+    expect S.expand_tilde("~alice/..\\etc", {alice: "/home/alice"}).error_code to be "path_traversal"
+    expect S.expand_tilde("~alice", {alice: "/home/..\\etc"}).error_code to be "unsafe_home"
+    expect S.expand_tilde("~alice", {alice: "/home\\..\\etc"}).error_code to be "unsafe_home"
+    expect S.expand_str("~/" + d + "A", {HOME: "/home/a", A: "\\../etc"}).error_code to be "path_traversal"
+    expect S.expand_full("~/" + d + "A", {HOME: "/home/a", A: "\\..\\etc"}).error_code to be "path_traversal"
+    expect S.expand_str("~/" + d + "A", {HOME: "/home/a", A: "safe\\..\\etc"}).error_code to be "path_traversal"
+    expect S.expand_env(d + "A", {A: "\\../etc"}) to be "\\../etc"
+end
+test "aggregate environment character budget rejects alias amplification"
+    import sys_shellexpand to S
+    set d to "$"
+    set big to "x"
+    while length(big) < 1048576
+        set big to big + big
+    end
+    set big to text.slice(big, 0, 1048576)
+    set names to []
+    set values to []
+    set idx to 0
+    while idx < 10
+        append("names", "A" + to_text(idx))
+        append("values", big)
+        set idx to idx + 1
+    end
+    set env to collections.namedtuple(names, values)
+    to sse_budget_message(environment)
+        try
+            S.expand_env(d + "A0", environment)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    expect contains(sse_budget_message(env), "characters in total") to be yes
+    set list_big to text.slice(big, 0, 900000)
+    set listed to []
+    set idx to 0
+    while idx < 10
+        append("listed", "B" + to_text(idx) + "=" + list_big)
+        set idx to idx + 1
+    end
+    expect contains(sse_budget_message(listed), "characters in total") to be yes
 end
 test "unclosed brace runs stay linear and preserve trailing references"
     import sys_shellexpand to S
@@ -217,4 +260,112 @@ test "reserved sentinel characters are rejected instead of corrupting output"
     expect S.expand_env("x" + other + "y", {}) to be "x" + other + "y"
     expect S.expand_full("\\" + d + "A", {A: "one"}) to be d + "A"
     expect S.expand_full("\"" + d + "A\"", {A: "one"}) to be "\"" + d + "A\""
+end
+test "strict provenance ignores quoted references and respects name boundaries"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    set quoted to S.expand_env("'" + d + "MISSING' " + d + "MISSING", {}, "strict")
+    expect quoted.ok to be no
+    expect quoted.name to be "MISSING"
+    expect quoted.position to be 11
+    set escaped to S.expand_env("\\" + d + "MISSING " + d + "MISSING", {}, "strict")
+    expect escaped.ok to be no
+    expect escaped.name to be "MISSING"
+    expect escaped.position to be 10
+    set value_quoted to S.expand_full(d + "A", {A: "'" + d + "MISSING' " + d + "MISSING"}, "strict")
+    expect value_quoted.ok to be no
+    expect value_quoted.name to be "MISSING"
+    expect value_quoted.position to be 0
+    set boundary to S.expand_full(d + "X", {X: d + "AB", AB: "ok", A: d + "MISSING"}, "strict")
+    expect boundary to be "ok"
+    set nested_boundary to S.expand_full(d + "ROOT", {ROOT: d + "X", X: d + "AB", AB: "ok"}, "strict")
+    expect nested_boundary to be "ok"
+    set braced_quote to S.expand_env("'" + d + o + "MISSING" + c + "' " + d + o + "MISSING" + c, {}, "strict")
+    expect braced_quote.ok to be no
+    expect braced_quote.position to be 13
+end
+test "option policies fail closed on non-text and unknown values"
+    import sys_shellexpand to S
+    set d to "$"
+    to sse_opt_message(options)
+        try
+            S.expand_env("plain", {}, options)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    expect contains(sse_opt_message({mode: "stric"}), "unknown expansion mode") to be yes
+    expect contains(sse_opt_message({mode: 1}), "mode must be") to be yes
+    expect contains(sse_opt_message({mode: yes}), "mode must be") to be yes
+    expect contains(sse_opt_message({policy: "strcit"}), "unknown expansion policy") to be yes
+    expect contains(sse_opt_message({policy: "full"}), "unknown expansion policy") to be yes
+    expect contains(sse_opt_message({policy: 1}), "policy must be") to be yes
+    expect contains(sse_opt_message({on_missing: "errorr"}), "unknown on_missing policy") to be yes
+    expect contains(sse_opt_message({on_missing: 1}), "on_missing must be") to be yes
+    expect contains(sse_opt_message({on_missing: yes}), "on_missing must be") to be yes
+    expect S.expand_env("plain", {}, {mode: "strict"}) to be "plain"
+    expect S.expand_env(d + "MISSING", {}, {on_missing: "error"}).error_code to be "undefined_variable"
+    expect S.expand_env(d + "MISSING", {}, {policy: "keep"}) to be d + "MISSING"
+end
+test "strict provenance budget exhaustion reports truncated origin instead of position 0"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    set names to ["ROOT"]
+    set branches to []
+    set values to []
+    set idx to 0
+    while idx < 1500
+        set ref_name to "X" + to_text(idx)
+        append("names", ref_name)
+        append("branches", d + ref_name)
+        set idx to idx + 1
+    end
+    set root_value to text.join(branches, " ")
+    set values to push(values, root_value)
+    set idx to 0
+    while idx < 1500
+        append("values", d + "MISSING")
+        set idx to idx + 1
+    end
+    set env to collections.namedtuple(names, values)
+    set result to S.expand_full(d + "ROOT", env, {strict: yes, max_depth: 3})
+    expect result.ok to be no
+    expect result.error_code to be "undefined_variable"
+    expect result.name to be "MISSING"
+    expect result.position to be nothing
+    expect result.index to be nothing
+    expect result.position_unknown to be yes
+    expect result.provenance to be "truncated"
+    expect result.details.position to be nothing
+    expect result.details.position_unknown to be yes
+    expect result.details.provenance to be "truncated"
+    expect result.input to be d + "ROOT"
+    set chain_names to ["A", "B", "C"]
+    set chain_values to [d + "B", d + "C", "leaf"]
+    set chain to collections.namedtuple(chain_names, chain_values)
+    expect S.expand_full(d + "A", chain, {strict: yes, max_depth: 3}) to be "leaf"
+    set shallow to S.expand_full(d + "A", chain, {strict: yes, max_depth: 2})
+    expect shallow.ok to be no
+    expect shallow.error_code to be "max_depth_exceeded"
+    expect shallow.input to be d + "A"
+    expect S.expand_full(d + "A", chain, {max_depth: 2}) to be d + "C"
+    set final_missing to S.expand_full(d + "A", {A: d + "MISSING"}, {strict: yes, max_depth: 1})
+    expect final_missing.ok to be no
+    expect final_missing.error_code to be "max_depth_exceeded"
+    set boundary_names to ["V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7"]
+    set boundary_values to [d + "V1", d + "V2", d + "V3", d + "V4", d + "V5", d + "V6", d + "V7", "done"]
+    set boundary_env to collections.namedtuple(boundary_names, boundary_values)
+    expect S.expand_full(d + "V0", boundary_env, {strict: yes}) to be "done"
+    set deeper_names to ["V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8"]
+    set deeper_values to [d + "V1", d + "V2", d + "V3", d + "V4", d + "V5", d + "V6", d + "V7", d + "V8", "done"]
+    set deeper_env to collections.namedtuple(deeper_names, deeper_values)
+    set overflow to S.expand_full(d + "V0", deeper_env, {strict: yes})
+    expect overflow.ok to be no
+    expect overflow.error_code to be "max_depth_exceeded"
+    expect S.expand_full(d + "V0", deeper_env, {max_depth: 8}) to be d + "V8"
 end
