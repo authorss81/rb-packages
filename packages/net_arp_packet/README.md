@@ -208,6 +208,31 @@ The Slice 5 adversarial suite closes the remaining review findings:
   field counts are capped, and recursive record values are validated for NaN,
   infinity, and alias conflicts.
 
+### Format contract and validation state (Slice 11)
+
+- `parse_arp(value, format)` and `parse_ethernet(value, format)` accept an
+  optional explicit `format` token (`"auto"`/`nothing` default, `"bare"`,
+  `"arp"`, `"raw"` for bare ARP, `"ethernet"`/`"frame"` for Ethernet frames).
+  Unknown tokens fail. Explicit modes force one framing interpretation and
+  disable content-sniffed auto-detection, so 30-41 byte bare ARP packets whose
+  sender MAC tail is `08:06` are no longer ambiguous.
+- `checksum_valid(value, expected, format)` accepts the same optional format
+  tokens; `"bare"`/`"arp"`/`"raw"` validate raw ARP bytes directly and
+  `"ethernet"`/`"frame"` require a recognized Ethernet EtherType without bare
+  fallback.
+- `parse_ethernet` exposes `payload_valid`/`protocol_valid` and `truncated`
+  alongside `valid`; known-protocol payloads that violate IPv4/IPv6 minimum
+  sizes or declared header/total lengths report `valid: no` instead of `yes`.
+- Negative zero is canonicalized to integer `0` in all byte, hex, decimal, and
+  wire outputs. Explicit `nothing` in required ARP/Ethernet fields is rejected
+  rather than defaulted.
+- All aliases are validated symmetrically, including Ethernet list `arp`/
+  `payload` pairs, `padding`/`trailing`, `payload_length`, `padding_length`, and
+  `header_length`.
+- Two-argument `is_gratuitous_arp(value, target_ip)` remains a strict IPv4 pair
+  helper when `value` is an IP address; record targets require complete
+  validated ARP records on both operands.
+
 ## Tests
 
 Run from the package directory:
