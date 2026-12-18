@@ -2,40 +2,16 @@
 // Covers totality on malformed inputs, text/byte validation edges,
 // and round-trip invariants not covered by the base suites.
 
-test "checksum_valid rejects invalid byte values by raising"
+test "checksum_valid rejects invalid byte values totally"
     import net_arp_packet
-    set caught to no
-    try
-        set v to net_arp_packet.checksum_valid([256, 0])
-    catch e
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        set v to net_arp_packet.checksum_valid([-1, 0])
-    catch e
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        set v to net_arp_packet.checksum_valid([1.5, 0])
-    catch e
-        set caught to yes
-    end
-    expect caught to be yes
+    expect net_arp_packet.checksum_valid([256, 0]) to be no
+    expect net_arp_packet.checksum_valid([-1, 0]) to be no
+    expect net_arp_packet.checksum_valid([1.5, 0]) to be no
 end
 
-test "is_gratuitous_arp rejects invalid byte values by raising"
+test "is_gratuitous_arp rejects invalid byte values totally"
     import net_arp_packet
-    set caught to no
-    try
-        set v to net_arp_packet.is_gratuitous_arp([256, 0, 0, 0])
-    catch e
-        set caught to yes
-    end
-    expect caught to be yes
+    expect net_arp_packet.is_gratuitous_arp([256, 0, 0, 0]) to be no
 end
 
 test "is_gratuitous_arp returns no for truncated ARP-structured bytes"
@@ -159,10 +135,17 @@ test "parse_arp unwraps RARP ethertype Ethernet frame"
     import net_arp_packet
     set rarp to net_arp_packet.build_arp({opcode: 3, sender_mac: [1, 2, 3, 4, 5, 6], sender_ip: [10, 0, 0, 9], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [0, 0, 0, 0]})
     set frame to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [1, 2, 3, 4, 5, 6], ethertype: 32821, payload: rarp})
-    set unwrapped to net_arp_packet.parse_arp(frame)
+    set unwrapped to net_arp_packet.parse_ethernet(frame).arp
     expect unwrapped.opcode to be 3
     expect unwrapped.is_rarp to be yes
     expect unwrapped.sender_mac to be [1, 2, 3, 4, 5, 6]
+    set caught to no
+    try
+        net_arp_packet.parse_arp(frame)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
 test "parse_ethernet preserves non-ARP payload bytes exactly"
@@ -180,9 +163,9 @@ end
 
 test "checksum_valid accepts bare IPv4 header and rejects bad checksum"
     import net_arp_packet
-    set good to [69, 0, 0, 60, 28, 70, 64, 0, 64, 6, 177, 230, 172, 16, 10, 99, 172, 16, 10, 12]
+    set good to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     expect net_arp_packet.checksum_valid(good) to be yes
-    set bad to [69, 0, 0, 60, 28, 70, 64, 0, 64, 6, 177, 231, 172, 16, 10, 99, 172, 16, 10, 12]
+    set bad to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 15, 172, 16, 10, 99, 172, 16, 10, 12]
     expect net_arp_packet.checksum_valid(bad) to be no
 end
 

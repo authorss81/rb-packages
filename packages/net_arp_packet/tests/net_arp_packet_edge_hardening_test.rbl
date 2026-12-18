@@ -45,12 +45,15 @@ test "edge padded non-classic frames parse, checksum, and detect gratuitous"
     import net_arp_packet
     set hlen1 to [0, 1, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 2]
     set padded to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], payload: hlen1, min_length: 60})
-    set parsed to net_arp_packet.parse_arp(padded)
+    set padded_frame to net_arp_packet.parse_ethernet(padded)
+    set parsed to padded_frame.arp
     expect parsed.hardware_length to be 1
     expect parsed.protocol_length to be 4
     expect parsed.required_length to be 18
-    expect parsed.packet_length to be 46
-    expect parsed.padding_length to be 28
+    expect parsed.packet_length to be 18
+    expect parsed.padding_length to be 0
+    expect padded_frame.payload_length to be 46
+    expect padded_frame.padding_length to be 28
     expect parsed.sender_ip_text to be "10.0.0.2"
     expect net_arp_packet.checksum_valid(padded) to be yes
     expect net_arp_packet.is_gratuitous_arp(padded) to be yes
@@ -66,18 +69,22 @@ test "edge padded non-classic frames parse, checksum, and detect gratuitous"
     expect net_arp_packet.is_gratuitous_arp(padded8_diff) to be no
 end
 
-test "edge parse_ethernet keeps rejecting short non-classic ARP payloads"
+test "edge parse_ethernet accepts short non-classic ARP payloads"
     import net_arp_packet
     set inner to [0, 1, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 2]
     set frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, inner)
+    set parsed to net_arp_packet.parse_ethernet(frame)
+    expect parsed.arp.hardware_length to be 1
+    expect parsed.arp.protocol_length to be 4
+    expect parsed.arp.packet_length to be 18
+    expect parsed.padding_length to be 0
     set caught to no
     try
-        set parsed to net_arp_packet.parse_ethernet(frame)
+        net_arp_packet.parse_arp(frame)
     catch frame_error
         set caught to yes
     end
     expect caught to be yes
-    expect net_arp_packet.parse_arp(frame).hardware_length to be 1
 end
 
 test "edge checksum odd-length and operand boundary handling"
@@ -148,7 +155,20 @@ test "edge text boundaries and integral float address lists"
     expect net_arp_packet.mac_to_text([0.0, 26.0, 43.0, 60.0, 77.0, 94.0]) to be "00:1a:2b:3c:4d:5e"
     expect net_arp_packet.ipv4_to_text([192.0, 168.0, 1.0, 1.0]) to be "192.168.1.1"
     set wire to net_arp_packet.build_arp({opcode: 1, sender_mac: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0], sender_ip: [10.0, 0.0, 0.0, 2.0], target_mac: [6.0, 7.0, 8.0, 9.0, 10.0, 11.0], target_ip: [10.0, 0.0, 0.0, 1.0]})
+    expect length(wire) to be 28
+    set wire_index to 0
+    while wire_index < length(wire)
+        expect is_number(wire[wire_index]) to be yes
+        expect wire[wire_index] to be math.floor(wire[wire_index])
+        set wire_index to wire_index + 1
+    end
+    expect wire[0] to be 0
+    expect wire[1] to be 1
+    expect wire[8] to be 0
+    expect wire[14] to be 10
+    expect wire[27] to be 1
     set arp to net_arp_packet.parse_arp(wire)
     expect arp.sender_mac to be [0, 1, 2, 3, 4, 5]
     expect arp.sender_ip to be [10, 0, 0, 2]
+    expect arp.sender_mac_text to be "00:01:02:03:04:05"
 end

@@ -259,12 +259,12 @@ test "slice3 parse_arp accepts minimum and maximum declared address lengths"
     expect parsed_max.sender_ip_text is nothing to be yes
 end
 
-test "slice3 parse_arp unwraps short non-classic ARP Ethernet frames"
+test "slice3 parse_ethernet decodes short non-classic ARP frames without auto-unwrap"
     import net_arp_packet
     set inner to [0, 1, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 1]
     set frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, inner)
     expect length(frame) to be 32
-    set parsed to net_arp_packet.parse_arp(frame)
+    set parsed to net_arp_packet.parse_ethernet(frame).arp
     expect parsed.hardware_length to be 1
     expect parsed.protocol_length to be 4
     expect parsed.sender_mac to be [7]
@@ -275,11 +275,21 @@ test "slice3 parse_arp unwraps short non-classic ARP Ethernet frames"
 
     set padded to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 32821, payload: inner, min_length: 60})
     expect length(padded) to be 60
-    set padded_parsed to net_arp_packet.parse_arp(padded)
+    set padded_frame to net_arp_packet.parse_ethernet(padded)
+    set padded_parsed to padded_frame.arp
     expect padded_parsed.required_length to be 18
-    expect padded_parsed.packet_length to be 46
-    expect padded_parsed.padding_length to be 28
+    expect padded_parsed.packet_length to be 18
+    expect padded_parsed.padding_length to be 0
     expect padded_parsed.sender_ip_text to be "10.0.0.2"
+    expect padded_frame.padding_length to be 28
+
+    set caught to no
+    try
+        net_arp_packet.parse_arp(frame)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
 test "slice3 Ethernet size classification uses the 60-byte FCS-less minimum"

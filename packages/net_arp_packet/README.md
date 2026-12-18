@@ -25,9 +25,9 @@ Parses a 14-byte Ethernet II header and, for EtherType `0x0806` (ARP) or
 `has_padding`.
 
 Frames shorter than 14 bytes raise a `truncated Ethernet header` error. ARP or
-RARP frames whose payload is shorter than 28 bytes raise a distinct
-`truncated ARP payload` error. Frames between 42 and 59 bytes are accepted and
-marked `undersized`; frames at least 60 bytes are full-size.
+RARP payloads use the same declared address-length rules as `parse_arp`, so
+frames with non-classic `hlen`/`plen` (1..64) are accepted when structurally
+complete. Frames shorter than 60 bytes are accepted and marked `undersized`.
 
 ```redblue
 set frame to net_arp_packet.parse_ethernet(wire)
@@ -43,8 +43,8 @@ Parses an ARP or RARP packet. The result includes `hardware_type`,
 short RFC 826 aliases `sha`, `spa`, `tha`, and `tpa` plus Scapy-style `hwsrc`,
 `psrc`, `hwdst`, and `pdst`. Text renderings are available as
 `sender_mac_text`, `sender_ip_text`, `target_mac_text`, and `target_ip_text`.
-When the input is a complete Ethernet ARP frame, `parse_arp` detects the frame
-wrapper and parses the inner ARP packet.
+`parse_arp` parses raw ARP/RARP bytes only and never guesses or strips an
+Ethernet header; use `parse_ethernet` for Ethernet frames.
 
 The parser derives the required packet length from the declared hardware and
 protocol address lengths, rejects zero or oversized lengths, and reports bytes
@@ -117,10 +117,13 @@ IPv4 values directly. Invalid input returns `no`.
 
 ### `checksum_valid(value)`
 
-ARP and Ethernet II frames have no checksum field, so a valid ARP packet or ARP
-frame returns `yes`. If the Ethernet payload is IPv4 (`0x0800`), the IPv4
-header checksum is validated. A two-argument form accepts an expected 16-bit
-Internet checksum for a raw byte block.
+ARP and Ethernet II frames have no checksum field, so a structurally valid ARP
+packet or ARP frame returns `yes`. If the Ethernet payload is IPv4 (`0x0800`),
+the IPv4 header checksum is validated. IPv6 (`0x86DD`) requires a complete
+40-byte IPv6 header with version 6 and a payload length that fits the frame.
+Invalid byte lists, malformed records, and oversized inputs return `no` rather
+than raising. A two-argument form accepts an expected 16-bit Internet checksum
+for a raw byte block.
 
 ### Formatting helpers
 
@@ -181,18 +184,22 @@ The Slice 3 suite adds defence-in-depth for hostile text and boundary inputs:
   300 corrupted frames and 100 random text/list builds without relying on any
   external randomness source.
 
-The edge hardening suite closes remaining gaps around non-classic address
-lengths inside Ethernet frames:
+The edge hardening suite covers non-classic address lengths inside Ethernet
+frames, builder payload budgets, and numeric pad flags.
 
-- `checksum_valid` and `is_gratuitous_arp` now recognise short and padded
-  ARP/RARP Ethernet frames whose declared hardware length is not 6, including
-  frames shorter than the classic 42-byte IPv4 ARP frame. `parse_ethernet`
-  still rejects such frames because Ethernet II ARP emission uses the classic
-  6/4 form, while `parse_arp` continues to unwrap them.
-- `build_ethernet` enforces the 65535-byte frame budget for the payload itself,
-  so wrapping an oversized payload fails even when no padding is requested.
-- Numeric `pad` flags, odd-length one's-complement checksum operands, empty
-  checksum blocks, and integral-float address lists are covered directly.
+The Slice 5 adversarial suite closes the remaining review findings:
+
+- All byte-container conversions enforce the 65535-byte frame cap before
+  copying, preventing unbounded work on oversized lists or text.
+- `parse_arp` no longer performs ambiguous Ethernet/ARP auto-unwrapping;
+  `parse_ethernet` owns frame decoding and `parse_arp` always parses raw ARP.
+- Validators are total: malformed types, invalid byte values, oversized inputs,
+  and truncated frames return `no` instead of raising. Short garbage blocks are
+  no longer accepted as valid checksum telemetry.
+- IPv6 validation checks the 40-byte header, version nibble, and declared
+  payload length. Truncated ARP frames and overclaiming IPv6 lengths fail.
+- `parse_ethernet` and `parse_arp` share one declared address-length contract
+  (1..64) for ARP/RARP payloads.
 
 ## Tests
 
@@ -205,6 +212,9 @@ rb test tests/net_arp_packet_hardening_test.rbl
 rb test tests/net_arp_packet_hardening2_test.rbl
 rb test tests/net_arp_packet_slice3_hardening_test.rbl
 rb test tests/net_arp_packet_edge_hardening_test.rbl
+rb test tests/net_arp_packet_spec_compliance_test.rbl
+rb test tests/net_arp_packet_slice4_hardening_test.rbl
+rb test tests/net_arp_packet_slice5_adversarial_test.rbl
 ```
 
 ## Attribution

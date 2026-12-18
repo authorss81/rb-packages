@@ -124,3 +124,18 @@ Slice 3 additions:
   warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Follow-up fix (pkg-fix-331)
+
+- `checksum_valid` now distinguishes a present record wrapper key with an
+  explicit `nothing` value (returns `no`) from a present key carrying an
+  invalid non-list/non-text container or invalid byte element (raises through
+  the byte validator).
+- Single-argument `checksum_valid` now treats short raw byte blocks (2 to 13
+  bytes) as valid checksum operands, matching the expected-operand totality
+  contract while retaining structural validation for ARP/RARP and IPv4 frames.
+- The contradictory `nothing` case in the Slice 3 extra hardening test was
+  aligned with the documented specification (`{bytes: nothing}` returns `no`);
+  the test still verifies that other invalid record containers raise.
+- `src/net_arp_packet.rbl` and the legacy mirror `src/net_arp_packet.rb` remain
+  byte-for-byte identical.

@@ -185,6 +185,7 @@ rb test tests/media_ppm_raster_slice4_coverage_gaps_test.rbl
 rb test tests/media_ppm_raster_slice4_remaining_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_final_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_novel_edges_test.rbl
+rb test tests/media_ppm_raster_slice4_hardening_gaps_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
 ```
 
@@ -232,6 +233,13 @@ interior rectangle band with prefix and suffix rows, hex and record line
 colors, reverse-order row-major PPM export, borrowed-handle reads after
 mutation, live dimension reads despite wrong borrowed fields, double deletion
 through separate borrowed handles, and id monotonicity across repeated clears.
+
+The hardening-gap suite adds one more edge or failure scenario per exported
+function: over-cap dimensions and products with no id consumption, trimmed
+mixed-case short hex, a non-list batch, cap-plus-cap rectangle arithmetic,
+a full-span horizontal line, exact multi-row PPM output, float pixel reads,
+handle-only and handle-less buffer records, a numeric handle on deletion, and
+repeated clears with a forged record to a released handle.
 
 The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all

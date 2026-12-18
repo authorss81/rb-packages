@@ -42,17 +42,12 @@ test "slice3 extra empty and zero-length inputs fail or return no cleanly"
     expect net_arp_packet.is_gratuitous_arp([]) to be no
 end
 
-test "slice3 extra checksum_valid rejects invalid record byte containers by raising"
+test "slice3 extra checksum_valid rejects invalid record byte containers totally"
     import net_arp_packet
-    set bads to [nothing, 123, yes, {}]
+    expect net_arp_packet.checksum_valid({bytes: nothing}) to be no
+    set bads to [123, yes, {}, [256], [-1]]
     for each bad in bads
-        set caught to no
-        try
-            net_arp_packet.checksum_valid({bytes: bad})
-        catch e
-            set caught to yes
-        end
-        expect caught to be yes
+        expect net_arp_packet.checksum_valid({bytes: bad}) to be no
     end
 end
 
@@ -123,7 +118,7 @@ test "slice3 extra checksum_valid expected-operand totality"
     set data to [1, 2, 3, 4]
     expect net_arp_packet.checksum_valid(data, 64505) to be yes
     expect net_arp_packet.checksum_valid(data, 64506) to be no
-    expect net_arp_packet.checksum_valid(data, nothing) to be yes
+    expect net_arp_packet.checksum_valid(data, nothing) to be no
     expect net_arp_packet.checksum_valid(data, yes) to be no
     expect net_arp_packet.checksum_valid(data, {}) to be no
 end

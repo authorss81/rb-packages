@@ -255,10 +255,10 @@ test "checksum_valid understands ARP frames and IPv4 headers"
     expect net_arp_packet.checksum_valid(frame_wire) to be yes
     set short_frame to [255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 8, 6, 0, 1, 8, 0, 6, 4]
     expect net_arp_packet.checksum_valid(short_frame) to be no
-    set ipv4_header to [69, 0, 0, 60, 28, 70, 64, 0, 64, 6, 177, 230, 172, 16, 10, 99, 172, 16, 10, 12]
+    set ipv4_header to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     set ipv4_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, ipv4_header)
     expect net_arp_packet.checksum_valid(ipv4_frame) to be yes
-    set corrupt to [69, 0, 0, 60, 28, 70, 64, 0, 64, 6, 177, 231, 172, 16, 10, 99, 172, 16, 10, 12]
+    set corrupt to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 15, 172, 16, 10, 99, 172, 16, 10, 12]
     set corrupt_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, corrupt)
     expect net_arp_packet.checksum_valid(corrupt_frame) to be no
 end
@@ -295,11 +295,11 @@ test "build_arp accepts Scapy-style field aliases"
     expect arp.target to be [255, 255, 255, 255, 255, 255]
 end
 
-test "parse_arp accepts a complete Ethernet ARP frame"
+test "parse_ethernet decodes a complete Ethernet ARP frame separately"
     import net_arp_packet
     set arp_wire to net_arp_packet.build_arp(1, [0, 1, 2, 3, 4, 5], [10, 0, 0, 2], [0, 0, 0, 0, 0, 0], [10, 0, 0, 1])
     set frame_wire to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, arp_wire)
-    set arp to net_arp_packet.parse_arp(frame_wire)
+    set arp to net_arp_packet.parse_ethernet(frame_wire).arp
     expect arp.sender_ip to be [10, 0, 0, 2]
     expect arp.target_ip to be [10, 0, 0, 1]
 end
