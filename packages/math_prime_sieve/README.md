@@ -131,6 +131,7 @@ rb test tests/math_prime_sieve_slice3_closure_test.rbl
 rb test tests/math_prime_sieve_slice3_autoremediation_test.rbl
 rb test tests/math_prime_sieve_slice3_finalization_test.rbl
 rb test tests/math_prime_sieve_slice3_conformance_test.rbl
+rb test tests/math_prime_sieve_slice2_gap_hardening_test.rbl
 ```
 
 The canonical `.rbl` suites mirror the original `.rb` suites, which remain
@@ -161,7 +162,11 @@ neighbours, and cross-boundary three-prime products. The finalization suite
 cross-checks the documented sieve cap and count totals, pins down the modular
 add/multiply/power/GCD identities used by Miller-Rabin and rho, and verifies
 prime-square factorization and successor behavior around the one-million
-boundary. The conformance suite cross-checks `nth_prime`, `count_primes`, and
+boundary. The gap-hardening suite adds whole-float arguments at the documented
+caps and the safe-integer ceiling, negative-zero handling, the exact lower
+`is_twin_prime` safe boundary, factorization of the largest safe prime, and a
+dense sieve/count/nth-prime cross-check at 200,000. The conformance suite
+cross-checks `nth_prime`, `count_primes`, and
 the sieve by position, proves `next_prime` is the minimal successor across a
 contiguous range, and factors the repunit and cross-boundary perfect-power
 families with exact product reconstruction. Regression coverage
