@@ -27,8 +27,11 @@ test "edge: empty pairs score one and one-sided pairs score zero"
     expect J.jaro("", "a") to be 0
     expect J.jaro_winkler("a", "") to be 0
     expect J.jaro_winkler_with_scaling("", "a", 0.25) to be 0
-    expect J.jaro_is_match("a", "", 0) to be yes
+    expect J.jaro_is_match("a", "", 0.000001) to be no
     expect J.jaro_is_match("", "a", 0.000001) to be no
+    expect J.jaro_is_match("a", "", 0) to be yes
+    expect J.jaro_is_match("", "a", 0) to be yes
+    expect J.jaro_is_match("a", "b", 0) to be yes
 end
 
 test "edge: no shared characters score zero"
@@ -149,16 +152,22 @@ test "edge: Unicode scores stay symmetric and bounded"
     import data_jaro_winkler to J
 
     set djw_edge_pairs to [["日本語", "日本人"], ["café", "cafe"], ["😀😁", "😁😀"], ["e\u0301", "é"], ["👨‍👩‍👧‍👦", "👨‍👩‍👧"]]
+    set djw_edge_expected_j to [0.7777777777777777, 0.8333333333333334, 0.0, 0.0, 0.9047619047619048]
+    set djw_edge_expected_jw to [0.8222222222222222, 0.8833333333333334, 0.0, 0.0, 0.9428571428571428]
+    set djw_edge_index to 0
     for each djw_edge_pair in djw_edge_pairs
         set djw_edge_a to djw_edge_pair[0]
         set djw_edge_b to djw_edge_pair[1]
         set djw_edge_j to J.jaro(djw_edge_a, djw_edge_b)
         set djw_edge_jw to J.jaro_winkler(djw_edge_a, djw_edge_b)
+        expect math.abs(djw_edge_j - djw_edge_expected_j[djw_edge_index]) < 0.000000001 to be yes
+        expect math.abs(djw_edge_jw - djw_edge_expected_jw[djw_edge_index]) < 0.000000001 to be yes
         expect djw_edge_j >= 0 to be yes
         expect djw_edge_j <= 1 to be yes
         expect djw_edge_jw >= djw_edge_j to be yes
         expect djw_edge_jw <= 1 to be yes
         expect djw_edge_j to be J.jaro(djw_edge_b, djw_edge_a)
         expect djw_edge_jw to be J.jaro_winkler(djw_edge_b, djw_edge_a)
+        set djw_edge_index to djw_edge_index + 1
     end
 end

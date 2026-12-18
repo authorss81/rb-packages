@@ -6,6 +6,11 @@
 // first four matching code points and the scaling factor is restricted to
 // 0..=0.25 so the boosted score can never exceed 1.
 //
+// Every input is validated and capped at DJW_MAX_TEXT_LENGTH code points before
+// any equality, empty-side, or decoding path runs. There is no operand swapping:
+// scores are computed in the caller's argument order, matching the natural
+// convention of strsim-rs. The metric is symmetric for the supported matcher.
+//
 // The Jaro matching and transposition conventions follow strsim-rs (MIT),
 // including flooring the half-transposition count after division. This package
 // intentionally diverges from Apache Commons Text by boosting only when the
@@ -15,9 +20,12 @@
 // FFI, native extension, or host process.
 
 module data_jaro_winkler
+    // The single authoritative per-input code-point cap. It is checked for
+    // both operands before equality, empty-side, or UTF-8 decoding work.
     constant DJW_MAX_TEXT_LENGTH to 4096
-    // Conservative product-of-lengths cap, not a count of the linear matching work.
-    constant DJW_MAX_COMPARISON_CELLS to 1000000
+    // Internal decoder memory bound: 4096 code points * at most 4 UTF-8 bytes.
+    constant DJW_MAX_DECODED_BYTES to 16384
+    constant DJW_MAX_FINITE to 1.7976931348623157e308
     constant DJW_MAX_PREFIX to 4
     constant DJW_DEFAULT_SCALING to 0.1
     constant DJW_MAX_SCALING to 0.25
@@ -25,8 +33,13 @@ module data_jaro_winkler
     constant DJW_DEFAULT_THRESHOLD to 0.7
 
     to _djw_fail(reason)
-        assert(no, "data_jaro_winkler: " + reason)
-        give back nothing
+        // Unconditional fail-closed abort. Indexing an empty list raises a
+        // catchable runtime failure in every runtime configuration, so a
+        // rejected path can never return a fallback value even if assertion
+        // checks are compiled out or disabled. The reason parameter documents
+        // each rejection call site; no assert-based guard is used.
+        set djw_fail_impossible to [][0]
+        give back djw_fail_impossible
     end
 
     to _djw_text(value, label)
@@ -36,13 +49,37 @@ module data_jaro_winkler
         give back value
     end
 
-    to _djw_codepoints(value)
-        set djw_cp_bytes to bytes.from_text(value)
+    to _djw_byte(value)
+        if not is_number(value) then
+            _djw_fail("input is not valid UTF-8")
+        end
+        if value != math.floor(value) then
+            _djw_fail("input is not valid UTF-8")
+        end
+        if value < 0 or value > 255 then
+            _djw_fail("input is not valid UTF-8")
+        end
+        give back value
+    end
+
+    to _djw_decode_bytes(djw_bytes)
+        if not is_list(djw_bytes) then
+            _djw_fail("decoder input must be a byte list")
+        end
+        if length(djw_bytes) > DJW_MAX_DECODED_BYTES then
+            _djw_fail("input exceeds the maximum decoded byte length")
+        end
         set djw_cp_result to []
         set djw_cp_index to 0
-        set djw_cp_total to length(djw_cp_bytes)
+        set djw_cp_total to length(djw_bytes)
         while djw_cp_index < djw_cp_total
-            set djw_cp_b0 to djw_cp_bytes[djw_cp_index]
+            // The single authoritative code-point cap is also enforced here so
+            // direct calls to the exported decoder cannot accept more than
+            // DJW_MAX_TEXT_LENGTH code points regardless of byte length.
+            if length(djw_cp_result) >= DJW_MAX_TEXT_LENGTH then
+                _djw_fail("input exceeds the maximum codepoint length")
+            end
+            set djw_cp_b0 to _djw_byte(djw_bytes[djw_cp_index])
             if djw_cp_b0 < 128 then
                 append("djw_cp_result", djw_cp_b0)
                 set djw_cp_index to djw_cp_index + 1
@@ -52,7 +89,7 @@ module data_jaro_winkler
                 if djw_cp_index + 1 >= djw_cp_total then
                     _djw_fail("input is not valid UTF-8")
                 end
-                set djw_cp_b1 to djw_cp_bytes[djw_cp_index + 1]
+                set djw_cp_b1 to _djw_byte(djw_bytes[djw_cp_index + 1])
                 if djw_cp_b1 < 128 or djw_cp_b1 > 191 then
                     _djw_fail("input is not valid UTF-8")
                 end
@@ -62,15 +99,15 @@ module data_jaro_winkler
                 if djw_cp_index + 2 >= djw_cp_total then
                     _djw_fail("input is not valid UTF-8")
                 end
-                set djw_cp_b1 to djw_cp_bytes[djw_cp_index + 1]
-                set djw_cp_b2 to djw_cp_bytes[djw_cp_index + 2]
+                set djw_cp_b1 to _djw_byte(djw_bytes[djw_cp_index + 1])
+                set djw_cp_b2 to _djw_byte(djw_bytes[djw_cp_index + 2])
                 if djw_cp_b1 < 128 or djw_cp_b1 > 191 or djw_cp_b2 < 128 or djw_cp_b2 > 191 then
                     _djw_fail("input is not valid UTF-8")
                 end
-                if djw_cp_b0 is 224 and djw_cp_b1 < 160 then
+                if djw_cp_b0 == 224 and djw_cp_b1 < 160 then
                     _djw_fail("input is not valid UTF-8")
                 end
-                if djw_cp_b0 is 237 and djw_cp_b1 > 159 then
+                if djw_cp_b0 == 237 and djw_cp_b1 > 159 then
                     _djw_fail("input is not valid UTF-8")
                 end
                 append("djw_cp_result", (djw_cp_b0 - 224) * 4096 + (djw_cp_b1 - 128) * 64 + (djw_cp_b2 - 128))
@@ -79,16 +116,16 @@ module data_jaro_winkler
                 if djw_cp_index + 3 >= djw_cp_total then
                     _djw_fail("input is not valid UTF-8")
                 end
-                set djw_cp_b1 to djw_cp_bytes[djw_cp_index + 1]
-                set djw_cp_b2 to djw_cp_bytes[djw_cp_index + 2]
-                set djw_cp_b3 to djw_cp_bytes[djw_cp_index + 3]
+                set djw_cp_b1 to _djw_byte(djw_bytes[djw_cp_index + 1])
+                set djw_cp_b2 to _djw_byte(djw_bytes[djw_cp_index + 2])
+                set djw_cp_b3 to _djw_byte(djw_bytes[djw_cp_index + 3])
                 if djw_cp_b1 < 128 or djw_cp_b1 > 191 or djw_cp_b2 < 128 or djw_cp_b2 > 191 or djw_cp_b3 < 128 or djw_cp_b3 > 191 then
                     _djw_fail("input is not valid UTF-8")
                 end
-                if djw_cp_b0 is 240 and djw_cp_b1 < 144 then
+                if djw_cp_b0 == 240 and djw_cp_b1 < 144 then
                     _djw_fail("input is not valid UTF-8")
                 end
-                if djw_cp_b0 is 244 and djw_cp_b1 > 143 then
+                if djw_cp_b0 == 244 and djw_cp_b1 > 143 then
                     _djw_fail("input is not valid UTF-8")
                 end
                 append("djw_cp_result", (djw_cp_b0 - 240) * 262144 + (djw_cp_b1 - 128) * 4096 + (djw_cp_b2 - 128) * 64 + (djw_cp_b3 - 128))
@@ -98,14 +135,16 @@ module data_jaro_winkler
         give back djw_cp_result
     end
 
+    to _djw_codepoints(value)
+        set djw_cp_bytes to bytes.from_text(value)
+        give back _djw_decode_bytes(djw_cp_bytes)
+    end
+
     to _djw_guard(first, second, operation)
         set djw_g_la to length(first)
         set djw_g_lb to length(second)
         if djw_g_la > DJW_MAX_TEXT_LENGTH or djw_g_lb > DJW_MAX_TEXT_LENGTH then
             _djw_fail(operation + " input must be at most " + to_text(DJW_MAX_TEXT_LENGTH) + " codepoints")
-        end
-        if djw_g_la * djw_g_lb > DJW_MAX_COMPARISON_CELLS then
-            _djw_fail(operation + " input requires more than " + to_text(DJW_MAX_COMPARISON_CELLS) + " comparison cells")
         end
         give back nothing
     end
@@ -133,21 +172,18 @@ module data_jaro_winkler
     to _djw_prepare(first, second, operation)
         set djw_p_a to _djw_text(first, "first")
         set djw_p_b to _djw_text(second, "second")
-        if djw_p_a is djw_p_b then
-            give back {first: [], second: [], equal: yes, empty: length(djw_p_a) is 0}
-        end
-        set djw_p_la to length(djw_p_a)
-        set djw_p_lb to length(djw_p_b)
-        if djw_p_la is 0 or djw_p_lb is 0 then
-            give back {first: [], second: [], equal: no, empty: yes}
-        end
+        // Single authoritative length cap runs before every fast path and
+        // before decoding or allocating code-point arrays.
         _djw_guard(djw_p_a, djw_p_b, operation)
+        // Decode and validate both operands before any equality or empty-side
+        // shortcut so malformed input can never bypass UTF-8 checks.
         set djw_p_cpa to _djw_codepoints(djw_p_a)
         set djw_p_cpb to _djw_codepoints(djw_p_b)
-        if _djw_compare(djw_p_cpa, djw_p_cpb) > 0 then
-            set djw_p_swap to djw_p_cpa
-            set djw_p_cpa to djw_p_cpb
-            set djw_p_cpb to djw_p_swap
+        if _djw_compare(djw_p_cpa, djw_p_cpb) == 0 then
+            give back {first: [], second: [], equal: yes, empty: length(djw_p_cpa) == 0}
+        end
+        if length(djw_p_cpa) == 0 or length(djw_p_cpb) == 0 then
+            give back {first: [], second: [], equal: no, empty: yes}
         end
         give back {first: djw_p_cpa, second: djw_p_cpb, equal: no, empty: no}
     end
@@ -172,76 +208,106 @@ module data_jaro_winkler
             set djw_j_window to 0
         end
 
-        set djw_j_positions to collections.defaultdict(0)
+        // Sort positions of both operands by (code point, index) so equal code
+        // points form contiguous groups with ascending indices. Matching for
+        // each code point is independent (a position in the second operand can
+        // only be claimed by the same code point), so a single cursor per group
+        // reproduces the traditional leftmost greedy match in O(n log n) time.
+        // This avoids per-character collections maps, whose copy-on-put cost
+        // is quadratic when built over thousands of distinct keys.
+        set djw_j_records_a to []
+        set djw_j_i to 0
+        while djw_j_i < djw_j_la
+            set djw_j_code to djw_j_cpa[djw_j_i]
+            append("djw_j_records_a", {code: djw_j_code, pos: djw_j_i, key: djw_j_code * DJW_MAX_TEXT_LENGTH + djw_j_i})
+            set djw_j_i to djw_j_i + 1
+        end
+        set djw_j_records_b to []
         set djw_j_j to 0
         while djw_j_j < djw_j_lb
             set djw_j_code to djw_j_cpb[djw_j_j]
-            set djw_j_list to collections.get(djw_j_positions, djw_j_code).value
-            if djw_j_list is 0 then
-                set djw_j_list to []
-            end
-            append("djw_j_list", djw_j_j)
-            set djw_j_positions to collections.put(djw_j_positions, djw_j_code, djw_j_list)
+            append("djw_j_records_b", {code: djw_j_code, pos: djw_j_j, key: djw_j_code * DJW_MAX_TEXT_LENGTH + djw_j_j})
             set djw_j_j to djw_j_j + 1
         end
+        set djw_j_records_a to sort(djw_j_records_a, "key")
+        set djw_j_records_b to sort(djw_j_records_b, "key")
 
-        set djw_j_cursors to collections.defaultdict(0)
-        set djw_j_used to collections.defaultdict(0)
         set djw_j_matched_a to []
+        set djw_j_matched_b to []
         set djw_j_matches to 0
-        set djw_j_i to 0
-        while djw_j_i < djw_j_la
-            set djw_j_start to djw_j_i - djw_j_window
-            if djw_j_start < 0 then
-                set djw_j_start to 0
-            end
-            set djw_j_stop to djw_j_i + djw_j_window + 1
-            if djw_j_stop > djw_j_lb then
-                set djw_j_stop to djw_j_lb
-            end
-            set djw_j_char to djw_j_cpa[djw_j_i]
-            set djw_j_list to collections.get(djw_j_positions, djw_j_char).value
-            if djw_j_list is not 0 then
-                set djw_j_cursor to collections.get(djw_j_cursors, djw_j_char).value
-                set djw_j_searching to yes
-                while djw_j_cursor < length(djw_j_list) and djw_j_searching is yes
-                    set djw_j_other to djw_j_list[djw_j_cursor]
-                    if djw_j_other < djw_j_start then
-                        set djw_j_cursor to djw_j_cursor + 1
-                    else if djw_j_other >= djw_j_stop then
-                        set djw_j_searching to no
-                    else if collections.get(djw_j_used, djw_j_other).value is 1 then
-                        set djw_j_cursor to djw_j_cursor + 1
+        set djw_j_ai to 0
+        set djw_j_bi to 0
+        while djw_j_ai < djw_j_la and djw_j_bi < djw_j_lb
+            set djw_j_code_a to djw_j_records_a[djw_j_ai].code
+            set djw_j_code_b to djw_j_records_b[djw_j_bi].code
+            if djw_j_code_a < djw_j_code_b then
+                set djw_j_ai to djw_j_ai + 1
+            else if djw_j_code_a > djw_j_code_b then
+                set djw_j_bi to djw_j_bi + 1
+            else
+                set djw_j_ai_end to djw_j_ai
+                set djw_j_scan_a to yes
+                while djw_j_ai_end < djw_j_la and djw_j_scan_a == yes
+                    if djw_j_records_a[djw_j_ai_end].code == djw_j_code_a then
+                        set djw_j_ai_end to djw_j_ai_end + 1
                     else
-                        set djw_j_used to collections.put(djw_j_used, djw_j_other, 1)
-                        append("djw_j_matched_a", djw_j_i)
-                        set djw_j_matches to djw_j_matches + 1
-                        set djw_j_cursor to djw_j_cursor + 1
-                        set djw_j_searching to no
+                        set djw_j_scan_a to no
                     end
                 end
-                set djw_j_cursors to collections.put(djw_j_cursors, djw_j_char, djw_j_cursor)
+                set djw_j_bi_end to djw_j_bi
+                set djw_j_scan_b to yes
+                while djw_j_bi_end < djw_j_lb and djw_j_scan_b == yes
+                    if djw_j_records_b[djw_j_bi_end].code == djw_j_code_b then
+                        set djw_j_bi_end to djw_j_bi_end + 1
+                    else
+                        set djw_j_scan_b to no
+                    end
+                end
+                set djw_j_cursor to djw_j_bi
+                set djw_j_k to djw_j_ai
+                while djw_j_k < djw_j_ai_end
+                    set djw_j_i to djw_j_records_a[djw_j_k].pos
+                    set djw_j_start to djw_j_i - djw_j_window
+                    if djw_j_start < 0 then
+                        set djw_j_start to 0
+                    end
+                    set djw_j_stop to djw_j_i + djw_j_window + 1
+                    if djw_j_stop > djw_j_lb then
+                        set djw_j_stop to djw_j_lb
+                    end
+                    set djw_j_advance to yes
+                    while djw_j_cursor < djw_j_bi_end and djw_j_advance == yes
+                        if djw_j_records_b[djw_j_cursor].pos < djw_j_start then
+                            set djw_j_cursor to djw_j_cursor + 1
+                        else
+                            set djw_j_advance to no
+                        end
+                    end
+                    if djw_j_cursor < djw_j_bi_end then
+                        if djw_j_records_b[djw_j_cursor].pos < djw_j_stop then
+                            append("djw_j_matched_a", djw_j_i)
+                            append("djw_j_matched_b", djw_j_records_b[djw_j_cursor].pos)
+                            set djw_j_matches to djw_j_matches + 1
+                            set djw_j_cursor to djw_j_cursor + 1
+                        end
+                    end
+                    set djw_j_k to djw_j_k + 1
+                end
+                set djw_j_ai to djw_j_ai_end
+                set djw_j_bi to djw_j_bi_end
             end
-            set djw_j_i to djw_j_i + 1
         end
 
-        if djw_j_matches is 0 then
+        if djw_j_matches == 0 then
             give back 0.0
         end
 
-        set djw_j_matched_b to []
-        set djw_j_j to 0
-        while djw_j_j < djw_j_lb
-            if collections.get(djw_j_used, djw_j_j).value is 1 then
-                append("djw_j_matched_b", djw_j_j)
-            end
-            set djw_j_j to djw_j_j + 1
-        end
-
+        set djw_j_matched_a to sort(djw_j_matched_a)
+        set djw_j_matched_b to sort(djw_j_matched_b)
         set djw_j_transpositions to 0
         set djw_j_index to 0
         while djw_j_index < djw_j_matches
-            if djw_j_cpa[djw_j_matched_a[djw_j_index]] is not djw_j_cpb[djw_j_matched_b[djw_j_index]] then
+            if djw_j_cpa[djw_j_matched_a[djw_j_index]] != djw_j_cpb[djw_j_matched_b[djw_j_index]] then
                 set djw_j_transpositions to djw_j_transpositions + 1
             end
             set djw_j_index to djw_j_index + 1
@@ -265,14 +331,14 @@ module data_jaro_winkler
         if not is_number(value) then
             _djw_fail("prefix length must be a number")
         end
-        if value is not value or value - value is not 0 then
+        if not (value >= -DJW_MAX_FINITE) or not (value <= DJW_MAX_FINITE) then
             _djw_fail("prefix length must be a finite number")
-        end
-        if value is not math.floor(value) then
-            _djw_fail("prefix length must be a whole number")
         end
         if value < 0 then
             _djw_fail("prefix length must not be negative")
+        end
+        if value != math.floor(value) then
+            _djw_fail("prefix length must be a whole number")
         end
         if value > DJW_MAX_PREFIX then
             set value to DJW_MAX_PREFIX
@@ -287,11 +353,8 @@ module data_jaro_winkler
         if not is_number(value) then
             _djw_fail("scaling must be a number")
         end
-        if value is not value or value - value is not 0 then
-            _djw_fail("scaling must be a finite number")
-        end
-        if value < 0 or value > DJW_MAX_SCALING then
-            _djw_fail("scaling must be between 0 and 0.25")
+        if not (value >= 0) or not (value <= DJW_MAX_SCALING) then
+            _djw_fail("scaling must be a finite number between 0 and 0.25")
         end
         give back value
     end
@@ -303,11 +366,8 @@ module data_jaro_winkler
         if not is_number(value) then
             _djw_fail("threshold must be a number")
         end
-        if value is not value or value - value is not 0 then
-            _djw_fail("threshold must be a finite number")
-        end
-        if value < 0 or value > 1 then
-            _djw_fail("threshold must be between 0 and 1")
+        if not (value >= 0) or not (value <= 1) then
+            _djw_fail("threshold must be a finite number between 0 and 1")
         end
         give back value
     end
@@ -319,12 +379,27 @@ module data_jaro_winkler
         end
         set djw_pl_index to 0
         while djw_pl_index < djw_pl_max and djw_pl_index < length(first) and djw_pl_index < length(second)
-            if first[djw_pl_index] is not second[djw_pl_index] then
+            if first[djw_pl_index] != second[djw_pl_index] then
                 give back djw_pl_index
             end
             set djw_pl_index to djw_pl_index + 1
         end
         give back djw_pl_index
+    end
+
+    to _djw_winkler_from_base(prepared, base, prefix_limit, scaling)
+        if base <= DJW_BOOST_THRESHOLD then
+            give back base
+        end
+        set djw_w_prefix to _djw_prefix_length(prepared.first, prepared.second, prefix_limit)
+        set djw_w_score to base + djw_w_prefix * scaling * (1 - base)
+        if djw_w_score < 0.0 then
+            set djw_w_score to 0.0
+        end
+        if djw_w_score > 1.0 then
+            set djw_w_score to 1.0
+        end
+        give back djw_w_score
     end
 
     to _djw_winkler_prepared(prepared, prefix_limit, scaling)
@@ -335,18 +410,31 @@ module data_jaro_winkler
             give back 0.0
         end
         set djw_w_base to _djw_jaro_prepared(prepared)
-        if djw_w_base <= DJW_BOOST_THRESHOLD then
-            give back djw_w_base
+        give back _djw_winkler_from_base(prepared, djw_w_base, prefix_limit, scaling)
+    end
+
+    to _djw_is_match_prepared(prepared, threshold, prefix_limit, scaling)
+        if prepared.equal then
+            give back yes
         end
-        set djw_w_prefix to _djw_prefix_length(prepared.first, prepared.second, prefix_limit)
-        set djw_w_score to djw_w_base + djw_w_prefix * scaling * (1 - djw_w_base)
-        if djw_w_score < 0.0 then
-            set djw_w_score to 0.0
+        if prepared.empty then
+            if threshold <= 0 then
+                give back yes
+            end
+            give back no
         end
-        if djw_w_score > 1.0 then
-            set djw_w_score to 1.0
+        set djw_im_base to _djw_jaro_prepared(prepared)
+        if djw_im_base >= threshold then
+            give back yes
         end
-        give back djw_w_score
+        if djw_im_base <= DJW_BOOST_THRESHOLD then
+            give back no
+        end
+        set djw_im_score to _djw_winkler_from_base(prepared, djw_im_base, prefix_limit, scaling)
+        if djw_im_score >= threshold then
+            give back yes
+        end
+        give back no
     end
 
     to jaro(first, second)
@@ -369,12 +457,26 @@ module data_jaro_winkler
 
     to jaro_is_match(first, second, threshold)
         set djw_im_threshold to _djw_threshold(threshold)
-        set djw_im_score to _djw_winkler_prepared(_djw_prepare(first, second, "jaro_is_match"), DJW_MAX_PREFIX, DJW_DEFAULT_SCALING)
-        if djw_im_score >= djw_im_threshold then
-            give back yes
-        end
-        give back no
+        set djw_im_prepared to _djw_prepare(first, second, "jaro_is_match")
+        give back _djw_is_match_prepared(djw_im_prepared, djw_im_threshold, DJW_MAX_PREFIX, DJW_DEFAULT_SCALING)
     end
 
-    export jaro, jaro_winkler, jaro_winkler_with_prefix, jaro_winkler_with_scaling, jaro_is_match
+    to jaro_is_match_with_prefix(first, second, prefix_length, threshold)
+        set djw_imp_limit to _djw_prefix_limit(prefix_length)
+        set djw_imp_threshold to _djw_threshold(threshold)
+        set djw_imp_prepared to _djw_prepare(first, second, "jaro_is_match_with_prefix")
+        give back _djw_is_match_prepared(djw_imp_prepared, djw_imp_threshold, djw_imp_limit, DJW_DEFAULT_SCALING)
+    end
+
+    to jaro_is_match_with_scaling(first, second, scaling, threshold)
+        set djw_ims_scaling to _djw_scaling(scaling)
+        set djw_ims_threshold to _djw_threshold(threshold)
+        set djw_ims_prepared to _djw_prepare(first, second, "jaro_is_match_with_scaling")
+        give back _djw_is_match_prepared(djw_ims_prepared, djw_ims_threshold, DJW_MAX_PREFIX, djw_ims_scaling)
+    end
+
+    // Exported for direct byte-level decoder tests; not part of the documented
+    // public API. The public functions validate UTF-8 through this helper, and
+    // the helper enforces both the byte and the authoritative code-point cap.
+    export jaro, jaro_winkler, jaro_winkler_with_prefix, jaro_winkler_with_scaling, jaro_is_match, jaro_is_match_with_prefix, jaro_is_match_with_scaling, _djw_decode_bytes
 end

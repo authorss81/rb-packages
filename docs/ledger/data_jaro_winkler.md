@@ -26,13 +26,15 @@ cap of four, scaling `0.1`, and threshold `0.7` respectively.
   continuation-byte, overlong, surrogate, and maximum-code-point bounds so it
   cannot read past the buffer or score malformed byte sequences if the runtime
   UTF-8 invariant ever loosens.
-- Public similarity functions canonicalize the operand order with a
-  code-point lexicographic comparison before scoring. Both argument orders
-  therefore run the identical computation, which makes symmetry exact rather
-  than approximate.
-- Matching uses the conventional Jaro window of `floor(max(length) / 2) - 1`,
-  clamped to zero, with per-position matched flags stored in sparse
-  `collections.defaultdict` maps.
+- Public similarity functions score in the caller's argument order; the
+  matcher is symmetric because matching depends only on equal code points and
+  the symmetric window `floor(max(length) / 2) - 1`.
+- Matching uses the conventional Jaro window `floor(max(length) / 2) - 1`,
+  clamped to zero. Positions of each operand are sorted by
+  `(code point, index)`, then each code-point group is matched with a single
+  cursor. This reproduces the leftmost greedy match in `O(n log n)` time and
+  avoids `collections` copy-on-put maps, which became quadratic on max-cap
+  4096-code-point adversarial inputs.
 - Transpositions are counted over the ordered matched subsequences and floored
   after division by two, matching strsim-rs. Apache Commons Text instead keeps
   the fractional half-transposition count.
@@ -50,11 +52,9 @@ cap of four, scaling `0.1`, and threshold `0.7` respectively.
 - `jaro_is_match` compares `jaro_winkler(first, second) >= threshold`
   inclusively. The name is historical; it scores Jaro-Winkler, not plain Jaro.
   Thresholds outside `0..=1` raise catchable package errors.
-- Non-identical inputs longer than 4096 code points, or whose code-point
-  product exceeds 1000000 comparison cells, raise catchable package errors.
-  The product is a conservative input cap, not a count of the actual linear
-  matching work. Identical inputs and pairs with one empty side are decided
-  before those size guards.
+- Inputs longer than 4096 code points raise catchable package errors. The
+  authoritative per-input cap runs before every equality, empty-side, or UTF-8
+  decoding path. There is no separate code-point product cap.
 
 ## Verification
 
@@ -90,7 +90,21 @@ cap of four, scaling `0.1`, and threshold `0.7` respectively.
   `banana`/`ananas`, `lexical`/`lexicality`, `test`/`tset`,
   `abcdef`/`badcfe`, `abcd`/`dcba`), plus symmetry, bounds, and inclusive
   threshold checks over those pairs.
-- `bash ops-core/verify.sh data_jaro_winkler target-repo`: exit 0 (6 test files).
-- `rb lint` passes for the source and all test files.
+- `tests/data_jaro_winkler_gap_test.rbl` (10 tests) and
+  `tests/data_jaro_winkler_final_gap_test.rbl` (5 tests): per-function gap
+  coverage for zero-width windows, strict 0.7 boost boundary, prefix clamping,
+  boolean/list option rejection, and zero-threshold matching.
+- `tests/data_jaro_winkler_review_hardening_test.rbl` (7 tests) and
+  `tests/data_jaro_winkler_final_hardening_test.rbl` (5 tests): malformed UTF-8
+  rejection, WTF-8/surrogate checks, memory and length caps, value equality,
+  max-cap adversarial timing (`< 5s`, now ~1.6s for the file after replacing
+  quadratic `collections.put` loops with sorted group matching), and generated
+  symmetry/range sweeps.
+- `tests/data_jaro_winkler_resumed_gap_test.rbl` (5 tests): additional distinct
+  per-function cases for repeated-character Jaro matching, suffix-only
+  non-boosting, whole-zero prefix/scaling, inclusive plain-Jaro threshold
+  matching, and boolean/record option rejection.
+- `bash ops-core/verify.sh data_jaro_winkler target-repo`: exit 0 (11 test
+  files, 89 tests total).
 
 No `[BLOCKED_BY_CORE]` findings.

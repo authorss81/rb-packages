@@ -97,7 +97,7 @@ test "acceptance: threshold boundary is inclusive in both directions"
     expect J.jaro_is_match("MARTHA", "MARHTA", acc_score) to be yes
     expect J.jaro_is_match("MARTHA", "MARHTA", acc_score - 0.000000001) to be yes
     expect J.jaro_is_match("MARTHA", "MARHTA", acc_score + 0.000000001) to be no
-    expect J.jaro_is_match("MARTHA", "MARHTA", 0) to be yes
+    expect J.jaro_is_match("MARTHA", "MARHTA", 0.000001) to be yes
     expect J.jaro_is_match("MARTHA", "MARHTA", 1) to be no
     expect J.jaro_is_match("same", "same", 1) to be yes
 
@@ -113,8 +113,21 @@ test "acceptance: threshold boundary is inclusive in both directions"
     catch problem
         set acc_bad_high to yes
     end
+    expect J.jaro_is_match("MARTHA", "MARHTA", 0) to be yes
+    expect J.jaro_is_match("a", "", 0) to be yes
     expect acc_bad_low to be yes
     expect acc_bad_high to be yes
+end
+
+test "acceptance: custom-prefix and custom-scaling match helpers"
+    import data_jaro_winkler to J
+
+    set acc_custom_p3 to J.jaro_winkler_with_prefix("abcdefgh", "abcdefgX", 3)
+    set acc_custom_s05 to J.jaro_winkler_with_scaling("abcdefgh", "abcdefgX", 0.05)
+    expect J.jaro_is_match_with_prefix("abcdefgh", "abcdefgX", 3, acc_custom_p3) to be yes
+    expect J.jaro_is_match_with_prefix("abcdefgh", "abcdefgX", 3, acc_custom_p3 + 0.000001) to be no
+    expect J.jaro_is_match_with_scaling("abcdefgh", "abcdefgX", 0.05, acc_custom_s05) to be yes
+    expect J.jaro_is_match_with_scaling("abcdefgh", "abcdefgX", 0.05, acc_custom_s05 + 0.000001) to be no
 end
 
 test "acceptance: Unicode scores stay symmetric bounded and panic-free"

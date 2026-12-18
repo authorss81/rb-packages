@@ -123,12 +123,11 @@ The following conditions raise a catchable Redblue runtime error:
 - a negative or fractional `prefix_length`
 - a `scaling` outside `0..=0.25`
 - a `threshold` outside `0..=1`
-- a non-identical input longer than 4096 code points
-- a non-identical pair whose code-point product exceeds 1000000 comparison
-  cells
+- an input longer than 4096 code points
 
-Identical inputs, including identical inputs above the size caps, and pairs
-with one empty side are decided before the size guards run.
+The per-input code-point length guard runs before equality, empty-side, or
+UTF-8 decoding fast paths, so every entry point validates and bounds both
+operands consistently.
 
 ```redblue
 set caught to no
@@ -150,4 +149,10 @@ rb test tests/data_jaro_winkler_hardening_test.rb
 rb test tests/data_jaro_winkler_edge_test.rbl
 rb test tests/data_jaro_winkler_realworld_test.rbl
 rb test tests/data_jaro_winkler_acceptance_test.rbl
+rb test tests/data_jaro_winkler_reference_test.rbl
+rb test tests/data_jaro_winkler_gap_test.rbl
+rb test tests/data_jaro_winkler_final_gap_test.rbl
+rb test tests/data_jaro_winkler_review_hardening_test.rbl
+rb test tests/data_jaro_winkler_final_hardening_test.rbl
+rb test tests/data_jaro_winkler_resumed_gap_test.rbl
 ```

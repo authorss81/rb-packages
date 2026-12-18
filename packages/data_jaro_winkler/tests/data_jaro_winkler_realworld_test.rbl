@@ -60,17 +60,23 @@ test "real-world CJK Cyrillic and emoji pairs stay symmetric and bounded"
     expect math.abs(J.jaro_winkler("😀😁😂", "😀😁😃") - 0.8222222222222222) < 0.000000001 to be yes
 
     set djw_rw_pairs to [["こんにちは", "こんばんは"], ["Москва", "Москвa"], ["😀😁😂", "😀😁😃"]]
+    set djw_rw_expected_j to [0.7333333333333334, 0.888888888888889, 0.7777777777777777]
+    set djw_rw_expected_jw to [0.7866666666666667, 0.9333333333333333, 0.8222222222222222]
+    set djw_rw_index to 0
     for each djw_rw_pair in djw_rw_pairs
         set djw_rw_a to djw_rw_pair[0]
         set djw_rw_b to djw_rw_pair[1]
         set djw_rw_j to J.jaro(djw_rw_a, djw_rw_b)
         set djw_rw_jw to J.jaro_winkler(djw_rw_a, djw_rw_b)
+        expect math.abs(djw_rw_j - djw_rw_expected_j[djw_rw_index]) < 0.000000001 to be yes
+        expect math.abs(djw_rw_jw - djw_rw_expected_jw[djw_rw_index]) < 0.000000001 to be yes
         expect djw_rw_j to be J.jaro(djw_rw_b, djw_rw_a)
         expect djw_rw_jw to be J.jaro_winkler(djw_rw_b, djw_rw_a)
         expect djw_rw_j >= 0 to be yes
         expect djw_rw_j <= 1 to be yes
         expect djw_rw_jw >= djw_rw_j to be yes
         expect djw_rw_jw <= 1 to be yes
+        set djw_rw_index to djw_rw_index + 1
     end
 end
 

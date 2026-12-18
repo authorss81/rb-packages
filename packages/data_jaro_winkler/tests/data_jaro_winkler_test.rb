@@ -23,7 +23,9 @@ test "empty and one-sided inputs follow the documented extremes"
     expect J.jaro_winkler("a", "") to be 0
     expect J.jaro_winkler("", "a") to be 0
     expect J.jaro_is_match("", "", 1) to be yes
+    expect J.jaro_is_match("", "a", 0.000001) to be no
     expect J.jaro_is_match("", "a", 0) to be yes
+    expect J.jaro_is_match("a", "", 0) to be yes
 end
 
 test "identical texts score one including Unicode and empty text"
@@ -168,12 +170,23 @@ test "jaro_is_match uses an inclusive threshold on jaro_winkler"
     expect J.jaro_is_match("MARTHA", "MARHTA", match_score) to be yes
     expect J.jaro_is_match("MARTHA", "MARHTA", match_score - 0.000001) to be yes
     expect J.jaro_is_match("MARTHA", "MARHTA", match_score + 0.000001) to be no
-    expect J.jaro_is_match("MARTHA", "MARHTA", 0) to be yes
     expect J.jaro_is_match("MARTHA", "MARHTA", 1) to be no
     expect J.jaro_is_match("same", "same", 1) to be yes
-    expect J.jaro_is_match("a", "b", 0) to be yes
     expect J.jaro_is_match("a", "b", 0.000001) to be no
     expect J.jaro_is_match("MARTHA", "MARHTA", nothing) to be yes
+
+    set custom_base to J.jaro("abcdefgh", "abcdefgX")
+    set custom_prefix3 to J.jaro_winkler_with_prefix("abcdefgh", "abcdefgX", 3)
+    set custom_scale05 to J.jaro_winkler_with_scaling("abcdefgh", "abcdefgX", 0.05)
+    expect J.jaro_is_match_with_prefix("abcdefgh", "abcdefgX", 3, custom_prefix3) to be yes
+    expect J.jaro_is_match_with_prefix("abcdefgh", "abcdefgX", 3, custom_prefix3 + 0.000001) to be no
+    expect J.jaro_is_match_with_prefix("abcdefgh", "abcdefgX", 0, custom_base) to be yes
+    expect J.jaro_is_match_with_prefix("abcdefgh", "abcdefgX", 0, custom_base + 0.000001) to be no
+    expect J.jaro_is_match_with_prefix("abcdefgh", "abcdefgX", 3, nothing) to be J.jaro_is_match("abcdefgh", "abcdefgX", 0.7)
+    expect J.jaro_is_match_with_scaling("abcdefgh", "abcdefgX", 0.05, custom_scale05) to be yes
+    expect J.jaro_is_match_with_scaling("abcdefgh", "abcdefgX", 0.05, custom_scale05 + 0.000001) to be no
+    expect J.jaro_is_match_with_scaling("abcdefgh", "abcdefgX", 0, custom_base) to be yes
+    expect J.jaro_is_match_with_scaling("abcdefgh", "abcdefgX", 0.05, nothing) to be J.jaro_is_match("abcdefgh", "abcdefgX", 0.7)
 end
 
 test "jaro_is_match rejects thresholds outside the unit interval"
@@ -182,11 +195,13 @@ test "jaro_is_match rejects thresholds outside the unit interval"
     set match_low_caught to no
     set match_high_caught to no
     set match_text_caught to no
+    set match_zero_caught to no
     try
         J.jaro_is_match("MARTHA", "MARHTA", -0.1)
     catch problem
         set match_low_caught to yes
     end
+    expect J.jaro_is_match("MARTHA", "MARHTA", 0) to be yes
     try
         J.jaro_is_match("MARTHA", "MARHTA", 1.1)
     catch problem
@@ -294,8 +309,88 @@ test "a failed call leaves the module usable"
     expect J.jaro_is_match("same", "same", 1) to be yes
 end
 
-test "pseudo-random pairs stay symmetric bounded and threshold-consistent"
+test "pseudo-random pairs match an independent reference and stay symmetric"
     import data_jaro_winkler to J
+
+    to rnd_ref_jaro(rnd_ra, rnd_rb)
+        if rnd_ra == rnd_rb then
+            give back 1.0
+        end
+        set rrj_la to length(rnd_ra)
+        set rrj_lb to length(rnd_rb)
+        if rrj_la == 0 or rrj_lb == 0 then
+            give back 0.0
+        end
+        set rrj_span to rrj_lb
+        if rrj_la > rrj_span then
+            set rrj_span to rrj_la
+        end
+        set rrj_window to math.floor(rrj_span / 2) - 1
+        if rrj_window < 0 then
+            set rrj_window to 0
+        end
+        set rrj_used to collections.defaultdict(0)
+        set rrj_ma to []
+        set rrj_i to 0
+        while rrj_i < rrj_la
+            set rrj_start to rrj_i - rrj_window
+            if rrj_start < 0 then
+                set rrj_start to 0
+            end
+            set rrj_stop to rrj_i + rrj_window + 1
+            if rrj_stop > rrj_lb then
+                set rrj_stop to rrj_lb
+            end
+            set rrj_j to rrj_start
+            set rrj_found to no
+            while rrj_j < rrj_stop and rrj_found == no
+                if collections.get(rrj_used, rrj_j).value == 0 and text.slice(rnd_ra, rrj_i, 1) == text.slice(rnd_rb, rrj_j, 1) then
+                    set rrj_used to collections.put(rrj_used, rrj_j, 1)
+                    append("rrj_ma", rrj_i)
+                    set rrj_found to yes
+                end
+                set rrj_j to rrj_j + 1
+            end
+            set rrj_i to rrj_i + 1
+        end
+        set rrj_matches to length(rrj_ma)
+        if rrj_matches == 0 then
+            give back 0.0
+        end
+        set rrj_mb to []
+        set rrj_j to 0
+        while rrj_j < rrj_lb
+            if collections.get(rrj_used, rrj_j).value == 1 then
+                append("rrj_mb", rrj_j)
+            end
+            set rrj_j to rrj_j + 1
+        end
+        set rrj_trans to 0
+        set rrj_k to 0
+        while rrj_k < rrj_matches
+            if text.slice(rnd_ra, rrj_ma[rrj_k], 1) != text.slice(rnd_rb, rrj_mb[rrj_k], 1) then
+                set rrj_trans to rrj_trans + 1
+            end
+            set rrj_k to rrj_k + 1
+        end
+        set rrj_trans to math.floor(rrj_trans / 2)
+        give back ((rrj_matches / rrj_la) + (rrj_matches / rrj_lb) + ((rrj_matches - rrj_trans) / rrj_matches)) / 3
+    end
+
+    to rnd_ref_winkler(rnd_ra, rnd_rb)
+        set rrw_base to rnd_ref_jaro(rnd_ra, rnd_rb)
+        if rrw_base <= 0.7 then
+            give back rrw_base
+        end
+        set rrw_prefix to 0
+        while rrw_prefix < 4 and rrw_prefix < length(rnd_ra) and rrw_prefix < length(rnd_rb)
+            if text.slice(rnd_ra, rrw_prefix, 1) != text.slice(rnd_rb, rrw_prefix, 1) then
+                give back rrw_base + rrw_prefix * 0.1 * (1 - rrw_base)
+            end
+            set rrw_prefix to rrw_prefix + 1
+        end
+        give back rrw_base + rrw_prefix * 0.1 * (1 - rrw_base)
+    end
 
     set rnd_seed to 987654321
     set rnd_iteration to 0
@@ -334,19 +429,25 @@ test "pseudo-random pairs stay symmetric bounded and threshold-consistent"
         end
         set rnd_j to J.jaro(rnd_a, rnd_b)
         set rnd_jw to J.jaro_winkler(rnd_a, rnd_b)
+        set rnd_expected_j to rnd_ref_jaro(rnd_a, rnd_b)
+        set rnd_expected_jw to rnd_ref_winkler(rnd_a, rnd_b)
+        expect math.abs(rnd_j - rnd_expected_j) < 0.000000001 to be yes
+        expect math.abs(rnd_jw - rnd_expected_jw) < 0.000000001 to be yes
         expect rnd_j >= 0 to be yes
         expect rnd_j <= 1 to be yes
         expect rnd_jw >= rnd_j to be yes
         expect rnd_jw <= 1 to be yes
         expect J.jaro(rnd_a, rnd_b) to be J.jaro(rnd_b, rnd_a)
         expect J.jaro_winkler(rnd_a, rnd_b) to be J.jaro_winkler(rnd_b, rnd_a)
-        set rnd_thresholds to [0, 0.25, 0.5, rnd_jw, 1]
+        set rnd_thresholds to [0.000001, 0.25, 0.5, 0.875, 1]
         for each rnd_threshold in rnd_thresholds
-            set rnd_expected to no
-            if rnd_jw >= rnd_threshold then
-                set rnd_expected to yes
+            if math.abs(rnd_expected_jw - rnd_threshold) > 0.000001 then
+                set rnd_expected to no
+                if rnd_expected_jw >= rnd_threshold then
+                    set rnd_expected to yes
+                end
+                expect J.jaro_is_match(rnd_a, rnd_b, rnd_threshold) to be rnd_expected
             end
-            expect J.jaro_is_match(rnd_a, rnd_b, rnd_threshold) to be rnd_expected
         end
         set rnd_iteration to rnd_iteration + 1
     end
@@ -377,19 +478,15 @@ test "over-limit non-identical inputs raise catchable errors"
     end
     expect djw_length_caught to be yes
 
+    // The former product cap is gone: two 1001-code-point inputs under the
+    // authoritative 4096-code-point cap must score normally.
     set djw_cell_a to djw_rep("a", 1001)
     set djw_cell_b to text.slice(djw_cell_a, 0, 1000) + "b"
     expect length(djw_cell_a) * length(djw_cell_b) to be 1002001
-    set djw_cell_caught to no
-    try
-        J.jaro_winkler(djw_cell_a, djw_cell_b)
-    catch problem
-        set djw_cell_caught to yes
-    end
-    expect djw_cell_caught to be yes
+    expect math.abs(J.jaro_winkler(djw_cell_a, djw_cell_b) - 0.9996003996003996) < 0.000000001 to be yes
 end
 
-test "identical over-limit inputs keep the documented exemption"
+test "over-limit identical and empty-side inputs are rejected"
     import data_jaro_winkler to J
 
     to djw_ident_rep(unit, count)
@@ -402,7 +499,39 @@ test "identical over-limit inputs keep the documented exemption"
 
     set djw_ident to djw_ident_rep("a", 5000)
     expect length(djw_ident) to be 5000
-    expect J.jaro(djw_ident, djw_ident) to be 1
-    expect J.jaro_winkler(djw_ident, djw_ident) to be 1
-    expect J.jaro_is_match(djw_ident, djw_ident, 1) to be yes
+    set djw_ident_jaro_caught to no
+    set djw_ident_winkler_caught to no
+    set djw_ident_match_caught to no
+    set djw_empty_jaro_caught to no
+    set djw_empty_match_caught to no
+    try
+        J.jaro(djw_ident, djw_ident)
+    catch problem
+        set djw_ident_jaro_caught to yes
+    end
+    try
+        J.jaro_winkler(djw_ident, djw_ident)
+    catch problem
+        set djw_ident_winkler_caught to yes
+    end
+    try
+        J.jaro_is_match(djw_ident, djw_ident, 1)
+    catch problem
+        set djw_ident_match_caught to yes
+    end
+    try
+        J.jaro(djw_ident, "")
+    catch problem
+        set djw_empty_jaro_caught to yes
+    end
+    try
+        J.jaro_is_match("", djw_ident, 0.5)
+    catch problem
+        set djw_empty_match_caught to yes
+    end
+    expect djw_ident_jaro_caught to be yes
+    expect djw_ident_winkler_caught to be yes
+    expect djw_ident_match_caught to be yes
+    expect djw_empty_jaro_caught to be yes
+    expect djw_empty_match_caught to be yes
 end
