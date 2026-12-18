@@ -172,7 +172,7 @@ untouched; this package expands named environment variables only.
   into tilde paths are rejected with `path_traversal` (non-tilde environment
   expansion keeps backslashes literal).
 - NUL input and the reserved private-use sentinel characters U+E000 through
-  U+E003 are rejected with a catchable error so escape sentinels can never
+  U+E004 are rejected with a catchable error so escape sentinels can never
   corrupt output.
 - Tilde user names are restricted to `[A-Za-z0-9_][A-Za-z0-9_.-]*` (at most 255
   characters, never `.` or `..`) and list entry names must be valid environment

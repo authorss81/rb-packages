@@ -28,7 +28,9 @@ test "expand_full strict mode does not flag literal dollar forms as cycles"
     set environment to {HOME: "/home/a", A: d + "B", B: "bee"}
     expect S.expand_full(d + d, environment, "strict") to be d + d
     expect S.expand_full(d + "1", environment, "strict") to be d + "1"
-    expect S.expand_full(d + "{HOME", environment, "strict") to be d + "{HOME"
+    set unclosed_strict to S.expand_full(d + "{HOME", environment, "strict")
+    expect unclosed_strict.ok to be no
+    expect unclosed_strict.error_code to be "invalid_parameter_expansion"
     expect S.expand_full("'" + d + "HOME'", environment, "strict") to be "'" + d + "HOME'"
     expect S.expand_full("\\" + d + "HOME", environment, "strict") to be d + "HOME"
     expect S.expand_full(d + "A", {A: d + "B", B: "bee"}, {max_depth: 1}) to be d + "B"

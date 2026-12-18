@@ -196,26 +196,40 @@ test "non-finite numeric environment values are rejected"
         end
         give back ""
     end
-    set bad_numbers to []
-    try
-        append("bad_numbers", 0.0 / 0.0)
-    catch error of Runtime failure
-        set bad_numbers to bad_numbers
+    to sse_probe_nonfinite(kind)
+        try
+            set value to 0.0
+            if kind is "nan" then
+                set value to 0.0 / 0.0
+            else if kind is "inf" then
+                set value to 1.0 / 0.0
+            else
+                set value to -1.0 / 0.0
+            end
+            give back {kind: "value", value: value, message: ""}
+        catch error of Runtime failure
+            give back {kind: "runtime", value: nothing, message: failure.message}
+        end
     end
-    try
-        append("bad_numbers", 1.0 / 0.0)
-    catch error of Runtime failure
-        set bad_numbers to bad_numbers
+    set outcomes to []
+    append("outcomes", sse_probe_nonfinite("nan"))
+    append("outcomes", sse_probe_nonfinite("inf"))
+    append("outcomes", sse_probe_nonfinite("-inf"))
+    expect length(outcomes) to be 3
+    set validated_kinds to []
+    set rejected_kinds to []
+    for each outcome in outcomes
+        if outcome.kind is "value" then
+            expect contains(sse_num_message({A: outcome.value}), "finite number") to be yes
+            expect contains(sse_num_message({users: {alice: outcome.value}}), "finite number") to be yes
+            append("validated_kinds", outcome.kind)
+        else
+            expect outcome.kind to be "runtime"
+            expect length(outcome.message) > 0 to be yes
+            append("rejected_kinds", outcome.kind)
+        end
     end
-    try
-        append("bad_numbers", -1.0 / 0.0)
-    catch error of Runtime failure
-        set bad_numbers to bad_numbers
-    end
-    for each bad_number in bad_numbers
-        expect contains(sse_num_message({A: bad_number}), "finite number") to be yes
-        expect contains(sse_num_message({users: {alice: bad_number}}), "finite number") to be yes
-    end
+    expect length(validated_kinds) + length(rejected_kinds) to be 3
     expect S.expand_env(d + "A", {A: 42}) to be "42"
     expect S.expand_env(d + "A", {A: -3.5}) to be "-3.5"
 end

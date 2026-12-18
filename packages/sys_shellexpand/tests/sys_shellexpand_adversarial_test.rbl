@@ -177,12 +177,14 @@ test "unclosed brace runs stay linear and preserve trailing references"
     set env to {A: "value"}
     expect S.expand_env(unclosed + d + "A", env) to be unclosed + "value"
     expect S.expand_env(unclosed, env) to be unclosed
-    set strict_missing to S.expand_env(unclosed + d + "MISSING", env, "strict")
-    expect strict_missing.ok to be no
-    expect strict_missing.name to be "MISSING"
-    expect strict_missing.position to be length(unclosed)
-    expect strict_missing.input to be unclosed + d + "MISSING"
-    expect S.expand_full(unclosed + d + "A", env) to be unclosed + "value"
+    set strict_unclosed to S.expand_env(unclosed + d + "MISSING", env, "strict")
+    expect strict_unclosed.ok to be no
+    expect strict_unclosed.error_code to be "invalid_parameter_expansion"
+    expect strict_unclosed.position to be 0
+    expect length(strict_unclosed.input) to be 4096
+    set full_unclosed to S.expand_full(unclosed + d + "A", env)
+    expect full_unclosed.ok to be no
+    expect full_unclosed.error_code to be "invalid_parameter_expansion"
     set mix to d + o + "A" + c + unclosed + d + o + "B"
     expect S.expand_env(mix, {A: "one", B: "two"}) to be "one" + unclosed + d + o + "B"
     set e to S.expand_full(d + "A", {A: d + "B", B: "bee"}, {max_depth: 1})

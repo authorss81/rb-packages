@@ -25,6 +25,10 @@ module sys_shellexpand
     constant SSE_MAX_ENV_TOTAL_CHARS to 8388608
     constant SSE_MAX_PROVENANCE_CHARS to 8388608
     constant SSE_MAX_PROVENANCE_NODES to 1024
+    constant SSE_MAX_KEY_CHARS to 1024
+    constant SSE_MAX_BULK_KEY_CHARS to 256
+    constant SSE_BULK_ENV_THRESHOLD to 1024
+    constant SSE_MAX_ERROR_DETAIL_CHARS to 4096
     constant SSE_NAME_START to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
     constant SSE_NAME_CONTINUE to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
     constant SSE_USER_START to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
@@ -34,9 +38,11 @@ module sys_shellexpand
     constant SSE_SENT_BACKSLASH to "\uE001"
     constant SSE_SENT_SINGLE to "\uE002"
     constant SSE_SENT_DOUBLE to "\uE003"
+    constant SSE_SENT_BACKTICK to "\uE004"
 
     to _sse_fail(reason)
-        assert(no, "sys_shellexpand: " + reason)
+        set sse_fail_reason to _sse_truncate_detail(reason)
+        assert(no, "sys_shellexpand: " + sse_fail_reason)
         give back nothing
     end
 
@@ -50,10 +56,85 @@ module sys_shellexpand
         if text.index_of(value, SSE_NUL) is not nothing then
             _sse_fail(label + " must not contain NUL")
         end
-        if text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing then
+        if text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing or text.index_of(value, SSE_SENT_BACKTICK) is not nothing then
             _sse_fail(label + " must not contain reserved private-use sentinel characters")
         end
         give back value
+    end
+
+    to _sse_truncate_detail(value)
+        if not is_text(value) then
+            give back value
+        end
+        if length(value) <= SSE_MAX_ERROR_DETAIL_CHARS then
+            give back value
+        end
+        give back text.slice(value, 0, SSE_MAX_ERROR_DETAIL_CHARS)
+    end
+
+    to _sse_validate_key(name, label)
+        if not is_text(name) then
+            _sse_fail(label + " must be text")
+        end
+        if length(name) is 0 then
+            _sse_fail(label + " must not be empty")
+        end
+        if length(name) > SSE_MAX_KEY_CHARS then
+            _sse_fail(label + " must be at most " + to_text(SSE_MAX_KEY_CHARS) + " characters")
+        end
+        _sse_require_text(name, label)
+        if _sse_has_unicode_controls(name) then
+            _sse_fail(label + " must not contain control characters")
+        end
+        give back name
+    end
+
+    to _sse_has_unicode_controls(value)
+        set sse_uc_bytes to bytes.from_text(value)
+        set sse_uc_total to length(sse_uc_bytes)
+        set sse_uc_index to 0
+        while sse_uc_index < sse_uc_total
+            set sse_uc_byte to sse_uc_bytes[sse_uc_index]
+            if sse_uc_byte < 32 or sse_uc_byte is 127 then
+                give back yes
+            end
+            if sse_uc_byte is 194 and sse_uc_index + 1 < sse_uc_total then
+                set sse_uc_next to sse_uc_bytes[sse_uc_index + 1]
+                if (sse_uc_next >= 128 and sse_uc_next <= 159) or sse_uc_next is 173 then
+                    give back yes
+                end
+            end
+            if sse_uc_byte is 216 and sse_uc_index + 1 < sse_uc_total then
+                if sse_uc_bytes[sse_uc_index + 1] is 156 then
+                    give back yes
+                end
+            end
+            if sse_uc_byte is 225 and sse_uc_index + 2 < sse_uc_total then
+                if sse_uc_bytes[sse_uc_index + 1] is 160 and sse_uc_bytes[sse_uc_index + 2] is 142 then
+                    give back yes
+                end
+            end
+            if sse_uc_byte is 226 and sse_uc_index + 2 < sse_uc_total then
+                set sse_uc_mid to sse_uc_bytes[sse_uc_index + 1]
+                set sse_uc_tail to sse_uc_bytes[sse_uc_index + 2]
+                if sse_uc_mid is 128 then
+                    if (sse_uc_tail >= 139 and sse_uc_tail <= 143) or (sse_uc_tail >= 168 and sse_uc_tail <= 174) then
+                        give back yes
+                    end
+                else if sse_uc_mid is 129 then
+                    if sse_uc_tail >= 160 and sse_uc_tail <= 169 then
+                        give back yes
+                    end
+                end
+            end
+            if sse_uc_byte is 239 and sse_uc_index + 2 < sse_uc_total then
+                if sse_uc_bytes[sse_uc_index + 1] is 187 and sse_uc_bytes[sse_uc_index + 2] is 191 then
+                    give back yes
+                end
+            end
+            set sse_uc_index to sse_uc_index + 1
+        end
+        give back no
     end
 
     to _sse_field_or(source, name, fallback)
@@ -69,26 +150,27 @@ module sys_shellexpand
     end
 
     to _sse_error(code, message, extra)
-        set sse_err_name to _sse_field_or(extra, "name", "")
-        set sse_err_user to _sse_field_or(extra, "user", "")
+        set sse_err_name to _sse_truncate_detail(_sse_field_or(extra, "name", ""))
+        set sse_err_user to _sse_truncate_detail(_sse_field_or(extra, "user", ""))
         set sse_err_position to 0
         if is_record(extra) then
             if "position" is in keys(extra) then
                 set sse_err_position to collections.field(extra, "position")
             end
         end
-        set sse_err_input to _sse_field_or(extra, "input", "")
-        set sse_err_value to _sse_field_or(extra, "value", "")
+        set sse_err_input to _sse_truncate_detail(_sse_field_or(extra, "input", ""))
+        set sse_err_value to _sse_truncate_detail(_sse_field_or(extra, "value", ""))
         set sse_err_position_unknown to _sse_field_or(extra, "position_unknown", no)
-        set sse_err_provenance to _sse_field_or(extra, "provenance", "")
+        set sse_err_provenance to _sse_truncate_detail(_sse_field_or(extra, "provenance", ""))
+        set sse_err_message to _sse_truncate_detail(message)
         give back {ok: no, found: no, kind: code, code: code, error_code: code,
-            message: message, error: message, detail: message,
+            message: sse_err_message, error: sse_err_message, detail: sse_err_message,
             name: sse_err_name, variable: sse_err_name, user: sse_err_user,
             position: sse_err_position, index: sse_err_position,
             position_unknown: sse_err_position_unknown,
             provenance: sse_err_provenance,
             input: sse_err_input, value: sse_err_value,
-            details: {code: code, message: message, name: sse_err_name,
+            details: {code: code, message: sse_err_message, name: sse_err_name,
                 user: sse_err_user, position: sse_err_position,
                 position_unknown: sse_err_position_unknown,
                 provenance: sse_err_provenance,
@@ -96,9 +178,6 @@ module sys_shellexpand
     end
 
     to _sse_yes_no(value, label, fallback)
-        if value is nothing then
-            give back fallback
-        end
         if value is yes then
             give back yes
         end
@@ -107,14 +186,14 @@ module sys_shellexpand
         end
         if is_text(value) then
             set sse_yn_text to text.lowercase(text.trim(value))
-            if sse_yn_text is "yes" or sse_yn_text is "true" or sse_yn_text is "strict" or sse_yn_text is "error" then
+            if sse_yn_text is "yes" or sse_yn_text is "true" then
                 give back yes
             end
-            if sse_yn_text is "no" or sse_yn_text is "false" or sse_yn_text is "lenient" or sse_yn_text is "keep" then
+            if sse_yn_text is "no" or sse_yn_text is "false" then
                 give back no
             end
         end
-        _sse_fail(label + " must be yes, no, or a recognized policy name")
+        _sse_fail(label + " must be yes, no, true, or false")
         give back fallback
     end
 
@@ -283,15 +362,10 @@ module sys_shellexpand
             if length(sse_ve_keys) > SSE_MAX_ENV_ENTRIES then
                 _sse_fail("environment must have at most " + to_text(SSE_MAX_ENV_ENTRIES) + " entries")
             end
-            set sse_ve_values to values(environment)
-            set sse_ve_pos to 0
             set sse_ve_total_chars to 0
             for each sse_ve_name in sse_ve_keys
-                if not is_text(sse_ve_name) then
-                    _sse_fail("environment keys must be text")
-                end
-                set sse_ve_raw to sse_ve_values[sse_ve_pos]
-                set sse_ve_pos to sse_ve_pos + 1
+                _sse_validate_key(sse_ve_name, "environment key")
+                set sse_ve_raw to collections.field(environment, sse_ve_name)
                 if is_text(sse_ve_raw) then
                     set sse_ve_total_chars to sse_ve_total_chars + length(sse_ve_raw)
                     if sse_ve_total_chars > SSE_MAX_ENV_TOTAL_CHARS then
@@ -308,11 +382,9 @@ module sys_shellexpand
                         if length(sse_ve_subkeys) > SSE_MAX_ENV_ENTRIES then
                             _sse_fail("environment must have at most " + to_text(SSE_MAX_ENV_ENTRIES) + " entries")
                         end
-                        set sse_ve_subvalues to values(sse_ve_raw)
-                        set sse_ve_subpos to 0
                         for each sse_ve_subname in sse_ve_subkeys
-                            set sse_ve_subraw to sse_ve_subvalues[sse_ve_subpos]
-                            set sse_ve_subpos to sse_ve_subpos + 1
+                            _sse_validate_key(sse_ve_subname, "environment user key")
+                            set sse_ve_subraw to collections.field(sse_ve_raw, sse_ve_subname)
                             if is_text(sse_ve_subraw) then
                                 set sse_ve_total_chars to sse_ve_total_chars + length(sse_ve_subraw)
                                 if sse_ve_total_chars > SSE_MAX_ENV_TOTAL_CHARS then
@@ -361,6 +433,7 @@ module sys_shellexpand
                 if not _sse_valid_list_name(sse_ve_list_name) then
                     _sse_fail("environment list entry name '" + sse_ve_list_name + "' is not a valid environment variable name")
                 end
+                _sse_validate_key(sse_ve_list_name, "environment key")
             end
             give back nothing
         end
@@ -432,11 +505,67 @@ module sys_shellexpand
         give back nothing
     end
 
+    to _sse_record_less(left, right)
+        if _sse_text_less(left.name, right.name) then
+            give back yes
+        end
+        if _sse_text_less(right.name, left.name) then
+            give back no
+        end
+        give back left.order < right.order
+    end
+
+    to _sse_sort_records(records)
+        set sse_srt_total to length(records)
+        if sse_srt_total < 2 then
+            give back records
+        end
+        set sse_srt_width to 1
+        set sse_srt_current to records
+        while sse_srt_width < sse_srt_total
+            set sse_srt_next to []
+            set sse_srt_start to 0
+            while sse_srt_start < sse_srt_total
+                set sse_srt_mid to sse_srt_start + sse_srt_width
+                if sse_srt_mid > sse_srt_total then
+                    set sse_srt_mid to sse_srt_total
+                end
+                set sse_srt_finish to sse_srt_start + sse_srt_width + sse_srt_width
+                if sse_srt_finish > sse_srt_total then
+                    set sse_srt_finish to sse_srt_total
+                end
+                set sse_srt_left to sse_srt_start
+                set sse_srt_right to sse_srt_mid
+                while sse_srt_left < sse_srt_mid and sse_srt_right < sse_srt_finish
+                    if _sse_record_less(sse_srt_current[sse_srt_right], sse_srt_current[sse_srt_left]) then
+                        append("sse_srt_next", sse_srt_current[sse_srt_right])
+                        set sse_srt_right to sse_srt_right + 1
+                    else
+                        append("sse_srt_next", sse_srt_current[sse_srt_left])
+                        set sse_srt_left to sse_srt_left + 1
+                    end
+                end
+                while sse_srt_left < sse_srt_mid
+                    append("sse_srt_next", sse_srt_current[sse_srt_left])
+                    set sse_srt_left to sse_srt_left + 1
+                end
+                while sse_srt_right < sse_srt_finish
+                    append("sse_srt_next", sse_srt_current[sse_srt_right])
+                    set sse_srt_right to sse_srt_right + 1
+                end
+                set sse_srt_start to sse_srt_finish
+            end
+            set sse_srt_current to sse_srt_next
+            set sse_srt_width to sse_srt_width + sse_srt_width
+        end
+        give back sse_srt_current
+    end
+
     to _sse_sorted_container(raw_records)
         set sse_sc_names to []
         set sse_sc_values to []
         if length(raw_records) > 0 then
-            set sse_sc_sorted to sort(raw_records, "name")
+            set sse_sc_sorted to _sse_sort_records(raw_records)
             set sse_sc_current_name to nothing
             set sse_sc_current to nothing
             for each sse_sc_record in sse_sc_sorted
@@ -484,10 +613,9 @@ module sys_shellexpand
     to _sse_env_prepare_container(container)
         set sse_ec_raw to []
         set sse_ec_names to keys(container)
-        set sse_ec_values to values(container)
         set sse_ec_order to 0
         for each sse_ec_name in sse_ec_names
-            set sse_ec_value to _sse_prepared_value(sse_ec_values[sse_ec_order])
+            set sse_ec_value to _sse_prepared_value(collections.field(container, sse_ec_name))
             if sse_ec_value is not nothing then
                 append("sse_ec_raw", {name: sse_ec_name, value: sse_ec_value, order: sse_ec_order})
             end
@@ -513,12 +641,9 @@ module sys_shellexpand
             end
         else if is_record(environment) then
             set sse_ep_env_names to keys(environment)
-            set sse_ep_env_values to values(environment)
             set sse_ep_order to 0
-            set sse_ep_pos to 0
             for each sse_ep_name_scan in sse_ep_env_names
-                set sse_ep_raw_value to sse_ep_env_values[sse_ep_pos]
-                set sse_ep_pos to sse_ep_pos + 1
+                set sse_ep_raw_value to collections.field(environment, sse_ep_name_scan)
                 if (sse_ep_name_scan is "users" or sse_ep_name_scan is "USERS" or sse_ep_name_scan is "homes" or sse_ep_name_scan is "HOMES") and is_record(sse_ep_raw_value) then
                     set sse_ep_nested to collections.put(sse_ep_nested, sse_ep_name_scan, _sse_env_prepare_container(sse_ep_raw_value))
                 else
@@ -645,6 +770,22 @@ module sys_shellexpand
         if text.index_of(home, SSE_NUL) is not nothing then
             give back "home must not contain NUL"
         end
+        if text.index_of(home, SSE_SENT_DOLLAR) is not nothing or text.index_of(home, SSE_SENT_BACKSLASH) is not nothing or text.index_of(home, SSE_SENT_SINGLE) is not nothing or text.index_of(home, SSE_SENT_DOUBLE) is not nothing or text.index_of(home, SSE_SENT_BACKTICK) is not nothing then
+            give back "home must not contain reserved private-use sentinel characters"
+        end
+        set sse_sh_control to 1
+        while sse_sh_control < 32
+            if text.index_of(home, bytes.text([sse_sh_control])) is not nothing then
+                give back "home must not contain control characters"
+            end
+            set sse_sh_control to sse_sh_control + 1
+        end
+        if text.index_of(home, bytes.text([127])) is not nothing then
+            give back "home must not contain control characters"
+        end
+        if text.starts_with(home, "//") or text.starts_with(home, "\\\\") then
+            give back "home must not be a UNC path"
+        end
         if not text.starts_with(home, "/") then
             give back "home must be an absolute path"
         end
@@ -757,6 +898,9 @@ module sys_shellexpand
         set sse_et_result to _sse_join_home(sse_et_home, sse_et_remainder)
         if length(sse_et_result) > SSE_MAX_TEXT then
             give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
+        end
+        if text.starts_with(sse_et_result, "//") or text.starts_with(sse_et_result, "\\\\") then
+            give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
         end
         if _sse_has_parent_segment(sse_et_result) then
             give back _sse_error("path_traversal", "tilde expansion must not traverse to a parent directory", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
@@ -900,6 +1044,9 @@ module sys_shellexpand
                 set sse_ee_index to sse_ee_index + 1
                 skip
             end
+            if sse_ee_character is "`" and (options.strict or options.full) then
+                give back _sse_error("command_substitution", "backtick command substitution is not supported in strict or full mode", {position: sse_ee_index, input: source})
+            end
             if sse_ee_character is not "$" then
                 append("sse_ee_chunks", sse_ee_character)
                 set sse_ee_size to sse_ee_size + 1
@@ -914,6 +1061,9 @@ module sys_shellexpand
                 skip
             end
             set sse_ee_next to text.slice(source, sse_ee_index + 1, 1)
+            if sse_ee_next is "(" and (options.strict or options.full) then
+                give back _sse_error("command_substitution", "command substitution '$(' is not supported in strict or full mode", {position: sse_ee_start, input: source})
+            end
             if sse_ee_next is "$" then
                 append("sse_ee_chunks", "$$")
                 set sse_ee_size to sse_ee_size + 2
@@ -930,6 +1080,9 @@ module sys_shellexpand
                 set sse_ee_after_brace to sse_ee_index + 2
                 set sse_ee_close to _sse_find_close_brace(source, sse_ee_after_brace)
                 if sse_ee_close is nothing then
+                    if options.strict or options.full then
+                        give back _sse_error("invalid_parameter_expansion", "unclosed parameter expansion in strict or full mode", {position: sse_ee_start, input: source})
+                    end
                     set sse_ee_no_brace to yes
                     append("sse_ee_chunks", "$")
                     set sse_ee_size to sse_ee_size + 1
@@ -939,6 +1092,9 @@ module sys_shellexpand
                 set sse_ee_name to text.slice(source, sse_ee_after_brace, sse_ee_close - sse_ee_after_brace)
                 set sse_ee_after to sse_ee_close + 1
                 if not _sse_valid_name(sse_ee_name) then
+                    if options.strict or options.full then
+                        give back _sse_error("invalid_parameter_expansion", "invalid parameter expansion in strict or full mode", {position: sse_ee_start, name: sse_ee_name, input: source})
+                    end
                     set sse_ee_skipped to text.slice(source, sse_ee_start, sse_ee_after - sse_ee_start)
                     append("sse_ee_chunks", sse_ee_skipped)
                     set sse_ee_size to sse_ee_size + length(sse_ee_skipped)
@@ -1008,6 +1164,8 @@ module sys_shellexpand
                         append("sse_pr_chunks", SSE_SENT_DOUBLE)
                     else if sse_pr_escaped is "\\" then
                         append("sse_pr_chunks", SSE_SENT_BACKSLASH)
+                    else if sse_pr_escaped is "`" then
+                        append("sse_pr_chunks", SSE_SENT_BACKTICK)
                     else
                         append("sse_pr_chunks", "\\")
                         append("sse_pr_chunks", sse_pr_escaped)
@@ -1037,6 +1195,8 @@ module sys_shellexpand
                     append("sse_pr_chunks", SSE_SENT_SINGLE)
                 else if sse_pr_next is "\"" then
                     append("sse_pr_chunks", SSE_SENT_DOUBLE)
+                else if sse_pr_next is "`" then
+                    append("sse_pr_chunks", SSE_SENT_BACKTICK)
                 else
                     append("sse_pr_chunks", sse_pr_next)
                 end
@@ -1059,6 +1219,7 @@ module sys_shellexpand
         set sse_rs_result to text.replace(sse_rs_result, SSE_SENT_BACKSLASH, "\\")
         set sse_rs_result to text.replace(sse_rs_result, SSE_SENT_SINGLE, "'")
         set sse_rs_result to text.replace(sse_rs_result, SSE_SENT_DOUBLE, "\"")
+        set sse_rs_result to text.replace(sse_rs_result, SSE_SENT_BACKTICK, "`")
         give back sse_rs_result
     end
 
@@ -1176,7 +1337,7 @@ module sys_shellexpand
         give back no
     end
 
-    to _sse_scan_references(source)
+    to _sse_scan_references(source, max_refs)
         set sse_sr_refs to []
         set sse_sr_total to length(source)
         set sse_sr_index to 0
@@ -1249,6 +1410,9 @@ module sys_shellexpand
                 set sse_sr_name to text.slice(source, sse_sr_after_brace, sse_sr_close - sse_sr_after_brace)
                 set sse_sr_index to sse_sr_close + 1
                 if _sse_valid_name(sse_sr_name) then
+                    if max_refs is not nothing and length(sse_sr_refs) >= max_refs then
+                        give back {refs: sse_sr_refs, truncated: yes}
+                    end
                     append("sse_sr_refs", {name: sse_sr_name, position: sse_sr_start})
                 end
                 skip
@@ -1258,17 +1422,20 @@ module sys_shellexpand
                 set sse_sr_name to text.slice(source, sse_sr_index + 1, sse_sr_name_end - sse_sr_index - 1)
                 set sse_sr_index to sse_sr_name_end
                 if _sse_valid_name(sse_sr_name) then
+                    if max_refs is not nothing and length(sse_sr_refs) >= max_refs then
+                        give back {refs: sse_sr_refs, truncated: yes}
+                    end
                     append("sse_sr_refs", {name: sse_sr_name, position: sse_sr_start})
                 end
                 skip
             end
             set sse_sr_index to sse_sr_index + 1
         end
-        give back sse_sr_refs
+        give back {refs: sse_sr_refs, truncated: no}
     end
 
     to _sse_find_reference(source, name)
-        for each sse_fr_ref in _sse_scan_references(source)
+        for each sse_fr_ref in _sse_scan_references(source, nothing).refs
             if sse_fr_ref.name is name then
                 give back sse_fr_ref.position
             end
@@ -1276,7 +1443,7 @@ module sys_shellexpand
         give back nothing
     end
 
-    to _sse_collect_ref_names(source)
+    to _sse_collect_ref_names(source, max_refs)
         set sse_cr_names to []
         set sse_cr_total to length(source)
         set sse_cr_index to 0
@@ -1348,6 +1515,9 @@ module sys_shellexpand
                 set sse_cr_name to text.slice(source, sse_cr_after_brace, sse_cr_close - sse_cr_after_brace)
                 set sse_cr_index to sse_cr_close + 1
                 if _sse_valid_name(sse_cr_name) then
+                    if max_refs is not nothing and length(sse_cr_names) >= max_refs then
+                        give back {names: sse_cr_names, truncated: yes}
+                    end
                     append("sse_cr_names", sse_cr_name)
                 end
                 skip
@@ -1357,18 +1527,22 @@ module sys_shellexpand
                 set sse_cr_name to text.slice(source, sse_cr_index + 1, sse_cr_name_end - sse_cr_index - 1)
                 set sse_cr_index to sse_cr_name_end
                 if _sse_valid_name(sse_cr_name) then
+                    if max_refs is not nothing and length(sse_cr_names) >= max_refs then
+                        give back {names: sse_cr_names, truncated: yes}
+                    end
                     append("sse_cr_names", sse_cr_name)
                 end
                 skip
             end
             set sse_cr_index to sse_cr_index + 1
         end
-        give back sse_cr_names
+        give back {names: sse_cr_names, truncated: no}
     end
 
     to _sse_origin_position(source, name, environment, max_depth)
-        set sse_op_refs to _sse_scan_references(source)
-        for each sse_op_ref in sse_op_refs
+        set sse_op_scan to _sse_scan_references(source, SSE_MAX_PROVENANCE_NODES)
+        set sse_op_truncated to sse_op_scan.truncated
+        for each sse_op_ref in sse_op_scan.refs
             if sse_op_ref.name is name then
                 give back {found: yes, position: sse_op_ref.position, truncated: no}
             end
@@ -1377,9 +1551,8 @@ module sys_shellexpand
         set sse_op_scanned_chars to 0
         set sse_op_scanned_refs to 0
         set sse_op_nodes to 0
-        set sse_op_truncated to no
         set sse_op_max_refs to SSE_MAX_ENV_ENTRIES * 8
-        for each sse_op_root in sse_op_refs
+        for each sse_op_root in sse_op_scan.refs
             set sse_op_root_name to sse_op_root.name
             if collections.get(sse_op_visited, sse_op_root_name).value is yes then
                 skip
@@ -1411,12 +1584,17 @@ module sys_shellexpand
                     set sse_op_truncated to yes
                     break
                 end
-                for each sse_op_ref_name in _sse_collect_ref_names(sse_op_entry.value)
+                set sse_op_remaining to sse_op_max_refs - sse_op_scanned_refs
+                if sse_op_remaining <= 0 then
+                    set sse_op_budget_hit to yes
+                    break
+                end
+                set sse_op_collected to _sse_collect_ref_names(sse_op_entry.value, sse_op_remaining)
+                if sse_op_collected.truncated then
+                    set sse_op_budget_hit to yes
+                end
+                for each sse_op_ref_name in sse_op_collected.names
                     set sse_op_scanned_refs to sse_op_scanned_refs + 1
-                    if sse_op_scanned_refs > sse_op_max_refs then
-                        set sse_op_budget_hit to yes
-                        break
-                    end
                     if sse_op_ref_name is name then
                         give back {found: yes, position: sse_op_root.position, truncated: no}
                     end
@@ -1517,7 +1695,7 @@ module sys_shellexpand
             set sse_ei_current to sse_ei_next
             set sse_ei_pass to sse_ei_pass + 1
         end
-        if options.strict and sse_ei_pass >= options.max_depth and length(_sse_scan_references(sse_ei_current)) > 0 then
+        if options.strict and sse_ei_pass >= options.max_depth and length(_sse_scan_references(sse_ei_current, 1).refs) > 0 then
             give back _sse_error("max_depth_exceeded", "environment expansion exceeded max_depth with unresolved references", {input: source})
         end
         give back _sse_restore(sse_ei_current)
@@ -1552,7 +1730,14 @@ module sys_shellexpand
         _sse_validate_environment(environment)
         set sse_ps_options to _sse_options(options, no, no)
         set sse_ps_env to _sse_env_prepare(environment)
-        give back _sse_expand_iterative(sse_ps_value, sse_ps_env, sse_ps_options, yes)
+        set sse_ps_result to _sse_expand_iterative(sse_ps_value, sse_ps_env, sse_ps_options, yes)
+        if is_record(sse_ps_result) then
+            give back sse_ps_result
+        end
+        if _sse_has_parent_segment(sse_ps_result) then
+            give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: sse_ps_value, value: sse_ps_result})
+        end
+        give back sse_ps_result
     end
 
     to lookup_var(name, environment, options)
@@ -1571,7 +1756,7 @@ module sys_shellexpand
         set sse_lv_entry to _sse_env_lookup(sse_lv_env, sse_lv_name)
         if sse_lv_entry.found then
             if sse_lv_options.recursive then
-                give back _sse_expand_iterative(sse_lv_entry.value, sse_lv_env, sse_lv_options, yes)
+                give back _sse_expand_iterative(sse_lv_entry.value, sse_lv_env, sse_lv_options, no)
             end
             give back sse_lv_entry.value
         end
