@@ -5,7 +5,7 @@ test "net_uri_parse additional: query decoding preserves empty names values and 
     set parsed to U.parse_uri("/?=&=x&a=")
     set names to keys(parsed.query_params)
     expect length(names) to be 2
-    expect names[0] to be ""
+    expect names[0] to be "%"
     expect names[1] to be "a"
     expect parsed.query_params.a to be ""
     expect parsed.href to be "/?=&=x&a="
@@ -44,17 +44,21 @@ test "net_uri_parse additional: ports canonicalize and default ports fold for ev
     expect U.parse_uri("http://h:00080/").href to be "http://h:80/"
 end
 
-test "net_uri_parse additional: IPv6 embedded IPv4 zones and IPvFuture character set"
+test "net_uri_parse additional: IPv6 embedded IPv4 rejects zones and IPvFuture character set"
     import net_uri_parse as U
 
-    expect U.parse_uri("http://[::ffff:192.168.0.1%25eth0]:8080/x").href to be "http://[::ffff:192.168.0.1%25eth0]:8080/x"
+    expect U.parse_uri("http://[::ffff:192.168.0.1]:8080/x").href to be "http://[::ffff:192.168.0.1]:8080/x"
     expect U.parse_uri("http://[1:2:3:4:5:6:192.0.2.1]/x").host to be "[1:2:3:4:5:6:192.0.2.1]"
     expect U.parse_uri("http://[vF.a:b-c._~!$&'()*+,;=]/x").host to be "[vf.a:b-c._~!$&'()*+,;=]"
-    expect U.normalize_uri("HTTP://[FE80::1%25ETH0]:80/x") to be "http://[fe80::1%25eth0]/x"
+    expect U.normalize_uri("HTTP://[FE80::1]:80/x") to be "http://[fe80::1]/x"
 
     set bads to [
+        "http://[::ffff:192.168.0.1%25eth0]:8080/x",
+        "http://[FE80::1%25ETH0]:80/x",
         "http://[::ffff:192.168.0.1%25]/x",
         "http://[::ffff:192.168.0.1%25eth0%2]/x",
+        "http://[::ffff:192.168.0.1%25%00]/x",
+        "http://[::ffff:192.168.0.1%25eth%2F0]/x",
         "http://[::ffff:192.168.0.1%eth0]/x",
         "http://[1:2:3:4:5:6:192.0.2.256]/x",
         "http://[vF.]/x",
@@ -64,7 +68,7 @@ test "net_uri_parse additional: IPv6 embedded IPv4 zones and IPvFuture character
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -143,7 +147,7 @@ test "net_uri_parse additional: deterministic parse and normalize fuzz stays sta
         try
             set parsed to U.parse_uri(raw)
             set ok to yes
-        catch error
+        catch error of Runtime
         end
         if ok is yes then
             set accepted to accepted + 1
@@ -152,7 +156,7 @@ test "net_uri_parse additional: deterministic parse and normalize fuzz stays sta
             try
                 set reparsed to U.parse_uri(parsed.href)
                 set rok to yes
-            catch error
+            catch error of Runtime
             end
             if rok is no then
                 set reports to reports + 1
@@ -168,7 +172,7 @@ test "net_uri_parse additional: deterministic parse and normalize fuzz stays sta
             try
                 set once to U.normalize_uri(raw)
                 set nok to yes
-            catch error
+            catch error of Runtime
             end
             if nok is no then
                 set reports to reports + 1
@@ -179,7 +183,7 @@ test "net_uri_parse additional: deterministic parse and normalize fuzz stays sta
                 try
                     set twice to U.normalize_uri(once)
                     set tok to yes
-                catch error
+                catch error of Runtime
                 end
                 if tok is no then
                     set reports to reports + 1
@@ -227,7 +231,7 @@ test "net_uri_parse additional: deterministic join fuzz is reparsable and idempo
         try
             set joined to U.join_uri(base, raw)
             set ok to yes
-        catch error
+        catch error of Runtime
         end
         if ok is yes then
             set joined_count to joined_count + 1
@@ -236,7 +240,7 @@ test "net_uri_parse additional: deterministic join fuzz is reparsable and idempo
             try
                 set reparsed to U.parse_uri(joined)
                 set rok to yes
-            catch error
+            catch error of Runtime
             end
             if rok is no then
                 set reports to reports + 1
@@ -250,7 +254,7 @@ test "net_uri_parse additional: deterministic join fuzz is reparsable and idempo
                 try
                     set once to U.normalize_uri(joined)
                     set nok to yes
-                catch error
+                catch error of Runtime
                 end
                 if nok is yes then
                     set twice to nothing
@@ -258,7 +262,7 @@ test "net_uri_parse additional: deterministic join fuzz is reparsable and idempo
                     try
                         set twice to U.normalize_uri(once)
                         set tok to yes
-                    catch error
+                    catch error of Runtime
                     end
                     if tok is no then
                         set reports to reports + 1

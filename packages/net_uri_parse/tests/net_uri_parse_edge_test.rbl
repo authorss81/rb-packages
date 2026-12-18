@@ -21,21 +21,21 @@ test "net_uri_parse edge: parse trims only ASCII whitespace and rejects unicode 
         set caught to no
         try
             U.parse_uri(space + "http://example.com/x")
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             U.parse_uri("http://example.com/x" + space)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             U.parse_uri("http://example.com/a" + space + "b")
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -66,7 +66,7 @@ test "net_uri_parse edge: parse rejects malformed percent escapes in every compo
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -94,7 +94,7 @@ test "net_uri_parse edge: raw delimiters and controls are rejected where spec fo
     set n_close to bytes.text([125])
     set nul to bytes.text([0])
     set del to bytes.text([127])
-    set pieces to [left, right, backslash, caret, pipe, tick, quote, lt, gt, n_open, n_close, nul, del]
+    set pieces to [backslash, caret, pipe, tick, quote, lt, gt, n_open, n_close, nul, del]
     for each piece in pieces
         set bads to [
             "http://user" + piece + "name@example.com/x",
@@ -106,30 +106,37 @@ test "net_uri_parse edge: raw delimiters and controls are rejected where spec fo
             set caught to no
             try
                 U.parse_uri(bad)
-            catch error
+            catch error of Runtime
                 set caught to yes
             end
             expect caught to be yes
         end
     end
 
+    for each bracket in [left, right]
+        set caught to no
+        try
+            U.parse_uri("http://user" + bracket + "name@example.com/x")
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect U.parse_uri("http://example.com/a[b]c").path to be "/a[b]c"
+    expect U.parse_uri("http://example.com/?a[b]").query to be "a[b]"
+    expect U.parse_uri("http://example.com/#a[b]").fragment to be "a[b]"
+
     set caught to no
     try
         U.parse_uri("http://user@name@example.com/x")
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     expect U.parse_uri("http://example.com/a@b?x=@#@").path to be "/a@b"
     expect U.parse_uri("http://example.com/a@b?x=@#@").query to be "x=@"
 
-    set caught to no
-    try
-        U.parse_uri("http://example.com/#a#b")
-    catch error
-        set caught to yes
-    end
-    expect caught to be yes
+    expect U.parse_uri("http://example.com/#a#b").fragment to be "a#b"
 
     expect U.parse_uri("http://user%40name@example.com/a%23b?x=%5B%5D#%60").href to be "http://user%40name@example.com/a%23b?x=%5B%5D#%60"
     expect U.parse_uri("http://example.com/%5B%5D").path to be "/%5B%5D"
@@ -173,14 +180,14 @@ test "net_uri_parse edge: authority empty parts and port boundaries"
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
     end
 end
 
-test "net_uri_parse edge: IPv6 IPvFuture and zone boundaries"
+test "net_uri_parse edge: IPv6 IPvFuture and rejects zones"
     import net_uri_parse as U
     expect U.parse_uri("http://[::]/").host to be "[::]"
     expect U.parse_uri("http://[1:2:3:4:5:6:7:8]/").host to be "[1:2:3:4:5:6:7:8]"
@@ -188,8 +195,7 @@ test "net_uri_parse edge: IPv6 IPvFuture and zone boundaries"
     expect U.parse_uri("http://[::1:2:3:4:5:6:7]/").host to be "[::1:2:3:4:5:6:7]"
     expect U.parse_uri("http://[::ffff:192.168.1.1]/").host to be "[::ffff:192.168.1.1]"
     expect U.parse_uri("http://[1:2:3:4:5:6:192.0.2.1]/").host to be "[1:2:3:4:5:6:192.0.2.1]"
-    expect U.parse_uri("http://[fe80::1%25eth0]/").host to be "[fe80::1%25eth0]"
-    expect U.parse_uri("http://[fe80::1%25en%2D0]/").host to be "[fe80::1%25en%2d0]"
+    expect U.parse_uri("http://[fe80::1]/").host to be "[fe80::1]"
     expect U.parse_uri("http://[v1.!$&'()*+,;=:]/").host to be "[v1.!$&'()*+,;=:]"
     expect U.parse_uri("http://[VF.Foo:Bar]/").host to be "[vf.foo:bar]"
 
@@ -207,10 +213,15 @@ test "net_uri_parse edge: IPv6 IPvFuture and zone boundaries"
         "http://[::ffff:01.2.3.4]/",
         "http://[::ffff:1.2.3]/",
         "http://[1.2.3.4]/",
+        "http://[fe80::1%25eth0]/",
+        "http://[fe80::1%25ETH0]:80/",
         "http://[::1%25]/",
         "http://[::1%25eth0!]/",
         "http://[::1%25eth0%2]/",
         "http://[::1%25eth0%zz]/",
+        "http://[::1%25%00]/",
+        "http://[::1%25eth%2F0]/",
+        "http://[::1%25en%2D0]/",
         "http://[::1%eth0]/",
         "http://[v1.]/",
         "http://[v.a]/",
@@ -224,7 +235,7 @@ test "net_uri_parse edge: IPv6 IPvFuture and zone boundaries"
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -253,7 +264,7 @@ test "net_uri_parse edge: normalize canonicalizes and stays idempotent"
         "http://example.com:0/x",
         "urn:/a/..//x",
         "a/../../..//evil",
-        "http://[FE80::1%25ETH0]:80/x",
+        "http://[FE80::1]:80/x",
         "file:///tmp/a%20b",
         "mailto:User@Example.COM?subject=%7e"
     ]
@@ -267,7 +278,7 @@ test "net_uri_parse edge: normalize canonicalizes and stays idempotent"
     set caught to no
     try
         U.normalize_uri("http://example.com/a" + nbsp + "b")
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -320,14 +331,14 @@ test "net_uri_parse edge: join handles spec matrix and authority guards"
     set caught to no
     try
         U.join_uri("http://a/b", "http://x/a b")
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         U.join_uri("http://a/b", "http://x/" + bytes.text([0]))
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -368,7 +379,7 @@ test "net_uri_parse edge: format_uri round trips parsed edge references"
         set caught to no
         try
             U.format_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -393,7 +404,7 @@ test "net_uri_parse edge: query decoding handles boundary and stress inputs"
         set caught to no
         try
             U.query_pairs(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -464,7 +475,7 @@ test "net_uri_parse edge: deterministic malformed corpus is safe"
             set caught to no
             try
                 set parsed to U.parse_uri(raw)
-            catch error
+            catch error of Runtime
                 set caught to yes
             end
             if caught is no then

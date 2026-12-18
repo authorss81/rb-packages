@@ -1,4 +1,9 @@
 module net_uri_parse
+    constant NUP_MAX_URI_LENGTH to 1048576
+    constant NUP_MAX_QUERY_LENGTH to 1048576
+    constant NUP_MAX_QUERY_PAIRS to 10000
+    constant NUP_FORBIDDEN_QUERY_KEYS to ["__proto__", "constructor", "prototype", "keys", "values", "fields", "field"]
+
     to refuse(reason)
         assert(no, "net_uri_parse: " + reason)
     end
@@ -192,7 +197,16 @@ module net_uri_parse
         if byte is 34 or byte is 60 or byte is 62 or byte is 92 or byte is 94 or byte is 96 or byte is 123 or byte is 124 or byte is 125 then
             give back yes
         end
-        if byte is 35 or byte is 91 or byte is 93 then
+        if byte is 35 then
+            if component is "fragment" then
+                give back no
+            end
+            give back yes
+        end
+        if byte is 91 or byte is 93 then
+            if component is "path" or component is "query" or component is "fragment" then
+                give back no
+            end
             give back yes
         end
         if component is "userinfo" and byte is 64 then
@@ -349,11 +363,11 @@ module net_uri_parse
         give back value
     end
 
-    to percent_normalize(value)
+    to percent_normalize(value, component)
         if not is_text(value) then
             give back value
         end
-        validate_percent_encoding(value, "component")
+        validate_percent_encoding(value, component)
         set nup_pn_data to bytes.from_text(value)
         set nup_pn_output to []
         set nup_pn_index to 0
@@ -383,6 +397,19 @@ module net_uri_parse
             end
         end
         give back bytes.text(nup_pn_output)
+    end
+
+    // Percent-encoded reg-name bytes must stay inside the host grammar once
+    // decoded. Controls, delimiters, and '%' are refused so a downstream
+    // decoder cannot turn an escaped byte into a new host/path delimiter.
+    to is_host_percent_byte(byte)
+        if byte is less than 33 or byte is greater than 126 then
+            give back no
+        end
+        if byte is 34 or byte is 35 or byte is 37 or byte is 47 or byte is 58 or byte is 63 or byte is 64 or byte is 91 or byte is 92 or byte is 93 then
+            give back no
+        end
+        give back yes
     end
 
     to normalize_host(value)
@@ -544,32 +571,6 @@ module net_uri_parse
         give back yes
     end
 
-    to is_zone_id(value)
-        if value is "" then
-            give back no
-        end
-        set nup_zone_data to bytes.from_text(value)
-        set nup_zone_index to 0
-        set nup_zone_total to length(nup_zone_data)
-        while nup_zone_index is less than nup_zone_total
-            set nup_zone_byte to nup_zone_data[nup_zone_index]
-            if nup_zone_byte is 37 then
-                if nup_zone_index + 2 is greater than or equal to nup_zone_total then
-                    give back no
-                end
-                if not (is_hex_byte(nup_zone_data[nup_zone_index + 1]) and is_hex_byte(nup_zone_data[nup_zone_index + 2])) then
-                    give back no
-                end
-                set nup_zone_index to nup_zone_index + 3
-            else if is_unreserved_byte(nup_zone_byte) then
-                set nup_zone_index to nup_zone_index + 1
-            else
-                give back no
-            end
-        end
-        give back yes
-    end
-
     to is_ipv6_literal(value)
         if value is "" then
             give back no
@@ -577,21 +578,13 @@ module net_uri_parse
         if text.index_of(value, "/") is not nothing then
             give back no
         end
-        set nup_ipv6_body to value
-        set nup_ipv6_percent_at to text.index_of(nup_ipv6_body, "%")
-        if nup_ipv6_percent_at is not nothing then
-            if nup_ipv6_percent_at + 2 is greater than or equal to length(nup_ipv6_body) then
-                give back no
-            end
-            if text.slice(nup_ipv6_body, nup_ipv6_percent_at, 3) is not "%25" then
-                give back no
-            end
-            set nup_ipv6_zone to text.slice(nup_ipv6_body, nup_ipv6_percent_at + 3, length(nup_ipv6_body) - nup_ipv6_percent_at - 3)
-            if not is_zone_id(nup_ipv6_zone) then
-                give back no
-            end
-            set nup_ipv6_body to text.slice(nup_ipv6_body, 0, nup_ipv6_percent_at)
+        // URL-standard hosts refuse IPv6 zone identifiers and any percent
+        // escape inside a bracketed literal. Checking here as well as inside
+        // validate_host keeps the helper safe if it is called directly.
+        if text.index_of(value, "%") is not nothing then
+            give back no
         end
+        set nup_ipv6_body to value
         if nup_ipv6_body is "" then
             give back no
         end
@@ -664,7 +657,7 @@ module net_uri_parse
             set nup_vh_index to 0
             while nup_vh_index is less than length(nup_vh_interior_data)
                 set nup_vh_byte to nup_vh_interior_data[nup_vh_index]
-                if nup_vh_byte is 91 or nup_vh_byte is 93 or nup_vh_byte is less than 32 or nup_vh_byte is 32 or nup_vh_byte is 127 then
+                if nup_vh_byte is 37 or nup_vh_byte is 91 or nup_vh_byte is 93 or nup_vh_byte is less than 32 or nup_vh_byte is 32 or nup_vh_byte is 127 then
                     refuse("invalid character in an IPv6 host")
                 end
                 set nup_vh_index to nup_vh_index + 1
@@ -688,6 +681,10 @@ module net_uri_parse
                 end
                 if not (is_hex_byte(nup_vh_data[nup_vh_index + 1]) and is_hex_byte(nup_vh_data[nup_vh_index + 2])) then
                     refuse("invalid percent-encoding in host")
+                end
+                set nup_vh_decoded to hex_byte_value(nup_vh_data[nup_vh_index + 1]) * 16 + hex_byte_value(nup_vh_data[nup_vh_index + 2])
+                if not is_host_percent_byte(nup_vh_decoded) then
+                    refuse("invalid percent-encoded byte in host")
                 end
                 set nup_vh_index to nup_vh_index + 3
             else if is_reg_name_byte(nup_vh_byte) then
@@ -980,13 +977,74 @@ module net_uri_parse
         give back nup_vsu_text
     end
 
-    to validate_serialized_authority(authority)
-        set nup_vsa_text to to_text(authority)
-        set nup_vsa_parts to parse_authority(nup_vsa_text)
-        if nup_vsa_parts.userinfo is not nothing then
-            validate_serialized_userinfo(nup_vsa_parts.userinfo, "userinfo", yes)
+    to require_text_field(value, component)
+        if value is not nothing and not is_text(value) then
+            refuse(component + " must be text")
         end
-        give back nup_vsa_text
+        give back value
+    end
+
+    to require_port_field(value)
+        if value is nothing then
+            give back nothing
+        end
+        if is_text(value) then
+            give back value
+        end
+        if is_number(value) and value is value and value - value is 0 and math.floor(value) is value then
+            if value is less than 0 or value is greater than 65535 then
+                refuse("numeric port is outside 0 to 65535")
+            end
+            give back to_text(math.floor(value))
+        end
+        refuse("port must be text or an integer")
+    end
+
+    to canonical_authority(authority)
+        set nup_ca_parts to parse_authority(authority)
+        set nup_ca_output to ""
+        if nup_ca_parts.userinfo is not nothing then
+            set nup_ca_output to nup_ca_output + validate_serialized_userinfo(nup_ca_parts.userinfo, "userinfo", yes) + "@"
+        end
+        set nup_ca_output to nup_ca_output + nup_ca_parts.host
+        if nup_ca_parts.port is not nothing then
+            set nup_ca_output to nup_ca_output + ":" + to_text(nup_ca_parts.port)
+        end
+        give back nup_ca_output
+    end
+
+    to canonical_component_authority(userinfo, username, password, host, port)
+        if userinfo is not nothing and username is not nothing then
+            set nup_cca_expected to username
+            if password is not nothing then
+                set nup_cca_expected to username + ":" + password
+            end
+            if userinfo is not nup_cca_expected then
+                refuse("userinfo conflicts with username or password")
+            end
+        end
+        set nup_cca_output to ""
+        if username is not nothing then
+            set nup_cca_output to nup_cca_output + validate_serialized_userinfo(username, "username", no)
+            if password is not nothing then
+                set nup_cca_output to nup_cca_output + ":" + validate_serialized_userinfo(password, "password", yes)
+            end
+            set nup_cca_output to nup_cca_output + "@"
+        else if userinfo is not nothing then
+            set nup_cca_output to nup_cca_output + validate_serialized_userinfo(userinfo, "userinfo", yes) + "@"
+        end
+        if host is not nothing then
+            set nup_cca_output to nup_cca_output + validate_host(host)
+        end
+        if port is not nothing then
+            set nup_cca_port_text to require_port_field(port)
+            set nup_cca_port_number to parse_port(nup_cca_port_text)
+            if nup_cca_port_number is nothing then
+                refuse("invalid port '" + escape_diagnostic(nup_cca_port_text) + "'")
+            end
+            set nup_cca_output to nup_cca_output + ":" + to_text(nup_cca_port_number)
+        end
+        give back nup_cca_output
     end
 
     to format_uri(parts)
@@ -994,18 +1052,53 @@ module net_uri_parse
             refuse("format_uri expects a URI record")
         end
 
-        set nup_fmt_scheme to parts.scheme
-        set nup_fmt_authority to parts.authority
-        set nup_fmt_userinfo to parts.userinfo
-        set nup_fmt_username to parts.username
-        set nup_fmt_password to parts.password
-        set nup_fmt_host to parts.host
+        set nup_fmt_scheme to require_text_field(parts.scheme, "scheme")
+        set nup_fmt_authority to require_text_field(parts.authority, "authority")
+        set nup_fmt_userinfo to require_text_field(parts.userinfo, "userinfo")
+        set nup_fmt_username to require_text_field(parts.username, "username")
+        set nup_fmt_password to require_text_field(parts.password, "password")
+        set nup_fmt_host to require_text_field(parts.host, "host")
         set nup_fmt_port to parts.port
-        set nup_fmt_path to parts.path
-        set nup_fmt_query to parts.query
-        set nup_fmt_fragment to parts.fragment
+        set nup_fmt_path to require_text_field(parts.path, "path")
+        set nup_fmt_query to require_text_field(parts.query, "query")
+        set nup_fmt_fragment to require_text_field(parts.fragment, "fragment")
 
         set nup_fmt_output to ""
+
+        if nup_fmt_userinfo is not nothing and nup_fmt_username is not nothing then
+            set nup_fmt_expected_userinfo to nup_fmt_username
+            if nup_fmt_password is not nothing then
+                set nup_fmt_expected_userinfo to nup_fmt_username + ":" + nup_fmt_password
+            end
+            if nup_fmt_userinfo is not nup_fmt_expected_userinfo then
+                refuse("userinfo conflicts with username or password")
+            end
+        end
+        if nup_fmt_scheme is not nothing then
+            if length(nup_fmt_scheme) is greater than NUP_MAX_URI_LENGTH then
+                refuse("scheme exceeds maximum length")
+            end
+        end
+        if nup_fmt_authority is not nothing then
+            if length(nup_fmt_authority) is greater than NUP_MAX_URI_LENGTH then
+                refuse("authority exceeds maximum length")
+            end
+        end
+        if nup_fmt_path is not nothing then
+            if length(nup_fmt_path) is greater than NUP_MAX_URI_LENGTH then
+                refuse("path exceeds maximum length")
+            end
+        end
+        if nup_fmt_query is not nothing then
+            if length(nup_fmt_query) is greater than NUP_MAX_QUERY_LENGTH then
+                refuse("query exceeds maximum length")
+            end
+        end
+        if nup_fmt_fragment is not nothing then
+            if length(nup_fmt_fragment) is greater than NUP_MAX_URI_LENGTH then
+                refuse("fragment exceeds maximum length")
+            end
+        end
 
         if nup_fmt_password is not nothing and nup_fmt_username is nothing then
             refuse("password requires a username")
@@ -1029,35 +1122,20 @@ module net_uri_parse
         if nup_fmt_has_authority then
             set nup_fmt_output to nup_fmt_output + "//"
             if nup_fmt_has_authority_parts is no then
-                set nup_fmt_output to nup_fmt_output + validate_serialized_authority(nup_fmt_authority)
+                set nup_fmt_output to nup_fmt_output + canonical_authority(nup_fmt_authority)
             else
-                if nup_fmt_username is not nothing then
-                    set nup_fmt_output to nup_fmt_output + validate_serialized_userinfo(nup_fmt_username, "username", no)
-                    if nup_fmt_password is not nothing then
-                        set nup_fmt_output to nup_fmt_output + ":" + validate_serialized_userinfo(nup_fmt_password, "password", yes)
+                set nup_fmt_component_authority to canonical_component_authority(nup_fmt_userinfo, nup_fmt_username, nup_fmt_password, nup_fmt_host, nup_fmt_port)
+                if nup_fmt_authority is not nothing then
+                    if canonical_authority(nup_fmt_authority) is not nup_fmt_component_authority then
+                        refuse("authority conflicts with component fields")
                     end
-                    set nup_fmt_output to nup_fmt_output + "@"
-                else if nup_fmt_userinfo is not nothing then
-                    set nup_fmt_output to nup_fmt_output + validate_serialized_userinfo(nup_fmt_userinfo, "userinfo", yes) + "@"
                 end
-                if nup_fmt_host is not nothing then
-                    set nup_fmt_host_text to to_text(nup_fmt_host)
-                    set nup_fmt_host_canonical to validate_host(nup_fmt_host_text)
-                    set nup_fmt_output to nup_fmt_output + nup_fmt_host_canonical
-                end
-                if nup_fmt_port is not nothing then
-                    set nup_fmt_port_text to to_text(nup_fmt_port)
-                    set nup_fmt_port_number to parse_port(nup_fmt_port_text)
-                    if nup_fmt_port_number is nothing then
-                        refuse("invalid port '" + escape_diagnostic(nup_fmt_port_text) + "'")
-                    end
-                    set nup_fmt_output to nup_fmt_output + ":" + to_text(nup_fmt_port_number)
-                end
+                set nup_fmt_output to nup_fmt_output + nup_fmt_component_authority
             end
         end
 
         if nup_fmt_path is not nothing then
-            set nup_fmt_path_text to to_text(nup_fmt_path)
+            set nup_fmt_path_text to nup_fmt_path
             validate_percent_encoding(nup_fmt_path_text, "path")
             if text.index_of(nup_fmt_path_text, "?") is not nothing then
                 refuse("invalid character in path")
@@ -1074,113 +1152,97 @@ module net_uri_parse
         end
 
         if nup_fmt_query is not nothing then
-            set nup_fmt_query_text to to_text(nup_fmt_query)
+            set nup_fmt_query_text to nup_fmt_query
             validate_percent_encoding(nup_fmt_query_text, "query")
             set nup_fmt_output to nup_fmt_output + "?" + nup_fmt_query_text
         end
 
         if nup_fmt_fragment is not nothing then
-            set nup_fmt_fragment_text to to_text(nup_fmt_fragment)
+            set nup_fmt_fragment_text to nup_fmt_fragment
             validate_percent_encoding(nup_fmt_fragment_text, "fragment")
             set nup_fmt_output to nup_fmt_output + "#" + nup_fmt_fragment_text
         end
 
+        if length(nup_fmt_output) is greater than NUP_MAX_URI_LENGTH then
+            refuse("formatted URI exceeds maximum length of " + to_text(NUP_MAX_URI_LENGTH))
+        end
         give back nup_fmt_output
     end
 
-    to bytes_text_lossy(data)
-        set nup_btl_fast to might fail bytes.text(data)
-        if nup_btl_fast is not nothing then
-            give back nup_btl_fast
-        end
-        set nup_btl_output to []
-        set nup_btl_index to 0
-        set nup_btl_total to length(data)
-        while nup_btl_index is less than nup_btl_total
-            set nup_btl_b0 to data[nup_btl_index]
-            if nup_btl_b0 is less than 128 then
-                append("nup_btl_output", nup_btl_b0)
-                set nup_btl_index to nup_btl_index + 1
+    to bytes_text_preserve_invalid(data)
+        set nup_btp_output to []
+        set nup_btp_index to 0
+        set nup_btp_total to length(data)
+        while nup_btp_index is less than nup_btp_total
+            set nup_btp_b0 to data[nup_btp_index]
+            if nup_btp_b0 is less than 128 then
+                append("nup_btp_output", nup_btp_b0)
+                set nup_btp_index to nup_btp_index + 1
             else
-                set nup_btl_needed to 0
-                if nup_btl_b0 is greater than or equal to 194 and nup_btl_b0 is less than or equal to 223 then
-                    set nup_btl_needed to 2
-                else if nup_btl_b0 is greater than or equal to 224 and nup_btl_b0 is less than or equal to 239 then
-                    set nup_btl_needed to 3
-                else if nup_btl_b0 is greater than or equal to 240 and nup_btl_b0 is less than or equal to 244 then
-                    set nup_btl_needed to 4
+                set nup_btp_needed to 0
+                set nup_btp_low to 128
+                set nup_btp_high to 191
+                if nup_btp_b0 is greater than or equal to 194 and nup_btp_b0 is less than or equal to 223 then
+                    set nup_btp_needed to 2
+                else if nup_btp_b0 is greater than or equal to 224 and nup_btp_b0 is less than or equal to 239 then
+                    set nup_btp_needed to 3
+                    if nup_btp_b0 is 224 then
+                        set nup_btp_low to 160
+                    else if nup_btp_b0 is 237 then
+                        set nup_btp_high to 159
+                    end
+                else if nup_btp_b0 is greater than or equal to 240 and nup_btp_b0 is less than or equal to 244 then
+                    set nup_btp_needed to 4
+                    if nup_btp_b0 is 240 then
+                        set nup_btp_low to 144
+                    else if nup_btp_b0 is 244 then
+                        set nup_btp_high to 143
+                    end
                 end
-                if nup_btl_needed is 0 then
-                    append("nup_btl_output", 239)
-                    append("nup_btl_output", 191)
-                    append("nup_btl_output", 189)
-                    set nup_btl_index to nup_btl_index + 1
+                set nup_btp_ok to no
+                if nup_btp_needed is greater than 0 and nup_btp_index + nup_btp_needed is less than or equal to nup_btp_total then
+                    set nup_btp_ok to yes
+                    set nup_btp_j to nup_btp_index + 1
+                    set nup_btp_seen to 1
+                    while nup_btp_seen is less than nup_btp_needed
+                        set nup_btp_c to data[nup_btp_j]
+                        if nup_btp_seen is 1 then
+                            if nup_btp_c is less than nup_btp_low or nup_btp_c is greater than nup_btp_high then
+                                set nup_btp_ok to no
+                                break
+                            end
+                        else if nup_btp_c is less than 128 or nup_btp_c is greater than 191 then
+                            set nup_btp_ok to no
+                            break
+                        end
+                        set nup_btp_j to nup_btp_j + 1
+                        set nup_btp_seen to nup_btp_seen + 1
+                    end
+                end
+                if nup_btp_ok is yes then
+                    set nup_btp_copy to nup_btp_index
+                    while nup_btp_copy is less than nup_btp_index + nup_btp_needed
+                        append("nup_btp_output", data[nup_btp_copy])
+                        set nup_btp_copy to nup_btp_copy + 1
+                    end
+                    set nup_btp_index to nup_btp_index + nup_btp_needed
                 else
-                    set nup_btl_j to nup_btl_index + 1
-                    set nup_btl_seen to 1
-                    set nup_btl_ok to yes
-                    while nup_btl_seen is less than nup_btl_needed
-                        if nup_btl_j is greater than or equal to nup_btl_total then
-                            set nup_btl_ok to no
-                            break
-                        end
-                        set nup_btl_c to data[nup_btl_j]
-                        set nup_btl_allowed to yes
-                        if nup_btl_seen is 1 then
-                            if nup_btl_b0 is 224 then
-                                if nup_btl_c is less than 160 or nup_btl_c is greater than 191 then
-                                    set nup_btl_allowed to no
-                                end
-                            else if nup_btl_b0 is 237 then
-                                if nup_btl_c is less than 128 or nup_btl_c is greater than 159 then
-                                    set nup_btl_allowed to no
-                                end
-                            else if nup_btl_b0 is 240 then
-                                if nup_btl_c is less than 144 or nup_btl_c is greater than 191 then
-                                    set nup_btl_allowed to no
-                                end
-                            else if nup_btl_b0 is 244 then
-                                if nup_btl_c is less than 128 or nup_btl_c is greater than 143 then
-                                    set nup_btl_allowed to no
-                                end
-                            else
-                                if nup_btl_c is less than 128 or nup_btl_c is greater than 191 then
-                                    set nup_btl_allowed to no
-                                end
-                            end
-                        else
-                            if nup_btl_c is less than 128 or nup_btl_c is greater than 191 then
-                                set nup_btl_allowed to no
-                            end
-                        end
-                        if nup_btl_allowed is no then
-                            set nup_btl_ok to no
-                            break
-                        end
-                        set nup_btl_j to nup_btl_j + 1
-                        set nup_btl_seen to nup_btl_seen + 1
+                    // Preserve malformed UTF-8 bytes as uppercase percent escapes
+                    // so distinct invalid byte sequences never collide after decoding.
+                    set nup_btp_high_nibble to 0
+                    set nup_btp_rem to nup_btp_b0
+                    while nup_btp_rem is greater than or equal to 16
+                        set nup_btp_high_nibble to nup_btp_high_nibble + 1
+                        set nup_btp_rem to nup_btp_rem - 16
                     end
-                    if nup_btl_ok is yes then
-                        set nup_btl_copy to nup_btl_index
-                        while nup_btl_copy is less than nup_btl_j
-                            append("nup_btl_output", data[nup_btl_copy])
-                            set nup_btl_copy to nup_btl_copy + 1
-                        end
-                        set nup_btl_index to nup_btl_j
-                    else
-                        append("nup_btl_output", 239)
-                        append("nup_btl_output", 191)
-                        append("nup_btl_output", 189)
-                        if nup_btl_j is greater than or equal to nup_btl_total then
-                            set nup_btl_index to nup_btl_total
-                        else
-                            set nup_btl_index to nup_btl_j
-                        end
-                    end
+                    append("nup_btp_output", 37)
+                    append("nup_btp_output", hex_digit_byte(nup_btp_high_nibble))
+                    append("nup_btp_output", hex_digit_byte(nup_btp_rem))
+                    set nup_btp_index to nup_btp_index + 1
                 end
             end
         end
-        give back bytes.text(nup_btl_output)
+        give back bytes.text(nup_btp_output)
     end
 
     to percent_decode(value)
@@ -1214,7 +1276,62 @@ module net_uri_parse
                 set nup_pd_index to nup_pd_index + 1
             end
         end
-        give back bytes_text_lossy(nup_pd_output)
+        give back bytes_text_preserve_invalid(nup_pd_output)
+    end
+
+    to hex_escape_query_key_bytes(nup_sqk_data)
+        set nup_sqk_output to []
+        for each nup_sqk_byte in nup_sqk_data
+            set nup_sqk_high to 0
+            set nup_sqk_rem to nup_sqk_byte
+            while nup_sqk_rem is greater than or equal to 16
+                set nup_sqk_high to nup_sqk_high + 1
+                set nup_sqk_rem to nup_sqk_rem - 16
+            end
+            append("nup_sqk_output", 37)
+            append("nup_sqk_output", hex_digit_byte(nup_sqk_high))
+            append("nup_sqk_output", hex_digit_byte(nup_sqk_rem))
+        end
+        give back bytes.text(nup_sqk_output)
+    end
+
+    to sanitize_query_record_key(key)
+        if not is_text(key) then
+            refuse("query key must be text")
+        end
+        if key is "" then
+            give back "%"
+        end
+        set nup_sqk_reserved_hit to no
+        set nup_sqk_lower to lowercase(key)
+        for each nup_sqk_reserved in NUP_FORBIDDEN_QUERY_KEYS
+            if nup_sqk_lower is nup_sqk_reserved then
+                set nup_sqk_reserved_hit to yes
+            end
+        end
+        set nup_sqk_data to bytes.from_text(key)
+        if nup_sqk_reserved_hit is yes then
+            give back hex_escape_query_key_bytes(nup_sqk_data)
+        end
+        // Escape '%' and ASCII controls only. Escaping '%' as %25 keeps
+        // collisions impossible between raw key text and escaped forms.
+        set nup_sqk_output to []
+        for each nup_sqk_byte in nup_sqk_data
+            if nup_sqk_byte is 37 or nup_sqk_byte is less than 32 or nup_sqk_byte is 127 then
+                set nup_sqk_high to 0
+                set nup_sqk_rem to nup_sqk_byte
+                while nup_sqk_rem is greater than or equal to 16
+                    set nup_sqk_high to nup_sqk_high + 1
+                    set nup_sqk_rem to nup_sqk_rem - 16
+                end
+                append("nup_sqk_output", 37)
+                append("nup_sqk_output", hex_digit_byte(nup_sqk_high))
+                append("nup_sqk_output", hex_digit_byte(nup_sqk_rem))
+            else
+                append("nup_sqk_output", nup_sqk_byte)
+            end
+        end
+        give back bytes.text(nup_sqk_output)
     end
 
     to entries_to_record(entries)
@@ -1228,13 +1345,23 @@ module net_uri_parse
     end
 
     to query_pairs_from_text(query_text)
+        if not is_text(query_text) then
+            refuse("query_pairs expects a text query string")
+        end
+        if length(query_text) is greater than NUP_MAX_QUERY_LENGTH then
+            refuse("query exceeds maximum length of " + to_text(NUP_MAX_QUERY_LENGTH))
+        end
         if query_text is "" then
             give back []
         end
+        validate_percent_encoding(query_text, "query")
 
         set nup_qp_result to []
         for each nup_qp_part in text.split(query_text, "&")
             if nup_qp_part is not "" then
+                if length(nup_qp_result) is greater than or equal to NUP_MAX_QUERY_PAIRS then
+                    refuse("query has too many pairs (maximum " + to_text(NUP_MAX_QUERY_PAIRS) + ")")
+                end
                 set nup_qp_equals to text.index_of(nup_qp_part, "=")
                 if nup_qp_equals is nothing then
                     set nup_qp_key to percent_decode(nup_qp_part)
@@ -1269,12 +1396,15 @@ module net_uri_parse
         if nup_qr_total is 0 then
             give back entries_to_record([])
         end
+        if nup_qr_total is greater than NUP_MAX_QUERY_PAIRS then
+            refuse("query has too many pairs (maximum " + to_text(NUP_MAX_QUERY_PAIRS) + ")")
+        end
         set nup_qr_last_values to collections.defaultdict(nothing)
         set nup_qr_names to []
         set nup_qr_index to 0
         while nup_qr_index is less than nup_qr_total
             set nup_qr_pair to pairs[nup_qr_index]
-            set nup_qr_key to nup_qr_pair[0]
+            set nup_qr_key to sanitize_query_record_key(nup_qr_pair[0])
             if collections.get(nup_qr_last_values, nup_qr_key).value is nothing then
                 append("nup_qr_names", nup_qr_key)
             end
@@ -1295,6 +1425,9 @@ module net_uri_parse
     to parse_uri(raw)
         if not is_text(raw) then
             refuse("parse_uri expects a text URI")
+        end
+        if length(raw) is greater than NUP_MAX_URI_LENGTH then
+            refuse("URI exceeds maximum length of " + to_text(NUP_MAX_URI_LENGTH))
         end
 
         // Intentional compatibility choice: surrounding ASCII whitespace
@@ -1425,9 +1558,9 @@ module net_uri_parse
         set nup_norm_password to nup_norm_parsed.password
         set nup_norm_userinfo to nup_norm_parsed.userinfo
         if nup_norm_username is not nothing then
-            set nup_norm_username to percent_normalize(nup_norm_username)
+            set nup_norm_username to percent_normalize(nup_norm_username, "userinfo")
             if nup_norm_password is not nothing then
-                set nup_norm_password to percent_normalize(nup_norm_password)
+                set nup_norm_password to percent_normalize(nup_norm_password, "userinfo")
             end
             if nup_norm_userinfo is not nothing then
                 if nup_norm_password is not nothing then
@@ -1438,10 +1571,10 @@ module net_uri_parse
             end
         else
             if nup_norm_password is not nothing then
-                set nup_norm_password to percent_normalize(nup_norm_password)
+                set nup_norm_password to percent_normalize(nup_norm_password, "userinfo")
             end
             if nup_norm_userinfo is not nothing then
-                set nup_norm_userinfo to percent_normalize(nup_norm_userinfo)
+                set nup_norm_userinfo to percent_normalize(nup_norm_userinfo, "userinfo")
             end
         end
 
@@ -1458,7 +1591,7 @@ module net_uri_parse
 
         set nup_norm_path to nup_norm_parsed.path
         if nup_norm_path is not nothing then
-            set nup_norm_path to percent_normalize(nup_norm_path)
+            set nup_norm_path to percent_normalize(nup_norm_path, "path")
             set nup_norm_path_absolute to starts_with(nup_norm_path, "/")
             set nup_norm_path_relative to no
             if nup_norm_parsed.scheme is nothing and nup_norm_parsed.authority is nothing then
@@ -1472,17 +1605,17 @@ module net_uri_parse
 
         set nup_norm_query to nup_norm_parsed.query
         if nup_norm_query is not nothing then
-            set nup_norm_query to percent_normalize(nup_norm_query)
+            set nup_norm_query to percent_normalize(nup_norm_query, "query")
         end
 
         set nup_norm_fragment to nup_norm_parsed.fragment
         if nup_norm_fragment is not nothing then
-            set nup_norm_fragment to percent_normalize(nup_norm_fragment)
+            set nup_norm_fragment to percent_normalize(nup_norm_fragment, "fragment")
         end
 
         set nup_norm_result to {
             scheme: nup_norm_parsed.scheme,
-            authority: nup_norm_parsed.authority,
+            authority: nothing,
             userinfo: nup_norm_userinfo,
             username: nup_norm_username,
             password: nup_norm_password,

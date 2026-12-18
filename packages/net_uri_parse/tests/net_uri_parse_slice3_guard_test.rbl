@@ -18,7 +18,7 @@ test "net_uri_parse guard: parse keeps embedded question marks and password colo
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -82,7 +82,7 @@ test "net_uri_parse guard: query_pairs keeps empty runs and rejects stray keys"
         set caught to no
         try
             U.query_pairs(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes

@@ -46,7 +46,7 @@ test "net_uri_parse slice3 final: long leading-zero ports respect the 65535 boun
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -86,15 +86,17 @@ test "net_uri_parse slice3 final: scheme and opaque path boundaries round trip"
     expect U.normalize_uri("a/b:c") to be "a/b:c"
 end
 
-test "net_uri_parse slice3 final: IPv6 zones with embedded IPv4 accept and reject precisely"
+test "net_uri_parse slice3 final: IPv6 embedded IPv4 accept plain literals and reject zones"
     import net_uri_parse as U
 
-    expect U.parse_uri("http://[::ffff:192.0.2.128%25eth0]/").host to be "[::ffff:192.0.2.128%25eth0]"
-    expect U.parse_uri("http://[::ffff:192.0.2.128%25eth0]:/").port is nothing to be yes
-    expect U.parse_uri("http://[::ffff:192.0.2.128%25eth0]:/").href to be "http://[::ffff:192.0.2.128%25eth0]/"
-    expect U.normalize_uri("HTTP://[::FFFF:192.0.2.128%25ETH0]:80/") to be "http://[::ffff:192.0.2.128%25eth0]/"
+    expect U.parse_uri("http://[::ffff:192.0.2.128]/").host to be "[::ffff:192.0.2.128]"
+    expect U.parse_uri("http://[::ffff:192.0.2.128]:/").port is nothing to be yes
+    expect U.parse_uri("http://[::ffff:192.0.2.128]:/").href to be "http://[::ffff:192.0.2.128]/"
+    expect U.normalize_uri("HTTP://[::FFFF:192.0.2.128]:80/") to be "http://[::ffff:192.0.2.128]/"
 
     set bads to [
+        "http://[::ffff:192.0.2.128%25eth0]/",
+        "http://[::FFFF:192.0.2.128%25ETH0]:80/",
         "http://[::ffff:192.0.2.128%25eth0%2]/",
         "http://[::ffff:192.0.2.128%25eth0%zz]/",
         "http://[::ffff:192.0.2.128%eth0]/",
@@ -105,7 +107,7 @@ test "net_uri_parse slice3 final: IPv6 zones with embedded IPv4 accept and rejec
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -146,7 +148,7 @@ test "net_uri_parse slice3 final: bounded deterministic stress stays reparsable 
         try
             set parsed to U.parse_uri(raw)
             set ok to yes
-        catch error
+        catch error of Runtime
         end
         if ok is yes then
             set stable to stable + 1
@@ -158,7 +160,7 @@ test "net_uri_parse slice3 final: bounded deterministic stress stays reparsable 
             try
                 set reparsed to U.parse_uri(parsed.href)
                 set rok to yes
-            catch error
+            catch error of Runtime
             end
             if rok is no then
                 set reports to reports + 1
@@ -173,7 +175,7 @@ test "net_uri_parse slice3 final: bounded deterministic stress stays reparsable 
             try
                 set once to U.normalize_uri(raw)
                 set nok to yes
-            catch error
+            catch error of Runtime
             end
             if nok is yes then
                 set twice to nothing
@@ -181,7 +183,7 @@ test "net_uri_parse slice3 final: bounded deterministic stress stays reparsable 
                 try
                     set twice to U.normalize_uri(once)
                     set tok to yes
-                catch error
+                catch error of Runtime
                 end
                 if tok is no then
                     set reports to reports + 1

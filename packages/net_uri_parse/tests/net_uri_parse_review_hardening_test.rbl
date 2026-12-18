@@ -26,7 +26,7 @@ test "net_uri_parse review hardening: raw UTF-8 validation accepts only well-for
         set caught to no
         try
             U.parse_uri("http://h/a" + nonchar)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -34,7 +34,7 @@ test "net_uri_parse review hardening: raw UTF-8 validation accepts only well-for
         set caught to no
         try
             U.format_uri({scheme: "http", host: "h", path: "/a" + nonchar})
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -69,20 +69,30 @@ test "net_uri_parse review hardening: format_uri rejects authority injection rec
         {scheme: "http", authority: "h", path: "/a?b"},
         {scheme: "http", authority: "h", path: "/a#b"},
         {scheme: "http", host: "h", path: "/", query: "q#f"},
-        {scheme: "http", host: "h", path: "/", fragment: "f#g"}
+        {scheme: "http", authority: "u1@h", userinfo: "u2", username: "u1", host: "h", path: "/"},
+        {scheme: "http", userinfo: "u2", username: "u1", host: "h", path: "/"},
+        {scheme: "http", userinfo: "u2", password: "p", host: "h", path: "/"},
+        {scheme: "http", host: "h", port: 65536.0, path: "/"},
+        {scheme: "http", host: "h", port: 1e20, path: "/"},
+        {scheme: "http", host: "h", port: 80.5, path: "/"}
     ]
     for each bad in bads
         set caught to no
+        set message to ""
         try
             U.format_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
+            set message to error.message
         end
         expect caught to be yes
+        expect text.contains(message, "net_uri_parse: ") to be yes
     end
 
     expect U.format_uri({scheme: "http", username: "u", password: "p:q", host: "h", path: "/"}) to be "http://u:p:q@h/"
     expect U.format_uri({scheme: "http", host: "h", path: "/a:b"}) to be "http://h/a:b"
+    expect U.format_uri({scheme: "http", host: "h", path: "/", fragment: "f#g"}) to be "http://h/#f#g"
+    expect U.format_uri({scheme: "http", host: "h", port: 80.0, path: "/"}) to be "http://h:80/"
 end
 
 test "net_uri_parse review hardening: parse_uri preserves literal leading question mark in query"
@@ -141,7 +151,7 @@ test "net_uri_parse review hardening: raw authority userinfo rejects structural 
         set caught to no
         try
             U.format_uri({authority: authority, path: "/x"})
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -153,7 +163,7 @@ test "net_uri_parse review hardening: raw authority userinfo rejects structural 
     set caught to no
     try
         U.format_uri({scheme: "http", username: "u", password: "p/q", host: "h", path: "/"})
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes

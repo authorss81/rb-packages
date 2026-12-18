@@ -1,4 +1,4 @@
-test "net_uri_parse slice3 completion: parse keeps raw authority while canonicalizing host and zone literals"
+test "net_uri_parse slice3 completion: parse keeps raw authority while canonicalizing hosts and IP literals"
     import net_uri_parse as U
 
     set parsed to U.parse_uri("HTTP://Ex%41mple.COM:080/%2fA?x=%2b#%2F")
@@ -12,13 +12,16 @@ test "net_uri_parse slice3 completion: parse keeps raw authority while canonical
     expect parsed.href to be "http://example.com:80/%2fA?x=%2b#%2F"
 
     expect U.parse_uri("http://[vF.a:b]/").host to be "[vf.a:b]"
-    expect U.parse_uri("http://[::1%25e%74h0]:8080/x").host to be "[::1%25e%74h0]"
     expect U.parse_uri("http://[::ffff:192.0.2.128]/").host to be "[::ffff:192.0.2.128]"
 
     set bads to [
         "http://::1/",
         "http://[:::]/",
         "http://[::1%eth0]/",
+        "http://[::1%25eth0]:8080/x",
+        "http://[::1%25e%74h0]:8080/x",
+        "http://[::1%25%00]/",
+        "http://[::1%25eth%2F0]/",
         "http://[v1.]/",
         "http://h%2/",
         "http://h%zz/"
@@ -27,7 +30,7 @@ test "net_uri_parse slice3 completion: parse keeps raw authority while canonical
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -46,7 +49,7 @@ test "net_uri_parse slice3 completion: normalize decodes unreserved userinfo and
     set caught to no
     try
         U.normalize_uri(bad_record)
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -67,7 +70,7 @@ test "net_uri_parse slice3 completion: join clears inherited query and normalize
     set caught to no
     try
         U.join_uri("a//b/c", "bad space")
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -83,7 +86,7 @@ test "net_uri_parse slice3 completion: query_pairs keeps extra equals and decode
     set caught to no
     try
         U.query_pairs("a=b=c%")
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -101,7 +104,7 @@ test "net_uri_parse slice3 completion: format_uri guards authority-like paths an
     set caught to no
     try
         U.format_uri({password: "p", host: "h", path: "/"})
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -109,7 +112,7 @@ test "net_uri_parse slice3 completion: format_uri guards authority-like paths an
     set caught to no
     try
         U.format_uri("not a record")
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes

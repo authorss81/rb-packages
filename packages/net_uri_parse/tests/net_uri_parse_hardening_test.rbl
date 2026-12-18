@@ -106,7 +106,7 @@ test "net_uri_parse hardening: embedded IPv4 counts as two IPv6 groups"
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -133,8 +133,14 @@ test "net_uri_parse hardening: query separators stay literal unless encoded"
     expect U.query_pairs("a=1;b=2") to be [["a", "1;b=2"]]
     expect U.query_pairs("a=1&&b=2&") to be [["a", "1"], ["b", "2"]]
     expect U.query_pairs("a=1?b=2") to be [["a", "1?b=2"]]
-    expect U.query_pairs("a=1#b=2") to be [["a", "1#b=2"]]
     expect U.query_pairs("a=%26%3D%3F%23") to be [["a", "&=?#"]]
+    set hash_caught to no
+    try
+        U.query_pairs("a=1#b=2")
+    catch error of Runtime
+        set hash_caught to yes
+    end
+    expect hash_caught to be yes
     expect U.query_pairs("=v&=&") to be [["", "v"], ["", ""]]
     expect U.query_pairs("%7e=%7E") to be [["~", "~"]]
     expect U.query_pairs("a=1&b") to be [["a", "1"], ["b", ""]]
@@ -155,6 +161,8 @@ test "net_uri_parse hardening: malformed literals zones and ports fail closed"
         "http://[1:2:3]/",
         "http://[1:2:3:4:5:6:7:8:9]/",
         "http://[::1::2]/",
+        "http://[fe80::1%25eth0]/",
+        "http://[::1%25eth0]:8080/",
         "http://[fe80::1%25eth%2G]/",
         "http://[fe80::1%25eth%]/",
         "http://[fe80::1%25eth0%2]/",
@@ -177,7 +185,7 @@ test "net_uri_parse hardening: malformed literals zones and ports fail closed"
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -191,7 +199,7 @@ test "net_uri_parse hardening: non-text arguments are rejected by the text APIs"
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -199,7 +207,7 @@ test "net_uri_parse hardening: non-text arguments are rejected by the text APIs"
         set caught to no
         try
             U.normalize_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -207,7 +215,7 @@ test "net_uri_parse hardening: non-text arguments are rejected by the text APIs"
         set caught to no
         try
             U.query_pairs(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -215,7 +223,7 @@ test "net_uri_parse hardening: non-text arguments are rejected by the text APIs"
         set caught to no
         try
             U.format_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -223,7 +231,7 @@ test "net_uri_parse hardening: non-text arguments are rejected by the text APIs"
         set caught to no
         try
             U.join_uri("http://example.com/", bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -231,7 +239,7 @@ test "net_uri_parse hardening: non-text arguments are rejected by the text APIs"
         set caught to no
         try
             U.join_uri(bad, "a")
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -367,4 +375,49 @@ test "net_uri_parse hardening: rootless scheme dot segments clamp without gainin
         set once to U.normalize_uri(c)
         expect U.normalize_uri(once) to be once
     end
+end
+
+test "net_uri_parse hardening: query_pairs applies parse_uri forbidden-character policy"
+    import net_uri_parse as U
+
+    set bads to [
+        "a=1" + bytes.text([0]),
+        "a=1" + bytes.text([1]),
+        "a=1" + bytes.text([127]),
+        "a=1 2",
+        "a=%",
+        "a=%2",
+        "a=%zz",
+        "a=<1>",
+        "a=" + bytes.text([92]) + "x",
+        "a=^1",
+        "a=`1`",
+        "a=" + bytes.text([123]) + "1" + bytes.text([125]),
+        "a=|1",
+        "a=" + bytes.text([194, 128]),
+        "a=" + bytes.text([226, 128, 168])
+    ]
+    for each bad in bads
+        set caught to no
+        try
+            U.query_pairs(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+
+        set parsed_caught to no
+        try
+            U.parse_uri("/?" + bad)
+        catch error of Runtime
+            set parsed_caught to yes
+        end
+        expect parsed_caught to be yes
+    end
+
+    set good to "?tag=red&tag=blue&q=hello+world&enc=%2F%3A%23&emoji=😀"
+    expect U.query_pairs(good) to be U.parse_uri("/" + good).query_pairs
+    expect U.query_pairs(good) to be [["tag", "red"], ["tag", "blue"], ["q", "hello world"], ["enc", "/:#"], ["emoji", "😀"]]
+    expect U.query_pairs("a=[1]") to be [["a", "[1]"]]
+    expect U.parse_uri("/?a=[1]").query_pairs to be [["a", "[1]"]]
 end

@@ -19,7 +19,7 @@ test "net_uri_parse requeue: parse accepts uppercase IPvFuture markers with long
         set caught to no
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -29,7 +29,7 @@ end
 test "net_uri_parse requeue: normalize handles partial records and encoded opaque dots"
     import net_uri_parse as U
 
-    set partial to {scheme: "HTTP", authority: "h", userinfo: nothing, username: nothing, password: nothing, host: "h", port: 80, path: nothing, query: nothing, fragment: nothing}
+    set partial to {scheme: "HTTP", authority: "h:80", userinfo: nothing, username: nothing, password: nothing, host: "h", port: 80, path: nothing, query: nothing, fragment: nothing}
     expect U.normalize_uri(partial) to be "http://h"
     expect U.normalize_uri("HTTP://[VABC.DeF]:080/%2e/a") to be "http://[vabc.def]/a"
     expect U.normalize_uri("urn:a/%2e/b") to be "urn:a/b"
@@ -39,7 +39,7 @@ test "net_uri_parse requeue: normalize handles partial records and encoded opaqu
     set caught to no
     try
         U.normalize_uri(bad_record)
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -58,7 +58,7 @@ test "net_uri_parse requeue: join handles absolute scheme references and empty b
     set caught to no
     try
         U.join_uri("http://h/a", "http://[V1.]/x")
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -74,7 +74,7 @@ test "net_uri_parse requeue: query_pairs decodes reserved separators without spl
     set caught to no
     try
         U.query_pairs("a=%26%3D&b=%2")
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes

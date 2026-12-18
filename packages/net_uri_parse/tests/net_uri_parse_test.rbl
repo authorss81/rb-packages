@@ -69,6 +69,7 @@ test "net_uri_parse canonical: malformed inputs fail closed"
         "http://[::1]x/",
         "http://[::1]:65536/",
         "http://[fe80::1%eth0]/",
+        "http://[fe80::1%25eth0]/",
         "http://[v1.]/",
         "http://example.com:65536/",
         "http://example.com:-1/",
@@ -76,54 +77,57 @@ test "net_uri_parse canonical: malformed inputs fail closed"
         "http://exa mple.com/",
         "http://example.com/a" + bytes.text([0]) + "b",
         "http://example.com/a" + bytes.text([92]) + "b",
-        "http://example.com/#a#b",
-        "http://example.com/[x]",
-        "http://example.com/?x=[y]"
     ]
     for each bad in bads
         set caught to no
+        set message to ""
         try
             U.parse_uri(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
+            set message to error.message
         end
         expect caught to be yes
+        expect text.contains(message, "net_uri_parse: ") to be yes
     end
+    expect U.parse_uri("http://example.com/#a#b").fragment to be "a#b"
+    expect U.parse_uri("http://example.com/[x]").path to be "/[x]"
+    expect U.parse_uri("http://example.com/?x=[y]").query to be "x=[y]"
 
     set non_texts to [42, yes, no, []]
     for each value in non_texts
         set caught to no
         try
             U.parse_uri(value)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             U.normalize_uri(value)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             U.join_uri(value, "a")
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             U.join_uri("a", value)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             U.format_uri(value)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -132,7 +136,7 @@ test "net_uri_parse canonical: malformed inputs fail closed"
     set caught to no
     try
         U.query_pairs(42)
-    catch error
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -154,21 +158,21 @@ test "net_uri_parse canonical: unicode whitespace and format controls are reject
         set caught to no
         try
             U.parse_uri("http://example.com/a" + control + "b")
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             U.parse_uri(control + "http://example.com/")
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             U.parse_uri("http://example.com/" + control)
-        catch error
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
