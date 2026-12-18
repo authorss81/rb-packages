@@ -2,17 +2,19 @@
 // text normalization, crc32_hex optional-slot permutations, empty-state
 // algorithm switching, and mixed NUL/supplementary text versus explicit UTF-8
 // bytes. Existing suites are preserved unchanged; this file is additive.
-test "slice3 extra: numeric-only FNV hex expectations are accepted alongside decimal"
+test "slice3 extra: numeric-only FNV hex expectations require 0x and bare digits are decimal"
     import crypto_crc32_checksum to C
     expect C.fnv1a_64_hex("171") to be "4565301818197840"
-    expect C.verify_checksum("171", "4565301818197840", "fnv1a_64") to be yes
+    expect C.verify_checksum("171", "4565301818197840", "fnv1a_64") to be no
     expect C.verify_checksum("171", "0x4565301818197840", "fnv1a_64") to be yes
     expect C.verify_checksum("171", "0X4565301818197840", "fnv") to be yes
-    expect C.verify_checksum("171", " 4565301818197840 ", "FNV-1A-64") to be yes
+    expect C.verify_checksum("171", " 4565301818197840 ", "FNV-1A-64") to be no
+    expect C.verify_checksum("171", " 0x4565301818197840 ", "FNV-1A-64") to be yes
     expect C.verify_checksum("171", decimal.to_text(C.fnv1a_64("171")), "fnv1a_64") to be yes
     expect C.verify_checksum("171", "4565301818197841", "fnv1a_64") to be no
-    expect C.verify_checksum("239", "6042371827908291", "fnv1a_64") to be yes
+    expect C.verify_checksum("239", "6042371827908291", "fnv1a_64") to be no
     expect C.verify_checksum("239", "0x6042371827908291", "fnv1a_64") to be yes
+    expect C.verify_checksum("239", decimal.to_text(C.fnv1a_64("239")), "fnv1a_64") to be yes
     expect C.verify_checksum("239", "6042371827908290", "fnv1a_64") to be no
     expect C.verify_checksum("", "14695981039346656037", "fnv1a_64") to be yes
     expect C.verify_checksum("", "00014695981039346656037", "fnv1a_64") to be yes

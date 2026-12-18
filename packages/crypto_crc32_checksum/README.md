@@ -94,8 +94,10 @@ a whole number, decimal text, hexadecimal text, or `0x`-prefixed hexadecimal
 text. Bare all-digit text is always parsed as decimal; bare text containing
 `a` through `f` is parsed as hexadecimal; use the `0x` prefix to force
 hexadecimal parsing when a hexadecimal checksum contains only digits. Leading
-zeros are accepted before the numeric range check. A mismatch returns `no`
-without raising. Corrupted or unparseable checksums are also reported as `no`.
+zeros are accepted before the numeric range check. For convenience the
+arguments may be reversed when unambiguous: a numeric or `decimal` expected
+checksum may precede text or byte-list data, and an expected-checksum text may
+precede byte-list data. A mismatch returns `no` without raising. Corrupted or unparseable checksums are also reported as `no`.
 Unknown algorithm names, invalid data, and over-limit inputs raise a catchable
 package error even when the expected checksum is unparseable.
 
@@ -113,6 +115,8 @@ Algorithm-dispatching verifier. It accepts all CRC aliases listed below
 (including `crc32`/`ieee` and `crc32c`/`castagnoli`), plus `adler32`/`adler`
 and `fnv1a_64`/`fnv1a`/`fnv`; the default is `crc32`. FNV-1a 64 expectations
 may be exact `decimal` values, decimal text, or `0x`-prefixed hexadecimal text.
+Bare all-digit text is always decimal for FNV-1a 64 as well, so a
+hexadecimal checksum containing only digits must use the `0x` prefix.
 FNV-1a 64 expectations above `18446744073709551615` (including long decimal
 text and large finite numbers) are treated as an unparseable checksum and
 return `no` without raising. The data is still validated first, so invalid or
@@ -178,6 +182,8 @@ expect C.fnv1a_64_hex("abc") to be "e71fa2190541574b"
   is modeled on zlib `crc32`, Python `binascii.crc32`, Go `hash/crc32`, and the
   Rust `crc` and `crc32fast` crates; the implementation is original pure
   Redblue.
-- CRC is a non-cryptographic checksum, not an authentication tag. Comparison in
-  `crc32_verify` uses ordinary equality and is not intended for secret or
-  adversarial verification.
+- CRC-32, Adler-32, and FNV-1a are non-cryptographic checksums, not
+  authentication tags or MACs. They detect accidental corruption only and must
+  not be used to authenticate data or resist deliberate tampering. Both
+  `crc32_verify` and `verify_checksum` compare with ordinary equality, which is
+  not constant-time; do not use them for secret or adversarial verification.

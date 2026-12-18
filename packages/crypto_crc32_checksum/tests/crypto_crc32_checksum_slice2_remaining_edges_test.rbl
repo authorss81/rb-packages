@@ -248,9 +248,15 @@ test "slice2 remaining: verifier numeric boundaries and FNV text widths are exac
     expect C.crc32_verify("", 4294967296) to be no
     expect C.crc32_verify("", -1) to be no
     expect C.crc32_verify("", 1.5) to be no
-    expect C.verify_checksum("171", "4565301818197840", "fnv") to be yes
+    expect C.verify_checksum("171", "4565301818197840", "fnv") to be no
     expect C.verify_checksum("171", "5000455841306474560", "fnv") to be yes
     expect C.verify_checksum("171", "0x4565301818197840", "fnv") to be yes
+    expect C.verify_checksum("171", "04565301818197840", "fnv") to be no
+    expect C.verify_checksum("171", "0x04565301818197840", "fnv") to be yes
+    expect C.verify_checksum("abc", "891568578", "fnv") to be no
+    expect C.crc32_verify("352441c2", [97, 98, 99]) to be yes
+    expect C.crc32_verify("352441c3", [97, 98, 99]) to be no
+    expect C.crc32_verify(" 0x352441C2 ", [97, 98, 99]) to be yes
 end
 test "slice2 remaining: data validation precedes malformed expectations and recovers"
     import crypto_crc32_checksum to C

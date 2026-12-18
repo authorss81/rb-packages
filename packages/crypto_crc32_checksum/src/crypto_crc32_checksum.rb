@@ -59,7 +59,9 @@ module crypto_crc32_checksum
     end
 
     to _ccc_try_u32(value)
+        set ccc_tu_decimal to nothing
         if type_of(value) is "decimal" then
+            set ccc_tu_decimal to value
             set ccc_tu_ok to yes
             set ccc_tu_number to 0
             try
@@ -78,6 +80,11 @@ module crypto_crc32_checksum
         if value < 0 or value > _ccc_u32_max then
             give back nothing
         end
+        if ccc_tu_decimal is not nothing then
+            if ccc_tu_decimal is not decimal.from_number(value) then
+                give back nothing
+            end
+        end
         give back value
     end
 
@@ -90,7 +97,9 @@ module crypto_crc32_checksum
     end
 
     to _ccc_require_length(value)
+        set ccc_rl_decimal to nothing
         if type_of(value) is "decimal" then
+            set ccc_rl_decimal to value
             set ccc_rl_ok to yes
             set ccc_rl_number to 0
             try
@@ -111,6 +120,11 @@ module crypto_crc32_checksum
         end
         if value > _ccc_max_length then
             _ccc_fail("state length must be at most " + to_text(_ccc_max_length))
+        end
+        if ccc_rl_decimal is not nothing then
+            if ccc_rl_decimal is not decimal.from_number(value) then
+                _ccc_fail("state length must be a whole number that is not negative")
+            end
         end
         give back value
     end
@@ -544,6 +558,7 @@ module crypto_crc32_checksum
                     set ccc_p64_values to _ccc_add_candidate(ccc_p64_values, _ccc_bound_expected64(ccc_p64_dec))
                 end
             end
+            give back ccc_p64_values
         end
         if _ccc_is_hex_text(ccc_p64_text) then
             set ccc_p64_hex_text to _ccc_trim_leading_zeros(ccc_p64_text)
@@ -760,6 +775,10 @@ module crypto_crc32_checksum
         set ccc_v_expected to second
         set ccc_v_algorithm_value to third
         if (is_number(first) or type_of(first) is "decimal") and (is_text(second) or is_list(second)) then
+            set ccc_v_data to second
+            set ccc_v_expected to first
+        end
+        if is_text(first) and is_list(second) then
             set ccc_v_data to second
             set ccc_v_expected to first
         end
