@@ -40,10 +40,14 @@ test "parameter validation reports typed success fields"
     expect params.memory_bytes to be 2048
     expect params.b_bytes to be 128
     expect params.error_code to be ""
-    set lane_params to S.scrypt_params_validate(1024, 8, 16, 64)
+    set lane_params to S.scrypt_params_validate(1024, 2, 4, 64)
     expect lane_params.ok to be yes
-    expect lane_params.memory_bytes to be 1048576
-    expect lane_params.b_bytes to be 16384
+    expect lane_params.memory_bytes to be 262144
+    expect lane_params.b_bytes to be 1024
+    expect lane_params.work_factor to be 8192
+    set over_work_lane to S.scrypt_params_validate(1024, 8, 16, 64)
+    expect over_work_lane.ok to be no
+    expect over_work_lane.error_code to be "work_limit"
 end
 
 test "an N that is not a power of two returns a typed validation error"
@@ -225,4 +229,182 @@ test "invalid byte data and primitive shapes raise catchable errors"
         set caught to yes
     end
     expect caught to be yes
+end
+
+test "scrypt_derive rejects invalid parameters and matches kdf over byte inputs"
+    import crypto_scrypt to S
+    set password to [0, 255, 128, 1]
+    set salt to [255, 0, 1, 128]
+    expect hex.encode(S.scrypt_derive(password, salt, 8, 2, 1, 24)) to be hex.encode(S.scrypt_kdf(password, salt, 8, 2, 1, 24))
+    set caught to no
+    try
+        S.scrypt_derive("password", "salt", 6, 1, 1, 16)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_derive("password", "salt", 16, 1, 1, 1048577)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "scrypt_kdf rejects bad password and salt types and non-numeric lengths"
+    import crypto_scrypt to S
+    set caught to no
+    try
+        S.scrypt_kdf(nothing, "salt", 16, 1, 1, 16)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_kdf("password", 42, 16, 1, 1, 16)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect S.scrypt_params_validate(16, 1, 1, "16").error_code to be "bad_parameter"
+    expect S.scrypt_params_validate(16, 1, 1, 16).ok to be yes
+end
+
+test "scrypt_params_validate enforces boundaries and negative r or p"
+    import crypto_scrypt to S
+    expect S.scrypt_params_validate(16, -1, 1, 16).error_code to be "r_too_small"
+    expect S.scrypt_params_validate(16, 1, -1, 16).error_code to be "p_too_small"
+    expect S.scrypt_params_validate(4294967297, 1, 1, 16).error_code to be "n_overflow"
+    expect S.scrypt_params_validate(262144, 1, 1, 16).error_code to be "memory_limit"
+    expect S.scrypt_params_validate(131072, 1, 1, 16).ok to be no
+    expect S.scrypt_params_validate(131072, 1, 1, 16).error_code to be "work_limit"
+    expect S.scrypt_params_validate(65536, 1, 1, 16).ok to be yes
+    expect S.scrypt_params_validate(65536, 1, 1, 16).memory_bytes to be 8388608
+    expect S.scrypt_params_validate(65536, 1, 1, 16).work_factor to be 65536
+    expect S.scrypt_params_validate(16, 131073, 1, 16).error_code to be "size_overflow"
+    expect S.scrypt_params_validate(16, 1, 131073, 16).error_code to be "size_overflow"
+end
+
+test "scrypt_salsa20_8 rejects malformed word inputs and leaves input intact"
+    import crypto_scrypt to S
+    set words to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    set out to S.scrypt_salsa20_8(words)
+    expect length(out) to be 16
+    expect words to be [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    set bad_words to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, -1]
+    set caught to no
+    try
+        S.scrypt_salsa20_8(bad_words)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set half_words to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15.5]
+    set caught to no
+    try
+        S.scrypt_salsa20_8(half_words)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_salsa20_8(123)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "scrypt_blockmix rejects non-list input and invalid r values"
+    import crypto_scrypt to S
+    set caught to no
+    try
+        S.scrypt_blockmix("not-a-list", 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_blockmix(123, 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_blockmix([0, 1, 2], 0)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_blockmix([0, 1, 2], -1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_blockmix([0, 1, 2], 1.5)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "scrypt_romix rejects non-power-of-two N and invalid r values"
+    import crypto_scrypt to S
+    set sample to []
+    set index to 0
+    while index < 128
+        set sample to push(sample, index)
+        set index to index + 1
+    end
+    set caught to no
+    try
+        S.scrypt_romix(sample, 12, 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_romix(sample, 16, 0)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_romix(sample, 1, 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_romix(123, 16, 1)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "scrypt_kdf_result returns typed errors for bad input and bad lengths"
+    import crypto_scrypt to S
+    set bad_password to S.scrypt_kdf_result(nothing, "salt", 16, 1, 1, 16)
+    expect bad_password.ok to be no
+    expect bad_password.error_code to be "bad_input"
+    expect length(bad_password.key) to be 0
+    set bad_r to S.scrypt_kdf_result("password", "salt", 16, -1, 1, 16)
+    expect bad_r.ok to be no
+    expect bad_r.error_code to be "r_too_small"
+    set bad_output to S.scrypt_kdf_result("password", "salt", 16, 1, 1, 1048577)
+    expect bad_output.ok to be no
+    expect bad_output.error_code to be "output_overflow"
 end

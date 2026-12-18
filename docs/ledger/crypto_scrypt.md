@@ -20,12 +20,18 @@ validation, overflow guards, and a non-throwing result companion.
   `error_code`/`kind` results: `bad_parameter`, `n_too_small`,
   `n_not_power_of_two`, `n_overflow`, `r_too_small`, `p_too_small`,
   `output_too_short`, `size_overflow`, `memory_limit`,
-  `parallelism_limit`, and `output_overflow`.
+  `parallelism_limit`, `work_limit`, and `output_overflow`.
 - SHA-256 and PBKDF2 use the runtime's `hash.sha256` builtin for the hash
   primitive; Salsa20/8, BlockMix, ROMix, byte/word conversion, and all
   memory-hard mixing are implemented in pure Redblue.
-- Bounds: `N * r * 128 <= 16 MiB`, `p * r * 128 <= 16 MiB`, and output
-  `<= 1 MiB`.
+- Bounds: `N * r * 128 <= 16 MiB`, `p * r * 128 <= 16 MiB`,
+  `N * r * p <= 65,536`, and output `<= 1 MiB`.
+- XOR mixing uses fixed-count integer arithmetic rather than secret-indexed
+  lookup tables; remaining interpreter/ROMix timing considerations are
+  documented in the package README.
+- `scrypt_kdf_result` pre-validates password and salt conversion so malformed
+  data returns `bad_input`, while internal derivation failures are reported as
+  `internal_error`.
 
 ## Tests
 

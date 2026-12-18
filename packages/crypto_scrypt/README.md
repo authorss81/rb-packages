@@ -24,9 +24,11 @@ import crypto_scrypt to S
 ## Data inputs
 
 Passwords and salts accept either text, processed as UTF-8 bytes, or a list of
-whole-number byte values from `0` to `255`. Empty passwords are valid when the
-salt is valid, and empty salts are accepted for compatibility with RFC 7914
-vector 1. Caller-provided lists are not mutated.
+whole-number byte values from `0` to `255`. Each password and salt is capped
+at 1,024 bytes; larger inputs are rejected with `input_too_large` before any
+derivation work. Empty passwords are valid when the salt is valid, and empty
+salts are accepted for compatibility with RFC 7914 vector 1. Caller-provided
+lists are not mutated.
 
 ## Key derivation
 
@@ -51,7 +53,12 @@ Alias of `scrypt_kdf` with the same argument order.
 Non-throwing companion for callers that prefer explicit values. Returns
 `{ok: yes, kind: "ok", error_code: "", detail: "", bytes: [...], key: [...]}`
 on success, or `{ok: no, kind: "<error>", error_code: "<error>", detail:
-"<message>", bytes: [], key: []}` for invalid parameters or byte data.
+"<message>", bytes: [], key: []}` for invalid parameters, budget rejections,
+or malformed password/salt data. Password and salt inputs, including all
+validation and conversion steps, are contained inside the non-throwing
+wrapper; an unexpected failure anywhere in validation or the derivation itself
+is reported distinctly as `kind: "internal_error"` with
+`error_code: "internal_error"` instead of being mislabeled `bad_input`.
 
 ## Parameter validation
 
@@ -72,6 +79,7 @@ On failure it returns `ok: no`, `valid: no`, and a typed `error_code`/`kind`:
 - `size_overflow` when `r` or `p` would make size arithmetic unsafe;
 - `memory_limit` when `N * r * 128` exceeds the memory ceiling;
 - `parallelism_limit` when `p * r * 128` exceeds the input buffer ceiling;
+- `work_limit` when `N * r * p` exceeds the work-factor ceiling;
 - `output_overflow` when `dk_len` exceeds the output ceiling.
 
 ```redblue
@@ -104,18 +112,33 @@ as the input. The memory-size and power-of-two checks are applied before the
 ## Bounds
 
 Pure Redblue lists make large memory-hard buffers expensive, so the package
-rejects configurations above 16 MiB for `N * r * 128` and above 16 MiB for
-`p * r * 128`. Derived output is limited to 1 MiB per call. These limits are
-checked before allocation so oversized requests return typed errors rather than
-attempting an unsafe allocation.
+rejects configurations above 16 MiB for `N * r * 128`, above 16 MiB for
+`p * r * 128`, and above 65,536 for the work factor `N * r * p`. Derived output
+is limited to 1 MiB per call, and password and salt inputs are each limited to
+1,024 bytes. Those caps apply to caller-provided password and salt inputs;
+the internal PBKDF2 call that consumes the derived mixed salt is separately
+bounded by the internal byte ceiling, so valid parameters with
+`p * r * 128 > 1024` still derive correctly. These limits are checked before allocation or key stretching so
+oversized requests return typed errors rather than attempting an unsafe
+allocation or burning through the interpreter step budget. PBKDF2 derives the
+HMAC inner and outer pads once per call rather than rehashing the key on every
+block and iteration, and internal PBKDF2/derivation/mixing helpers validate
+their own parameters before looping. In particular,
+`N=1024, r=8, p=16` and `N=131072, r=1, p=1` are rejected with `work_limit`,
+and the default suite uses RFC 7914 vector 1 plus smaller independent vectors
+that exercise the same PBKDF2, Salsa20/8, BlockMix, ROMix, and multi-lane paths
+inside the normal budget.
 
-Redblue v0.16.1 also enforces a fixed 32,000,000-step interpreter budget.
-Configurations that pass validation can still exceed that work budget: RFC
-7914's large `N=1024, r=8, p=16` vector needs a higher
-`REDBLUE_MAX_STEPS` and several minutes even on a fast host. The default test
-suite therefore uses RFC 7914 vector 1 plus smaller independent vectors that
-exercise the same PBKDF2, Salsa20/8, BlockMix, ROMix, and multi-lane paths
-without exhausting the interpreter budget.
+## Side-channel notes
+
+The XOR/AND mixing helpers use fixed-count integer arithmetic and do not index
+secret-derived values into precomputed lookup tables; the earlier
+secret-indexed byte-XOR cache has been removed. This package still makes no
+hard constant-time guarantee: it runs on a general-purpose Redblue interpreter,
+ROMix inherently performs secret-indexed table accesses into its `V` array, and
+interpreter-level timing may vary with inputs. Treat it as a portable pure
+Redblue KDF rather than a side-channel-hardened implementation for an
+adversary that can measure fine-grained cache or interpreter timing.
 
 ## Test vectors
 
@@ -123,9 +146,17 @@ The test suite covers:
 
 - RFC 7914 vector 1 with `N=16`, `r=1`, `p=1`, and 64-byte output;
 - the prefix property for a 32-byte output with the same RFC parameters;
+- valid derivations whose derived mixed salt exceeds 1,024 bytes
+  (`N=16, r=2, p=5`);
+- the UTF-8 byte-length cap for multi-byte input whose code-point count is
+  below 1,024 but encoded byte length is above 1,024;
 - empty passwords with the non-empty salt `"salt"`;
 - multiple `N`, `r`, `p`, and output-length combinations checked against
   independent reference results;
+- multi-byte UTF-8, non-BMP, embedded-NUL, and high-byte password/salt inputs;
+- word-list and byte-list primitive inputs for BlockMix and ROMix;
+- work-factor budget rejection and malformed password/salt error separation in
+  `scrypt_kdf_result`;
 - power-of-two rejection, type errors, zero and negative sizes, overflow
   guards, memory and output ceilings, and catchable failure paths;
 - direct Salsa20/8, BlockMix, and ROMix vectors;
