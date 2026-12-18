@@ -55,7 +55,7 @@ test "slice4 checksum_valid and gratuitous handle RARP frames and empty/non-list
     set rarp to net_arp_packet.build_arp({opcode: 3, sender_mac: [1, 2, 3, 4, 5, 6], sender_ip: [10, 0, 0, 1], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [10, 0, 0, 1]})
     set frame to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [1, 2, 3, 4, 5, 6], ethertype: 32821, payload: rarp, min_length: 60})
     expect net_arp_packet.checksum_valid(frame) to be yes
-    expect net_arp_packet.is_gratuitous_arp(frame) to be yes
+    expect net_arp_packet.is_gratuitous_arp(frame) to be no
     expect net_arp_packet.checksum_valid([]) to be no
     expect net_arp_packet.is_gratuitous_arp([]) to be no
     expect net_arp_packet.is_gratuitous_arp("", "") to be no
