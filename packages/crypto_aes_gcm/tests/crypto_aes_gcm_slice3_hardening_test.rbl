@@ -233,56 +233,76 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     import crypto_aes_gcm to A
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
+    // Positive controls prove each rejection loop is not simply a permanently
+    // failing call path. Redblue exposes only generic "error" to catch (OOS-004),
+    // so each malformed case is also counted against its category length.
+    expect length(A.aes_gcm_seal(key, nonce, "data")) to be 20
     set bad_keys to [[], [0], [255], hex.decode("000102030405060708090a0b0c0d"), hex.decode("000102030405060708090a0b0c0d0e0f10"), 42, "short", {value: 1}]
+    set rejected to 0
     set index to 0
     while index < length(bad_keys)
-        set caught to no
         try
             A.aes_gcm_seal(bad_keys[index], nonce, "data")
         catch problem
-            set caught to yes
+            if problem is "error" then
+                set rejected to rejected + 1
+            end
         end
-        expect caught to be yes
         set index to index + 1
     end
+    expect rejected to be length(bad_keys)
+    expect length(A.aes_gcm_seal(key, nonce, "data")) to be 20
     set bad_nonces to ["", [], [256], [1.5], [-1], 42, nothing, {value: 1}]
+    set rejected to 0
     set index to 0
     while index < length(bad_nonces)
-        set caught to no
         try
             A.aes_gcm_seal(key, bad_nonces[index], "data")
         catch problem
-            set caught to yes
+            if problem is "error" then
+                set rejected to rejected + 1
+            end
         end
-        expect caught to be yes
         set index to index + 1
     end
-    set caught to no
+    expect rejected to be length(bad_nonces)
+    set rejected to 0
     try
         A.aes_gcm_seal(key, nonce, 42)
     catch problem
-        set caught to yes
+        if problem is "error" then
+            set rejected to rejected + 1
+        end
     end
-    expect caught to be yes
-    set caught to no
+    expect rejected to be 1
+    // AAD in the fourth position must reject a scalar, while omission works.
+    expect length(A.aes_gcm_seal(key, nonce, "data", [])) to be 20
+    set rejected to 0
     try
         A.aes_gcm_seal(key, nonce, "data", 42)
     catch problem
-        set caught to yes
+        if problem is "error" then
+            set rejected to rejected + 1
+        end
     end
-    expect caught to be yes
+    expect rejected to be 1
     set bad_sealed to [42, nothing, {value: 1}, [256], [1.5], [-1]]
+    set rejected to 0
     set index to 0
     while index < length(bad_sealed)
-        set caught to no
         try
             A.aes_gcm_open(key, nonce, bad_sealed[index])
         catch problem
-            set caught to yes
+            if problem is "error" then
+                set rejected to rejected + 1
+            end
         end
-        expect caught to be yes
         set index to index + 1
     end
+    expect rejected to be length(bad_sealed)
+    // Valid sealed payload still opens after the rejection matrix.
+    set sealed to A.aes_gcm_seal(key, nonce, "data")
+    expect A.aes_gcm_open(key, nonce, sealed) to be bytes.from_text("data")
 end
 test "slice3: truncated seals authenticate and leave inputs unchanged"
     import crypto_aes_gcm to A

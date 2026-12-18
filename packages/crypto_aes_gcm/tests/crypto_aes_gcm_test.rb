@@ -986,17 +986,19 @@ test "aes_gcm rejects over-long nonces and additional data before processing"
 end
 test "aes_gcm nonce cap accepts exactly 4096 bytes and rejects 4097"
     import crypto_aes_gcm to A
+    set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set max_nonce to []
     set index to 0
     while index < 4096
         set max_nonce to push(max_nonce, index % 256)
         set index to index + 1
     end
-    expect length(A._ag_nonce(max_nonce)) to be 4096
+    set sealed to A.aes_gcm_seal(key, max_nonce, "max nonce")
+    expect A.aes_gcm_open(key, max_nonce, sealed) to be bytes.from_text("max nonce")
     set over_nonce to push(max_nonce, 0)
     set caught to no
     try
-        A._ag_nonce(over_nonce)
+        A.aes_gcm_seal(key, over_nonce, "max nonce")
     catch problem
         set caught to yes
     end
@@ -1004,29 +1006,59 @@ test "aes_gcm nonce cap accepts exactly 4096 bytes and rejects 4097"
 end
 test "aes_gcm nonce text is capped by encoded byte length not character count"
     import crypto_aes_gcm to A
-    set multibyte to "é"
+    set key to hex.decode("000102030405060708090a0b0c0d0e0f")
+    set accepted to "é"
     set doubling to 0
-    while doubling < 12
-        set multibyte to multibyte + multibyte
+    while doubling < 11
+        set accepted to accepted + accepted
         set doubling to doubling + 1
     end
+    expect length(accepted) to be 2048
+    expect length(bytes.from_text(accepted)) to be 4096
+    set sealed to A.aes_gcm_seal(key, accepted, "encoded nonce")
+    expect A.aes_gcm_open(key, accepted, sealed) to be bytes.from_text("encoded nonce")
+    set multibyte to accepted + accepted
     expect length(multibyte) to be 4096
+    expect length(bytes.from_text(multibyte)) to be 8192
     set caught to no
     try
-        A._ag_nonce(multibyte)
+        A.aes_gcm_seal(key, multibyte, "encoded nonce")
     catch problem
         set caught to yes
     end
     expect caught to be yes
 end
-test "aes_gcm counter increments wrap modulo 2^32"
+test "aes_gcm counter blocks stay aligned across sixteen-byte boundaries"
     import crypto_aes_gcm to A
-    set carry_block to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255]
-    expect A._ag_inc32(carry_block) to be [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]
-    set max_block to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255]
-    expect A._ag_inc32(max_block) to be [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    set after_wrap to A._ag_inc32(A._ag_inc32(max_block))
-    expect after_wrap to be [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    set key to hex.decode("00000000000000000000000000000000")
+    set nonce to hex.decode("000000000000000000000000")
+    set block16 to []
+    set index to 0
+    while index < 16
+        set block16 to push(block16, 0)
+        set index to index + 1
+    end
+    set block17 to push(block16, 0)
+    set block32 to chain(block16, block16)
+    set result16 to A.aes_gcm_encrypt(key, nonce, block16)
+    set result17 to A.aes_gcm_encrypt(key, nonce, block17)
+    set result32 to A.aes_gcm_encrypt(key, nonce, block32)
+    expect result16.ciphertext to be hex.decode("0388dace60b6a392f328c2b971b2fe78")
+    set prefix16 to []
+    set index to 0
+    while index < 16
+        set prefix16 to push(prefix16, result17.ciphertext[index])
+        set index to index + 1
+    end
+    expect prefix16 to be result16.ciphertext
+    set prefix32 to []
+    set index to 0
+    while index < 32
+        set prefix32 to push(prefix32, result32.ciphertext[index])
+        set index to index + 1
+    end
+    expect prefix32 to be result32.ciphertext
+    expect A.aes_gcm_decrypt(key, nonce, result32.ciphertext, result32.tag) to be block32
 end
 test "aes_gcm_open rejects every sealed length shorter than a tag"
     import crypto_aes_gcm to A

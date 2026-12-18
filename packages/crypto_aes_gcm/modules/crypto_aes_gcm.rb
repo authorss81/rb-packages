@@ -1,93 +1,85 @@
 module crypto_aes_gcm
     set _ag_sbox to [99, 124, 119, 123, 242, 107, 111, 197, 48, 1, 103, 43, 254, 215, 171, 118, 202, 130, 201, 125, 250, 89, 71, 240, 173, 212, 162, 175, 156, 164, 114, 192, 183, 253, 147, 38, 54, 63, 247, 204, 52, 165, 229, 241, 113, 216, 49, 21, 4, 199, 35, 195, 24, 150, 5, 154, 7, 18, 128, 226, 235, 39, 178, 117, 9, 131, 44, 26, 27, 110, 90, 160, 82, 59, 214, 179, 41, 227, 47, 132, 83, 209, 0, 237, 32, 252, 177, 91, 106, 203, 190, 57, 74, 76, 88, 207, 208, 239, 170, 251, 67, 77, 51, 133, 69, 249, 2, 127, 80, 60, 159, 168, 81, 163, 64, 143, 146, 157, 56, 245, 188, 182, 218, 33, 16, 255, 243, 210, 205, 12, 19, 236, 95, 151, 68, 23, 196, 167, 126, 61, 100, 93, 25, 115, 96, 129, 79, 220, 34, 42, 144, 136, 70, 238, 184, 20, 222, 94, 11, 219, 224, 50, 58, 10, 73, 6, 36, 92, 194, 211, 172, 98, 145, 149, 228, 121, 231, 200, 55, 109, 141, 213, 78, 169, 108, 86, 244, 234, 101, 122, 174, 8, 186, 120, 37, 46, 28, 166, 180, 198, 232, 221, 116, 31, 75, 189, 139, 138, 112, 62, 181, 102, 72, 3, 246, 14, 97, 53, 87, 185, 134, 193, 29, 158, 225, 248, 152, 17, 105, 217, 142, 148, 155, 30, 135, 233, 206, 85, 40, 223, 140, 161, 137, 13, 191, 230, 66, 104, 65, 153, 45, 15, 176, 84, 187, 22]
-    set _ag_rcon to [1, 2, 4, 8, 16, 32, 64, 128, 27, 54]
-    set _ag_zero_block to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    set _ag_r to [225, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    set _ag_pow2 to [1, 2, 4, 8, 16, 32, 64, 128]
-    set _ag_xor_table_cache to []
-    set _ag_max_data_bytes to 68719476704
-    set _ag_max_sealed_bytes to 68719476720
+    constant _ag_rcon to [1, 2, 4, 8, 16, 32, 64, 128, 27, 54]
+    constant _ag_zero_block to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    constant _ag_r to [225, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    constant _ag_pow2 to [1, 2, 4, 8, 16, 32, 64, 128]
+    // Practical resource limits. Pure Redblue interprets AES and GHASH per
+    // block/bit, so these caps keep worst-case work bounded under the runtime
+    // step budget and reject untrusted input before any hashing or encryption.
+    // Adjust them here in source if a host raises its execution budget.
+    set _ag_max_data_bytes to 4096
+    set _ag_max_sealed_bytes to 4112
     set _ag_max_nonce_bytes to 4096
-    set _ag_max_aad_bytes to 1048576
+    set _ag_max_aad_bytes to 4096
+    constant _ag_xor_table to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 5, 4, 7, 6, 1, 0, 3, 2, 13, 12, 15, 14, 9, 8, 11, 10, 6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2, 14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
     to _ag_fail(reason)
+        // Explicit always-on failure: assertion text plus a runtime division
+        // guard so validation cannot silently return if assertions are disabled.
         assert(no, "crypto_aes_gcm: " + reason)
+        set ag_fail_guard to 1 / 0
+        give back ag_fail_guard
     end
-    to _ag_is_byte(value)
+    to _ag_is_finite_number(value)
         if not is_number(value) then
             give back no
         end
-        if value is not math.floor(value) then
+        // Reject NaN (value is not itself) and Infinity (Inf - Inf is not 0).
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+    to _ag_is_byte(value)
+        if not _ag_is_finite_number(value) then
             give back no
         end
         if value < 0 or value > 255 then
             give back no
         end
+        if value is not math.floor(value) then
+            give back no
+        end
         give back yes
     end
-    to _ag_precheck_size(value, max_bytes, reason)
-        if is_text(value) or is_list(value) then
-            if length(value) > max_bytes then
-                _ag_fail(reason)
-            end
-        end
-        give back value
-    end
-    to _ag_to_bytes(value, label)
+    to _ag_to_bytes_limited(value, max_bytes, label)
         if is_text(value) then
-            give back bytes.from_text(value)
+            // Character count is a lower bound on UTF-8 byte count, so this
+            // caps conversion allocation at 4x max_bytes, then the encoded
+            // byte length is enforced before any byte-list copy or crypto.
+            if length(value) > max_bytes then
+                _ag_fail(label + " exceeds the supported maximum of " + to_text(max_bytes) + " bytes")
+            end
+            set ag_tbl_text to bytes.from_text(value)
+            if length(ag_tbl_text) > max_bytes then
+                _ag_fail(label + " exceeds the supported maximum of " + to_text(max_bytes) + " bytes")
+            end
+            give back ag_tbl_text
         end
         if not is_list(value) then
             _ag_fail(label + " must be text or a list of byte values")
         end
-        set ag_tb_out to []
-        set ag_tb_i to 0
-        while ag_tb_i < length(value)
-            set ag_tb_b to value[ag_tb_i]
-            if not _ag_is_byte(ag_tb_b) then
-                _ag_fail(label + " byte at index " + to_text(ag_tb_i) + " must be a whole number between 0 and 255")
-            end
-            set ag_tb_out to push(ag_tb_out, ag_tb_b)
-            set ag_tb_i to ag_tb_i + 1
+        if length(value) > max_bytes then
+            _ag_fail(label + " exceeds the supported maximum of " + to_text(max_bytes) + " bytes")
         end
-        give back ag_tb_out
-    end
-    to _ag_xor4(left, right)
-        set ag_x4_left to left
-        set ag_x4_right to right
-        set ag_x4_result to 0
-        set ag_x4_place to 1
-        set ag_x4_step to 0
-        while ag_x4_step < 4
-            if ag_x4_left % 2 is not ag_x4_right % 2 then
-                set ag_x4_result to ag_x4_result + ag_x4_place
+        set ag_tbl_out to []
+        set ag_tbl_i to 0
+        while ag_tbl_i < length(value)
+            set ag_tbl_b to value[ag_tbl_i]
+            if not _ag_is_byte(ag_tbl_b) then
+                _ag_fail(label + " byte at index " + to_text(ag_tbl_i) + " must be a whole number between 0 and 255")
             end
-            set ag_x4_left to math.floor(ag_x4_left / 2)
-            set ag_x4_right to math.floor(ag_x4_right / 2)
-            set ag_x4_place to ag_x4_place * 2
-            set ag_x4_step to ag_x4_step + 1
+            set ag_tbl_out to push(ag_tbl_out, ag_tbl_b)
+            set ag_tbl_i to ag_tbl_i + 1
         end
-        give back ag_x4_result
-    end
-    to _ag_xor_table()
-        if length(_ag_xor_table_cache) is 0 then
-            set ag_xt_table to []
-            set ag_xt_left to 0
-            while ag_xt_left < 16
-                set ag_xt_right to 0
-                while ag_xt_right < 16
-                    set ag_xt_table to push(ag_xt_table, _ag_xor4(ag_xt_left, ag_xt_right))
-                    set ag_xt_right to ag_xt_right + 1
-                end
-                set ag_xt_left to ag_xt_left + 1
-            end
-            set _ag_xor_table_cache to ag_xt_table
-        end
-        give back _ag_xor_table_cache
+        give back ag_tbl_out
     end
     to _ag_xor8(left, right)
-        set ag_x8_table to _ag_xor_table()
-        set ag_x8_high to ag_x8_table[math.floor(left / 16) * 16 + math.floor(right / 16)]
-        set ag_x8_low to ag_x8_table[left % 16 * 16 + right % 16]
+        set ag_x8_high to _ag_xor_table[math.floor(left / 16) * 16 + math.floor(right / 16)]
+        set ag_x8_low to _ag_xor_table[left % 16 * 16 + right % 16]
         give back ag_x8_high * 16 + ag_x8_low
     end
     to _ag_xor16(left, right)
@@ -126,8 +118,7 @@ module crypto_aes_gcm
         give back value * 2 % 256
     end
     to _ag_expand_key(key)
-        _ag_precheck_size(key, 32, "key must be 16, 24, or 32 bytes")
-        set ag_ek_key to _ag_to_bytes(key, "key")
+        set ag_ek_key to _ag_to_bytes_limited(key, 32, "key")
         set ag_ek_length to length(ag_ek_key)
         if ag_ek_length is not 16 and ag_ek_length is not 24 and ag_ek_length is not 32 then
             _ag_fail("key must be 16, 24, or 32 bytes")
@@ -346,13 +337,9 @@ module crypto_aes_gcm
         give back ag_gc_out
     end
     to _ag_nonce(value)
-        _ag_precheck_size(value, _ag_max_nonce_bytes, "nonce exceeds the supported maximum of " + to_text(_ag_max_nonce_bytes) + " bytes")
-        set ag_nonce_bytes to _ag_to_bytes(value, "nonce")
+        set ag_nonce_bytes to _ag_to_bytes_limited(value, _ag_max_nonce_bytes, "nonce")
         if length(ag_nonce_bytes) is 0 then
             _ag_fail("nonce must not be empty")
-        end
-        if length(ag_nonce_bytes) > _ag_max_nonce_bytes then
-            _ag_fail("nonce exceeds the supported maximum of " + to_text(_ag_max_nonce_bytes) + " bytes")
         end
         give back ag_nonce_bytes
     end
@@ -360,16 +347,11 @@ module crypto_aes_gcm
         if value is nothing then
             give back []
         end
-        _ag_precheck_size(value, _ag_max_aad_bytes, "additional authenticated data exceeds the supported maximum of " + to_text(_ag_max_aad_bytes) + " bytes")
-        set ag_aad_bytes to _ag_to_bytes(value, "additional authenticated data")
-        if length(ag_aad_bytes) > _ag_max_aad_bytes then
-            _ag_fail("additional authenticated data exceeds the supported maximum of " + to_text(_ag_max_aad_bytes) + " bytes")
-        end
-        give back ag_aad_bytes
+        give back _ag_to_bytes_limited(value, _ag_max_aad_bytes, "additional authenticated data")
     end
     to _ag_check_data_length(data, label)
         if length(data) > _ag_max_data_bytes then
-            _ag_fail(label + " exceeds the GCM limit of 2^32-2 blocks")
+            _ag_fail(label + " exceeds the supported maximum of " + to_text(_ag_max_data_bytes) + " bytes")
         end
         give back data
     end
@@ -377,14 +359,14 @@ module crypto_aes_gcm
         if value is nothing then
             give back 16
         end
-        if not is_number(value) then
-            _ag_fail("tag length must be a whole number between 12 and 16")
-        end
-        if value is not math.floor(value) then
+        if not _ag_is_finite_number(value) then
             _ag_fail("tag length must be a whole number between 12 and 16")
         end
         if value < 12 or value > 16 then
             _ag_fail("tag length must be between 12 and 16 bytes")
+        end
+        if value is not math.floor(value) then
+            _ag_fail("tag length must be a whole number between 12 and 16")
         end
         give back value
     end
@@ -420,16 +402,25 @@ module crypto_aes_gcm
         set ag_tag_mask to _ag_encrypt_block(expanded, j0)
         give back _ag_xor16(ag_tag_mask, ag_tag_s)
     end
+    // Internal authentication primitive. Length must match exactly (callers
+    // truncate the computed tag to the caller-selected tag_length first). The
+    // loop always visits every tag byte with no early exit or data-dependent
+    // branch on the tag contents; length itself is public by API contract.
+    // This is constant-time in interpreter operation count, not a hardware
+    // side-channel guarantee (see README Side-channel limitations).
     to _ag_tags_equal(expected, supplied)
-        if length(expected) < 12 then
+        if not is_list(expected) or not is_list(supplied) then
             give back no
         end
-        if length(supplied) < 12 or length(supplied) > length(expected) then
+        if length(expected) is not length(supplied) then
+            give back no
+        end
+        if length(expected) < 12 or length(expected) > 16 then
             give back no
         end
         set ag_te_difference to 0
         set ag_te_i to 0
-        while ag_te_i < length(supplied)
+        while ag_te_i < length(expected)
             set ag_te_delta to expected[ag_te_i] - supplied[ag_te_i]
             set ag_te_difference to ag_te_difference + ag_te_delta * ag_te_delta
             set ag_te_i to ag_te_i + 1
@@ -437,11 +428,10 @@ module crypto_aes_gcm
         give back ag_te_difference is 0
     end
     to aes_gcm_encrypt(key, nonce, plaintext, aad)
-        set ag_e_expanded to _ag_expand_key(key)
         set ag_e_nonce to _ag_nonce(nonce)
-        _ag_precheck_size(plaintext, _ag_max_data_bytes, "plaintext exceeds the GCM limit of 2^32-2 blocks")
-        set ag_e_plaintext to _ag_check_data_length(_ag_to_bytes(plaintext, "plaintext"), "plaintext")
+        set ag_e_plaintext to _ag_check_data_length(_ag_to_bytes_limited(plaintext, _ag_max_data_bytes, "plaintext"), "plaintext")
         set ag_e_aad to _ag_aad(aad)
+        set ag_e_expanded to _ag_expand_key(key)
         set ag_e_h to _ag_encrypt_block(ag_e_expanded, _ag_zero_block)
         set ag_e_j0 to _ag_j0(ag_e_h, ag_e_nonce)
         set ag_e_ciphertext to _ag_gctr(ag_e_expanded, ag_e_j0, ag_e_plaintext)
@@ -470,12 +460,9 @@ module crypto_aes_gcm
         if ag_d_tag is nothing then
             _ag_fail("tag is required")
         end
-        set ag_d_expanded to _ag_expand_key(key)
         set ag_d_nonce to _ag_nonce(nonce)
-        _ag_precheck_size(ag_d_ciphertext, _ag_max_data_bytes, "ciphertext exceeds the GCM limit of 2^32-2 blocks")
-        set ag_d_ciphertext_bytes to _ag_check_data_length(_ag_to_bytes(ag_d_ciphertext, "ciphertext"), "ciphertext")
-        _ag_precheck_size(ag_d_tag, 16, "tag must be 12 to 16 bytes")
-        set ag_d_tag_bytes to _ag_to_bytes(ag_d_tag, "tag")
+        set ag_d_ciphertext_bytes to _ag_check_data_length(_ag_to_bytes_limited(ag_d_ciphertext, _ag_max_data_bytes, "ciphertext"), "ciphertext")
+        set ag_d_tag_bytes to _ag_to_bytes_limited(ag_d_tag, 16, "tag")
         if length(ag_d_tag_bytes) is not ag_d_expected_tag_length then
             if ag_d_expected_tag_length is 16 then
                 _ag_fail("tag must be exactly 16 bytes; pass an explicit tag_length of 12 to 15 only for legacy truncated-tag verification")
@@ -483,9 +470,16 @@ module crypto_aes_gcm
             _ag_fail("tag length must match the expected tag length of " + to_text(ag_d_expected_tag_length) + " bytes")
         end
         set ag_d_aad to _ag_aad(aad)
+        set ag_d_expanded to _ag_expand_key(key)
         set ag_d_h to _ag_encrypt_block(ag_d_expanded, _ag_zero_block)
         set ag_d_j0 to _ag_j0(ag_d_h, ag_d_nonce)
-        set ag_d_expected to _ag_tag(ag_d_expanded, ag_d_h, ag_d_j0, ag_d_aad, ag_d_ciphertext_bytes)
+        set ag_d_expected_full to _ag_tag(ag_d_expanded, ag_d_h, ag_d_j0, ag_d_aad, ag_d_ciphertext_bytes)
+        set ag_d_expected to []
+        set ag_d_expected_i to 0
+        while ag_d_expected_i < ag_d_expected_tag_length
+            set ag_d_expected to push(ag_d_expected, ag_d_expected_full[ag_d_expected_i])
+            set ag_d_expected_i to ag_d_expected_i + 1
+        end
         if not _ag_tags_equal(ag_d_expected, ag_d_tag_bytes) then
             _ag_fail("authentication failed")
         end
@@ -504,13 +498,9 @@ module crypto_aes_gcm
     end
     to aes_gcm_open(key, nonce, sealed, aad, tag_length)
         set ag_o_tag_length to _ag_expected_tag_length(tag_length)
-        _ag_precheck_size(sealed, _ag_max_sealed_bytes, "sealed data exceeds the GCM limit of 2^32-2 blocks plus tag")
-        set ag_o_sealed to _ag_to_bytes(sealed, "sealed data")
+        set ag_o_sealed to _ag_to_bytes_limited(sealed, _ag_max_sealed_bytes, "sealed data")
         if length(ag_o_sealed) < ag_o_tag_length then
             _ag_fail("sealed data must contain at least a " + to_text(ag_o_tag_length) + "-byte tag")
-        end
-        if length(ag_o_sealed) > _ag_max_sealed_bytes then
-            _ag_fail("sealed data exceeds the GCM limit of 2^32-2 blocks plus tag")
         end
         set ag_o_ciphertext to []
         set ag_o_i to 0
@@ -525,5 +515,5 @@ module crypto_aes_gcm
         end
         give back aes_gcm_decrypt(key, nonce, ag_o_ciphertext, ag_o_tag, aad, ag_o_tag_length)
     end
-    export all
+    export aes_gcm_encrypt, aes_gcm_decrypt, aes_gcm_seal, aes_gcm_open
 end

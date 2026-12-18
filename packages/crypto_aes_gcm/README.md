@@ -96,18 +96,21 @@ error for short or tampered input.
   refused before byte conversion. The standard 96-bit nonce is handled directly;
   any other nonce length uses the SP 800-38D GHASH derivation of `J0`.
   Real-world nonces are far below this cap.
-- Additional authenticated data is capped at 1 MiB (1048576 bytes). This is a
-  deliberate resource limit so untrusted AAD cannot force unbounded GHASH work;
-  larger values are refused before any byte conversion, hashing, or encryption
-  starts. Text inputs are pre-checked by character count and then re-checked by
-  encoded byte length, so multi-byte text cannot bypass the cap.
-- Empty plaintext, empty additional data, and messages spanning many counter
-  blocks are supported. Empty additional data is the default.
-- Plaintext and ciphertext are limited to `2^32 - 2` blocks (about 64 GiB), the
-  maximum GCM length; larger inputs are refused. That is a specification limit,
-  not a practical one: under Redblue's default execution budget only relatively
-  small messages (on the order of a few KiB) complete, so callers should chunk
-  or cap plaintext well below the theoretical maximum.
+- Resource caps are practical and configurable as source-level constants near
+  the top of `src/crypto_aes_gcm.rbl`: plaintext/ciphertext 4096 bytes,
+  combined sealed data 4112 bytes, additional authenticated data 4096 bytes,
+  nonce 4096 bytes, key 32 bytes, and tag 16 bytes. Pure Redblue interprets
+  AES and GHASH per block/bit, so these caps keep worst-case CPU and memory
+  bounded under the runtime step budget and reject untrusted input before any
+  hashing or encryption starts. Hosts with a larger execution budget can raise
+  the constants in source.
+- Byte caps are enforced on encoded byte length, not character count. For text
+  inputs the character count is checked first (a lower bound on byte length),
+  which bounds UTF-8 conversion allocation to at most 4x the cap, and the
+  encoded byte length is checked immediately after conversion before any
+  byte-list copy, hashing, or encryption. Multi-byte text cannot bypass a cap.
+- Empty plaintext, empty additional data, and messages spanning counter blocks
+  within the 4096-byte cap are supported. Empty additional data is the default.
 - Tags are exactly 16 bytes by default. Truncated tags from 12 to 15 bytes are
   accepted only when the caller passes an explicit matching `tag_length`; the
   same opt-in applies to `aes_gcm_seal` and `aes_gcm_open`. Shorter tags,
@@ -119,16 +122,24 @@ error for short or tampered input.
   the tag separately, or set `tag: nothing` and supply it separately. An inline
   tag combined with a separate non-`nothing` tag is rejected as ambiguous, and a
   record with neither an inline tag nor a separate tag fails closed.
-- Byte lists are validated eagerly; negative, fractional, or out-of-range
-  values raise a runtime error.
+- Byte lists and numeric arguments are validated eagerly with explicit
+  always-on errors: negative, fractional, out-of-range, non-finite (NaN or
+  Infinity), and oversized values raise a runtime error before crypto work.
 - All arithmetic is pure Redblue. Redblue has no bitwise operators, so byte XOR
   uses a nibble lookup table and GF(2^128) multiplication uses exact integer
   shifts and XORs over 16-byte values.
 - This package never generates nonces. Callers must use a fresh, unpredictable
   nonce for every encryption under the same key; reusing a nonce with GCM is
   catastrophic for confidentiality and authenticity.
-- Authentication tag comparison is performed without an early exit so that the
-  comparison work does not depend on where a mismatch occurs.
+- Only the four public functions (`aes_gcm_encrypt`, `aes_gcm_decrypt`,
+  `aes_gcm_seal`, `aes_gcm_open`) are exported; all helpers are internal.
+  Mutable shared-table caches were removed in favour of immutable module
+  constants.
+- Authentication tag comparison is a private exact-length primitive: callers
+  truncate the computed tag to the caller-selected `tag_length`, then compare
+  equal-length 12-16 byte tags in a fixed-iteration loop with no early exit or
+  data-dependent branch on tag contents. Supplied prefixes, extensions, and
+  mismatched lengths are rejected.
 
 ## Side-channel limitations
 
@@ -136,8 +147,10 @@ This package is not hardened against local cache/timing side channels. The AES
 S-box and the nibble XOR table are indexed by secret-dependent values (key
 material, round state, and plaintext/ciphertext bytes), so a co-resident
 attacker that can observe cache behaviour could in principle mount a
-cache-timing attack. The tag comparison itself is written without an early
-exit, but that does not make the block cipher or GHASH constant-time. If your
+cache-timing attack. The tag comparison itself uses a fixed-iteration loop
+without an early exit (constant-time in interpreter operation count), but the
+interpreter does not guarantee constant-time arithmetic or memory access, and
+that does not make the block cipher or GHASH constant-time. If your
 threat model includes local side-channel attackers, use a platform-provided
 constant-time AES-GCM implementation instead; do not rely on this pure-Redblue
 port for that property.

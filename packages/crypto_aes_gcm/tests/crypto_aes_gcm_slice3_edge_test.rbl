@@ -319,10 +319,11 @@ test "edge: unicode text matches byte lists and encoded-byte caps are enforced"
         set index to index + 1
     end
     expect length(bytes.from_text(max_nonce)) to be 4096
-    expect length(A._ag_nonce(max_nonce)) to be 4096
+    set max_sealed to A.aes_gcm_seal(key_text, max_nonce, plaintext_text)
+    expect A.aes_gcm_open(key_text, max_nonce, max_sealed) to be plaintext_bytes
     set caught to no
     try
-        A._ag_nonce(max_nonce + "a")
+        A.aes_gcm_seal(key_text, max_nonce + "a", plaintext_text)
     catch problem
         set caught to yes
     end
@@ -331,7 +332,7 @@ test "edge: unicode text matches byte lists and encoded-byte caps are enforced"
     expect length(bytes.from_text(over_nonce)) to be 4098
     set caught to no
     try
-        A._ag_nonce(over_nonce)
+        A.aes_gcm_seal(key_text, over_nonce, plaintext_text)
     catch problem
         set caught to yes
     end

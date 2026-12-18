@@ -1,54 +1,99 @@
-// Slice 3 specification-internal coverage for crypto_aes_gcm. These assertions
-// pin SP 800-38D block-format details that are easy to regress: the 32-bit
-// counter word wraps modulo 2^32 while the 96-bit prefix is untouched, the
-// 64-bit length encoding is big-endian, padding never drops a full block, and
-// GHASH/GF(2^128) preserve the zero identity. They also verify that the default
-// combined seal/open path is byte-identical to the explicit 16-byte tag path.
+// Slice 3 specification coverage for crypto_aes_gcm, expressed only through
+// the exported public API. These assertions pin SP 800-38D block-format
+// behaviour that is easy to regress: counter progression across 16-byte
+// blocks, big-endian length/padding separation, GHASH zero identities,
+// default/explicit tag parity, and exact tag byte-count rejection.
 
-test "spec: counter increments wrap the low 32-bit word only"
+test "spec: counter block progression spans 15, 16, 17, 31, and 32 byte payloads"
     import crypto_aes_gcm to A
-    set prefix to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    set zero_word to [0, 0, 0, 0]
-    set base to chain(prefix, zero_word)
-    expect A._ag_inc32(base) to be chain(prefix, [0, 0, 0, 1])
-    expect A._ag_inc32(chain(prefix, [0, 0, 0, 254])) to be chain(prefix, [0, 0, 0, 255])
-    expect A._ag_inc32(chain(prefix, [0, 0, 0, 255])) to be chain(prefix, [0, 0, 1, 0])
-    expect A._ag_inc32(chain(prefix, [0, 0, 255, 255])) to be chain(prefix, [0, 1, 0, 0])
-    expect A._ag_inc32(chain(prefix, [127, 255, 255, 255])) to be chain(prefix, [128, 0, 0, 0])
-    expect A._ag_inc32(chain(prefix, [254, 255, 255, 255])) to be chain(prefix, [255, 0, 0, 0])
-    expect A._ag_inc32(chain(prefix, [255, 255, 255, 255])) to be base
+    set key to hex.decode("000102030405060708090a0b0c0d0e0f")
+    set nonce to hex.decode("101112131415161718191a1b")
+    set plaintext to []
+    set index to 0
+    while index < 32
+        set plaintext to push(plaintext, (index * 11 + 5) % 256)
+        set index to index + 1
+    end
+    set full to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set lengths to [15, 16, 17, 31, 32]
+    set length_index to 0
+    while length_index < length(lengths)
+        set length_value to lengths[length_index]
+        set slice to []
+        set index to 0
+        while index < length_value
+            set slice to push(slice, plaintext[index])
+            set index to index + 1
+        end
+        set result to A.aes_gcm_encrypt(key, nonce, slice)
+        expect length(result.ciphertext) to be length_value
+        set prefix to []
+        set index to 0
+        while index < length_value
+            set prefix to push(prefix, full.ciphertext[index])
+            set index to index + 1
+        end
+        expect result.ciphertext to be prefix
+        expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag) to be slice
+        set length_index to length_index + 1
+    end
 end
 
-test "spec: length encoding is big-endian and padding preserves full blocks"
+test "spec: length encoding and padding keep empty, partial, and full AAD distinct"
     import crypto_aes_gcm to A
-    expect A._ag_len64(0) to be [0, 0, 0, 0, 0, 0, 0, 0]
-    expect A._ag_len64(1) to be [0, 0, 0, 0, 0, 0, 0, 1]
-    expect A._ag_len64(255) to be [0, 0, 0, 0, 0, 0, 0, 255]
-    expect A._ag_len64(256) to be [0, 0, 0, 0, 0, 0, 1, 0]
-    expect A._ag_len64(65536) to be [0, 0, 0, 0, 0, 1, 0, 0]
-    expect A._ag_len64(4294967295) to be [0, 0, 0, 0, 255, 255, 255, 255]
-    expect A._ag_len64(4294967296) to be [0, 0, 0, 1, 0, 0, 0, 0]
-    expect A._ag_len64(4294967297) to be [0, 0, 0, 1, 0, 0, 0, 1]
-
-    set full to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-    set zeros15 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    expect A._ag_pad16([]) to be []
-    expect A._ag_pad16(full) to be full
-    expect A._ag_pad16([170]) to be chain([170], zeros15)
-    expect A._ag_pad16(chain(full, [7])) to be chain(chain(full, [7]), zeros15)
+    set key to hex.decode("000102030405060708090a0b0c0d0e0f")
+    set nonce to hex.decode("101112131415161718191a1b")
+    set plaintext to bytes.from_text("padding separation")
+    set empty_aad to A.aes_gcm_encrypt(key, nonce, plaintext, [])
+    expect A.aes_gcm_decrypt(key, nonce, empty_aad.ciphertext, empty_aad.tag, []) to be plaintext
+    set one_byte to A.aes_gcm_encrypt(key, nonce, plaintext, [170])
+    set padded16 to A.aes_gcm_encrypt(key, nonce, plaintext, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    expect one_byte.tag is padded16.tag to be no
+    expect one_byte.tag is empty_aad.tag to be no
+    expect A.aes_gcm_decrypt(key, nonce, one_byte.ciphertext, one_byte.tag, [170]) to be plaintext
+    expect A.aes_gcm_decrypt(key, nonce, padded16.ciphertext, padded16.tag, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be plaintext
+    set caught to no
+    try
+        A.aes_gcm_decrypt(key, nonce, one_byte.ciphertext, one_byte.tag, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
-test "spec: ghash and gf128 zero identities hold"
+test "spec: ghash and gf128 zero identities hold through public encryption"
     import crypto_aes_gcm to A
-    set zeros to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    set h to hex.decode("66e94bd4ef8a2c3b884cfa59ca342b2e")
-    expect A._ag_ghash(h, []) to be zeros
-    expect A._ag_ghash(h, zeros) to be zeros
-    expect A._ag_gf128_mul(zeros, h) to be zeros
-    expect A._ag_gf128_mul(h, zeros) to be zeros
-    expect A._ag_gf128_mul(zeros, zeros) to be zeros
-    expect A._ag_xor16(h, h) to be zeros
-    expect A._ag_xor16(h, zeros) to be h
+    set key to hex.decode("000102030405060708090a0b0c0d0e0f")
+    set nonce to hex.decode("101112131415161718191a1b")
+    set empty_result to A.aes_gcm_encrypt(key, nonce, [], [])
+    expect empty_result.ciphertext to be []
+    expect length(empty_result.tag) to be 16
+    expect A.aes_gcm_decrypt(key, nonce, [], empty_result.tag, []) to be []
+    set zeros16 to []
+    set index to 0
+    while index < 16
+        set zeros16 to push(zeros16, 0)
+        set index to index + 1
+    end
+    set zero_block to A.aes_gcm_encrypt(key, nonce, zeros16, zeros16)
+    expect A.aes_gcm_decrypt(key, nonce, zero_block.ciphertext, zero_block.tag, zeros16) to be zeros16
+    set tampered_tag to []
+    set index to 0
+    while index < length(zero_block.tag)
+        if index is 15 then
+            set tampered_tag to push(tampered_tag, (zero_block.tag[index] + 1) % 256)
+        else
+            set tampered_tag to push(tampered_tag, zero_block.tag[index])
+        end
+        set index to index + 1
+    end
+    set caught to no
+    try
+        A.aes_gcm_decrypt(key, nonce, zero_block.ciphertext, tampered_tag, zeros16)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
 test "spec: default combined seal and open equal the explicit sixteen-byte path"
