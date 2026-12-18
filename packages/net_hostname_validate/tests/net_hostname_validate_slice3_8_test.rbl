@@ -67,6 +67,8 @@ test "slice3.8 deterministic three-character A-label suffixes stay consistent"
     set fuzz_alphabet to "abcdefghijklmnopqrstuvwxyz0123456789-"
     set fuzz_state to 20260307
     set fuzz_count to 0
+    set accepted_count to 0
+    set rejected_count to 0
     while fuzz_count < 400
         set fuzz_suffix to ""
         set fuzz_char_index to 0
@@ -79,10 +81,12 @@ test "slice3.8 deterministic three-character A-label suffixes stay consistent"
         set fuzz_label to "xn--" + fuzz_suffix
         set fuzz_ascii to net_hostname_validate.hostname_to_ascii(fuzz_label)
         if fuzz_ascii is nothing then
+            set rejected_count to rejected_count + 1
             expect net_hostname_validate.hostname_is_valid(fuzz_label) to be no
             expect net_hostname_validate.hostname_split_labels(fuzz_label) to be nothing
             expect net_hostname_validate.hostname_normalize(fuzz_label) to be nothing
         else
+            set accepted_count to accepted_count + 1
             expect net_hostname_validate.hostname_to_ascii(fuzz_ascii) to be fuzz_ascii
             expect net_hostname_validate.hostname_to_ascii(text.uppercase(fuzz_label)) to be fuzz_ascii
             expect net_hostname_validate.hostname_is_valid(fuzz_label) to be yes
@@ -93,6 +97,12 @@ test "slice3.8 deterministic three-character A-label suffixes stay consistent"
         end
         set fuzz_count to fuzz_count + 1
     end
+    expect accepted_count >= 120 to be yes
+    expect rejected_count >= 100 to be yes
+    expect net_hostname_validate.hostname_to_ascii("xn--zca") to be "xn--zca"
+    expect net_hostname_validate.hostname_to_ascii("xn--9ca") to be "xn--9ca"
+    expect net_hostname_validate.hostname_to_ascii("xn--bcher-kva") to be "xn--bcher-kva"
+    expect net_hostname_validate.hostname_to_ascii("xn--a-") to be nothing
 end
 test "slice3.8 dot runs and empty labels are rejected uniformly"
     import net_hostname_validate

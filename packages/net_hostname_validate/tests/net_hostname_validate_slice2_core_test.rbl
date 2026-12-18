@@ -129,6 +129,8 @@ end
 
 test "slice2 core every Latin-1 code point keeps every API consistent"
     import net_hostname_validate
+    set accepted_count to 0
+    set rejected_count to 0
     set code to 0
     while code < 256
         set character to nothing
@@ -144,10 +146,12 @@ test "slice2 core every Latin-1 code point keeps every API consistent"
         set name to "a" + character + "b"
         set ascii to net_hostname_validate.hostname_to_ascii(name)
         if ascii is nothing then
+            set rejected_count to rejected_count + 1
             expect net_hostname_validate.hostname_is_valid(name) to be no
             expect net_hostname_validate.hostname_split_labels(name) to be nothing
             expect net_hostname_validate.hostname_normalize(name) to be nothing
         else
+            set accepted_count to accepted_count + 1
             set body to ascii
             if ends_with(ascii, ".") then
                 set body to text.slice(ascii, 0, length(ascii) - 1)
@@ -165,6 +169,8 @@ test "slice2 core every Latin-1 code point keeps every API consistent"
         end
         set code to code + 1
     end
+    expect accepted_count >= 120 to be yes
+    expect rejected_count >= 120 to be yes
 end
 
 test "slice2 core mixed label positions stay valid or fail atomically"

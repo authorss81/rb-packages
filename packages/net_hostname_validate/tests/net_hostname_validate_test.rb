@@ -19,7 +19,7 @@ test "hostname_is_valid accepts Unicode and A-label hostnames"
     expect net_hostname_validate.hostname_is_valid("παράδειγμα.δοκιμή") to be yes
     expect net_hostname_validate.hostname_is_valid("xn--mnchen-3ya.de") to be yes
     expect net_hostname_validate.hostname_is_valid("XN--MNCHEN-3YA.DE") to be yes
-    expect net_hostname_validate.hostname_is_valid(".") to be yes
+    expect net_hostname_validate.hostname_is_valid(".") to be no
 end
 
 test "hostname_is_valid rejects malformed hostnames"
@@ -77,7 +77,7 @@ test "hostname_to_ascii lowercases and preserves one trailing dot"
     expect net_hostname_validate.hostname_to_ascii("MÜNCHEN.DE") to be "xn--mnchen-3ya.de"
     expect net_hostname_validate.hostname_to_ascii("XN--MNCHEN-3YA.DE") to be "xn--mnchen-3ya.de"
     expect net_hostname_validate.hostname_to_ascii("xn--bcher-kva.example") to be "xn--bcher-kva.example"
-    expect net_hostname_validate.hostname_to_ascii(".") to be "."
+    expect net_hostname_validate.hostname_to_ascii(".") to be nothing
 end
 
 test "hostname_to_ascii rejects malformed and oversized names"
@@ -104,7 +104,7 @@ test "hostname_split_labels returns normalized ASCII labels"
     expect net_hostname_validate.hostname_split_labels("localhost") to be ["localhost"]
     expect net_hostname_validate.hostname_split_labels("münchen.de") to be ["xn--mnchen-3ya", "de"]
     expect net_hostname_validate.hostname_split_labels("XN--MNCHEN-3YA.DE") to be ["xn--mnchen-3ya", "de"]
-    expect net_hostname_validate.hostname_split_labels(".") to be []
+    expect net_hostname_validate.hostname_split_labels(".") to be nothing
 end
 
 test "hostname_split_labels rejects invalid names"
@@ -127,7 +127,7 @@ test "hostname_normalize produces canonical lowercase ASCII"
     expect net_hostname_validate.hostname_normalize(" münchen.de ") to be "xn--mnchen-3ya.de"
     expect net_hostname_validate.hostname_normalize("XN--MNCHEN-3YA.DE") to be "xn--mnchen-3ya.de"
     expect net_hostname_validate.hostname_normalize("localhost") to be "localhost"
-    expect net_hostname_validate.hostname_normalize(".") to be "."
+    expect net_hostname_validate.hostname_normalize(".") to be nothing
 end
 
 test "hostname_normalize rejects malformed input"
@@ -204,7 +204,7 @@ test "hostname_to_ascii rejects non-IDNA Unicode labels"
     expect net_hostname_validate.hostname_to_ascii("a\u00ADb.example") to be nothing
     expect net_hostname_validate.hostname_to_ascii("a\u200Db.example") to be nothing
     expect net_hostname_validate.hostname_to_ascii("\uFF21\uFF22\uFF23.example") to be nothing
-    expect net_hostname_validate.hostname_to_ascii("\u212B.example") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("\u212B.example") to be "xn--5ca.example"
     expect net_hostname_validate.hostname_to_ascii("\u2460.example") to be nothing
     expect net_hostname_validate.hostname_to_ascii("\u2160.example") to be nothing
     expect net_hostname_validate.hostname_to_ascii("\uFB01.example") to be nothing
@@ -212,7 +212,7 @@ test "hostname_to_ascii rejects non-IDNA Unicode labels"
     expect net_hostname_validate.hostname_to_ascii("\u03F5.example") to be nothing
     expect net_hostname_validate.hostname_to_ascii("a\u05D0.example") to be nothing
     expect net_hostname_validate.hostname_to_ascii("\u05D0a.example") to be nothing
-    expect net_hostname_validate.hostname_to_ascii("e\u0301.example") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("e\u0301.example") to be "xn--9ca.example"
     expect net_hostname_validate.hostname_to_ascii("\u00E9.example") to be "xn--9ca.example"
     expect net_hostname_validate.hostname_is_valid("☃.net") to be no
     expect net_hostname_validate.hostname_is_valid("😀.example") to be no
@@ -221,10 +221,10 @@ test "hostname_to_ascii rejects non-IDNA Unicode labels"
     expect net_hostname_validate.hostname_is_valid("\uFF21\uFF22\uFF23.example") to be no
     expect net_hostname_validate.hostname_is_valid("\u037A.example") to be no
     expect net_hostname_validate.hostname_is_valid("\u03F5.example") to be no
-    expect net_hostname_validate.hostname_is_valid("e\u0301.example") to be no
+    expect net_hostname_validate.hostname_is_valid("e\u0301.example") to be yes
     expect net_hostname_validate.hostname_is_valid("\u00E9.example") to be yes
     expect net_hostname_validate.hostname_is_valid("\u05E9\u05DC\u05D5\u05DD.example") to be yes
-    expect net_hostname_validate.hostname_split_labels("e\u0301.example") to be nothing
+    expect net_hostname_validate.hostname_split_labels("e\u0301.example") to be ["xn--9ca", "example"]
     expect net_hostname_validate.hostname_split_labels("\u037A.example") to be nothing
     expect net_hostname_validate.hostname_split_labels("\u03F5.example") to be nothing
 end
@@ -262,8 +262,8 @@ test "hostname_split_labels enforces total length after Unicode encoding"
     expect net_hostname_validate.hostname_is_valid(e57) to be yes
     expect net_hostname_validate.hostname_is_valid(e56) to be yes
     expect length(net_hostname_validate.hostname_to_ascii(fit_name)) to be 253
-    expect net_hostname_validate.hostname_split_labels(fit_name) to be split(net_hostname_validate.hostname_to_ascii(fit_name), ".")
-    expect net_hostname_validate.hostname_split_labels(fit_name + ".") to be split(net_hostname_validate.hostname_to_ascii(fit_name), ".")
+    expect net_hostname_validate.hostname_split_labels(fit_name) to be ["xn--9caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "xn--9caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "xn--9caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "xn--9caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    expect net_hostname_validate.hostname_split_labels(fit_name + ".") to be ["xn--9caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "xn--9caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "xn--9caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "xn--9caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
     expect net_hostname_validate.hostname_is_valid(long_name) to be no
     expect net_hostname_validate.hostname_split_labels(long_name) to be nothing
     expect net_hostname_validate.hostname_split_labels(long_name + ".") to be nothing

@@ -61,16 +61,20 @@ end
 
 test "slice3 stress every single-byte A-label suffix stays internally consistent"
     import net_hostname_validate
+    set accepted_count to 0
+    set rejected_count to 0
     set code to 32
     while code < 127
         set suffix to bytes_text([code])
         set label to "xn--" + suffix
         set ascii to net_hostname_validate.hostname_to_ascii(label)
         if ascii is nothing then
+            set rejected_count to rejected_count + 1
             expect net_hostname_validate.hostname_is_valid(label) to be no
             expect net_hostname_validate.hostname_split_labels(label) to be nothing
             expect net_hostname_validate.hostname_normalize(label) to be nothing
         else
+            set accepted_count to accepted_count + 1
             expect net_hostname_validate.hostname_to_ascii(ascii) to be ascii
             expect net_hostname_validate.hostname_is_valid(ascii) to be yes
             expect net_hostname_validate.hostname_split_labels(ascii) to be [ascii]
@@ -78,20 +82,32 @@ test "slice3 stress every single-byte A-label suffix stays internally consistent
         end
         set code to code + 1
     end
+    expect accepted_count to be 0
+    expect rejected_count to be 95
+    set suffix_accepted to 0
+    set suffix_rejected to 0
     set suffixes to ["aa", "a0", "0a", "00", "9z", "z9", "--", "-a", "a-", "99", "zz", "aA", "Aa", "0-", "-0", "a9", "9a"]
     for each suffix in suffixes
         set label to "xn--" + suffix
         set ascii to net_hostname_validate.hostname_to_ascii(label)
         if ascii is nothing then
+            set suffix_rejected to suffix_rejected + 1
             expect net_hostname_validate.hostname_is_valid(label) to be no
             expect net_hostname_validate.hostname_split_labels(label) to be nothing
             expect net_hostname_validate.hostname_normalize(label) to be nothing
         else
+            set suffix_accepted to suffix_accepted + 1
             expect net_hostname_validate.hostname_to_ascii(ascii) to be ascii
             expect net_hostname_validate.hostname_is_valid(ascii) to be yes
             expect net_hostname_validate.hostname_normalize(ascii) to be ascii
         end
     end
+    expect suffix_accepted to be 0
+    expect suffix_rejected to be 17
+    expect net_hostname_validate.hostname_to_ascii("xn--zca") to be "xn--zca"
+    expect net_hostname_validate.hostname_to_ascii("xn--9ca") to be "xn--9ca"
+    expect net_hostname_validate.hostname_to_ascii("xn--bcher-kva") to be "xn--bcher-kva"
+    expect net_hostname_validate.hostname_is_valid("xn--zca") to be yes
 end
 
 test "slice3 stress international valid corpus keeps all API invariants"

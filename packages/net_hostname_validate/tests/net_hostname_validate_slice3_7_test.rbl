@@ -7,6 +7,8 @@ test "slice3.7 deterministic mixed-input fuzzing keeps every API consistent"
     set fuzz_pool to ["a", "b", "Z", "0", "9", "-", ".", "ü", "é", "例", "א", "م", "١", "۱", "ß", "_", "%", "­", "‍", "．", " "]
     set fuzz_state to 12345
     set fuzz_count to 0
+    set accepted_count to 0
+    set rejected_count to 0
     while fuzz_count < 250
         set fuzz_state to (fuzz_state * 110351 + 12345) % 2147483647
         set fuzz_length to fuzz_state % 9
@@ -20,10 +22,12 @@ test "slice3.7 deterministic mixed-input fuzzing keeps every API consistent"
         end
         set fuzz_ascii to net_hostname_validate.hostname_to_ascii(fuzz_text)
         if fuzz_ascii is nothing then
+            set rejected_count to rejected_count + 1
             expect net_hostname_validate.hostname_is_valid(fuzz_text) to be no
             expect net_hostname_validate.hostname_split_labels(fuzz_text) to be nothing
             expect net_hostname_validate.hostname_normalize(fuzz_text) to be nothing
         else
+            set accepted_count to accepted_count + 1
             set fuzz_body to fuzz_ascii
             if fuzz_ascii is not "." and ends_with(fuzz_ascii, ".") then
                 set fuzz_body to text.slice(fuzz_ascii, 0, length(fuzz_ascii) - 1)
@@ -42,16 +46,24 @@ test "slice3.7 deterministic mixed-input fuzzing keeps every API consistent"
         end
         set fuzz_count to fuzz_count + 1
     end
+    expect accepted_count >= 20 to be yes
+    expect rejected_count >= 50 to be yes
+    expect net_hostname_validate.hostname_to_ascii("example.com") to be "example.com"
+    expect net_hostname_validate.hostname_to_ascii("münchen.de") to be "xn--mnchen-3ya.de"
+    expect net_hostname_validate.hostname_to_ascii("例え.テスト") to be "xn--r8jz45g.xn--zckzah"
+    expect net_hostname_validate.hostname_to_ascii("a b") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("a_b") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("a..b") to be nothing
 end
-test "slice3.7 root and padded root stay stable across every API"
+test "slice3.7 root and padded root are rejected across every API"
     import net_hostname_validate
-    expect net_hostname_validate.hostname_to_ascii(".") to be "."
-    expect net_hostname_validate.hostname_is_valid(".") to be yes
-    expect net_hostname_validate.hostname_split_labels(".") to be []
-    expect net_hostname_validate.hostname_normalize(".") to be "."
+    expect net_hostname_validate.hostname_to_ascii(".") to be nothing
+    expect net_hostname_validate.hostname_is_valid(".") to be no
+    expect net_hostname_validate.hostname_split_labels(".") to be nothing
+    expect net_hostname_validate.hostname_normalize(".") to be nothing
     set padded_roots to [" . ", "\t.\n", "\r\n.\t", "   .   ", "\t \r\n . \n\r\t"]
     for each padded_root in padded_roots
-        expect net_hostname_validate.hostname_normalize(padded_root) to be "."
+        expect net_hostname_validate.hostname_normalize(padded_root) to be nothing
         expect net_hostname_validate.hostname_to_ascii(padded_root) to be nothing
         expect net_hostname_validate.hostname_is_valid(padded_root) to be no
         expect net_hostname_validate.hostname_split_labels(padded_root) to be nothing

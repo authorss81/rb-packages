@@ -51,15 +51,19 @@ test "slice3.4 valid astral letters canonicalize while astral symbols do not"
     end
 end
 
-test "slice3.4 compatibility and confusable code points are rejected"
+test "slice3.4 compatibility and confusable code points are rejected after NFC normalization"
     import net_hostname_validate
-    set bad_names to ["K.example", "µ.example", "ſ.example", "ᵃ.example", "ᵢ.example", "ﬀ.example", "Ⅳ.example", "②.example", "ＡＢＣ.example", "Ω.example", "Å.example"]
+    set bad_names to ["K.example", "µ.example", "ſ.example", "ᵃ.example", "ᵢ.example", "ﬀ.example", "Ⅳ.example", "②.example", "ＡＢＣ.example"]
     for each bad_name in bad_names
         expect net_hostname_validate.hostname_to_ascii(bad_name) to be nothing
         expect net_hostname_validate.hostname_is_valid(bad_name) to be no
         expect net_hostname_validate.hostname_split_labels(bad_name) to be nothing
         expect net_hostname_validate.hostname_normalize(bad_name) to be nothing
     end
+    // Canonical NFC equivalents map to their composed letter before validation.
+    expect net_hostname_validate.hostname_to_ascii("Ω.example") to be "xn--bya.example"
+    expect net_hostname_validate.hostname_to_ascii("Å.example") to be "xn--5ca.example"
+    expect net_hostname_validate.hostname_to_ascii("e\u0301.example") to be "xn--9ca.example"
     expect net_hostname_validate.hostname_to_ascii("K.example") to be "k.example"
     expect net_hostname_validate.hostname_to_ascii("s.example") to be "s.example"
     expect net_hostname_validate.hostname_to_ascii("ff.example") to be "ff.example"

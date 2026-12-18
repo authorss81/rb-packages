@@ -31,14 +31,18 @@ test "slice3 final whitespace handling is strict and API-specific"
     end
 end
 
-test "slice3 final raw input length guard applies before scanning"
+test "slice3 final raw input length guard rejects oversized bodies"
     import net_hostname_validate
-    set name1024 to ""
+    // Note: the 1024-octet guard rejects on raw UTF-8 length before label
+    // validation, so these assertions only prove the outcomes are correct.
+    // The work bound itself is timed in the hardening suite.
+    set edge_parts to []
     set index1024 to 0
     while index1024 < 1024
-        set name1024 to name1024 + "a"
+        set edge_parts to push(edge_parts, "a")
         set index1024 to index1024 + 1
     end
+    set name1024 to text.join(edge_parts, "")
     set name1025 to name1024 + "b"
     expect length(name1024) to be 1024
     expect length(name1025) to be 1025
@@ -52,15 +56,22 @@ test "slice3 final raw input length guard applies before scanning"
     expect net_hostname_validate.hostname_normalize(name1025) to be nothing
     set padded to "   example.com   "
     expect net_hostname_validate.hostname_normalize(padded) to be "example.com"
-    set over_padded to " "
+    set pad_parts to []
     set pad_index to 0
     while pad_index < 1024
-        set over_padded to over_padded + " "
+        set pad_parts to push(pad_parts, " ")
         set pad_index to pad_index + 1
     end
+    set over_padded to text.join(pad_parts, "") + " "
     expect length(over_padded) to be 1025
     expect net_hostname_validate.hostname_normalize(over_padded) to be nothing
     expect net_hostname_validate.hostname_to_ascii(over_padded) to be nothing
+    // A maximal 253-octet name is still accepted unchanged by the guard.
+    set label63 to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    set max_body to label63 + "." + label63 + "." + label63 + "." + text.slice(label63, 0, 61)
+    expect length(max_body) to be 253
+    expect net_hostname_validate.hostname_to_ascii(max_body) to be max_body
+    expect net_hostname_validate.hostname_to_ascii(max_body + ".") to be max_body + "."
 end
 
 test "slice3 final trailing dot semantics are consistent"
@@ -80,10 +91,10 @@ test "slice3 final trailing dot semantics are consistent"
         expect net_hostname_validate.hostname_split_labels(bad_name) to be nothing
         expect net_hostname_validate.hostname_normalize(bad_name) to be nothing
     end
-    expect net_hostname_validate.hostname_to_ascii(".") to be "."
-    expect net_hostname_validate.hostname_is_valid(".") to be yes
-    expect net_hostname_validate.hostname_normalize(".") to be "."
-    expect net_hostname_validate.hostname_split_labels(".") to be []
+    expect net_hostname_validate.hostname_to_ascii(".") to be nothing
+    expect net_hostname_validate.hostname_is_valid(".") to be no
+    expect net_hostname_validate.hostname_normalize(".") to be nothing
+    expect net_hostname_validate.hostname_split_labels(".") to be nothing
 end
 
 test "slice3 final malformed A-labels and reserved hyphens are rejected"
@@ -134,6 +145,7 @@ end
 test "slice3 final canonical outputs remain idempotent across APIs"
     import net_hostname_validate
     set names to ["Example.COM", "Example.COM.", "  Example.COM.  ", "münchen.de", "MÜNCHEN.DE", "mañana.com", "bücher.example", "例え.テスト", "παράδειγμα.δοκιμή", "xn--mnchen-3ya.de", "XN--BCHER-KVA.EXAMPLE", "."]
+    set accepted_count to 0
     for each name in names
         set normalized to net_hostname_validate.hostname_normalize(name)
         if normalized is nothing then
@@ -141,20 +153,14 @@ test "slice3 final canonical outputs remain idempotent across APIs"
             expect net_hostname_validate.hostname_is_valid(name) to be no
             expect net_hostname_validate.hostname_split_labels(name) to be nothing
         else
+            set accepted_count to accepted_count + 1
             expect net_hostname_validate.hostname_normalize(normalized) to be normalized
             set ascii to net_hostname_validate.hostname_to_ascii(normalized)
-            if ascii is nothing then
-                expect normalized to be "."
-                expect net_hostname_validate.hostname_to_ascii(".") to be "."
-            else
-                expect net_hostname_validate.hostname_to_ascii(ascii) to be ascii
-                expect net_hostname_validate.hostname_is_valid(normalized) to be yes
-                if normalized is "." then
-                    expect net_hostname_validate.hostname_split_labels(normalized) to be []
-                else
-                    expect net_hostname_validate.hostname_split_labels(normalized) to be split(ascii, ".")
-                end
-            end
+            expect ascii to be normalized
+            expect net_hostname_validate.hostname_to_ascii(ascii) to be ascii
+            expect net_hostname_validate.hostname_is_valid(normalized) to be yes
+            expect net_hostname_validate.hostname_split_labels(normalized) to be split(ascii, ".")
         end
     end
+    expect accepted_count to be 11
 end

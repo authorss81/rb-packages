@@ -113,7 +113,7 @@ test "multi-label Unicode stress respects the 253-octet total limit"
         set index to index + 1
     end
     set name20 to join(labels, ".")
-    set expected20 to join(split(net_hostname_validate.hostname_to_ascii(name20), "."), ".")
+    set expected20 to "xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca.xn--9ca"
     expect length(expected20) to be 159
     expect net_hostname_validate.hostname_to_ascii(name20) to be expected20
     expect net_hostname_validate.hostname_is_valid(name20) to be yes

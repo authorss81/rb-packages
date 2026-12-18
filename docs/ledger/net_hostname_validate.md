@@ -10,6 +10,78 @@ compliance, and bounded stress testing. All earlier public APIs
 remains pure Redblue with no FFI, native shims, external processes, or
 placeholder markers.
 
+## Slice 4 review-hardening record (pkg-net-117)
+
+Review round 1 identified a hand-rolled DISALLOWED table with NFKC-unstable
+gaps, no NFC step, per-character regex compilation, character counts used for
+documented octet bounds, root acceptance, tautological assertions, and several
+minor coverage gaps. This slice fixes every finding while preserving the four
+existing public APIs and adding a pinned Unicode-version accessor.
+
+`src/net_hostname_validate.rb`:
+
+- Replaced the ad-hoc DISALLOWED ranges with generated Unicode 16.0 tables
+  derived from RFC 5892: an exact 256-range NFKC-unstable set (all code points
+  where NFKC(cp) differs from cp, covering U+03D0/U+03D1/U+03D5/U+03F0/U+03F1,
+  U+0587, and U+0675..U+0677), plus 29 stable RFC 5892/UTS46 exclusions.
+- Added a pure-Redblue Unicode NFC implementation using generated Unicode 16.0
+  canonical decomposition, combining-class, and primary-composition tables
+  (2081 NFD rows, 393 CCC ranges, 1360 composition pairs). The mapping pipeline
+  is now lowercase/special-map -> NFC -> validate, both for direct U-labels and
+  decoded A-labels. Canonical equivalents (for example `é` and `e` + U+0301,
+  `Ω` and U+2126, `Å` and U+212B, decomposed Hangul, and canonical mark
+  ordering) converge before validation; remaining NFKC-unstable or uncomposable
+  marks reject.
+- Cached all property regex patterns as module constants dispatched by
+  `nhv_matches_property`; no pattern text is built per character or call.
+- Converted every documented octet bound to UTF-8 byte counts via
+  `bytes_from_text`: 1024-octet raw input (all APIs), 63-octet ASCII and
+  encoded A-labels, 253-octet encoded whole names, and 59-octet Punycode
+  suffix/output bounds. Kept mapped U-label/Punycode input bounds explicitly in
+  code points (59) with comments, and removed raw Unicode character-count and
+  raw Unicode 253-octet pre-split guards so valid long Unicode names whose
+  encoded A-labels fit under 253 octets (for example repeated `é` labels) stay
+  accepted.
+- Rejected `"."`, padded root forms, and empty-label results across
+  `hostname_to_ascii`, `hostname_normalize`, `hostname_split_labels`, and
+  `hostname_is_valid`; only an ordinary name's single trailing dot remains
+  accepted.
+- `hostname_is_valid` now delegates once to `hostname_to_ascii` without
+  duplicate UTF-8/length scanning.
+- Added `hostname_unicode_version()` returning `"16.0"` to pin the Unicode
+  snapshot used by the NFC and DISALLOWED tables.
+- Kept whitespace behavior explicit: `hostname_normalize` trims only ASCII
+  space/tab/CR/LF; VT, FF, and Unicode whitespace remain non-trimmable and
+  rejected by every API.
+
+`tests/` updates:
+
+- Replaced tautological expectations in `net_hostname_validate_edge_test.rbl`
+  and `net_hostname_validate_test.rb` with hard-coded A-label lists.
+- Updated existing suites for the deliberate root rejection, NFC acceptance of
+  canonically equivalent forms and U+212B/U+2126, UTF-8 octet raw-input
+  boundaries, and the corrected 1024-octet astral/multibyte boundary cases.
+- Extended `net_hostname_validate_slice4_review_hardening_test.rbl` from 4 to
+  12 tests with: all reviewed NFKC-unstable code points and raw A-labels;
+  NFC-equivalence matrix across Latin/Greek/Cyrillic/Vietnamese/Hangul and
+  canonical mark ordering; whitespace policy; octet bounds including a 64-octet
+  raw U-label and 327-octet raw / 215-octet encoded long Unicode name; atomic
+  root rejection; malformed UTF-8/surrogate no-exception contracts; Unicode
+  16.0 version pin; and a deterministic 240-case cross-API property fuzz.
+  It also documents that confusable homographs are not collapsed because no
+  skeleton pass is part of this package's contract.
+
+All test files pass locally, and package metadata, README, and ledger describe
+the Unicode 16.0 RFC 5892/UTS46 pipeline and byte/code-point semantics.
+
+Slice 4 review-hardening verification:
+
+- `rb test tests/net_hostname_validate_slice4_review_hardening_test.rbl`:
+  12/12 passing, exit 0.
+- `rb lint src/net_hostname_validate.rb`: clean (no warnings), exit 0.
+- `bash ops-core/verify.sh net_hostname_validate target-repo`: exit 0,
+  `[PASS] Package 'net_hostname_validate' passed delta verification (24 test file(s)).`
+
 ## Slice 3.11 padding, matrix, boundary, and fuzz record
 
 Auto-remediation run: `ops-core/verify.sh net_hostname_validate target-repo`

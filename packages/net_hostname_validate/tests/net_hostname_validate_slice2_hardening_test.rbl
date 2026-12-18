@@ -24,6 +24,8 @@ end
 
 test "slice2 every printable two-character A-label suffix is handled safely"
     import net_hostname_validate
+    set accepted_count to 0
+    set rejected_count to 0
     set first_code to 32
     while first_code < 127
         set second_code to 32
@@ -33,10 +35,12 @@ test "slice2 every printable two-character A-label suffix is handled safely"
                 set label to "xn--" + suffix
                 set ascii to net_hostname_validate.hostname_to_ascii(label)
                 if ascii is nothing then
+                    set rejected_count to rejected_count + 1
                     expect net_hostname_validate.hostname_is_valid(label) to be no
                     expect net_hostname_validate.hostname_split_labels(label) to be nothing
                     expect net_hostname_validate.hostname_normalize(label) to be nothing
                 else
+                    set accepted_count to accepted_count + 1
                     expect net_hostname_validate.hostname_to_ascii(ascii) to be ascii
                     expect net_hostname_validate.hostname_is_valid(ascii) to be yes
                     expect net_hostname_validate.hostname_to_ascii(text.uppercase(ascii)) to be ascii
@@ -48,6 +52,14 @@ test "slice2 every printable two-character A-label suffix is handled safely"
         end
         set first_code to first_code + 1
     end
+    // All printable two-octet payloads are invalid; longer known-good vectors
+    // pin acceptance against a blanket-rejection regression.
+    expect accepted_count to be 0
+    expect rejected_count to be 8836
+    expect net_hostname_validate.hostname_to_ascii("xn--zca") to be "xn--zca"
+    expect net_hostname_validate.hostname_to_ascii("xn--9ca") to be "xn--9ca"
+    expect net_hostname_validate.hostname_to_ascii("xn--bcher-kva") to be "xn--bcher-kva"
+    expect net_hostname_validate.hostname_is_valid("xn--zca") to be yes
 end
 
 test "slice2 label hyphen and separator edge placement is rejected everywhere"
@@ -70,12 +82,12 @@ test "slice2 label hyphen and separator edge placement is rejected everywhere"
     end
 end
 
-test "slice2 root and trailing-dot semantics stay stable for every API"
+test "slice2 root rejection and trailing-dot semantics stay stable for every API"
     import net_hostname_validate
-    expect net_hostname_validate.hostname_to_ascii(".") to be "."
-    expect net_hostname_validate.hostname_is_valid(".") to be yes
-    expect net_hostname_validate.hostname_split_labels(".") to be []
-    expect net_hostname_validate.hostname_normalize(".") to be "."
+    expect net_hostname_validate.hostname_to_ascii(".") to be nothing
+    expect net_hostname_validate.hostname_is_valid(".") to be no
+    expect net_hostname_validate.hostname_split_labels(".") to be nothing
+    expect net_hostname_validate.hostname_normalize(".") to be nothing
     set names to ["a", "A.B", "example.com", "münchen.de", "xn--mnchen-3ya.de"]
     for each name in names
         set ascii to net_hostname_validate.hostname_to_ascii(name)

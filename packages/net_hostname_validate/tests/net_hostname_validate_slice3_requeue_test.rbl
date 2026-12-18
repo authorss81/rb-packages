@@ -60,7 +60,10 @@ test "slice3 requeue hostname_is_valid rejects blank and invisible-only names"
     end
     expect net_hostname_validate.hostname_is_valid("a") to be yes
     expect net_hostname_validate.hostname_is_valid("a.") to be yes
-    expect net_hostname_validate.hostname_is_valid(".") to be yes
+    expect net_hostname_validate.hostname_is_valid(".") to be no
+    expect net_hostname_validate.hostname_to_ascii(".") to be nothing
+    expect net_hostname_validate.hostname_normalize(".") to be nothing
+    expect net_hostname_validate.hostname_split_labels(".") to be nothing
     expect net_hostname_validate.hostname_is_valid("..") to be no
     expect net_hostname_validate.hostname_is_valid("...") to be no
 end

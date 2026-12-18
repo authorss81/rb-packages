@@ -52,7 +52,7 @@ test "slice3 extra hyphenated label length boundaries"
     end
 end
 
-test "slice3 extra padded raw input boundary is exactly 1024 characters"
+test "slice3 extra padded raw input boundary is exactly 1024 octets"
     import net_hostname_validate
     set spaces1023 to ""
     set space_index to 0

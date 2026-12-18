@@ -1,28 +1,38 @@
 # net_hostname_validate
 
 Pure-Redblue hostname validation and normalization. The package implements the
-RFC 1034 / RFC 1123 hostname label rules and RFC 3492 Punycode directly in
-Redblue, with no C, Rust, or other FFI shims.
+RFC 1034 / RFC 1123 hostname label rules, RFC 3492 Punycode, and an
+IDNA2008-style UTS46 map -> NFC -> validate pipeline directly in Redblue, with
+no C, Rust, or other FFI shims. Unicode tables are pinned to Unicode 16.0.
 
 - Labels are 1 to 63 octets from the LDH set (`A-Z`, `a-z`, `0-9`, `-`).
 - A label cannot begin or end with a hyphen.
 - The whole name is limited to 253 octets, excluding an optional trailing dot.
 - Names may be relative or absolute. A single trailing dot is accepted; interior
-  empty labels and double trailing dots are rejected.
-- Unicode labels are UTS46-mapped and encoded as `xn--` A-labels: text is
-  lowercased except for Cherokee, which uses its canonical uppercase form, and
-  Thai/Lao SARA AM (U+0E33/U+0EB3) is compatibility-decomposed. Already encoded A-labels are
-  decoded, mapped, checked for canonical A-label round-tripping, and revalidated
-  as U-labels, so malformed or non-canonical `xn--` labels are rejected.
+  empty labels, double trailing dots, and empty/root names (including `"."` and
+  padded root forms) are rejected.
+- Unicode labels are UTS46-mapped, NFC-normalized, and encoded as `xn--`
+  A-labels: text is lowercased except for Cherokee, which uses its canonical
+  uppercase form, and Thai/Lao SARA AM (U+0E33/U+0EB3) is
+  compatibility-decomposed. Canonical composition then makes canonically
+  equivalent forms converge (`é` and `e` + U+0301, `Ω` and U+2126, `Å` and
+  U+212B, Hangul Jamo and precomposed Hangul). Already encoded A-labels are
+  decoded, mapped, NFC-normalized, checked for canonical A-label
+  round-tripping, and revalidated as U-labels, so malformed or non-canonical
+  `xn--` labels are rejected.
 - A non-A-label may not use `--` in positions 3 and 4; those positions are
   reserved for the `xn--` prefix.
-- Unicode handling is a documented IDNA2008-style subset: precomposed letters,
-  decimal digits, and decomposable Thai/Lao SARA AM forms are accepted.
-  Combining marks other than the Thai/Lao marks produced by SARA AM
-  decomposition, non-NFC sequences, controls, format and private-use characters,
-  unassigned code points, symbols, separators, punctuation, joiners, other
-  compatibility/fullwidth forms, and labels that mix right-to-left and
-  left-to-right letters are rejected.
+- Unicode handling is a documented IDNA2008-style subset applied after mapping
+  and NFC: non-ASCII letters, decimal digits, and decomposable Thai/Lao SARA AM
+  forms are accepted. Any remaining NFKC-unstable code point (RFC 5892 section
+  2.2, including fullwidth forms, ligatures, modifier letters, symbol variants
+  such as U+03D0/U+03D1/U+03D5/U+03F0/U+03F1, U+0587, and U+0675..U+0677), stable
+  RFC 5892/UTS46 exclusions, combining marks other than the Thai/Lao marks
+  produced by SARA AM decomposition, controls, format and private-use
+  characters, unassigned code points, symbols, separators, punctuation,
+  joiners, compatibility forms, and labels that mix right-to-left and
+  left-to-right letters are rejected. Compatibility (NFKC) mapping is
+  deliberately not applied to input; those forms are rejected instead.
 - Leading digits are allowed, as required by RFC 1123 for host names such as
   `3com.com`.
 
@@ -44,7 +54,9 @@ Invalid names return `nothing`.
 net_hostname_validate.hostname_to_ascii("Example.COM.")   // "example.com."
 net_hostname_validate.hostname_to_ascii("münchen.de")     // "xn--mnchen-3ya.de"
 net_hostname_validate.hostname_to_ascii("例え.テスト")     // "xn--r8jz45g.xn--zckzah"
+net_hostname_validate.hostname_to_ascii("e\u0301.example") // "xn--9ca.example"
 net_hostname_validate.hostname_to_ascii("bad..example")   // nothing
+net_hostname_validate.hostname_to_ascii(".")              // nothing
 ```
 
 ### `hostname_normalize(name)`
@@ -52,7 +64,8 @@ net_hostname_validate.hostname_to_ascii("bad..example")   // nothing
 Returns a canonical lowercase ASCII hostname for comparisons and cache keys:
 surrounding ASCII space, tab, carriage return, and line feed are trimmed, the
 name is converted with `hostname_to_ascii`, and one trailing dot is removed.
-The root name normalizes to `"."`. Other Unicode whitespace and ASCII vertical
+Empty/root names (including `"."` and padded root forms such as `" . "`) are
+rejected and return `nothing`. Other Unicode whitespace and ASCII vertical
 tab/form feed are not trimmed and cause the input to be rejected. Invalid names
 return `nothing`.
 
@@ -60,27 +73,28 @@ return `nothing`.
 net_hostname_validate.hostname_normalize("  Example.COM.  ") // "example.com"
 net_hostname_validate.hostname_normalize("MÜNCHEN.DE")       // "xn--mnchen-3ya.de"
 net_hostname_validate.hostname_normalize("localhost")        // "localhost"
-net_hostname_validate.hostname_normalize(".")                // "."
+net_hostname_validate.hostname_normalize(".")                // nothing
 net_hostname_validate.hostname_normalize("bad..example")     // nothing
 ```
 
 ### `hostname_split_labels(name)`
 
 Validates a hostname and returns its labels as lowercase ASCII strings. Unicode
-labels are converted to A-labels first and a trailing dot is omitted. The root
-name returns an empty list. Invalid names return `nothing`.
+labels are converted to A-labels first and a trailing dot is omitted. Empty/root
+names return `nothing`. Invalid names return `nothing`.
 
 ```redblue
 net_hostname_validate.hostname_split_labels("WWW.Example.COM.") // ["www", "example", "com"]
 net_hostname_validate.hostname_split_labels("münchen.de")       // ["xn--mnchen-3ya", "de"]
-net_hostname_validate.hostname_split_labels(".")                // []
+net_hostname_validate.hostname_split_labels(".")                // nothing
 net_hostname_validate.hostname_split_labels("-bad.example")     // nothing
 ```
 
 ### `hostname_is_valid(name)`
 
 Returns `yes` when `name` is a valid relative or absolute hostname and `no`
-otherwise. It is a strict predicate: leading or trailing whitespace is invalid.
+otherwise. It is a strict predicate: leading or trailing whitespace and
+empty/root names are invalid.
 
 ```redblue
 net_hostname_validate.hostname_is_valid("example.com")       // yes
@@ -91,6 +105,16 @@ net_hostname_validate.hostname_is_valid("xn--mnchen-3ya.de") // yes
 net_hostname_validate.hostname_is_valid("bad..example")      // no
 net_hostname_validate.hostname_is_valid("_sip._tcp.example") // no
 net_hostname_validate.hostname_is_valid(" bad.example")      // no
+net_hostname_validate.hostname_is_valid(".")                 // no
+```
+
+### `hostname_unicode_version()`
+
+Returns the pinned Unicode snapshot version used by the NFC and RFC 5892
+Unstable/DISALLOWED tables.
+
+```redblue
+net_hostname_validate.hostname_unicode_version() // "16.0"
 ```
 
 ## Behavior notes
@@ -105,25 +129,36 @@ net_hostname_validate.hostname_is_valid(" bad.example")      // no
   (BSD-3-Clause), the Rust `idna` crate (Apache-2.0/MIT), and Go `net`
   (BSD-3-Clause). The implementation is original pure Redblue.
 - This package intentionally supports a hostname-focused subset rather than the
-  full IDNA2008 repertoire. Canonically equivalent input must already be NFC;
-  decomposed sequences are rejected instead of being normalized.
+  full IDNA2008 repertoire. Input is lowercased/mapped and then NFC-composed
+  before validation, so canonically equivalent forms converge on one label.
+  Compatibility forms are not mapped by NFKC; they remain NFKC-unstable and are
+  rejected as RFC 5892 DISALLOWED. Combining marks that cannot be canonically
+  composed remain rejected.
 - `hostname_split_labels` applies the same per-label and 253-octet total-name
   limits as `hostname_to_ascii`, including after Unicode labels are encoded.
-- Inputs longer than 1024 characters are rejected before label scanning. This
+- Inputs longer than 1024 UTF-8 octets are rejected before label scanning. This
   is far above the largest valid hostname and bounds work on pathological
-  input.
+  input. All documented octet bounds use UTF-8 byte counts rather than
+  character counts.
 - Raw C0, DEL, C1, format, private-use, noncharacter, and bidi control code
   points are rejected inside labels. Unicode dot and slash look-alikes are not
   treated as separators.
 - Punycode decoding bounds the accumulated delta and continuation weight. A
   valid A-label only represents code points in `0..0x10FFFF`, so crafted
   deeply nested digit runs cannot overflow the integer arithmetic or force
-  unbounded work. Punycode encoding also rejects any mapped label longer than
-  the 59-character A-label suffix bound before doing arithmetic.
+  unbounded work. Punycode encoding also rejects any encoded suffix longer than
+  59 octets before continuing.
 - Named constants enforce the 63-octet label and 253-octet name limits for
   both ASCII labels and encoded Unicode A-labels. A mapped U-label longer than
-  59 characters is rejected before Punycode encoding because it cannot fit in
-  a 63-octet A-label.
+  59 code points is rejected before Punycode encoding because it cannot fit in
+  a 63-octet A-label; this mapped-label bound is deliberately in code points,
+  distinct from the 59-octet encoded suffix and 63/253-octet output bounds.
+- Root and empty-label results are rejected by every public API rather than
+  returning `"."` or an empty label list.
+- This package does not perform confusable/skeleton or cross-script homograph
+  analysis beyond bidi and script-direction checks. Consumers that need
+  anti-spoofing should apply a confusables/skeleton comparison policy.
+- Property regexes are compiled once at module load rather than per character.
 - UTF-8 decoding validates lead and continuation bytes, rejects overlong
   sequences and surrogate code points, and treats any invalid code unit as a
   forbidden character instead of decoding it into an LDH byte.
@@ -136,7 +171,10 @@ Run from the package directory:
 rb test tests/net_hostname_validate_test.rb
 rb test tests/net_hostname_validate_hardening_test.rbl
 rb test tests/net_hostname_validate_edge_test.rbl
+rb test tests/net_hostname_validate_slice2_core_test.rbl
 rb test tests/net_hostname_validate_slice2_hardening_test.rbl
+rb test tests/net_hostname_validate_slice2_requeue2_test.rbl
+rb test tests/net_hostname_validate_slice2_requeue_hardening_test.rbl
 rb test tests/net_hostname_validate_slice3_test.rbl
 rb test tests/net_hostname_validate_slice3_matrix_test.rbl
 rb test tests/net_hostname_validate_slice3_extra_test.rbl
@@ -150,6 +188,10 @@ rb test tests/net_hostname_validate_slice3_8_test.rbl
 rb test tests/net_hostname_validate_slice3_9_test.rbl
 rb test tests/net_hostname_validate_slice3_10_test.rbl
 rb test tests/net_hostname_validate_slice3_11_test.rbl
+rb test tests/net_hostname_validate_slice3_12_test.rbl
+rb test tests/net_hostname_validate_slice3_requeue_test.rbl
+rb test tests/net_hostname_validate_slice3_hardening_final_test.rbl
+rb test tests/net_hostname_validate_slice4_review_hardening_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -161,13 +203,13 @@ multi-label Unicode stress against the 253-octet total-name limit.
 The slice 2 hardening suite adds uniform non-text and empty-input rejection
 across every public API, an exhaustive printable two-character A-label suffix
 fuzz for internal consistency and error-path safety, label hyphen/separator
-edge placement, root and trailing-dot semantics, mixed-case A-label
+edge placement, root rejection and trailing-dot semantics, mixed-case A-label
 canonicalization, and narrow ASCII whitespace trimming with raw control-byte
 rejection.
 
 The slice 3 suite adds label/name boundary matrices (including the maximum
 127-label name), reserved-hyphen and A-label canonicality checks, Punycode
-overflow/long-suffix resistance, combining-mark and non-NFC rejection, URL and
+overflow/long-suffix resistance, combining-mark and canonical-composition behavior, URL and
 authority metacharacter rejection, bidi digit-class edges, sigma
 canonicalization, and raw-input size guards across every public API.
 
@@ -180,7 +222,7 @@ and a multi-label Unicode total-length stress case against all public APIs.
 The slice 3 extra suite decodes canonical A-labels for raw format, bidi,
 private-use, noncharacter, separator, compatibility, and symbol code points and
 verifies every public API rejects them. It also pins hyphenated 63/64-octet
-label boundaries, the exact 1,024/1,025-character padded raw-input boundary,
+label boundaries, the exact 1,024/1,025-octet padded raw-input boundary,
 Unicode dot/slash injection positions, and canonical uppercase round-tripping
 at the 253-octet encoded-name limit.
 
@@ -205,7 +247,7 @@ and inside `xn--` suffixes by every public API.
 
 The slice 3.4 spec suite locks in Unicode case-fold behavior (`ß`/`ẞ` collapse
 to one A-label while dotted capital I and decomposed combining sequences are
-rejected), valid astral letters versus astral symbols and tags, compatibility
+canonically composed), valid astral letters versus astral symbols and tags, compatibility
 and confusable code points, contextual joiners, bidi controls and presentation
 forms, canonical uppercase astral A-labels, the exact 63-octet encoded astral
 label boundary, single overlong Unicode label rejection, and non-RTL Unicode
@@ -218,14 +260,14 @@ suffixes for internal consistency, stresses dot runs through the 1,024/1,025
 raw-input guard plus empty-label combinations, and rejects structured non-text
 values (lists and maps) uniformly. It also verifies atomic failure when any
 label in a multi-label name is malformed, strict padding rejection alongside
-normalizing-dot trimming, and that confusable Unicode dot, dash, and separator
+normalizing-space trimming, and that confusable Unicode dot, dash, and separator
 look-alikes never split labels.
 
 The slice 3.9 suite adds Thai/Lao SARA AM compatibility-equivalence checks,
 an exhaustive C1 control-position sweep, astral symbol/tag/private-use and
 noncharacter rejection with astral-letter controls, deterministic
 four-character `xn--` suffix fuzzing, RTL digit-class and bidi matrices,
-the exact 1,024/1,025-character padded raw-input boundary, and a cross-API
+the exact 1,024/1,025-octet padded raw-input boundary, and a cross-API
 idempotence corpus spanning ASCII, IDN, astral, RTL, numeric, and A-label
 inputs.
 
@@ -241,15 +283,31 @@ labels, and stresses multi-kilobyte inputs, 640-dot runs, and 500-label
 names through every public API.
 
 The slice 3.11 suite adds a strict-versus-normalizing padding matrix around
-ASCII, Unicode, and root names plus rejection of non-trimmable whitespace
+ASCII, Unicode, and root rejection cases plus rejection of non-trimmable whitespace
 look-alikes; a hyphen and reserved-position matrix; cross-API invariants for a
 broad international letter corpus with the documented combining-mark rejection
-cases; pinned bidi digit-ending A-labels and mixed-direction rejection; atomic
+cases after NFC composition; pinned bidi digit-ending A-labels and mixed-direction rejection; atomic
 malformed A-label placement in every label position; explicit astral 4-byte
 boundary encodings for valid and forbidden code points; the exact
-1,024/1,025-character padded raw-input guard; the exact 127-label (253-octet)
+1,024/1,025-octet padded raw-input guard; the exact 127-label (253-octet)
 boundary with dot-form checks; and a deterministic 400-case cross-API fuzz over
 separators, controls, astral letters, and international text.
+
+The slice 4 review hardening suite adds the RFC 5892/UTS46 regression
+contract: every reviewed NFKC-unstable gap (U+03D0/U+03D1/U+03D5/U+03F0/U+03F1,
+U+0587, U+0675..U+0677, fullwidth forms, ligatures, modifier letters, and astral
+compatibility forms) is rejected across every API, including raw punycode
+A-label forms; the NFC map-before-validate equivalence matrix covers Latin,
+Greek, Cyrillic, Vietnamese, Hangul, and canonical mark ordering; raw label and
+total-name octet checks prove valid long Unicode labels/names still fit encoded
+limits; exact 1,024/1,025-octet boundaries use multi-byte text; root/empty
+forms reject atomically; whitespace policy distinguishes trimmed ASCII
+whitespace from VT/FF/Unicode spaces; malformed UTF-8 and surrogate byte
+sequences prove the no-exception contract; the Unicode 16.0 snapshot version is
+pinned; and a deterministic 240-case cross-API property fuzz checks
+validity/normalization/label-splitting invariants. It also pins the documented
+non-goal that visually confusable homographs remain distinct because no
+confusables/skeleton pass is performed.
 
 ## License
 

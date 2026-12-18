@@ -32,7 +32,7 @@ end
 test "slice3.11 strict and normalizing padding stay distinct"
     import net_hostname_validate
     set padded to [" Example.COM ", "\tMÜNCHEN.DE\n", " 例え.テスト ", "\r\nexample.com.\t", " 3com.com\n", "\t. \n"]
-    set expected to ["example.com", "xn--mnchen-3ya.de", "xn--r8jz45g.xn--zckzah", "example.com", "3com.com", "."]
+    set expected to ["example.com", "xn--mnchen-3ya.de", "xn--r8jz45g.xn--zckzah", "example.com", "3com.com", nothing]
     set index to 0
     while index < length(padded)
         set padded_name to padded[index]
@@ -222,6 +222,8 @@ test "slice3.11 deterministic cross-API fuzz over separators and controls"
     set pool to ["a", "Z", "0", "9", "-", ".", "ü", "é", "例", "א", "م", "١", "۱", "ß", "_", "%", "ـ", "‍", "‌", "．", "…", "😀", "𐐀", "ᚠ", "ก", "ำ", "ກ", "ຳ", "ε", "Σ", "ς", "ם", "٠", "۹", "ខ", "་", "ཀ", "ༀ"]
     set state to 246813579
     set count to 0
+    set accepted_count to 0
+    set rejected_count to 0
     while count < 400
         set state to (state * 110351 + 12345) % 2147483647
         set text_length to state % 10
@@ -234,10 +236,12 @@ test "slice3.11 deterministic cross-API fuzz over separators and controls"
         end
         set ascii to net_hostname_validate.hostname_to_ascii(fuzz_text)
         if ascii is nothing then
+            set rejected_count to rejected_count + 1
             expect net_hostname_validate.hostname_is_valid(fuzz_text) to be no
             expect net_hostname_validate.hostname_split_labels(fuzz_text) to be nothing
             expect net_hostname_validate.hostname_normalize(fuzz_text) to be nothing
         else
+            set accepted_count to accepted_count + 1
             set body to ascii
             if ascii is not "." then
                 if ends_with(ascii, ".") then
@@ -258,4 +262,11 @@ test "slice3.11 deterministic cross-API fuzz over separators and controls"
         end
         set count to count + 1
     end
+    expect accepted_count >= 40 to be yes
+    expect rejected_count >= 100 to be yes
+    expect net_hostname_validate.hostname_to_ascii("example.com") to be "example.com"
+    expect net_hostname_validate.hostname_to_ascii("münchen.de") to be "xn--mnchen-3ya.de"
+    expect net_hostname_validate.hostname_to_ascii("مثال") to be "xn--mgbh0fb"
+    expect net_hostname_validate.hostname_to_ascii("a b") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("a..b") to be nothing
 end
