@@ -91,7 +91,8 @@ test "edge: full-tag combined payloads reject every shorter explicit tag length"
         set caught to no
         try
             A.aes_gcm_open(key, nonce, sealed, nothing, tag_length)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -104,7 +105,8 @@ test "edge: full-tag combined payloads reject every shorter explicit tag length"
             set caught to no
             try
                 A.aes_gcm_open(key, nonce, truncated, nothing, tag_length)
-            catch problem
+            catch error of Runtime problem
+                expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set caught to yes
             end
             expect caught to be yes
@@ -135,21 +137,24 @@ test "edge: record tag, missing tag, and nothing tag shapes with aad"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: result.tag}, result.tag, aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: nothing}, nothing, aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: result.tag}, nothing, aad, 12)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -165,7 +170,8 @@ test "edge: malformed values are rejected at every entry point"
         set caught to no
         try
             A.aes_gcm_encrypt(bad_keys[index], nonce, "data")
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -177,7 +183,8 @@ test "edge: malformed values are rejected at every entry point"
         set caught to no
         try
             A.aes_gcm_encrypt(key, bad_nonces[index], "data")
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -189,14 +196,16 @@ test "edge: malformed values are rejected at every entry point"
         set caught to no
         try
             A.aes_gcm_encrypt(key, nonce, bad_values[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             A.aes_gcm_encrypt(key, nonce, "data", bad_values[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         if bad_values[index] is nothing then
@@ -207,21 +216,24 @@ test "edge: malformed values are rejected at every entry point"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, bad_values[index], result.tag)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, bad_values[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             A.aes_gcm_open(key, nonce, bad_values[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -233,7 +245,8 @@ test "edge: malformed values are rejected at every entry point"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, nothing, bad_tag_lengths[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -275,7 +288,8 @@ test "edge: non-96-bit nonce truncated tags reject first and last byte tampering
                 set caught to no
                 try
                     A.aes_gcm_decrypt(key, nonce, result.ciphertext, tampered, "nonce-aad", tag_length)
-                catch problem
+                catch error of Runtime problem
+                    expect contains(problem.message, "crypto_aes_gcm:") to be yes
                     set caught to yes
                 end
                 expect caught to be yes
@@ -308,32 +322,35 @@ test "edge: unicode text matches byte lists and encoded-byte caps are enforced"
     set caught to no
     try
         A.aes_gcm_encrypt(too_long_key, nonce_text, plaintext_text)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set max_nonce to ""
     set index to 0
-    while index < 2048
+    while index < 128
         set max_nonce to max_nonce + "é"
         set index to index + 1
     end
-    expect length(bytes.from_text(max_nonce)) to be 4096
+    expect length(bytes.from_text(max_nonce)) to be 256
     set max_sealed to A.aes_gcm_seal(key_text, max_nonce, plaintext_text)
     expect A.aes_gcm_open(key_text, max_nonce, max_sealed) to be plaintext_bytes
     set caught to no
     try
         A.aes_gcm_seal(key_text, max_nonce + "a", plaintext_text)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set over_nonce to max_nonce + "é"
-    expect length(bytes.from_text(over_nonce)) to be 4098
+    expect length(bytes.from_text(over_nonce)) to be 258
     set caught to no
     try
         A.aes_gcm_seal(key_text, over_nonce, plaintext_text)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes

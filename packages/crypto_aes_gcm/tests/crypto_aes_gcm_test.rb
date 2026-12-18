@@ -126,7 +126,8 @@ test "aes_gcm_decrypt rejects truncated tags by default without an explicit tag_
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, short_tag)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -147,14 +148,16 @@ test "aes_gcm_decrypt rejects tag_length that disagrees with the supplied tag"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, short_tag, nothing, 16)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, nothing, 12)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -170,7 +173,8 @@ test "aes_gcm_decrypt rejects invalid explicit tag_length values"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, nothing, bad_lengths[length_index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -193,7 +197,8 @@ test "aes_gcm_decrypt rejects tags shorter than 12 bytes"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, short_tag)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -218,7 +223,8 @@ test "aes_gcm_decrypt rejects a wrong truncated authentication prefix"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, truncated)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -233,14 +239,16 @@ test "aes_gcm_decrypt rejects a wrong key or nonce"
     set caught to no
     try
         A.aes_gcm_decrypt(other_key, nonce, result.ciphertext, result.tag)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, other_nonce, result.ciphertext, result.tag)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -254,7 +262,8 @@ test "aes_gcm_decrypt rejects a modified tag"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -277,14 +286,16 @@ test "aes_gcm_decrypt rejects modified ciphertext and wrong additional data"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, tampered, result.tag, "aad")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, "other")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -298,7 +309,8 @@ test "aes_gcm_open rejects tampered and short sealed data"
     set caught to no
     try
         A.aes_gcm_open(key, nonce, "short")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -316,7 +328,8 @@ test "aes_gcm_open rejects tampered and short sealed data"
     set caught to no
     try
         A.aes_gcm_open(key, nonce, corrupted)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -331,7 +344,8 @@ test "aes_gcm_seal and aes_gcm_open handle empty and malformed sealed data"
     set caught to no
     try
         A.aes_gcm_open(key, nonce, [])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -345,7 +359,8 @@ test "aes_gcm_seal and aes_gcm_open handle empty and malformed sealed data"
     set caught to no
     try
         A.aes_gcm_open(key, nonce, invalid_256)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -359,7 +374,8 @@ test "aes_gcm_seal and aes_gcm_open handle empty and malformed sealed data"
     set caught to no
     try
         A.aes_gcm_open(key, nonce, invalid_negative)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -369,21 +385,24 @@ test "aes_gcm rejects invalid key and nonce lengths"
     set caught to no
     try
         A.aes_gcm_encrypt(hex.decode("00000000000000"), hex.decode("000000000000000000000000"), "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(hex.decode("0000000000000000000000000000000000"), hex.decode("000000000000000000000000"), "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(hex.decode("00000000000000000000000000000000"), [], "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -396,21 +415,24 @@ test "aes_gcm rejects invalid tags"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, [])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, nothing)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -422,35 +444,40 @@ test "aes_gcm rejects byte lists with out of range values"
     set caught to no
     try
         A.aes_gcm_encrypt(key, nonce, [256])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, nonce, [-1])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, nonce, [1.5])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, nonce, [""])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, nonce, 42)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -463,105 +490,120 @@ test "aes_gcm rejects invalid bytes in key, nonce, aad, ciphertext, and tag"
     set caught to no
     try
         A.aes_gcm_encrypt([256], nonce, "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt([1.5], nonce, "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(42, nonce, "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, [256], "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, [1.5], "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, 42, "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, nonce, "data", [256])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, nonce, "data", [1.5])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, nonce, "data", 42)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, [256], result.tag)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, [1.5], result.tag)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, 42, result.tag)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, [256])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, [1.5])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, 42)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -571,14 +613,16 @@ test "aes_gcm rejects malformed ciphertext records and unauthenticated data"
     set caught to no
     try
         A.aes_gcm_decrypt("0123456789abcdef", "0123456789ab", {value: [1]}, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt("0123456789abcdef", "0123456789ab", [1, 2, 3], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -600,28 +644,32 @@ test "aes_gcm_decrypt uses a record tag and rejects conflicting explicit tags"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: wrong_tag}, result.tag)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: result.tag}, wrong_tag)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext})
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: wrong_tag})
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -648,7 +696,8 @@ test "aes_gcm_decrypt rejects aad in the tag slot even at the full 16-byte tag l
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result, aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -657,7 +706,8 @@ test "aes_gcm_decrypt rejects aad in the tag slot even at the full 16-byte tag l
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, no_aad, no_aad.tag)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -857,7 +907,8 @@ test "aes_gcm stress detects tampering at every ciphertext, tag, and aad positio
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, tampered, result.tag, aad)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -878,7 +929,8 @@ test "aes_gcm stress detects tampering at every ciphertext, tag, and aad positio
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, tampered, aad)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -899,7 +951,8 @@ test "aes_gcm stress detects tampering at every ciphertext, tag, and aad positio
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, tampered)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -920,7 +973,8 @@ test "aes_gcm rejects every invalid key length"
         set caught to no
         try
             A.aes_gcm_encrypt(key, hex.decode("000000000000000000000000"), "data")
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -936,7 +990,8 @@ test "aes_gcm rejects empty and malformed nonces"
         set caught to no
         try
             A.aes_gcm_encrypt(key, bad_nonces[nonce_index], "data")
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -957,7 +1012,8 @@ test "aes_gcm rejects over-long nonces and additional data before processing"
     set caught to no
     try
         A.aes_gcm_encrypt(key, long_nonce, "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -971,7 +1027,8 @@ test "aes_gcm rejects over-long nonces and additional data before processing"
     set caught to no
     try
         A.aes_gcm_encrypt(key, nonce, "data", long_aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -979,17 +1036,18 @@ test "aes_gcm rejects over-long nonces and additional data before processing"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, long_aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
 end
-test "aes_gcm nonce cap accepts exactly 4096 bytes and rejects 4097"
+test "aes_gcm nonce cap accepts exactly 256 bytes and rejects 257"
     import crypto_aes_gcm to A
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set max_nonce to []
     set index to 0
-    while index < 4096
+    while index < 256
         set max_nonce to push(max_nonce, index % 256)
         set index to index + 1
     end
@@ -999,7 +1057,8 @@ test "aes_gcm nonce cap accepts exactly 4096 bytes and rejects 4097"
     set caught to no
     try
         A.aes_gcm_seal(key, over_nonce, "max nonce")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -1009,21 +1068,22 @@ test "aes_gcm nonce text is capped by encoded byte length not character count"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set accepted to "é"
     set doubling to 0
-    while doubling < 11
+    while doubling < 7
         set accepted to accepted + accepted
         set doubling to doubling + 1
     end
-    expect length(accepted) to be 2048
-    expect length(bytes.from_text(accepted)) to be 4096
+    expect length(accepted) to be 128
+    expect length(bytes.from_text(accepted)) to be 256
     set sealed to A.aes_gcm_seal(key, accepted, "encoded nonce")
     expect A.aes_gcm_open(key, accepted, sealed) to be bytes.from_text("encoded nonce")
     set multibyte to accepted + accepted
-    expect length(multibyte) to be 4096
-    expect length(bytes.from_text(multibyte)) to be 8192
+    expect length(multibyte) to be 256
+    expect length(bytes.from_text(multibyte)) to be 512
     set caught to no
     try
         A.aes_gcm_seal(key, multibyte, "encoded nonce")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -1051,13 +1111,19 @@ test "aes_gcm counter blocks stay aligned across sixteen-byte boundaries"
         set index to index + 1
     end
     expect prefix16 to be result16.ciphertext
-    set prefix32 to []
-    set index to 0
+    expect hex.encode(result16.ciphertext) to be "0388dace60b6a392f328c2b971b2fe78"
+    expect hex.encode(result17.ciphertext) to be "0388dace60b6a392f328c2b971b2fe78f7"
+    // Independent counter-block known answer: counter 2 keystream then
+    // counter 3 keystream, not a copy of the implementation output.
+    expect hex.encode(result32.ciphertext) to be "0388dace60b6a392f328c2b971b2fe78f795aaab494b5923f7fd89ff948bc1e0"
+    set second_half to []
+    set index to 16
     while index < 32
-        set prefix32 to push(prefix32, result32.ciphertext[index])
+        set second_half to push(second_half, result32.ciphertext[index])
         set index to index + 1
     end
-    expect prefix32 to be result32.ciphertext
+    expect second_half to be hex.decode("f795aaab494b5923f7fd89ff948bc1e0")
+    expect result32.ciphertext is not result16.ciphertext to be yes
     expect A.aes_gcm_decrypt(key, nonce, result32.ciphertext, result32.tag) to be block32
 end
 test "aes_gcm_open rejects every sealed length shorter than a tag"
@@ -1075,7 +1141,8 @@ test "aes_gcm_open rejects every sealed length shorter than a tag"
         set caught to no
         try
             A.aes_gcm_open(key, nonce, sealed)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -1102,7 +1169,8 @@ test "aes_gcm_decrypt rejects over-long tags of seventeen to twenty bytes"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, long_tag)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -1117,21 +1185,24 @@ test "aes_gcm_decrypt rejects malformed ciphertext records"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {tag: result.tag})
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext}, 42)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: nothing, tag: result.tag})
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes

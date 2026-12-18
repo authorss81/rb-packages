@@ -99,14 +99,16 @@ test "boundary: AES key lengths accept 16 24 32 and reject every off-by-one size
         set caught to no
         try
             A.aes_gcm_encrypt(key, nonce, "reject")
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, [], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -124,7 +126,8 @@ test "boundary: sixteen-byte aad in the tag position fails closed"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: result.tag}, aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -132,7 +135,8 @@ test "boundary: sixteen-byte aad in the tag position fails closed"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: nothing}, aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -149,7 +153,8 @@ test "boundary: tag length is validated before other malformed arguments"
         set caught to no
         try
             A.aes_gcm_seal([], nonce, nothing, nothing, bad_lengths[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -157,7 +162,8 @@ test "boundary: tag length is validated before other malformed arguments"
         set caught to no
         try
             A.aes_gcm_open([], nonce, nothing, nothing, bad_lengths[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -165,7 +171,8 @@ test "boundary: tag length is validated before other malformed arguments"
         set caught to no
         try
             A.aes_gcm_decrypt([], nonce, nothing, nothing, nothing, bad_lengths[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes

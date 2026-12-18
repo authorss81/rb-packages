@@ -23,7 +23,8 @@ test "adversarial: supplied tags must match the exact requested length"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, prefix)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -37,21 +38,24 @@ test "adversarial: supplied tags must match the exact requested length"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, short, nothing, 12)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, [])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, chain(result.tag, [0]))
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -68,7 +72,8 @@ test "adversarial: supplied tags must match the exact requested length"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, changed)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -126,7 +131,8 @@ test "adversarial: every byte value round trips and tampering is detected"
             set caught to no
             try
                 A.aes_gcm_decrypt(key, nonce, tampered, result.tag, reversed)
-            catch problem
+            catch error of Runtime problem
+                expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set caught to yes
             end
             expect caught to be yes
@@ -197,7 +203,8 @@ test "adversarial: block-boundary plaintext and aad lengths across tag sizes"
                     set caught to no
                     try
                         A.aes_gcm_open(key, nonce, sealed, tampered_aad, tag_length)
-                    catch problem
+                    catch error of Runtime problem
+                        expect contains(problem.message, "crypto_aes_gcm:") to be yes
                         set caught to yes
                     end
                     expect caught to be yes
@@ -241,14 +248,16 @@ test "adversarial: nonce lengths around block boundaries round trip and reject t
         set caught to no
         try
             A.aes_gcm_decrypt(key, tampered_nonce, result.ciphertext, result.tag, aad)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             A.aes_gcm_open(key, tampered_nonce, sealed, aad, 12)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -261,46 +270,51 @@ test "adversarial: nonce byte caps hold for list and text inputs"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set max_nonce to []
     set index to 0
-    while index < 4096
+    while index < 256
         set max_nonce to push(max_nonce, (index * 7) % 256)
         set index to index + 1
     end
-    expect length(max_nonce) to be 4096
+    expect length(max_nonce) to be 256
     set sealed to A.aes_gcm_seal(key, max_nonce, "max nonce payload")
     expect A.aes_gcm_open(key, max_nonce, sealed) to be bytes.from_text("max nonce payload")
     set over_nonce to chain(max_nonce, [0])
     set caught to no
     try
         A.aes_gcm_open(key, over_nonce, sealed)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, over_nonce, "reject")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_seal(key, over_nonce, "reject")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, over_nonce, [], [])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_open(key, over_nonce, sealed)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -328,7 +342,8 @@ test "adversarial: every explicit tag length only accepts an equally sized tag"
                 set caught to no
                 try
                     A.aes_gcm_open(key, nonce, sealed, nothing, expected_length)
-                catch problem
+                catch error of Runtime problem
+                    expect contains(problem.message, "crypto_aes_gcm:") to be yes
                     set caught to yes
                 end
                 expect caught to be yes
@@ -342,7 +357,8 @@ test "adversarial: every explicit tag length only accepts an equally sized tag"
         set caught to no
         try
             A.aes_gcm_open(key, nonce, [], nothing, tag_length)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -383,7 +399,8 @@ test "adversarial: failed authentication leaves caller inputs and records unchan
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, record, nothing, aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be no
@@ -393,14 +410,16 @@ test "adversarial: failed authentication leaves caller inputs and records unchan
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, bad_tag, aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: bad_tag}, nothing, aad)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes

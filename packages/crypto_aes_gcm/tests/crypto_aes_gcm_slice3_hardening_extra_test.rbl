@@ -9,7 +9,8 @@ test "extra: decrypt rejects record without ciphertext field"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, bad[index], nothing)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -25,14 +26,16 @@ test "extra: decrypt rejects conflicting explicit tag and record tag types"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: "not-bytes"}, nothing)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: result.tag}, "extra")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -51,7 +54,8 @@ test "extra: wrong key nonce aad or tag length fails closed"
     set caught to no
     try
         A.aes_gcm_open(wrong_key, nonce, sealed, aad, 12)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -59,7 +63,8 @@ test "extra: wrong key nonce aad or tag length fails closed"
     set caught to no
     try
         A.aes_gcm_open(key, wrong_nonce, sealed, aad, 12)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -67,7 +72,8 @@ test "extra: wrong key nonce aad or tag length fails closed"
     set caught to no
     try
         A.aes_gcm_open(key, nonce, sealed, wrong_aad, 12)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -75,7 +81,8 @@ test "extra: wrong key nonce aad or tag length fails closed"
     set caught to no
     try
         A.aes_gcm_open(key, nonce, sealed, nothing, 12)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -83,7 +90,8 @@ test "extra: wrong key nonce aad or tag length fails closed"
     set caught to no
     try
         A.aes_gcm_open(key, nonce, sealed, aad, 13)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -95,14 +103,16 @@ test "extra: empty nonce is rejected and empty plaintext is supported"
     set caught to no
     try
         A.aes_gcm_encrypt(key, "", "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         A.aes_gcm_encrypt(key, [], "data")
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -124,7 +134,8 @@ test "extra: non-byte list elements rejected for key nonce plaintext aad tag and
         set caught to no
         try
             A.aes_gcm_encrypt(bad_lists[index], nonce, "data")
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -132,7 +143,8 @@ test "extra: non-byte list elements rejected for key nonce plaintext aad tag and
         set caught to no
         try
             A.aes_gcm_encrypt(key, bad_lists[index], "data")
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -140,7 +152,8 @@ test "extra: non-byte list elements rejected for key nonce plaintext aad tag and
         set caught to no
         try
             A.aes_gcm_encrypt(key, nonce, bad_lists[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -148,7 +161,8 @@ test "extra: non-byte list elements rejected for key nonce plaintext aad tag and
         set caught to no
         try
             A.aes_gcm_encrypt(key, nonce, "data", bad_lists[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -156,7 +170,8 @@ test "extra: non-byte list elements rejected for key nonce plaintext aad tag and
         set caught to no
         try
             A.aes_gcm_open(key, nonce, bad_lists[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -189,7 +204,8 @@ test "extra: ciphertext byte tampering fails closed for all key sizes"
             set caught to no
             try
                 A.aes_gcm_decrypt(key, nonce, tampered, result.tag, "aad")
-            catch problem
+            catch error of Runtime problem
+                expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set caught to yes
             end
             expect caught to be yes
@@ -210,7 +226,8 @@ test "extra: seal/open round trip with non-96-bit nonce and unicode aad"
     set caught to no
     try
         A.aes_gcm_open(key, nonce, sealed, "cafe-数据", 13)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes

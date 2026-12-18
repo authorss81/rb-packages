@@ -72,7 +72,8 @@ test "stress: block-aligned nonces use GHASH J0 and reject nonce tampering"
         set caught to no
         try
             A.aes_gcm_open(key, tampered_nonce, sealed, aad, 12)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes

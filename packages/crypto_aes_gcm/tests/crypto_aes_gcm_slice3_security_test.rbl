@@ -13,19 +13,17 @@ test "security: oversized and fractional numeric values fail closed"
         set rejected to 0
         try
             A.aes_gcm_seal(key, nonce, plaintext, nothing, bad_lengths[index])
-        catch problem
-            if problem is "error" then
-                set rejected to rejected + 1
-            end
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
+            set rejected to rejected + 1
         end
         expect rejected to be 1
         set rejected to 0
         try
             A.aes_gcm_decrypt(key, nonce, [], [], nothing, bad_lengths[index])
-        catch problem
-            if problem is "error" then
-                set rejected to rejected + 1
-            end
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
+            set rejected to rejected + 1
         end
         expect rejected to be 1
         set index to index + 1
@@ -39,10 +37,9 @@ test "security: oversized and fractional numeric values fail closed"
         set rejected to 0
         try
             A.aes_gcm_encrypt(scalar_key_values[index], nonce, plaintext)
-        catch problem
-            if problem is "error" then
-                set rejected to rejected + 1
-            end
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
+            set rejected to rejected + 1
         end
         expect rejected to be 1
         set index to index + 1
@@ -53,10 +50,9 @@ test "security: oversized and fractional numeric values fail closed"
         set rejected to 0
         try
             A.aes_gcm_encrypt(key, nonce, bad_data_lists[index])
-        catch problem
-            if problem is "error" then
-                set rejected to rejected + 1
-            end
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
+            set rejected to rejected + 1
         end
         expect rejected to be 1
         set index to index + 1
@@ -66,28 +62,25 @@ test "security: oversized and fractional numeric values fail closed"
     set rejected to 0
     try
         set nan_probe to to_number("NaN")
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "is not a finite number") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     set rejected to 0
     try
         set inf_probe to to_number("Infinity")
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "is not a finite number") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     set rejected to 0
     try
         set overflow_probe to huge * 10.0
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "is not a finite number") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
 end
@@ -108,28 +101,25 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     set rejected to 0
     try
         A.aes_gcm_encrypt(key, nonce, over_data)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     set rejected to 0
     try
         A.aes_gcm_decrypt(key, nonce, over_data, result.tag)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     set rejected to 0
     try
         A.aes_gcm_seal(key, nonce, over_data)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     // Multi-byte text whose character count fits but byte length exceeds cap.
@@ -147,13 +137,12 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     set rejected to 0
     try
         A.aes_gcm_encrypt(key, nonce, over_text)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
-    // AAD cap 4096, sealed cap 4112, nonce cap 4096.
+    // AAD cap 4096, sealed cap 4096 + tag length, nonce cap 256.
     set over_aad to []
     set index to 0
     while index < 4097
@@ -163,10 +152,9 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     set rejected to 0
     try
         A.aes_gcm_encrypt(key, nonce, plaintext, over_aad)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     set sealed to A.aes_gcm_seal(key, nonce, plaintext)
@@ -178,25 +166,23 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     set rejected to 0
     try
         A.aes_gcm_open(key, nonce, over_sealed)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     set over_nonce to []
     set index to 0
-    while index < 4097
+    while index < 257
         set over_nonce to push(over_nonce, 0)
         set index to index + 1
     end
     set rejected to 0
     try
         A.aes_gcm_encrypt(key, over_nonce, plaintext)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     // A small bounded message still round trips normally.
@@ -232,10 +218,9 @@ test "security: exact tag length handling and failed authentication leave inputs
     set rejected to 0
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, aad, 12)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     set truncated to []
@@ -258,10 +243,9 @@ test "security: exact tag length handling and failed authentication leave inputs
     set rejected to 0
     try
         A.aes_gcm_decrypt(key, nonce, result.ciphertext, tampered_tag, aad, 12)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     expect key to be key_copy

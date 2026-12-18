@@ -1,5 +1,13 @@
 # crypto_aes_gcm
 
+> **Production quarantine (normative):** this package is
+> **educational/non-production**. It is correct, authenticated, and fail-closed,
+> but it is **not constant time and not side-channel resistant**. Do not present
+> it as production AES-GCM. Deploy behind a platform-provided constant-time
+> implementation wherever local cache, timing, or power observers are in scope.
+> Query `aes_gcm_security_boundary()` at runtime, or call
+> `aes_gcm_require_production_safe()`, which always fails closed.
+
 AES-GCM authenticated encryption written in pure Redblue.
 
 The package implements AES-128, AES-192, and AES-256 block encryption from
@@ -89,17 +97,32 @@ byte list. The tag is 16 bytes by default; pass the same explicit `tag_length`
 is never opened accidentally by the default 16-byte path. It raises a runtime
 error for short or tampered input.
 
+### `aes_gcm_security_boundary()`
+
+Returns the machine-readable quarantine record for this module:
+`classification: "educational-non-production"`, `production_ready: no`,
+`side_channel_resistant: no`, `constant_time: no`, `educational: yes`, plus the
+threat-model and required-mitigation text. Hosts can use it to gate deployment
+without parsing documentation.
+
+### `aes_gcm_require_production_safe()`
+
+An always-failing production gate. Callers that require production-grade
+side-channel resistance must call this before encrypting; it raises a runtime
+error with the quarantine reason instead of silently using this module.
+
 ## Behaviour and edge cases
 
 - Keys must be exactly 16, 24, or 32 bytes for AES-128, AES-192, and AES-256.
-- Nonces must not be empty and are capped at 4096 bytes; over-limit values are
+- Nonces must not be empty and are capped at 256 bytes; over-limit values are
   refused before byte conversion. The standard 96-bit nonce is handled directly;
   any other nonce length uses the SP 800-38D GHASH derivation of `J0`.
   Real-world nonces are far below this cap.
 - Resource caps are practical and configurable as source-level constants near
   the top of `src/crypto_aes_gcm.rbl`: plaintext/ciphertext 4096 bytes,
-  combined sealed data 4112 bytes, additional authenticated data 4096 bytes,
-  nonce 4096 bytes, key 32 bytes, and tag 16 bytes. Pure Redblue interprets
+  combined sealed data 4096 + requested tag length (4108–4112 bytes),
+  additional authenticated data 4096 bytes, nonce 256 bytes, key 32 bytes,
+  and tag 16 bytes. Pure Redblue interprets
   AES and GHASH per block/bit, so these caps keep worst-case CPU and memory
   bounded under the runtime step budget and reject untrusted input before any
   hashing or encryption starts. Hosts with a larger execution budget can raise
@@ -125,35 +148,58 @@ error for short or tampered input.
 - Byte lists and numeric arguments are validated eagerly with explicit
   always-on errors: negative, fractional, out-of-range, non-finite (NaN or
   Infinity), and oversized values raise a runtime error before crypto work.
+  Accepted whole-number floats (for example `12.0`) and negative zero (`-0`)
+  are canonicalized to ordinary integer byte values (`12` and `0`) across
+  keys, nonces, plaintexts, ciphertexts, tags, AAD, and combined sealed data.
 - All arithmetic is pure Redblue. Redblue has no bitwise operators, so byte XOR
   uses a nibble lookup table and GF(2^128) multiplication uses exact integer
   shifts and XORs over 16-byte values.
 - This package never generates nonces. Callers must use a fresh, unpredictable
   nonce for every encryption under the same key; reusing a nonce with GCM is
   catastrophic for confidentiality and authenticity.
-- Only the four public functions (`aes_gcm_encrypt`, `aes_gcm_decrypt`,
-  `aes_gcm_seal`, `aes_gcm_open`) are exported; all helpers are internal.
+- Only the six public functions (`aes_gcm_encrypt`, `aes_gcm_decrypt`,
+  `aes_gcm_seal`, `aes_gcm_open`, `aes_gcm_security_boundary`,
+  `aes_gcm_require_production_safe`) are exported; all helpers are internal.
   Mutable shared-table caches were removed in favour of immutable module
   constants.
+- `src/crypto_aes_gcm.rb`, `src/crypto_aes_gcm.rbl`, and the `modules/`
+  artifacts are byte-identical and enforced by a source-parity test, so a fix
+  cannot land on only one load path.
 - Authentication tag comparison is a private exact-length primitive: callers
   truncate the computed tag to the caller-selected `tag_length`, then compare
   equal-length 12-16 byte tags in a fixed-iteration loop with no early exit or
   data-dependent branch on tag contents. Supplied prefixes, extensions, and
   mismatched lengths are rejected.
 
-## Side-channel limitations
+## Side-channel usage boundary (normative)
 
-This package is not hardened against local cache/timing side channels. The AES
-S-box and the nibble XOR table are indexed by secret-dependent values (key
-material, round state, and plaintext/ciphertext bytes), so a co-resident
-attacker that can observe cache behaviour could in principle mount a
-cache-timing attack. The tag comparison itself uses a fixed-iteration loop
-without an early exit (constant-time in interpreter operation count), but the
-interpreter does not guarantee constant-time arithmetic or memory access, and
-that does not make the block cipher or GHASH constant-time. If your
-threat model includes local side-channel attackers, use a platform-provided
-constant-time AES-GCM implementation instead; do not rely on this pure-Redblue
-port for that property.
+This package is **not side-channel resistant** and MUST NOT be treated as a
+constant-time AES-GCM implementation. Its boundary is explicit and normative:
+
+- The AES S-box (`_ag_sbox`), nibble XOR table (`_ag_xor_table`), GF(2^128)
+  helpers, and list indexing execute secret-dependent interpreter operations
+  and memory accesses. A co-resident attacker able to observe cache, timing,
+  power, or other microarchitectural signals could in principle recover key,
+  plaintext, or authentication material.
+- The tag comparison uses a fixed-iteration loop without an early exit, but
+  that is only fixed-iteration in interpreter operation count. The interpreter
+  does not guarantee constant-time arithmetic or memory access, and tag
+  comparison timing does not make AES or GHASH constant-time.
+- **Required deployment boundary:** callers MUST use this package only where
+  local fine-grained timing/cache/power side channels are outside the threat
+  model (for example, remote network attackers or a trusted isolated runtime),
+  OR MUST place it behind a platform-provided constant-time AES-GCM
+  implementation for threat models that include local side-channel attackers.
+  Pure Redblue cannot enforce this boundary at runtime; this README and the
+  `NORMATIVE SECURITY BOUNDARY` source comment define the contract deployers
+  must enforce.
+
+The exported API (`aes_gcm_encrypt`, `aes_gcm_decrypt`, `aes_gcm_seal`,
+`aes_gcm_open`) provides authenticated-encryption correctness and fail-closed
+validation, not side-channel resistance. This limitation is enforced as a
+production quarantine, not merely documented: `aes_gcm_security_boundary()`
+reports `production_ready: no` and `aes_gcm_require_production_safe()` always
+fails closed for callers that require production-grade crypto.
 
 ## Attribution
 

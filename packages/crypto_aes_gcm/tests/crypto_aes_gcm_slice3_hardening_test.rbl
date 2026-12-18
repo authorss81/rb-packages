@@ -100,7 +100,8 @@ test "slice3: every truncated tag byte is authenticated"
             set caught to no
             try
                 A.aes_gcm_decrypt(key, nonce, result.ciphertext, tampered, nothing, tag_length)
-            catch problem
+            catch error of Runtime problem
+                expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set caught to yes
             end
             expect caught to be yes
@@ -130,7 +131,8 @@ test "slice3: truncated tags still detect every ciphertext byte change"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, tampered, result.tag, nothing, 12)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -159,7 +161,8 @@ test "slice3: truncated tags still detect every additional-data byte change"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, tampered, 12)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -196,7 +199,8 @@ test "slice3: truncated seal data cannot be opened with a mismatched tag length"
         set caught to no
         try
             A.aes_gcm_open(key, nonce, sealed, nothing, index)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -220,7 +224,8 @@ test "slice3: open rejects every sealed length below the requested tag length"
             set caught to no
             try
                 A.aes_gcm_open(key, nonce, sealed, nothing, tag_length)
-            catch problem
+            catch error of Runtime problem
+                expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set caught to yes
             end
             expect caught to be yes
@@ -243,10 +248,9 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     while index < length(bad_keys)
         try
             A.aes_gcm_seal(bad_keys[index], nonce, "data")
-        catch problem
-            if problem is "error" then
-                set rejected to rejected + 1
-            end
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
+            set rejected to rejected + 1
         end
         set index to index + 1
     end
@@ -258,10 +262,9 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     while index < length(bad_nonces)
         try
             A.aes_gcm_seal(key, bad_nonces[index], "data")
-        catch problem
-            if problem is "error" then
-                set rejected to rejected + 1
-            end
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
+            set rejected to rejected + 1
         end
         set index to index + 1
     end
@@ -269,10 +272,9 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     set rejected to 0
     try
         A.aes_gcm_seal(key, nonce, 42)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     // AAD in the fourth position must reject a scalar, while omission works.
@@ -280,10 +282,9 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     set rejected to 0
     try
         A.aes_gcm_seal(key, nonce, "data", 42)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
     end
     expect rejected to be 1
     set bad_sealed to [42, nothing, {value: 1}, [256], [1.5], [-1]]
@@ -292,10 +293,9 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     while index < length(bad_sealed)
         try
             A.aes_gcm_open(key, nonce, bad_sealed[index])
-        catch problem
-            if problem is "error" then
-                set rejected to rejected + 1
-            end
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
+            set rejected to rejected + 1
         end
         set index to index + 1
     end

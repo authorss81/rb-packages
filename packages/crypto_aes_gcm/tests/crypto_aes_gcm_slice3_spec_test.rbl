@@ -55,7 +55,8 @@ test "spec: length encoding and padding keep empty, partial, and full AAD distin
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, one_byte.ciphertext, one_byte.tag, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -90,7 +91,8 @@ test "spec: ghash and gf128 zero identities hold through public encryption"
     set caught to no
     try
         A.aes_gcm_decrypt(key, nonce, zero_block.ciphertext, tampered_tag, zeros16)
-    catch problem
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -148,7 +150,8 @@ test "spec: tag byte counts adjacent to sixteen fail closed across key sizes"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, long_tag)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -161,7 +164,8 @@ test "spec: tag byte counts adjacent to sixteen fail closed across key sizes"
         set caught to no
         try
             A.aes_gcm_decrypt(key, nonce, result.ciphertext, short_tag)
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes

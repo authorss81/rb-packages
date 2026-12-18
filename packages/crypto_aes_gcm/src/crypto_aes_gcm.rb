@@ -1,5 +1,7 @@
+import math
+import bytes
 module crypto_aes_gcm
-    set _ag_sbox to [99, 124, 119, 123, 242, 107, 111, 197, 48, 1, 103, 43, 254, 215, 171, 118, 202, 130, 201, 125, 250, 89, 71, 240, 173, 212, 162, 175, 156, 164, 114, 192, 183, 253, 147, 38, 54, 63, 247, 204, 52, 165, 229, 241, 113, 216, 49, 21, 4, 199, 35, 195, 24, 150, 5, 154, 7, 18, 128, 226, 235, 39, 178, 117, 9, 131, 44, 26, 27, 110, 90, 160, 82, 59, 214, 179, 41, 227, 47, 132, 83, 209, 0, 237, 32, 252, 177, 91, 106, 203, 190, 57, 74, 76, 88, 207, 208, 239, 170, 251, 67, 77, 51, 133, 69, 249, 2, 127, 80, 60, 159, 168, 81, 163, 64, 143, 146, 157, 56, 245, 188, 182, 218, 33, 16, 255, 243, 210, 205, 12, 19, 236, 95, 151, 68, 23, 196, 167, 126, 61, 100, 93, 25, 115, 96, 129, 79, 220, 34, 42, 144, 136, 70, 238, 184, 20, 222, 94, 11, 219, 224, 50, 58, 10, 73, 6, 36, 92, 194, 211, 172, 98, 145, 149, 228, 121, 231, 200, 55, 109, 141, 213, 78, 169, 108, 86, 244, 234, 101, 122, 174, 8, 186, 120, 37, 46, 28, 166, 180, 198, 232, 221, 116, 31, 75, 189, 139, 138, 112, 62, 181, 102, 72, 3, 246, 14, 97, 53, 87, 185, 134, 193, 29, 158, 225, 248, 152, 17, 105, 217, 142, 148, 155, 30, 135, 233, 206, 85, 40, 223, 140, 161, 137, 13, 191, 230, 66, 104, 65, 153, 45, 15, 176, 84, 187, 22]
+    constant _ag_sbox to [99, 124, 119, 123, 242, 107, 111, 197, 48, 1, 103, 43, 254, 215, 171, 118, 202, 130, 201, 125, 250, 89, 71, 240, 173, 212, 162, 175, 156, 164, 114, 192, 183, 253, 147, 38, 54, 63, 247, 204, 52, 165, 229, 241, 113, 216, 49, 21, 4, 199, 35, 195, 24, 150, 5, 154, 7, 18, 128, 226, 235, 39, 178, 117, 9, 131, 44, 26, 27, 110, 90, 160, 82, 59, 214, 179, 41, 227, 47, 132, 83, 209, 0, 237, 32, 252, 177, 91, 106, 203, 190, 57, 74, 76, 88, 207, 208, 239, 170, 251, 67, 77, 51, 133, 69, 249, 2, 127, 80, 60, 159, 168, 81, 163, 64, 143, 146, 157, 56, 245, 188, 182, 218, 33, 16, 255, 243, 210, 205, 12, 19, 236, 95, 151, 68, 23, 196, 167, 126, 61, 100, 93, 25, 115, 96, 129, 79, 220, 34, 42, 144, 136, 70, 238, 184, 20, 222, 94, 11, 219, 224, 50, 58, 10, 73, 6, 36, 92, 194, 211, 172, 98, 145, 149, 228, 121, 231, 200, 55, 109, 141, 213, 78, 169, 108, 86, 244, 234, 101, 122, 174, 8, 186, 120, 37, 46, 28, 166, 180, 198, 232, 221, 116, 31, 75, 189, 139, 138, 112, 62, 181, 102, 72, 3, 246, 14, 97, 53, 87, 185, 134, 193, 29, 158, 225, 248, 152, 17, 105, 217, 142, 148, 155, 30, 135, 233, 206, 85, 40, 223, 140, 161, 137, 13, 191, 230, 66, 104, 65, 153, 45, 15, 176, 84, 187, 22]
     constant _ag_rcon to [1, 2, 4, 8, 16, 32, 64, 128, 27, 54]
     constant _ag_zero_block to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     constant _ag_r to [225, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -8,10 +10,25 @@ module crypto_aes_gcm
     // block/bit, so these caps keep worst-case work bounded under the runtime
     // step budget and reject untrusted input before any hashing or encryption.
     // Adjust them here in source if a host raises its execution budget.
-    set _ag_max_data_bytes to 4096
-    set _ag_max_sealed_bytes to 4112
-    set _ag_max_nonce_bytes to 4096
-    set _ag_max_aad_bytes to 4096
+    constant _ag_max_data_bytes to 4096
+    constant _ag_max_sealed_bytes to 4112
+    constant _ag_max_nonce_bytes to 256
+    constant _ag_max_aad_bytes to 4096
+    // PRODUCTION QUARANTINE: this module is educational/non-production. The
+    // exported AEAD API is correct and fail-closed, but it is not constant
+    // time and MUST NOT be presented as production crypto. Callers can query
+    // this classification at runtime with aes_gcm_security_boundary() and can
+    // assert the quarantine with aes_gcm_require_production_safe(), which
+    // always fails closed.
+    constant _ag_api_classification to "educational-non-production"
+    constant _ag_production_ready to no
+    constant _ag_side_channel_resistant to no
+    // NORMATIVE SECURITY BOUNDARY: this pure-Redblue implementation is NOT
+    // side-channel resistant. The AES S-box, nibble XOR table, and GF(2^128)
+    // helpers execute secret-dependent interpreter operations. Deployments MUST
+    // keep local cache/timing/power observation outside the threat model or
+    // place this module behind a platform constant-time AES-GCM implementation.
+    // See README "Side-channel usage boundary (normative)".
     constant _ag_xor_table to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 5, 4, 7, 6, 1, 0, 3, 2, 13, 12, 15, 14, 9, 8, 11, 10, 6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2, 14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
     to _ag_fail(reason)
         // Explicit always-on failure: assertion text plus a runtime division
@@ -20,21 +37,8 @@ module crypto_aes_gcm
         set ag_fail_guard to 1 / 0
         give back ag_fail_guard
     end
-    to _ag_is_finite_number(value)
-        if not is_number(value) then
-            give back no
-        end
-        // Reject NaN (value is not itself) and Infinity (Inf - Inf is not 0).
-        if value is not value then
-            give back no
-        end
-        if value - value is not 0 then
-            give back no
-        end
-        give back yes
-    end
     to _ag_is_byte(value)
-        if not _ag_is_finite_number(value) then
+        if not is_number(value) then
             give back no
         end
         if value < 0 or value > 255 then
@@ -51,28 +55,30 @@ module crypto_aes_gcm
             // caps conversion allocation at 4x max_bytes, then the encoded
             // byte length is enforced before any byte-list copy or crypto.
             if length(value) > max_bytes then
-                _ag_fail(label + " exceeds the supported maximum of " + to_text(max_bytes) + " bytes")
+                give back _ag_fail(label + " exceeds the supported maximum of " + to_text(max_bytes) + " bytes")
             end
             set ag_tbl_text to bytes.from_text(value)
             if length(ag_tbl_text) > max_bytes then
-                _ag_fail(label + " exceeds the supported maximum of " + to_text(max_bytes) + " bytes")
+                give back _ag_fail(label + " exceeds the supported maximum of " + to_text(max_bytes) + " bytes")
             end
             give back ag_tbl_text
         end
         if not is_list(value) then
-            _ag_fail(label + " must be text or a list of byte values")
+            give back _ag_fail(label + " must be text or a list of byte values")
         end
         if length(value) > max_bytes then
-            _ag_fail(label + " exceeds the supported maximum of " + to_text(max_bytes) + " bytes")
+            give back _ag_fail(label + " exceeds the supported maximum of " + to_text(max_bytes) + " bytes")
         end
         set ag_tbl_out to []
         set ag_tbl_i to 0
         while ag_tbl_i < length(value)
             set ag_tbl_b to value[ag_tbl_i]
             if not _ag_is_byte(ag_tbl_b) then
-                _ag_fail(label + " byte at index " + to_text(ag_tbl_i) + " must be a whole number between 0 and 255")
+                give back _ag_fail(label + " byte at index " + to_text(ag_tbl_i) + " must be a whole number between 0 and 255")
             end
-            set ag_tbl_out to push(ag_tbl_out, ag_tbl_b)
+            // Canonicalize accepted whole-number floats and negative zero to
+            // an integer byte so internal state never carries -0 or 12.0.
+            set ag_tbl_out to push(ag_tbl_out, math.floor(ag_tbl_b) + 0)
             set ag_tbl_i to ag_tbl_i + 1
         end
         give back ag_tbl_out
@@ -121,7 +127,7 @@ module crypto_aes_gcm
         set ag_ek_key to _ag_to_bytes_limited(key, 32, "key")
         set ag_ek_length to length(ag_ek_key)
         if ag_ek_length is not 16 and ag_ek_length is not 24 and ag_ek_length is not 32 then
-            _ag_fail("key must be 16, 24, or 32 bytes")
+            give back _ag_fail("key must be 16, 24, or 32 bytes")
         end
         set ag_ek_nk to math.floor(ag_ek_length / 4)
         set ag_ek_nr to ag_ek_nk + 6
@@ -287,19 +293,6 @@ module crypto_aes_gcm
             set ag_gh_y to _ag_gf128_mul(_ag_xor16(ag_gh_y, ag_gh_block), hash_subkey)
             set ag_gh_offset to ag_gh_offset + 16
         end
-        if ag_gh_offset < length(data) then
-            set ag_gh_block to []
-            set ag_gh_j to 0
-            while ag_gh_j < 16
-                if ag_gh_offset + ag_gh_j < length(data) then
-                    set ag_gh_block to push(ag_gh_block, data[ag_gh_offset + ag_gh_j])
-                else
-                    set ag_gh_block to push(ag_gh_block, 0)
-                end
-                set ag_gh_j to ag_gh_j + 1
-            end
-            set ag_gh_y to _ag_gf128_mul(_ag_xor16(ag_gh_y, ag_gh_block), hash_subkey)
-        end
         give back ag_gh_y
     end
     to _ag_inc32(block)
@@ -339,7 +332,7 @@ module crypto_aes_gcm
     to _ag_nonce(value)
         set ag_nonce_bytes to _ag_to_bytes_limited(value, _ag_max_nonce_bytes, "nonce")
         if length(ag_nonce_bytes) is 0 then
-            _ag_fail("nonce must not be empty")
+            give back _ag_fail("nonce must not be empty")
         end
         give back ag_nonce_bytes
     end
@@ -351,7 +344,7 @@ module crypto_aes_gcm
     end
     to _ag_check_data_length(data, label)
         if length(data) > _ag_max_data_bytes then
-            _ag_fail(label + " exceeds the supported maximum of " + to_text(_ag_max_data_bytes) + " bytes")
+            give back _ag_fail(label + " exceeds the supported maximum of " + to_text(_ag_max_data_bytes) + " bytes")
         end
         give back data
     end
@@ -359,16 +352,16 @@ module crypto_aes_gcm
         if value is nothing then
             give back 16
         end
-        if not _ag_is_finite_number(value) then
-            _ag_fail("tag length must be a whole number between 12 and 16")
+        if not is_number(value) then
+            give back _ag_fail("tag length must be a whole number between 12 and 16")
         end
         if value < 12 or value > 16 then
-            _ag_fail("tag length must be between 12 and 16 bytes")
+            give back _ag_fail("tag length must be between 12 and 16 bytes")
         end
         if value is not math.floor(value) then
-            _ag_fail("tag length must be a whole number between 12 and 16")
+            give back _ag_fail("tag length must be a whole number between 12 and 16")
         end
-        give back value
+        give back math.floor(value) + 0
     end
     to _ag_j0(hash_subkey, nonce)
         if length(nonce) is 12 then
@@ -406,8 +399,8 @@ module crypto_aes_gcm
     // truncate the computed tag to the caller-selected tag_length first). The
     // loop always visits every tag byte with no early exit or data-dependent
     // branch on the tag contents; length itself is public by API contract.
-    // This is constant-time in interpreter operation count, not a hardware
-    // side-channel guarantee (see README Side-channel limitations).
+    // This is fixed-iteration in interpreter operation count, not a hardware
+    // side-channel guarantee (see README Side-channel usage boundary).
     to _ag_tags_equal(expected, supplied)
         if not is_list(expected) or not is_list(supplied) then
             give back no
@@ -447,27 +440,27 @@ module crypto_aes_gcm
                 if "tag" is in keys(ag_d_ciphertext) then
                     if ag_d_ciphertext.tag is not nothing then
                         if ag_d_tag is not nothing then
-                            _ag_fail("tag must be omitted or nothing when the ciphertext record already contains a tag")
+                            give back _ag_fail("tag must be omitted or nothing when the ciphertext record already contains a tag")
                         end
                         set ag_d_tag to ag_d_ciphertext.tag
                     end
                 end
                 set ag_d_ciphertext to ag_d_ciphertext.ciphertext
             else
-                _ag_fail("ciphertext record must contain a ciphertext field")
+                give back _ag_fail("ciphertext record must contain a ciphertext field")
             end
         end
         if ag_d_tag is nothing then
-            _ag_fail("tag is required")
+            give back _ag_fail("tag is required")
         end
         set ag_d_nonce to _ag_nonce(nonce)
         set ag_d_ciphertext_bytes to _ag_check_data_length(_ag_to_bytes_limited(ag_d_ciphertext, _ag_max_data_bytes, "ciphertext"), "ciphertext")
         set ag_d_tag_bytes to _ag_to_bytes_limited(ag_d_tag, 16, "tag")
         if length(ag_d_tag_bytes) is not ag_d_expected_tag_length then
             if ag_d_expected_tag_length is 16 then
-                _ag_fail("tag must be exactly 16 bytes; pass an explicit tag_length of 12 to 15 only for legacy truncated-tag verification")
+                give back _ag_fail("tag must be exactly 16 bytes; pass an explicit tag_length of 12 to 15 only for legacy truncated-tag verification")
             end
-            _ag_fail("tag length must match the expected tag length of " + to_text(ag_d_expected_tag_length) + " bytes")
+            give back _ag_fail("tag length must match the expected tag length of " + to_text(ag_d_expected_tag_length) + " bytes")
         end
         set ag_d_aad to _ag_aad(aad)
         set ag_d_expanded to _ag_expand_key(key)
@@ -481,7 +474,7 @@ module crypto_aes_gcm
             set ag_d_expected_i to ag_d_expected_i + 1
         end
         if not _ag_tags_equal(ag_d_expected, ag_d_tag_bytes) then
-            _ag_fail("authentication failed")
+            give back _ag_fail("authentication failed")
         end
         give back _ag_gctr(ag_d_expanded, ag_d_j0, ag_d_ciphertext_bytes)
     end
@@ -498,9 +491,13 @@ module crypto_aes_gcm
     end
     to aes_gcm_open(key, nonce, sealed, aad, tag_length)
         set ag_o_tag_length to _ag_expected_tag_length(tag_length)
-        set ag_o_sealed to _ag_to_bytes_limited(sealed, _ag_max_sealed_bytes, "sealed data")
+        set ag_o_limit to _ag_max_data_bytes + ag_o_tag_length
+        if ag_o_limit > _ag_max_sealed_bytes then
+            set ag_o_limit to _ag_max_sealed_bytes
+        end
+        set ag_o_sealed to _ag_to_bytes_limited(sealed, ag_o_limit, "sealed data")
         if length(ag_o_sealed) < ag_o_tag_length then
-            _ag_fail("sealed data must contain at least a " + to_text(ag_o_tag_length) + "-byte tag")
+            give back _ag_fail("sealed data must contain at least a " + to_text(ag_o_tag_length) + "-byte tag")
         end
         set ag_o_ciphertext to []
         set ag_o_i to 0
@@ -515,5 +512,24 @@ module crypto_aes_gcm
         end
         give back aes_gcm_decrypt(key, nonce, ag_o_ciphertext, ag_o_tag, aad, ag_o_tag_length)
     end
-    export aes_gcm_encrypt, aes_gcm_decrypt, aes_gcm_seal, aes_gcm_open
+    // Machine-readable production quarantine. Returns the normative security
+    // boundary for this module so hosts can gate deployment automatically.
+    to aes_gcm_security_boundary()
+        give back {
+            classification: _ag_api_classification,
+            production_ready: _ag_production_ready,
+            side_channel_resistant: _ag_side_channel_resistant,
+            constant_time: no,
+            educational: yes,
+            threat_model: "local cache, timing, and power observers must be outside the threat model",
+            required_mitigation: "deploy behind a platform-provided constant-time AES-GCM implementation"
+        }
+    end
+    // Always-failing production gate. Callers that require production-grade
+    // side-channel resistance must call this before encrypting; it fails closed
+    // with an explicit quarantine reason instead of silently using this module.
+    to aes_gcm_require_production_safe()
+        give back _ag_fail("crypto_aes_gcm is quarantined as educational/non-production: it is not side-channel resistant and must not be used where local cache, timing, or power observers are in scope; deploy behind a platform-provided constant-time AES-GCM implementation")
+    end
+    export aes_gcm_encrypt, aes_gcm_decrypt, aes_gcm_seal, aes_gcm_open, aes_gcm_security_boundary, aes_gcm_require_production_safe
 end
