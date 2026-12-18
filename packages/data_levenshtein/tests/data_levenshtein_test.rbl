@@ -76,6 +76,45 @@ end
 test "canonical threshold agrees with full distance across randomized and empty text"
     import data_levenshtein to D
 
+    to dlc_ref_lev(a, b)
+        set dlc_rl_la to length(a)
+        set dlc_rl_lb to length(b)
+        set dlc_rl_prev to []
+        set dlc_rl_j to 0
+        while dlc_rl_j <= dlc_rl_lb
+            append("dlc_rl_prev", dlc_rl_j)
+            set dlc_rl_j to dlc_rl_j + 1
+        end
+        set dlc_rl_i to 1
+        while dlc_rl_i <= dlc_rl_la
+            set dlc_rl_cur to [dlc_rl_i]
+            set dlc_rl_ca to text.slice(a, dlc_rl_i - 1, 1)
+            set dlc_rl_j to 1
+            while dlc_rl_j <= dlc_rl_lb
+                set dlc_rl_cb to text.slice(b, dlc_rl_j - 1, 1)
+                set dlc_rl_cost to 1
+                if dlc_rl_ca is dlc_rl_cb then
+                    set dlc_rl_cost to 0
+                end
+                set dlc_rl_del to dlc_rl_prev[dlc_rl_j] + 1
+                set dlc_rl_ins to dlc_rl_cur[dlc_rl_j - 1] + 1
+                set dlc_rl_sub to dlc_rl_prev[dlc_rl_j - 1] + dlc_rl_cost
+                set dlc_rl_best to dlc_rl_del
+                if dlc_rl_ins < dlc_rl_best then
+                    set dlc_rl_best to dlc_rl_ins
+                end
+                if dlc_rl_sub < dlc_rl_best then
+                    set dlc_rl_best to dlc_rl_sub
+                end
+                append("dlc_rl_cur", dlc_rl_best)
+                set dlc_rl_j to dlc_rl_j + 1
+            end
+            set dlc_rl_prev to dlc_rl_cur
+            set dlc_rl_i to dlc_rl_i + 1
+        end
+        give back dlc_rl_prev[dlc_rl_lb]
+    end
+
     set dlc_symbols to ["a", "b", "c", "é", "e\u0301", "日", "😀"]
     set dlc_limits to [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12]
     set dlc_seed to 20261211
@@ -102,7 +141,9 @@ test "canonical threshold agrees with full distance across randomized and empty 
             set dlc_index_b to dlc_index_b + 1
         end
 
-        set dlc_distance to D.levenshtein(dlc_a, dlc_b)
+        set dlc_distance to dlc_ref_lev(dlc_a, dlc_b)
+        expect D.levenshtein(dlc_a, dlc_b) to be dlc_distance
+        expect D.levenshtein(dlc_b, dlc_a) to be dlc_distance
         for each dlc_limit in dlc_limits
             set dlc_expected to no
             if dlc_limit >= 0 and dlc_distance <= dlc_limit then

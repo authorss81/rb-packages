@@ -258,7 +258,7 @@ test "levenshtein_within agrees with the full distance on deterministic pseudo-r
     end
 end
 
-test "levenshtein_within short-circuits before the normal size guard"
+test "levenshtein_within enforces the size guard for all inputs"
     import data_levenshtein to D
     set wth_long_a to ""
     set wth_long_i to 0
@@ -274,9 +274,29 @@ test "levenshtein_within short-circuits before the normal size guard"
     end
     set wth_short to text.slice(wth_long_a, 0, 4999)
     expect length(wth_long_a) to be 5000
-    expect D.levenshtein_within(wth_long_a, wth_long_a, 0) to be yes
-    expect D.levenshtein_within(wth_long_a, wth_short, 0) to be no
-    expect D.levenshtein_within(wth_long_a, wth_long_b, 5000) to be yes
+    set wth_ident_caught to no
+    try
+        D.levenshtein_within(wth_long_a, wth_long_a, 0)
+    catch problem
+        set wth_ident_caught to yes
+    end
+    expect wth_ident_caught to be yes
+
+    set wth_short_caught to no
+    try
+        D.levenshtein_within(wth_long_a, wth_short, 0)
+    catch problem
+        set wth_short_caught to yes
+    end
+    expect wth_short_caught to be yes
+
+    set wth_wide_caught to no
+    try
+        D.levenshtein_within(wth_long_a, wth_long_b, 5000)
+    catch problem
+        set wth_wide_caught to yes
+    end
+    expect wth_wide_caught to be yes
 end
 
 test "public functions reject non-text arguments"
@@ -367,12 +387,12 @@ test "damerau_levenshtein handles long repeated input with rolling rows"
     import data_levenshtein to D
     set dam_long_a to ""
     set dam_long_i to 0
-    while dam_long_i < 1000
+    while dam_long_i < 998
         set dam_long_a to dam_long_a + "a"
         set dam_long_i to dam_long_i + 1
     end
-    set dam_long_b to text.slice(dam_long_a, 0, 999) + "b"
-    expect length(dam_long_a) to be 1000
+    set dam_long_b to text.slice(dam_long_a, 0, 997) + "b"
+    expect length(dam_long_a) to be 998
     expect D.damerau_levenshtein(dam_long_a, dam_long_b) to be 1
     expect D.damerau_levenshtein(dam_long_a, dam_long_a) to be 0
 end

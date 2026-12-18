@@ -7,7 +7,10 @@ module data_levenshtein
 
     to _dl_fail(reason)
         assert(no, "data_levenshtein: " + reason)
-        give back nothing
+        // Defense in depth: guarantee a catchable runtime failure even if a host
+        // disables assertion checks, rather than returning a usable value.
+        set dl_dead to []
+        give back dl_dead[length(dl_dead) + 1]
     end
 
     to _dl_text(value, label)
@@ -30,8 +33,7 @@ module data_levenshtein
         give back yes
     end
 
-    to _dl_codepoints(value)
-        set dl_cp_bytes to bytes.from_text(value)
+    to _dl_decode_bytes(dl_cp_bytes)
         set dl_cp_result to []
         set dl_cp_index to 0
         set dl_cp_total to length(dl_cp_bytes)
@@ -90,6 +92,10 @@ module data_levenshtein
             end
         end
         give back dl_cp_result
+    end
+
+    to _dl_codepoints(value)
+        give back _dl_decode_bytes(bytes.from_text(value))
     end
 
     to _dl_guard_length(first, second, operation)
@@ -197,24 +203,15 @@ module data_levenshtein
         give back _dl_min2(_dl_min2(first, second), third)
     end
 
-    to levenshtein(first, second)
-        set lev_a to _dl_text(first, "first")
-        set lev_b to _dl_text(second, "second")
-        set lev_la to length(lev_a)
-        set lev_lb to length(lev_b)
-        if lev_a is lev_b then
-            give back 0
-        end
-        _dl_guard_levenshtein_work(lev_a, lev_b, "levenshtein")
+    to _dl_levenshtein_codes(lev_cp_a, lev_cp_b)
+        set lev_la to length(lev_cp_a)
+        set lev_lb to length(lev_cp_b)
         if lev_la is 0 then
             give back lev_lb
         end
         if lev_lb is 0 then
             give back lev_la
         end
-        set lev_cp_a to _dl_codepoints(lev_a)
-        set lev_cp_b to _dl_codepoints(lev_b)
-
         if lev_la < lev_lb then
             set lev_swap to lev_cp_a
             set lev_cp_a to lev_cp_b
@@ -261,23 +258,48 @@ module data_levenshtein
         give back lev_previous[lev_lb]
     end
 
+    to levenshtein(first, second)
+        set lev_a to _dl_text(first, "first")
+        set lev_b to _dl_text(second, "second")
+        // Enforce the length and comparison-cell caps before decoding UTF-8.
+        _dl_guard_levenshtein_work(lev_a, lev_b, "levenshtein")
+        set lev_cp_a to _dl_codepoints(lev_a)
+        set lev_cp_b to _dl_codepoints(lev_b)
+        if lev_a is lev_b then
+            give back 0
+        end
+        give back _dl_levenshtein_codes(lev_cp_a, lev_cp_b)
+    end
+
     to damerau_levenshtein(first, second)
         set dam_a to _dl_text(first, "first")
         set dam_b to _dl_text(second, "second")
+        // Enforce the length and comparison-cell caps before decoding UTF-8.
+        _dl_guard_damerau_work(dam_a, dam_b, "damerau_levenshtein")
         set dam_la to length(dam_a)
         set dam_lb to length(dam_b)
+        set dam_short_len to dam_la
+        set dam_long_len to dam_lb
+        if dam_short_len > dam_long_len then
+            set dam_short_len to dam_lb
+            set dam_long_len to dam_la
+        end
+        // The algorithm retains every processed row of length (longer + 2),
+        // including the two seeded rows, so guard the actual matrix cells.
+        if (dam_short_len + 2) * (dam_long_len + 2) > DL_MAX_DAMERAU_CELLS then
+            _dl_fail("damerau_levenshtein input needs more than " + to_text(DL_MAX_DAMERAU_CELLS) + " retained matrix cells")
+        end
+        set dam_cp_a to _dl_codepoints(dam_a)
+        set dam_cp_b to _dl_codepoints(dam_b)
         if dam_a is dam_b then
             give back 0
         end
-        _dl_guard_damerau_work(dam_a, dam_b, "damerau_levenshtein")
         if dam_la is 0 then
             give back dam_lb
         end
         if dam_lb is 0 then
             give back dam_la
         end
-        set dam_cp_a to _dl_codepoints(dam_a)
-        set dam_cp_b to _dl_codepoints(dam_b)
         if dam_la > dam_lb then
             set dam_swap to dam_cp_a
             set dam_cp_a to dam_cp_b
@@ -287,12 +309,9 @@ module data_levenshtein
             set dam_lb to dam_swap_length
         end
 
-        set dam_row_cells to (dam_la + 2) * (dam_lb + 2)
-        if dam_row_cells > DL_MAX_DAMERAU_CACHE_CELLS or dam_lb * (dam_lb + 2) > DL_MAX_DAMERAU_CACHE_CELLS then
-            set dam_union to _dl_union_distinct_count(dam_cp_a, dam_cp_b)
-            if dam_union * (dam_lb + 2) > DL_MAX_DAMERAU_CACHE_CELLS then
-                _dl_fail("damerau_levenshtein input needs more than " + to_text(DL_MAX_DAMERAU_CACHE_CELLS) + " cached comparison cells")
-            end
+        set dam_union to _dl_union_distinct_count(dam_cp_a, dam_cp_b)
+        if dam_union * (dam_lb + 2) > DL_MAX_DAMERAU_CACHE_CELLS then
+            _dl_fail("damerau_levenshtein input needs more than " + to_text(DL_MAX_DAMERAU_CACHE_CELLS) + " cached comparison cells")
         end
 
         set dam_maxdist to dam_la + dam_lb
@@ -381,15 +400,16 @@ module data_levenshtein
     to hamming(first, second)
         set ham_a to _dl_text(first, "first")
         set ham_b to _dl_text(second, "second")
-        if length(ham_a) is not length(ham_b) then
+        // Enforce the length cap before decoding UTF-8.
+        _dl_guard_length(ham_a, ham_b, "hamming")
+        set ham_cp_a to _dl_codepoints(ham_a)
+        set ham_cp_b to _dl_codepoints(ham_b)
+        if length(ham_cp_a) is not length(ham_cp_b) then
             _dl_fail("hamming distance requires equal-length text")
         end
         if ham_a is ham_b then
             give back 0
         end
-        _dl_guard_length(ham_a, ham_b, "hamming")
-        set ham_cp_a to _dl_codepoints(ham_a)
-        set ham_cp_b to _dl_codepoints(ham_b)
         set ham_total to 0
         set ham_index to 0
         while ham_index < length(ham_cp_a)
@@ -404,17 +424,21 @@ module data_levenshtein
     to levenshtein_normalized(first, second)
         set nrm_a to _dl_text(first, "first")
         set nrm_b to _dl_text(second, "second")
+        // Enforce the length and comparison-cell caps before decoding UTF-8.
+        _dl_guard_levenshtein_work(nrm_a, nrm_b, "levenshtein_normalized")
+        set nrm_cp_a to _dl_codepoints(nrm_a)
+        set nrm_cp_b to _dl_codepoints(nrm_b)
         if nrm_a is nrm_b then
             give back 0.0
         end
-        set nrm_span to length(nrm_a)
-        if length(nrm_b) > nrm_span then
-            set nrm_span to length(nrm_b)
+        set nrm_span to length(nrm_cp_a)
+        if length(nrm_cp_b) > nrm_span then
+            set nrm_span to length(nrm_cp_b)
         end
         if nrm_span is 0 then
             give back 0.0
         end
-        give back levenshtein(nrm_a, nrm_b) / nrm_span
+        give back _dl_levenshtein_codes(nrm_cp_a, nrm_cp_b) / nrm_span
     end
 
     to levenshtein_within(first, second, limit)
@@ -424,11 +448,16 @@ module data_levenshtein
             _dl_fail("limit must be a finite number")
         end
         set wth_limit to math.floor(limit)
+        // Enforce the length cap before decoding UTF-8, including identical
+        // inputs, before any shortcut that could bypass the cap.
+        _dl_guard_length(wth_a, wth_b, "levenshtein_within")
+        set wth_cp_a to _dl_codepoints(wth_a)
+        set wth_cp_b to _dl_codepoints(wth_b)
+        set wth_la to length(wth_cp_a)
+        set wth_lb to length(wth_cp_b)
         if wth_limit < 0 then
             give back no
         end
-        set wth_la to length(wth_a)
-        set wth_lb to length(wth_b)
         if wth_a is wth_b then
             give back yes
         end
@@ -442,7 +471,6 @@ module data_levenshtein
         if wth_limit >= wth_longer then
             give back yes
         end
-        _dl_guard_length(wth_a, wth_b, "levenshtein_within")
         if wth_la > wth_lb then
             set wth_swap to wth_a
             set wth_a to wth_b
@@ -450,6 +478,9 @@ module data_levenshtein
             set wth_swap_length to wth_la
             set wth_la to wth_lb
             set wth_lb to wth_swap_length
+            set wth_cp_swap to wth_cp_a
+            set wth_cp_a to wth_cp_b
+            set wth_cp_b to wth_cp_swap
         end
         set wth_band to wth_limit * 2 + 1
         if wth_band > wth_lb + 1 then
@@ -458,8 +489,6 @@ module data_levenshtein
         if wth_la * wth_band > DL_MAX_WITHIN_CELLS then
             _dl_fail("levenshtein_within input requires more than " + to_text(DL_MAX_WITHIN_CELLS) + " comparison cells")
         end
-        set wth_cp_a to _dl_codepoints(wth_a)
-        set wth_cp_b to _dl_codepoints(wth_b)
 
         set wth_inf to wth_la + wth_lb + 1
         set wth_prev_lo to 0

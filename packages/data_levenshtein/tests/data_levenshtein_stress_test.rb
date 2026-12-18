@@ -87,10 +87,31 @@ test "damerau_levenshtein handles many distinct characters near the cache bounda
         give back bytes.text(dls_dt_bytes)
     end
 
-    set dls_distinct_a to dls_distinct_text(256, 800)
-    set dls_distinct_b to dls_distinct_text(1056, 800)
-    expect length(dls_distinct_a) to be 800
-    expect length(dls_distinct_b) to be 800
-    expect length(dls_distinct_a) * (length(dls_distinct_b) + 2) to be 641600
-    expect D.damerau_levenshtein(dls_distinct_a, dls_distinct_b) to be 800
+    // 706 disjoint codepoints per side give union 1412 and 1412 * (706 + 2)
+    // = 999696 cached cells, just inside the 1000000-cell cap.
+    set dls_distinct_a to dls_distinct_text(256, 706)
+    set dls_distinct_b to dls_distinct_text(1056, 706)
+    expect length(dls_distinct_a) to be 706
+    expect length(dls_distinct_b) to be 706
+    expect (length(dls_distinct_a) + length(dls_distinct_b)) * (length(dls_distinct_b) + 2) to be 999696
+    expect D.damerau_levenshtein(dls_distinct_a, dls_distinct_b) to be 706
+
+    // 707 disjoint codepoints per side give union 1414 and 1414 * (707 + 2)
+    // = 1002526 cached cells, just over the cap, so the union guard must fail.
+    set dls_distinct_over_a to dls_distinct_text(256, 707)
+    set dls_distinct_over_b to dls_distinct_text(1056, 707)
+    expect length(dls_distinct_over_a) to be 707
+    expect length(dls_distinct_over_b) to be 707
+    expect (length(dls_distinct_over_a) + length(dls_distinct_over_b)) * (length(dls_distinct_over_b) + 2) to be 1002526
+    set dls_distinct_caught to no
+    set dls_distinct_message to ""
+    try
+        D.damerau_levenshtein(dls_distinct_over_a, dls_distinct_over_b)
+    catch error of Runtime
+        set dls_distinct_caught to yes
+        set dls_distinct_message to to_text(error.message)
+    end
+    expect dls_distinct_caught to be yes
+    expect text.contains(dls_distinct_message, "data_levenshtein:") to be yes
+    expect text.contains(dls_distinct_message, "cached comparison cells") to be yes
 end

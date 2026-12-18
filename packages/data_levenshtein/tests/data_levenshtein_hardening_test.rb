@@ -1,6 +1,8 @@
 // Hardening coverage for the documented safety guards: over-limit inputs are
 // rejected by catchable package errors instead of reaching the VM step budget,
-// and the empty-side shortcuts cannot bypass the 4096-code-point cap.
+// and every rejection is paired with a just-inside success. Each rejection
+// asserts the package error contract, so an unrelated failure cannot pass as a
+// working guard.
 
 test "empty-side inputs above the length cap are rejected catchably"
     import data_levenshtein to D
@@ -13,39 +15,41 @@ test "empty-side inputs above the length cap are rejected catchably"
         give back text.slice(dlh_r, 0, count)
     end
 
+    to dlh_expect_runtime_error(action, needle)
+        set dlh_guard_caught to no
+        set dlh_guard_message to ""
+        try
+            action()
+        catch error of Runtime
+            set dlh_guard_caught to yes
+            set dlh_guard_message to to_text(error.message)
+        end
+        expect dlh_guard_caught to be yes
+        expect text.contains(dlh_guard_message, "data_levenshtein:") to be yes
+        expect text.contains(dlh_guard_message, needle) to be yes
+    end
+
     set dlh_long to dlh_rep("a", 4097)
     set dlh_edge to dlh_rep("a", 4096)
     expect length(dlh_long) to be 4097
     expect length(dlh_edge) to be 4096
 
-    set dlh_lev_caught to no
-    set dlh_dam_caught to no
-    set dlh_nrm_caught to no
-    try
+    dlh_expect_runtime_error(to ()
         D.levenshtein(dlh_long, "")
-    catch problem
-        set dlh_lev_caught to yes
-    end
-    try
+    end, "input must be at most 4096 codepoints")
+    dlh_expect_runtime_error(to ()
         D.damerau_levenshtein("", dlh_long)
-    catch problem
-        set dlh_dam_caught to yes
-    end
-    try
+    end, "input must be at most 4096 codepoints")
+    dlh_expect_runtime_error(to ()
         D.levenshtein_normalized(dlh_long, "")
-    catch problem
-        set dlh_nrm_caught to yes
-    end
-    expect dlh_lev_caught to be yes
-    expect dlh_dam_caught to be yes
-    expect dlh_nrm_caught to be yes
+    end, "input must be at most 4096 codepoints")
 
     expect D.levenshtein(dlh_edge, "") to be 4096
     expect D.damerau_levenshtein("", dlh_edge) to be 4096
     expect D.levenshtein_normalized(dlh_edge, "") to be 1
 end
 
-test "identical inputs above the length cap keep the documented exemption"
+test "identical inputs above the length cap are rejected by the absolute hard cap"
     import data_levenshtein to D
 
     to dlh_ident_rep(unit, count)
@@ -56,12 +60,51 @@ test "identical inputs above the length cap keep the documented exemption"
         give back text.slice(dlh_ir, 0, count)
     end
 
+    to dlh_ident_expect_error(action)
+        set dlh_ident_caught to no
+        set dlh_ident_message to ""
+        try
+            action()
+        catch error of Runtime
+            set dlh_ident_caught to yes
+            set dlh_ident_message to to_text(error.message)
+        end
+        expect dlh_ident_caught to be yes
+        expect text.contains(dlh_ident_message, "at most 4096 codepoints") to be yes
+    end
+
     set dlh_ident to dlh_ident_rep("a", 5000)
     expect length(dlh_ident) to be 5000
-    expect D.levenshtein(dlh_ident, dlh_ident) to be 0
-    expect D.damerau_levenshtein(dlh_ident, dlh_ident) to be 0
-    expect D.levenshtein_normalized(dlh_ident, dlh_ident) to be 0
-    expect D.hamming(dlh_ident, dlh_ident) to be 0
+    dlh_ident_expect_error(to ()
+        D.levenshtein(dlh_ident, dlh_ident)
+    end)
+    dlh_ident_expect_error(to ()
+        D.damerau_levenshtein(dlh_ident, dlh_ident)
+    end)
+    dlh_ident_expect_error(to ()
+        D.levenshtein_normalized(dlh_ident, dlh_ident)
+    end)
+    dlh_ident_expect_error(to ()
+        D.hamming(dlh_ident, dlh_ident)
+    end)
+    dlh_ident_expect_error(to ()
+        D.levenshtein_within(dlh_ident, dlh_ident, 0)
+    end)
+    dlh_ident_expect_error(to ()
+        D.levenshtein_within(dlh_ident, dlh_ident, -1)
+    end)
+
+    set dlh_ident_edge to dlh_ident_rep("a", 4096)
+    expect D.hamming(dlh_ident_edge, dlh_ident_edge) to be 0
+    expect D.levenshtein_within(dlh_ident_edge, dlh_ident_edge, 0) to be yes
+
+    // Identical inputs inside the length cap still obey the work caps too.
+    set dlh_ident_mid to dlh_ident_rep("a", 800)
+    expect D.levenshtein(dlh_ident_mid, dlh_ident_mid) to be 0
+    expect D.damerau_levenshtein(dlh_ident_mid, dlh_ident_mid) to be 0
+    expect D.levenshtein_normalized(dlh_ident_mid, dlh_ident_mid) to be 0
+    expect D.hamming(dlh_ident_mid, dlh_ident_mid) to be 0
+    expect D.levenshtein_within(dlh_ident_mid, dlh_ident_mid, 0) to be yes
 end
 
 test "hamming rejects over-limit equal-length inputs and works at the cap"
@@ -75,19 +118,29 @@ test "hamming rejects over-limit equal-length inputs and works at the cap"
         give back text.slice(dlh_hr, 0, count)
     end
 
+    to dlh_ham_expect_error(action, needle)
+        set dlh_ham_caught to no
+        set dlh_ham_message to ""
+        try
+            action()
+        catch error of Runtime
+            set dlh_ham_caught to yes
+            set dlh_ham_message to to_text(error.message)
+        end
+        expect dlh_ham_caught to be yes
+        expect text.contains(dlh_ham_message, "data_levenshtein:") to be yes
+        expect text.contains(dlh_ham_message, needle) to be yes
+    end
+
     set dlh_ham_edge to dlh_ham_rep("a", 4096)
     set dlh_ham_edge_b to text.slice(dlh_ham_edge, 0, 4095) + "b"
     expect D.hamming(dlh_ham_edge, dlh_ham_edge_b) to be 1
 
     set dlh_ham_long to dlh_ham_rep("a", 4097)
     set dlh_ham_long_b to text.slice(dlh_ham_long, 0, 4096) + "b"
-    set dlh_ham_caught to no
-    try
+    dlh_ham_expect_error(to ()
         D.hamming(dlh_ham_long, dlh_ham_long_b)
-    catch problem
-        set dlh_ham_caught to yes
-    end
-    expect dlh_ham_caught to be yes
+    end, "hamming input must be at most 4096 codepoints")
 end
 
 test "levenshtein and damerau reject pairs above the comparison-cell cap"
@@ -101,93 +154,154 @@ test "levenshtein and damerau reject pairs above the comparison-cell cap"
         give back text.slice(dlh_cr, 0, count)
     end
 
+    to dlh_cell_expect_error(action, needle)
+        set dlh_cell_caught to no
+        set dlh_cell_message to ""
+        try
+            action()
+        catch error of Runtime
+            set dlh_cell_caught to yes
+            set dlh_cell_message to to_text(error.message)
+        end
+        expect dlh_cell_caught to be yes
+        expect text.contains(dlh_cell_message, "data_levenshtein:") to be yes
+        expect text.contains(dlh_cell_message, needle) to be yes
+    end
+
     set dlh_cell_a to dlh_cell_rep("a", 1001)
     set dlh_cell_b to dlh_cell_rep("a", 1000)
     expect length(dlh_cell_a) * length(dlh_cell_b) to be 1001000
-    set dlh_cell_lev_caught to no
-    set dlh_cell_dam_caught to no
-    set dlh_cell_nrm_caught to no
-    try
+    dlh_cell_expect_error(to ()
         D.levenshtein(dlh_cell_a, dlh_cell_b)
-    catch problem
-        set dlh_cell_lev_caught to yes
-    end
-    try
+    end, "requires more than 1000000 comparison cells")
+    dlh_cell_expect_error(to ()
         D.damerau_levenshtein(dlh_cell_a, dlh_cell_b)
-    catch problem
-        set dlh_cell_dam_caught to yes
-    end
-    try
+    end, "requires more than 1000000 comparison cells")
+    dlh_cell_expect_error(to ()
         D.levenshtein_normalized(dlh_cell_a, dlh_cell_b)
-    catch problem
-        set dlh_cell_nrm_caught to yes
-    end
-    expect dlh_cell_lev_caught to be yes
-    expect dlh_cell_dam_caught to be yes
-    expect dlh_cell_nrm_caught to be yes
+    end, "requires more than 1000000 comparison cells")
+
+    // 1000 * 999 comparison cells stay just inside the cap.
+    set dlh_cell_edge_a to dlh_cell_rep("a", 1000)
+    set dlh_cell_edge_b to text.slice(dlh_cell_edge_a, 0, 998) + "b"
+    expect length(dlh_cell_edge_a) * length(dlh_cell_edge_b) to be 999000
+    expect D.levenshtein(dlh_cell_edge_a, dlh_cell_edge_b) to be 2
+    expect D.levenshtein_normalized(dlh_cell_edge_a, dlh_cell_edge_b) to be (2 / 1000)
 end
 
-test "damerau_levenshtein rejects an over-limit rolling cache catchably"
+test "damerau rejects over-cap retained matrices and union caches catchably"
     import data_levenshtein to D
 
-    to dlh_cache_rep(unit, count)
-        set dlh_cp_r to unit
-        while length(dlh_cp_r) < count
-            set dlh_cp_r to dlh_cp_r + dlh_cp_r
+    to dlh_matrix_rep(unit, count)
+        set dlh_mr to unit
+        while length(dlh_mr) < count
+            set dlh_mr to dlh_mr + dlh_mr
         end
-        give back text.slice(dlh_cp_r, 0, count)
+        give back text.slice(dlh_mr, 0, count)
     end
 
-    to dlh_cache_unique(count)
-        set dlh_cp_bytes to []
-        set dlh_cp_i to 0
-        while dlh_cp_i < count
-            set dlh_cp_value to 256 + dlh_cp_i
-            append("dlh_cp_bytes", 192 + math.floor(dlh_cp_value / 64))
-            append("dlh_cp_bytes", 128 + dlh_cp_value % 64)
-            set dlh_cp_i to dlh_cp_i + 1
+    to dlh_matrix_unique(start, count)
+        set dlh_mu_bytes to []
+        set dlh_mu_index to 0
+        while dlh_mu_index < count
+            set dlh_mu_value to start + dlh_mu_index
+            append("dlh_mu_bytes", 192 + math.floor(dlh_mu_value / 64))
+            append("dlh_mu_bytes", 128 + dlh_mu_value % 64)
+            set dlh_mu_index to dlh_mu_index + 1
         end
-        give back bytes.text(dlh_cp_bytes)
+        give back bytes.text(dlh_mu_bytes)
     end
 
-    set dlh_cache_a to dlh_cache_unique(1000)
-    set dlh_cache_b to dlh_cache_rep("a", 1000)
-    expect length(dlh_cache_a) to be 1000
-    expect length(dlh_cache_b) to be 1000
-    set dlh_cache_caught to no
-    try
+    to dlh_matrix_expect_error(action, needle)
+        set dlh_matrix_caught to no
+        set dlh_matrix_message to ""
+        try
+            action()
+        catch error of Runtime
+            set dlh_matrix_caught to yes
+            set dlh_matrix_message to to_text(error.message)
+        end
+        expect dlh_matrix_caught to be yes
+        expect text.contains(dlh_matrix_message, "data_levenshtein:") to be yes
+        expect text.contains(dlh_matrix_message, needle) to be yes
+    end
+
+    // 999x999 passes the comparison-cell guard (998001) but retains
+    // 1001 * 1001 = 1002001 matrix cells, above the 1000000-cell cap.
+    set dlh_matrix_a to dlh_matrix_rep("a", 999)
+    set dlh_matrix_b to text.slice(dlh_matrix_a, 0, 998) + "b"
+    expect length(dlh_matrix_a) * length(dlh_matrix_b) to be 998001
+    dlh_matrix_expect_error(to ()
+        D.damerau_levenshtein(dlh_matrix_a, dlh_matrix_b)
+    end, "needs more than 1000000 retained matrix cells")
+    dlh_matrix_expect_error(to ()
+        D.damerau_levenshtein(dlh_matrix_b, dlh_matrix_a)
+    end, "needs more than 1000000 retained matrix cells")
+
+    // 4096x244 also passes the comparison-cell guard (999424) but retains
+    // 246 * 4098 = 1008108 matrix cells.
+    set dlh_matrix_long to dlh_matrix_rep("a", 4096)
+    set dlh_matrix_short to dlh_matrix_rep("b", 244)
+    expect length(dlh_matrix_long) * length(dlh_matrix_short) to be 999424
+    dlh_matrix_expect_error(to ()
+        D.damerau_levenshtein(dlh_matrix_long, dlh_matrix_short)
+    end, "needs more than 1000000 retained matrix cells")
+    dlh_matrix_expect_error(to ()
+        D.damerau_levenshtein(dlh_matrix_short, dlh_matrix_long)
+    end, "needs more than 1000000 retained matrix cells")
+
+    // 998x998 retains exactly 1000 * 1000 = 1000000 cells, so it succeeds.
+    set dlh_matrix_edge_a to dlh_matrix_rep("a", 998)
+    set dlh_matrix_edge_b to text.slice(dlh_matrix_edge_a, 0, 997) + "b"
+    expect (length(dlh_matrix_edge_a) + 2) * (length(dlh_matrix_edge_b) + 2) to be 1000000
+    expect D.damerau_levenshtein(dlh_matrix_edge_a, dlh_matrix_edge_b) to be 1
+end
+
+test "damerau rejects over-cap union caches with just-inside success"
+    import data_levenshtein to D
+
+    to dlh_cache_unique(start, count)
+        set dlh_cu_bytes to []
+        set dlh_cu_index to 0
+        while dlh_cu_index < count
+            set dlh_cu_value to start + dlh_cu_index
+            append("dlh_cu_bytes", 192 + math.floor(dlh_cu_value / 64))
+            append("dlh_cu_bytes", 128 + dlh_cu_value % 64)
+            set dlh_cu_index to dlh_cu_index + 1
+        end
+        give back bytes.text(dlh_cu_bytes)
+    end
+
+    to dlh_cache_expect_error(action, needle)
+        set dlh_cache_caught to no
+        set dlh_cache_message to ""
+        try
+            action()
+        catch error of Runtime
+            set dlh_cache_caught to yes
+            set dlh_cache_message to to_text(error.message)
+        end
+        expect dlh_cache_caught to be yes
+        expect text.contains(dlh_cache_message, "data_levenshtein:") to be yes
+        expect text.contains(dlh_cache_message, needle) to be yes
+    end
+
+    // A large union alphabet is rejected by the rolling-cache guard even when
+    // the retained matrix stays under its own cap.
+    set dlh_cache_a to dlh_cache_unique(256, 707)
+    set dlh_cache_b to dlh_cache_unique(1255, 707)
+    expect length(dlh_cache_a) to be 707
+    expect length(dlh_cache_b) to be 707
+    expect (length(dlh_cache_a) + length(dlh_cache_b)) * (length(dlh_cache_b) + 2) to be 1002526
+    dlh_cache_expect_error(to ()
         D.damerau_levenshtein(dlh_cache_a, dlh_cache_b)
-    catch problem
-        set dlh_cache_caught to yes
-    end
-    expect dlh_cache_caught to be yes
+    end, "needs more than 1000000 cached comparison cells")
 
-    set dlh_cache_rev_caught to no
-    try
-        D.damerau_levenshtein(dlh_cache_b, dlh_cache_a)
-    catch problem
-        set dlh_cache_rev_caught to yes
-    end
-    expect dlh_cache_rev_caught to be yes
-
-    set dlh_cache_short to dlh_cache_rep("a", 999)
-    expect length(dlh_cache_short) to be 999
-    set dlh_cache_asym_caught to no
-    try
-        D.damerau_levenshtein(dlh_cache_a, dlh_cache_short)
-    catch problem
-        set dlh_cache_asym_caught to yes
-    end
-    expect dlh_cache_asym_caught to be yes
-
-    set dlh_cache_asym_rev_caught to no
-    try
-        D.damerau_levenshtein(dlh_cache_short, dlh_cache_a)
-    catch problem
-        set dlh_cache_asym_rev_caught to yes
-    end
-    expect dlh_cache_asym_rev_caught to be yes
-    expect D.levenshtein("kitten", "sitting") to be 3
+    // 706 disjoint code points per side stay just inside the cache cap.
+    set dlh_cache_edge_a to dlh_cache_unique(256, 706)
+    set dlh_cache_edge_b to dlh_cache_unique(1255, 706)
+    expect (length(dlh_cache_edge_a) + length(dlh_cache_edge_b)) * (length(dlh_cache_edge_b) + 2) to be 999696
+    expect D.damerau_levenshtein(dlh_cache_edge_a, dlh_cache_edge_b) to be 706
 end
 
 test "levenshtein_within rejects over-length and over-wide bands catchably"
@@ -201,23 +315,59 @@ test "levenshtein_within rejects over-length and over-wide bands catchably"
         give back text.slice(dlh_wr, 0, count)
     end
 
+    to dlh_within_expect_error(action, needle)
+        set dlh_within_caught to no
+        set dlh_within_message to ""
+        try
+            action()
+        catch error of Runtime
+            set dlh_within_caught to yes
+            set dlh_within_message to to_text(error.message)
+        end
+        expect dlh_within_caught to be yes
+        expect text.contains(dlh_within_message, "data_levenshtein:") to be yes
+        expect text.contains(dlh_within_message, needle) to be yes
+    end
+
     set dlh_within_long to dlh_within_rep("a", 4097)
     set dlh_within_long_b to text.slice(dlh_within_long, 0, 4096) + "b"
-    set dlh_within_len_caught to no
-    try
+    dlh_within_expect_error(to ()
         D.levenshtein_within(dlh_within_long, dlh_within_long_b, 1)
-    catch problem
-        set dlh_within_len_caught to yes
-    end
-    expect dlh_within_len_caught to be yes
+    end, "input must be at most 4096 codepoints")
+
+    set dlh_within_edge to dlh_within_rep("a", 4096)
+    set dlh_within_edge_b to text.slice(dlh_within_edge, 0, 4095) + "b"
+    expect D.levenshtein_within(dlh_within_edge, dlh_within_edge_b, 1) to be yes
 
     set dlh_within_a to dlh_within_rep("a", 1400)
     set dlh_within_b to text.slice(dlh_within_a, 0, 1399) + "b"
-    set dlh_within_band_caught to no
-    try
+    dlh_within_expect_error(to ()
         D.levenshtein_within(dlh_within_a, dlh_within_b, 1300)
-    catch problem
-        set dlh_within_band_caught to yes
-    end
-    expect dlh_within_band_caught to be yes
+    end, "requires more than 1000000 comparison cells")
+
+    set dlh_within_band_edge_a to dlh_within_rep("a", 800)
+    set dlh_within_band_edge_b to text.slice(dlh_within_band_edge_a, 0, 799) + "b"
+    expect D.levenshtein_within(dlh_within_band_edge_a, dlh_within_band_edge_b, 400) to be yes
+
+    // Over-cap non-identical inputs must fail even when the limit hits the
+    // length-difference shortcut, the limit >= longer shortcut, or is negative.
+    set dlh_within_cap_a to dlh_within_rep("a", 5000)
+    set dlh_within_cap_b to dlh_within_rep("a", 5001)
+    dlh_within_expect_error(to ()
+        D.levenshtein_within(dlh_within_cap_a, dlh_within_cap_b, 0)
+    end, "input must be at most 4096 codepoints")
+    dlh_within_expect_error(to ()
+        D.levenshtein_within(dlh_within_cap_a, dlh_within_cap_b, 6000)
+    end, "input must be at most 4096 codepoints")
+    dlh_within_expect_error(to ()
+        D.levenshtein_within(dlh_within_cap_a, dlh_within_cap_b, -1)
+    end, "input must be at most 4096 codepoints")
+
+    // Identical over-cap inputs are rejected by the absolute length cap.
+    dlh_within_expect_error(to ()
+        D.levenshtein_within(dlh_within_cap_a, dlh_within_cap_a, 0)
+    end, "input must be at most 4096 codepoints")
+    dlh_within_expect_error(to ()
+        D.levenshtein_within(dlh_within_cap_a, dlh_within_cap_a, -1)
+    end, "input must be at most 4096 codepoints")
 end
