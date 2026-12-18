@@ -229,6 +229,7 @@ rb test tests/web_cookie_parse_slice3_agent_hardening_test.rbl
 rb test tests/web_cookie_parse_slice3_edge_test.rbl
 rb test tests/web_cookie_parse_slice3_final_test.rbl
 rb test tests/web_cookie_parse_slice3_hardening2_test.rbl
+rb test tests/web_cookie_parse_slice3_hardening3_test.rbl
 rb test tests/web_cookie_parse_slice4_edge_test.rbl
 ```
 

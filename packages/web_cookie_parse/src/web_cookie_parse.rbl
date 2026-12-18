@@ -287,7 +287,7 @@ module web_cookie_parse
     // The record is already separated into a name and value, so separators and
     // equals signs inside either field must never be re-parsed as extra cookies.
     to _record_cookie_pair(record)
-        set wcp_record_pair_name to trim(_as_text(_field(record, "name", ""), ""))
+        set wcp_record_pair_name to trim(_as_text(_first_option(record, ["name", "key"], ""), ""))
         set wcp_record_pair_value to trim(_as_text(_field(record, "value", ""), ""))
         if wcp_record_pair_name is "" or starts_with(wcp_record_pair_name, "$") then
             give back nothing
@@ -373,7 +373,7 @@ module web_cookie_parse
         set wcp_pair_list_result to nothing
         for each wcp_pair_list_item in items
             if is_record(wcp_pair_list_item) then
-                if _field(wcp_pair_list_item, "name", nothing) is name then
+                if _first_option(wcp_pair_list_item, ["name", "key"], nothing) is name then
                     set wcp_pair_list_candidate to _field(wcp_pair_list_item, "value", nothing)
                     if wcp_pair_list_result is nothing and wcp_pair_list_candidate is not nothing then
                         set wcp_pair_list_result to wcp_pair_list_candidate
@@ -694,11 +694,16 @@ module web_cookie_parse
     // cookie_attributes list behaviour while parse_set_cookie canonicalises.
     to _structured_attribute_value(key, value, canonical)
         if _is_flag_attribute(key) then
+            if is_text(value) then
+                if length(trim(value)) > wcp_max_attribute_length then
+                    give back nothing
+                end
+            end
             give back _is_yes(value)
         end
         if key is "max_age" then
             set wcp_norm_age to _max_age_text(value)
-            if wcp_norm_age is "" then
+            if wcp_norm_age is "" or length(wcp_norm_age) > wcp_max_attribute_length then
                 give back nothing
             end
             give back wcp_norm_age
@@ -731,10 +736,15 @@ module web_cookie_parse
                 give back nothing
             end
             set wcp_norm_attribute_text to trim(value)
-            if wcp_norm_attribute_text is "" then
+            if wcp_norm_attribute_text is "" or length(wcp_norm_attribute_text) > wcp_max_attribute_length then
                 give back nothing
             end
             give back wcp_norm_attribute_text
+        end
+        if is_text(value) then
+            if length(trim(value)) > wcp_max_attribute_length then
+                give back nothing
+            end
         end
         give back value
     end
@@ -819,8 +829,11 @@ module web_cookie_parse
                     else if wcp_attr_key is "path" or wcp_attr_key is "domain" or wcp_attr_key is "expires" then
                         if not is_text(wcp_attr_value) then
                             set wcp_attr_keep to no
-                        else if trim(wcp_attr_value) is "" then
-                            set wcp_attr_keep to no
+                        else
+                            set wcp_attr_value to trim(wcp_attr_value)
+                            if wcp_attr_value is "" then
+                                set wcp_attr_keep to no
+                            end
                         end
                     end
                     if wcp_attr_keep is yes then
@@ -843,7 +856,10 @@ module web_cookie_parse
         give back collections.namedtuple(wcp_set_names, wcp_set_values)
     end
     to _parse_set_cookie_text(header)
-        set wcp_set_text to _header_text(header)
+        if not is_text(header) then
+            give back _parse_set_cookie_record("", "", [])
+        end
+        set wcp_set_text to header
         if wcp_set_text is "" or length(wcp_set_text) > wcp_max_header_length then
             give back _parse_set_cookie_record("", "", [])
         end
@@ -1171,7 +1187,7 @@ module web_cookie_parse
             if _is_known_attribute(wcp_extra_key) and not _is_flag_attribute(wcp_extra_key) then
                 give back [output, emitted]
             end
-            give back _append_rendered_attribute(output, wcp_extra_key, _encode_attribute(wcp_extra_text), emitted)
+            give back _append_rendered_attribute(output, wcp_extra_key, _encode_token(wcp_extra_text), emitted)
         end
         set wcp_extra_name to trim(text.slice(wcp_extra_text, 0, wcp_extra_equals))
         set wcp_extra_value to trim(text.slice(wcp_extra_text, wcp_extra_equals + 1, length(wcp_extra_text) - wcp_extra_equals - 1))
@@ -1298,7 +1314,7 @@ module web_cookie_parse
         set wcp_serialize_max_age to _first_option(wcp_serialize_options, ["max_age", "max-age", "maxAge", "maxage", "Max-Age"], nothing)
         if wcp_serialize_max_age is not nothing then
             set wcp_serialize_max_age_text to _max_age_text(wcp_serialize_max_age)
-            if wcp_serialize_max_age_text is not "" then
+            if wcp_serialize_max_age_text is not "" and length(wcp_serialize_max_age_text) <= wcp_max_attribute_length then
                 set wcp_serialize_output to wcp_serialize_output + "; Max-Age=" + wcp_serialize_max_age_text
                 set wcp_serialize_emitted to push(wcp_serialize_emitted, "max_age")
             end
