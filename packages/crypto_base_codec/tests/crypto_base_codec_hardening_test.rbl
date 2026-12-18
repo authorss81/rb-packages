@@ -18,16 +18,16 @@ test "hardening: RFC 4648 Base64 vectors with and without padding"
     expect C.encode_b64("foob", no) to be "Zm9vYg"
     expect C.encode_b64("fooba", no) to be "Zm9vYmE"
     expect C.encode_b64("foobar", no) to be "Zm9vYmFy"
-    expect C.decode_b64("Zg==") to be "f"
-    expect C.decode_b64("Zg") to be "f"
-    expect C.decode_b64("Zm8=") to be "fo"
-    expect C.decode_b64("Zm8") to be "fo"
-    expect C.decode_b64("Zm9v") to be "foo"
-    expect C.decode_b64("Zm9vYg==") to be "foob"
-    expect C.decode_b64("Zm9vYg") to be "foob"
-    expect C.decode_b64("Zm9vYmE=") to be "fooba"
-    expect C.decode_b64("Zm9vYmE") to be "fooba"
-    expect C.decode_b64("Zm9vYmFy") to be "foobar"
+    expect C.decode_b64("Zg==", "auto") to be "f"
+    expect C.decode_b64("Zg", "auto") to be "f"
+    expect C.decode_b64("Zm8=", "auto") to be "fo"
+    expect C.decode_b64("Zm8", "auto") to be "fo"
+    expect C.decode_b64("Zm9v", "auto") to be "foo"
+    expect C.decode_b64("Zm9vYg==", "auto") to be "foob"
+    expect C.decode_b64("Zm9vYg", "auto") to be "foob"
+    expect C.decode_b64("Zm9vYmE=", "auto") to be "fooba"
+    expect C.decode_b64("Zm9vYmE", "auto") to be "fooba"
+    expect C.decode_b64("Zm9vYmFy", "auto") to be "foobar"
 end
 test "hardening: RFC 4648 Base64url vectors with and without padding"
     import crypto_base_codec to C
@@ -44,16 +44,16 @@ test "hardening: RFC 4648 Base64url vectors with and without padding"
     expect C.encode_b64url("foob", yes) to be "Zm9vYg=="
     expect C.encode_b64url("fooba", yes) to be "Zm9vYmE="
     expect C.encode_b64url("foobar", yes) to be "Zm9vYmFy"
-    expect C.decode_b64url("Zg==") to be "f"
-    expect C.decode_b64url("Zg") to be "f"
-    expect C.decode_b64url("Zm8=") to be "fo"
-    expect C.decode_b64url("Zm8") to be "fo"
-    expect C.decode_b64url("Zm9v") to be "foo"
-    expect C.decode_b64url("Zm9vYg==") to be "foob"
-    expect C.decode_b64url("Zm9vYg") to be "foob"
-    expect C.decode_b64url("Zm9vYmE=") to be "fooba"
-    expect C.decode_b64url("Zm9vYmE") to be "fooba"
-    expect C.decode_b64url("Zm9vYmFy") to be "foobar"
+    expect C.decode_b64url("Zg==", "auto") to be "f"
+    expect C.decode_b64url("Zg", "auto") to be "f"
+    expect C.decode_b64url("Zm8=", "auto") to be "fo"
+    expect C.decode_b64url("Zm8", "auto") to be "fo"
+    expect C.decode_b64url("Zm9v", "auto") to be "foo"
+    expect C.decode_b64url("Zm9vYg==", "auto") to be "foob"
+    expect C.decode_b64url("Zm9vYg", "auto") to be "foob"
+    expect C.decode_b64url("Zm9vYmE=", "auto") to be "fooba"
+    expect C.decode_b64url("Zm9vYmE", "auto") to be "fooba"
+    expect C.decode_b64url("Zm9vYmFy", "auto") to be "foobar"
 end
 test "hardening: RFC 4648 Base32 vectors and mixed case"
     import crypto_base_codec to C
@@ -69,16 +69,16 @@ test "hardening: RFC 4648 Base32 vectors and mixed case"
     expect C.encode_b32("foob", no) to be "MZXW6YQ"
     expect C.encode_b32("fooba", no) to be "MZXW6YTB"
     expect C.encode_b32("foobar", no) to be "MZXW6YTBOI"
-    expect C.decode_b32("MY======") to be "f"
-    expect C.decode_b32("My======") to be "f"
-    expect C.decode_b32("mY======") to be "f"
-    expect C.decode_b32("my") to be "f"
-    expect C.decode_b32("MZXQ====") to be "fo"
-    expect C.decode_b32("MZXW6===") to be "foo"
-    expect C.decode_b32("MZXW6YQ=") to be "foob"
-    expect C.decode_b32("MZXW6YTB") to be "fooba"
-    expect C.decode_b32("MZXW6YTBOI======") to be "foobar"
-    expect C.decode_b32("mzxw6ytboi") to be "foobar"
+    expect C.decode_b32("MY======", "auto") to be "f"
+    expect C.decode_b32("My======", "auto") to be "f"
+    expect C.decode_b32("mY======", "auto") to be "f"
+    expect C.decode_b32("my", "auto") to be "f"
+    expect C.decode_b32("MZXQ====", "auto") to be "fo"
+    expect C.decode_b32("MZXW6===", "auto") to be "foo"
+    expect C.decode_b32("MZXW6YQ=", "auto") to be "foob"
+    expect C.decode_b32("MZXW6YTB", "auto") to be "fooba"
+    expect C.decode_b32("MZXW6YTBOI======", "auto") to be "foobar"
+    expect C.decode_b32("mzxw6ytboi", "auto") to be "foobar"
 end
 test "hardening: RFC 4648 Base32hex vectors and mixed case"
     import crypto_base_codec to C
@@ -94,16 +94,16 @@ test "hardening: RFC 4648 Base32hex vectors and mixed case"
     expect C.encode_b32hex("foob", no) to be "CPNMUOG"
     expect C.encode_b32hex("fooba", no) to be "CPNMUOJ1"
     expect C.encode_b32hex("foobar", no) to be "CPNMUOJ1E8"
-    expect C.decode_b32hex("CO======") to be "f"
-    expect C.decode_b32hex("Co======") to be "f"
-    expect C.decode_b32hex("cO======") to be "f"
-    expect C.decode_b32hex("co") to be "f"
-    expect C.decode_b32hex("CPNG====") to be "fo"
-    expect C.decode_b32hex("CPNMU===") to be "foo"
-    expect C.decode_b32hex("CPNMUOG=") to be "foob"
-    expect C.decode_b32hex("CPNMUOJ1") to be "fooba"
-    expect C.decode_b32hex("CPNMUOJ1E8======") to be "foobar"
-    expect C.decode_b32hex("cpnmuoj1e8") to be "foobar"
+    expect C.decode_b32hex("CO======", "auto") to be "f"
+    expect C.decode_b32hex("Co======", "auto") to be "f"
+    expect C.decode_b32hex("cO======", "auto") to be "f"
+    expect C.decode_b32hex("co", "auto") to be "f"
+    expect C.decode_b32hex("CPNG====", "auto") to be "fo"
+    expect C.decode_b32hex("CPNMU===", "auto") to be "foo"
+    expect C.decode_b32hex("CPNMUOG=", "auto") to be "foob"
+    expect C.decode_b32hex("CPNMUOJ1", "auto") to be "fooba"
+    expect C.decode_b32hex("CPNMUOJ1E8======", "auto") to be "foobar"
+    expect C.decode_b32hex("cpnmuoj1e8", "auto") to be "foobar"
 end
 test "hardening: Base64 padding must be exact and terminal"
     import crypto_base_codec to C
@@ -111,19 +111,19 @@ test "hardening: Base64 padding must be exact and terminal"
     for each item in bad
         set caught to no
         try
-            C.decode_b64(item)
+            C.decode_b64(item, "auto")
         catch problem
             set caught to yes
         end
         expect caught to be yes
         expect C.is_valid_b64(item) to be no
     end
-    expect C.decode_b64("Zg==") to be "f"
-    expect C.decode_b64("Zm8=") to be "fo"
-    expect C.decode_b64("Zm9v") to be "foo"
-    expect C.decode_b64("Zm9vYg==") to be "foob"
-    expect C.decode_b64("Zm9vYmE=") to be "fooba"
-    expect C.decode_b64("Zm9vYmFy") to be "foobar"
+    expect C.decode_b64("Zg==", "auto") to be "f"
+    expect C.decode_b64("Zm8=", "auto") to be "fo"
+    expect C.decode_b64("Zm9v", "auto") to be "foo"
+    expect C.decode_b64("Zm9vYg==", "auto") to be "foob"
+    expect C.decode_b64("Zm9vYmE=", "auto") to be "fooba"
+    expect C.decode_b64("Zm9vYmFy", "auto") to be "foobar"
 end
 test "hardening: Base64url padding must be exact and terminal"
     import crypto_base_codec to C
@@ -131,19 +131,19 @@ test "hardening: Base64url padding must be exact and terminal"
     for each item in bad
         set caught to no
         try
-            C.decode_b64url(item)
+            C.decode_b64url(item, "auto")
         catch problem
             set caught to yes
         end
         expect caught to be yes
         expect C.is_valid_b64url(item) to be no
     end
-    expect C.decode_b64url("Zg==") to be "f"
-    expect C.decode_b64url("Zm8=") to be "fo"
-    expect C.decode_b64url("Zm9v") to be "foo"
-    expect C.decode_b64url("Zm9vYg==") to be "foob"
-    expect C.decode_b64url("Zm9vYmE=") to be "fooba"
-    expect C.decode_b64url("Zm9vYmFy") to be "foobar"
+    expect C.decode_b64url("Zg==", "auto") to be "f"
+    expect C.decode_b64url("Zm8=", "auto") to be "fo"
+    expect C.decode_b64url("Zm9v", "auto") to be "foo"
+    expect C.decode_b64url("Zm9vYg==", "auto") to be "foob"
+    expect C.decode_b64url("Zm9vYmE=", "auto") to be "fooba"
+    expect C.decode_b64url("Zm9vYmFy", "auto") to be "foobar"
 end
 test "hardening: Base32 padding must be exact and terminal"
     import crypto_base_codec to C
@@ -151,19 +151,19 @@ test "hardening: Base32 padding must be exact and terminal"
     for each item in bad
         set caught to no
         try
-            C.decode_b32(item)
+            C.decode_b32(item, "auto")
         catch problem
             set caught to yes
         end
         expect caught to be yes
         expect C.is_valid_b32(item) to be no
     end
-    expect C.decode_b32("MY======") to be "f"
-    expect C.decode_b32("MZXQ====") to be "fo"
-    expect C.decode_b32("MZXW6===") to be "foo"
-    expect C.decode_b32("MZXW6YQ=") to be "foob"
-    expect C.decode_b32("MZXW6YTB") to be "fooba"
-    expect C.decode_b32("MZXW6YTBOI======") to be "foobar"
+    expect C.decode_b32("MY======", "auto") to be "f"
+    expect C.decode_b32("MZXQ====", "auto") to be "fo"
+    expect C.decode_b32("MZXW6===", "auto") to be "foo"
+    expect C.decode_b32("MZXW6YQ=", "auto") to be "foob"
+    expect C.decode_b32("MZXW6YTB", "auto") to be "fooba"
+    expect C.decode_b32("MZXW6YTBOI======", "auto") to be "foobar"
 end
 test "hardening: Base32hex padding must be exact and terminal"
     import crypto_base_codec to C
@@ -171,80 +171,80 @@ test "hardening: Base32hex padding must be exact and terminal"
     for each item in bad
         set caught to no
         try
-            C.decode_b32hex(item)
+            C.decode_b32hex(item, "auto")
         catch problem
             set caught to yes
         end
         expect caught to be yes
         expect C.is_valid_b32hex(item) to be no
     end
-    expect C.decode_b32hex("CO======") to be "f"
-    expect C.decode_b32hex("CPNG====") to be "fo"
-    expect C.decode_b32hex("CPNMU===") to be "foo"
-    expect C.decode_b32hex("CPNMUOG=") to be "foob"
-    expect C.decode_b32hex("CPNMUOJ1") to be "fooba"
-    expect C.decode_b32hex("CPNMUOJ1E8======") to be "foobar"
+    expect C.decode_b32hex("CO======", "auto") to be "f"
+    expect C.decode_b32hex("CPNG====", "auto") to be "fo"
+    expect C.decode_b32hex("CPNMU===", "auto") to be "foo"
+    expect C.decode_b32hex("CPNMUOG=", "auto") to be "foob"
+    expect C.decode_b32hex("CPNMUOJ1", "auto") to be "fooba"
+    expect C.decode_b32hex("CPNMUOJ1E8======", "auto") to be "foobar"
 end
 test "hardening: non-canonical trailing bits are rejected"
     import crypto_base_codec to C
     set caught to no
     try
-        C.decode_b64("Zh==")
+        C.decode_b64("Zh==", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64("Zh")
+        C.decode_b64("Zh", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64("Zm9vYh==")
+        C.decode_b64("Zm9vYh==", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url("Zh")
+        C.decode_b64url("Zh", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("MZ======")
+        C.decode_b32("MZ======", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("MZXW6YTBOJ======")
+        C.decode_b32("MZXW6YTBOJ======", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32hex("CP======")
+        C.decode_b32hex("CP======", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32hex("CPNMUOJ1E9======")
+        C.decode_b32hex("CPNMUOJ1E9======", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
-    expect C.decode_b32("MZXW6YTBOI======") to be "foobar"
-    expect C.decode_b32hex("CPNMUOJ1E8======") to be "foobar"
+    expect C.decode_b32("MZXW6YTBOI======", "auto") to be "foobar"
+    expect C.decode_b32hex("CPNMUOJ1E8======", "auto") to be "foobar"
 end
 test "hardening: whitespace, control, and NUL are never silently ignored"
     import crypto_base_codec to C
@@ -252,14 +252,14 @@ test "hardening: whitespace, control, and NUL are never silently ignored"
     for each item in bad
         set caught to no
         try
-            C.decode_b64(item)
+            C.decode_b64(item, "auto")
         catch problem
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
-            C.decode_b64url(item)
+            C.decode_b64url(item, "auto")
         catch problem
             set caught to yes
         end
@@ -269,14 +269,14 @@ test "hardening: whitespace, control, and NUL are never silently ignored"
     for each item in b32_bad
         set caught to no
         try
-            C.decode_b32(item)
+            C.decode_b32(item, "auto")
         catch problem
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
-            C.decode_b32hex(item)
+            C.decode_b32hex(item, "auto")
         catch problem
             set caught to yes
         end
@@ -286,7 +286,7 @@ test "hardening: whitespace, control, and NUL are never silently ignored"
     for each item in hex_bad
         set caught to no
         try
-            C.decode_hex(item)
+            C.decode_hex(item, "auto")
         catch problem
             set caught to yes
         end
@@ -307,19 +307,19 @@ test "hardening: decoders reject non-text input for every codec"
     set bad to [42, 1.5, yes, no, nothing, [], [90, 103], {a: 1}]
     for each item in bad
         expect cbc_h_raises(to
-            C.decode_hex(item)
+            C.decode_hex(item, "auto")
         end) to be yes
         expect cbc_h_raises(to
-            C.decode_b64(item)
+            C.decode_b64(item, "auto")
         end) to be yes
         expect cbc_h_raises(to
-            C.decode_b64url(item)
+            C.decode_b64url(item, "auto")
         end) to be yes
         expect cbc_h_raises(to
-            C.decode_b32(item)
+            C.decode_b32(item, "auto")
         end) to be yes
         expect cbc_h_raises(to
-            C.decode_b32hex(item)
+            C.decode_b32hex(item, "auto")
         end) to be yes
     end
 end
@@ -471,7 +471,7 @@ test "hardening: output mode aliases and rejection"
     expect C.decode_b32hex("CO======", "byte") to be [102]
     expect C.decode_b32hex("CO======", "text") to be "f"
     expect C.decode_hex("ff", "bytes") to be [255]
-    expect C.decode_hex("ff") to be [255]
+    expect C.decode_hex("ff", "auto") to be [255]
     expect C.decode_b64("", "bytes") to be []
     expect C.decode_b64("", "text") to be ""
     set caught to no
@@ -544,20 +544,20 @@ test "hardening: every single byte round trips through every codec"
 end
 test "hardening: UTF-8 text and invalid UTF-8 bytes are classified correctly"
     import crypto_base_codec to C
-    expect C.decode_hex(C.encode_hex("café")) to be "café"
-    expect C.decode_hex(C.encode_hex("€")) to be "€"
-    expect C.decode_hex(C.encode_hex("😀")) to be "😀"
-    expect C.decode_b64(C.encode_b64("😀")) to be "😀"
-    expect C.decode_b64url(C.encode_b64url("😀")) to be "😀"
-    expect C.decode_b32(C.encode_b32("café")) to be "café"
-    expect C.decode_b32hex(C.encode_b32hex("café")) to be "café"
-    expect C.decode_hex("00") to be bytes.text([0])
+    expect C.decode_hex(C.encode_hex("café"), "auto") to be "café"
+    expect C.decode_hex(C.encode_hex("€"), "auto") to be "€"
+    expect C.decode_hex(C.encode_hex("😀"), "auto") to be "😀"
+    expect C.decode_b64(C.encode_b64("😀"), "auto") to be "😀"
+    expect C.decode_b64url(C.encode_b64url("😀"), "auto") to be "😀"
+    expect C.decode_b32(C.encode_b32("café"), "auto") to be "café"
+    expect C.decode_b32hex(C.encode_b32hex("café"), "auto") to be "café"
+    expect C.decode_hex("00", "auto") to be bytes.text([0])
     expect C.decode_hex("00", "bytes") to be [0]
-    expect C.decode_hex("80") to be [128]
-    expect C.decode_hex("c0af") to be [192, 175]
-    expect C.decode_hex("eda080") to be [237, 160, 128]
-    expect C.decode_hex("f4908080") to be [244, 144, 128, 128]
-    expect C.decode_hex("c3") to be [195]
+    expect C.decode_hex("80", "auto") to be [128]
+    expect C.decode_hex("c0af", "auto") to be [192, 175]
+    expect C.decode_hex("eda080", "auto") to be [237, 160, 128]
+    expect C.decode_hex("f4908080", "auto") to be [244, 144, 128, 128]
+    expect C.decode_hex("c3", "auto") to be [195]
 end
 test "hardening: validators are total and never raise"
     import crypto_base_codec to C
@@ -594,70 +594,70 @@ test "hardening: foreign alphabets are rejected by each decoder"
     import crypto_base_codec to C
     set caught to no
     try
-        C.decode_b64("-_8")
+        C.decode_b64("-_8", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64("__4")
+        C.decode_b64("__4", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url("+/8")
+        C.decode_b64url("+/8", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url("//4=")
+        C.decode_b64url("//4=", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("MZ1W6===")
+        C.decode_b32("MZ1W6===", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("M0======")
+        C.decode_b32("M0======", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32hex("CW======")
+        C.decode_b32hex("CW======", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32hex("CZ======")
+        C.decode_b32hex("CZ======", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_hex("0x12")
+        C.decode_hex("0x12", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_hex("gg")
+        C.decode_hex("gg", "auto")
     catch problem
         set caught to yes
     end
@@ -679,32 +679,32 @@ test "hardening: non-ASCII lookalikes are rejected before case folding"
     set b32_bad to [kelvin + "AAA", "A" + kelvin + "AA", fullwidth_k + "AAA", "MY" + fullwidth_a]
     for each item in b32_bad
         expect cbc_h_raises(to
-            C.decode_b32(item)
+            C.decode_b32(item, "auto")
         end) to be yes
         expect C.is_valid_b32(item) to be no
     end
     set b32hex_bad to [kelvin + "000", "0" + kelvin + "00", fullwidth_k + "000"]
     for each item in b32hex_bad
         expect cbc_h_raises(to
-            C.decode_b32hex(item)
+            C.decode_b32hex(item, "auto")
         end) to be yes
         expect C.is_valid_b32hex(item) to be no
     end
     set b64_bad to [fullwidth_a + "AAA", "Zg" + kelvin, fullwidth_a + "Zg=="]
     for each item in b64_bad
         expect cbc_h_raises(to
-            C.decode_b64(item)
+            C.decode_b64(item, "auto")
         end) to be yes
         expect C.is_valid_b64(item) to be no
         expect cbc_h_raises(to
-            C.decode_b64url(item)
+            C.decode_b64url(item, "auto")
         end) to be yes
         expect C.is_valid_b64url(item) to be no
     end
     set hex_bad to [kelvin + kelvin, fullwidth_a + fullwidth_a, "00" + kelvin]
     for each item in hex_bad
         expect cbc_h_raises(to
-            C.decode_hex(item)
+            C.decode_hex(item, "auto")
         end) to be yes
         expect C.is_valid_hex(item) to be no
     end
@@ -727,22 +727,22 @@ test "hardening: empty input across every codec and mode"
     import crypto_base_codec to C
     expect C.encode_hex("") to be ""
     expect C.encode_hex([], "upper") to be ""
-    expect C.decode_hex("") to be ""
+    expect C.decode_hex("", "auto") to be ""
     expect C.decode_hex("", "bytes") to be []
     expect C.encode_b64("") to be ""
     expect C.encode_b64("", no) to be ""
-    expect C.decode_b64("") to be ""
+    expect C.decode_b64("", "auto") to be ""
     expect C.decode_b64("", "bytes") to be []
     expect C.encode_b64url("") to be ""
     expect C.encode_b64url("", yes) to be ""
-    expect C.decode_b64url("") to be ""
+    expect C.decode_b64url("", "auto") to be ""
     expect C.decode_b64url("", "bytes") to be []
     expect C.encode_b32("") to be ""
     expect C.encode_b32("", no) to be ""
-    expect C.decode_b32("") to be ""
+    expect C.decode_b32("", "auto") to be ""
     expect C.decode_b32("", "bytes") to be []
     expect C.encode_b32hex("") to be ""
     expect C.encode_b32hex("", no) to be ""
-    expect C.decode_b32hex("") to be ""
+    expect C.decode_b32hex("", "auto") to be ""
     expect C.decode_b32hex("", "bytes") to be []
 end

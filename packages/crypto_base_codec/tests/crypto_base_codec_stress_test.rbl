@@ -138,7 +138,7 @@ test "stress: long malformed inputs are rejected without false positives"
     for each item in b64_bad
         set caught to no
         try
-            C.decode_b64(item)
+            C.decode_b64(item, "auto")
         catch problem
             set caught to yes
         end
@@ -150,7 +150,7 @@ test "stress: long malformed inputs are rejected without false positives"
     for each item in b64url_bad
         set caught to no
         try
-            C.decode_b64url(item)
+            C.decode_b64url(item, "auto")
         catch problem
             set caught to yes
         end
@@ -162,7 +162,7 @@ test "stress: long malformed inputs are rejected without false positives"
     for each item in b32_bad
         set caught to no
         try
-            C.decode_b32(item)
+            C.decode_b32(item, "auto")
         catch problem
             set caught to yes
         end
@@ -174,7 +174,7 @@ test "stress: long malformed inputs are rejected without false positives"
     for each item in b32hex_bad
         set caught to no
         try
-            C.decode_b32hex(item)
+            C.decode_b32hex(item, "auto")
         catch problem
             set caught to yes
         end
@@ -186,7 +186,7 @@ test "stress: long malformed inputs are rejected without false positives"
     for each item in hex_bad
         set caught to no
         try
-            C.decode_hex(item)
+            C.decode_hex(item, "auto")
         catch problem
             set caught to yes
         end
@@ -249,10 +249,10 @@ test "stress: explicit encoded and decoded size limits are enforced"
     expect C.is_valid_b32(over_encoded) to be no
     expect C.is_valid_b32hex(over_encoded) to be no
     expect cbc_s_raises(to
-        C.decode_b64(over_encoded)
+        C.decode_b64(over_encoded, "auto")
     end) to be yes
     expect cbc_s_raises(to
-        C.decode_hex(over_encoded)
+        C.decode_hex(over_encoded, "auto")
     end) to be yes
     set over_decoded_hex to cbc_s_repeat(chunk, 2000) + "00"
     expect length(over_decoded_hex) to be 2000002

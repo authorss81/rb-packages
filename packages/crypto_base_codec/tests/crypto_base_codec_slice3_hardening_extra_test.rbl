@@ -28,10 +28,10 @@ test "extra: hexadecimal style spellings, empty styles, and strict inputs"
     expect C.decode_hex_bytes("FF") to be [255]
     expect C.decode_hex_bytes("") to be []
     expect cbc_x_raises(to
-        C.decode_hex("é")
+        C.decode_hex("é", "auto")
     end) to be yes
     expect cbc_x_raises(to
-        C.decode_hex(no)
+        C.decode_hex(no, "auto")
     end) to be yes
     expect C.is_valid_hex(yes) to be no
     expect C.is_valid_hex("é") to be no
@@ -56,7 +56,7 @@ test "extra: Base64url padding spellings, NUL rejection, and helpers"
     end) to be yes
     expect C.decode_b64url("Zg", "STRING") to be "f"
     expect cbc_x_raises(to
-        C.decode_b64url("Zg" + nul)
+        C.decode_b64url("Zg" + nul, "auto")
     end) to be yes
     expect C.encode_b64url_padded("") to be ""
     expect cbc_x_raises(to
@@ -93,7 +93,7 @@ test "extra: standard Base64 padding spellings, NUL rejection, and helpers"
     end) to be yes
     expect C.decode_b64("Zg==", "BYTES") to be [102]
     expect cbc_x_raises(to
-        C.decode_b64("Zg==" + nul)
+        C.decode_b64("Zg==" + nul, "auto")
     end) to be yes
     expect C.decode_b64_bytes("Zg==") to be [102]
     expect cbc_x_raises(to
@@ -122,10 +122,10 @@ test "extra: standard Base32 padding spellings, NUL rejection, and helpers"
     expect cbc_x_raises(to
         C.encode_b32_padded([-1])
     end) to be yes
-    expect C.decode_b32("mY") to be "f"
+    expect C.decode_b32("mY", "auto") to be "f"
     expect C.decode_b32("MY======", "LIST") to be [102]
     expect cbc_x_raises(to
-        C.decode_b32("MY======" + nul)
+        C.decode_b32("MY======" + nul, "auto")
     end) to be yes
     expect C.decode_b32_bytes("MY") to be [102]
     expect cbc_x_raises(to
@@ -154,10 +154,10 @@ test "extra: Base32hex padding spellings, NUL rejection, and helpers"
     expect cbc_x_raises(to
         C.encode_b32hex_padded([256])
     end) to be yes
-    expect C.decode_b32hex("Co") to be "f"
+    expect C.decode_b32hex("Co", "auto") to be "f"
     expect C.decode_b32hex("CO======", "LIST") to be [102]
     expect cbc_x_raises(to
-        C.decode_b32hex("CO======" + nul)
+        C.decode_b32hex("CO======" + nul, "auto")
     end) to be yes
     expect C.decode_b32hex_bytes("CO") to be [102]
     expect cbc_x_raises(to
@@ -178,7 +178,7 @@ test "extra: short Base16 aliases reject malformed input"
     end
     expect C.encode_b16([10, 11, 12], "upper") to be "0A0B0C"
     expect C.encode_b16("abc", "off") to be "616263"
-    expect C.decode_b16("6162") to be "ab"
+    expect C.decode_b16("6162", "auto") to be "ab"
     expect C.decode_b16("ff", "bytes") to be [255]
     expect C.decode_b16_bytes("FF") to be [255]
     expect cbc_x_raises(to
@@ -247,7 +247,7 @@ test "extra: long-form decoders reject malformed input and honour modes"
     end
     expect C.decode_base64url("Zg", "STRING") to be "f"
     expect cbc_x_raises(to
-        C.decode_base64url("Zg=")
+        C.decode_base64url("Zg=", "auto")
     end) to be yes
     expect C.decode_base64url_bytes("Zg") to be [102]
     expect cbc_x_raises(to
@@ -255,31 +255,31 @@ test "extra: long-form decoders reject malformed input and honour modes"
     end) to be yes
     expect C.decode_base64("Zg==", "LIST") to be [102]
     expect cbc_x_raises(to
-        C.decode_base64("Zg=")
+        C.decode_base64("Zg=", "auto")
     end) to be yes
     expect C.decode_base64_bytes("Zg==") to be [102]
     expect cbc_x_raises(to
         C.decode_base64_bytes("Zg=")
     end) to be yes
-    expect C.decode_base32("mY") to be "f"
+    expect C.decode_base32("mY", "auto") to be "f"
     expect cbc_x_raises(to
-        C.decode_base32("MY=====")
+        C.decode_base32("MY=====", "auto")
     end) to be yes
     expect C.decode_base32_bytes("MY") to be [102]
     expect cbc_x_raises(to
         C.decode_base32_bytes("MY=====")
     end) to be yes
-    expect C.decode_base32hex("Co") to be "f"
+    expect C.decode_base32hex("Co", "auto") to be "f"
     expect cbc_x_raises(to
-        C.decode_base32hex("CO=====")
+        C.decode_base32hex("CO=====", "auto")
     end) to be yes
     expect C.decode_base32hex_bytes("CO") to be [102]
     expect cbc_x_raises(to
         C.decode_base32hex_bytes("CO=====")
     end) to be yes
-    expect C.decode_base16("6162") to be "ab"
+    expect C.decode_base16("6162", "auto") to be "ab"
     expect cbc_x_raises(to
-        C.decode_base16("abc")
+        C.decode_base16("abc", "auto")
     end) to be yes
     expect C.decode_base16_bytes("FF") to be [255]
     expect cbc_x_raises(to

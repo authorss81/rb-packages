@@ -218,19 +218,19 @@ test "limits: every decoder rejects more than the maximum encoded characters"
     expect C.is_valid_b32(over) to be no
     expect C.is_valid_b32hex(over) to be no
     expect cbc_lim_raises(to
-        C.decode_hex(over)
+        C.decode_hex(over, "auto")
     end) to be yes
     expect cbc_lim_raises(to
-        C.decode_b64(over)
+        C.decode_b64(over, "auto")
     end) to be yes
     expect cbc_lim_raises(to
-        C.decode_b64url(over)
+        C.decode_b64url(over, "auto")
     end) to be yes
     expect cbc_lim_raises(to
-        C.decode_b32(over)
+        C.decode_b32(over, "auto")
     end) to be yes
     expect cbc_lim_raises(to
-        C.decode_b32hex(over)
+        C.decode_b32hex(over, "auto")
     end) to be yes
 end
 test "stability: deterministic lengths round trip canonically for every codec"

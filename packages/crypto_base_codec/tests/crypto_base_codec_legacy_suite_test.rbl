@@ -17,19 +17,19 @@ test "encode_hex can produce uppercase hexadecimal"
 end
 test "decode_hex returns text for valid UTF-8 and bytes for binary"
     import crypto_base_codec to C
-    expect C.decode_hex("") to be ""
-    expect C.decode_hex("616263") to be "abc"
+    expect C.decode_hex("", "auto") to be ""
+    expect C.decode_hex("616263", "auto") to be "abc"
     expect C.decode_hex("616263", "text") to be "abc"
     expect C.decode_hex("616263", "bytes") to be [97, 98, 99]
-    expect C.decode_hex("636166c3a9") to be "café"
-    expect C.decode_hex("00fffbfe") to be [0, 255, 251, 254]
-    expect C.decode_hex("DEADBEEF") to be [222, 173, 190, 239]
+    expect C.decode_hex("636166c3a9", "auto") to be "café"
+    expect C.decode_hex("00fffbfe", "auto") to be [0, 255, 251, 254]
+    expect C.decode_hex("DEADBEEF", "auto") to be [222, 173, 190, 239]
 end
 test "hex encode and decode round trip text and bytes"
     import crypto_base_codec to C
-    expect C.decode_hex(C.encode_hex("The quick brown fox")) to be "The quick brown fox"
+    expect C.decode_hex(C.encode_hex("The quick brown fox"), "auto") to be "The quick brown fox"
     expect C.decode_hex(C.encode_hex([0, 1, 2, 253, 254, 255]), "bytes") to be [0, 1, 2, 253, 254, 255]
-    expect C.decode_hex(C.encode_hex("café")) to be "café"
+    expect C.decode_hex(C.encode_hex("café"), "auto") to be "café"
 end
 test "is_valid_hex accepts even numbers of hexadecimal digits"
     import crypto_base_codec to C
@@ -52,28 +52,28 @@ test "decode_hex rejects odd length and invalid digits"
     import crypto_base_codec to C
     set caught to no
     try
-        C.decode_hex("abc")
+        C.decode_hex("abc", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_hex("zz")
+        C.decode_hex("zz", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_hex("0x12")
+        C.decode_hex("0x12", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_hex(42)
+        C.decode_hex(42, "auto")
     catch problem
         set caught to yes
     end
@@ -106,22 +106,22 @@ test "encode_b64url can add canonical padding"
 end
 test "decode_b64url accepts padded and unpadded base64url"
     import crypto_base_codec to C
-    expect C.decode_b64url("") to be ""
-    expect C.decode_b64url("Zg") to be "f"
-    expect C.decode_b64url("Zg==") to be "f"
-    expect C.decode_b64url("Zm8") to be "fo"
-    expect C.decode_b64url("Zm8=") to be "fo"
-    expect C.decode_b64url("Zm9vYg") to be "foob"
-    expect C.decode_b64url("Zm9vYg==") to be "foob"
-    expect C.decode_b64url("Y2Fmw6k") to be "café"
-    expect C.decode_b64url("__4") to be [255, 254]
+    expect C.decode_b64url("", "auto") to be ""
+    expect C.decode_b64url("Zg", "auto") to be "f"
+    expect C.decode_b64url("Zg==", "auto") to be "f"
+    expect C.decode_b64url("Zm8", "auto") to be "fo"
+    expect C.decode_b64url("Zm8=", "auto") to be "fo"
+    expect C.decode_b64url("Zm9vYg", "auto") to be "foob"
+    expect C.decode_b64url("Zm9vYg==", "auto") to be "foob"
+    expect C.decode_b64url("Y2Fmw6k", "auto") to be "café"
+    expect C.decode_b64url("__4", "auto") to be [255, 254]
     expect C.decode_b64url("-_8", "bytes") to be [251, 255]
     expect C.decode_b64url_bytes("aGVsbG8") to be [104, 101, 108, 108, 111]
 end
 test "base64url encode and decode round trip text and binary"
     import crypto_base_codec to C
     set phrase to "The quick brown fox jumps over the lazy dog"
-    expect C.decode_b64url(C.encode_b64url(phrase)) to be phrase
+    expect C.decode_b64url(C.encode_b64url(phrase), "auto") to be phrase
     set binary to [0, 1, 2, 253, 254, 255]
     expect C.decode_b64url(C.encode_b64url(binary), "bytes") to be binary
     expect C.decode_b64url(C.encode_b64url_padded(binary), "bytes") to be binary
@@ -130,42 +130,42 @@ test "decode_b64url rejects standard base64 characters and bad padding"
     import crypto_base_codec to C
     set caught to no
     try
-        C.decode_b64url("+/8=")
+        C.decode_b64url("+/8=", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url("Zg=")
+        C.decode_b64url("Zg=", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url("Z===")
+        C.decode_b64url("Z===", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url("A")
+        C.decode_b64url("A", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url("Zh")
+        C.decode_b64url("Zh", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url(42)
+        C.decode_b64url(42, "auto")
     catch problem
         set caught to yes
     end
@@ -188,8 +188,8 @@ test "standard base64 uses the plus and slash alphabet with padding"
     expect C.encode_b64([251, 255]) to be "+/8="
     expect C.encode_b64("f") to be "Zg=="
     expect C.encode_b64("foo", no) to be "Zm9v"
-    expect C.decode_b64("+/8=") to be [251, 255]
-    expect C.decode_b64("Zm9vYmFy") to be "foobar"
+    expect C.decode_b64("+/8=", "auto") to be [251, 255]
+    expect C.decode_b64("Zm9vYmFy", "auto") to be "foobar"
     expect C.decode_b64_bytes("Zg==") to be [102]
     expect C.is_valid_b64("+/8=") to be yes
     expect C.is_valid_b64("-_8") to be no
@@ -206,19 +206,19 @@ test "encode_b32 matches the RFC 4648 base32 examples"
 end
 test "decode_b32 is case-insensitive and accepts missing padding"
     import crypto_base_codec to C
-    expect C.decode_b32("") to be ""
-    expect C.decode_b32("MY======") to be "f"
-    expect C.decode_b32("my") to be "f"
-    expect C.decode_b32("MZXQ====") to be "fo"
-    expect C.decode_b32("MZXW6===") to be "foo"
-    expect C.decode_b32("MZXW6YQ=") to be "foob"
-    expect C.decode_b32("MZXW6YTB") to be "fooba"
-    expect C.decode_b32("MZXW6YTBOI======") to be "foobar"
+    expect C.decode_b32("", "auto") to be ""
+    expect C.decode_b32("MY======", "auto") to be "f"
+    expect C.decode_b32("my", "auto") to be "f"
+    expect C.decode_b32("MZXQ====", "auto") to be "fo"
+    expect C.decode_b32("MZXW6===", "auto") to be "foo"
+    expect C.decode_b32("MZXW6YQ=", "auto") to be "foob"
+    expect C.decode_b32("MZXW6YTB", "auto") to be "fooba"
+    expect C.decode_b32("MZXW6YTBOI======", "auto") to be "foobar"
     expect C.decode_b32_bytes("MZXW6") to be [102, 111, 111]
 end
 test "base32 encode and decode round trip text and binary"
     import crypto_base_codec to C
-    expect C.decode_b32(C.encode_b32("The quick brown fox")) to be "The quick brown fox"
+    expect C.decode_b32(C.encode_b32("The quick brown fox"), "auto") to be "The quick brown fox"
     set binary to [0, 1, 2, 253, 254, 255]
     expect C.decode_b32(C.encode_b32(binary), "bytes") to be binary
     expect C.encode_b32(binary, no) to be "AAAQF7P674"
@@ -233,8 +233,8 @@ test "base32hex matches the RFC 4648 examples"
     expect C.encode_b32hex("foob") to be "CPNMUOG="
     expect C.encode_b32hex("fooba") to be "CPNMUOJ1"
     expect C.encode_b32hex("foobar") to be "CPNMUOJ1E8======"
-    expect C.decode_b32hex("CPNMUOJ1E8======") to be "foobar"
-    expect C.decode_b32hex("cpnmuoj1e8") to be "foobar"
+    expect C.decode_b32hex("CPNMUOJ1E8======", "auto") to be "foobar"
+    expect C.decode_b32hex("cpnmuoj1e8", "auto") to be "foobar"
     expect C.is_valid_b32hex("CPNMU===") to be yes
     expect C.is_valid_b32hex("CPNMU01") to be no
 end
@@ -242,42 +242,42 @@ test "base32 decode rejects invalid lengths, characters, and padding"
     import crypto_base_codec to C
     set caught to no
     try
-        C.decode_b32("M")
+        C.decode_b32("M", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("MZXW6Y")
+        C.decode_b32("MZXW6Y", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("MZXW6==")
+        C.decode_b32("MZXW6==", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("MZ1W6===")
+        C.decode_b32("MZ1W6===", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("MZXW6YTB==")
+        C.decode_b32("MZXW6YTB==", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32(42)
+        C.decode_b32(42, "auto")
     catch problem
         set caught to yes
     end
@@ -377,19 +377,19 @@ end
 test "the base64url and base32 aliases call the same codecs"
     import crypto_base_codec to C
     expect C.encode_base64url("foobar") to be C.encode_b64url("foobar")
-    expect C.decode_base64url("Zm9vYmFy") to be "foobar"
+    expect C.decode_base64url("Zm9vYmFy", "auto") to be "foobar"
     expect C.encode_base64("foo") to be C.encode_b64("foo")
-    expect C.decode_base64("Zm9v") to be "foo"
+    expect C.decode_base64("Zm9v", "auto") to be "foo"
     expect C.encode_base32("foo") to be C.encode_b32("foo")
-    expect C.decode_base32("MZXW6===") to be "foo"
+    expect C.decode_base32("MZXW6===", "auto") to be "foo"
     expect C.encode_base32hex("foo") to be C.encode_b32hex("foo")
-    expect C.decode_base32hex("CPNMU===") to be "foo"
+    expect C.decode_base32hex("CPNMU===", "auto") to be "foo"
 end
 test "decode_b64 accepts unpadded partial final groups"
     import crypto_base_codec to C
-    expect C.decode_b64("Zg") to be "f"
-    expect C.decode_b64("Zm8") to be "fo"
-    expect C.decode_b64("Zm9vYg") to be "foob"
+    expect C.decode_b64("Zg", "auto") to be "f"
+    expect C.decode_b64("Zm8", "auto") to be "fo"
+    expect C.decode_b64("Zm9vYg", "auto") to be "foob"
     expect C.decode_b64_bytes("Zg") to be [102]
     expect C.decode_b64_bytes("Zm8") to be [102, 111]
     expect C.decode_b64_bytes("Zm9vYg") to be [102, 111, 111, 98]
@@ -401,7 +401,7 @@ test "decode_b64 rejects non-canonical trailing bits and foreign alphabet"
     import crypto_base_codec to C
     set caught to no
     try
-        C.decode_b64("Zh==")
+        C.decode_b64("Zh==", "auto")
     catch problem
         set caught to yes
     end
@@ -415,7 +415,7 @@ test "decode_b64 rejects non-canonical trailing bits and foreign alphabet"
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64("-_8")
+        C.decode_b64("-_8", "auto")
     catch problem
         set caught to yes
     end
@@ -427,35 +427,35 @@ test "decode_b64 rejects middle, over, and padding-only equals signs"
     import crypto_base_codec to C
     set caught to no
     try
-        C.decode_b64("Z=g=")
+        C.decode_b64("Z=g=", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64("Zg==Zg==")
+        C.decode_b64("Zg==Zg==", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64("Zg===")
+        C.decode_b64("Zg===", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64("=")
+        C.decode_b64("=", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64("====")
+        C.decode_b64("====", "auto")
     catch problem
         set caught to yes
     end
@@ -472,7 +472,7 @@ test "decode_b32hex_bytes and canonical trailing bits"
     expect C.decode_b32hex_bytes("cpnmuoj1e8") to be [102, 111, 111, 98, 97, 114]
     set caught to no
     try
-        C.decode_b32hex("CP")
+        C.decode_b32hex("CP", "auto")
     catch problem
         set caught to yes
     end
@@ -490,14 +490,14 @@ test "decode_b32hex rejects letters outside its alphabet"
     import crypto_base_codec to C
     set caught to no
     try
-        C.decode_b32hex("CW======")
+        C.decode_b32hex("CW======", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32hex("CZ======")
+        C.decode_b32hex("CZ======", "auto")
     catch problem
         set caught to yes
     end
@@ -509,28 +509,28 @@ test "decode_b32hex rejects middle, over, and padding-only equals signs"
     import crypto_base_codec to C
     set caught to no
     try
-        C.decode_b32hex("CPNM=U===")
+        C.decode_b32hex("CPNM=U===", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32hex("CPNMU====")
+        C.decode_b32hex("CPNMU====", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32hex("=")
+        C.decode_b32hex("=", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32hex("========")
+        C.decode_b32hex("========", "auto")
     catch problem
         set caught to yes
     end

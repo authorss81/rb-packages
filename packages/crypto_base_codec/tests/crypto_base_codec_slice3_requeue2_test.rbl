@@ -26,27 +26,27 @@ test "requeue2: hexadecimal overflow, Unicode, and all Base16 entry points"
     expect C.is_valid_b16("ABCD") to be yes
     expect C.is_valid_b16("0G") to be no
     expect C.encode_base16("AB") to be "4142"
-    expect C.decode_base16("4142") to be "AB"
+    expect C.decode_base16("4142", "auto") to be "AB"
     expect C.decode_base16_bytes("00ff") to be [0, 255]
     expect C.is_valid_base16("00ff") to be yes
     expect C.is_valid_base16("00f") to be no
     expect cbc_rq2_raises(to
-        C.decode_hex("000x")
+        C.decode_hex("000x", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_hex("éé")
+        C.decode_hex("éé", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_hex_bytes("0")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_b16("ABCDE")
+        C.decode_b16("ABCDE", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_b16_bytes("zz")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_base16("ABCDE")
+        C.decode_base16("ABCDE", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_base16_bytes("é")
@@ -81,22 +81,22 @@ test "requeue2: short Base64 and Base64url four-symbol and padding edges"
     expect C.decode_b64_bytes("AP+A") to be [0, 255, 128]
     expect C.decode_b64url("AP-A", "bytes") to be [0, 255, 128]
     expect C.decode_b64url_bytes("AP-A") to be [0, 255, 128]
-    expect C.decode_b64("Zg") to be "f"
-    expect C.decode_b64url("Zg==") to be "f"
+    expect C.decode_b64("Zg", "auto") to be "f"
+    expect C.decode_b64url("Zg==", "auto") to be "f"
     expect cbc_rq2_raises(to
-        C.decode_b64("A===")
+        C.decode_b64("A===", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_b64("AAAAA")
+        C.decode_b64("AAAAA", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_b64url("Zg=")
+        C.decode_b64url("Zg=", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_b64("AP-A")
+        C.decode_b64("AP-A", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_b64url("AP+A")
+        C.decode_b64url("AP+A", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_b64_bytes("Zg=")
@@ -151,13 +151,13 @@ test "requeue2: long-form Base64 family and validator agreement"
     expect C.is_valid_base64url("AP+A") to be no
     expect C.is_valid_base64url("A===") to be no
     expect cbc_rq2_raises(to
-        C.decode_base64("A===")
+        C.decode_base64("A===", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_base64_bytes("A===")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_base64url("Zg=")
+        C.decode_base64url("Zg=", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_base64url_bytes("Zg=")
@@ -191,28 +191,28 @@ test "requeue2: short Base32 and Base32hex partial groups and letters outside al
     expect C.encode_b32hex([0, 255]) to be "03VG===="
     expect C.encode_b32hex([0, 255], "off") to be "03VG"
     expect C.encode_b32hex_padded([0, 255]) to be "03VG===="
-    expect C.decode_b32("MZXW6===") to be "foo"
-    expect C.decode_b32("mzxw6===") to be "foo"
+    expect C.decode_b32("MZXW6===", "auto") to be "foo"
+    expect C.decode_b32("mzxw6===", "auto") to be "foo"
     expect C.decode_b32_bytes("AD7Q") to be [0, 255]
-    expect C.decode_b32hex("CPNMU===") to be "foo"
+    expect C.decode_b32hex("CPNMU===", "auto") to be "foo"
     expect C.decode_b32hex_bytes("03VG") to be [0, 255]
     expect cbc_rq2_raises(to
-        C.decode_b32("A=======")
+        C.decode_b32("A=======", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_b32("W0======")
+        C.decode_b32("W0======", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_b32("MZXW6==")
+        C.decode_b32("MZXW6==", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_b32_bytes("A=======")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_b32hex("W0======")
+        C.decode_b32hex("W0======", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_b32hex("CPNMU====")
+        C.decode_b32hex("CPNMU====", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_b32hex_bytes("W0======")
@@ -246,10 +246,10 @@ test "requeue2: long-form Base32 family and validator agreement"
     expect C.encode_base32hex([0, 255]) to be "03VG===="
     expect C.encode_base32hex([0, 255], "none") to be "03VG"
     expect C.encode_base32hex_padded([0, 255]) to be "03VG===="
-    expect C.decode_base32("MZXW6===") to be "foo"
+    expect C.decode_base32("MZXW6===", "auto") to be "foo"
     expect C.decode_base32("mzxw6===", "string") to be "foo"
     expect C.decode_base32_bytes("AD7Q") to be [0, 255]
-    expect C.decode_base32hex("CPNMU===") to be "foo"
+    expect C.decode_base32hex("CPNMU===", "auto") to be "foo"
     expect C.decode_base32hex_bytes("03VG") to be [0, 255]
     expect C.is_valid_b32("MZXW6===") to be yes
     expect C.is_valid_b32("A=======") to be no
@@ -262,13 +262,13 @@ test "requeue2: long-form Base32 family and validator agreement"
     expect C.is_valid_base32hex("CPNMU===") to be yes
     expect C.is_valid_base32hex("W0======") to be no
     expect cbc_rq2_raises(to
-        C.decode_base32("A=======")
+        C.decode_base32("A=======", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_base32_bytes("A=======")
     end) to be yes
     expect cbc_rq2_raises(to
-        C.decode_base32hex("W0======")
+        C.decode_base32hex("W0======", "auto")
     end) to be yes
     expect cbc_rq2_raises(to
         C.decode_base32hex_bytes("W0======")

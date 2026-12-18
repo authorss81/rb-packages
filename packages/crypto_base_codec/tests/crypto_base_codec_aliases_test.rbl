@@ -15,14 +15,14 @@ test "aliases: Base16 and hex byte helpers match the canonical API"
     expect C.encode_base16([0, 15, 255]) to be "000fff"
     expect C.encode_base16([0, 15, 255], "uppercase") to be "000FFF"
     expect C.encode_base16("café") to be "636166c3a9"
-    expect C.decode_b16("") to be ""
-    expect C.decode_b16("616263") to be "abc"
-    expect C.decode_b16("DEADBEEF") to be [222, 173, 190, 239]
+    expect C.decode_b16("", "auto") to be ""
+    expect C.decode_b16("616263", "auto") to be "abc"
+    expect C.decode_b16("DEADBEEF", "auto") to be [222, 173, 190, 239]
     expect C.decode_b16("DEADBEEF", "bytes") to be [222, 173, 190, 239]
     expect C.decode_b16_bytes("DEADBEEF") to be [222, 173, 190, 239]
     expect C.decode_b16_bytes("00ff") to be [0, 255]
     expect C.decode_b16("616263", "text") to be "abc"
-    expect C.decode_base16("616263") to be "abc"
+    expect C.decode_base16("616263", "auto") to be "abc"
     expect C.decode_base16("616263", "bytes") to be [97, 98, 99]
     expect C.decode_hex_bytes("00ff") to be [0, 255]
     expect C.decode_hex_bytes("") to be []
@@ -51,10 +51,10 @@ test "aliases: Base16 and hex helpers share malformed-input failures"
         give back no
     end
     expect cbc_a_raises(to
-        C.decode_b16("abc")
+        C.decode_b16("abc", "auto")
     end) to be yes
     expect cbc_a_raises(to
-        C.decode_base16("0x12")
+        C.decode_base16("0x12", "auto")
     end) to be yes
     expect cbc_a_raises(to
         C.decode_b16_bytes("zz")
@@ -66,10 +66,10 @@ test "aliases: Base16 and hex helpers share malformed-input failures"
         C.decode_b16("ff", "text")
     end) to be yes
     expect cbc_a_raises(to
-        C.decode_b16(42)
+        C.decode_b16(42, "auto")
     end) to be yes
     expect cbc_a_raises(to
-        C.decode_base16(nothing)
+        C.decode_base16(nothing, "auto")
     end) to be yes
     expect cbc_a_raises(to
         C.encode_b16([-1])

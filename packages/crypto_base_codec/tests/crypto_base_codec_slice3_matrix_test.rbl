@@ -8,11 +8,11 @@ test "slice3: explicit nothing options preserve codec defaults"
     expect C.encode_b64url("f", nothing) to be "Zg"
     expect C.encode_b32("f", nothing) to be "MY======"
     expect C.encode_b32hex("f", nothing) to be "CO======"
-    expect C.decode_hex("66", nothing) to be "f"
-    expect C.decode_b64("Zg==", nothing) to be "f"
-    expect C.decode_b64url("Zg", nothing) to be "f"
-    expect C.decode_b32("MY======", nothing) to be "f"
-    expect C.decode_b32hex("CO======", nothing) to be "f"
+    expect C.decode_hex("66", nothing) to be [102]
+    expect C.decode_b64("Zg==", nothing) to be [102]
+    expect C.decode_b64url("Zg", nothing) to be [102]
+    expect C.decode_b32("MY======", nothing) to be [102]
+    expect C.decode_b32hex("CO======", nothing) to be [102]
     expect C.decode_hex_bytes("00") to be [0]
     expect C.decode_b64_bytes("AA==") to be [0]
     expect C.decode_b64url_bytes("AA") to be [0]
@@ -32,18 +32,18 @@ test "slice3: mixed case and padded option spellings are normalized"
     expect C.encode_b32("f", "  Off  ") to be "MY"
     expect C.encode_b32hex("f", "  On  ") to be "CO======"
     expect C.decode_hex("aBcDeF", "bytes") to be [171, 205, 239]
-    expect C.decode_hex("aBcDeF") to be [171, 205, 239]
+    expect C.decode_hex("aBcDeF", "auto") to be [171, 205, 239]
     expect C.encode_hex(C.decode_hex("aBcDeF", "bytes")) to be "abcdef"
 end
 test "slice3: mixed-case Base32 and Base32hex re-encode canonically"
     import crypto_base_codec to C
-    expect C.decode_b32("mZxW6yTbOi") to be "foobar"
-    expect C.decode_b32("mzxw6ytboi") to be "foobar"
-    expect C.decode_b32("MZXW6YTBOI") to be "foobar"
+    expect C.decode_b32("mZxW6yTbOi", "auto") to be "foobar"
+    expect C.decode_b32("mzxw6ytboi", "auto") to be "foobar"
+    expect C.decode_b32("MZXW6YTBOI", "auto") to be "foobar"
     expect C.encode_b32(C.decode_b32_bytes("mZxW6yTbOi")) to be "MZXW6YTBOI======"
-    expect C.decode_b32hex("cPnMuOj1e8") to be "foobar"
-    expect C.decode_b32hex("cpnmuoj1e8") to be "foobar"
-    expect C.decode_b32hex("CPNMUOJ1E8") to be "foobar"
+    expect C.decode_b32hex("cPnMuOj1e8", "auto") to be "foobar"
+    expect C.decode_b32hex("cpnmuoj1e8", "auto") to be "foobar"
+    expect C.decode_b32hex("CPNMUOJ1E8", "auto") to be "foobar"
     expect C.encode_b32hex(C.decode_b32hex_bytes("cPnMuOj1e8")) to be "CPNMUOJ1E8======"
     expect C.is_valid_b32("mZxW6yTbOi") to be yes
     expect C.is_valid_b32hex("cPnMuOj1e8") to be yes

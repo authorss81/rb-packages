@@ -38,10 +38,10 @@ test "edge: unpadded length alignment is exact for Base64 and Base64url"
         set expected to cbc_e_zeros(math.floor(n * 6 / 8))
         if remainder is 1 then
             expect cbc_e_raises(to
-                C.decode_b64(body)
+                C.decode_b64(body, "auto")
             end) to be yes
             expect cbc_e_raises(to
-                C.decode_b64url(body)
+                C.decode_b64url(body, "auto")
             end) to be yes
             expect C.is_valid_b64(body) to be no
             expect C.is_valid_b64url(body) to be no
@@ -57,15 +57,15 @@ test "edge: unpadded length alignment is exact for Base64 and Base64url"
                 expect C.decode_b64url(padded, "bytes") to be expected
                 if needed > 1 then
                     expect cbc_e_raises(to
-                        C.decode_b64(body + cbc_e_repeat("=", needed - 1))
+                        C.decode_b64(body + cbc_e_repeat("=", needed - 1), "auto")
                     end) to be yes
                 end
                 expect cbc_e_raises(to
-                    C.decode_b64(body + cbc_e_repeat("=", needed + 1))
+                    C.decode_b64(body + cbc_e_repeat("=", needed + 1), "auto")
                 end) to be yes
             else
                 expect cbc_e_raises(to
-                    C.decode_b64(body + "=")
+                    C.decode_b64(body + "=", "auto")
                 end) to be yes
             end
         end
@@ -107,7 +107,7 @@ test "edge: unpadded length alignment is exact for Base32"
         set expected to cbc_e_zeros(math.floor(n * 5 / 8))
         if remainder is 1 or remainder is 3 or remainder is 6 then
             expect cbc_e_raises(to
-                C.decode_b32(body)
+                C.decode_b32(body, "auto")
             end) to be yes
             expect C.is_valid_b32(body) to be no
         else
@@ -119,15 +119,15 @@ test "edge: unpadded length alignment is exact for Base32"
                 expect C.decode_b32(padded, "bytes") to be expected
                 if needed > 1 then
                     expect cbc_e_raises(to
-                        C.decode_b32(body + cbc_e_repeat("=", needed - 1))
+                        C.decode_b32(body + cbc_e_repeat("=", needed - 1), "auto")
                     end) to be yes
                 end
                 expect cbc_e_raises(to
-                    C.decode_b32(body + cbc_e_repeat("=", needed + 1))
+                    C.decode_b32(body + cbc_e_repeat("=", needed + 1), "auto")
                 end) to be yes
             else
                 expect cbc_e_raises(to
-                    C.decode_b32(body + "=")
+                    C.decode_b32(body + "=", "auto")
                 end) to be yes
             end
         end
@@ -169,7 +169,7 @@ test "edge: unpadded length alignment is exact for Base32hex"
         set expected to cbc_e_zeros(math.floor(n * 5 / 8))
         if remainder is 1 or remainder is 3 or remainder is 6 then
             expect cbc_e_raises(to
-                C.decode_b32hex(body)
+                C.decode_b32hex(body, "auto")
             end) to be yes
             expect C.is_valid_b32hex(body) to be no
         else
@@ -181,15 +181,15 @@ test "edge: unpadded length alignment is exact for Base32hex"
                 expect C.decode_b32hex(padded, "bytes") to be expected
                 if needed > 1 then
                     expect cbc_e_raises(to
-                        C.decode_b32hex(body + cbc_e_repeat("=", needed - 1))
+                        C.decode_b32hex(body + cbc_e_repeat("=", needed - 1), "auto")
                     end) to be yes
                 end
                 expect cbc_e_raises(to
-                    C.decode_b32hex(body + cbc_e_repeat("=", needed + 1))
+                    C.decode_b32hex(body + cbc_e_repeat("=", needed + 1), "auto")
                 end) to be yes
             else
                 expect cbc_e_raises(to
-                    C.decode_b32hex(body + "=")
+                    C.decode_b32hex(body + "=", "auto")
                 end) to be yes
             end
         end
@@ -217,19 +217,19 @@ test "edge: hexadecimal parity and digit strictness matrix"
         else
             expect C.is_valid_hex(body) to be no
             expect cbc_e_raises(to
-                C.decode_hex(body)
+                C.decode_hex(body, "auto")
             end) to be yes
         end
         set n to n + 1
     end
     expect cbc_e_raises(to
-        C.decode_hex("0g")
+        C.decode_hex("0g", "auto")
     end) to be yes
     expect cbc_e_raises(to
-        C.decode_hex("g0")
+        C.decode_hex("g0", "auto")
     end) to be yes
     expect cbc_e_raises(to
-        C.decode_hex("0x")
+        C.decode_hex("0x", "auto")
     end) to be yes
     expect C.is_valid_hex("0g") to be no
     expect C.is_valid_hex("g0") to be no
@@ -296,7 +296,7 @@ test "edge: option length limits and trimmed spellings are enforced"
     expect C.encode_b64url("f", no) to be "Zg"
     expect C.encode_hex([255], yes) to be "FF"
     expect C.encode_hex([255], no) to be "ff"
-    expect C.decode_b64url("Zg", nothing) to be "f"
+    expect C.decode_b64url("Zg", nothing) to be [102]
     expect C.encode_b64url("f", nothing) to be "Zg"
     expect C.encode_hex([255], nothing) to be "ff"
 end
@@ -306,7 +306,7 @@ test "edge: control and NUL bytes survive byte-preserving codecs"
     set hex to C.encode_hex(data)
     expect hex to be "0001090a0d1f7f80ff"
     expect C.decode_hex(hex, "bytes") to be data
-    expect C.decode_hex(hex) to be data
+    expect C.decode_hex(hex, "auto") to be data
     expect C.decode_b64(C.encode_b64(data), "bytes") to be data
     expect C.decode_b64(C.encode_b64(data, no), "bytes") to be data
     expect C.decode_b64url(C.encode_b64url(data), "bytes") to be data
@@ -317,11 +317,11 @@ test "edge: control and NUL bytes survive byte-preserving codecs"
     expect C.decode_b32hex(C.encode_b32hex(data, no), "bytes") to be data
     set nul to bytes.text([0])
     expect length(nul) to be 1
-    expect C.decode_hex(C.encode_hex(nul)) to be nul
-    expect C.decode_b64(C.encode_b64(nul)) to be nul
-    expect C.decode_b64url(C.encode_b64url(nul)) to be nul
-    expect C.decode_b32(C.encode_b32(nul)) to be nul
-    expect C.decode_b32hex(C.encode_b32hex(nul)) to be nul
+    expect C.decode_hex(C.encode_hex(nul), "auto") to be nul
+    expect C.decode_b64(C.encode_b64(nul), "auto") to be nul
+    expect C.decode_b64url(C.encode_b64url(nul), "auto") to be nul
+    expect C.decode_b32(C.encode_b32(nul), "auto") to be nul
+    expect C.decode_b32hex(C.encode_b32hex(nul), "auto") to be nul
     expect C.is_valid_hex("00\n") to be no
     expect C.is_valid_b64("Zg==\r") to be no
     expect C.is_valid_b64url("Zg==\t") to be no

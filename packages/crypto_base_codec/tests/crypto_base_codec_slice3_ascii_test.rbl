@@ -23,19 +23,19 @@ test "ascii: every single ASCII character is rejected by every codec"
         expect C.is_valid_b32(character) to be no
         expect C.is_valid_b32hex(character) to be no
         expect cbc_ascii_raises(to
-            C.decode_hex(character)
+            C.decode_hex(character, "auto")
         end) to be yes
         expect cbc_ascii_raises(to
-            C.decode_b64(character)
+            C.decode_b64(character, "auto")
         end) to be yes
         expect cbc_ascii_raises(to
-            C.decode_b64url(character)
+            C.decode_b64url(character, "auto")
         end) to be yes
         expect cbc_ascii_raises(to
-            C.decode_b32(character)
+            C.decode_b32(character, "auto")
         end) to be yes
         expect cbc_ascii_raises(to
-            C.decode_b32hex(character)
+            C.decode_b32hex(character, "auto")
         end) to be yes
         set code to code + 1
     end
@@ -70,35 +70,35 @@ test "ascii: foreign characters are rejected inside valid-length bodies"
             set probe to cbc_ascii_replace(b64_body, 1, character)
             expect C.is_valid_b64(probe) to be no
             expect cbc_ascii_raises(to
-                C.decode_b64(probe)
+                C.decode_b64(probe, "auto")
             end) to be yes
         end
         if text.index_of(b64url_alphabet, character) is nothing then
             set probe to cbc_ascii_replace(b64url_body, 1, character)
             expect C.is_valid_b64url(probe) to be no
             expect cbc_ascii_raises(to
-                C.decode_b64url(probe)
+                C.decode_b64url(probe, "auto")
             end) to be yes
         end
         if text.index_of(b32_alphabet, character) is nothing then
             set probe to cbc_ascii_replace(b32_body, 1, character)
             expect C.is_valid_b32(probe) to be no
             expect cbc_ascii_raises(to
-                C.decode_b32(probe)
+                C.decode_b32(probe, "auto")
             end) to be yes
         end
         if text.index_of(b32hex_alphabet, character) is nothing then
             set probe to cbc_ascii_replace(b32hex_body, 1, character)
             expect C.is_valid_b32hex(probe) to be no
             expect cbc_ascii_raises(to
-                C.decode_b32hex(probe)
+                C.decode_b32hex(probe, "auto")
             end) to be yes
         end
         if text.index_of(hex_alphabet, character) is nothing then
             set probe to cbc_ascii_replace(hex_body, 1, character)
             expect C.is_valid_hex(probe) to be no
             expect cbc_ascii_raises(to
-                C.decode_hex(probe)
+                C.decode_hex(probe, "auto")
             end) to be yes
         end
         set code to code + 1

@@ -49,25 +49,25 @@ test "slice3-final: decoders reject non-text inputs"
         give back no
     end
     expect cbc_sf_raises(to
-        C.decode_hex(123)
+        C.decode_hex(123, "auto")
     end) to be yes
     expect cbc_sf_raises(to
-        C.decode_hex(nothing)
+        C.decode_hex(nothing, "auto")
     end) to be yes
     expect cbc_sf_raises(to
-        C.decode_hex(yes)
+        C.decode_hex(yes, "auto")
     end) to be yes
     expect cbc_sf_raises(to
-        C.decode_b64(123)
+        C.decode_b64(123, "auto")
     end) to be yes
     expect cbc_sf_raises(to
-        C.decode_b64url(nothing)
+        C.decode_b64url(nothing, "auto")
     end) to be yes
     expect cbc_sf_raises(to
-        C.decode_b32([77])
+        C.decode_b32([77], "auto")
     end) to be yes
     expect cbc_sf_raises(to
-        C.decode_b32hex(no)
+        C.decode_b32hex(no, "auto")
     end) to be yes
 end
 test "slice3-final: whitespace and control chars are rejected"
@@ -76,7 +76,7 @@ test "slice3-final: whitespace and control chars are rejected"
     for each item in bad_hex
         set caught to no
         try
-            C.decode_hex(item)
+            C.decode_hex(item, "auto")
         catch problem
             set caught to yes
         end
@@ -91,21 +91,21 @@ test "slice3-final: whitespace and control chars are rejected"
     expect C.is_valid_b32hex("CPNM U===") to be no
     set caught to no
     try
-        C.decode_b64("Zm 9v")
+        C.decode_b64("Zm 9v", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url("Zm9v\n")
+        C.decode_b64url("Zm9v\n", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("MZXW6===\n")
+        C.decode_b32("MZXW6===\n", "auto")
     catch problem
         set caught to yes
     end
@@ -121,28 +121,28 @@ test "slice3-final: alphabets are not cross-accepted"
     expect C.is_valid_hex("ZZ") to be no
     set caught to no
     try
-        C.decode_b64("-_8=")
+        C.decode_b64("-_8=", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b64url("+/8=")
+        C.decode_b64url("+/8=", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32("890=====")
+        C.decode_b32("890=====", "auto")
     catch problem
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        C.decode_b32hex("WXYZ====")
+        C.decode_b32hex("WXYZ====", "auto")
     catch problem
         set caught to yes
     end

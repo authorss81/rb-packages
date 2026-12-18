@@ -14,14 +14,14 @@ test "compliance: hexadecimal nibble boundaries, modes, and aliases"
     expect C.encode_b16([15]) to be "0f"
     expect C.encode_b16([16], "uppercase") to be "10"
     expect C.encode_base16([16]) to be "10"
-    expect C.decode_hex("aB") to be [171]
+    expect C.decode_hex("aB", "auto") to be [171]
     expect C.decode_hex("0F", " BYTES ") to be [15]
     expect C.decode_hex_bytes("0A") to be [10]
-    expect C.decode_b16("aB") to be [171]
+    expect C.decode_b16("aB", "auto") to be [171]
     expect C.decode_b16_bytes("0a") to be [10]
-    expect C.decode_hex("0A") to be "\n"
+    expect C.decode_hex("0A", "auto") to be "\n"
     expect C.decode_hex("0A", "bytes") to be [10]
-    expect C.decode_base16("0A") to be "\n"
+    expect C.decode_base16("0A", "auto") to be "\n"
     expect C.decode_base16_bytes("0a") to be [10]
     expect C.is_valid_hex("0A") to be yes
     expect C.is_valid_hex("0aBB") to be yes
@@ -44,17 +44,17 @@ test "compliance: base64 zero-byte and padding-length boundaries"
     expect C.encode_base64([0]) to be "AA=="
     expect C.encode_base64url([0]) to be "AA"
     set nul to bytes.text([0])
-    expect C.decode_b64("AA==") to be nul
-    expect C.decode_b64("AAA=") to be nul + nul
-    expect C.decode_b64("AAAA") to be nul + nul + nul
-    expect C.decode_b64("AA") to be nul
+    expect C.decode_b64("AA==", "auto") to be nul
+    expect C.decode_b64("AAA=", "auto") to be nul + nul
+    expect C.decode_b64("AAAA", "auto") to be nul + nul + nul
+    expect C.decode_b64("AA", "auto") to be nul
     expect C.decode_b64("AA==", "bytes") to be [0]
     expect C.decode_b64_bytes("AAA=") to be [0, 0]
-    expect C.decode_b64url("AA==") to be nul
-    expect C.decode_b64url("AAA=") to be nul + nul
+    expect C.decode_b64url("AA==", "auto") to be nul
+    expect C.decode_b64url("AAA=", "auto") to be nul + nul
     expect C.decode_b64url_bytes("AA") to be [0]
-    expect C.decode_base64("AA==") to be nul
-    expect C.decode_base64url("AA") to be nul
+    expect C.decode_base64("AA==", "auto") to be nul
+    expect C.decode_base64url("AA", "auto") to be nul
     expect C.is_valid_b64("AAAA") to be yes
     expect C.is_valid_b64url("AA") to be yes
     expect C.is_valid_b64("AB==") to be no
@@ -71,10 +71,10 @@ test "compliance: base64 zero-byte and padding-length boundaries"
         give back no
     end
     expect cbc_cc_raises(to
-        C.decode_b64("A")
+        C.decode_b64("A", "auto")
     end) to be yes
     expect cbc_cc_raises(to
-        C.decode_b64url("A")
+        C.decode_b64url("A", "auto")
     end) to be yes
     expect cbc_cc_raises(to
         C.decode_b64_bytes("A")
@@ -83,10 +83,10 @@ test "compliance: base64 zero-byte and padding-length boundaries"
         C.decode_b64url_bytes("A")
     end) to be yes
     expect cbc_cc_raises(to
-        C.decode_b64("AA=A")
+        C.decode_b64("AA=A", "auto")
     end) to be yes
     expect cbc_cc_raises(to
-        C.decode_b64url("AA=A")
+        C.decode_b64url("AA=A", "auto")
     end) to be yes
 end
 test "compliance: base32 and base32hex zero-byte and padding boundaries"
@@ -102,16 +102,16 @@ test "compliance: base32 and base32hex zero-byte and padding boundaries"
     expect C.encode_base32([0]) to be "AA======"
     expect C.encode_base32hex([0]) to be "00======"
     set nul to bytes.text([0])
-    expect C.decode_b32("AA======") to be nul
-    expect C.decode_b32("AA") to be nul
+    expect C.decode_b32("AA======", "auto") to be nul
+    expect C.decode_b32("AA", "auto") to be nul
     expect C.decode_b32("AA======", "bytes") to be [0]
     expect C.decode_b32_bytes("AA======") to be [0]
-    expect C.decode_b32hex("00======") to be nul
-    expect C.decode_b32hex("00") to be nul
+    expect C.decode_b32hex("00======", "auto") to be nul
+    expect C.decode_b32hex("00", "auto") to be nul
     expect C.decode_b32hex("00======", "bytes") to be [0]
     expect C.decode_b32hex_bytes("00======") to be [0]
-    expect C.decode_base32("AA") to be nul
-    expect C.decode_base32hex("00") to be nul
+    expect C.decode_base32("AA", "auto") to be nul
+    expect C.decode_base32hex("00", "auto") to be nul
     expect C.is_valid_b32("AA======") to be yes
     expect C.is_valid_b32hex("00") to be yes
     expect C.is_valid_base32("AA======") to be yes
@@ -128,13 +128,13 @@ test "compliance: base32 and base32hex zero-byte and padding boundaries"
         give back no
     end
     expect cbc_cb_raises(to
-        C.decode_b32("AA=====")
+        C.decode_b32("AA=====", "auto")
     end) to be yes
     expect cbc_cb_raises(to
-        C.decode_b32("AA=======")
+        C.decode_b32("AA=======", "auto")
     end) to be yes
     expect cbc_cb_raises(to
-        C.decode_b32hex("0")
+        C.decode_b32hex("0", "auto")
     end) to be yes
     expect cbc_cb_raises(to
         C.decode_b32hex_bytes("00=====")

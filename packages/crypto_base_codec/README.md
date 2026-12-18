@@ -38,15 +38,17 @@ expect C.encode_b64url([251, 255]) to be "-_8"
 
 ### `decode_b64url(value, mode)`
 
-Decodes padded or unpadded Base64url text. The result is text when the decoded
-bytes are valid UTF-8, otherwise a list of byte values. Pass `"text"` or
-`"bytes"` as the optional second argument to require one exact output kind.
+Decodes padded or unpadded Base64url text. The result is always a list of byte
+values by default. Pass `"text"` as the optional second argument to require
+valid UTF-8 text, or `"auto"` for the legacy behavior that returns text for
+valid UTF-8 and bytes otherwise.
 
 ```redblue
 expect C.decode_b64url("Zg") to be "f"
 expect C.decode_b64url("Zg==") to be "f"
 expect C.decode_b64url("Zm9vYmFy") to be "foobar"
 expect C.decode_b64url("__4") to be [255, 254]
+expect C.decode_b64url("Zg", "text") to be "f"
 expect C.decode_b64url("aGVsbG8", "bytes") to be [104, 101, 108, 108, 111]
 ```
 
@@ -67,13 +69,13 @@ expect C.encode_hex("café") to be "636166c3a9"
 ### `decode_hex(value, mode)`
 
 Decodes an even number of hexadecimal digits, accepting either letter case.
-The result is text for valid UTF-8 bytes, otherwise a byte list. Pass `"text"`
-or `"bytes"` to require one exact output kind.
+The result is a byte list by default. Pass `"text"` to require valid UTF-8, or
+`"auto"` for the legacy text-when-UTF-8 behavior.
 
 ```redblue
-expect C.decode_hex("616263") to be "abc"
+expect C.decode_hex("616263") to be [97, 98, 99]
 expect C.decode_hex("DEADBEEF") to be [222, 173, 190, 239]
-expect C.decode_hex("616263", "bytes") to be [97, 98, 99]
+expect C.decode_hex("616263", "text") to be "abc"
 expect C.decode_hex_bytes("616263") to be [97, 98, 99]
 ```
 
@@ -128,9 +130,12 @@ expect C.decode_b32hex("cpnmuoj1e8") to be "foobar"
 ### Validators
 
 `is_valid_hex`, `is_valid_b64url`, `is_valid_b64`, `is_valid_b32`, and
-`is_valid_b32hex` answer `yes` or `no` without raising for bad input. The
-aliases `is_valid_base16`, `is_valid_base64url`, `is_valid_base64`,
-`is_valid_base32`, and `is_valid_base32hex` behave identically.
+`is_valid_b32hex` answer `yes` or `no` without raising for bad input. They are
+validation-only and do not allocate decoded output. Each accepts an optional
+strict flag (`yes`, `"strict"`, `"canonical"`, or `{strict: yes}`) to require
+canonical padding and letter case. The aliases `is_valid_base16`,
+`is_valid_base64url`, `is_valid_base64`, `is_valid_base32`, and
+`is_valid_base32hex` behave identically.
 
 ## Aliases
 
@@ -148,7 +153,7 @@ validators are aliases too. The always-padded `encode_base64url_padded`,
 `decode_base64url_bytes`, `decode_base64_bytes`, `decode_base32_bytes`, and
 `decode_base32hex_bytes` always return byte lists.
 
-## Padding and style options
+## Padding, style, and strict canonical options
 
 The optional `pad` argument accepts `yes`/`no`, `"true"`/`"false"`,
 `"on"`/`"off"`, `"pad"`/`"padded"`, `"standard"`, `"raw"`, `"unpadded"`,
@@ -157,14 +162,25 @@ catchable error. The optional hex `style` argument accepts `yes`/`no`,
 `"upper"`/`"uppercase"`, `"lower"`/`"lowercase"`, `"true"`/`"false"`, and
 `"on"`/`"off"`.
 
+Decoders accept an optional trailing strict argument (`yes`, `"strict"`,
+`"canonical"`, `"lenient"`, or `{strict: yes}`), and the output mode may combine
+tokens with commas, such as `"bytes,canonical"` or `"text,strict"`. Strict
+mode requires canonical padding for the codec (padded for Base64, Base32, and
+Base32hex; unpadded for Base64url), canonical uppercase Base32/Base32hex
+letters, and canonical lowercase hexadecimal digits. The `decode_*_bytes`
+helpers also accept the optional strict flag.
+
 ## Behaviour and edge cases
 
 - URL-safe encoding emits `-` and `_`; standard Base64 emits `+` and `/`.
 - Base64url and Base64 decoders reject the other codec's alphabet characters.
 - Base32 and Base32hex decoding is case-insensitive.
-- Decoding and validation are ASCII-strict. Case folding is applied only to
+- Decoders return bytes by default. `"text"` requires valid UTF-8, and
+  `"auto"` preserves the legacy content-dependent behavior.
+- Validation and decoding are ASCII-strict. Case folding is applied only to
   ASCII letters, so non-ASCII lookalikes such as U+212A KELVIN SIGN or
   fullwidth letters are rejected instead of being folded to an ASCII symbol.
+  Strict mode additionally rejects non-canonical letter case and padding.
 - Encoders accept at most 1,000,000 input bytes. Decoders accept at most
   3,000,000 encoded characters and produce at most 1,000,000 decoded bytes.
   Oversized input is rejected: validators answer `no`, decoders raise.
@@ -176,8 +192,12 @@ catchable error. The optional hex `style` argument accepts `yes`/`no`,
   and non-text decoder input raise a catchable Redblue runtime error.
 - Encoders reject byte lists containing negative, fractional, out-of-range, or
   non-number values.
-- Binary output is preserved: decoders return a byte list when the bytes are
-  not valid UTF-8, and the `bytes` mode always does.
+- Binary output is preserved: decoders return a byte list by default, `bytes`
+  mode always does, and `auto` returns text only for valid UTF-8.
+- Invalid input raises a catchable runtime error independent of assertion
+  configuration; validation-only helpers never allocate decoded output.
+- Exact 1,000,000-byte inputs and the 500,000-unit internal chunk seams are
+  covered by slice 4 boundary and corruption tests.
 - All arithmetic and bit packing are pure Redblue. No bitwise operators are
   required; division, modulo, and powers of two are used instead.
 
@@ -206,6 +226,8 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_ascii_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_trailing_bits_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_unicode_totality_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_hardening_edge_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice4_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -257,4 +279,12 @@ case folding, and Unicode-lookalike/NUL rejection. The slice3 Unicode totality
 file rejects non-ASCII whitespace and format characters across every decoder and
 validator, round-trips every UTF-8 scalar boundary through every codec and alias,
 proves encoder output is ASCII-only, and rejects control or format characters
-embedded in padding, style, and output-mode options.
+embedded in padding, style, and output-mode options. The hardening edge file
+adds a fresh edge/failure assertion for every public function, including
+malformed padding, invalid options, non-text inputs, invalid UTF-8 text-mode
+failures, and input-immutability/fresh-output checks across all codecs and
+aliases. The slice 4 file pins the bytes-default output contract, explicit `auto`
+legacy mode, strict canonical mode and validators, fail-closed error paths,
+500k chunk seams, exact 1M acceptance/rejection boundaries, and input/output
+mutation safety. The README examples were updated for the bytes-default
+contract while `auto` keeps the previous behavior available.

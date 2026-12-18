@@ -44,10 +44,10 @@ test "requeue3: hexadecimal and Base16 entry points"
         C.decode_hex("aBc", "bytes")
     end) to be yes
     expect cbc_rq3_raises(to
-        C.decode_b16("gg")
+        C.decode_b16("gg", "auto")
     end) to be yes
     expect cbc_rq3_raises(to
-        C.decode_base16("0x12")
+        C.decode_base16("0x12", "auto")
     end) to be yes
     expect cbc_rq3_raises(to
         C.decode_hex_bytes("abc")
@@ -183,7 +183,7 @@ test "requeue3: standard Base64 entry points"
         C.decode_base64_bytes("!")
     end) to be yes
     expect cbc_rq3_raises(to
-        C.decode_b64("AQID=")
+        C.decode_b64("AQID=", "auto")
     end) to be yes
 end
 test "requeue3: Base32 entry points"

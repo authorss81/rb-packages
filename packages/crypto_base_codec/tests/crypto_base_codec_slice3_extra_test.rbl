@@ -203,10 +203,10 @@ test "slice3: NUL and control bytes round trip as binary"
 end
 test "slice3: encoded text inputs round trip as UTF-8 bytes"
     import crypto_base_codec to C
-    expect C.decode_hex(C.encode_hex("hello")) to be "hello"
-    expect C.decode_b64(C.encode_b64("hello")) to be "hello"
-    expect C.decode_b64url(C.encode_b64url("hello")) to be "hello"
-    expect C.decode_b32(C.encode_b32("hello")) to be "hello"
-    expect C.decode_b32hex(C.encode_b32hex("hello")) to be "hello"
-    expect C.decode_hex(C.encode_hex("mañana café 😀")) to be "mañana café 😀"
+    expect C.decode_hex(C.encode_hex("hello"), "auto") to be "hello"
+    expect C.decode_b64(C.encode_b64("hello"), "auto") to be "hello"
+    expect C.decode_b64url(C.encode_b64url("hello"), "auto") to be "hello"
+    expect C.decode_b32(C.encode_b32("hello"), "auto") to be "hello"
+    expect C.decode_b32hex(C.encode_b32hex("hello"), "auto") to be "hello"
+    expect C.decode_hex(C.encode_hex("mañana café 😀"), "auto") to be "mañana café 😀"
 end

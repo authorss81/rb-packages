@@ -132,35 +132,35 @@ test "requeue: padding-only and misplaced padding is rejected everywhere"
     set bad_b64url to ["=", "====", "Z=g", "Zg==Zg", "Zg=Zg", "=Zg", "Zg==="]
     for each item in bad_b64url
         expect cbc_rq_raises(to
-            C.decode_b64url(item)
+            C.decode_b64url(item, "auto")
         end) to be yes
         expect C.is_valid_b64url(item) to be no
     end
     set bad_b64 to ["=", "==", "====", "Z=g=", "Zg==Zg", "Zm9v="]
     for each item in bad_b64
         expect cbc_rq_raises(to
-            C.decode_b64(item)
+            C.decode_b64(item, "auto")
         end) to be yes
         expect C.is_valid_b64(item) to be no
     end
     set bad_b32 to ["=", "========", "M=Y", "MY======Y", "MY=MY==="]
     for each item in bad_b32
         expect cbc_rq_raises(to
-            C.decode_b32(item)
+            C.decode_b32(item, "auto")
         end) to be yes
         expect C.is_valid_b32(item) to be no
     end
     set bad_b32hex to ["=", "========", "C=O", "CO======O", "CO=CO==="]
     for each item in bad_b32hex
         expect cbc_rq_raises(to
-            C.decode_b32hex(item)
+            C.decode_b32hex(item, "auto")
         end) to be yes
         expect C.is_valid_b32hex(item) to be no
     end
     set bad_hex to ["=", "==", "0=", "=0", "00=", "0 0"]
     for each item in bad_hex
         expect cbc_rq_raises(to
-            C.decode_hex(item)
+            C.decode_hex(item, "auto")
         end) to be yes
         expect C.is_valid_hex(item) to be no
     end
@@ -269,21 +269,21 @@ test "requeue: canonical trailing bits are enforced for mixed-case alphabets"
         end
         give back no
     end
-    expect C.decode_b64url("Zm8") to be "fo"
-    expect C.decode_b64("Zm8=") to be "fo"
-    expect C.decode_b32("MY") to be "f"
-    expect C.decode_b32hex("CO") to be "f"
+    expect C.decode_b64url("Zm8", "auto") to be "fo"
+    expect C.decode_b64("Zm8=", "auto") to be "fo"
+    expect C.decode_b32("MY", "auto") to be "f"
+    expect C.decode_b32hex("CO", "auto") to be "f"
     expect cbc_rq_raises(to
-        C.decode_b64url("Zm9")
+        C.decode_b64url("Zm9", "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b64("Zm9=")
+        C.decode_b64("Zm9=", "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b32("MZ")
+        C.decode_b32("MZ", "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b32hex("CP")
+        C.decode_b32hex("CP", "auto")
     end) to be yes
     expect C.is_valid_b64url("Zm9") to be no
     expect C.is_valid_b64("Zm9=") to be no
@@ -318,23 +318,23 @@ test "requeue: every codec round-trips single non-UTF-8 bytes"
         expect C.decode_base32hex_bytes(C.encode_base32hex(sample)) to be sample
         expect C.decode_base16_bytes(C.encode_base16(sample)) to be sample
     end
-    expect C.decode_hex("ff") to be [255]
-    expect C.decode_b64("/w==") to be [255]
-    expect C.decode_b64url("_w") to be [255]
-    expect C.decode_b32("74======") to be [255]
-    expect C.decode_b32hex("VS======") to be [255]
-    expect C.decode_b16("ff") to be [255]
+    expect C.decode_hex("ff", "auto") to be [255]
+    expect C.decode_b64("/w==", "auto") to be [255]
+    expect C.decode_b64url("_w", "auto") to be [255]
+    expect C.decode_b32("74======", "auto") to be [255]
+    expect C.decode_b32hex("VS======", "auto") to be [255]
+    expect C.decode_b16("ff", "auto") to be [255]
 end
 test "requeue: Base32 case folding and canonical re-encoding through aliases"
     import crypto_base_codec to C
-    expect C.decode_b32("mZxW6YtBoI") to be "foobar"
-    expect C.decode_base32("MZXW6YTBOI") to be "foobar"
-    expect C.decode_b32hex("cPnMuOj1E8") to be "foobar"
-    expect C.decode_base32hex("CPNMUOJ1E8") to be "foobar"
-    expect C.encode_b32(C.decode_b32("mzxw6ytboi")) to be "MZXW6YTBOI======"
-    expect C.encode_b32hex(C.decode_b32hex("cpnmuoj1e8")) to be "CPNMUOJ1E8======"
-    expect C.encode_base32(C.decode_base32("mzxw6ytboi")) to be "MZXW6YTBOI======"
-    expect C.encode_base32hex(C.decode_base32hex("cpnmuoj1e8")) to be "CPNMUOJ1E8======"
+    expect C.decode_b32("mZxW6YtBoI", "auto") to be "foobar"
+    expect C.decode_base32("MZXW6YTBOI", "auto") to be "foobar"
+    expect C.decode_b32hex("cPnMuOj1E8", "auto") to be "foobar"
+    expect C.decode_base32hex("CPNMUOJ1E8", "auto") to be "foobar"
+    expect C.encode_b32(C.decode_b32("mzxw6ytboi", "auto")) to be "MZXW6YTBOI======"
+    expect C.encode_b32hex(C.decode_b32hex("cpnmuoj1e8", "auto")) to be "CPNMUOJ1E8======"
+    expect C.encode_base32(C.decode_base32("mzxw6ytboi", "auto")) to be "MZXW6YTBOI======"
+    expect C.encode_base32hex(C.decode_base32hex("cpnmuoj1e8", "auto")) to be "CPNMUOJ1E8======"
     expect C.is_valid_b32("mZxW6YtBoI") to be yes
     expect C.is_valid_b32hex("cPnMuOj1E8") to be yes
     expect C.is_valid_base32("mZxW6YtBoI") to be yes
@@ -355,19 +355,19 @@ test "requeue: decoders reject Unicode lookalikes and embedded NUL everywhere"
     set kelvin to "\u212A"
     set fullwidth to "\uFF3A"
     expect cbc_rq_raises(to
-        C.decode_b64("Zm9v" + kelvin)
+        C.decode_b64("Zm9v" + kelvin, "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b64url(fullwidth + "Zg")
+        C.decode_b64url(fullwidth + "Zg", "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b32("MY" + fullwidth)
+        C.decode_b32("MY" + fullwidth, "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b32hex(kelvin + "CO")
+        C.decode_b32hex(kelvin + "CO", "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_hex("ff" + fullwidth)
+        C.decode_hex("ff" + fullwidth, "auto")
     end) to be yes
     expect C.is_valid_b64("Zm9v" + kelvin) to be no
     expect C.is_valid_b64url(fullwidth + "Zg") to be no
@@ -376,21 +376,21 @@ test "requeue: decoders reject Unicode lookalikes and embedded NUL everywhere"
     expect C.is_valid_hex("ff" + fullwidth) to be no
     set nul to bytes.text([0])
     expect cbc_rq_raises(to
-        C.decode_b64("Zm9v" + nul)
+        C.decode_b64("Zm9v" + nul, "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b64url("Zg" + nul)
+        C.decode_b64url("Zg" + nul, "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b32("MY" + nul)
+        C.decode_b32("MY" + nul, "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b32hex("CO" + nul)
+        C.decode_b32hex("CO" + nul, "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_hex("ff" + nul)
+        C.decode_hex("ff" + nul, "auto")
     end) to be yes
     expect cbc_rq_raises(to
-        C.decode_b16("ff" + nul)
+        C.decode_b16("ff" + nul, "auto")
     end) to be yes
 end
