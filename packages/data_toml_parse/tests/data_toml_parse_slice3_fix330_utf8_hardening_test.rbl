@@ -14,7 +14,7 @@ test "slice3 fix330 parse_toml rejects invalid unicode escapes and control bytes
     end
 end
 
-test "slice3 fix330 parse_toml rejects malformed utf8 byte sequences when surfaced as text errors"
+test "slice3 fix330 parse_toml enforces utf8 byte limits and accepts valid multibyte text"
     import data_toml_parse as T
     set bad_sequences to [[192, 128], [193, 191], [128], [191], [226, 130], [224, 128, 128], [237, 160, 128], [240, 128, 128, 128], [244, 144, 128, 128], [245, 128, 128, 128], [255]]
     for each sequence in bad_sequences
@@ -26,8 +26,28 @@ test "slice3 fix330 parse_toml rejects malformed utf8 byte sequences when surfac
         end
         expect rejected to be yes
     end
-    set ok to T.parse_toml("ok = \"caf\u00e9\"\n")
-    expect T.toml_get(ok, "ok") to be "caf\u00e9"
+    set ok to T.parse_toml("ok = \"caf\u00e9 \u4e16\u754c\"\n")
+    expect T.toml_get(ok, "ok") to be "caf\u00e9 \u4e16\u754c"
+    set emoji to bytes.text([240, 159, 152, 128])
+    set parts to []
+    set i to 0
+    while i < 270000
+        append("parts", emoji)
+        set i to i + 1
+    end
+    set oversized to "#" + text.join(parts, "") + "\n"
+    set rejected_bytes to no
+    set cause to ""
+    try
+        T.parse_toml(oversized)
+    catch error of Runtime failure
+        set rejected_bytes to yes
+        set cause to failure.message
+    end
+    expect rejected_bytes to be yes
+    expect contains(cause, "maximum supported size") to be yes
+    set recovered to T.parse_toml("after = \"\u00e9\"\n")
+    expect T.toml_get(recovered, "after") to be "\u00e9"
 end
 
 test "slice3 fix330 parse_toml recovers after invalid numeric and structural failures"

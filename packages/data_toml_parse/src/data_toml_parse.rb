@@ -53,6 +53,25 @@ module data_toml_parse
         set _dtp_active to no
     end
 
+    to _dtp_snapshot_state()
+        give back [_dtp_source, _dtp_chars, _dtp_pos, _dtp_total, _dtp_out_lines, _dtp_build_size, _dtp_out_size, _dtp_active]
+    end
+
+    to _dtp_restore_state(snapshot)
+        if snapshot is nothing then
+            give back nothing
+        end
+        set _dtp_source to snapshot[0]
+        set _dtp_chars to snapshot[1]
+        set _dtp_pos to snapshot[2]
+        set _dtp_total to snapshot[3]
+        set _dtp_out_lines to snapshot[4]
+        set _dtp_build_size to snapshot[5]
+        set _dtp_out_size to snapshot[6]
+        set _dtp_active to snapshot[7]
+        give back nothing
+    end
+
     to _dtp_fail(reason)
         set fail_location to _dtp_location()
         _dtp_reset_state()
@@ -403,6 +422,9 @@ module data_toml_parse
     end
 
     to _dtp_get_path_mode(container, path, text_index)
+        if length(path) is greater than DTP_MAX_DEPTH + 1 then
+            _dtp_fail("TOML path exceeds maximum depth")
+        end
         set gp_current to container
         set gp_index to 0
         while gp_index is less than length(path)
@@ -607,7 +629,7 @@ module data_toml_parse
                 _dtp_fail("table header reuses an existing value key")
             else if is_list(et_existing) then
                 set et_list_key to _dtp_table_instance_key(container, et_prefix)
-                if not contains(array_tables, et_list_key) then
+                if not _dtp_set_has(array_tables, et_list_key) then
                     _dtp_fail("a table header cannot extend a static array")
                 end
                 if et_depth is length(path) - 1 and allow_array is not yes then
@@ -695,17 +717,32 @@ module data_toml_parse
         give back tik_keys[length(tik_keys) - 1]
     end
 
-    to _dtp_add_unique(items, value)
-        if not contains(items, value) then
-            append("items", value)
+    to _dtp_new_set()
+        give back collections.defaultdict(no)
+    end
+
+    to _dtp_set_has(items, value)
+        if items is nothing then
+            give back no
         end
-        give back items
+        give back collections.get(items, value).value is yes
+    end
+
+    to _dtp_add_unique(items, value)
+        set au_set to items
+        if au_set is nothing then
+            set au_set to _dtp_new_set()
+        end
+        if not _dtp_set_has(au_set, value) then
+            set au_set to collections.put(au_set, value, yes)
+        end
+        give back au_set
     end
 
     to _dtp_path_in_namespaces(root, path, namespace_keys)
         set pn_keys to _dtp_prefix_keys(root, path)
         for each pn_key in pn_keys
-            if contains(namespace_keys, pn_key) then
+            if _dtp_set_has(namespace_keys, pn_key) then
                 give back yes
             end
         end
@@ -2019,7 +2056,7 @@ module data_toml_parse
                             _dtp_fail("maximum TOML nesting depth exceeded")
                         end
                         _dtp_advance(1)
-                        set vp_stack to collections.push_right(vp_stack, {kind: "inline", items: [], table: _dtp_new_builder(), path: [], depth: vp_container_depth, immutable: []})
+                        set vp_stack to collections.push_right(vp_stack, {kind: "inline", items: [], table: _dtp_new_builder(), path: [], depth: vp_container_depth, immutable: _dtp_new_set()})
                         set vp_mode to "inline_key"
                     else if vp_character is "\"" then
                         if _dtp_starts_with_text("\"\"\"") then
@@ -2263,11 +2300,19 @@ module data_toml_parse
         if not is_text(source) then
             _dtp_fail("parse_toml expects text")
         end
+        set pi_source_bytes to might fail bytes.from_text(source)
+        if pi_source_bytes is nothing then
+            _dtp_fail("source is not valid UTF-8")
+        end
+        if length(pi_source_bytes) is greater than DTP_MAX_SOURCE_LENGTH then
+            _dtp_fail("TOML source exceeds maximum supported size")
+        end
         if starts_with(source, bytes.text([239, 187, 191])) then
             set source to text.slice(source, 1, length(source) - 1)
-        end
-        if length(source) is greater than DTP_MAX_SOURCE_LENGTH then
-            _dtp_fail("TOML source exceeds maximum supported size")
+            set pi_source_bytes to bytes.from_text(source)
+            if length(pi_source_bytes) is greater than DTP_MAX_SOURCE_LENGTH then
+                _dtp_fail("TOML source exceeds maximum supported size")
+            end
         end
         set _dtp_source to source
         set _dtp_chars to _dtp_chars_from_text(source)
@@ -2276,10 +2321,10 @@ module data_toml_parse
         set _dtp_active to yes
         set pt_root to _dtp_new_builder()
         set pt_current_path to []
-        set pt_defined_tables to []
-        set pt_dotted_tables to []
-        set pt_inline_tables to []
-        set pt_array_tables to []
+        set pt_defined_tables to _dtp_new_set()
+        set pt_dotted_tables to _dtp_new_set()
+        set pt_inline_tables to _dtp_new_set()
+        set pt_array_tables to _dtp_new_set()
         set pt_running to yes
         while pt_running is yes
             _dtp_skip_document_space()
@@ -2319,7 +2364,7 @@ module data_toml_parse
                         if not is_list(pt_array) then
                             _dtp_fail("an array table reuses an existing non-array key")
                         end
-                        if not contains(pt_array_tables, pt_array_key) then
+                        if not _dtp_set_has(pt_array_tables, pt_array_key) then
                             _dtp_fail("an array table cannot extend a statically defined array")
                         end
                     else
@@ -2339,10 +2384,10 @@ module data_toml_parse
                     if _dtp_path_in_namespaces(pt_root, pt_path, pt_inline_tables) then
                         _dtp_fail("a table header cannot redefine an inline table")
                     end
-                    if contains(pt_dotted_tables, pt_table_key) then
+                    if _dtp_set_has(pt_dotted_tables, pt_table_key) then
                         _dtp_fail("a table header cannot redefine a table created by dotted keys")
                     end
-                    if contains(pt_defined_tables, pt_table_key) then
+                    if _dtp_set_has(pt_defined_tables, pt_table_key) then
                         _dtp_fail("table is defined more than once")
                     end
                     set pt_defined_tables to _dtp_add_unique(pt_defined_tables, pt_table_key)
@@ -2373,7 +2418,7 @@ module data_toml_parse
                 while pt_prefix_depth is less than length(pt_full_path)
                     if pt_prefix_depth is greater than length(pt_current_path) then
                         set pt_prefix_key to pt_prefix_keys_before[pt_prefix_depth - 1]
-                        if contains(pt_defined_tables, pt_prefix_key) then
+                        if _dtp_set_has(pt_defined_tables, pt_prefix_key) then
                             _dtp_fail("dotted keys cannot redefine an explicit table")
                         end
                     end
@@ -2411,59 +2456,12 @@ module data_toml_parse
     end
 
     to parse_toml(source)
+        set pt_snapshot to _dtp_snapshot_state()
         _dtp_reset_state()
         set pt_result to _dtp_parse_impl(source)
         _dtp_reset_state()
+        _dtp_restore_state(pt_snapshot)
         give back pt_result
-    end
-
-    to toml_get(table, path, fallback)
-        set _dtp_active to no
-        if not is_record(table) then
-            give back fallback
-        end
-        set tg_path to path
-        if is_text(tg_path) then
-            if tg_path is "" then
-                set tg_path to []
-            else if _dtp_has(table, tg_path) then
-                set tg_exact to _dtp_untag(collections.field(table, tg_path))
-                if tg_exact is nothing then
-                    give back fallback
-                end
-                give back tg_exact
-            else
-                set tg_path to text.split(tg_path, ".")
-            end
-        end
-        if not is_list(tg_path) then
-            give back fallback
-        end
-        set tg_value to _dtp_get_path_any(table, tg_path)
-        if tg_value is nothing then
-            give back fallback
-        end
-        give back _dtp_untag(tg_value)
-    end
-
-    to toml_table_keys(table, path)
-        set _dtp_active to no
-        set tk_table to table
-        if path is not nothing then
-            if is_text(path) then
-                if path is not "" then
-                    set tk_table to toml_get(table, path, nothing)
-                end
-            else if is_list(path) then
-                set tk_table to toml_get(table, path, nothing)
-            else
-                give back []
-            end
-        end
-        if not is_record(tk_table) then
-            give back []
-        end
-        give back keys(tk_table)
     end
 
     to _dtp_is_table_array(value)
@@ -2778,6 +2776,107 @@ module data_toml_parse
         give back ""
     end
 
+    to _dtp_validate_wrapper_tree(value)
+        set vw_stack to collections.deque([{kind: "visit", value: value, depth: 0, ancestors: nothing}])
+        while length(vw_stack) is greater than 0
+            set vw_popped to collections.pop_right(vw_stack)
+            set vw_task to vw_popped.value
+            set vw_stack to vw_popped.deque
+            set vw_value to vw_task.value
+            if _dtp_is_wrapper(vw_value) then
+                set vw_checked to _dtp_format_wrapper(vw_value)
+                if collections.field(vw_value, "kind") is "float_overflow" then
+                    _dtp_fail("invalid internal overflowing float value")
+                end
+            else if is_record(vw_value) then
+                if vw_task.depth is greater than DTP_MAX_DEPTH then
+                    _dtp_fail("TOML value exceeds maximum depth")
+                end
+                if _dtp_value_in_ancestors(vw_task.ancestors, vw_value) then
+                    _dtp_fail("TOML value contains a cycle")
+                end
+                set vw_child_ancestors to _dtp_extend_ancestors(vw_task.ancestors, vw_value)
+                for each vw_name in keys(vw_value)
+                    set vw_stack to collections.push_right(vw_stack, {kind: "visit", value: collections.field(vw_value, vw_name), depth: vw_task.depth + 1, ancestors: vw_child_ancestors})
+                end
+            else if is_list(vw_value) then
+                if vw_task.depth is greater than DTP_MAX_DEPTH then
+                    _dtp_fail("TOML value exceeds maximum depth")
+                end
+                if _dtp_value_in_ancestors(vw_task.ancestors, vw_value) then
+                    _dtp_fail("TOML value contains a cycle")
+                end
+                set vw_child_ancestors to _dtp_extend_ancestors(vw_task.ancestors, vw_value)
+                set vw_index to 0
+                while vw_index is less than length(vw_value)
+                    set vw_stack to collections.push_right(vw_stack, {kind: "visit", value: vw_value[vw_index], depth: vw_task.depth + 1, ancestors: vw_child_ancestors})
+                    set vw_index to vw_index + 1
+                end
+            end
+        end
+        give back nothing
+    end
+
+    to toml_get(table, path, fallback)
+        set tg_snapshot to _dtp_snapshot_state()
+        set _dtp_active to no
+        if not is_record(table) then
+            _dtp_restore_state(tg_snapshot)
+            give back fallback
+        end
+        set tg_path to path
+        if is_text(tg_path) then
+            if tg_path is "" then
+                set tg_path to []
+            else if _dtp_has(table, tg_path) then
+                set tg_exact_raw to collections.field(table, tg_path)
+                _dtp_validate_wrapper_tree(tg_exact_raw)
+                set tg_exact to _dtp_untag(tg_exact_raw)
+                if tg_exact is nothing then
+                    _dtp_restore_state(tg_snapshot)
+                    give back fallback
+                end
+                _dtp_restore_state(tg_snapshot)
+                give back tg_exact
+            else
+                set tg_path to text.split(tg_path, ".")
+            end
+        end
+        if not is_list(tg_path) then
+            _dtp_restore_state(tg_snapshot)
+            give back fallback
+        end
+        set tg_value to _dtp_get_path_any(table, tg_path)
+        if tg_value is nothing then
+            _dtp_restore_state(tg_snapshot)
+            give back fallback
+        end
+        _dtp_validate_wrapper_tree(tg_value)
+        set tg_result to _dtp_untag(tg_value)
+        _dtp_restore_state(tg_snapshot)
+        give back tg_result
+    end
+
+    to toml_table_keys(table, path)
+        set _dtp_active to no
+        set tk_table to table
+        if path is not nothing then
+            if is_text(path) then
+                if path is not "" then
+                    set tk_table to toml_get(table, path, nothing)
+                end
+            else if is_list(path) then
+                set tk_table to toml_get(table, path, nothing)
+            else
+                give back []
+            end
+        end
+        if not is_record(tk_table) then
+            give back []
+        end
+        give back keys(tk_table)
+    end
+
     to _dtp_format_key(key)
         if not is_text(key) then
             set key to to_text(key)
@@ -3045,9 +3144,11 @@ module data_toml_parse
     end
 
     to toml_stringify(value)
+        set ts_snapshot to _dtp_snapshot_state()
         _dtp_reset_state()
         set ts_final to _dtp_stringify_impl(value)
         _dtp_reset_state()
+        _dtp_restore_state(ts_snapshot)
         give back ts_final
     end
 
