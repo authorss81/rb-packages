@@ -55,12 +55,33 @@ position stability, list-entry lookup, and unreadable-path failures.
 
 ## Verification
 
-`rb test packages/sys_os_release/tests/` passes with exit code 0. Coverage
-includes the acceptance examples `ID=debian` and `VERSION="12 (bookworm)"`,
+`ops-core/verify.sh sys_os_release` passes with exit code 0. Coverage includes
+the acceptance examples `ID=debian` and `VERSION="12 (bookworm)"`,
 single/double/unquoted/escaped values, comments, blank lines, CRLF input,
 duplicate last-wins, literal command-substitution text, NUL rejection,
 oversized-line rejection, unterminated quotes with line numbers, and
 `parse_file`.
+
+## Review-fix slice (pkg-sys-249)
+
+Hardened all review findings without removing existing behavior:
+
+- List-entry lookup is last-wins and validates text values; record lookup no
+  longer rebuilds `keys(release)` on every call, and record construction uses a
+  linear unique-key fast path with a duplicate-key fallback.
+- `parse_file` resolves paths, rejects traversal, control characters, oversized
+  paths and `/proc`/`/sys`/`/dev`, distinguishes directories from missing files,
+  and never echoes attacker-controlled paths in errors. Regular-file stat checks
+  remain a caller allowlist responsibility because the runtime exposes no stat
+  builtin.
+- Byte-length limits are authoritative and exact boundaries are tested:
+  `MAX_LINE_BYTES` 1048576/1048577 (including multibyte UTF-8),
+  `MAX_INPUT_BYTES` 8388608/8388609, and `MAX_KEYS` 100000/100001 plus duplicate
+  keys not counting toward the limit.
+- Unicode line separators are rejected; reserved runtime/namedtuple field names
+  are rejected; key trimming and blank/comment detection use ASCII horizontal
+  whitespace only; error fragments are sanitized; `ordered_keys` returns a fresh
+  list; `_osr_fail` has an assertion-independent fail-closed fallback.
 
 No `[BLOCKED_BY_CORE]` item was encountered; the Redblue compiler and stdlib
 provided everything needed for the pure implementation.

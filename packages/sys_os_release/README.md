@@ -29,8 +29,10 @@ contains a relative link so the Redblue module loader can resolve the import.
 | `A=a'b'c"d"` | Adjacent segments concatenate to `abcd`. |
 | `A=$(rm -rf /)` | Literal text; command substitution is never executed. |
 | `A=` | Empty value. |
-| Leading UTF-8 BOM | Ignored at the start of the input. |
+| Leading UTF-8 BOM | Ignored only at content offset 0 of `parse_os_release`. |
 | CRLF line ending | The trailing carriage return is removed before parsing. |
+| Escaped trailing space/tab | Preserved (`A=value\ ` yields `value `). |
+| Interior BOM or embedded newline | Rejected, never treated as syntax. |
 | Duplicate key | Last value wins; the key keeps its first position. |
 | `A=value # note` | The `#` is literal; only whole-line comments are ignored. |
 
@@ -66,8 +68,10 @@ expect osr.get_value([{key: "ID", value: "debian"}], "ID") to be "debian"
 
 ### `parse_line(line, line_number)`
 
-Parses one assignment and returns `{key, value}`. Blank and comment lines return
-`nothing`. The optional one-based line number is used in error messages.
+Parses one single-line assignment and returns `{key, value}`. Blank and comment
+lines return `nothing`. Embedded `\n` and interior `\r` are rejected, and BOM
+stripping is not performed here. The optional one-based line number is used in
+error messages.
 
 ```redblue
 expect osr.parse_line("ID=debian") to be {key: "ID", value: "debian"}
@@ -85,7 +89,13 @@ expect osr.unquote_value("a\\ b") to be "a b"
 
 ### `parse_file(path)`
 
-Reads a file with the Redblue `files_read` builtin and parses its content.
+Reads a plain file with the Redblue `files_read` builtin and parses its content.
+The path is resolved with `path_resolve`, must not contain NUL/control
+characters, Unicode line separators, or `..` segments, and must not resolve
+inside `/proc`, `/sys`, or `/dev`. Missing paths, directories and read failures
+return sanitized errors that do not echo the supplied path. Callers should only
+pass trusted paths; non-regular special files cannot be stat'd with the pure
+Redblue builtins available to this package.
 
 ```redblue
 set release to osr.parse_file("/etc/os-release")
@@ -98,14 +108,21 @@ version.
 
 ## Errors and limits
 
-NUL bytes, lines longer than 1,048,576 bytes, input longer than 8,388,608 bytes,
-missing `=`, invalid names, unterminated quotes, and dangling value backslashes
-raise catchable, package-prefixed `Runtime failure`s. Line-aware failures include
-the one-based offending line number, for example:
+NUL bytes, Unicode line separators (U+0085/U+2028/U+2029), lines longer than
+1,048,576 bytes, input longer than 8,388,608 bytes, more than 100,000 unique
+keys, missing `=`, reserved runtime field names, invalid variable names,
+unterminated quotes, and dangling value backslashes raise catchable,
+package-prefixed `Runtime failure`s. Attacker-controlled error fragments are
+sanitized to printable ASCII. Line-aware failures include the one-based
+offending line number, for example:
 
 ```text
 sys_os_release: line 2: unterminated double quote
 ```
+
+`get_value` uses constant-time record field access without rebuilding the key
+list, and list-entry duplicate lookup follows the same last-wins semantics as
+parsed records while requiring text values.
 
 ## Attribution
 

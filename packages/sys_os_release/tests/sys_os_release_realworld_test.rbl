@@ -1,20 +1,14 @@
-test "os-release parses a real Ubuntu image file"
+test "os-release parses a real Ubuntu image file fixture"
     import sys_os_release as O
-    set osr_text to "NAME=\"Ubuntu\"\n"
-    set osr_text to osr_text + "VERSION=\"22.04.4 LTS (Jammy Jellyfish)\"\n"
-    set osr_text to osr_text + "ID=ubuntu\nID_LIKE=debian\n"
-    set osr_text to osr_text + "PRETTY_NAME=\"Ubuntu 22.04.4 LTS\"\n"
-    set osr_text to osr_text + "VERSION_ID=\"22.04\"\n"
-    set osr_text to osr_text + "HOME_URL=\"https://www.ubuntu.com/\"\n"
-    set osr_text to osr_text + "VERSION_CODENAME=jammy\nUBUNTU_CODENAME=jammy\n"
-    set osr_parsed to O.parse_os_release(osr_text)
+    set osr_parsed to O.parse_file("tests/fixtures/ubuntu_22_04_os-release")
     expect O.get_value(osr_parsed, "NAME") to be "Ubuntu"
     expect O.get_value(osr_parsed, "VERSION") to be "22.04.4 LTS (Jammy Jellyfish)"
     expect O.get_value(osr_parsed, "ID") to be "ubuntu"
     expect O.get_value(osr_parsed, "ID_LIKE") to be "debian"
     expect O.get_value(osr_parsed, "VERSION_ID") to be "22.04"
     expect O.get_value(osr_parsed, "HOME_URL") to be "https://www.ubuntu.com/"
-    expect O.ordered_keys(osr_parsed) to be ["NAME", "VERSION", "ID", "ID_LIKE", "PRETTY_NAME", "VERSION_ID", "HOME_URL", "VERSION_CODENAME", "UBUNTU_CODENAME"]
+    expect O.get_value(osr_parsed, "PRIVACY_POLICY_URL") to be "https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+    expect O.ordered_keys(osr_parsed) to be ["PRETTY_NAME", "NAME", "VERSION_ID", "VERSION", "VERSION_CODENAME", "ID", "ID_LIKE", "HOME_URL", "SUPPORT_URL", "BUG_REPORT_URL", "PRIVACY_POLICY_URL", "UBUNTU_CODENAME"]
 end
 
 test "os-release handles BOM whitespace inline hashes and CRLF together"
@@ -29,8 +23,8 @@ test "os-release handles BOM whitespace inline hashes and CRLF together"
     expect O.get_value(osr_parsed, "INLINE") to be "value # still part of the value"
     expect O.get_value(osr_parsed, "HASH") to be "#quoted"
     expect O.get_value(osr_parsed, "EMPTY") to be ""
-    expect O.parse_line("\r\nID=crlf\r\n") to be {key: "ID", value: "crlf"}
-    expect O.parse_line(osr_bom + "# comment") to be nothing
+    expect O.parse_line("ID=crlf\r") to be {key: "ID", value: "crlf"}
+    expect O.ordered_keys(O.parse_os_release(osr_bom + "# comment")) to be []
 end
 
 test "os-release never interprets shell substitution or separators"
