@@ -95,14 +95,14 @@ test "slice7: is_unicast handles even boundaries and EUI length"
     expect M.is_unicast("00000000000000") to be no
 end
 
-test "slice7: is_broadcast rejects five- and seven-octet all-ones values"
+test "slice7: is_broadcast accepts only six-octet all-ones values"
     import net_mac_addr to M
-    expect M.is_broadcast("ffffffffffffffff") to be yes
-    expect M.is_broadcast("FFFFFFFFFFFFFFFF") to be yes
+    expect M.is_broadcast("ffffffffffffffff") to be no
+    expect M.is_broadcast("FFFFFFFFFFFFFFFF") to be no
     expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255]) to be no
     expect M.is_broadcast([255, 255, 255, 255, 255]) to be no
     expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 254]) to be no
-    expect M.is_broadcast("ff-ff-ff-ff-ff-ff-ff-ff") to be yes
+    expect M.is_broadcast("ff-ff-ff-ff-ff-ff-ff-ff") to be no
 end
 
 test "slice7: is_locally_administered covers the 0xfe boundary octet"

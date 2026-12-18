@@ -136,7 +136,7 @@ test "slice6: broadcast is position-sensitive for MAC-48 and EUI-64"
         expect M.is_broadcast(sample) to be no
     end
     expect M.is_broadcast([255, 255, 255, 255, 255, 255]) to be yes
-    expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 255]) to be yes
+    expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 255]) to be no
 end
 
 test "slice6: list-based helpers reject wrong lengths and bad element types"

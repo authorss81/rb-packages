@@ -57,7 +57,7 @@ end
 test "requeue3: is_broadcast rejects a dotted EUI-64 near-miss"
     import net_mac_addr to M
     expect M.is_broadcast("ffff.ffff.ffff.fffe") to be no
-    expect M.is_broadcast("ffff.ffff.ffff.ffff") to be yes
+    expect M.is_broadcast("ffff.ffff.ffff.ffff") to be no
     expect M.is_broadcast("ff:ff:ff:ff:ff:ff:ff") to be no
 end
 

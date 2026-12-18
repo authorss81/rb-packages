@@ -275,7 +275,7 @@ test "slice3 spec: OUI and classification boundaries are exact"
         expect M.is_locally_administered(value) to be sample[4]
         expect M.is_unicast(value) to be not sample[3]
         expect M.is_universally_administered(value) to be not sample[4]
-        expect M.is_broadcast(value) to be (sample[2][0] is 255 and sample[2][1] is 255 and sample[2][2] is 255 and M.parse_mac(value)[0] is 255)
+        expect M.is_broadcast(value) to be (length(M.parse_mac(value)) is 6 and sample[2][0] is 255 and sample[2][1] is 255 and sample[2][2] is 255 and M.parse_mac(value)[0] is 255)
     end
     expect M.is_broadcast("ff:ff:ff:ff:ff:ff") to be yes
     expect M.is_broadcast("ff:ff:ff:ff:ff:fe") to be no

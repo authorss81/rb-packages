@@ -61,7 +61,7 @@ test "requeue2: is_broadcast rejects an almost-all-ones EUI-64 text form"
     import net_mac_addr to M
     expect M.is_broadcast("\tFF-FF-FF-FF-FF-FF\r\n") to be yes
     expect M.is_broadcast("01:00:5e:ff:ff:ff:ff:ff") to be no
-    expect M.is_broadcast("FF-FF-FF-FF-FF-FF-FF-FF") to be yes
+    expect M.is_broadcast("FF-FF-FF-FF-FF-FF-FF-FF") to be no
 end
 
 test "requeue2: is_locally_administered rejects a dotted IPv4-style input"

@@ -65,10 +65,35 @@ say net_mac_addr.format_compact("00:1a:2b:3c:4d:5e")
 // 001a2b3c4d5e
 ```
 
+### `classify(value)` and `parse_mac_strict(value)`
+
+The boolean predicates (`is_multicast`, `is_unicast`, `is_broadcast`,
+`is_locally_administered`, `is_universally_administered`) deliberately return
+`no` for malformed input, so they cannot distinguish a parse failure from a
+valid negative classification. Each has a strict tri-state companion
+(`is_multicast_strict`, `is_unicast_strict`, `is_broadcast_strict`,
+`is_locally_administered_strict`, `is_universally_administered_strict`) that
+returns `yes`, `no`, or `nothing` for malformed input. `classify(value)`
+returns `nothing` for malformed input and otherwise returns a record containing
+`kind` (`"mac48"` or `"eui64"`), `octets`, `multicast`, `unicast`, `broadcast`,
+`locally_administered`, and `universally_administered`. `parse_mac_strict(value)`
+returns the parsed octet list or raises a catchable `Runtime` error prefixed
+with `net_mac_addr:` for malformed input, for security-critical callers that
+must never silently treat garbage as a valid address.
+
+```redblue
+say net_mac_addr.classify("bad") // nothing
+set info to net_mac_addr.classify("01:00:5e:00:00:01")
+say info.kind       // mac48
+say info.multicast  // yes
+say net_mac_addr.parse_mac_strict("00:11:22:33:44:55") // [0, 17, 34, 51, 68, 85]
+```
+
 ### `is_multicast(value)` and `is_unicast(value)`
 
 Return `yes` or `no` based on the IEEE 802 I/G bit, the least significant bit
-of the first octet. Invalid input returns `no`.
+of the first octet. Invalid input returns `no`; use `classify` or
+`parse_mac_strict` when parse failure must be distinguished from `no`.
 
 ```redblue
 say net_mac_addr.is_multicast("01:00:5e:00:00:01") // yes
@@ -77,8 +102,10 @@ say net_mac_addr.is_unicast("00:11:22:33:44:55")   // yes
 
 ### `is_broadcast(value)`
 
-Returns `yes` only when every octet is `255` (for example
-`ff:ff:ff:ff:ff:ff`). Invalid input returns `no`.
+Returns `yes` only for a six-octet MAC-48 address whose every octet is `255`
+(for example `ff:ff:ff:ff:ff:ff`). IEEE 802 broadcast is not defined for
+eight-octet EUI-64 values, so an all-ones EUI-64 returns `no`. Invalid input
+returns `no`; use `classify` or `parse_mac_strict` to detect malformed input.
 
 ### `is_locally_administered(value)` and `is_universally_administered(value)`
 
@@ -146,7 +173,15 @@ say net_mac_addr.eui64_from_mac_modified("00:1a:2b:3c:4d:5e")
 - Octet lists must contain exactly six or eight integer values in the range
   `0` to `255`; booleans, strings, nested lists, records, fractional values,
   and out-of-range values are rejected. Integral floating-point values such as
-  `1.0` are accepted as octet values.
+  `1.0` are accepted as octet values and normalized to integers; this coercion
+  is deliberate and boundary-tested. The check is exact: `floor(value)` must
+  equal `value`, so precision-rounded near-integers such as
+  `254.99999999999997` and `255.00000000000003`, subnormal values near zero,
+  and non-integral values are all rejected. `NaN`, infinities, huge finite
+  values, and textual spellings such as `nan`, `inf`, and `1e999` are rejected,
+  and `-0.0` normalizes to integer `0`. Decimal indexing/trimming is performed only after a full ASCII
+  reconstruction check so runtimes whose `length` and `text.slice` disagree on
+  multi-byte characters cannot bypass validation.
 - No filesystem, network, host-language, or FFI access is required.
 
 ## Tests
@@ -154,7 +189,7 @@ say net_mac_addr.eui64_from_mac_modified("00:1a:2b:3c:4d:5e")
 Run from the package directory:
 
 ```bash
-rb test tests/net_mac_addr_test.rb
+rb test tests/net_mac_addr_test.rbl
 rb test tests/net_mac_addr_edge_test.rbl
 rb test tests/net_mac_addr_hardening_test.rbl
 rb test tests/net_mac_addr_slice3_test.rbl
@@ -169,6 +204,8 @@ rb test tests/net_mac_addr_slice3_requeue4_test.rbl
 rb test tests/net_mac_addr_slice4_test.rbl
 rb test tests/net_mac_addr_slice5_test.rbl
 rb test tests/net_mac_addr_slice6_hardening_test.rbl
+rb test tests/net_mac_addr_slice9_hardening_test.rbl
+rb test tests/net_mac_addr_slice10_hardening_test.rbl
 ```
 
 The original suite covers nominal parsing and formatting, EUI-64 conversion,

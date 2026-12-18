@@ -19,9 +19,46 @@ module net_mac_addr
     constant NMA_WHITESPACE to " \t\n\r"
     constant NMA_MAX_RAW_TEXT to 256
     constant NMA_MAX_TEXT to 64
+    constant NMA_ASCII_TEXT to " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\t\n\r"
+
+    to _nma_is_ascii_text(nma_iat_value)
+        if not is_text(nma_iat_value) then
+            give back no
+        end
+        set nma_iat_size to length(nma_iat_value)
+        if nma_iat_size > NMA_MAX_RAW_TEXT then
+            give back no
+        end
+        set nma_iat_index to 0
+        set nma_iat_rebuilt to ""
+        while nma_iat_index < nma_iat_size
+            set nma_iat_character to text.slice(nma_iat_value, nma_iat_index, 1)
+            if not is_text(nma_iat_character) then
+                give back no
+            end
+            if length(nma_iat_character) is not 1 then
+                give back no
+            end
+            if text.index_of(NMA_ASCII_TEXT, nma_iat_character) is nothing then
+                give back no
+            end
+            set nma_iat_rebuilt to nma_iat_rebuilt + nma_iat_character
+            set nma_iat_index to nma_iat_index + 1
+        end
+        if length(nma_iat_rebuilt) is not nma_iat_size then
+            give back no
+        end
+        if nma_iat_rebuilt is not nma_iat_value then
+            give back no
+        end
+        give back yes
+    end
 
     to _nma_is_whitespace(nma_iw_character)
-        if nma_iw_character is "" then
+        if not is_text(nma_iw_character) then
+            give back no
+        end
+        if length(nma_iw_character) is not 1 then
             give back no
         end
         if text.index_of(NMA_WHITESPACE, nma_iw_character) is nothing then
@@ -56,10 +93,18 @@ module net_mac_addr
             give back nothing
         end
         set nma_hv_lower to text.index_of(NMA_HEX, nma_hv_character)
-        if nma_hv_lower is not nothing then
-            give back nma_hv_lower
+        if is_number(nma_hv_lower) then
+            if nma_hv_lower >= 0 and nma_hv_lower < 16 then
+                give back nma_hv_lower
+            end
         end
-        give back text.index_of(NMA_HEX_UPPER, nma_hv_character)
+        set nma_hv_upper to text.index_of(NMA_HEX_UPPER, nma_hv_character)
+        if is_number(nma_hv_upper) then
+            if nma_hv_upper >= 0 and nma_hv_upper < 16 then
+                give back nma_hv_upper
+            end
+        end
+        give back nothing
     end
 
     to _nma_hex_text(nma_ht_value)
@@ -67,6 +112,9 @@ module net_mac_addr
             give back nothing
         end
         if length(nma_ht_value) > NMA_MAX_RAW_TEXT then
+            give back nothing
+        end
+        if not _nma_is_ascii_text(nma_ht_value) then
             give back nothing
         end
         set nma_ht_trimmed to _nma_trim_ascii(nma_ht_value)
@@ -172,6 +220,9 @@ module net_mac_addr
         if length(nma_pt_value) > NMA_MAX_RAW_TEXT then
             give back nothing
         end
+        if not _nma_is_ascii_text(nma_pt_value) then
+            give back nothing
+        end
         set nma_pt_trimmed to _nma_trim_ascii(nma_pt_value)
         if length(nma_pt_trimmed) is 0 then
             give back nothing
@@ -209,6 +260,68 @@ module net_mac_addr
         give back _nma_octets_from_hex(nma_pt_compact)
     end
 
+    to _nma_fail(nma_f_reason)
+        set nma_f_message to "net_mac_addr: " + to_text(nma_f_reason)
+        // Explicit, catchable package error. `assert(no, ...)` is Redblue's
+        // documented runtime-failure primitive and is the convention used by
+        // the other packages in this repository. It raises a Runtime error
+        // carrying the message, so callers can catch it by kind and never see
+        // a sentinel value returned from a strict parser.
+        assert(no, nma_f_message)
+        // Defensive fallback for runtimes that compile assertions out: never
+        // return a plausible octet list from a strict parser.
+        give back nothing
+    end
+
+    to _nma_is_finite(nma_if_value)
+        if not is_number(nma_if_value) then
+            give back no
+        end
+        // Guard NaN identity and subtraction so runtimes that trap non-finite
+        // arithmetic return no instead of raising out of the helper.
+        try
+            if nma_if_value is not nma_if_value then
+                give back no
+            end
+            set nma_if_difference to nma_if_value - nma_if_value
+            if nma_if_difference is not 0 then
+                give back no
+            end
+        catch nma_if_error
+            give back no
+        end
+        give back yes
+    end
+
+    // An octet must be an exact integral number in 0..255. Integral-valued
+    // floats (0.0, 255.0, -0.0) are documented as accepted and are normalized
+    // to integers; every non-integral numeric value, including values that
+    // round to an integer in IEEE-754 (for example 254.99999999999997 or
+    // 255.00000000000003) and subnormal values near zero, is rejected.
+    to _nma_is_octet_number(nma_ion_value)
+        if not _nma_is_finite(nma_ion_value) then
+            give back no
+        end
+        set nma_ion_integer to nothing
+        try
+            set nma_ion_integer to math.floor(nma_ion_value)
+        catch nma_ion_floor_error
+            give back no
+        end
+        if not is_number(nma_ion_integer) then
+            give back no
+        end
+        // Exact integral test: floor(value) must equal value. This rejects
+        // fractional, subnormal, and precision-rounded near-integer values.
+        if nma_ion_integer is not nma_ion_value then
+            give back no
+        end
+        if nma_ion_integer < 0 or nma_ion_integer > 255 then
+            give back no
+        end
+        give back yes
+    end
+
     to _nma_normalize(nma_norm_value)
         if is_text(nma_norm_value) then
             give back _nma_parse_text(nma_norm_value)
@@ -223,16 +336,15 @@ module net_mac_addr
         end
         set nma_norm_octets to []
         for each nma_norm_item in nma_norm_value
-            if not is_number(nma_norm_item) then
+            if not _nma_is_octet_number(nma_norm_item) then
                 give back nothing
             end
-            if not (nma_norm_item is math.floor(nma_norm_item)) then
-                give back nothing
+            set nma_norm_integer to math.floor(nma_norm_item)
+            // Normalize both -0.0 and 0.0 to integer 0.
+            if nma_norm_integer is 0 then
+                set nma_norm_integer to 0
             end
-            if nma_norm_item < 0 or nma_norm_item > 255 then
-                give back nothing
-            end
-            set nma_norm_octets to push(nma_norm_octets, math.floor(nma_norm_item))
+            set nma_norm_octets to push(nma_norm_octets, nma_norm_integer)
         end
         give back nma_norm_octets
     end
@@ -298,61 +410,152 @@ module net_mac_addr
         give back _nma_hex_from_octets(nma_fcompact_octets)
     end
 
+    to is_multicast_strict(nma_mcs_value)
+        set nma_mcs_octets to _nma_normalize(nma_mcs_value)
+        if nma_mcs_octets is nothing then
+            give back nothing
+        end
+        if nma_mcs_octets[0] % 2 is 1 then
+            give back yes
+        end
+        give back no
+    end
+
     to is_multicast(nma_mc_value)
-        set nma_mc_octets to _nma_normalize(nma_mc_value)
-        if nma_mc_octets is nothing then
+        set nma_mc_result to is_multicast_strict(nma_mc_value)
+        if nma_mc_result is nothing then
             give back no
         end
-        if nma_mc_octets[0] % 2 is 1 then
+        give back nma_mc_result
+    end
+
+    to is_unicast_strict(nma_ucs_value)
+        set nma_ucs_octets to _nma_normalize(nma_ucs_value)
+        if nma_ucs_octets is nothing then
+            give back nothing
+        end
+        if nma_ucs_octets[0] % 2 is 0 then
             give back yes
         end
         give back no
     end
 
     to is_unicast(nma_uc_value)
-        set nma_uc_octets to _nma_normalize(nma_uc_value)
-        if nma_uc_octets is nothing then
+        set nma_uc_result to is_unicast_strict(nma_uc_value)
+        if nma_uc_result is nothing then
             give back no
         end
-        if nma_uc_octets[0] % 2 is 0 then
-            give back yes
-        end
-        give back no
+        give back nma_uc_result
     end
 
-    to is_broadcast(nma_bc_value)
-        set nma_bc_octets to _nma_normalize(nma_bc_value)
-        if nma_bc_octets is nothing then
+    to is_broadcast_strict(nma_bcs_value)
+        set nma_bcs_octets to _nma_normalize(nma_bcs_value)
+        if nma_bcs_octets is nothing then
+            give back nothing
+        end
+        // IEEE 802 broadcast is defined only for 48-bit MAC addresses.
+        if length(nma_bcs_octets) is not 6 then
             give back no
         end
-        for each nma_bc_octet in nma_bc_octets
-            if nma_bc_octet is not 255 then
+        for each nma_bcs_octet in nma_bcs_octets
+            if nma_bcs_octet is not 255 then
                 give back no
             end
         end
         give back yes
     end
 
-    to is_locally_administered(nma_la_value)
-        set nma_la_octets to _nma_normalize(nma_la_value)
-        if nma_la_octets is nothing then
+    to is_broadcast(nma_bc_value)
+        set nma_bc_result to is_broadcast_strict(nma_bc_value)
+        if nma_bc_result is nothing then
             give back no
         end
-        if math.floor(nma_la_octets[0] / 2) % 2 is 1 then
+        give back nma_bc_result
+    end
+
+    to classify(nma_cl_value)
+        set nma_cl_octets to _nma_normalize(nma_cl_value)
+        if nma_cl_octets is nothing then
+            give back nothing
+        end
+        set nma_cl_kind to "mac48"
+        if length(nma_cl_octets) is 8 then
+            set nma_cl_kind to "eui64"
+        end
+        set nma_cl_first to nma_cl_octets[0]
+        set nma_cl_multicast to no
+        if nma_cl_first % 2 is 1 then
+            set nma_cl_multicast to yes
+        end
+        set nma_cl_local to no
+        if math.floor(nma_cl_first / 2) % 2 is 1 then
+            set nma_cl_local to yes
+        end
+        set nma_cl_broadcast to no
+        if length(nma_cl_octets) is 6 then
+            set nma_cl_all_ones to yes
+            for each nma_cl_octet in nma_cl_octets
+                if nma_cl_octet is not 255 then
+                    set nma_cl_all_ones to no
+                end
+            end
+            set nma_cl_broadcast to nma_cl_all_ones
+        end
+        give back {
+            kind: nma_cl_kind,
+            octets: nma_cl_octets,
+            multicast: nma_cl_multicast,
+            unicast: not nma_cl_multicast,
+            broadcast: nma_cl_broadcast,
+            locally_administered: nma_cl_local,
+            universally_administered: not nma_cl_local
+        }
+    end
+
+    to parse_mac_strict(nma_pms_value)
+        set nma_pms_octets to _nma_normalize(nma_pms_value)
+        if nma_pms_octets is nothing then
+            give back _nma_fail("invalid MAC/EUI-64 value")
+        end
+        give back nma_pms_octets
+    end
+
+    to is_locally_administered_strict(nma_las_value)
+        set nma_las_octets to _nma_normalize(nma_las_value)
+        if nma_las_octets is nothing then
+            give back nothing
+        end
+        if math.floor(nma_las_octets[0] / 2) % 2 is 1 then
+            give back yes
+        end
+        give back no
+    end
+
+    to is_locally_administered(nma_la_value)
+        set nma_la_result to is_locally_administered_strict(nma_la_value)
+        if nma_la_result is nothing then
+            give back no
+        end
+        give back nma_la_result
+    end
+
+    to is_universally_administered_strict(nma_uas_value)
+        set nma_uas_octets to _nma_normalize(nma_uas_value)
+        if nma_uas_octets is nothing then
+            give back nothing
+        end
+        if math.floor(nma_uas_octets[0] / 2) % 2 is 0 then
             give back yes
         end
         give back no
     end
 
     to is_universally_administered(nma_ua_value)
-        set nma_ua_octets to _nma_normalize(nma_ua_value)
-        if nma_ua_octets is nothing then
+        set nma_ua_result to is_universally_administered_strict(nma_ua_value)
+        if nma_ua_result is nothing then
             give back no
         end
-        if math.floor(nma_ua_octets[0] / 2) % 2 is 0 then
-            give back yes
-        end
-        give back no
+        give back nma_ua_result
     end
 
     to oui_octets(nma_oo_value)
@@ -477,5 +680,5 @@ module net_mac_addr
         give back nma_mem_result
     end
 
-    export parse_mac, format_colon, format_dash, format_cisco, format_compact, is_multicast, is_unicast, is_broadcast, is_locally_administered, is_universally_administered, oui_octets, oui_prefix, eui64_from_mac, mac_from_eui64, eui64_from_mac_modified, mac_from_eui64_modified
+    export parse_mac, parse_mac_strict, classify, format_colon, format_dash, format_cisco, format_compact, is_multicast, is_unicast, is_broadcast, is_multicast_strict, is_unicast_strict, is_broadcast_strict, is_locally_administered, is_universally_administered, is_locally_administered_strict, is_universally_administered_strict, oui_octets, oui_prefix, eui64_from_mac, mac_from_eui64, eui64_from_mac_modified, mac_from_eui64_modified
 end

@@ -69,7 +69,7 @@ test "slice3 boundary: all-zero and all-ones endpoints render consistently"
     expect M.is_locally_administered(ones) to be yes
     expect M.is_universally_administered(ones) to be no
     expect M.is_broadcast(ones) to be yes
-    expect M.is_broadcast(eui_ones) to be yes
+    expect M.is_broadcast(eui_ones) to be no
     expect M.oui_prefix(ones) to be "ff:ff:ff"
     expect M.oui_octets(eui_ones) to be [255, 255, 255]
 

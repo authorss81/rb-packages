@@ -142,7 +142,7 @@ test "recognizes broadcast addresses"
     expect M.is_broadcast("ff:ff:ff:ff:ff:ff") to be yes
     expect M.is_broadcast("FF-FF-FF-FF-FF-FF") to be yes
     expect M.is_broadcast("ffff.ffff.ffff") to be yes
-    expect M.is_broadcast("ff:ff:ff:ff:ff:ff:ff:ff") to be yes
+    expect M.is_broadcast("ff:ff:ff:ff:ff:ff:ff:ff") to be no
     expect M.is_broadcast("ff:ff:ff:ff:ff:fe") to be no
     expect M.is_broadcast("00:00:00:00:00:00") to be no
     expect M.is_broadcast("bad") to be no

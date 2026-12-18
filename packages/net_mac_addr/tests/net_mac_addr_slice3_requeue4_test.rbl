@@ -164,7 +164,7 @@ test "requeue4 stress: modified conversion preserves involution for every first 
         expect M.eui64_from_mac_modified(M.mac_from_eui64_modified(modified)) to be modified
         expect M.mac_from_eui64(M.eui64_from_mac(mac)) to be mac
         expect M.is_broadcast(M.eui64_from_mac([255, 255, 255, 255, 255, 255])) to be no
-        expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 255]) to be yes
+        expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 255]) to be no
         set index to index + 1
     end
 end

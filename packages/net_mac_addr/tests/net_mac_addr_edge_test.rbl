@@ -188,10 +188,10 @@ test "edge: broadcast detection requires every octet to be 255"
     expect M.is_broadcast([255, 255, 254, 255, 255, 255]) to be no
     expect M.is_broadcast([255, 254, 255, 255, 255, 255]) to be no
     expect M.is_broadcast([254, 255, 255, 255, 255, 255]) to be no
-    expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 255]) to be yes
+    expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 255]) to be no
     expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 254]) to be no
     expect M.is_broadcast("FF-FF-FF-FF-FF-FF") to be yes
-    expect M.is_broadcast("ffff.ffff.ffff.ffff") to be yes
+    expect M.is_broadcast("ffff.ffff.ffff.ffff") to be no
     expect M.is_broadcast([0, 0, 0, 0, 0, 0]) to be no
     expect M.is_broadcast("not-a-mac") to be no
     expect M.is_broadcast([]) to be no
@@ -306,11 +306,28 @@ test "edge stress: hostile text never raises from any public helper"
             expect M.parse_mac(M.format_cisco(parsed)) to be parsed
             expect M.parse_mac(M.format_compact(parsed)) to be parsed
         end
-        expect M.is_multicast(sample) to be M.is_multicast(sample)
-        expect M.is_unicast(sample) to be M.is_unicast(sample)
-        expect M.is_broadcast(sample) to be M.is_broadcast(sample)
-        expect M.is_locally_administered(sample) to be M.is_locally_administered(sample)
-        expect M.is_universally_administered(sample) to be M.is_universally_administered(sample)
+        if parsed is nothing then
+            expect M.is_multicast(sample) to be no
+            expect M.is_unicast(sample) to be no
+            expect M.is_broadcast(sample) to be no
+            expect M.is_locally_administered(sample) to be no
+            expect M.is_universally_administered(sample) to be no
+            expect M.classify(sample) to be nothing
+            expect M.oui_octets(sample) to be nothing
+            expect M.oui_prefix(sample) to be nothing
+            expect M.eui64_from_mac(sample) to be nothing
+            expect M.mac_from_eui64(sample) to be nothing
+            expect M.eui64_from_mac_modified(sample) to be nothing
+            expect M.mac_from_eui64_modified(sample) to be nothing
+        else
+            set info to M.classify(sample)
+            expect info.octets to be parsed
+            expect info.multicast to be M.is_multicast(sample)
+            expect info.unicast to be M.is_unicast(sample)
+            expect info.broadcast to be M.is_broadcast(sample)
+            expect info.locally_administered to be M.is_locally_administered(sample)
+            expect info.universally_administered to be M.is_universally_administered(sample)
+        end
         set oui to M.oui_octets(sample)
         if not (oui is nothing) then
             expect length(oui) to be 3

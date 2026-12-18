@@ -65,12 +65,12 @@ test "requeue: is_unicast checks EUI-64 I/G endpoints and empty lists"
     expect M.is_unicast([]) to be no
 end
 
-test "requeue: is_broadcast accepts float EUI-64 all-ones and rejects near misses"
+test "requeue: is_broadcast rejects EUI-64 all-ones and near misses"
     import net_mac_addr to M
     set eui_ones to [255.0, 255.0, 255.0, 255.0, 255.0, 255.0, 255.0, 255.0]
-    expect M.is_broadcast(eui_ones) to be yes
+    expect M.is_broadcast(eui_ones) to be no
     expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 254]) to be no
-    expect M.is_broadcast("ffff.ffff.ffff.ffff") to be yes
+    expect M.is_broadcast("ffff.ffff.ffff.ffff") to be no
     expect M.is_broadcast([]) to be no
 end
 

@@ -39,7 +39,7 @@ test "slice4: predicates classify EUI-64 addresses by first octet"
     expect M.is_universally_administered("02:1a:2b:ff:fe:3c:4d:5e") to be no
 end
 
-test "slice4: broadcast is position-sensitive for 6 and 8 octet values"
+test "slice4: broadcast is position-sensitive and MAC-48 only"
     import net_mac_addr to M
     expect M.is_broadcast([255, 255, 255, 255, 255, 255]) to be yes
     expect M.is_broadcast([0, 255, 255, 255, 255, 255]) to be no
@@ -49,12 +49,12 @@ test "slice4: broadcast is position-sensitive for 6 and 8 octet values"
     expect M.is_broadcast([255, 255, 255, 255, 0, 255]) to be no
     expect M.is_broadcast([255, 255, 255, 255, 255, 0]) to be no
 
-    expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 255]) to be yes
+    expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 255]) to be no
     expect M.is_broadcast([0, 255, 255, 255, 255, 255, 255, 255]) to be no
     expect M.is_broadcast([255, 255, 255, 0, 255, 255, 255, 255]) to be no
     expect M.is_broadcast([255, 255, 255, 255, 0, 255, 255, 255]) to be no
     expect M.is_broadcast([255, 255, 255, 255, 255, 255, 255, 0]) to be no
-    expect M.is_broadcast("ff:ff:ff:ff:ff:ff:ff:ff") to be yes
+    expect M.is_broadcast("ff:ff:ff:ff:ff:ff:ff:ff") to be no
     expect M.is_broadcast("ff:ff:ff:ff:ff:ff:ff:fe") to be no
 end
 
