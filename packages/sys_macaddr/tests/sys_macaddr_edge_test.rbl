@@ -5,7 +5,6 @@ test "uppercase notation normalizes identically in every separator style"
     expect M.parse_mac("00:1A:2B:3C:4D:5E") to be expected
     expect M.parse_mac("00-1A-2B-3C-4D-5E") to be expected
     expect M.parse_mac("001A.2B3C.4D5E") to be expected
-    expect M.parse_mac("00.1A.2B.3C.4D.5E") to be expected
     expect M.parse_mac("001A2B3C4D5E") to be expected
     expect M.to_bytes("00-1A-2B-3C-4D-5E") to be expected_bytes
     expect M.to_bytes("001A.2B3C.4D5E") to be expected_bytes
@@ -13,7 +12,7 @@ end
 
 test "five and seven octet inputs fail with explicit length errors"
     import sys_macaddr to M
-    set invalid to ["00:1a:2b:3c:4d", "00:1a:2b:3c:4d:5e:6f", "00-1a-2b-3c-4d", "00-1a-2b-3c-4d-5e-6f", "00.1a.2b.3c.4d", "00.1a.2b.3c.4d.5e.6f", "001a.2b3c.4d5e.6f70.8899", "0011223344", "00112233445566"]
+    set invalid to ["00:1a:2b:3c:4d", "00:1a:2b:3c:4d:5e:6f", "00-1a-2b-3c-4d", "00-1a-2b-3c-4d-5e-6f", "001a.2b3c.4d5e.6f70.8899", "001a.2b3c.4d5e.6f70.8899.aabb", "0011223344", "00112233445566"]
     for each candidate in invalid
         set message to ""
         set caught to no
@@ -28,10 +27,11 @@ test "five and seven octet inputs fail with explicit length errors"
     end
 end
 
-test "all-zero and broadcast EUI-64 classifiers agree with EUI-48 boundaries"
+test "all-zero and broadcast classifiers agree with EUI-48 boundaries"
     import sys_macaddr to M
     expect M.is_zero("00:00:00:00:00:00:00:00") to be yes
-    expect M.is_broadcast("ff:ff:ff:ff:ff:ff:ff:ff") to be yes
+    expect M.is_broadcast("ff:ff:ff:ff:ff:ff:ff:ff") to be no
+    expect M.is_broadcast("ff:ff:ff:ff:ff:ff") to be yes
     expect M.is_multicast("ffffffffffffffff") to be yes
     expect M.is_local("0000000000000000") to be no
     expect M.is_multicast("0000000000000000") to be no

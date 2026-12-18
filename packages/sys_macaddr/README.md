@@ -8,13 +8,13 @@ processes are used.
 
 - Colon-separated: `00:1a:2b:3c:4d:5e`, `00:1a:2b:3c:4d:5e:6f:70`
 - Hyphen-separated: `00-1a-2b-3c-4d-5e`, `00-1a-2b-3c-4d-5e-6f-70`
-- Cisco dotted: `001a.2b3c.4d5e`, `001a.2b3c.4d5e.6f70`
-- Dot-separated octets: `00.1a.2b.3c.4d.5e`, `00.1a.2b.3c.4d.5e.6f.70`
+- Cisco dotted: `001a.2b3c.4d5e`, `001a.2b3c.4d5e.6f70` (four hex digits per group)
 - Bare hexadecimal: `001A2B3C4D5E`, `001A2B3C4D5E6F70`
 
 All accepted inputs normalize to lowercase colon-separated text. The separator
 style must be consistent, every group must have the same width, and the result
-must contain exactly six or eight octets.
+must contain exactly six or eight octets. Colon and hyphen notations use
+two-digit octet groups; dot notation is restricted to Cisco four-digit groups.
 
 ## API
 
@@ -30,6 +30,25 @@ expect M.parse_mac("00:1A:2B:3C:4D:5E") to be "00:1a:2b:3c:4d:5e"
 ### `normalize_mac(value)`
 
 Alias for `parse_mac`; returns canonical text.
+
+### `try_parse(value)` and `parse_result(value)`
+
+`try_parse` returns canonical text for valid input and `nothing` for invalid
+input. Both accept text or lists of octets. `parse_result` never raises: it
+catches every failure class (`Error`, `Runtime`, `Io`, `Limit`), normalizes
+unexpected failures to `code: "internal_error"`, and returns a structured
+record so malformed input is never conflated with a false or missing value:
+
+- success: `{ok: yes, value: "00:1a:2b:3c:4d:5e", code: nothing, detail: nothing, error: nothing}`
+- failure: `{ok: no, value: nothing, code: "invalid_hex", detail: "...", error: "..."}`
+
+```redblue
+expect M.try_parse("001A.2B3C.4D5E") to be "00:1a:2b:3c:4d:5e"
+expect M.try_parse("not-a-mac") to be nothing
+set result to M.parse_result("not-a-mac")
+expect result.ok to be no
+expect result.code to be "invalid_hex"
+```
 
 ### `format_mac(value)`
 
@@ -72,22 +91,39 @@ expect M.is_local("00:00:00:00:00:00") to be no
 
 - `is_unicast(value)` recognizes valid addresses whose I/G bit is clear. The
   all-zero address is unicast but is neither multicast nor local.
-- `is_broadcast(value)` recognizes `ff:ff:ff:ff:ff:ff` and its 8-octet
-  all-ones equivalent.
+- `is_broadcast(value)` recognizes the 48-bit broadcast MAC
+  `ff:ff:ff:ff:ff:ff`. An eight-octet all-ones EUI-64 value is not a broadcast
+  address.
 - `is_zero(value)` recognizes all-zero addresses.
 - `is_eui48(value)` and `is_eui64(value)` report the parsed width.
-- `equal(left, right)` compares canonical octets rather than raw text, so
+- `equal_mac(left, right)` compares canonical octets rather than raw text, so
   differently formatted text or octet lists for the same address compare
-  equal. It returns `no` for malformed inputs and never raises.
+  equal. It returns `no` for malformed inputs and never raises. It is
+  variable-time.
+- `equal_constant_time(left, right)` performs the same canonical 6/8-octet
+  comparison with a fixed eight-iteration byte loop that folds width and byte
+  differences into one accumulator before deciding. Parsing each input first is
+  inherently variable-time and parse failures still return `no` early; use
+  `parse_result` to distinguish malformed input from a mismatch. The guarantee
+  applies to comparing two valid identifiers, not to hiding the format or
+  validity of the supplied inputs.
+- `equal` is deprecated and remains only as a backwards-compatible alias for
+  the variable-time `equal_mac`.
+- `classify(value)` is tri-state: malformed input returns `nothing` (distinct
+  from a valid negative flag), valid input returns a record with `ok`, `kind`
+  (`"mac48"` or `"eui64"`), `octets`, `multicast`, `unicast`, `local`,
+  `locally_administered`, `universally_administered`, `broadcast`, `zero`,
+  `eui48`, and `eui64` fields.
 
 ```redblue
-expect M.equal("00-1A-2B-3C-4D-5E", "001a.2b3c.4d5e") to be yes
-expect M.equal([0, 26, 43, 60, 77, 94], "00:1a:2b:3c:4d:5e") to be yes
+expect M.equal_mac("00-1A-2B-3C-4D-5E", "001a.2b3c.4d5e") to be yes
+expect M.equal_mac([0, 26, 43, 60, 77, 94], "00:1a:2b:3c:4d:5e") to be yes
 ```
 
-`equal` is a variable-time comparison and is intended only for public MAC/EUI
-identifiers. Do not use it for secrets, tokens, or authentication values; use a
-constant-time comparison from a dedicated crypto package instead.
+`equal_mac` and the deprecated `equal` alias are variable-time comparisons
+intended only for public MAC/EUI identifiers. Do not use them for secrets,
+tokens, or authentication values; use `equal_constant_time` or a comparison from
+a dedicated crypto package.
 
 ## Errors
 
@@ -111,14 +147,34 @@ malformed input.
 Text inputs longer than the maximum supported notation (23 characters) are
 rejected with `invalid_length` in constant time before any separator scan or
 split, so megabyte-scale inputs cannot stall parsing. User-controlled fragments
-echoed in error messages are escaped as printable `\xNN` sequences and
-truncated to a bounded prefix before byte allocation, preventing raw
-control-character injection into logs. Decimal octets are validated from their
-exact decimal text rather than a rounded host float, so high-precision values
-such as `255.000000000000000001` are rejected instead of silently accepted.
-Rejection paths use a fail-closed runtime primitive that stays non-returning
-even when assertion checks are disabled, and internal conversion helpers
-enforce post-condition guards on octet counts and ranges.
+echoed in error messages use a strict allowlist: only ASCII letters, digits,
+and `._-+/` remain literal, while every other byte — including space, controls,
+backslash, quotes, colons, shell metacharacters, and the cross-format
+delimiters ``% [ ] { } , = | ; ' ` $`` — is escaped as a printable `\xNN`
+sequence and the payload is truncated to a bounded prefix before byte
+allocation. Parsed error records additionally require the `sys_macaddr: `
+prefix at offset zero, accept only known error codes, and sanitize both
+`detail` and `error` fields, so error/detail fields are safe for JSON, line
+logs, CSV, logfmt, and shell-delimited output; consumers should still prefer
+structured JSON fields and avoid raw shell evaluation. Decimal octets are
+validated from exact whole-number comparisons rather than a rounded host float,
+so high-precision values such as `255.000000000000000001` are rejected instead
+of silently accepted. Decimal magnitude (`0..255`), tiny nonzero fractions, and
+whole-number status are bounded before `decimal.to_text` conversion, and only
+the scale-zero floor value is converted, so hostile scale/exponent inputs cannot
+force huge text allocation. Byte conversion uses the validated normalized
+integer text rather than converting the original fractional decimal.
+Insignificant leading integer and trailing fractional zeros are stripped before
+the length and 38-digit significant caps, so exact whole values with more than
+48 characters of zero padding are still accepted. Negative-zero decimals
+normalize to integer `0`. Numeric (IEEE-754 double) octets are accepted only
+when the represented double is already an exact whole number; use decimal
+inputs for exact high-precision validation.
+Rejection paths use a guaranteed fail-closed runtime raise (assertion plus an
+always-trapping empty-list index with independent numeric/decimal fallbacks),
+and internal conversion helpers enforce post-condition checks on octet counts,
+octet ranges, and that every canonical octet is lowercase hexadecimal. All
+module-level state is declared `constant`.
 
 ## Verification
 

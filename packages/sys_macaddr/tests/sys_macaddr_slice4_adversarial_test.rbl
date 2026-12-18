@@ -134,7 +134,8 @@ test "is_local inspects U/L bit across byte boundaries and octet lists"
     expect M.is_local([254, 0, 0, 0, 0, 0]) to be yes
     expect M.is_local([253, 0, 0, 0, 0, 0]) to be no
     expect M.is_local([1, 0, 0, 0, 0, 0]) to be no
-    expect M.is_local("02.00.5e.10.00.01") to be yes
+    expect M.is_local("02.00.5e.10.00.01") to be no
+    expect M.is_local("0200.5e10.0001") to be yes
     expect M.is_local("00-1a-2b-3c-4d-5e") to be no
     expect M.is_local([2, 0, 0, 0, 0, 0, 0, 0]) to be yes
     expect M.is_local([2, 0, 0, 0, 0, 0, 0]) to be no

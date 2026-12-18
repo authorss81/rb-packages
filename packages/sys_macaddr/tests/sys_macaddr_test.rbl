@@ -13,11 +13,9 @@ test "colon hyphen dotted and bare forms parse to the same bytes"
     expect M.to_bytes("00-1A-2B-3C-4D-5E") to be expected
     expect M.to_bytes("001a.2b3c.4d5e") to be expected
     expect M.to_bytes("001A2B3C4D5E") to be expected
-    expect M.to_bytes("00.1a.2b.3c.4d.5e") to be expected
     expect M.parse_mac("00-1A-2B-3C-4D-5E") to be "00:1a:2b:3c:4d:5e"
     expect M.parse_mac("001A.2B3C.4D5E") to be "00:1a:2b:3c:4d:5e"
     expect M.parse_mac("001A2B3C4D5E") to be "00:1a:2b:3c:4d:5e"
-    expect M.parse_mac("00.1A.2B.3C.4D.5E") to be "00:1a:2b:3c:4d:5e"
 end
 
 test "64-bit EUI identifiers parse and format in every notation"
@@ -26,7 +24,6 @@ test "64-bit EUI identifiers parse and format in every notation"
     expect M.parse_mac("00:1A:2B:3C:4D:5E:6F:70") to be "00:1a:2b:3c:4d:5e:6f:70"
     expect M.parse_mac("00-1A-2B-3C-4D-5E-6F-70") to be "00:1a:2b:3c:4d:5e:6f:70"
     expect M.parse_mac("001A.2B3C.4D5E.6F70") to be "00:1a:2b:3c:4d:5e:6f:70"
-    expect M.parse_mac("00.1A.2B.3C.4D.5E.6F.70") to be "00:1a:2b:3c:4d:5e:6f:70"
     expect M.parse_mac("001A2B3C4D5E6F70") to be "00:1a:2b:3c:4d:5e:6f:70"
     expect M.to_bytes("001A2B3C4D5E6F70") to be expected
     expect M.is_eui64("001A2B3C4D5E6F70") to be yes
@@ -131,49 +128,68 @@ test "mixed separators and inconsistent grouping are rejected"
     import sys_macaddr to M
     set invalid to ["00:1a-2b:3c:4d:5e", "00:1a.2b:3c:4d:5e", "00-1a.2b-3c-4d-5e", "001a.2b3c-4d5e", "0:1a:2b:3c:4d:5e", "001a.2b3c.4d5", "001.2b3c.4d5e"]
     for each candidate in invalid
+        set message to ""
         set caught to no
         try
             M.parse_mac(candidate)
         catch error of Runtime
             set caught to yes
+            set message to to_text(error.message)
         end
         expect caught to be yes
+        expect text.contains(message, "sys_macaddr: ") to be yes
+        set structured to text.contains(message, "mixed_separator") or text.contains(message, "invalid_group") or text.contains(message, "invalid_length")
+        expect structured to be yes
     end
     set message to ""
+    set caught to no
     try
         M.parse_mac("00:1a-2b:3c:4d:5e")
     catch error of Runtime
+        set caught to yes
         set message to to_text(error.message)
     end
-    expect text.contains(message, "mixed_separator") to be yes
+    expect caught to be yes
+    expect text.contains(message, "sys_macaddr: mixed_separator:") to be yes
 end
 
 test "empty whitespace and non-text inputs are rejected explicitly"
     import sys_macaddr to M
     set invalid to ["", " ", "  00:1a:2b:3c:4d:5e", "00:1a:2b:3c:4d:5e ", "\t001A2B3C4D5E", "001A2B3C4D5E\n", "00:1a:2b:3c:4d:5e\r\n"]
     for each candidate in invalid
+        set message to ""
         set caught to no
         try
             M.parse_mac(candidate)
         catch error of Runtime
             set caught to yes
+            set message to to_text(error.message)
         end
         expect caught to be yes
+        expect text.contains(message, "sys_macaddr: ") to be yes
+        set structured to text.contains(message, "invalid_group") or text.contains(message, "invalid_length") or text.contains(message, "invalid_type") or text.contains(message, "empty_input")
+        expect structured to be yes
     end
     set message to ""
+    set caught to no
     try
         M.parse_mac(42)
     catch error of Runtime
+        set caught to yes
         set message to to_text(error.message)
     end
-    expect text.contains(message, "invalid_type") to be yes
+    expect caught to be yes
+    expect text.contains(message, "sys_macaddr: invalid_type:") to be yes
     set message to ""
+    set caught to no
     try
         M.parse_mac("")
     catch error of Runtime
+        set caught to yes
         set message to to_text(error.message)
     end
-    expect text.contains(message, "empty_input") to be yes
+    expect caught to be yes
+    expect text.contains(message, "sys_macaddr: empty_input:") to be yes
 end
 
 test "byte lists validate length range and type"

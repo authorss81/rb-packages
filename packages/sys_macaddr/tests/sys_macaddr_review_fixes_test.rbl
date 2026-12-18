@@ -323,9 +323,19 @@ end
 
 test "special decimal spellings are rejected by decimal parsing or by byte validation"
     import sys_macaddr to M
+    // Runtime capability probe: this engine must be able to build decimals,
+    // otherwise the loop below could vacuously count only parser failures.
+    set probe to nothing
+    try
+        set probe to decimal.from_text("1")
+    catch probe_problem
+        set probe to nothing
+    end
+    expect probe is not nothing to be yes
     set spellings to ["NaN", "Infinity", "-Infinity", "1e3", "-1e3", "0x10", "1.2.3", "--1"]
     set parse_failures to 0
     set package_rejections to 0
+    set parsed_count to 0
     for each spelling in spellings
         set value to nothing
         set parsed to no
@@ -338,6 +348,7 @@ test "special decimal spellings are rejected by decimal parsing or by byte valid
             set parse_failures to parse_failures + 1
         end
         if parsed is yes then
+            set parsed_count to parsed_count + 1
             set message to ""
             set caught to no
             try
@@ -348,16 +359,28 @@ test "special decimal spellings are rejected by decimal parsing or by byte valid
             end
             expect caught to be yes
             // The failure must originate in this package and carry a code.
-            expect text.contains(message, "sys_macaddr:") to be yes
+            expect text.contains(message, "sys_macaddr: ") to be yes
             set structured to text.contains(message, "invalid_byte") or text.contains(message, "out_of_range")
             expect structured to be yes
             set package_rejections to package_rejections + 1
         end
     end
-    // Every spelling was rejected by one of the two layers, and at least one
-    // layer actually ran (so the loop cannot pass without exercising a check).
+    // Every externally accepted spelling must be rejected by this package, and
+    // every spelling is rejected by at least one layer.
+    expect package_rejections is parsed_count to be yes
     expect parse_failures + package_rejections to be length(spellings)
-    expect parse_failures + package_rejections > 0 to be yes
+    // Independently exercise the package-level decimal rejection path even on
+    // runtimes that reject every special spelling during parsing.
+    set fraction_message to ""
+    set fraction_caught to no
+    try
+        M.format_mac([decimal.from_text("1.5"), 0, 0, 0, 0, 0])
+    catch error of Runtime
+        set fraction_caught to yes
+        set fraction_message to to_text(error.message)
+    end
+    expect fraction_caught to be yes
+    expect text.contains(fraction_message, "sys_macaddr: invalid_byte") to be yes
     expect M.format_mac([decimal.from_text("+1"), 0, 0, 0, 0, 0]) to be "01:00:00:00:00:00"
 end
 

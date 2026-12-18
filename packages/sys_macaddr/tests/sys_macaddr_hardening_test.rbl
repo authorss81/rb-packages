@@ -23,7 +23,8 @@ test "64-bit boundaries follow the first octet bits and all-ones patterns"
     expect M.is_local("02:00:00:00:00:00:00:00") to be yes
     expect M.is_local("00:00:00:00:00:00:00:00") to be no
     expect M.is_local("ff:ff:ff:ff:ff:ff:ff:ff") to be yes
-    expect M.is_broadcast("ff-ff-ff-ff-ff-ff-ff-ff") to be yes
+    expect M.is_broadcast("ff-ff-ff-ff-ff-ff-ff-ff") to be no
+    expect M.is_broadcast("ff-ff-ff-ff-ff-ff") to be yes
     expect M.is_broadcast("fffffffffffffffe") to be no
     expect M.is_zero("00:00:00:00:00:00:00:00") to be yes
     expect M.is_zero("0000000000000001") to be no
@@ -34,14 +35,14 @@ end
 test "every supported notation normalizes to the same canonical text"
     import sys_macaddr to M
     set expected48 to "de:ad:be:ef:00:01"
-    set variants48 to ["DE:AD:BE:EF:00:01", "de-ad-be-ef-00-01", "dead.beef.0001", "de.ad.be.ef.00.01", "DEADBEEF0001"]
+    set variants48 to ["DE:AD:BE:EF:00:01", "de-ad-be-ef-00-01", "dead.beef.0001", "DEADBEEF0001"]
     for each candidate in variants48
         expect M.parse_mac(candidate) to be expected48
         expect M.normalize_mac(candidate) to be expected48
         expect M.format_mac(candidate) to be expected48
     end
     set expected64 to "de:ad:be:ef:00:01:02:03"
-    set variants64 to ["DE:AD:BE:EF:00:01:02:03", "de-ad-be-ef-00-01-02-03", "dead.beef.0001.0203", "de.ad.be.ef.00.01.02.03", "DEADBEEF00010203"]
+    set variants64 to ["DE:AD:BE:EF:00:01:02:03", "de-ad-be-ef-00-01-02-03", "dead.beef.0001.0203", "DEADBEEF00010203"]
     for each candidate in variants64
         expect M.parse_mac(candidate) to be expected64
         expect M.normalize_mac(candidate) to be expected64
