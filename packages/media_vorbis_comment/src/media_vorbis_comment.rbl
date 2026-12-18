@@ -30,6 +30,14 @@ module media_vorbis_comment
     to _mvc_error(code, message)
         give back {ok: no, valid: no, error_code: code, code: code, error: message, reason: message, message: message}
     end
+    to _mvc_conv_error(conv)
+        set mvc_ce_result to _mvc_error(conv.error_code, conv.error)
+        if conv.error_code is "too_large" then
+            set mvc_ce_result.actual_size to conv.actual_size
+            set mvc_ce_result.max_size to conv.max_size
+        end
+        give back mvc_ce_result
+    end
     to _mvc_is_whole(value)
         if not is_number(value) then
             give back no
@@ -171,7 +179,7 @@ module media_vorbis_comment
     to try_read_little_u32(value, offset)
         set mvc_tr_conv to _mvc_try_bytes(value, "little-endian u32 value")
         if mvc_tr_conv.ok is no then
-            give back {ok: no, valid: no, error_code: mvc_tr_conv.error_code, code: mvc_tr_conv.error_code, error: mvc_tr_conv.error, reason: mvc_tr_conv.error, message: mvc_tr_conv.error}
+            give back _mvc_conv_error(mvc_tr_conv)
         end
         set mvc_tr_offset to _mvc_try_offset(offset, "little-endian u32 offset", 0)
         if mvc_tr_offset.ok is no then
@@ -293,19 +301,14 @@ module media_vorbis_comment
     to try_validate_utf8(value)
         set mvc_tv_conv to _mvc_try_bytes(value, "UTF-8 value")
         if mvc_tv_conv.ok is no then
-            give back {ok: no, valid: no, error_code: mvc_tv_conv.error_code, code: mvc_tv_conv.error_code, error: mvc_tv_conv.error, reason: mvc_tv_conv.error, message: mvc_tv_conv.error}
+            give back _mvc_conv_error(mvc_tv_conv)
         end
         give back _mvc_utf8_detail(mvc_tv_conv.data)
     end
     to try_decode_utf8(value)
         set mvc_td_conv to _mvc_try_bytes(value, "UTF-8 value")
         if mvc_td_conv.ok is no then
-            set mvc_td_bad to _mvc_error(mvc_td_conv.error_code, mvc_td_conv.error)
-            if mvc_td_conv.error_code is "too_large" then
-                set mvc_td_bad.actual_size to mvc_td_conv.actual_size
-                set mvc_td_bad.max_size to mvc_td_conv.max_size
-            end
-            give back mvc_td_bad
+            give back _mvc_conv_error(mvc_td_conv)
         end
         set mvc_td_detail to _mvc_utf8_detail(mvc_td_conv.data)
         if mvc_td_detail.ok is no then
@@ -338,12 +341,7 @@ module media_vorbis_comment
     to _mvc_try_field_data(value, label, kind)
         set mvc_fd_conv to _mvc_try_bytes(value, label)
         if mvc_fd_conv.ok is no then
-            set mvc_fd_err to _mvc_error(mvc_fd_conv.error_code, mvc_fd_conv.error)
-            if mvc_fd_conv.error_code is "too_large" then
-                set mvc_fd_err.actual_size to mvc_fd_conv.actual_size
-                set mvc_fd_err.max_size to mvc_fd_conv.max_size
-            end
-            give back mvc_fd_err
+            give back _mvc_conv_error(mvc_fd_conv)
         end
         set mvc_fd_scan to _mvc_utf8_scan(mvc_fd_conv.data)
         if mvc_fd_scan.ok is no then
@@ -436,21 +434,18 @@ module media_vorbis_comment
         end
         give back fallback
     end
-    to _mvc_field_byte_size(value)
-        if is_text(value) then
-            give back length(bytes.from_text(value))
-        end
-        if is_list(value) then
-            give back length(value)
-        end
-        give back nothing
-    end
     to _mvc_try_comments_budget(comments, base_size)
         set mvc_cb_total to base_size
+        if mvc_cb_total > MVC_MAX_BLOCK_BYTES then
+            give back _mvc_error("block_too_large", "serialized Vorbis comment block exceeds " + to_text(MVC_MAX_BLOCK_BYTES) + " bytes")
+        end
         set mvc_cb_index to 0
         while mvc_cb_index < length(comments)
             set mvc_cb_item to comments[mvc_cb_index]
             if is_text(mvc_cb_item) then
+                if length(mvc_cb_item) > MVC_MAX_BLOCK_BYTES then
+                    give back {ok: yes, defer: yes, total_size: mvc_cb_total, error_code: "", error: ""}
+                end
                 set mvc_cb_size to length(bytes.from_text(mvc_cb_item))
             else if is_list(mvc_cb_item) then
                 set mvc_cb_size to length(mvc_cb_item)
@@ -468,7 +463,33 @@ module media_vorbis_comment
         end
         give back {ok: yes, defer: no, total_size: mvc_cb_total, error_code: "", error: ""}
     end
-    to _mvc_try_record_comments(record)
+    to _mvc_try_record_field(value, label, kind, prefixed)
+        set mvc_rf_conv to _mvc_try_bytes(value, label)
+        if mvc_rf_conv.ok is no then
+            give back _mvc_conv_error(mvc_rf_conv)
+        end
+        set mvc_rf_scan to _mvc_utf8_scan(mvc_rf_conv.data)
+        if mvc_rf_scan.ok is yes then
+            give back {ok: yes, data: mvc_rf_conv.data, error_code: "", error: ""}
+        end
+        set mvc_rf_code to _mvc_comment_utf8_code(mvc_rf_scan.error_code)
+        if kind is "vendor" then
+            set mvc_rf_code to _mvc_vendor_utf8_code(mvc_rf_scan.error_code)
+        end
+        set mvc_rf_message to mvc_rf_scan.error
+        if prefixed is yes then
+            set mvc_rf_message to label + ": " + mvc_rf_scan.error
+        end
+        set mvc_rf_err to _mvc_error(mvc_rf_code, mvc_rf_message)
+        set mvc_rf_err.utf8_error_code to mvc_rf_scan.error_code
+        set mvc_rf_err.offset to mvc_rf_scan.offset
+        set mvc_rf_err.position to mvc_rf_scan.position
+        give back mvc_rf_err
+    end
+    to _mvc_try_record_comments(record, prefixed)
+        if prefixed is nothing then
+            set prefixed to no
+        end
         set mvc_rc_has_count to no
         set mvc_rc_count to 0
         if "comment_count" is in keys(record) then
@@ -508,30 +529,53 @@ module media_vorbis_comment
             if length(mvc_rc_comments) > MVC_MAX_COMMENTS then
                 give back _mvc_error("comment_count_overflow", "Vorbis comment count exceeds the supported limit of " + to_text(MVC_MAX_COMMENTS))
             end
-        end
-        if mvc_rc_has_count is yes and mvc_rc_has_comments is yes then
-            if length(mvc_rc_comments) is not mvc_rc_count then
-                give back _mvc_error("comment_count_mismatch", "Vorbis comment_count " + to_text(mvc_rc_count) + " does not match the " + to_text(length(mvc_rc_comments)) + " listed comments")
-            end
-        end
-        if mvc_rc_has_comments is yes then
-            set mvc_rc_base to 8
-            set mvc_rc_vendor_field to _mvc_first_field(record, ["vendor", "vendor_string", "vendor_text"], nothing)
-            if mvc_rc_vendor_field is not nothing then
-                set mvc_rc_vendor_size to _mvc_field_byte_size(mvc_rc_vendor_field)
-                if mvc_rc_vendor_size is not nothing then
-                    set mvc_rc_base to mvc_rc_base + mvc_rc_vendor_size
+            if mvc_rc_has_count is yes then
+                if length(mvc_rc_comments) is not mvc_rc_count then
+                    give back _mvc_error("comment_count_mismatch", "Vorbis comment_count " + to_text(mvc_rc_count) + " does not match the " + to_text(length(mvc_rc_comments)) + " listed comments")
                 end
             end
-            set mvc_rc_budget to _mvc_try_comments_budget(mvc_rc_comments, mvc_rc_base)
-            if mvc_rc_budget.ok is no then
-                give back mvc_rc_budget
-            end
         end
-        give back {ok: yes, has_count: mvc_rc_has_count, count: mvc_rc_count, has_comments: mvc_rc_has_comments, comments: mvc_rc_comments, error_code: "", error: ""}
+        set mvc_rc_base to 8
+        set mvc_rc_vendor_bytes to 0
+        set mvc_rc_vendor_field to _mvc_first_field(record, ["vendor", "vendor_string", "vendor_text"], nothing)
+        if mvc_rc_vendor_field is not nothing then
+            if not is_text(mvc_rc_vendor_field) and not is_list(mvc_rc_vendor_field) then
+                give back _mvc_error("bad_type", "vendor record field must be text or a list of byte values")
+            end
+            set mvc_rc_vendor to _mvc_try_record_field(mvc_rc_vendor_field, "Vorbis vendor string", "vendor", prefixed)
+            if mvc_rc_vendor.ok is no then
+                give back mvc_rc_vendor
+            end
+            set mvc_rc_vendor_bytes to length(mvc_rc_vendor.data)
+            set mvc_rc_base to mvc_rc_base + mvc_rc_vendor_bytes
+        end
+        if mvc_rc_base > MVC_MAX_BLOCK_BYTES then
+            give back _mvc_error("block_too_large", "serialized Vorbis comment block exceeds " + to_text(MVC_MAX_BLOCK_BYTES) + " bytes")
+        end
+        set mvc_rc_normalized to []
+        set mvc_rc_index to 0
+        while mvc_rc_index < length(mvc_rc_comments)
+            set mvc_rc_item to mvc_rc_comments[mvc_rc_index]
+            if not is_text(mvc_rc_item) and not is_list(mvc_rc_item) then
+                give back _mvc_error("bad_type", "user comment must be text or a list of byte values")
+            end
+            set mvc_rc_field to _mvc_try_record_field(mvc_rc_item, "user comment", "comment", prefixed)
+            if mvc_rc_field.ok is no then
+                set mvc_rc_field.comment_index to mvc_rc_index
+                set mvc_rc_field.index to mvc_rc_index
+                give back mvc_rc_field
+            end
+            set mvc_rc_base to mvc_rc_base + MVC_U32_BYTES + length(mvc_rc_field.data)
+            if mvc_rc_base > MVC_MAX_BLOCK_BYTES then
+                give back _mvc_error("block_too_large", "serialized Vorbis comment block exceeds " + to_text(MVC_MAX_BLOCK_BYTES) + " bytes")
+            end
+            set mvc_rc_normalized to push(mvc_rc_normalized, mvc_rc_field.data)
+            set mvc_rc_index to mvc_rc_index + 1
+        end
+        give back {ok: yes, has_count: mvc_rc_has_count, count: mvc_rc_count, has_comments: mvc_rc_has_comments, comments: mvc_rc_comments, normalized: mvc_rc_normalized, vendor_size: mvc_rc_vendor_bytes, total_size: mvc_rc_base, error_code: "", error: ""}
     end
     to _mvc_check_record_comments(record)
-        set mvc_cc_shape to _mvc_try_record_comments(record)
+        set mvc_cc_shape to _mvc_try_record_comments(record, no)
         if mvc_cc_shape.ok is no then
             _mvc_fail(mvc_cc_shape.error_code, mvc_cc_shape.error)
         end
@@ -550,12 +594,7 @@ module media_vorbis_comment
         end
         set mvc_p_conv to _mvc_try_bytes(value, "Vorbis comment block")
         if mvc_p_conv.ok is no then
-            set mvc_p_type_error to _mvc_error(mvc_p_conv.error_code, mvc_p_conv.error)
-            if mvc_p_conv.error_code is "too_large" then
-                set mvc_p_type_error.actual_size to mvc_p_conv.actual_size
-                set mvc_p_type_error.max_size to mvc_p_conv.max_size
-            end
-            give back mvc_p_type_error
+            give back _mvc_conv_error(mvc_p_conv)
         end
         set mvc_p_data to mvc_p_conv.data
         set mvc_p_start_result to _mvc_try_offset(offset, "Vorbis comment offset", 0)
@@ -740,7 +779,7 @@ module media_vorbis_comment
             if mvc_tvs_status.status is "error" then
                 give back _mvc_error(_mvc_error_code(value, "invalid_comment_block"), _mvc_error_message(value, "invalid Vorbis comment block"))
             end
-            set mvc_tvs_shape to _mvc_try_record_comments(value)
+            set mvc_tvs_shape to _mvc_try_record_comments(value, no)
             if mvc_tvs_shape.ok is no then
                 give back mvc_tvs_shape
             end
@@ -749,12 +788,7 @@ module media_vorbis_comment
                 if is_text(mvc_tvs_field) or is_list(mvc_tvs_field) then
                     set mvc_tvs_conv to _mvc_try_bytes(mvc_tvs_field, "vendor string")
                     if mvc_tvs_conv.ok is no then
-                        set mvc_tvs_bad to _mvc_error(mvc_tvs_conv.error_code, mvc_tvs_conv.error)
-                        if mvc_tvs_conv.error_code is "too_large" then
-                            set mvc_tvs_bad.actual_size to mvc_tvs_conv.actual_size
-                            set mvc_tvs_bad.max_size to mvc_tvs_conv.max_size
-                        end
-                        give back mvc_tvs_bad
+                        give back _mvc_conv_error(mvc_tvs_conv)
                     end
                     set mvc_tvs_scan to _mvc_utf8_scan(mvc_tvs_conv.data)
                     if mvc_tvs_scan.ok is no then
@@ -791,7 +825,7 @@ module media_vorbis_comment
             if mvc_tuc_status.status is "error" then
                 give back _mvc_error(_mvc_error_code(value, "invalid_comment_block"), _mvc_error_message(value, "invalid Vorbis comment block"))
             end
-            set mvc_tuc_shape to _mvc_try_record_comments(value)
+            set mvc_tuc_shape to _mvc_try_record_comments(value, no)
             if mvc_tuc_shape.ok is no then
                 give back mvc_tuc_shape
             end
@@ -812,12 +846,7 @@ module media_vorbis_comment
                     end
                     set mvc_tuc_conv to _mvc_try_bytes(mvc_tuc_item, "user comment")
                     if mvc_tuc_conv.ok is no then
-                        set mvc_tuc_bad to _mvc_error(mvc_tuc_conv.error_code, mvc_tuc_conv.error)
-                        if mvc_tuc_conv.error_code is "too_large" then
-                            set mvc_tuc_bad.actual_size to mvc_tuc_conv.actual_size
-                            set mvc_tuc_bad.max_size to mvc_tuc_conv.max_size
-                        end
-                        give back mvc_tuc_bad
+                        give back _mvc_conv_error(mvc_tuc_conv)
                     end
                     set mvc_tuc_scan to _mvc_utf8_scan(mvc_tuc_conv.data)
                     if mvc_tuc_scan.ok is no then
@@ -861,6 +890,7 @@ module media_vorbis_comment
         end
         set mvc_ts_vendor to vendor
         set mvc_ts_comments to comments
+        set mvc_ts_declared to nothing
         if is_record(vendor) then
             set mvc_ts_status to _mvc_try_record_status(vendor)
             if mvc_ts_status.ok is no then
@@ -876,9 +906,12 @@ module media_vorbis_comment
             if mvc_ts_vendor is nothing then
                 give back _mvc_error("missing_vendor", "Vorbis comment record does not contain a vendor string")
             end
-            set mvc_ts_shape to _mvc_try_record_comments(vendor)
+            set mvc_ts_shape to _mvc_try_record_comments(vendor, yes)
             if mvc_ts_shape.ok is no then
                 give back mvc_ts_shape
+            end
+            if mvc_ts_shape.has_count is yes then
+                set mvc_ts_declared to mvc_ts_shape.count
             end
         end
         if mvc_ts_comments is nothing then
@@ -886,6 +919,11 @@ module media_vorbis_comment
         end
         if not is_list(mvc_ts_comments) then
             give back _mvc_error("bad_type", "Vorbis comments must be a list of text or byte fields")
+        end
+        if mvc_ts_declared is not nothing then
+            if length(mvc_ts_comments) is not mvc_ts_declared then
+                give back _mvc_error("comment_count_mismatch", "Vorbis comment_count " + to_text(mvc_ts_declared) + " does not match the " + to_text(length(mvc_ts_comments)) + " listed comments")
+            end
         end
         if length(mvc_ts_comments) > MVC_MAX_COMMENTS then
             give back _mvc_error("comment_count_overflow", "Vorbis comment count " + to_text(length(mvc_ts_comments)) + " exceeds the supported limit of " + to_text(MVC_MAX_COMMENTS))
@@ -950,7 +988,7 @@ module media_vorbis_comment
             if mvc_tcc_status.status is "error" then
                 give back _mvc_error(_mvc_error_code(value, "invalid_comment_block"), _mvc_error_message(value, "invalid Vorbis comment block"))
             end
-            set mvc_tcc_shape to _mvc_try_record_comments(value)
+            set mvc_tcc_shape to _mvc_try_record_comments(value, no)
             if mvc_tcc_shape.ok is no then
                 give back mvc_tcc_shape
             end

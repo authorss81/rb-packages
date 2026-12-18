@@ -995,6 +995,8 @@ test "size caps reject oversized inputs at the 8192-byte boundary"
     set read_over to V.try_read_little_u32(over_cap)
     expect read_over.ok to be no
     expect read_over.error_code to be "too_large"
+    expect read_over.actual_size to be 8193
+    expect read_over.max_size to be 8192
     set parsed_over to V.parse_vorbis_comment(over_cap)
     expect parsed_over.ok to be no
     expect parsed_over.error_code to be "too_large"
@@ -1003,10 +1005,24 @@ test "size caps reject oversized inputs at the 8192-byte boundary"
     set utf8_over to V.try_validate_utf8(over_cap)
     expect utf8_over.ok to be no
     expect utf8_over.error_code to be "too_large"
+    expect utf8_over.actual_size to be 8193
+    expect utf8_over.max_size to be 8192
+    set decoded_over to V.try_decode_utf8(over_cap)
+    expect decoded_over.ok to be no
+    expect decoded_over.error_code to be "too_large"
+    expect decoded_over.actual_size to be 8193
+    expect decoded_over.max_size to be 8192
     set big_text to bytes.text(over_cap)
     set read_text_over to V.try_read_little_u32(big_text)
     expect read_text_over.ok to be no
     expect read_text_over.error_code to be "too_large"
+    expect read_text_over.actual_size to be 8193
+    expect read_text_over.max_size to be 8192
+    set utf8_text_over to V.try_validate_utf8(big_text)
+    expect utf8_text_over.ok to be no
+    expect utf8_text_over.error_code to be "too_large"
+    expect utf8_text_over.actual_size to be 8193
+    expect utf8_text_over.max_size to be 8192
     set wide_bytes to []
     set wide_index to 0
     while wide_index < 4200
@@ -1019,6 +1035,8 @@ test "size caps reject oversized inputs at the 8192-byte boundary"
     set utf8_wide to V.try_validate_utf8(wide_text)
     expect utf8_wide.ok to be no
     expect utf8_wide.error_code to be "too_large"
+    expect utf8_wide.actual_size to be 8400
+    expect utf8_wide.max_size to be 8192
     set parse_wide to V.parse_vorbis_comment(wide_text)
     expect parse_wide.ok to be no
     expect parse_wide.error_code to be "too_large"
@@ -1464,4 +1482,161 @@ test "record helpers and serializer reject hostile aggregate sizes before scanni
     set record_budget to V.try_serialize_vorbis_comment({vendor: "v", comments: invalid_tail})
     expect record_budget.ok to be no
     expect record_budget.error_code to be "block_too_large"
+end
+test "giant record text fields are rejected before byte conversion"
+    import media_vorbis_comment to V
+    set giant_bytes to []
+    set index to 0
+    while index < 8193
+        set giant_bytes to push(giant_bytes, 65)
+        set index to index + 1
+    end
+    set giant_text to bytes.text(giant_bytes)
+    expect length(giant_text) to be 8193
+    set user_vendor to V.try_user_comments({vendor: giant_text, comments: []})
+    expect user_vendor.ok to be no
+    expect user_vendor.error_code to be "too_large"
+    expect user_vendor.error to be "Vorbis vendor string must be at most 8192 bytes"
+    expect user_vendor.actual_size to be 8193
+    expect user_vendor.max_size to be 8192
+    set vendor_vendor to V.try_vendor_string({vendor: giant_text, comments: []})
+    expect vendor_vendor.ok to be no
+    expect vendor_vendor.error_code to be "too_large"
+    set count_vendor to V.try_comment_count({vendor: giant_text, comments: []})
+    expect count_vendor.ok to be no
+    expect count_vendor.error_code to be "too_large"
+    set serialize_vendor to V.try_serialize_vorbis_comment({vendor: giant_text, comments: []})
+    expect serialize_vendor.ok to be no
+    expect serialize_vendor.error_code to be "too_large"
+    expect serialize_vendor.actual_size to be 8193
+    set user_comment to V.try_user_comments({comments: [giant_text]})
+    expect user_comment.ok to be no
+    expect user_comment.error_code to be "too_large"
+    expect user_comment.error to be "user comment must be at most 8192 bytes"
+    set serialize_comment to V.try_serialize_vorbis_comment("v", [giant_text])
+    expect serialize_comment.ok to be no
+    expect serialize_comment.error_code to be "too_large"
+end
+test "oversized vendor with empty comments still trips the aggregate cap"
+    import media_vorbis_comment to V
+    set vendor_bytes to []
+    set index to 0
+    while index < 8190
+        set vendor_bytes to push(vendor_bytes, 65)
+        set index to index + 1
+    end
+    expect length(vendor_bytes) to be 8190
+    set user_empty to V.try_user_comments({vendor: vendor_bytes, comments: []})
+    expect user_empty.ok to be no
+    expect user_empty.error_code to be "block_too_large"
+    expect user_empty.error to be "serialized Vorbis comment block exceeds 8192 bytes"
+    set vendor_empty to V.try_vendor_string({vendor: vendor_bytes, comments: []})
+    expect vendor_empty.ok to be no
+    expect vendor_empty.error_code to be "block_too_large"
+    set count_empty to V.try_comment_count({vendor: vendor_bytes, comments: []})
+    expect count_empty.ok to be no
+    expect count_empty.error_code to be "block_too_large"
+    set serialize_empty to V.try_serialize_vorbis_comment({vendor: vendor_bytes, comments: []})
+    expect serialize_empty.ok to be no
+    expect serialize_empty.error_code to be "block_too_large"
+    set boundary_empty to V.try_user_comments({vendor: vendor_bytes, comments: [], comment_count: 0})
+    expect boundary_empty.ok to be no
+    expect boundary_empty.error_code to be "block_too_large"
+end
+test "declared comment_count is enforced even when comments are omitted"
+    import media_vorbis_comment to V
+    set declared_only to V.try_serialize_vorbis_comment({vendor: "v", comment_count: 2})
+    expect declared_only.ok to be no
+    expect declared_only.error_code to be "comment_count_mismatch"
+    expect declared_only.error to be "Vorbis comment_count 2 does not match the 0 listed comments"
+    set declared_explicit to V.try_serialize_vorbis_comment({vendor: "v", comment_count: 5}, ["A=1"])
+    expect declared_explicit.ok to be no
+    expect declared_explicit.error_code to be "comment_count_mismatch"
+    expect declared_explicit.error to be "Vorbis comment_count 5 does not match the 1 listed comments"
+    set declared_explicit_ok to V.try_serialize_vorbis_comment({vendor: "v", comment_count: 1}, ["A=1"])
+    expect declared_explicit_ok.ok to be yes
+    expect declared_explicit_ok.data to be V.serialize_vorbis_comment("v", ["A=1"])
+    set zero_only to V.try_serialize_vorbis_comment({vendor: "v", comment_count: 0})
+    expect zero_only.ok to be yes
+    expect zero_only.data to be V.serialize_vorbis_comment("v", [])
+end
+test "record helpers validate vendor type, bytes, and UTF-8 consistently"
+    import media_vorbis_comment to V
+    set user_bad_vendor to V.try_user_comments({vendor: [999], comments: ["A=1"]})
+    expect user_bad_vendor.ok to be no
+    expect user_bad_vendor.error_code to be "bad_type"
+    expect user_bad_vendor.error to be "Vorbis vendor string byte at index 0 must be a whole number from 0 to 255"
+    set count_bad_vendor to V.try_comment_count({vendor: [999], comment_count: 1})
+    expect count_bad_vendor.ok to be no
+    expect count_bad_vendor.error_code to be "bad_type"
+    set vendor_bad_vendor to V.try_vendor_string({vendor: [999], comments: []})
+    expect vendor_bad_vendor.ok to be no
+    expect vendor_bad_vendor.error_code to be "bad_type"
+    set nul_vendor to bytes.text([97, 0, 98])
+    set count_nul to V.try_comment_count({vendor: nul_vendor, comment_count: 1})
+    expect count_nul.ok to be no
+    expect count_nul.error_code to be "vendor_nul"
+    set user_nul to V.try_user_comments({vendor: nul_vendor, comments: []})
+    expect user_nul.ok to be no
+    expect user_nul.error_code to be "vendor_nul"
+    set vendor_nul to V.try_vendor_string({vendor: nul_vendor, comments: []})
+    expect vendor_nul.ok to be no
+    expect vendor_nul.error_code to be "vendor_nul"
+    set invalid_vendor to V.try_comment_count({vendor: [194, 65], comment_count: 0})
+    expect invalid_vendor.ok to be no
+    expect invalid_vendor.error_code to be "invalid_vendor_utf8"
+end
+test "record helpers validate comment entries before returning a count"
+    import media_vorbis_comment to V
+    set count_bad_entry to V.try_comment_count({comments: [42]})
+    expect count_bad_entry.ok to be no
+    expect count_bad_entry.error_code to be "bad_type"
+    expect count_bad_entry.error to be "user comment must be text or a list of byte values"
+    set user_bad_entry to V.try_user_comments({comments: [42]})
+    expect user_bad_entry.ok to be no
+    expect user_bad_entry.error_code to be "bad_type"
+    set vendor_bad_entry to V.try_vendor_string({vendor: "v", comments: [42]})
+    expect vendor_bad_entry.ok to be no
+    expect vendor_bad_entry.error_code to be "bad_type"
+    set count_bad_byte to V.try_comment_count({comments: [[65.5]]})
+    expect count_bad_byte.ok to be no
+    expect count_bad_byte.error_code to be "bad_type"
+    expect count_bad_byte.comment_index to be 0
+    set count_bad_utf8 to V.try_comment_count({comments: [[128]]})
+    expect count_bad_utf8.ok to be no
+    expect count_bad_utf8.error_code to be "invalid_comment_utf8"
+    expect count_bad_utf8.comment_index to be 0
+end
+test "vendor byte budget applies when comments are absent"
+    import media_vorbis_comment to V
+    set vendor_bytes to []
+    set index to 0
+    while index < 8190
+        set vendor_bytes to push(vendor_bytes, 65)
+        set index to index + 1
+    end
+    set count_only to V.try_comment_count({vendor: vendor_bytes, comment_count: 0})
+    expect count_only.ok to be no
+    expect count_only.error_code to be "block_too_large"
+    set vendor_only to V.try_vendor_string({vendor: vendor_bytes})
+    expect vendor_only.ok to be no
+    expect vendor_only.error_code to be "block_too_large"
+    set user_only to V.try_user_comments({vendor: vendor_bytes, comment_count: 0})
+    expect user_only.ok to be no
+    expect user_only.error_code to be "block_too_large"
+    set serialize_only to V.try_serialize_vorbis_comment({vendor: vendor_bytes, comment_count: 0})
+    expect serialize_only.ok to be no
+    expect serialize_only.error_code to be "block_too_large"
+    set boundary_bytes to []
+    set index to 0
+    while index < 8184
+        set boundary_bytes to push(boundary_bytes, 65)
+        set index to index + 1
+    end
+    set boundary_count to V.try_comment_count({vendor: boundary_bytes, comment_count: 0})
+    expect boundary_count.ok to be yes
+    expect boundary_count.value to be 0
+    set boundary_serialized to V.try_serialize_vorbis_comment({vendor: boundary_bytes, comment_count: 0})
+    expect boundary_serialized.ok to be yes
+    expect length(boundary_serialized.data) to be 8192
 end
