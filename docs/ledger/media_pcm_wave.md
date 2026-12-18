@@ -499,3 +499,34 @@ Waveform, RMS, clamping, and track-mixing semantics continue to follow NumPy
 (PSF-2.0), and pydub (MIT) as recorded in `rb.toml`. This package remains an
 original pure Redblue implementation with no copied upstream source and no
 FFI shims.
+
+## Slice 4 requeue holdout extension
+
+- Added `tests/media_pcm_wave_slice4_requeue_holdout_test.rbl` (canonical `.rbl`)
+  with a fresh edge or failure case for every exported function:
+  - `sine_wave` rejects non-positive and oversized sample rates, returns an
+    empty list for signed-zero duration, and preserves a negative sub-ULP phase
+    sign at the minimum accepted sample rate.
+  - `square_wave` rejects non-numeric duty cycles, negative frequency, and zero
+    sample rate, and preserves the duty sign at an aliased maximum frequency.
+  - `triangle_wave` rejects out-of-range phase magnitudes and oversized sample
+    rates, preserves a negative sub-ULP phase sign, and canonicalizes zero
+    amplitude output to literal zero.
+  - `clamp_sample` rejects boolean values and non-numeric bounds and
+    canonicalizes one-sided subnormal clamps to literal zero.
+  - `mix_tracks` rejects a 257-track input with a package-prefixed message,
+    rejects boolean/nested sample elements, clips to a custom limit, and
+    canonicalizes zero output.
+  - `rms_level` returns the magnitude of a single maximum-magnitude sample,
+    rejects boolean and `nothing` elements, and stays finite on mixed-sign
+    subnormal samples.
+- No source changes were required: the existing wrap/reduce guards and
+  validation already pass all old and new tests.
+- Reconciled the README test list to name all 22 canonical test files.
+
+## Verification
+
+- `bash ops-core/verify.sh media_pcm_wave target-repo`: exit 0,
+  `[PASS] Package 'media_pcm_wave' passed delta verification (22 test file(s))`.
+- New holdout test file: 6/6 passing.
+- No `[BLOCKED_BY_CORE]` items.
