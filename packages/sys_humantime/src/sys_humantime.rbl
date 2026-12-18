@@ -77,8 +77,14 @@ module sys_humantime
         give back text_value
     end
     to _ht_is_plain_number(source)
+        if not is_text(source) then
+            give back no
+        end
         set ht_pn_body to trim(_ht_strip_bom(source))
         if ht_pn_body is "" then
+            give back no
+        end
+        if length(ht_pn_body) > HT_MAX_TEXT_LENGTH then
             give back no
         end
         set ht_pn_index to 0
@@ -112,6 +118,44 @@ module sys_humantime
         end
         give back yes
     end
+    to _ht_seconds_to_nanos(value)
+        if not is_number(value) then
+            _ht_fail("duration must be text or a number of seconds")
+        end
+        if not _ht_is_finite_number(value) then
+            _ht_fail("duration must be a finite number")
+        end
+        if value < 0 then
+            _ht_fail("negative durations are not supported")
+        end
+        if value > HT_MAX_SAFE / HT_NANOS_PER_SECOND then
+            _ht_fail("duration is out of range")
+        end
+        set ht_sn_scaled to value * HT_NANOS_PER_SECOND
+        if not _ht_is_finite_number(ht_sn_scaled) then
+            _ht_fail("duration is out of range")
+        end
+        set ht_sn_rounded to math.round(ht_sn_scaled)
+        if ht_sn_rounded > HT_MAX_SAFE then
+            _ht_fail("duration is out of range")
+        end
+        set ht_sn_diff to ht_sn_scaled - ht_sn_rounded
+        if ht_sn_diff < 0 then
+            set ht_sn_diff to -ht_sn_diff
+        end
+        set ht_sn_magnitude to ht_sn_scaled
+        if ht_sn_magnitude < 1 then
+            set ht_sn_magnitude to 1
+        end
+        set ht_sn_tolerance to ht_sn_magnitude * 0.0000000000000008881784197001252
+        if ht_sn_tolerance < 0.000001 then
+            set ht_sn_tolerance to 0.000001
+        end
+        if ht_sn_diff > ht_sn_tolerance then
+            _ht_fail("duration must be a whole number of nanoseconds")
+        end
+        give back ht_sn_rounded
+    end
     to _ht_plain_seconds(source)
         set ht_ps_body to trim(_ht_strip_bom(source))
         if starts_with(ht_ps_body, "+") then
@@ -120,16 +164,11 @@ module sys_humantime
         if ht_ps_body is "" then
             _ht_fail("duration must include a value")
         end
+        if length(ht_ps_body) > HT_MAX_TEXT_LENGTH then
+            _ht_fail("duration text is too long")
+        end
         set ht_ps_value to to_number(ht_ps_body)
-        if not _ht_is_finite_number(ht_ps_value) then
-            _ht_fail("duration must be a finite number")
-        end
-        if ht_ps_value < 0 then
-            _ht_fail("negative durations are not supported")
-        end
-        if ht_ps_value > HT_MAX_SAFE / HT_NANOS_PER_SECOND then
-            _ht_fail("duration is out of range")
-        end
+        _ht_seconds_to_nanos(ht_ps_value)
         give back ht_ps_value
     end
     to _ht_unit_parts(unit)
@@ -171,13 +210,19 @@ module sys_humantime
         give back {base: 1, exp: 0}
     end
     to _ht_digits_to_number(digits, label)
-        set ht_dn_text to digits
-        while length(ht_dn_text) > 1 and starts_with(ht_dn_text, "0")
-            set ht_dn_text to text.slice(ht_dn_text, 1, length(ht_dn_text) - 1)
-        end
-        if ht_dn_text is "" then
+        set ht_dn_length to length(digits)
+        if ht_dn_length is 0 then
             give back 0
         end
+        set ht_dn_start to 0
+        while ht_dn_start < ht_dn_length - 1
+            if text.slice(digits, ht_dn_start, 1) is "0" then
+                set ht_dn_start to ht_dn_start + 1
+            else
+                break
+            end
+        end
+        set ht_dn_text to text.slice(digits, ht_dn_start, ht_dn_length - ht_dn_start)
         if length(ht_dn_text) > 16 then
             _ht_fail(label + " is out of range")
         end
@@ -252,8 +297,16 @@ module sys_humantime
         set ht_cn_base to ht_cn_parts.base
         set ht_cn_multiplier to ht_cn_base * HT_POW10[ht_cn_exp]
         set ht_cn_fraction to component.fraction
-        while length(ht_cn_fraction) > 0 and ends_with(ht_cn_fraction, "0")
-            set ht_cn_fraction to text.slice(ht_cn_fraction, 0, length(ht_cn_fraction) - 1)
+        set ht_cn_fraction_end to length(ht_cn_fraction)
+        while ht_cn_fraction_end > 0
+            if text.slice(ht_cn_fraction, ht_cn_fraction_end - 1, 1) is "0" then
+                set ht_cn_fraction_end to ht_cn_fraction_end - 1
+            else
+                break
+            end
+        end
+        if ht_cn_fraction_end < length(ht_cn_fraction) then
+            set ht_cn_fraction to text.slice(ht_cn_fraction, 0, ht_cn_fraction_end)
         end
         set ht_cn_fraction_nanos to 0
         if ht_cn_fraction is not "" then
@@ -347,27 +400,7 @@ module sys_humantime
         if is_text(value) then
             give back parse_duration(value)
         end
-        if not is_number(value) then
-            _ht_fail("duration must be text or a number of seconds")
-        end
-        if not _ht_is_finite_number(value) then
-            _ht_fail("duration must be a finite number")
-        end
-        if value < 0 then
-            _ht_fail("negative durations are not supported")
-        end
-        if value > HT_MAX_SAFE / HT_NANOS_PER_SECOND then
-            _ht_fail("duration is out of range")
-        end
-        set ht_dn_scaled to value * HT_NANOS_PER_SECOND
-        if not _ht_is_finite_number(ht_dn_scaled) then
-            _ht_fail("duration is out of range")
-        end
-        set ht_dn_rounded to math.round(ht_dn_scaled)
-        if ht_dn_rounded > HT_MAX_SAFE then
-            _ht_fail("duration is out of range")
-        end
-        give back ht_dn_rounded
+        give back _ht_seconds_to_nanos(value)
     end
     to parse_secs(source)
         if is_text(source) then
@@ -377,15 +410,7 @@ module sys_humantime
             give back parse_duration(source) / HT_NANOS_PER_SECOND
         end
         if is_number(source) then
-            if not _ht_is_finite_number(source) then
-                _ht_fail("duration must be a finite number")
-            end
-            if source < 0 then
-                _ht_fail("negative durations are not supported")
-            end
-            if source > HT_MAX_SAFE / HT_NANOS_PER_SECOND then
-                _ht_fail("duration is out of range")
-            end
+            _ht_seconds_to_nanos(source)
             give back source
         end
         _ht_fail("duration must be text or a number of seconds")
