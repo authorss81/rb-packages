@@ -148,8 +148,16 @@ test "round trip covers realistic argv values"
     expect Q.split_shell_words(Q.join_shell_args(argv)) to be argv
     for each value in argv
         expect Q.unescape_shell_word(Q.quote_shell_arg(value)) to be value
-        expect Q.is_shell_safe(value) to be Q.quote_shell_arg(value) is value
     end
+    expect Q.is_shell_safe("git") to be yes
+    expect Q.is_shell_safe("file.txt") to be yes
+    expect Q.is_shell_safe("--flag=value") to be yes
+    expect Q.is_shell_safe("Fix: don't break $HOME when using *.rb") to be no
+    expect Q.is_shell_safe("newline\nhere") to be no
+    expect Q.is_shell_safe("pipe|amp&") to be no
+    expect Q.is_shell_safe("~user") to be no
+    expect Q.is_shell_safe("#hash") to be no
+    expect Q.is_shell_safe("") to be no
 end
 test "metadata accessors expose the package contract"
     import sys_shell_quote to Q

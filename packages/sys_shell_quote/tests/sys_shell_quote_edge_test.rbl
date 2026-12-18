@@ -36,15 +36,40 @@ test "quote_shell_arg blocks expansion, globbing and command injection"
     import sys_shell_quote to Q
     set ssq_edge_brace_open to bytes.text([123])
     set ssq_edge_brace_close to bytes.text([125])
+    expect Q.quote_shell_arg("'") to be "''\\'''"
+    expect Q.quote_shell_arg("a'b") to be "'a'\\''b'"
+    expect Q.quote_shell_arg("\"") to be "'\"'"
+    expect Q.quote_shell_arg("\\") to be "'\\'"
+    expect Q.quote_shell_arg("a\nb") to be "'a\nb'"
+    expect Q.quote_shell_arg("a\rb") to be "'a\rb'"
+    expect Q.quote_shell_arg("$HOME") to be "'$HOME'"
+    expect Q.quote_shell_arg("$" + ssq_edge_brace_open + "HOME" + ssq_edge_brace_close) to be "'" + "$" + ssq_edge_brace_open + "HOME" + ssq_edge_brace_close + "'"
+    expect Q.quote_shell_arg("`id`") to be "'`id`'"
+    expect Q.quote_shell_arg(";") to be "';'"
+    expect Q.quote_shell_arg("&") to be "'&'"
+    expect Q.quote_shell_arg("|") to be "'|'"
+    expect Q.quote_shell_arg("*") to be "'*'"
+    expect Q.quote_shell_arg("?") to be "'?'"
+    expect Q.quote_shell_arg("[a-z]") to be "'[a-z]'"
+    expect Q.quote_shell_arg("!") to be "'!'"
+    expect Q.quote_shell_arg("~") to be "'~'"
+    expect Q.quote_shell_arg("") to be "''"
+    expect Q.split_shell_words("'$HOME'") to be ["$HOME"]
+    expect Q.split_shell_words("'`id`'") to be ["`id`"]
+    expect Q.split_shell_words("';'") to be [";"]
+    expect Q.split_shell_words("'\\'") to be ["\\"]
+    expect Q.split_shell_words("''") to be [""]
     set hostile to ["$HOME", "$" + ssq_edge_brace_open + "HOME" + ssq_edge_brace_close, "$(id)", "`id`", "*.rb", "?", "[a-z]", ";rm -rf /", "&& true", "| cat", "> out", "< in", "a\\ b", "a'b", "a\"b", "line\nbreak", "tab\there", ""]
     expect Q.split_shell_words(Q.join_shell_args(hostile)) to be hostile
     for each value in hostile
         set quoted to Q.quote_shell_arg(value)
         expect Q.split_shell_words(quoted) to be [value]
         expect Q.unescape_shell_word(quoted) to be value
-        if Q.is_shell_safe(value) then
-            expect quoted to be value
-        end
+        expect Q.is_shell_safe(value) to be no
+    end
+    for each safe in ["abcXYZ019_@%+=:,./-", "file.txt", "--flag=value", "1A=x", "IF"]
+        expect Q.is_shell_safe(safe) to be yes
+        expect Q.quote_shell_arg(safe) to be safe
     end
 end
 test "join_shell_args emits the minimal safe representation"

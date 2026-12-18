@@ -78,24 +78,32 @@ expect shell.quote_shell_arg(";") to be "';'"
 ### `join_shell_args(words)`
 
 Quotes every word with `quote_shell_arg` and joins them with a single space.
+The first word is command position: shell assignment words (`NAME=value`) and
+reserved words (`if`, `then`, `for`, ...) are always quoted there so they cannot
+be reinterpreted as shell syntax.
 
 ```redblue
 expect shell.join_shell_args(["echo", "hello"]) to be "echo hello"
 expect shell.join_shell_args(["echo", "hello world"]) to be "echo 'hello world'"
 expect shell.join_shell_args([""]) to be "''"
 expect shell.join_shell_args([]) to be ""
+expect shell.join_shell_args(["FOO=bar", "echo"]) to be "'FOO=bar' echo"
+expect shell.join_shell_args(["if"]) to be "'if'"
 ```
 
 ### `is_shell_safe(token)`
 
-Returns `yes` when `quote_shell_arg` would leave the non-empty token unchanged,
-and `no` for empty tokens, tokens containing unsafe bytes, or tokens containing
-NUL. Non-text input raises a catchable error.
+Returns `yes` when a non-empty token can be emitted without quotes even in
+command position, and `no` for empty tokens, tokens containing unsafe bytes,
+reserved words (`if`, `then`, `time`, ...), assignment words (`NAME=value`), or
+tokens containing NUL. Non-text and over-limit input raise a catchable error.
 
 ```redblue
 expect shell.is_shell_safe("file.txt") to be yes
 expect shell.is_shell_safe("hello world") to be no
 expect shell.is_shell_safe("") to be no
+expect shell.is_shell_safe("if") to be no
+expect shell.is_shell_safe("FOO=bar") to be no
 ```
 
 ### `unescape_shell_word(word)`
@@ -121,9 +129,11 @@ safe-character sets used by the tokenizer and `quote_shell_arg`.
 ## Round-tripping
 
 `quote_shell_arg` and `unescape_shell_word` are inverses for every NUL-free
-argument, and `join_shell_args` followed by `split_shell_words` reproduces the
-original word list, including spaces, quotes, dollar signs, globbing
-characters, backslashes and empty strings.
+argument whose quoted form stays within the 1,048,576-byte output limit, and
+`join_shell_args` followed by `split_shell_words` reproduces the original word
+list, including spaces, quotes, dollar signs, globbing characters, backslashes
+and empty strings, whenever the input and rendered output stay within the
+documented size and 100,000-word limits.
 
 ```redblue
 set words to ["echo", "hello world", "it's", "", "$HOME", "*.rb", ";", "\\"]
@@ -138,6 +148,8 @@ expect shell.split_shell_words(shell.join_shell_args(words)) to be words
 - NUL (`\u0000`) is rejected by every text-processing entry point that builds
   output. POSIX `execve`/`system` command strings are NUL-terminated, so quoting
   cannot make an embedded NUL safe. `is_shell_safe` reports `no` for NUL.
+- Text inputs are valid UTF-8; malformed byte sequences are rejected before
+  scanning, and internal chunk flushes only release complete code points.
 - Scanning is byte-oriented and linear, avoiding the runtime's O(n)
   `text.slice` behavior (OOS-001).
 
