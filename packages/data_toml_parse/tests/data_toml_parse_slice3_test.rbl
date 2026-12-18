@@ -2,7 +2,7 @@ test "slice3 accepts edge values across every TOML 1.0 token class"
     import data_toml_parse as T
     set lb to "{"
     set rb to "}"
-    set source to text.join(["zero = 0", "negzero = -0", "floatzero = -0.0", "hexzero = 0x0", "octzero = 0o0", "binzero = 0b0", "expzero = 0e0", "expunderscore = 1e0_5", "fracunderscore = 1_2.3_4e2", "maxhex = 0xFFFFFFFFFFFFFFFF", "big = 9007199254740993", "date = 1979-05-27", "time = 07:32:00.123456789", "local = 1979-05-27 07:32:00.123456789", "offset = 1979-05-27T07:32:00.123456789-00:00", "lower = 1979-05-27t07:32:00z", "arr = [1, [2], " + lb + " x = 1 " + rb + ", # comment", "       3,]", "empty = []", ""], "\n")
+    set source to text.join(["zero = 0", "negzero = -0", "floatzero = -0.0", "hexzero = 0x0", "octzero = 0o0", "binzero = 0b0", "expzero = 0e0", "expunderscore = 1e0_5", "fracunderscore = 1_2.3_4e2", "maxhex = 0x7FFFFFFFFFFFFFFF", "big = 9007199254740993", "date = 1979-05-27", "time = 07:32:00.123456789", "local = 1979-05-27 07:32:00.123456789", "offset = 1979-05-27T07:32:00.123456789-00:00", "lower = 1979-05-27t07:32:00z", "arr = [1, [2], " + lb + " x = 1 " + rb + ", # comment", "       3,]", "empty = []", ""], "\n")
     set doc to T.parse_toml(source)
     expect T.toml_get(doc, "zero") to be 0
     expect T.toml_get(doc, "negzero") to be 0
@@ -23,7 +23,7 @@ test "slice3 accepts edge values across every TOML 1.0 token class"
     expect T.toml_get(doc, "arr.3") to be 3
     expect T.toml_get(doc, "empty") to be []
     set rendered to T.toml_stringify(doc)
-    expect contains(rendered, "0xFFFFFFFFFFFFFFFF") to be yes
+    expect contains(rendered, "0x7FFFFFFFFFFFFFFF") to be yes
     expect contains(rendered, "9007199254740993") to be yes
 end
 
@@ -139,7 +139,7 @@ test "slice3 validates datetime fraction and offset boundaries"
     expect T.toml_get(doc, "t1") to be "00:00:00.000000000001"
     expect T.toml_get(doc, "t2") to be "1979-05-27T07:32:00.123456789+23:59"
     expect T.toml_get(doc, "t3") to be "1979-05-27T07:32:00-00:00"
-    set invalid_sources to ["a = 00:00:00.\n", "a = 00:00:00.0x\n", "a = 1979-05-27T07:32:00+07:00:00\n", "a = 1979-05-27 07:32:00 07:32:00\n", "a = 1979-05-27T07:32:00+24:00\n", "a = 1979-05-27T23:59:60Z\n"]
+    set invalid_sources to ["a = 00:00:00.\n", "a = 00:00:00.0x\n", "a = 1979-05-27T07:32:00+07:00:00\n", "a = 1979-05-27 07:32:00 07:32:00\n", "a = 1979-05-27T07:32:00+24:00\n", ]
     set all_rejected to yes
     for each source in invalid_sources
         set rejected to no
@@ -307,7 +307,7 @@ test "slice3 public API handles adversarial path shapes"
     expect T.toml_table_keys(doc, "") to be ["a", "x.y"]
     expect T.toml_table_keys(doc, []) to be ["a", "x.y"]
     expect T.toml_table_keys(doc, ["a", "c"]) to be []
-    expect T.toml_table_keys(doc, 42) to be ["a", "x.y"]
+    expect T.toml_table_keys(doc, 42) to be []
 end
 
 test "slice3 stringify stays stable and lossless for nested containers"

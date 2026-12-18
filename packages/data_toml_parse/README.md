@@ -19,17 +19,24 @@ tables, comments, and local/offset dates and times (preserved as text).
 ## Errors and limits
 
 `parse_toml` accepts UTF-8 text and raises a catchable `Runtime failure` with
-line and column coordinates for malformed input. Documents may nest up to 1024
-levels of dotted keys, tables, arrays, or inline tables; deeper input is
-rejected through the same catchable error path. TOML has no null value, so
-`toml_stringify` rejects records or arrays that contain `nothing`.
+line and column coordinates for malformed input. Parser state is local to a
+call and reset on both success and failure, so a caught parse error never
+leaks source text or position state into later calls. Documents may nest up to
+1024 levels of dotted keys, tables, arrays, or inline tables; deeper input is
+rejected through the same catchable error path. Sources are capped at
+1,048,576 characters, keys at 1024 characters, and bare value tokens at 65,536
+characters. TOML has no null value, so `toml_stringify` rejects records or
+arrays that contain `nothing`.
 Floating-point literals that overflow binary64 (for example `1e999`) are
 exposed as `"inf"` / `"-inf"`, the same representation used for explicit
 `inf` tokens; their original spelling is preserved by `toml_stringify`.
-Integer literals whose magnitude exceeds the finite binary64 range are
-rejected through the same catchable error path with an `integer is out of
-range` diagnostic. Large but finite integers keep their original spelling
-through `toml_stringify`.
+Integers must fit the signed 64-bit TOML range (`-9223372036854775808` to
+`9223372036854775807`) in decimal, hexadecimal, octal, and binary forms;
+out-of-range literals are rejected through the same catchable error path with
+an `integer is out of range` diagnostic. Integer literals above 2^53, where
+binary64 cannot represent every digit exactly, keep their exact original
+spelling through `toml_stringify`. RFC 3339 leap seconds (`23:59:60`) are
+accepted in local times and datetimes.
 
 ## Example
 

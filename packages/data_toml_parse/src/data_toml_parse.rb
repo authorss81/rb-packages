@@ -3,6 +3,9 @@ module data_toml_parse
     constant DTP_HEX_CHARS to "0123456789abcdef"
     constant DTP_WRAPPER_TAG to nothing
     constant DTP_MAX_DEPTH to 1024
+    constant DTP_MAX_SOURCE_LENGTH to 1048576
+    constant DTP_MAX_KEY_LENGTH to 1024
+    constant DTP_MAX_TOKEN_LENGTH to 65536
 
     set _dtp_source to ""
     set _dtp_chars to []
@@ -37,8 +40,19 @@ module data_toml_parse
         give back " at line " + to_text(loc_line) + ", column " + to_text(loc_column)
     end
 
+    to _dtp_reset_state()
+        set _dtp_source to ""
+        set _dtp_chars to []
+        set _dtp_pos to 0
+        set _dtp_total to 0
+        set _dtp_out_lines to []
+        set _dtp_active to no
+    end
+
     to _dtp_fail(reason)
-        assert(no, "data_toml_parse: " + reason + _dtp_location())
+        set fail_location to _dtp_location()
+        _dtp_reset_state()
+        assert(no, "data_toml_parse: " + reason + fail_location)
         give back nothing
     end
 
@@ -47,7 +61,7 @@ module data_toml_parse
     end
 
     to _dtp_new_builder()
-        give back collections.namedtuple(["__dtp_builder__", "names", "values"], [nothing, [], []])
+        give back collections.namedtuple(["__dtp_builder__", "names", "values", "index"], [nothing, [], [], collections.defaultdict(-1)])
     end
 
     to _dtp_is_builder(value)
@@ -71,8 +85,12 @@ module data_toml_parse
         give back collections.field(value, "values")
     end
 
-    to _dtp_builder_with(value, names, values)
-        give back collections.namedtuple(["__dtp_builder__", "names", "values"], [nothing, names, values])
+    to _dtp_builder_index(value)
+        give back collections.field(value, "index")
+    end
+
+    to _dtp_builder_with(value, names, values, index)
+        give back collections.namedtuple(["__dtp_builder__", "names", "values", "index"], [nothing, names, values, index])
     end
 
     to _dtp_is_digit(character)
@@ -125,21 +143,16 @@ module data_toml_parse
 
     to _dtp_has(record, key)
         if _dtp_is_builder(record) then
-            give back contains(_dtp_builder_names(record), key)
+            give back collections.get(_dtp_builder_index(record), key).value is greater than or equal to 0
         end
         give back contains(keys(record), key)
     end
 
     to _dtp_field(record, key)
         if _dtp_is_builder(record) then
-            set df_names to _dtp_builder_names(record)
-            set df_values to _dtp_builder_values(record)
-            set df_index to 0
-            while df_index is less than length(df_names)
-                if df_names[df_index] is key then
-                    give back df_values[df_index]
-                end
-                set df_index to df_index + 1
+            set df_position to collections.get(_dtp_builder_index(record), key).value
+            if df_position is greater than or equal to 0 then
+                give back _dtp_builder_values(record)[df_position]
             end
             _dtp_fail("missing field '" + to_text(key) + "'")
         end
@@ -248,21 +261,16 @@ module data_toml_parse
         if _dtp_is_builder(record) then
             set rs_names to _dtp_builder_names(record)
             set rs_values to _dtp_builder_values(record)
-            set rs_index to 0
-            set rs_found to no
-            while rs_index is less than length(rs_names)
-                if rs_names[rs_index] is key then
-                    set rs_values to _dtp_list_set(rs_values, rs_index, value)
-                    set rs_found to yes
-                    break
-                end
-                set rs_index to rs_index + 1
-            end
-            if rs_found is no then
+            set rs_map to _dtp_builder_index(record)
+            set rs_position to collections.get(rs_map, key).value
+            if rs_position is greater than or equal to 0 then
+                set rs_values to _dtp_list_set(rs_values, rs_position, value)
+            else
                 append("rs_names", key)
                 append("rs_values", value)
+                set rs_map to collections.put(rs_map, key, length(rs_names) - 1)
             end
-            give back _dtp_builder_with(record, rs_names, rs_values)
+            give back _dtp_builder_with(record, rs_names, rs_values, rs_map)
         end
         if not is_record(record) then
             set record to _dtp_empty_record()
@@ -880,9 +888,9 @@ module data_toml_parse
         give back ""
     end
 
-    to _dtp_parse_basic_string()
+    to _dtp_parse_basic_string(limit, limit_reason)
         _dtp_advance(1)
-        set bs_result to ""
+        set bs_parts to []
         set bs_running to yes
         while bs_running is yes
             set bs_character to _dtp_peek()
@@ -894,22 +902,29 @@ module data_toml_parse
                 set bs_running to no
             else if bs_character is "\\" then
                 _dtp_advance(1)
-                set bs_result to bs_result + _dtp_parse_escape()
+                set bs_escaped to _dtp_parse_escape()
+                if length(bs_parts) is greater than or equal to limit then
+                    _dtp_fail(limit_reason)
+                end
+                append("bs_parts", bs_escaped)
             else if bs_character is "\n" or bs_character is "\r" then
                 _dtp_fail("a basic string cannot contain a newline")
             else if _dtp_is_forbidden_control(bs_character) then
                 _dtp_fail("a basic string cannot contain a raw control character")
             else
-                set bs_result to bs_result + bs_character
+                if length(bs_parts) is greater than or equal to limit then
+                    _dtp_fail(limit_reason)
+                end
+                append("bs_parts", bs_character)
                 _dtp_advance(1)
             end
         end
-        give back bs_result
+        give back text.join(bs_parts, "")
     end
 
-    to _dtp_parse_literal_string()
+    to _dtp_parse_literal_string(limit, limit_reason)
         _dtp_advance(1)
-        set ls_result to ""
+        set ls_parts to []
         set ls_running to yes
         while ls_running is yes
             set ls_character to _dtp_peek()
@@ -924,11 +939,14 @@ module data_toml_parse
             else if _dtp_is_forbidden_control(ls_character) then
                 _dtp_fail("a literal string cannot contain a raw control character")
             else
-                set ls_result to ls_result + ls_character
+                if length(ls_parts) is greater than or equal to limit then
+                    _dtp_fail(limit_reason)
+                end
+                append("ls_parts", ls_character)
                 _dtp_advance(1)
             end
         end
-        give back ls_result
+        give back text.join(ls_parts, "")
     end
 
     to _dtp_try_line_continuation()
@@ -974,7 +992,7 @@ module data_toml_parse
         else if _dtp_peek() is "\n" then
             _dtp_consume_newline()
         end
-        set mb_result to ""
+        set mb_parts to []
         set mb_running to yes
         while mb_running is yes
             set mb_character to _dtp_peek()
@@ -993,7 +1011,7 @@ module data_toml_parse
                     set mb_extra to mb_count - 3
                     set mb_quote_index to 0
                     while mb_quote_index is less than mb_extra
-                        set mb_result to mb_result + "\""
+                        append("mb_parts", "\"")
                         set mb_quote_index to mb_quote_index + 1
                     end
                     _dtp_advance(mb_count)
@@ -1001,7 +1019,7 @@ module data_toml_parse
                 else
                     set mb_quote_index to 0
                     while mb_quote_index is less than mb_count
-                        set mb_result to mb_result + "\""
+                        append("mb_parts", "\"")
                         set mb_quote_index to mb_quote_index + 1
                     end
                     _dtp_advance(mb_count)
@@ -1009,25 +1027,25 @@ module data_toml_parse
             else if mb_character is "\\" then
                 _dtp_advance(1)
                 if _dtp_try_line_continuation() is no then
-                    set mb_result to mb_result + _dtp_parse_escape()
+                    append("mb_parts", _dtp_parse_escape())
                 end
             else if mb_character is "\r" then
                 if _dtp_peek_at(1) is not "\n" then
                     _dtp_fail("a carriage return must be followed by a line feed")
                 end
-                set mb_result to mb_result + "\n"
+                append("mb_parts", "\n")
                 _dtp_advance(2)
             else if mb_character is "\n" then
-                set mb_result to mb_result + "\n"
+                append("mb_parts", "\n")
                 _dtp_advance(1)
             else if _dtp_is_forbidden_control(mb_character) then
                 _dtp_fail("a multiline basic string cannot contain a raw control character")
             else
-                set mb_result to mb_result + mb_character
+                append("mb_parts", mb_character)
                 _dtp_advance(1)
             end
         end
-        give back mb_result
+        give back text.join(mb_parts, "")
     end
 
     to _dtp_parse_multiline_literal()
@@ -1037,7 +1055,7 @@ module data_toml_parse
         else if _dtp_peek() is "\n" then
             _dtp_consume_newline()
         end
-        set ml_result to ""
+        set ml_parts to []
         set ml_running to yes
         while ml_running is yes
             set ml_character to _dtp_peek()
@@ -1056,7 +1074,7 @@ module data_toml_parse
                     set ml_extra to ml_count - 3
                     set ml_quote_index to 0
                     while ml_quote_index is less than ml_extra
-                        set ml_result to ml_result + "'"
+                        append("ml_parts", "'")
                         set ml_quote_index to ml_quote_index + 1
                     end
                     _dtp_advance(ml_count)
@@ -1064,7 +1082,7 @@ module data_toml_parse
                 else
                     set ml_quote_index to 0
                     while ml_quote_index is less than ml_count
-                        set ml_result to ml_result + "'"
+                        append("ml_parts", "'")
                         set ml_quote_index to ml_quote_index + 1
                     end
                     _dtp_advance(ml_count)
@@ -1073,19 +1091,26 @@ module data_toml_parse
                 if _dtp_peek_at(1) is not "\n" then
                     _dtp_fail("a carriage return must be followed by a line feed")
                 end
-                set ml_result to ml_result + "\n"
+                append("ml_parts", "\n")
                 _dtp_advance(2)
             else if ml_character is "\n" then
-                set ml_result to ml_result + "\n"
+                append("ml_parts", "\n")
                 _dtp_advance(1)
             else if _dtp_is_forbidden_control(ml_character) then
                 _dtp_fail("a multiline literal string cannot contain a raw control character")
             else
-                set ml_result to ml_result + ml_character
+                append("ml_parts", ml_character)
                 _dtp_advance(1)
             end
         end
-        give back ml_result
+        give back text.join(ml_parts, "")
+    end
+
+    to _dtp_check_key_size(key)
+        if length(key) is greater than DTP_MAX_KEY_LENGTH then
+            _dtp_fail("TOML key exceeds maximum supported length")
+        end
+        give back key
     end
 
     to _dtp_parse_key()
@@ -1094,29 +1119,32 @@ module data_toml_parse
             if _dtp_starts_with_text("\"\"\"") then
                 _dtp_fail("a key cannot be a multiline string")
             end
-            give back _dtp_parse_basic_string()
+            give back _dtp_check_key_size(_dtp_parse_basic_string(DTP_MAX_KEY_LENGTH, "TOML key exceeds maximum supported length"))
         end
         if pk_character is "'" then
             if _dtp_starts_with_text("'''") then
                 _dtp_fail("a key cannot be a multiline string")
             end
-            give back _dtp_parse_literal_string()
+            give back _dtp_check_key_size(_dtp_parse_literal_string(DTP_MAX_KEY_LENGTH, "TOML key exceeds maximum supported length"))
         end
-        set pk_result to ""
+        set pk_parts to []
         set pk_running to yes
         while pk_running is yes
             set pk_character to _dtp_peek()
             if _dtp_is_bare_char(pk_character) then
-                set pk_result to pk_result + pk_character
+                if length(pk_parts) is greater than or equal to DTP_MAX_KEY_LENGTH then
+                    _dtp_fail("TOML key exceeds maximum supported length")
+                end
+                append("pk_parts", pk_character)
                 _dtp_advance(1)
             else
                 set pk_running to no
             end
         end
-        if pk_result is "" then
+        if length(pk_parts) is 0 then
             _dtp_fail("expected a TOML key")
         end
-        give back pk_result
+        give back _dtp_check_key_size(text.join(pk_parts, ""))
     end
 
     to _dtp_parse_key_path()
@@ -1194,11 +1222,152 @@ module data_toml_parse
         give back fn_result
     end
 
+    to _dtp_decimal_digits_exceed(digits, limit)
+        set dd_clean to digits
+        set dd_start to 0
+        set dd_total to length(dd_clean)
+        set dd_scanning to yes
+        while dd_scanning is yes
+            if dd_start is greater than or equal to dd_total - 1 then
+                set dd_scanning to no
+            else if text.slice(dd_clean, dd_start, 1) is "0" then
+                set dd_start to dd_start + 1
+            else
+                set dd_scanning to no
+            end
+        end
+        if dd_start is greater than 0 then
+            set dd_clean to text.slice(dd_clean, dd_start, dd_total - dd_start)
+        end
+        if length(dd_clean) is greater than length(limit) then
+            give back yes
+        end
+        if length(dd_clean) is less than length(limit) then
+            give back no
+        end
+        set dd_index to 0
+        while dd_index is less than length(dd_clean)
+            set dd_left to text.index_of("0123456789", text.slice(dd_clean, dd_index, 1))
+            set dd_right to text.index_of("0123456789", text.slice(limit, dd_index, 1))
+            if dd_left is greater than dd_right then
+                give back yes
+            end
+            if dd_left is less than dd_right then
+                give back no
+            end
+            set dd_index to dd_index + 1
+        end
+        give back no
+    end
+
+    to _dtp_based_bits(digits, base)
+        set bb_bit_parts to []
+        set bb_per_digit to 1
+        if base is 16 then
+            set bb_per_digit to 4
+        else if base is 8 then
+            set bb_per_digit to 3
+        end
+        set bb_index to 0
+        while bb_index is less than length(digits)
+            set bb_char to lowercase(text.slice(digits, bb_index, 1))
+            set bb_value to text.index_of(DTP_HEX_CHARS, bb_char)
+            set bb_chars to []
+            set bb_count to 0
+            set bb_remainder to bb_value
+            while bb_count is less than bb_per_digit
+                append("bb_chars", to_text(bb_remainder % 2))
+                set bb_remainder to floor(bb_remainder / 2)
+                set bb_count to bb_count + 1
+            end
+            set bb_bit to bb_per_digit - 1
+            while bb_bit is greater than or equal to 0
+                append("bb_bit_parts", bb_chars[bb_bit])
+                set bb_bit to bb_bit - 1
+            end
+            set bb_index to bb_index + 1
+        end
+        set bb_bits to text.join(bb_bit_parts, "")
+        set bb_start to 0
+        set bb_total to length(bb_bits)
+        set bb_scanning to yes
+        while bb_scanning is yes
+            if bb_start is greater than or equal to bb_total then
+                set bb_scanning to no
+            else if text.slice(bb_bits, bb_start, 1) is "0" then
+                set bb_start to bb_start + 1
+            else
+                set bb_scanning to no
+            end
+        end
+        if bb_start is greater than or equal to bb_total then
+            set bb_bits to ""
+        else
+            if bb_start is greater than 0 then
+                set bb_bits to text.slice(bb_bits, bb_start, bb_total - bb_start)
+            end
+        end
+        give back bb_bits
+    end
+
+    to _dtp_integer_out_of_range(digits, base, negative)
+        if base is 10 then
+            if negative is yes then
+                give back _dtp_decimal_digits_exceed(digits, "9223372036854775808")
+            end
+            give back _dtp_decimal_digits_exceed(digits, "9223372036854775807")
+        end
+        set or_clean to digits
+        set or_start to 0
+        set or_total to length(or_clean)
+        set or_scanning to yes
+        while or_scanning is yes
+            if or_start is greater than or equal to or_total - 1 then
+                set or_scanning to no
+            else if text.slice(or_clean, or_start, 1) is "0" then
+                set or_start to or_start + 1
+            else
+                set or_scanning to no
+            end
+        end
+        if or_start is greater than 0 then
+            set or_clean to text.slice(or_clean, or_start, or_total - or_start)
+        end
+        if base is 16 and length(or_clean) is greater than 16 then
+            give back yes
+        end
+        if base is 8 and length(or_clean) is greater than 21 then
+            give back yes
+        end
+        if base is 2 and length(or_clean) is greater than 63 then
+            give back yes
+        end
+        set or_bits to _dtp_based_bits(or_clean, base)
+        if negative is yes then
+            if length(or_bits) is greater than 64 then
+                give back yes
+            end
+            if length(or_bits) is 64 then
+                set or_index to 1
+                while or_index is less than 64
+                    if text.slice(or_bits, or_index, 1) is not "0" then
+                        give back yes
+                    end
+                    set or_index to or_index + 1
+                end
+            end
+            give back no
+        end
+        if length(or_bits) is greater than 63 then
+            give back yes
+        end
+        give back no
+    end
+
     to _dtp_parse_based_integer(digits, base)
         if digits is "" then
             _dtp_fail("a based integer needs at least one digit")
         end
-        set bi_value to 0
         set bi_index to 0
         while bi_index is less than length(digits)
             set bi_character to lowercase(text.slice(digits, bi_index, 1))
@@ -1209,6 +1378,16 @@ module data_toml_parse
             if bi_digit is greater than or equal to base then
                 _dtp_fail("digit is too large for the integer base")
             end
+            set bi_index to bi_index + 1
+        end
+        if _dtp_integer_out_of_range(digits, base, no) then
+            _dtp_fail("integer is out of range")
+        end
+        set bi_value to 0
+        set bi_index to 0
+        while bi_index is less than length(digits)
+            set bi_character to lowercase(text.slice(digits, bi_index, 1))
+            set bi_digit to text.index_of(DTP_HEX_CHARS, bi_character)
             set bi_next to nothing
             try
                 set bi_next to bi_value * base + bi_digit
@@ -1390,7 +1569,10 @@ module data_toml_parse
         if vt_minute is greater than 59 then
             give back no
         end
-        if vt_second is greater than 59 then
+        if vt_second is greater than 60 then
+            give back no
+        end
+        if vt_second is 60 and not (vt_hour is 23 and vt_minute is 59) then
             give back no
         end
         if length(value) is greater than 8 then
@@ -1536,6 +1718,15 @@ module data_toml_parse
             if length(pn_text) is greater than 1 and starts_with(pn_text, "0") then
                 _dtp_fail("decimal integers cannot have leading zeros")
             end
+            if pn_sign is -1 then
+                if _dtp_integer_out_of_range(pn_text, 10, yes) then
+                    _dtp_fail("integer is out of range")
+                end
+            else
+                if _dtp_integer_out_of_range(pn_text, 10, no) then
+                    _dtp_fail("integer is out of range")
+                end
+            end
             set pn_raw to pn_text
             if pn_sign is -1 then
                 set pn_raw to "-" + pn_text
@@ -1627,6 +1818,9 @@ module data_toml_parse
             if sb_character is "" or sb_character is "," or sb_character is "]" or sb_character is "}" or sb_character is "#" or sb_character is "\n" or sb_character is "\r" or _dtp_is_forbidden_control(sb_character) then
                 set sb_running to no
             else
+                if length(sb_parts) is greater than or equal to DTP_MAX_TOKEN_LENGTH then
+                    _dtp_fail("TOML value token exceeds maximum supported length")
+                end
                 append("sb_parts", sb_character)
                 _dtp_advance(1)
             end
@@ -1668,7 +1862,7 @@ module data_toml_parse
         give back collections.push_right(sr_popped.deque, value)
     end
 
-    to _dtp_parse_value()
+    to _dtp_parse_value(start_depth)
         _dtp_skip_spaces()
         set vp_stack to collections.deque()
         set vp_result to nothing
@@ -1677,8 +1871,10 @@ module data_toml_parse
         while vp_done is no
             set vp_has_value to no
             set vp_value to nothing
+            set vp_has_parent to no
             if vp_mode is "value" then
                 if length(vp_stack) is greater than 0 then
+                    set vp_has_parent to yes
                     set vp_top_result to _dtp_stack_top(vp_stack)
                     set vp_top to vp_top_result.value
                     set vp_stack to vp_top_result.stack
@@ -1706,27 +1902,51 @@ module data_toml_parse
                         if length(vp_stack) is greater than or equal to DTP_MAX_DEPTH then
                             _dtp_fail("maximum TOML nesting depth exceeded")
                         end
+                        if vp_has_parent is yes then
+                            if vp_top.kind is "inline" then
+                                set vp_container_depth to vp_top.depth + length(vp_top.path)
+                            else
+                                set vp_container_depth to vp_top.depth + 1
+                            end
+                        else
+                            set vp_container_depth to start_depth
+                        end
+                        if vp_container_depth is greater than DTP_MAX_DEPTH then
+                            _dtp_fail("maximum TOML nesting depth exceeded")
+                        end
                         _dtp_advance(1)
-                        set vp_stack to collections.push_right(vp_stack, {kind: "array", items: [], table: _dtp_new_builder(), path: []})
+                        set vp_stack to collections.push_right(vp_stack, {kind: "array", items: [], table: _dtp_new_builder(), path: [], depth: vp_container_depth})
                     else if vp_character is "{" then
                         if length(vp_stack) is greater than or equal to DTP_MAX_DEPTH then
                             _dtp_fail("maximum TOML nesting depth exceeded")
                         end
+                        if vp_has_parent is yes then
+                            if vp_top.kind is "inline" then
+                                set vp_container_depth to vp_top.depth + length(vp_top.path)
+                            else
+                                set vp_container_depth to vp_top.depth + 1
+                            end
+                        else
+                            set vp_container_depth to start_depth
+                        end
+                        if vp_container_depth is greater than DTP_MAX_DEPTH then
+                            _dtp_fail("maximum TOML nesting depth exceeded")
+                        end
                         _dtp_advance(1)
-                        set vp_stack to collections.push_right(vp_stack, {kind: "inline", items: [], table: _dtp_new_builder(), path: [], immutable: []})
+                        set vp_stack to collections.push_right(vp_stack, {kind: "inline", items: [], table: _dtp_new_builder(), path: [], depth: vp_container_depth, immutable: []})
                         set vp_mode to "inline_key"
                     else if vp_character is "\"" then
                         if _dtp_starts_with_text("\"\"\"") then
                             set vp_value to _dtp_parse_multiline_basic()
                         else
-                            set vp_value to _dtp_parse_basic_string()
+                            set vp_value to _dtp_parse_basic_string(DTP_MAX_SOURCE_LENGTH, "TOML string exceeds maximum supported length")
                         end
                         set vp_has_value to yes
                     else if vp_character is "'" then
                         if _dtp_starts_with_text("'''") then
                             set vp_value to _dtp_parse_multiline_literal()
                         else
-                            set vp_value to _dtp_parse_literal_string()
+                            set vp_value to _dtp_parse_literal_string(DTP_MAX_SOURCE_LENGTH, "TOML string exceeds maximum supported length")
                         end
                         set vp_has_value to yes
                     else
@@ -1757,6 +1977,9 @@ module data_toml_parse
                     set vp_value to vp_top.table
                 else
                     set vp_key_path to _dtp_parse_key_path()
+                    if vp_top.depth + length(vp_key_path) is greater than DTP_MAX_DEPTH then
+                        _dtp_fail("maximum TOML nesting depth exceeded")
+                    end
                     _dtp_skip_spaces()
                     if _dtp_peek() is not "=" then
                         _dtp_fail("expected '=' in an inline table")
@@ -1827,6 +2050,9 @@ module data_toml_parse
                         end
                         if _dtp_path_hits_array_text(vp_top.table, vp_top.path) then
                             _dtp_fail("dotted keys cannot extend an inline array")
+                        end
+                        if vp_top.depth + length(vp_top.path) is greater than DTP_MAX_DEPTH then
+                            _dtp_fail("maximum TOML nesting depth exceeded")
                         end
                         set vp_top.table to _dtp_set_path(vp_top.table, vp_top.path, vp_value)
                         if is_record(vp_value) and not _dtp_is_wrapper(vp_value) then
@@ -1947,12 +2173,15 @@ module data_toml_parse
     end
 
     to parse_toml(source)
-        set _dtp_active to no
+        _dtp_reset_state()
         if not is_text(source) then
             _dtp_fail("parse_toml expects text")
         end
         if starts_with(source, bytes.text([239, 187, 191])) then
             set source to text.slice(source, 1, length(source) - 1)
+        end
+        if length(source) is greater than DTP_MAX_SOURCE_LENGTH then
+            _dtp_fail("TOML source exceeds maximum supported size")
         end
         set _dtp_source to source
         set _dtp_chars to _dtp_chars_from_text(source)
@@ -2045,7 +2274,7 @@ module data_toml_parse
                 if _dtp_at_end() or _dtp_peek() is "\n" or _dtp_peek() is "\r" or _dtp_peek() is "#" then
                     _dtp_fail("a TOML key needs a value")
                 end
-                set pt_value to _dtp_parse_value()
+                set pt_value to _dtp_parse_value(length(pt_current_path) + length(pt_key_path))
                 set pt_full_path to _dtp_join_paths(pt_current_path, pt_key_path)
                 if length(pt_full_path) is greater than DTP_MAX_DEPTH then
                     _dtp_fail("maximum TOML nesting depth exceeded")
@@ -2091,7 +2320,7 @@ module data_toml_parse
             end
         end
         set pt_final to _dtp_finalize(pt_root)
-        set _dtp_active to no
+        _dtp_reset_state()
         give back pt_final
     end
 
@@ -2134,6 +2363,8 @@ module data_toml_parse
                 end
             else if is_list(path) then
                 set tk_table to toml_get(table, path, nothing)
+            else
+                give back []
             end
         end
         if not is_record(tk_table) then
@@ -2171,7 +2402,7 @@ module data_toml_parse
     end
 
     to _dtp_quote_string(value)
-        set qs_result to "\""
+        set qs_parts to ["\""]
         set qs_index to 0
         while qs_index is less than length(value)
             set qs_character to text.slice(value, qs_index, 1)
@@ -2179,30 +2410,31 @@ module data_toml_parse
             if length(qs_bytes) is 1 then
                 set qs_code to qs_bytes[0]
                 if qs_code is 8 then
-                    set qs_result to qs_result + "\\b"
+                    append("qs_parts", "\\b")
                 else if qs_code is 9 then
-                    set qs_result to qs_result + "\\t"
+                    append("qs_parts", "\\t")
                 else if qs_code is 10 then
-                    set qs_result to qs_result + "\\n"
+                    append("qs_parts", "\\n")
                 else if qs_code is 12 then
-                    set qs_result to qs_result + "\\f"
+                    append("qs_parts", "\\f")
                 else if qs_code is 13 then
-                    set qs_result to qs_result + "\\r"
+                    append("qs_parts", "\\r")
                 else if qs_code is 34 then
-                    set qs_result to qs_result + "\\\""
+                    append("qs_parts", "\\\"")
                 else if qs_code is 92 then
-                    set qs_result to qs_result + "\\\\"
+                    append("qs_parts", "\\\\")
                 else if qs_code is less than 32 or qs_code is 127 then
-                    set qs_result to qs_result + "\\u" + _dtp_hex4(qs_code)
+                    append("qs_parts", "\\u" + _dtp_hex4(qs_code))
                 else
-                    set qs_result to qs_result + qs_character
+                    append("qs_parts", qs_character)
                 end
             else
-                set qs_result to qs_result + qs_character
+                append("qs_parts", qs_character)
             end
             set qs_index to qs_index + 1
         end
-        give back qs_result + "\""
+        append("qs_parts", "\"")
+        give back text.join(qs_parts, "")
     end
 
     to _dtp_digits_in_base(digits, base)
@@ -2399,35 +2631,35 @@ module data_toml_parse
 
     to _dtp_format_value(value)
         set fv_stack to collections.deque([{kind: "value", value: value}])
-        set fv_out to ""
+        set fv_parts to []
         while length(fv_stack) is greater than 0
             set fv_popped to collections.pop_right(fv_stack)
             set fv_task to fv_popped.value
             set fv_stack to fv_popped.deque
             if fv_task.kind is "text" then
-                set fv_out to fv_out + fv_task.text
+                append("fv_parts", fv_task.text)
             else
                 set fv_value to fv_task.value
                 if fv_value is nothing then
                     _dtp_fail("TOML has no null value")
                 else if _dtp_is_wrapper(fv_value) then
-                    set fv_out to fv_out + _dtp_format_wrapper(fv_value)
+                    append("fv_parts", _dtp_format_wrapper(fv_value))
                 else if type_of(fv_value) is "yes/no" then
                     if fv_value is yes then
-                        set fv_out to fv_out + "true"
+                        append("fv_parts", "true")
                     else
-                        set fv_out to fv_out + "false"
+                        append("fv_parts", "false")
                     end
                 else if is_text(fv_value) then
-                    set fv_out to fv_out + _dtp_quote_string(fv_value)
+                    append("fv_parts", _dtp_quote_string(fv_value))
                 else if is_number(fv_value) then
-                    set fv_out to fv_out + _dtp_format_number(fv_value)
+                    append("fv_parts", _dtp_format_number(fv_value))
                 else if is_record(fv_value) then
                     set fv_keys to keys(fv_value)
                     if length(fv_keys) is 0 then
-                        set fv_out to fv_out + "{}"
+                        append("fv_parts", "{}")
                     else
-                        set fv_out to fv_out + "{ "
+                        append("fv_parts", "{ ")
                         set fv_stack to collections.push_right(fv_stack, {kind: "text", text: " }"})
                         set fv_index to length(fv_keys) - 1
                         while fv_index is greater than or equal to 0
@@ -2443,9 +2675,9 @@ module data_toml_parse
                     end
                 else if is_list(fv_value) then
                     if length(fv_value) is 0 then
-                        set fv_out to fv_out + "[]"
+                        append("fv_parts", "[]")
                     else
-                        set fv_out to fv_out + "["
+                        append("fv_parts", "[")
                         set fv_stack to collections.push_right(fv_stack, {kind: "text", text: "]"})
                         set fv_index to length(fv_value) - 1
                         while fv_index is greater than or equal to 0
@@ -2461,7 +2693,7 @@ module data_toml_parse
                 end
             end
         end
-        give back fv_out
+        give back text.join(fv_parts, "")
     end
 
     to _dtp_emit_table(record, path)
@@ -2520,14 +2752,15 @@ module data_toml_parse
     end
 
     to toml_stringify(value)
-        set _dtp_active to no
+        _dtp_reset_state()
         if not is_record(value) then
             _dtp_fail("toml_stringify expects a table record")
         end
-        set _dtp_out_lines to []
         _dtp_emit_table(value, [])
-        give back text.join(_dtp_out_lines, "\n")
+        set ts_result to text.join(_dtp_out_lines, "\n")
+        _dtp_reset_state()
+        give back ts_result
     end
 
-    export all
+    export parse_toml, toml_get, toml_table_keys, toml_stringify
 end

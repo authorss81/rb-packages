@@ -83,7 +83,7 @@ test "parse_toml validates calendar and clock boundaries"
     expect T.toml_get(valid, "edgeoffset") to be "1979-05-27T07:32:00+23:59"
     expect T.toml_get(valid, "lower") to be "1979-05-27t07:32:00z"
     expect T.toml_get(valid, "space") to be "1979-05-27 07:32:00"
-    set invalid_sources to ["a = 1979-02-29\n", "a = 1900-02-29\n", "a = 2100-02-29\n", "a = 2000-02-30\n", "a = 0000-01-01\n", "a = 1979-00-01\n", "a = 1979-13-01\n", "a = 1979-01-00\n", "a = 24:00:00\n", "a = 23:60:00\n", "a = 23:59:60\n", "a = 23:59\n", "a = 1979-05-27T07:32:00+24:00\n", "a = 1979-05-27T07:32:00+07\n"]
+    set invalid_sources to ["a = 1979-02-29\n", "a = 1900-02-29\n", "a = 2100-02-29\n", "a = 2000-02-30\n", "a = 0000-01-01\n", "a = 1979-00-01\n", "a = 1979-13-01\n", "a = 1979-01-00\n", "a = 24:00:00\n", "a = 23:60:00\n", "a = 23:59\n", "a = 1979-05-27T07:32:00+24:00\n", "a = 1979-05-27T07:32:00+07\n"]
     set all_rejected to yes
     for each source in invalid_sources
         set rejected to no
@@ -320,7 +320,7 @@ test "public API handles odd paths and values without crashing"
     expect T.toml_table_keys(doc, "") to be ["a", "x.y"]
     expect T.toml_table_keys(doc, []) to be ["a", "x.y"]
     expect T.toml_table_keys(doc, ["a", "c"]) to be []
-    expect T.toml_table_keys(doc, 42) to be ["a", "x.y"]
+    expect T.toml_table_keys(doc, 42) to be []
     set rejected to no
     try
         T.toml_stringify({a: [1, nothing]})
