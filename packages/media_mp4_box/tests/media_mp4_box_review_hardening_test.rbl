@@ -1,0 +1,282 @@
+// Review-hardening tests for media_mp4_box.
+//
+// Covers resource bounds (lazy payload views, capped/streamed iteration),
+// parsed-record source-buffer round trips, FourCC control-character
+// neutralisation, size-zero validation requirements, finite numeric guards,
+// multi-byte UTF-8 byte offsets, and adversarial inputs.
+
+test "review: payloads above the eager cap stay lazy and slice without copying"
+    import media_mp4_box to M
+    set size to 8200
+    set data to [0, 0, 32, 8, 109, 100, 97, 116]
+    set index to 0
+    while index < 8192
+        append("data", (index % 251) + 1)
+        set index to index + 1
+    end
+    expect length(data) to be size
+    set box to M.parse_box_header(data)
+    expect box.type to be "mdat"
+    expect box.size to be size
+    expect box.payload_size to be 8192
+    expect box.payload_eager to be no
+    expect box.payload_lazy to be yes
+    expect is_record(box.payload) to be yes
+    expect box.payload.kind to be "payload_view"
+    expect box.payload_view.kind to be "payload_view"
+    expect box.payload_view.size to be 8192
+    expect length(box.payload_preview) to be 64
+    expect box.payload_preview[0] to be 1
+    expect box.source_data to be data
+    set view to M.payload_view(box)
+    expect view.size to be 8192
+    expect M.payload_slice(box, 0, 4) to be [1, 2, 3, 4]
+    expect M.slice_payload(view, 8190, 8192) to be [159, 160]
+    expect M.payload_slice(box, 0, 64) to be box.payload_preview
+    expect length(M.payload_slice(box, nothing, nothing)) to be 8192
+end
+
+test "review: read_full_box keeps large bodies lazy and exposes liveness flags"
+    import media_mp4_box to M
+    set size to 5012
+    set data to [0, 0, 19, 148, 109, 111, 111, 118, 1, 0, 0, 5]
+    set index to 0
+    while index < 5000
+        append("data", (index % 253) + 1)
+        set index to index + 1
+    end
+    set full to M.read_full_box(data)
+    expect full.type to be "moov"
+    expect full.payload_size to be 5004
+    expect full.payload_lazy to be yes
+    expect full.body_size to be 5000
+    expect full.body_lazy to be yes
+    expect full.body_eager to be no
+    expect is_record(full.body) to be yes
+    expect full.body_view.size to be 5000
+    expect length(full.body_preview) to be 64
+    expect M.payload_slice(full, 4, 8) to be [1, 2, 3, 4]
+    expect full.source_data to be data
+end
+
+test "review: small payloads remain eager lists for compatibility"
+    import media_mp4_box to M
+    set box to M.parse_box_header([0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4])
+    expect box.payload_eager to be yes
+    expect box.payload_lazy to be no
+    expect box.payload to be [1, 2, 3, 4]
+    expect box.payload_view.size to be 4
+    expect box.source_data to be [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
+end
+
+test "review: parsed records reparse against their original source buffer"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 20, 109, 111, 111, 118, 0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
+    set top to M.parse_box_header(data)
+    expect top.type to be "moov"
+    expect top.payload_size to be 12
+    set again to M.parse_box_header(top)
+    expect again.type to be "moov"
+    expect again.size to be 20
+    expect again.end_offset to be 20
+    expect again.payload_size to be 12
+    expect again.payload to be top.payload
+    set children to M.iter_boxes(data, top)
+    expect length(children) to be 1
+    expect children[0].type to be "free"
+    expect children[0].size to be 12
+    expect children[0].end_offset to be 20
+    set child_again to M.parse_box_header(children[0])
+    expect child_again.type to be "free"
+    expect child_again.size to be 12
+    expect child_again.payload to be [1, 2, 3, 4]
+    set whole to M.iter_boxes(top)
+    expect length(whole) to be 1
+    expect whole[0].type to be "moov"
+    expect whole[0].end_offset to be 20
+end
+
+test "review: full-box records round-trip header parsing and child iteration"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 20, 109, 111, 111, 118, 1, 0, 0, 5, 0, 0, 0, 8, 102, 114, 101, 101]
+    set full to M.read_full_box(data)
+    expect full.version to be 1
+    expect full.flags to be 5
+    expect full.body_offset to be 12
+    expect full.body_size to be 8
+    set reparsed to M.parse_box_header(full)
+    expect reparsed.type to be "moov"
+    expect reparsed.size to be 20
+    expect reparsed.end_offset to be 20
+    set children to M.iter_boxes(data, full)
+    expect length(children) to be 1
+    expect children[0].type to be "free"
+    expect children[0].offset to be 12
+    expect children[0].end_offset to be 20
+    set reread to M.read_full_box(full)
+    expect reread.version to be 1
+    expect reread.flags to be 5
+    expect reread.body to be [0, 0, 0, 8, 102, 114, 101, 101]
+end
+
+test "review: control-character FourCCs fall back to safe hex in text and errors"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 12, 0, 10, 27, 13, 1, 2, 3, 4]
+    set box to M.parse_box_header(data)
+    expect box.type to be "0x000a1b0d"
+    expect box.type_hex to be "000a1b0d"
+    expect box.type_bytes to be [0, 10, 27, 13]
+    expect M.box_type([0, 10, 27, 13]) to be "0x000a1b0d"
+    expect M.box_type({type: bytes.text([0, 10, 27, 13])}) to be "0x000a1b0d"
+    set c1 to M.parse_box_header([0, 0, 0, 12, 194, 133, 97, 98, 1, 2, 3, 4])
+    expect c1.type to be "0xc2856162"
+    set ls to M.parse_box_header([0, 0, 0, 12, 226, 128, 168, 97, 1, 2, 3, 4])
+    expect ls.type to be "0xe280a861"
+    set printable_utf8 to M.parse_box_header([0, 0, 0, 12, 195, 169, 97, 98, 1, 2, 3, 4])
+    expect printable_utf8.type to be bytes.text([195, 169, 97, 98])
+    set bad to [0, 0, 0, 40, 27, 91, 51, 49, 1, 2, 3, 4]
+    set caught to no
+    set message to ""
+    try
+        M.parse_box_header(bad)
+    catch mmb_problem
+        set caught to yes
+        set message to to_text(mmb_problem)
+    end
+    expect caught to be yes
+    expect text.index_of(message, bytes.text([27])) to be nothing
+    expect text.index_of(message, bytes.text([10])) to be nothing
+    expect text.index_of(message, bytes.text([13])) to be nothing
+end
+
+test "review: size-zero validation requires a parent boundary and bounded header"
+    import media_mp4_box to M
+    expect M.validate_box_size(0, 8) to be no
+    expect M.validate_box_size(0, 8, 20) to be yes
+    expect M.validate_box_size(0, 8, 20, 12) to be yes
+    expect M.validate_box_size(0, 8, 20, 13) to be no
+    set too_big_header to decimal.from_text("18446744073709551616")
+    expect M.validate_box_size(0, too_big_header, 20, 0) to be no
+    expect M.validate_box_size(0, too_big_header) to be no
+    expect M.validate_box_size(16, 4, 20) to be no
+    expect M.validate_box_size(16, 0, 20) to be no
+    set result to M.try_validate_box_size(0, 8)
+    expect result.ok to be no
+    expect result.error_code to be "invalid_size"
+    set caught to no
+    try
+        M.validate_box_size(0, 8, nothing, 0, yes)
+    catch mmb_problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "review: non-finite and malformed numeric arguments are rejected"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 8, 102, 114, 101, 101]
+    set nan_caught to no
+    set inf_caught to no
+    try
+        M.parse_box_header(data, 0.0 / 0.0)
+    catch mmb_problem
+        set nan_caught to yes
+    end
+    try
+        M.parse_box_header(data, 1.0 / 0.0)
+    catch mmb_problem
+        set inf_caught to yes
+    end
+    expect nan_caught to be yes
+    expect inf_caught to be yes
+    expect M.validate_box_size("1e999", 8, 20) to be no
+    expect M.validate_box_size(16, "1e999", 20) to be no
+    expect M.validate_box_size(16, 8, "1e999", 0) to be no
+    expect M.try_validate_box_size(16, 8, 20, 0).ok to be yes
+end
+
+test "review: multi-byte UTF-8 prefixes use byte offsets, not character offsets"
+    import media_mp4_box to M
+    set prefix to bytes.from_text(bytes.text([195, 169]))
+    expect length(prefix) to be 2
+    set data to [195, 169, 0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 2, 0]
+    set box to M.parse_box_header(data, length(prefix))
+    expect box.offset to be 2
+    expect box.type to be "ftyp"
+    expect box.size to be 16
+    expect box.end_offset to be 18
+    expect box.payload[0] to be 105
+    set text_data to bytes.text(data)
+    expect M.box_type(text_data, length(prefix)) to be "ftyp"
+    expect M.parse_box_header(text_data, length(prefix)).end_offset to be 18
+end
+
+test "review: iteration is capped by default and streamable via pages"
+    import media_mp4_box to M
+    set data to []
+    set index to 0
+    while index < 4100
+        append("data", 0)
+        append("data", 0)
+        append("data", 0)
+        append("data", 8)
+        append("data", 102)
+        append("data", 114)
+        append("data", 101)
+        append("data", 101)
+        set index to index + 1
+    end
+    expect length(data) to be 32800
+    set caught to no
+    try
+        M.iter_boxes(data, 0, length(data))
+    catch mmb_problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set first to M.iter_boxes_page(data, 0, length(data), nothing, 1000)
+    expect first.ok to be yes
+    expect first.count to be 1000
+    expect first.done to be no
+    expect first.has_more to be yes
+    expect first.next_offset to be 8000
+    expect first.boxes[0].type to be "free"
+    expect first.boxes[999].end_offset to be 8000
+    set second to M.iter_boxes_page(data, 0, length(data), first.next_offset, 1000)
+    expect second.count to be 1000
+    expect second.boxes[0].offset to be 8000
+    expect second.next_offset to be 16000
+    set last_cursor to first.next_offset
+    set done to no
+    while done is no
+        set page to M.iter_boxes_page(data, 0, length(data), last_cursor, 1000)
+        set last_cursor to page.next_offset
+        set done to page.done
+    end
+    expect done to be yes
+    expect last_cursor to be 32800
+    set small to [0, 0, 0, 8, 102, 114, 101, 101, 0, 0, 0, 8, 115, 107, 105, 112]
+    set two to M.iter_boxes(small, 0, 16, 2)
+    expect length(two) to be 2
+    set caught to no
+    try
+        M.iter_boxes(small, 0, 16, 1)
+    catch mmb_problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set page_size_hit to no
+    try
+        M.iter_boxes_page(small, 0, 16, nothing, 0)
+    catch mmb_problem
+        set page_size_hit to yes
+    end
+    expect page_size_hit to be yes
+    set cursor_hit to no
+    try
+        M.iter_boxes_page(small, 0, 16, 17, 10)
+    catch mmb_problem
+        set cursor_hit to yes
+    end
+    expect cursor_hit to be yes
+end

@@ -29,23 +29,46 @@ set box to M.parse_box_header(data, offset, parent_end)
 `parse_box_header` returns a record with `size`, `type`, `header_size`,
 `header_end`, `payload_offset`, `payload_size`, `end_offset`, `next`,
 `declared_size`, `largesize`, `uses_largesize`, `extends_to_end`, `uuid`,
-`uuid_text`, `has_uuid`, `payload`, and aliases such as `box_type`,
-`data_offset`, and `data`. The four-character `type` is decoded as text when it
-is valid UTF-8; non-UTF-8 four-character codes (for example the QuickTime
-copyright sign `0xA9` in `©nam`) fall back to a stable `0x`-prefixed hex
-spelling and are also available as `type_hex` and the raw `type_bytes`. Invalid
-input raises a `Runtime` error prefixed with `media_mp4_box:`.
-`try_parse_box_header` returns `{ok: no, ...}` instead.
+`uuid_text`, `has_uuid`, `payload`, `payload_view`, `payload_preview`,
+`payload_eager`, `payload_lazy`, `source_data`, and aliases such as `box_type`,
+`data_offset`, and `data`. Small payloads (at most 4096 bytes) keep the
+list-valued `payload`/`data` fields for compatibility; larger payloads are
+never copied and instead expose a lazy `payload_view` record plus a bounded
+64-byte `payload_preview`. Use `payload_view(box)`, `payload_slice(box, start,
+stop)` (or `slice_payload`), and `iter_boxes_page` for bounded streaming over
+large files. Parsed records also retain `source_data` (the original validated
+buffer), so reusing a parsed record as input always reparses the original
+buffer rather than a payload slice.
+
+The four-character `type` is decoded as text only when it is valid UTF-8 and
+contains no terminal/log control characters (C0, DEL, C1, or Unicode line
+separators); otherwise it falls back to a stable `0x`-prefixed hex spelling
+(for example non-UTF-8 QuickTime types or control-character FourCCs). The raw
+bytes remain available as `type_bytes` and `type_hex`. Invalid input raises a
+`Runtime` error prefixed with `media_mp4_box:`, and type text interpolated in
+errors is always the sanitized form. `try_parse_box_header` returns
+`{ok: no, ...}` instead.
 
 `read_full_box(data, offset, parent_end)` parses the envelope and then reads
 the full-box header. Its record adds `version`, `flags`, `full_box`,
-`body_offset`, `body_size`, `body`, `body_data`, and `full_box_payload`. Both
-`parse_box_header` and `read_full_box` also accept a parsed box record in place
-of the offset and parent end, using its `offset` and `end_offset` as bounds.
+`body_offset`, `body_size`, `body`, `body_data`, `full_box_payload`,
+`body_view`, `body_preview`, `body_eager`, and `body_lazy`; large bodies use
+the same lazy-view policy as large payloads. Both `parse_box_header` and
+`read_full_box` also accept a parsed box record in place of the offset and
+parent end, using its `offset` and `end_offset` as bounds and its `source_data`
+as the backing buffer, so `parse_box_header(parse_box_header(data))` and
+`read_full_box(parse_box_header(data))` round-trip safely.
 
-`iter_boxes(data, offset, parent_end)` walks every sibling box in the requested
-range. It also accepts a parsed parent record as the second argument, in which
-case iteration is constrained to that parent's payload and end offset. When the
+`iter_boxes(data, offset, parent_end, max_boxes)` walks every sibling box in
+the requested range. The list-returning form is bounded to 4096 boxes by
+default (and accepts an explicit lower `max_boxes`) so a flood of minimal
+8-byte boxes cannot amplify into an unbounded record list; exceeding the cap
+raises instead of partially returning. `iter_boxes_page(value, offset, finish,
+cursor, page_size)` streams fixed-size batches (at most 4096 per page) with
+`boxes`, `count`, `next_offset`/`cursor`, `done`, and `has_more`, allowing
+arbitrarily large containers to be traversed without materializing every box.
+It also accepts a parsed parent record as the second argument, in which case
+iteration is constrained to that parent's payload and end offset. When the
 parent came from `read_full_box`, iteration begins at `body_offset`, after the
 version/flags word:
 
@@ -58,11 +81,13 @@ set full_children to M.iter_boxes(data, full)
 ```
 
 `box_type(value, offset)` reads a four-character type from text, a byte list, a
-raw box, or a parsed box record. `validate_box_size(size, header_size,
-parent_end, offset, strict)` returns `yes` or `no`; pass `strict = yes` to raise
-on invalid input, or use `try_validate_box_size` for a structured result. A
-size-zero box is accepted only when the parent boundary leaves room for its
-full header.
+raw box, or a parsed box record, applying the same control-character-safe
+decoding/hex fallback. `validate_box_size(size, header_size, parent_end,
+offset, strict)` returns `yes` or `no`; pass `strict = yes` to raise on invalid
+input, or use `try_validate_box_size` for a structured result. Header sizes are
+bounded to the unsigned 64-bit range and must be at least 8 bytes. A size-zero
+box requires an explicit `parent_end` so its extent can be resolved, and that
+boundary must leave room for the full header.
 
 ## Errors
 
@@ -73,7 +98,17 @@ The parser rejects:
 - truncated size, type, largesize, uuid, version/flags, and payload fields;
 - boxes whose declared size exceeds the supplied buffer or parent boundary;
 - offset plus size values that overflow the unsigned 64-bit range;
-- negative, fractional, or non-numeric offsets and sizes.
+- negative, fractional, non-finite (NaN/infinity), or non-numeric offsets and
+  sizes;
+- size-zero validation without a parent boundary to resolve the box end.
+
+## Immutability and aliasing
+
+Redblue records and lists are immutable values: assigning a field or passing a
+result to another helper produces a new value and never mutates a previously
+returned record. The alias fields (`payload`/`data`, uuid aliases, and body
+aliases) are therefore safe to read in any order; large payload/body aliases
+share a lazy view record over `source_data` rather than copying bytes.
 
 ## Attribution
 

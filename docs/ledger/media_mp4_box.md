@@ -139,3 +139,35 @@ Wire-format behavior follows ISO/IEC 14496-12 and was cross-checked against
 abema/go-mp4 (MIT), GPAC mp4box.js (BSD-3-Clause), and the Rust mp4 crate
 (MIT). The implementation is original pure Redblue with no upstream source
 code, FFI shims, or external processes.
+
+
+## Review Hardening Follow-up (pkg-media-123)
+
+- Removed full input-list copying in `_mmb_input`; parsing validates the caller
+  buffer in place.
+- `parse_box_header`: payloads up to 4096 bytes remain eager lists for
+  compatibility; larger payloads expose `payload_view`/`payload_preview` with
+  `payload_lazy: yes` and never copy the payload. Parsed records carry a
+  distinct `source_data` original-buffer reference so
+  `parse_box_header(parsed_record)`, `read_full_box`, and `iter_boxes`
+  round-trip against the original bytes instead of the payload slice.
+- `read_full_box`: large bodies use `body_view`/`body_preview`/`body_lazy`.
+- `iter_boxes` is capped at 4096 boxes by default (explicit `max_boxes` up to
+  4096); added `iter_boxes_page` with cursor/done/has_more for bounded
+  streaming traversal.
+- `payload_view`, `payload_slice`, and `slice_payload` provide lazy slicing
+  helpers.
+- FourCC decoding falls back to `0x...` hex for C0/C1/DEL control characters
+  and Unicode line/paragraph separators; `box_type` record text is sanitized
+  and error messages never interpolate raw control text.
+- Numeric guards explicitly reject NaN/infinity; `validate_box_size` bounds
+  header size to `u64` and minimum 8 bytes, and requires a `parent_end` for
+  size-zero boxes.
+- Added `tests/media_mp4_box_review_hardening_test.rbl` (10 tests) covering
+  large lazy payloads/bodies, record round trips, control-character FourCCs,
+  size-zero/header validation, non-finite arguments, multi-byte UTF-8 byte
+  offsets, iteration caps, page streaming, and cursor/page-size validation.
+- Updated `tests/media_mp4_box_edge_test.rbl` to reject unresolved
+  `validate_box_size(0, 8)`.
+- Verification: `bash ../ops-core/verify.sh media_mp4_box .` passes 5 test
+  files (75 tests total), exit 0; `rb lint` clean.
