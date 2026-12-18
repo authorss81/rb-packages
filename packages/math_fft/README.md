@@ -118,6 +118,7 @@ rb test tests/math_fft_slice3_helper_guard_test.rbl
 rb test tests/math_fft_slice3_adversarial_test.rbl
 rb test tests/math_fft_slice3_final_edge_test.rbl
 rb test tests/math_fft_slice3_hardening_final_test.rbl
+rb test tests/math_fft_slice3_postresume_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -181,3 +182,8 @@ index, pair-valued record-field rejection for every transform, a closed-form
 single-bin negative-imaginary inverse, two-element shifts of invalid elements,
 complex direct-path magnitude checks, and explicit guards on the exported
 direct and conjugation helpers.
+
+The post-resume Slice 3 suite adds boolean and nested pair rejection for
+`fft`, `ifft`, and `magnitude_spectrum`, closed-form single-bin inverse phases
+at four bins, modular `fft_shift` permutations for odd lengths 31 and 33, and
+mixed scalar/pair/record magnitude checks.
