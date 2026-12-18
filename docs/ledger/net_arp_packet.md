@@ -10,10 +10,9 @@ native shims, external processes, placeholders, or TODOs.
 
 ## Canonical entry
 
-- `src/net_arp_packet.rbl` is the canonical package entry; `package.json`
-  `main` and `rb.toml` `main`/`entry` point at it.
-- `src/net_arp_packet.rb` remains a byte-for-byte mirror for existing callers.
-- The existing `modules/net_arp_packet.rb` symlink is unchanged.
+- `src/net_arp_packet.rbl` is the single canonical source entry; `package.json`
+  `main` and `rb.toml` `main`/`entry` point at it. There is no `.rb` mirror.
+- `modules/net_arp_packet.rbl` is the package symlink to `../src/net_arp_packet.rbl`.
 - New tests use the canonical `.rbl` extension.
 
 ## Source changes
@@ -63,13 +62,11 @@ Slice 3 additions:
 
 ## Tests
 
-- `tests/net_arp_packet_test.rb` — original 18-test suite, unchanged.
-- `tests/net_arp_packet_test.rbl` — canonical 6-test nominal and edge/failure
-  suite covering ARP/RARP round-trips, truncation and declared-length abuse,
-  malformed containers, the 65535-byte builder budget and exact boundary,
-  checksum operand forms, IPv4 options, and total gratuitous-ARP/text handling.
-- `tests/net_arp_packet_hardening_test.rbl` — Slice 2 suite, 17 tests,
-  unchanged.
+- `tests/net_arp_packet_test.rbl` — original nominal and edge/failure suite,
+  6 tests, including checksum operand forms, IPv4 options, and 65535-byte
+  builder budget coverage. (The `.rb` test and mirror files listed by earlier
+  draft ledgers are not present in this package.)
+- `tests/net_arp_packet_hardening_test.rbl` — Slice 2 suite, 17 tests.
 - `tests/net_arp_packet_hardening2_test.rbl` — extra Slice 2 suite, 12 tests,
   unchanged.
 - `tests/net_arp_packet_edge_hardening_test.rbl` — extra Slice 2 edge suite,
@@ -118,10 +115,30 @@ Slice 3 additions:
 
 ## Verification
 
-- `bash ops-core/verify.sh net_arp_packet target-repo`: exit 0 with eight test
-  files passing (18 + 6 + 17 + 12 + 8 + 8 + 18 + 8 tests).
-- `rb lint` on the source and new canonical test files: exit 0 with no
-  warnings.
+- `bash ops-core/verify.sh net_arp_packet target-repo`: exit 0 with 20 `.rbl`
+  test files passing (168 tests total):
+  `net_arp_packet_test` (6),
+  `net_arp_packet_review_fixes_test` (7),
+  `net_arp_packet_hardening_test` (17),
+  `net_arp_packet_hardening2_test` (12),
+  `net_arp_packet_edge_hardening_test` (8),
+  `net_arp_packet_slice3_hardening_test` (18),
+  `net_arp_packet_slice3_extra_hardening_test` (8),
+  `net_arp_packet_slice4_hardening_test` (8),
+  `net_arp_packet_slice5_adversarial_test` (9),
+  `net_arp_packet_slice6_validator_hardening_test` (7),
+  `net_arp_packet_slice7_review_fixes_test` (5),
+  `net_arp_packet_slice8_edge_hardening_test` (6),
+  `net_arp_packet_slice8_review_fixes_test` (4),
+  `net_arp_packet_slice9_review_fixes_test` (5),
+  `net_arp_packet_slice10_review_fixes_test` (12),
+  `net_arp_packet_slice11_review_fixes_test` (13),
+  `net_arp_packet_slice12_review_fixes_test` (4),
+  `net_arp_packet_slice13_review_fixes_test` (7),
+  `net_arp_packet_slice14_review_fixes_test` (4), and
+  `net_arp_packet_spec_compliance_test` (8).
+- `rb lint` on the source and new canonical test files exits 0; the source
+  only reports pre-existing unused-variable warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
 
@@ -137,5 +154,22 @@ No `[BLOCKED_BY_CORE]` condition was encountered.
 - The contradictory `nothing` case in the Slice 3 extra hardening test was
   aligned with the documented specification (`{bytes: nothing}` returns `no`);
   the test still verifies that other invalid record containers raise.
-- `src/net_arp_packet.rbl` and the legacy mirror `src/net_arp_packet.rb` remain
-  byte-for-byte identical.
+- Expected-checksum validation under explicit `ethernet`/`frame` formats now
+  enforces the same structural rules as the no-expected path: known
+  EtherTypes only, and complete/valid ARP/RARP, IPv4, or IPv6 payloads.
+  Explicit `arp`/`bare`/`raw` expected validation also requires a structurally
+  valid ARP packet with zero trailing padding.
+- Record-form `build_ethernet` now rejects explicit `nothing` required fields
+  (`destination`, `source`, `ethertype`, `payload`, and their aliases) instead
+  of silently defaulting them; absent optional aliases still fall back to the
+  ARP-like record/payload.
+- Record field access materializes `keys(record)` once per lookup through
+  `_npa_capped_keys` and only materializes `values(record)` after a matching
+  key is found; the 128-field boundary is enforced before per-field work, with
+  a 128/129-field boundary and 405-field hostile-record stress test.
+- Single-argument `checksum_valid` accepts 2-byte checksum blocks (such as
+  `[255, 255]`, one's-complement zero) in accordance with the documented
+  2-to-13-byte operand contract; the previous conflicting Slice 10 assertions
+  were aligned.
+- `src/net_arp_packet.rbl` is the only source artifact in the package; this
+  ledger no longer claims a legacy `.rb` mirror or `.rb` test file exists.

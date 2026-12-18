@@ -197,7 +197,7 @@ test "parse_ethernet rejects every prefix shorter than the Ethernet header"
     expect header_only.undersized to be yes
 end
 
-test "parse_ethernet rejects ARP payloads shorter than the IPv4 form"
+test "parse_ethernet reports ARP payloads shorter than the IPv4 form as invalid diagnostics"
     import net_arp_packet
     set header to [255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 8, 6]
     set count to 0
@@ -214,7 +214,10 @@ test "parse_ethernet rejects ARP payloads shorter than the IPv4 form"
         catch error
             set caught to yes
         end
-        expect caught to be yes
+        expect caught to be no
+        expect frame.valid to be no
+        expect frame.arp is nothing to be yes
+        expect frame.payload_length to be count
         set count to count + 1
     end
 end

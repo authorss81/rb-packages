@@ -97,7 +97,7 @@ test "slice3 extra parse_arp rejects ARP packet whose declared length overruns a
     expect caught to be yes
 end
 
-test "slice3 extra parse_ethernet rejects ARP ethertype with short declared payload"
+test "slice3 extra parse_ethernet reports ARP ethertype with short declared payload as invalid"
     import net_arp_packet
     set frame to [255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 8, 6]
     set index to 0
@@ -105,13 +105,10 @@ test "slice3 extra parse_ethernet rejects ARP ethertype with short declared payl
         set frame to push(frame, 0)
         set index to index + 1
     end
-    set caught to no
-    try
-        net_arp_packet.parse_ethernet(frame)
-    catch e
-        set caught to yes
-    end
-    expect caught to be yes
+    set parsed to net_arp_packet.parse_ethernet(frame)
+    expect parsed.valid to be no
+    expect parsed.arp is nothing to be yes
+    expect parsed.payload_length to be 10
 end
 
 test "slice3 extra checksum_valid expected-operand totality"

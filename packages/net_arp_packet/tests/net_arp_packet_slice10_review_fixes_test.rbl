@@ -99,10 +99,11 @@ test "slice10 degenerate checksum operands are rejected"
     expect net_arp_packet.checksum_valid([], 0) to be no
     expect net_arp_packet.checksum_valid([1], 65279) to be no
     expect net_arp_packet.checksum_valid([255, 255], 65535) to be no
-    expect net_arp_packet.checksum_valid([255, 255]) to be no
+    // A 2-byte one's-complement zero block is a valid checksum operand.
+    expect net_arp_packet.checksum_valid([255, 255]) to be yes
     expect net_arp_packet.checksum_valid([0, 0], 65535) to be yes
     expect net_arp_packet.checksum_valid([0, 0, 255, 255], 65535) to be yes
-    expect net_arp_packet.checksum_valid({bytes: [255, 255]}) to be no
+    expect net_arp_packet.checksum_valid({bytes: [255, 255]}) to be yes
     expect net_arp_packet.checksum_valid({bytes: [255, 255]}, 65535) to be no
 end
 

@@ -4,8 +4,7 @@ Pure-Redblue Ethernet II and ARP/RARP frame codec. It parses and builds the
 classic Ethernet/IPv4 form with 6-byte MAC addresses and 4-byte IPv4 addresses,
 using exact big-endian 16-bit fields. No FFI shims or host libraries are used.
 
-The canonical source entry is `src/net_arp_packet.rbl`; the original
-`src/net_arp_packet.rb` remains as a byte-for-byte mirror for existing callers.
+The single canonical source entry is `src/net_arp_packet.rbl`.
 
 ## Wire model
 
@@ -27,7 +26,12 @@ Parses a 14-byte Ethernet II header and, for EtherType `0x0806` (ARP) or
 Frames shorter than 14 bytes raise a `truncated Ethernet header` error. ARP or
 RARP payloads use the same declared address-length rules as `parse_arp`, so
 frames with non-classic `hlen`/`plen` (1..64) are accepted when structurally
-complete. Frames shorter than 60 bytes are accepted and marked `undersized`.
+complete. Malformed or truncated ARP/RARP payloads are returned as diagnostic
+records with `valid: no`, `arp: nothing`, and `truncated: yes` when the payload
+is shorter than declared. Frames shorter than 60 bytes are accepted and marked
+`undersized`. Frames whose type field is an IEEE 802.3 length (0..1500) or
+reserved value (1501..1535) are validated against the available payload and
+zero-padding rules, with malformed frames marked `valid: no`.
 
 ```redblue
 set frame to net_arp_packet.parse_ethernet(wire)

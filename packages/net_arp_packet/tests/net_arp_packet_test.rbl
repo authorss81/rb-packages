@@ -64,13 +64,10 @@ test "canonical parsers reject truncation and declared-length abuse"
     expect caught to be yes
 
     set short_arp_payload to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2054, [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0])
-    set caught to no
-    try
-        net_arp_packet.parse_ethernet(short_arp_payload)
-    catch short_payload
-        set caught to yes
-    end
-    expect caught to be yes
+    set short_parsed to net_arp_packet.parse_ethernet(short_arp_payload)
+    expect short_parsed.valid to be no
+    expect short_parsed.truncated to be yes
+    expect short_parsed.arp is nothing to be yes
 
     set bad_arps to [[0, 1, 2, 3, 4, 5, 6], [0, 1, 8, 0, 6, 4, 0, 1], [0, 1, 8, 0, 0, 4, 0, 1], [0, 1, 8, 0, 6, 0, 0, 1], [0, 1, 8, 0, 65, 4, 0, 1], [0, 1, 8, 0, 6, 65, 0, 1], [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0, 256]]
     for each candidate in bad_arps
