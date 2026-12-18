@@ -41,6 +41,12 @@ test "slice3 requeue2: hkdf_expand rejects oversized prk and info even for zero-
     end
     set hk_s3r2_big to hk_s3r2_double("a", 20) + "b"
     expect length(hk_s3r2_big) to be 1048577
+    set hk_s3r2_prk to []
+    set hk_s3r2_i to 0
+    while hk_s3r2_i < 32
+        set hk_s3r2_prk to push(hk_s3r2_prk, hk_s3r2_i)
+        set hk_s3r2_i to hk_s3r2_i + 1
+    end
 
     set hk_s3r2_caught to no
     try
@@ -53,14 +59,14 @@ test "slice3 requeue2: hkdf_expand rejects oversized prk and info even for zero-
 
     set hk_s3r2_caught to no
     try
-        H.hkdf_expand([1], hk_s3r2_big, 0)
+        H.hkdf_expand(hk_s3r2_prk, hk_s3r2_big, 0)
     catch error of Runtime failure
         set hk_s3r2_caught to yes
         expect contains(failure.message, "info must be at most 1048576 bytes") to be yes
     end
     expect hk_s3r2_caught to be yes
 
-    expect H.hkdf_expand([1], [], 0) to be []
+    expect H.hkdf_expand(hk_s3r2_prk, [], 0) to be []
 end
 
 test "slice3 requeue2: hkdf_derive reports size limits before later type errors"

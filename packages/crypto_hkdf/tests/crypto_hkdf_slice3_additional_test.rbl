@@ -20,8 +20,11 @@ end
 
 test "slice3 additional: text prk and its UTF-8 bytes are interchangeable"
     import crypto_hkdf to H
-    expect H.hkdf_expand("abc", [], 64) to be H.hkdf_expand([97, 98, 99], [], 64)
-    set hk_s3a_unicode to "ключ🔑"
+    set hk_s3a_ascii to "abcdefghijklmnopqrstuvwxyz012345"
+    expect length(hk_s3a_ascii) to be 32
+    expect H.hkdf_expand(hk_s3a_ascii, [], 64) to be H.hkdf_expand(bytes.from_text(hk_s3a_ascii), [], 64)
+    set hk_s3a_unicode to "ключ🔑ключ🔑ключ🔑"
+    expect length(bytes.from_text(hk_s3a_unicode)) to be 36
     expect H.hkdf_expand(hk_s3a_unicode, [], 64) to be H.hkdf_expand(bytes.from_text(hk_s3a_unicode), [], 64)
     set hk_s3a_empty_text_caught to no
     try

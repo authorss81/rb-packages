@@ -50,7 +50,13 @@ test "slice3 malformed: hkdf_expand rejects invalid or empty prk values"
         expect hk_s3m_caught to be yes
         set hk_s3m_i to hk_s3m_i + 1
     end
-    expect length(H.hkdf_expand([0], [], 32)) to be 32
+    set hk_s3m_prk_ok to []
+    set hk_s3m_i to 0
+    while hk_s3m_i < 32
+        set hk_s3m_prk_ok to push(hk_s3m_prk_ok, hk_s3m_i)
+        set hk_s3m_i to hk_s3m_i + 1
+    end
+    expect length(H.hkdf_expand(hk_s3m_prk_ok, [], 32)) to be 32
 end
 test "slice3 malformed: hkdf_expand rejects non-byte info values"
     import crypto_hkdf to H
@@ -176,10 +182,30 @@ test "slice3 malformed: empty prk and malformed info are rejected even for zero 
     end
     expect H.hkdf_expand(hk_s3m_prk, [], 0) to be []
 end
-test "slice3 malformed: one-byte prk is accepted and matches an independent vector"
+test "slice3 malformed: short prks below HashLen are rejected and 32 bytes is accepted"
     import crypto_hkdf to H
-    set hk_s3m_okm to H.hkdf_expand([0], [], 32)
-    expect hex.encode(hk_s3m_okm) to be "3d7afb663124ecbf2c953f863d4fc8796eeb2d372b64aad58697ec5264649cdb"
+    set hk_s3m_len to 1
+    while hk_s3m_len < 32
+        set hk_s3m_short to []
+        set hk_s3m_i to 0
+        while hk_s3m_i < hk_s3m_len
+            set hk_s3m_short to push(hk_s3m_short, hk_s3m_i)
+            set hk_s3m_i to hk_s3m_i + 1
+        end
+        set hk_s3m_caught to no
+        set hk_s3m_message to ""
+        try
+            H.hkdf_expand(hk_s3m_short, [], 32)
+        catch error of Runtime failure
+            set hk_s3m_caught to yes
+            set hk_s3m_message to failure.message
+        end
+        expect hk_s3m_caught to be yes
+        expect contains(hk_s3m_message, "prk must be at least 32 bytes (HashLen)") to be yes
+        set hk_s3m_len to hk_s3m_len + 1
+    end
+    set hk_s3m_okm to H.hkdf_expand([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], [], 32)
+    expect length(hk_s3m_okm) to be 32
 end
 test "slice3 malformed: oversized text inputs are rejected before hashing"
     import crypto_hkdf to H
@@ -217,7 +243,7 @@ test "slice3 malformed: oversized text inputs are rejected before hashing"
     expect hk_s3m_caught to be yes
     set hk_s3m_caught to no
     try
-        H.hkdf_expand("prk", hk_s3m_big, 32)
+        H.hkdf_expand(hex.decode("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"), hk_s3m_big, 32)
     catch problem
         set hk_s3m_caught to yes
     end
@@ -304,7 +330,7 @@ test "slice3 malformed: successful calls never mutate caller byte lists"
     set hk_s3m_ikm to [0, 1, 2, 3, 254, 255]
     set hk_s3m_salt to [255, 254, 253, 252]
     set hk_s3m_info to [9, 8, 7, 6, 5]
-    set hk_s3m_prk to [1, 2, 3, 4, 5, 6, 7, 8]
+    set hk_s3m_prk to [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
     set hk_s3m_ikm_copy to chain([], hk_s3m_ikm)
     set hk_s3m_salt_copy to chain([], hk_s3m_salt)
     set hk_s3m_info_copy to chain([], hk_s3m_info)

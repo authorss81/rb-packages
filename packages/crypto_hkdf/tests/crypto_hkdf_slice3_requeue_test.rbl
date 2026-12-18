@@ -26,16 +26,17 @@ end
 
 test "slice3 requeue: hkdf_expand accepts float-byte and NUL-containing text prks"
     import crypto_hkdf to H
-    set hk_s3r_prk_int to [255, 0, 128, 1, 127, 254]
-    set hk_s3r_prk_float to [255.0, 0.0, 128.0, 1.0, 127.0, 254.0]
+    set hk_s3r_prk_int to [255, 0, 128, 1, 127, 254, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210, 220, 230, 240, 250, 5]
+    set hk_s3r_prk_float to [255.0, 0.0, 128.0, 1.0, 127.0, 254.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0, 180.0, 190.0, 200.0, 210.0, 220.0, 230.0, 240.0, 250.0, 5.0]
     set hk_s3r_info_int to [0, 255, 128, 127]
     set hk_s3r_info_float to [0.0, 255.0, 128.0, 127.0]
     expect H.hkdf_expand(hk_s3r_prk_float, hk_s3r_info_float, 48) to be H.hkdf_expand(hk_s3r_prk_int, hk_s3r_info_int, 48)
-    expect hex.encode(H.hkdf_expand(hk_s3r_prk_float, hk_s3r_info_float, 48)) to be "a7fb0052319ce9fce4e732552f76aca6c41f624cf7e26bec2bf8ccae08d51f9a1a623e5a4e1b1e0d18890f1dc8f16794"
+    expect hex.encode(H.hkdf_expand(hk_s3r_prk_float, hk_s3r_info_float, 48)) to be "4a245899a30dd103ff17679f8cd47910e3819982c11e2593393bdba34709f6bdedcb5d4fff3696df64a0366e11f9b095"
 
-    set hk_s3r_text_prk to "a\u0000b"
-    expect H.hkdf_expand(hk_s3r_text_prk, "ctx", 32) to be H.hkdf_expand([97, 0, 98], [99, 116, 120], 32)
-    expect hex.encode(H.hkdf_expand(hk_s3r_text_prk, "ctx", 32)) to be "524055641879b75cd0c34223b60cd87bb59a0bd856ccb5d3380b410fd7a079ea"
+    set hk_s3r_text_prk to "a\u0000b0123456789abcdefghijklmnopqrs"
+    expect length(hk_s3r_text_prk) to be 32
+    expect H.hkdf_expand(hk_s3r_text_prk, "ctx", 32) to be H.hkdf_expand([97, 0, 98, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115], [99, 116, 120], 32)
+    expect hex.encode(H.hkdf_expand(hk_s3r_text_prk, "ctx", 32)) to be "c133f5da17dcc53be17932aa0371605c2d914e1b5d1d6d45eb0e21d40f7beebd"
 
     set hk_s3r_caught to no
     try
