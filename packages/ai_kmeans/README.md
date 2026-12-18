@@ -36,6 +36,22 @@ fail catchably instead of silently falling back to `init`.
 `predict` reads `centroids`, `cluster_centers`, or `cluster_centers_` from a
 model record, checking them in that order.
 
+## Resource bounds
+
+Inputs are validated before allocation. Data sets are capped at 10,000 points,
+centroid lists and `k` at 1,024 vectors, vector length at 1,048,576 numbers,
+and `max_iterations` at 1,000,000. Points and centroids also share a cell
+budget (`count * dimension <= 500,000`) and fitting enforces a joint
+`points * k * dimension * iterations <= 1,000,000,000` work budget, so
+individually valid bounds cannot combine into an unbounded allocation or run.
+Initialization is budgeted separately: farthest-first and k-means++ seeding
+charge `points * k * k * dimension`, while random seeding bounds its probe
+loop and rejects collisions beyond its deterministic budget. Init mode text
+longer than 256 characters is rejected before normalization or error
+formatting.
+`src/ai_kmeans.rbl` is the single shipped implementation; the file under
+`modules/` is a symlink to it, so the two can never drift.
+
 ## Example
 
 ```redblue

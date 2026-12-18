@@ -11,6 +11,15 @@ module ai_kmeans
     constant AKM_SAFE_SQUARE_LOW to 1.0e-100
     constant AKM_MAX_SUM to 1.0e308
     constant AKM_MAX_VECTOR_LENGTH to 1048576
+    constant AKM_MAX_POINTS to 10000
+    constant AKM_MAX_CENTROIDS to 1024
+    constant AKM_MAX_ITERATIONS to 1000000
+    constant AKM_MAX_SAFE_INTEGER to 9007199254740991
+    constant AKM_MAX_TOLERANCE to 1.0e12
+    constant AKM_MAX_POINT_CELLS to 500000
+    constant AKM_MAX_CENTROID_CELLS to 500000
+    constant AKM_MAX_WORK to 1000000000
+    constant AKM_MAX_INIT_TEXT_LENGTH to 256
     to _akm_fail(reason)
         assert(no, "ai_kmeans: " + reason)
         give back nothing
@@ -51,12 +60,27 @@ module ai_kmeans
         if length(value) is 0 then
             give back no
         end
+        if length(value) > AKM_MAX_CENTROIDS then
+            give back no
+        end
         for each akm_ivl_item in value
             if not is_list(akm_ivl_item) then
                 give back no
             end
         end
         give back yes
+    end
+    to _akm_reject_oversized_centroid_candidate(value, label)
+        if is_list(value) then
+            if length(value) > AKM_MAX_CENTROIDS then
+                if length(value) > 0 then
+                    if is_list(value[0]) then
+                        _akm_fail(label + " must not exceed " + to_text(AKM_MAX_CENTROIDS) + " vectors")
+                    end
+                end
+            end
+        end
+        give back nothing
     end
     to _akm_vector(value, label)
         if not _akm_is_vector(value) then
@@ -75,12 +99,18 @@ module ai_kmeans
         if length(value) is 0 then
             _akm_fail("points must be a non-empty list of vectors")
         end
+        if length(value) > AKM_MAX_POINTS then
+            _akm_fail("points must not exceed " + to_text(AKM_MAX_POINTS) + " vectors")
+        end
         set akm_p_out to []
         set akm_p_dim to -1
         for each akm_p_item in value
             set akm_p_vector to _akm_vector(akm_p_item, "each point")
             if akm_p_dim is -1 then
                 set akm_p_dim to length(akm_p_vector)
+                if length(value) * akm_p_dim > AKM_MAX_POINT_CELLS then
+                    _akm_fail("points exceed the maximum cell budget")
+                end
             else if length(akm_p_vector) is not akm_p_dim then
                 _akm_fail("all points must have the same dimension")
             end
@@ -94,6 +124,12 @@ module ai_kmeans
         end
         if length(value) is 0 then
             _akm_fail(label + " must be a non-empty list of vectors")
+        end
+        if length(value) > AKM_MAX_CENTROIDS then
+            _akm_fail(label + " must not exceed " + to_text(AKM_MAX_CENTROIDS) + " vectors")
+        end
+        if length(value) * dim > AKM_MAX_CENTROID_CELLS then
+            _akm_fail(label + " exceed the maximum cell budget")
         end
         set akm_c_out to []
         for each akm_c_item in value
@@ -112,7 +148,10 @@ module ai_kmeans
         if value % 1 is not 0 then
             _akm_fail(label + " must be a whole number")
         end
-        give back value
+        if math.abs(value) > AKM_MAX_SAFE_INTEGER then
+            _akm_fail(label + " must be a safe whole number")
+        end
+        give back math.floor(value)
     end
     to _akm_number(value, label)
         if not _akm_is_finite_number(value) then
@@ -127,6 +166,9 @@ module ai_kmeans
         end
         if akm_k_value > maximum then
             _akm_fail(label + " must not exceed the number of points")
+        end
+        if akm_k_value > AKM_MAX_CENTROIDS then
+            _akm_fail(label + " must not exceed the maximum centroid count")
         end
         give back akm_k_value
     end
@@ -229,6 +271,9 @@ module ai_kmeans
         if akm_io_int < 1 then
             _akm_fail(label + " must be at least 1")
         end
+        if akm_io_int > AKM_MAX_ITERATIONS then
+            _akm_fail(label + " must not exceed " + to_text(AKM_MAX_ITERATIONS))
+        end
         give back akm_io_int
     end
     to _akm_number_option(options, names, fallback, label)
@@ -237,7 +282,17 @@ module ai_kmeans
         if akm_no_number < 0 then
             _akm_fail(label + " must not be negative")
         end
+        if akm_no_number > AKM_MAX_TOLERANCE then
+            give back AKM_MAX_TOLERANCE
+        end
         give back akm_no_number
+    end
+    to _akm_work_budget(points, k, iterations, label)
+        set akm_wb_work to length(points) * k * length(points[0]) * iterations
+        if akm_wb_work > AKM_MAX_WORK then
+            _akm_fail(label + " exceeds the maximum work budget")
+        end
+        give back akm_wb_work
     end
     to euclidean_dist(first, second)
         set akm_ed_first to _akm_vector(first, "first vector")
@@ -285,21 +340,24 @@ module ai_kmeans
         end
         give back akm_ed_result
     end
+    to _akm_assign_validated(point, centroids)
+        set akm_av_best to 0
+        set akm_av_best_distance to euclidean_dist(point, centroids[0])
+        set akm_av_index to 1
+        while akm_av_index < length(centroids)
+            set akm_av_distance to euclidean_dist(point, centroids[akm_av_index])
+            if akm_av_distance < akm_av_best_distance then
+                set akm_av_best_distance to akm_av_distance
+                set akm_av_best to akm_av_index
+            end
+            set akm_av_index to akm_av_index + 1
+        end
+        give back akm_av_best
+    end
     to assign_cluster(point, centroids)
         set akm_ac_point to _akm_vector(point, "point")
         set akm_ac_centroids to _akm_centroids(centroids, length(akm_ac_point), "centroids")
-        set akm_ac_best to 0
-        set akm_ac_best_distance to euclidean_dist(akm_ac_point, akm_ac_centroids[0])
-        set akm_ac_index to 1
-        while akm_ac_index < length(akm_ac_centroids)
-            set akm_ac_distance to euclidean_dist(akm_ac_point, akm_ac_centroids[akm_ac_index])
-            if akm_ac_distance < akm_ac_best_distance then
-                set akm_ac_best_distance to akm_ac_distance
-                set akm_ac_best to akm_ac_index
-            end
-            set akm_ac_index to akm_ac_index + 1
-        end
-        give back akm_ac_best
+        give back _akm_assign_validated(akm_ac_point, akm_ac_centroids)
     end
     to assign_cluster_reversed(centroids, point)
         give back assign_cluster(point, centroids)
@@ -307,9 +365,10 @@ module ai_kmeans
     to assign_clusters(points, centroids)
         set akm_acs_points to _akm_points(points)
         set akm_acs_centroids to _akm_centroids(centroids, length(akm_acs_points[0]), "centroids")
+        _akm_work_budget(akm_acs_points, length(akm_acs_centroids), 1, "assign_clusters")
         set akm_acs_out to []
         for each akm_acs_point in akm_acs_points
-            set akm_acs_out to push(akm_acs_out, assign_cluster(akm_acs_point, akm_acs_centroids))
+            set akm_acs_out to push(akm_acs_out, _akm_assign_validated(akm_acs_point, akm_acs_centroids))
         end
         give back akm_acs_out
     end
@@ -326,6 +385,7 @@ module ai_kmeans
         give back akm_nd_best
     end
     to _akm_initial_first(points, k)
+        _akm_work_budget(points, k, 1, "first initialization")
         set akm_if_out to []
         set akm_if_index to 0
         while akm_if_index < k
@@ -335,6 +395,7 @@ module ai_kmeans
         give back akm_if_out
     end
     to _akm_initial_farthest(points, k)
+        _akm_work_budget(points, k, k, "farthest-first initialization")
         set akm_ifa_out to []
         set akm_ifa_out to push(akm_ifa_out, _akm_copy_vector(points[0]))
         while length(akm_ifa_out) < k
@@ -357,6 +418,7 @@ module ai_kmeans
         give back akm_ifa_out
     end
     to _akm_initial_kmeanspp(points, k)
+        _akm_work_budget(points, k, k, "kmeans++ initialization")
         set akm_ik_out to []
         set akm_ik_out to push(akm_ik_out, _akm_copy_vector(points[0]))
         set akm_ik_seed to 42
@@ -407,16 +469,27 @@ module ai_kmeans
         give back akm_ik_out
     end
     to _akm_initial_random(points, k)
+        _akm_work_budget(points, k, 1, "random initialization")
         set akm_ir_out to []
-        set akm_ir_used to []
+        set akm_ir_taken to []
+        while length(akm_ir_taken) < length(points)
+            set akm_ir_taken to push(akm_ir_taken, no)
+        end
         set akm_ir_seed to 987654321
+        set akm_ir_probes to 0
         while length(akm_ir_out) < k
             set akm_ir_seed to akm_ir_seed * 16807 % 2147483647
             set akm_ir_pick to math.floor(akm_ir_seed / 2147483647 * length(points))
-            while akm_ir_pick is in akm_ir_used
+            set akm_ir_probe to 0
+            while akm_ir_taken[akm_ir_pick] is yes
                 set akm_ir_pick to (akm_ir_pick + 1) % length(points)
+                set akm_ir_probe to akm_ir_probe + 1
+                set akm_ir_probes to akm_ir_probes + 1
+                if akm_ir_probe >= length(points) or akm_ir_probes > length(points) * k then
+                    _akm_fail("random initialization exceeds the maximum collision budget")
+                end
             end
-            set akm_ir_used to push(akm_ir_used, akm_ir_pick)
+            set akm_ir_taken to _akm_list_set(akm_ir_taken, akm_ir_pick, yes)
             set akm_ir_out to push(akm_ir_out, _akm_copy_vector(points[akm_ir_pick]))
         end
         give back akm_ir_out
@@ -448,6 +521,9 @@ module ai_kmeans
         end
         if not is_text(akm_i_mode) then
             _akm_fail("init must be text, a centroid list, or omitted")
+        end
+        if length(akm_i_mode) > AKM_MAX_INIT_TEXT_LENGTH then
+            _akm_fail("init mode must not exceed " + to_text(AKM_MAX_INIT_TEXT_LENGTH) + " characters")
         end
         set akm_i_name to lowercase(text.trim(akm_i_mode))
         if akm_i_name is "first" or akm_i_name is "sample" then
@@ -516,6 +592,7 @@ module ai_kmeans
             set akm_cc_previous to third
         else
             set akm_cc_assignments to _akm_assignments(first, length(akm_cc_points), -1)
+            _akm_reject_oversized_centroid_candidate(second, "previous centroids")
             if is_number(second) then
                 set akm_cc_k to _akm_k(second, length(akm_cc_points), "k")
                 set akm_cc_previous to third
@@ -538,9 +615,13 @@ module ai_kmeans
         if akm_cc_k > length(akm_cc_points) then
             _akm_fail("k must not exceed the number of points")
         end
+        if akm_cc_k > AKM_MAX_CENTROIDS then
+            _akm_fail("k must not exceed the maximum centroid count")
+        end
         set akm_cc_assignments to _akm_assignments(akm_cc_assignments, length(akm_cc_points), akm_cc_k)
         set akm_cc_previous_valid to no
         if akm_cc_previous is not nothing then
+            _akm_reject_oversized_centroid_candidate(akm_cc_previous, "previous centroids")
             if not _akm_is_vector_list(akm_cc_previous) then
                 _akm_fail("previous centroids must be a non-empty list of vectors")
             end
@@ -602,6 +683,8 @@ module ai_kmeans
         set akm_in_dim to length(akm_in_points[0])
         set akm_in_centroids to nothing
         set akm_in_assignments to nothing
+        _akm_reject_oversized_centroid_candidate(first, "centroids")
+        _akm_reject_oversized_centroid_candidate(second, "centroids")
         if first is nothing and _akm_is_vector_list(second) then
             set first to second
             set second to nothing
@@ -656,6 +739,7 @@ module ai_kmeans
         set akm_kf_options to _akm_options(options)
         set akm_kf_max_iterations to _akm_int_option(akm_kf_options, ["max_iterations", "max_iter", "iterations"], 100, "max_iterations")
         set akm_kf_tolerance to _akm_number_option(akm_kf_options, ["tolerance", "tol"], 0.0001, "tolerance")
+        _akm_work_budget(akm_kf_points, akm_kf_k, akm_kf_max_iterations, "kmeans_fit")
         set akm_kf_centroids to _akm_initial(akm_kf_points, akm_kf_k, akm_kf_options)
         set akm_kf_assignments to []
         set akm_kf_iterations to 0
