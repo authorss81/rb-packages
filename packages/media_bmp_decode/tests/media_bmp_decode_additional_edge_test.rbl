@@ -45,7 +45,7 @@ test "extra: bottom-up 24-bit width five skips nonzero padding on every row"
     expect rejected to be yes
 end
 
-test "extra: 32-bit core header keeps alpha and bottom-up orientation"
+test "extra: 32-bit core header is rejected as undefined by OS/2 core format"
     import media_bmp_decode to B
 
     to mbd_x_u16(value)
@@ -60,20 +60,28 @@ test "extra: 32-bit core header keeps alpha and bottom-up orientation"
     set pixel_size to stride * 2
     set file_size to 26 + pixel_size
     set header to chain([66, 77], mbd_x_u32(file_size), mbd_x_u16(0), mbd_x_u16(0), mbd_x_u32(26), mbd_x_u32(12), mbd_x_u16(2), mbd_x_u16(2), mbd_x_u16(1), mbd_x_u16(32))
-    set bottom_file_row to [1, 2, 3, 4, 5, 6, 7, 8]
-    set top_file_row to [10, 20, 30, 40, 50, 60, 70, 80]
-    set data to chain(header, bottom_file_row, top_file_row)
-    set parsed to B.parse_bmp_header(data)
-    set image to B.decode_bmp(data)
-
-    expect parsed.dib_header_size to be 12
-    expect parsed.top_down to be no
-    expect parsed.bottom_up to be yes
-    expect parsed.row_stride to be 8
-    expect image.bit_count to be 32
-    expect image.pixels to be [30, 20, 10, 40, 70, 60, 50, 80, 3, 2, 1, 4, 7, 6, 5, 8]
-    expect B.read_pixel(image, 0, 0).a to be 40
-    expect B.read_pixel(image, 1, 1).values to be [7, 6, 5, 8]
+    set data to chain(header, [1, 2, 3, 4, 5, 6, 7, 8], [10, 20, 30, 40, 50, 60, 70, 80])
+    for each operation in ["parse", "decode", "read", "rgba"]
+        set rejected to no
+        set message to ""
+        try
+            if operation is "parse" then
+                B.parse_bmp_header(data)
+            else if operation is "decode" then
+                B.decode_bmp(data)
+            else if operation is "read" then
+                B.read_pixel(data, 0)
+            else
+                B.to_rgba(data)
+            end
+        catch error of Runtime
+            set rejected to yes
+            set message to to_text(error)
+        end
+        expect rejected to be yes
+        expect text.contains(message, "media_bmp_decode:") to be yes
+        expect text.contains(message, "32-bit") to be yes
+    end
 end
 
 test "extra: malformed metadata matrix always returns typed errors"

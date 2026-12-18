@@ -113,7 +113,7 @@ test "acceptance: truncated 32-bit alpha bytes are typed errors, not partial ima
         set message to to_text(error)
     end
     expect rejected to be yes
-    expect text.contains(message, "smaller than the padded pixel data") to be yes
+    expect text.contains(message, "smaller than the unpadded pixel data") to be yes
 end
 
 test "acceptance: zero-width and zero-height core headers are rejected"

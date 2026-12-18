@@ -27,10 +27,21 @@ byte values from `0` to `255`.
 
 ### `parse_bmp_header(data)`
 
-Validates the file header and DIB header and returns a record describing the
-bitmap. Supported DIB headers are the 12-byte core header and the standard
+Validates the file header, DIB header, and derived pixel extent and returns a
+record describing the bitmap. The declared pixel region
+(`data_offset + pixel_data_size`) must fit inside both the declared `file_size`
+and the supplied bytes, so every returned header is internally consistent and
+decodable. Supported DIB headers are the 12-byte core header and the standard
 40/52/56/64/108/124-byte Windows info headers. Only `BI_RGB` 24-bit and 32-bit
 images are accepted.
+
+### `parse_bmp_metadata(data)`
+
+Metadata-only companion to `parse_bmp_header`. It validates the same header
+structure, dimensions, bit depth, compression, and offset bounds and returns the
+same record shape, but does not require the declared pixel payload bytes to be
+present. Use this when inspecting a header-only prefix; use `parse_bmp_header`
+or `decode_bmp` when a consistent, decodable file is required.
 
 The returned record includes:
 
@@ -80,6 +91,10 @@ The result is a record with:
 - `stride`, `row_stride`, `data_offset`, `pixel_offset`
 - `file_size`, `dib_header_size`, `channels`, `pixel_count`
 - `pixels` / `rgba` / `data` / `pixel_data`: a flat row-major RGBA byte list
+- `parse_bmp_metadata` additionally reports payload consistency without
+  rejecting header-only prefixes: `pixel_data_end`,
+  `declared_payload_bytes`, `pixel_data_fits_file`, `pixel_data_fits_input`,
+  `payload_complete`, and `metadata_consistent`
 - `pixel_lists` / `rgba_pixels` / `pixels_rgba`: a row-major list of
   `[r, g, b, a]` pixels
 - `rows` / `row_bytes`: a list of rows, each a flat RGBA byte list
@@ -113,6 +128,11 @@ expect pixel.a to be 255
 expect pixel.values to be [255, 0, 0, 255]
 ```
 
+When reading from a record, an explicit `bit_count` argument must be `24` or
+`32`; if the record declares `bit_count` / `bits_per_pixel` / `bpp`, those
+aliases are validated and must agree with each other and with the explicit bit
+depth.
+
 For convenience, `read_pixel(raw_bmp_data, x, y)` decodes the supplied BMP first.
 `read_pixel(data, offset)` reads one pixel at an absolute byte offset using the
 bit depth from the header. The offset must point at the start of a real pixel
@@ -133,11 +153,15 @@ Converts BGR data to RGBA. It accepts:
 
 - a decoded image record, returning its flat RGBA byte list; the record must
   contain `width` and `height`, and its flat buffer must contain exactly
-  `width * height * 4` channels (or exactly `width * height` nested pixels);
+  `width * height * 4` channels (or exactly `width * height` nested pixels;
+  `pixels` is nested when its first element is a list/record and flat when its
+  elements are byte numbers, independent of image dimensions);
 - raw BMP text or bytes, returning the decoded flat RGBA byte list;
 - a `[b, g, r]` or `[b, g, r, a]` list, returning `[r, g, b, a]`;
 - a longer flat BGR or BGRA buffer, returning a flat RGBA byte list;
-- a list of such BGR pixels, returning a list of RGBA pixels;
+- a list of `[r, g, b]` or `[r, g, b, a]` pixels (the same RGBA channel
+  order used by image `pixels` and nested views), returning a list of RGBA
+  pixels;
 - a record with `b`, `g`, and `r` (and optional `a`/`alpha`) fields, returning
   an RGBA pixel record;
 - numeric `blue, green, red` and optional `alpha` arguments, returning
@@ -148,11 +172,17 @@ only, and as BGRA when its length is a multiple of 4 only. A length that is a
 multiple of both (for example 12 bytes) is ambiguous, so pass an explicit
 channel count or hint as the second argument: `3`, `4`, `"bgr"`, or `"bgra"`.
 This avoids silently choosing the wrong channel order for buffers whose length
-happens to be a multiple of four. A buffer that looks like a BMP (a `BM`
-signature with a plausible file header, DIB size, or pixel offset) is validated
-as a BMP instead of being reinterpreted as raw `BGR`/`BGRA` pixels; malformed
-BMP-like buffers raise an error. Every channel value, including alpha, must be a
-finite whole number from `0` to `255`.
+happens to be a multiple of four. Any list or text beginning with the `BM`
+signature is always validated and decoded as BMP data; malformed `BM` inputs
+raise a typed error instead of falling back to raw `BGR`/`BGRA` conversion.
+Raw BGR/BGRA buffers that happen to begin with `66, 77` must pass an explicit
+flat hint as the second argument. Every channel value, including alpha, must be
+a finite whole number from `0` to `255`. Image records passed to `read_pixel`
+or `to_rgba` are validated eagerly, including every pixel/channel, both
+`a`/`alpha` aliases, and both `r`/`red`, `g`/`green`, `b`/`blue` aliases (any
+disagreement is rejected), before any pixel is returned. BMP byte lists are
+byte-exact for all 0-255 values including non-UTF-8 pixel bytes; text input is
+UTF-8 and must round-trip, so non-text bytes must be passed as a byte list.
 
 ```redblue
 expect B.to_rgba([255, 0, 0]) to be [0, 0, 255, 255]
@@ -179,7 +209,7 @@ dimension or pixel count above the documented safety cap (`1,000,000`), a plane
 count other than one, an unsupported bit depth or compression method, a
 palette-bearing 24/32-bit image, an overlapping or misaligned pixel offset, a
 declared file size that is too small or larger than the supplied bytes, an image
-size field that is smaller than the padded pixel data or claims more bytes than
+size field that is smaller than the unpadded pixel data or claims more bytes than
 are present, an unsupported `row_stride`
 bit depth or an excessive stride, a malformed `to_rgba`/`read_pixel` channel or
 image record, and truncated pixel data. Errors are raised before any partial
@@ -187,15 +217,18 @@ image is returned.
 
 ## Tests
 
-The canonical implementation lives in `src/media_bmp_decode.rbl`. The legacy
-`src/media_bmp_decode.rb` file is preserved for compatibility, and both are
-loaded through the package-local and repository-root `modules/` symlinks.
+The single implementation lives in `src/media_bmp_decode.rbl` and is loaded
+through the package-local `modules/media_bmp_decode.rbl` symlink. The stale
+`.rb` duplicate has been removed so every import path resolves the same code.
 
 ```bash
 rb test tests/media_bmp_decode_test.rbl
 rb test tests/media_bmp_decode_test.rb
 rb test tests/media_bmp_decode_hardening_test.rb
 rb test tests/media_bmp_decode_edge_cases_test.rbl
+rb test tests/media_bmp_decode_slice2_adversarial_test.rbl
+rb test tests/media_bmp_decode_resume_completion_test.rbl
+rb test tests/media_bmp_decode_review_slice7_alias_consistency_test.rbl
 ```
 
 The companion hardening suite covers every row width from 1 through 64, large

@@ -94,34 +94,35 @@ test "parse_bmp_header rejects malformed headers"
     end
     set valid to [66, 77, 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 19, 11, 0, 0, 19, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     set bad_inputs to [
-        [],
-        [66, 77, 70, 0],
-        mbd_patch(valid, 0, [66, 88]),
-        mbd_patch(valid, 2, [0, 0, 0, 0]),
-        mbd_patch(valid, 10, [20, 0, 0, 0]),
-        mbd_patch(valid, 14, [20, 0, 0, 0]),
-        mbd_patch(valid, 18, [0, 0, 0, 0]),
-        mbd_patch(valid, 22, [0, 0, 0, 0]),
-        mbd_patch(valid, 26, [2, 0]),
-        mbd_patch(valid, 28, [8, 0]),
-        mbd_patch(valid, 30, [1, 0, 0, 0]),
-        mbd_patch(valid, 46, [1, 0, 0, 0]),
-        take(valid, 60),
-        "not a BMP file",
-        42,
-        [66, 77, 256]
+        [[], "at least 14 bytes"],
+        [[66, 77, 70, 0], "at least 14 bytes"],
+        [mbd_patch(valid, 0, [66, 88]), "invalid BMP signature"],
+        [mbd_patch(valid, 2, [0, 0, 0, 0]), "smaller than its header"],
+        [mbd_patch(valid, 10, [20, 0, 0, 0]), "overlaps the header"],
+        [mbd_patch(valid, 14, [20, 0, 0, 0]), "unsupported BMP DIB header size"],
+        [mbd_patch(valid, 18, [0, 0, 0, 0]), "width must be positive"],
+        [mbd_patch(valid, 22, [0, 0, 0, 0]), "height must be non-zero"],
+        [mbd_patch(valid, 26, [2, 0]), "plane count must be 1"],
+        [mbd_patch(valid, 28, [8, 0]), "unsupported BMP bit depth"],
+        [mbd_patch(valid, 30, [1, 0, 0, 0]), "unsupported BMP compression"],
+        [mbd_patch(valid, 46, [1, 0, 0, 0]), "palette entries are not supported"],
+        [take(valid, 60), "exceeds available data"],
+        ["not a BMP file", "invalid BMP signature"],
+        [42, "must be text or a list"],
+        [[66, 77, 256], "whole numbers from 0 to 255"]
     ]
-    for each data in bad_inputs
+    for each entry in bad_inputs
         set rejected to no
         set message to ""
         try
-            B.parse_bmp_header(data)
+            B.parse_bmp_header(entry[0])
         catch error of Runtime
             set rejected to yes
             set message to to_text(error)
         end
         expect rejected to be yes
         expect text.contains(message, "media_bmp_decode:") to be yes
+        expect text.contains(message, entry[1]) to be yes
     end
 end
 test "decode_bmp decodes a 24-bit bottom-up BMP with BGR ordering and padding"
@@ -181,24 +182,25 @@ test "decode_bmp rejects truncated pixel data and inconsistent sizes"
     set header to [66, 77, 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 19, 11, 0, 0, 19, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     set data to chain(header, [255, 0, 0, 0, 255, 0, 0, 0], [0, 0, 255, 255, 255, 255, 0, 0])
     set bad_inputs to [
-        take(data, 60),
-        mbd_patch(data, 2, [255, 255, 255, 255]),
-        mbd_patch(data, 2, [40, 0, 0, 0]),
-        mbd_patch(data, 2, [60, 0, 0, 0]),
-        mbd_patch(data, 34, [255, 255, 255, 255]),
-        mbd_patch(data, 10, [60, 0, 0, 0])
+        [take(data, 60), "exceeds available data"],
+        [mbd_patch(data, 2, [255, 255, 255, 255]), "exceeds the 4194304-byte supported input limit"],
+        [mbd_patch(data, 2, [40, 0, 0, 0]), "smaller than its header"],
+        [mbd_patch(data, 2, [60, 0, 0, 0]), "smaller than pixel data ending at"],
+        [mbd_patch(data, 34, [255, 255, 255, 255]), "image size field"],
+        [mbd_patch(data, 10, [60, 0, 0, 0]), "smaller than pixel data ending at"]
     ]
-    for each bad in bad_inputs
+    for each entry in bad_inputs
         set rejected to no
         set message to ""
         try
-            B.decode_bmp(bad)
+            B.decode_bmp(entry[0])
         catch error of Runtime
             set rejected to yes
             set message to to_text(error)
         end
         expect rejected to be yes
         expect text.contains(message, "media_bmp_decode:") to be yes
+        expect text.contains(message, entry[1]) to be yes
     end
     set ok_before_mutation to B.decode_bmp(data)
     expect ok_before_mutation.width to be 2
@@ -331,7 +333,7 @@ test "to_rgba converts BGR pixels to RGBA and decoded images to byte lists"
     expect pixel.a to be 64
     expect pixel.values to be [0, 0, 255, 64]
     set nested to B.to_rgba([[255, 0, 0], [0, 255, 0]])
-    expect nested to be [[0, 0, 255, 255], [0, 255, 0, 255]]
+    expect nested to be [[255, 0, 0, 255], [0, 255, 0, 255]]
     set header to [66, 77, 30, 0, 0, 0, 0, 0, 0, 0, 26, 0, 0, 0, 12, 0, 0, 0, 1, 0, 1, 0, 1, 0, 24, 0, 0, 0, 255, 0]
     set image to B.decode_bmp(header)
     expect B.to_rgba(image) to be [255, 0, 0, 255]
@@ -383,7 +385,12 @@ test "to_rgba converts longer flat BGR and BGRA buffers without guessing"
         [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], nothing],
         [[1, 2, 3, 4, 5], nothing],
         [[1, 2, 3, 4, 5, 6], 5],
-        [[1, 2, 3, 4, 5, 6], "rgba"]
+        [[1, 2, 3, 4, 5, 6], "rgba"],
+        [[1, 2, 3, 4, 5, 6], "rgb"],
+        [[1, 2, 3, 4, 5, 6, 7, 8], "rgba"],
+        [[1, 2, 3], "rgb"],
+        [[1, 2, 3, 4], "rgba"],
+        [[1, 2, 3, 4, 5, 6], "RGB"]
     ]
     for each entry in bad_calls
         set rejected to no
@@ -398,10 +405,20 @@ test "to_rgba converts longer flat BGR and BGRA buffers without guessing"
         expect text.contains(message, "media_bmp_decode:") to be yes
     end
 end
-test "to_rgba does not mistake a flat BGR buffer for BMP data"
+test "to_rgba routes BM-prefixed buffers through BMP validation unless a flat hint is given"
     import media_bmp_decode to B
     set bgr_like_bmp to [66, 77, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
-    set rgba to B.to_rgba(bgr_like_bmp)
+    set rejected to no
+    set message to ""
+    try
+        B.to_rgba(bgr_like_bmp)
+    catch error of Runtime
+        set rejected to yes
+        set message to to_text(error)
+    end
+    expect rejected to be yes
+    expect text.contains(message, "media_bmp_decode:") to be yes
+    set rgba to B.to_rgba(bgr_like_bmp, "bgr")
     expect length(rgba) to be 24
     expect rgba[0] to be 1
     expect rgba[1] to be 77
@@ -448,6 +465,17 @@ test "read_pixel decodes raw BMP rows 24 and 32 instead of treating them as bit 
     expect pixel_32.r to be 7
     expect pixel_32.g to be 0
     expect pixel_32.b to be 57
+    set raw_24 to B.read_pixel(data, 57, 0, 24)
+    expect raw_24.r to be 7
+    expect raw_24.g to be 0
+    expect raw_24.b to be 1
+    expect raw_24.a to be 255
+    expect raw_24.source_offset to be 57
+    set raw_32 to B.read_pixel(data, 57, 0, 32)
+    expect raw_32.r to be 7
+    expect raw_32.g to be 0
+    expect raw_32.b to be 1
+    expect raw_32.a to be 2
 end
 test "to_rgba rejects malformed nested pixel lists"
     import media_bmp_decode to B
@@ -476,16 +504,26 @@ test "parse_bmp_header enforces dimension and pixel caps"
     to mbd_u32(value)
         give back [value % 256, math.floor(value / 256) % 256, math.floor(value / 65536) % 256, math.floor(value / 16777216) % 256]
     end
-    to mbd_header(width, height)
+    to mbd_cap_header(width, height)
         give back chain([66, 77], mbd_u32(54), [0, 0, 0, 0], mbd_u32(54), mbd_u32(40), mbd_u32(width), mbd_u32(height), [1, 0, 24, 0], mbd_u32(0), mbd_u32(0), mbd_u32(0), mbd_u32(0), mbd_u32(0), mbd_u32(0))
     end
-    set boundary to B.parse_bmp_header(mbd_header(1000, 1000))
+    set boundary to B.parse_bmp_metadata(mbd_cap_header(1000, 1000))
     expect boundary.width to be 1000
     expect boundary.height to be 1000
+    set strict_rejected to no
+    set strict_message to ""
+    try
+        B.parse_bmp_header(mbd_cap_header(1000, 1000))
+    catch error of Runtime
+        set strict_rejected to yes
+        set strict_message to to_text(error)
+    end
+    expect strict_rejected to be yes
+    expect text.contains(strict_message, "media_bmp_decode:") to be yes
     set rejected to no
     set message to ""
     try
-        B.parse_bmp_header(mbd_header(1001, 1000))
+        B.parse_bmp_header(mbd_cap_header(1001, 1000))
     catch error of Runtime
         set rejected to yes
         set message to to_text(error)
@@ -495,7 +533,7 @@ test "parse_bmp_header enforces dimension and pixel caps"
     set rejected to no
     set message to ""
     try
-        B.decode_bmp(mbd_header(1001, 1000))
+        B.decode_bmp(mbd_cap_header(1001, 1000))
     catch error of Runtime
         set rejected to yes
         set message to to_text(error)
@@ -505,7 +543,7 @@ test "parse_bmp_header enforces dimension and pixel caps"
     set rejected to no
     set message to ""
     try
-        B.parse_bmp_header(mbd_header(1000001, 1))
+        B.parse_bmp_header(mbd_cap_header(1000001, 1))
     catch error of Runtime
         set rejected to yes
         set message to to_text(error)
@@ -648,7 +686,7 @@ test "canonical: strictly invalid headers and truncated pixels raise typed error
     expect text.contains(message, "media_bmp_decode:") to be yes
 end
 
-test "canonical: rejects a nonzero image_size smaller than padded pixel data"
+test "canonical: accepts an unpadded image_size and rejects one below unpadded pixel data"
     import media_bmp_decode to B
 
     to mbd_small_u16(value)
@@ -661,17 +699,20 @@ test "canonical: rejects a nonzero image_size smaller than padded pixel data"
 
     set header to chain([66, 77], mbd_small_u32(58), mbd_small_u16(0), mbd_small_u16(0), mbd_small_u32(54), mbd_small_u32(40), mbd_small_u32(1), mbd_small_u32(1), mbd_small_u16(1), mbd_small_u16(24), mbd_small_u32(0), mbd_small_u32(3), mbd_small_u32(0), mbd_small_u32(0), mbd_small_u32(0), mbd_small_u32(0))
     set data to chain(header, [10, 20, 30, 0])
+    set image to B.decode_bmp(data)
+    expect image.pixels to be [30, 20, 10, 255]
+    set too_small to chain([66, 77], mbd_small_u32(58), mbd_small_u16(0), mbd_small_u16(0), mbd_small_u32(54), mbd_small_u32(40), mbd_small_u32(1), mbd_small_u32(1), mbd_small_u16(1), mbd_small_u16(24), mbd_small_u32(0), mbd_small_u32(2), mbd_small_u32(0), mbd_small_u32(0), mbd_small_u32(0), mbd_small_u32(0), [10, 20, 30, 0])
     set rejected to no
     set message to ""
     try
-        B.decode_bmp(data)
+        B.decode_bmp(too_small)
     catch error of Runtime
         set rejected to yes
         set message to to_text(error)
     end
     expect rejected to be yes
     expect text.contains(message, "media_bmp_decode:") to be yes
-    expect text.contains(message, "smaller than the padded pixel data") to be yes
+    expect text.contains(message, "smaller than the unpadded pixel data") to be yes
 end
 
 test "canonical: accepts an image_size larger than padded pixel data when bytes are present"
