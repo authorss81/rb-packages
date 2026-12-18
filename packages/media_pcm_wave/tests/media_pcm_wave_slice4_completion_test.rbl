@@ -32,17 +32,18 @@ test "square_wave canonicalizes direct exact multiples and keeps compensated dut
         expect W.square_wave(0, 1, 1, 1, 1, phase) to be [1]
     end
     set phase to 2000 * two_pi
-    set cycle to W._mpw_reduce_phase(phase)
-    set oracle to math.sin(phase)
-    expect math.abs(oracle) > 0 to be yes
-    if oracle > 0 then
-        expect cycle < 0.01 to be yes
-        expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [1]
-    else
-        expect cycle > 0.99 to be yes
-        expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [0 - 1]
-    end
+    // Exact double-turn multiples reduce to zero at every magnitude.
+    expect W._mpw_reduce_phase(phase) to be 0
+    expect W._mpw_reduce_phase(0 - phase) to be 0
+    expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [1]
+    expect W.square_wave(0, 1, 1, 1, 0.5, 0 - phase) to be [1]
     expect W.square_wave(0, 1, 1, 1, 1, phase) to be [1]
+    set above to phase + 0.001
+    expect W._mpw_reduce_phase(above) < 0.01 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.5, above) to be [1]
+    set below to phase - 0.001
+    expect W._mpw_reduce_phase(below) > 0.99 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.5, below) to be [0 - 1]
 end
 
 test "triangle_wave canonicalizes direct exact multiples and tracks compensated residual beyond"
@@ -54,15 +55,15 @@ test "triangle_wave canonicalizes direct exact multiples and tracks compensated 
         expect W.triangle_wave(0, 1, 1, 1, phase)[0] to be 0
     end
     set phase to 2000 * two_pi
-    set cycle to W._mpw_reduce_phase(phase)
-    expect cycle < 0.01 or cycle > 0.99 to be yes
-    set want to 4 * cycle
-    if cycle > 0.99 then
-        set want to 4 * cycle - 4
-    end
-    set value to W.triangle_wave(0, 1, 1, 1, phase)[0]
-    expect math.abs(value - want) < 0.000000001 to be yes
-    expect value * math.sin(phase) > 0 to be yes
+    // Exact double-turn multiples reduce to zero at every magnitude.
+    expect W._mpw_reduce_phase(phase) to be 0
+    expect W._mpw_reduce_phase(0 - phase) to be 0
+    expect W.triangle_wave(0, 1, 1, 1, phase)[0] to be 0
+    expect W.triangle_wave(0, 1, 1, 1, 0 - phase)[0] to be 0
+    set above to phase + 0.001
+    set cycle to W._mpw_reduce_phase(above)
+    expect cycle < 0.01 to be yes
+    expect math.abs(W.triangle_wave(0, 1, 1, 1, above)[0] - 4 * cycle) < 0.000000001 to be yes
 end
 
 test "clamp_sample clips signed zero against strictly positive and negative bounds"

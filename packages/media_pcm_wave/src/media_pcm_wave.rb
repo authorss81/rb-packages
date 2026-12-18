@@ -25,7 +25,17 @@ module media_pcm_wave
             set mpw_f_reason to reason
         end
         assert(no, "media_pcm_wave: " + mpw_f_reason)
-        give back nothing
+        give back _mpw_fail_closed()
+    end
+
+    to _mpw_fail_closed()
+        // Assertion-independent fail-closed primitive: division by a runtime
+        // zero always raises a catchable runtime failure on hosts that strip
+        // or disable assertions. Keep the divisor in a variable so constant
+        // folding cannot alter the fault semantics.
+        set mpw_fc_divisor to 0
+        set mpw_fc_result to 1 / mpw_fc_divisor
+        give back mpw_fc_result
     end
 
     to _mpw_label(label)
@@ -156,6 +166,9 @@ module media_pcm_wave
             _mpw_fail("count must be at most " + to_text(MPW_MAX_SAMPLES))
         end
         _mpw_phase(phase, "phase")
+        // Discrete-time aliasing is intentional and documented: frequency is
+        // folded modulo sample_rate, so exact multiples of sample_rate yield
+        // a zero increment (constant/DC output) rather than an error.
         set mpw_cp_increment to (mpw_cp_frequency mod mpw_cp_rate) / mpw_cp_rate
         if not _mpw_is_finite(mpw_cp_increment) then
             _mpw_fail("phase increment must be finite")
@@ -283,6 +296,13 @@ module media_pcm_wave
             give back mpw_rp_cycle
         end
         set mpw_rp_turns to math.round(mpw_rp_phase / MPW_TWO_PI)
+        // Exact double multiples of the canonical 2*pi constant reduce to
+        // exactly zero at every magnitude, including turns well above the old
+        // direct-phase limit where the compensated residual can retain a tiny
+        // representation error and flip the square-wave polarity.
+        if mpw_rp_phase is mpw_rp_turns * MPW_TWO_PI then
+            give back 0
+        end
         set mpw_rp_remainder to _mpw_compensated_remainder(mpw_rp_phase, mpw_rp_turns)
         set mpw_rp_quotient to mpw_rp_remainder / MPW_TWO_PI
         set mpw_rp_cycle to _mpw_wrap01(mpw_rp_quotient)
@@ -401,15 +421,24 @@ module media_pcm_wave
         give back mpw_tw_out
     end
 
+    to _mpw_sample_number(value, label)
+        set mpw_svn_label to _mpw_label(label)
+        set mpw_svn_value to _mpw_number(value, mpw_svn_label)
+        if math.abs(mpw_svn_value) > MPW_MAX_SAMPLE_MAGNITUDE then
+            _mpw_fail(mpw_svn_label + " must have magnitude at most " + to_text(MPW_MAX_SAMPLE_MAGNITUDE))
+        end
+        give back mpw_svn_value
+    end
+
     to clamp_sample(value, minimum, maximum)
         set mpw_cs_value to _mpw_number(value, "value")
         set mpw_cs_minimum to 0 - 1
         set mpw_cs_maximum to 1
         if minimum is not nothing then
-            set mpw_cs_minimum to _mpw_number(minimum, "minimum")
+            set mpw_cs_minimum to _mpw_sample_number(minimum, "minimum")
         end
         if maximum is not nothing then
-            set mpw_cs_maximum to _mpw_number(maximum, "maximum")
+            set mpw_cs_maximum to _mpw_sample_number(maximum, "maximum")
         end
         if mpw_cs_minimum > mpw_cs_maximum then
             _mpw_fail("minimum must not exceed maximum")

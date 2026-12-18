@@ -88,8 +88,8 @@ test "clamp sample handles degenerate and extreme bounds"
     expect W.clamp_sample(0.5, 0.5, 0.5) to be 0.5
     expect W.clamp_sample(2, 2, 2) to be 2
     expect W.clamp_sample(0 - 2, 0 - 2, 0 - 2) to be 0 - 2
-    expect W.clamp_sample(1e307, 0 - 1e308, 1e308) to be 1e307
-    expect W.clamp_sample(0 - 1e308, 0 - 1e308, 1e308) to be 0 - 1e308
+    expect W.clamp_sample(1e307, 0 - 1e150, 1e150) to be 1e150
+    expect W.clamp_sample(0 - 1e150, 0 - 1e150, 1e150) to be 0 - 1e150
     expect W.clamp_sample(0 - 5e-324, 0 - 1, 1) to be 0 - 5e-324
     set caught to no
     try
@@ -99,6 +99,13 @@ test "clamp sample handles degenerate and extreme bounds"
         expect text.contains(to_text(error), "minimum must not exceed maximum") to be yes
     end
     expect caught to be yes
+    set over_caught to no
+    try
+        W.clamp_sample(0, 1e150, 1.0000000000000002e150)
+    catch error of Runtime
+        set over_caught to yes
+    end
+    expect over_caught to be yes
 end
 
 test "mix tracks accepts empty input and clips symmetric negatives"

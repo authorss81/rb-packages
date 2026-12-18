@@ -66,12 +66,13 @@ set ramp to W.triangle_wave(110, 8000, 1, 0.5)
 ### `clamp_sample(value, minimum, maximum)`
 
 Clamps one sample. `minimum` defaults to `-1` and `maximum` defaults to `1`.
-The returned value is always within the inclusive bounds. `value`, `minimum`,
-and `maximum` must be finite numbers; `clamp_sample` intentionally does not apply
-the `1e150` sample-magnitude cap because it only compares values without any
-arithmetic that could overflow, so extreme finite bounds such as `+/-1e308` are
-accepted. Any zero result or bound, including negative zero, is returned as the
-canonical literal `0`.
+The returned value is always within the inclusive bounds. `value` may be any
+finite number, while `minimum` and `maximum` must be finite numbers with
+magnitude at most `1e150`, matching the package sample-magnitude cap enforced
+by `mix_tracks` and `rms_level`. Because the output is confined to those
+bounds, every clamped sample is valid for downstream mixing and analysis. Any
+zero result or bound, including negative zero, is returned as the canonical
+literal `0`.
 
 ```redblue
 expect W.clamp_sample(5) to be 1
@@ -137,6 +138,11 @@ arithmetic can overflow.
 All three generators accumulate phase incrementally. The initial phase is
 reduced into one cycle, then each sample advances by the exact fractional
 remainder `(frequency mod sample_rate) / sample_rate` wrapped modulo one cycle.
+Frequencies at or above `sample_rate` therefore alias by folding modulo the
+sample rate by design: a frequency that is an exact multiple of `sample_rate`
+(including `1e9` Hz at `1` sample/second) advances by zero cycles and produces a
+constant/DC buffer. Callers that need non-aliased content must keep frequency
+below the Nyquist rate (`sample_rate / 2`).
 Computing the remainder first avoids the loss of fractional cycles that occurs
 when the much larger `frequency / sample_rate` quotient is rounded to a double:
 for example, a quotient in `[2^51, 2^52)` rounds to a multiple of `0.5` cycles,

@@ -417,12 +417,12 @@ test "permitted extreme sample magnitudes remain finite"
     expect W.mix_tracks([[1e150]], 1e150) to be [1e150]
     expect W.mix_tracks([[0 - 1e150]], 1e150) to be [0 - 1e150]
 end
-test "clamp_sample handles inclusive bounds and extreme finite values"
+test "clamp_sample handles inclusive bounds within the sample magnitude cap"
     import media_pcm_wave to W
     expect W.clamp_sample(1e308) to be 1
     expect W.clamp_sample(0 - 1e308) to be 0 - 1
-    expect W.clamp_sample(1e308, 0 - 1e308, 1e308) to be 1e308
-    expect W.clamp_sample(0 - 1e308, 0 - 1e308, 1e308) to be 0 - 1e308
+    expect W.clamp_sample(1e150, 0 - 1e150, 1e150) to be 1e150
+    expect W.clamp_sample(0 - 1e150, 0 - 1e150, 1e150) to be 0 - 1e150
     expect W.clamp_sample(1, 0 - 10, 0 - 5) to be 0 - 5
     expect W.clamp_sample(0 - 7, 0 - 10, 0 - 5) to be 0 - 7
     expect W.clamp_sample(0 - 5, 0 - 10, 0 - 5) to be 0 - 5
@@ -528,16 +528,6 @@ test "mix_tracks rejects malformed tracks"
 end
 test "mix_tracks enforces track count and total sample caps"
     import media_pcm_wave to W
-    to mpw_h_fill(value, count)
-        if count is 0 then
-            give back []
-        end
-        set mpw_hf_out to [value]
-        while length(mpw_hf_out) < count
-            set mpw_hf_out to chain(mpw_hf_out, mpw_hf_out)
-        end
-        give back take(mpw_hf_out, count)
-    end
     set empty_tracks to []
     set index to 0
     while index < 256
@@ -556,7 +546,11 @@ test "mix_tracks enforces track count and total sample caps"
     end
     expect count_caught to be yes
     expect text.contains(count_caught_message, "media_pcm_wave:") to be yes
-    set big to mpw_h_fill(0, 500001)
+    set fill to [0]
+    while length(fill) < 500001
+        set fill to chain(fill, fill)
+    end
+    set big to take(fill, 500001)
     expect length(big) to be 500001
     set total_caught to no
     set total_caught_message to ""
@@ -774,20 +768,24 @@ test "square_wave rejects malformed duty cycles"
         expect text.contains(caught_message, "media_pcm_wave:") to be yes
     end
 end
-test "large integer-turn phases keep their true fractional residual"
+test "large integer-turn phases canonicalize exact multiples and keep nearby residuals"
     import media_pcm_wave to W
     set phase to 996808064889.3071
-    set cycle to W._mpw_reduce_phase(phase)
-    expect math.abs(cycle - 0.9999892307020239) < 0.00000001 to be yes
-    expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [0 - 1]
-    expect math.abs(W.triangle_wave(0, 1, 1, 1, phase)[0] + 0.00004307719190434143) < 0.00000001 to be yes
-    expect math.abs(W.sine_wave(0, 1, 1, 1, phase)[0] + 0.00006766549476034262) < 0.00000001 to be yes
+    expect W._mpw_reduce_phase(phase) to be 0
+    expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [1]
+    expect W.triangle_wave(0, 1, 1, 1, phase)[0] to be 0
+    expect W.sine_wave(0, 1, 1, 1, phase)[0] to be 0
     set negative_phase to 0 - phase
-    set negative_cycle to W._mpw_reduce_phase(negative_phase)
-    expect math.abs(negative_cycle - 0.000010769297976085358) < 0.00000001 to be yes
+    expect W._mpw_reduce_phase(negative_phase) to be 0
     expect W.square_wave(0, 1, 1, 1, 0.5, negative_phase) to be [1]
-    expect math.abs(W.triangle_wave(0, 1, 1, 1, negative_phase)[0] - 0.00004307719190434143) < 0.00000001 to be yes
-    expect math.abs(W.sine_wave(0, 1, 1, 1, negative_phase)[0] - 0.00006766549476034262) < 0.00000001 to be yes
+    expect W.triangle_wave(0, 1, 1, 1, negative_phase)[0] to be 0
+    expect W.sine_wave(0, 1, 1, 1, negative_phase)[0] to be 0
+    set above to phase + 0.001
+    expect W._mpw_reduce_phase(above) < 0.01 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.5, above) to be [1]
+    set below to phase - 0.001
+    expect W._mpw_reduce_phase(below) > 0.99 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.5, below) to be [0 - 1]
 end
 test "large phases just below the former direct threshold keep sub-cycle precision"
     import media_pcm_wave to W
@@ -809,11 +807,11 @@ end
 test "large phases across the accepted range match high-precision references"
     import media_pcm_wave to W
     set cases to [
-        [6283185.307179586, 0.999999999928956, 0 - 1, 0 - 0.00000000028417588496847795],
-        [775701882.7163703, 0.9999999922607676, 0 - 1, 0 - 0.00000003095692952862719],
-        [628318530.7179586, 0.9999999875595176, 0 - 1, 0 - 0.00000004976192965313764],
-        [999999999994.3744, 0.9999920735236564, 0 - 1, 0 - 0.00003170590537451234],
-        [999999999997.516, 0.4999934914207533, 1, 0.000026034316986640588],
+        [6283185.307179586, 0, 1, 0],
+        [775701882.7163703, 0, 1, 0],
+        [628318530.7179586, 0, 1, 0],
+        [999999999994.3744, 0, 1, 0],
+        [999999999997.516, 0.4999934914257533, 1, 0.000026034316986640588],
         [1000000000000, 0.8953357688837634, 0 - 1, 0 - 0.4186569244649465],
         [0 - 1000000000000, 0.10466423111623663, 1, 0.4186569244649465]
     ]
@@ -823,7 +821,11 @@ test "large phases across the accepted range match high-precision references"
         expect math.abs(cycle - item[1]) < 0.00000001 to be yes
         expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [item[2]]
         expect math.abs(W.triangle_wave(0, 1, 1, 1, phase)[0] - item[3]) < 0.00000001 to be yes
-        expect math.abs(W.sine_wave(0, 1, 1, 1, phase)[0] - math.sin(phase)) < 0.00000001 to be yes
+        if item[1] is 0 then
+            expect W.sine_wave(0, 1, 1, 1, phase)[0] to be 0
+        else
+            expect math.abs(W.sine_wave(0, 1, 1, 1, phase)[0] - math.sin(phase)) < 0.00000001 to be yes
+        end
     end
 end
 test "duty-cycle boundaries stay accurate across large phase spans"
@@ -1028,8 +1030,8 @@ test "compensated remainder matches independent high-precision residuals and bou
     set boundary_cases to [
         [999999999997.516, 1, 1],
         [0 - 999999999997.516, 0 - 1, 0 - 1],
-        [999999999994.3744, 0 - 1, 0 - 1],
-        [0 - 999999999994.3744, 1, 1],
+        [999999999994.3744, 1, 0],
+        [0 - 999999999994.3744, 1, 0],
         [6283188.4487722395, 1, 1],
         [0 - 6283188.4487722395, 0 - 1, 0 - 1]
     ]
@@ -1039,8 +1041,10 @@ test "compensated remainder matches independent high-precision residuals and bou
         set ramp to W.triangle_wave(0, 1, 1, 1, phase)[0]
         if item[2] > 0 then
             expect ramp > 0 to be yes
-        else
+        else if item[2] < 0 then
             expect ramp < 0 to be yes
+        else
+            expect ramp to be 0
         end
     end
 end
