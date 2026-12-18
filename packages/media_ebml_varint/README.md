@@ -19,7 +19,10 @@ import media_ebml_varint to E
 ```
 
 Every read accepts either text (encoded as UTF-8 bytes) or a list of byte
-values from `0` to `255`.
+values from `0` to `255`. Integral `decimal` byte entries are accepted and
+coerced to whole numbers. Text is treated as its UTF-8 bytes; the most recent
+text-to-bytes conversion is cached so scanning the same text buffer does not
+rebuild it on every element. For hot loops, pass a byte list rather than text.
 
 ## How an EBML VINT is laid out
 
@@ -61,23 +64,49 @@ expect E.read_vint([0x41, 0x2C]) to be 300
 expect E.read_vint([9, 0x82], 1) to be 2
 ```
 
-Non-minimal size encodings are rejected by default. RFC 8794 permits padded
-sizes, so callers that need to inspect them can pass an options record:
+RFC 8794 section 6.1 explicitly permits padded Element Data Sizes, so
+non-minimal size encodings are accepted by default:
 
 ```redblue
-expect E.read_vint([0x40, 0x02], 0, {allow_non_minimal: yes}) to be 2
+expect E.read_vint([0x40, 0x02]) to be 2
 ```
 
-The options record also accepts `{lenient: yes}` or `{strict: no}`. The record
-may be the second argument instead of `offset`.
+A canonical-only reader can opt out with `{strict: yes}` or
+`{allow_non_minimal: no}`, while `{lenient: yes}` and `{strict: no}` keep the
+default lenient behavior:
+
+```redblue
+expect E.read_vint([0x40, 0x02], 0, {strict: no}) to be 2
+// E.read_vint([0x40, 0x02], 0, {strict: yes}) raises a Runtime error.
+```
+
+The options record may be the second argument instead of `offset`; when an
+offset record is followed by an explicit options record, the offset comes from
+the first record and the strictness options come from the second. Conflicting
+declarations such as `{allow_non_minimal: yes, strict: yes}` or two different
+`offset` values fail closed with a Runtime error. Unknown keys and non-boolean
+option values are rejected, and echoed option keys are sanitized and truncated
+in error text.
+
+An all-ones size payload is the reserved unknown-size sentinel, never a real
+length. `read_vint` returns `nothing` for it; pass `{allow_unknown: yes}` to
+obtain the raw sentinel payload explicitly:
+
+```redblue
+expect E.read_vint([0xFF]) to be nothing
+expect E.read_vint([0xFF], 0, {allow_unknown: yes}) to be 127
+```
 
 ### `read_vint_at(data, offset, options)`
 
 Same decode as `read_vint`, but returns a record with the decoded value and its
-position. The record contains `value`, `value_decimal`, `raw`, `raw_decimal`,
-`width`, `size`, `length`, `start`, `offset`, `next`, `end_offset`, `marker`,
-`max`, `unknown`, `is_unknown`, `unknown_size`, `sentinel`, `all_ones`,
-`minimal`, and `bytes`.
+position. The record contains `value`, `value_decimal`, `sentinel_value`,
+`raw`, `raw_decimal`, `width`, `size`, `length`, `start`, `offset`, `next`,
+`end_offset`, `marker`, `max`, `unknown`, `is_unknown`, `unknown_size`,
+`sentinel`, `all_ones`, `minimal`, `allow_unknown`, and `bytes`. For an
+unknown-size sentinel `value` and `value_decimal` are `nothing`, while
+`sentinel_value` and `max` carry the all-ones payload (`{allow_unknown: yes}`
+also fills `value` and `value_decimal` with that payload).
 
 ```redblue
 set at to E.read_vint_at([0x41, 0x2C, 7])
@@ -87,7 +116,7 @@ expect at.next to be 2
 expect at.unknown to be no
 ```
 
-### `write_vint(value, width)`
+### `write_vint(value, width, options)`
 
 Encode an Element Data Size VINT and return a byte list. With no width, the
 shortest known-size width is chosen and the reserved all-ones payload is
@@ -95,6 +124,10 @@ skipped. With an explicit width from `1` to `8`, that width is used exactly;
 this is how padded sizes are produced. The value must still fit that width's
 known-size range, so a request whose payload would be all ones is rejected:
 use `write_unknown_size` to emit the sentinel deliberately.
+
+The width may also be supplied as `{width: n}` in the second argument, and the
+optional third `options` record is validated and may supply `{width: n}` as
+well. Conflicting widths, unknown keys, and non-record options fail closed.
 
 ```redblue
 expect E.write_vint(0) to be [0x80]
@@ -104,7 +137,8 @@ expect E.write_vint(300) to be [0x41, 0x2C]
 expect E.write_vint(2, 4) to be [0x10, 0x00, 0x00, 0x02]
 ```
 
-A shorter form may also be expressed as `write_vint(value, {width: n})`.
+A shorter form may also be expressed as `write_vint(value, {width: n})`;
+`write_vint(value, nothing, {width: n})` is equivalent.
 
 ### `write_unknown_size(width)`
 
@@ -117,12 +151,22 @@ expect E.write_unknown_size(2) to be [0x7F, 0xFF]
 expect E.write_unknown_size(8) to be [0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
 ```
 
-### `read_element_id(data, offset)` and `read_element_id_at(data, offset)`
+### `read_element_id(data, offset, options)` and `read_element_id_at(data, offset, options)`
 
 Decode an Element ID. The marker bit is retained, so the result is the raw
 big-endian value of the encoded octets. The `_at` variant returns a record with
 `value`, `id`, `raw`, `data` (the stripped VINT_DATA payload), `width`, `size`,
-`length`, `start`, `offset`, `next`, `end_offset`, and `bytes`.
+`length`, `start`, `offset`, `next`, `end_offset`, `max_id_length`, and `bytes`.
+
+Element IDs are limited to one through four octets by default, matching
+RFC 8794 section 5. A document whose EBML Header declares a larger
+`EBMLMaxIDLength` can opt in explicitly with `{max_id_length: n}` for `n` from
+`1` to `8`:
+
+```redblue
+// E.read_element_id([0x08, 0x10, 0x00, 0x00, 0x00]) raises a Runtime error.
+expect E.read_element_id([0x08, 0x10, 0x00, 0x00, 0x00], 0, {max_id_length: 5}) to be 34628173824
+```
 
 ```redblue
 expect E.read_element_id([0x1A, 0x45, 0xDF, 0xA3]) to be 440786851
@@ -151,8 +195,14 @@ Return `yes` when the value is the all-ones unknown-size sentinel. The function
 accepts:
 
 - raw bytes or text, with an optional offset as the second argument;
-- a number or decimal with an optional width as the second argument;
+- a number or decimal with an optional width, either as the second argument or
+  as `{width: n}`; out-of-range magnitudes are simply not sentinels;
 - a record returned by `read_vint_at` or `read_element_id_at`.
+
+Supplied records are verified rather than trusted: an `unknown`/`is_unknown`
+flag that contradicts the record's `value`, `raw`, or `width`, or a claim that
+cannot be verified from those fields, raises a Runtime error. Out-of-range
+decimals and numbers are never expanded into large error strings.
 
 ```redblue
 expect E.is_unknown_size([0xFF]) to be yes
@@ -178,11 +228,22 @@ wraps or panics.
   a size larger than the known-size 56-bit maximum is rejected.
 - An explicit write width is checked against that width's known-size capacity,
   so `write_vint` never silently emits the all-ones unknown-size sentinel.
-- Size VINTs that could have used a shorter width are rejected by default, but
-  can be inspected with `{allow_non_minimal: yes}`.
-- Element IDs with all-zero, all-one, or non-shortest VINT_DATA are rejected.
-- Byte lists are validated element by element; offsets must be whole and
-  non-negative.
+- Size VINTs that could have used a shorter width are accepted by default per
+  RFC 8794 section 6.1; pass `{strict: yes}` or `{allow_non_minimal: no}` to
+  reject them. Contradictory option combinations fail closed.
+- Unknown-size size VINTs decode to `nothing` unless `{allow_unknown: yes}` is
+  requested; `read_vint_at` keeps the payload in `sentinel_value`.
+- Element IDs with all-zero, all-one, or non-shortest VINT_DATA are rejected,
+  and widths above four octets require `{max_id_length: n}`.
+- Byte lists are validated element by element when the decoder touches them;
+  integral decimal byte entries are accepted and offsets must be whole and
+  non-negative. A malformed byte inside the decoded window fails for every
+  public decoder.
+- Text inputs are interpreted as UTF-8 bytes and any conversion failure is
+  surfaced as a package Runtime error; Unicode text is supported.
+- Numeric text is bounded before decimal conversion, and numeric/decimal
+  magnitudes are bounded at the 64-bit range so hostile inputs cannot trigger
+  unbounded big-number work or error-message expansion.
 
 ## Attribution
 

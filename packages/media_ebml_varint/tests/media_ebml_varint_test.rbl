@@ -81,12 +81,17 @@ test "the all-ones VINT_DATA is the unknown-size sentinel"
     set one to E.read_vint_at([255])
     expect one.unknown to be yes
     expect one.is_unknown to be yes
-    expect one.value to be 127
+    expect one.value to be nothing
+    expect one.value_decimal to be nothing
+    expect one.sentinel_value to be 127
     expect one.width to be 1
+    expect E.read_vint([255]) to be nothing
+    expect E.read_vint([255], 0, {allow_unknown: yes}) to be 127
     set eight to E.read_vint_at([1, 255, 255, 255, 255, 255, 255, 255])
     expect eight.unknown to be yes
+    expect eight.value to be nothing
     expect E.is_unknown_size(eight) to be yes
-    expect decimal.to_text(eight.value) to be "72057594037927935"
+    expect decimal.to_text(eight.sentinel_value) to be "72057594037927935"
 end
 
 test "is_unknown_size accepts values, bytes, records, and explicit widths"
@@ -135,35 +140,35 @@ test "read_element_id rejects zero, all-zero, all-one, and non-minimal IDs"
     set caught to no
     try
         E.read_element_id([128])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_element_id([255])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_element_id([64, 0])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_element_id([64, 63])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_element_id([63, 255, 255])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -206,7 +211,8 @@ test "eight-byte size vints reach the 56-bit boundary"
     set sentinel to E.write_unknown_size(8)
     expect sentinel to be [1, 255, 255, 255, 255, 255, 255, 255]
     expect E.is_unknown_size(sentinel) to be yes
-    expect decimal.to_text(E.read_vint(sentinel)) to be "72057594037927935"
+    expect E.read_vint(sentinel) to be nothing
+    expect decimal.to_text(E.read_vint(sentinel, 0, {allow_unknown: yes})) to be "72057594037927935"
 end
 
 test "truncated vints and truncated unsigned integers raise errors"
@@ -214,42 +220,42 @@ test "truncated vints and truncated unsigned integers raise errors"
     set caught to no
     try
         E.read_vint([])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_vint([64])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_vint([32, 0])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_vint([1, 255])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_element_id([26, 69, 223])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_uint([0, 1], 0, 4)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -260,86 +266,91 @@ test "zero markers, over-wide writes, and oversized integers are rejected"
     set caught to no
     try
         E.read_vint([0])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_element_id([0, 129])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_vint(1, 0)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_vint(1, 9)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_vint(1, {width: 9})
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_vint(decimal.from_text("72057594037927935"))
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_vint(decimal.from_text("72057594037927936"))
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_uint([0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 9)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
 end
 
-test "non-minimal sizes fail by default and can be inspected explicitly"
+test "non-minimal sizes are accepted by default and can be rejected explicitly"
     import media_ebml_varint to E
-    set caught to no
-    try
-        E.read_vint([64, 2])
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        E.read_vint([32, 0, 2])
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        E.read_vint([64, 126])
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
+    // RFC 8794 section 6.1 explicitly allows padded Element Data Sizes.
+    expect E.read_vint([64, 2]) to be 2
+    expect E.read_vint([32, 0, 2]) to be 2
+    expect E.read_vint([64, 126]) to be 126
+    expect E.read_vint_at([64, 2]).minimal to be no
     expect E.read_vint([64, 126], 0, {allow_non_minimal: yes}) to be 126
     expect E.read_vint([64, 127]) to be 127
+    set caught to no
+    try
+        E.read_vint([64, 2], 0, {strict: yes})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_vint([32, 0, 2], 0, {allow_non_minimal: no})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_vint([64, 126], 0, {lenient: no})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
 test "invalid bytes, offsets, and lengths are rejected"
@@ -347,49 +358,49 @@ test "invalid bytes, offsets, and lengths are rejected"
     set caught to no
     try
         E.read_vint([256])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_vint([1.5])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_vint([129], -1)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_vint([129], 1)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_vint(-1)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_vint(1.5)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_uint([1, 2], -1, 1)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -401,7 +412,7 @@ test "explicit write widths cannot emit the reserved all-ones sentinel"
     set caught to no
     try
         E.write_vint(127, 1)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -409,7 +420,7 @@ test "explicit write widths cannot emit the reserved all-ones sentinel"
     set caught to no
     try
         E.write_vint(16383, 2)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -418,7 +429,7 @@ test "explicit write widths cannot emit the reserved all-ones sentinel"
     set caught to no
     try
         E.write_vint(decimal.from_text("72057594037927935"), 8)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -429,21 +440,21 @@ test "explicit write widths reject values that overflow the known-size capacity"
     set caught to no
     try
         E.write_vint(128, 1)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_vint(300, 1)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_vint(16384, 2)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -476,14 +487,14 @@ test "element IDs and unsigned integers honor offsets and boundaries"
     set caught to no
     try
         E.read_element_id([1, 255])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_vint([1, 0])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -499,39 +510,71 @@ test "text values and string offsets are coerced consistently"
     expect E.is_unknown_size("?", 0) to be no
 end
 
-test "strict and lenient options override the default non-minimal rule"
+test "strict and lenient options override the RFC 8794 default"
     import media_ebml_varint to E
     expect E.read_vint([64, 2], 0, {strict: no}) to be 2
     expect E.read_vint([64, 2], 0, {lenient: yes}) to be 2
     expect E.read_vint([64, 2], 0, {allow_non_minimal: yes}) to be 2
+    expect E.read_vint([64, 2]) to be 2
     set caught to no
     try
         E.read_vint([64, 2], 0, {strict: yes})
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_vint([64, 2], 0, {allow_non_minimal: no})
-    catch problem
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_vint([64, 2], 0, {allow_non_minimal: yes, strict: yes})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_vint([64, 2], 0, {lenient: yes, strict: yes})
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
 end
 
-test "eight-byte element IDs and boundary sizes decode exactly"
+test "four-byte element IDs are the RFC 8794 default maximum"
     import media_ebml_varint to E
-    set id to E.read_element_id([1, 31, 255, 255, 255, 255, 255, 255])
-    expect decimal.to_text(id) to be "81064793292668927"
-    set at to E.read_element_id_at([1, 31, 255, 255, 255, 255, 255, 255])
-    expect at.width to be 8
-    expect at.next to be 8
-    expect to_text(at.data) to be "9007199254740991"
+    set id to E.read_element_id([31, 255, 255, 254])
+    expect id to be 536870910
+    set at to E.read_element_id_at([31, 255, 255, 254])
+    expect at.width to be 4
+    expect at.next to be 4
+    expect at.max_id_length to be 4
+    expect to_text(at.data) to be "268435454"
+    // RFC 8794 section 5 allows longer IDs only when the document declares a
+    // larger EBMLMaxIDLength. That is an explicit opt-in, never the default.
+    set caught to no
+    try
+        E.read_element_id([1, 31, 255, 255, 255, 255, 255, 255])
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set wide to E.read_element_id_at([1, 31, 255, 255, 255, 255, 255, 255], 0, {max_id_length: 8})
+    expect wide.width to be 8
+    expect wide.next to be 8
+    expect decimal.to_text(wide.value) to be "81064793292668927"
+    expect to_text(wide.data) to be "9007199254740991"
     set sentinel to E.read_vint_at([63, 255, 255])
     expect E.is_unknown_size(sentinel) to be yes
     expect sentinel.width to be 3
     expect sentinel.minimal to be yes
+    expect sentinel.value to be nothing
+    expect sentinel.sentinel_value to be 2097151
     expect sentinel.marker to be 2097152
     expect sentinel.max to be 2097151
 end
@@ -541,21 +584,21 @@ test "unsigned integer widths above eight bytes are rejected"
     set caught to no
     try
         E.read_uint([1, 2, 3, 4, 5, 6, 7, 8, 9])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_uint([1, 2, 3], 0, 9)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_vint([128], 0.5)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -575,14 +618,14 @@ test "widened unknown-size sentinels decode at every reserved width"
     set caught to no
     try
         E.write_unknown_size(0)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.write_unknown_size(9)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -606,21 +649,21 @@ test "reserved element ID payloads are rejected at wider widths"
     set caught to no
     try
         E.read_element_id([127, 255])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_element_id([63, 255, 255])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         E.read_element_id([16, 0, 0, 0])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
