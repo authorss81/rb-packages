@@ -1,22 +1,74 @@
 module crypto_scrypt
     set _s2_max_memory_bytes to 4194304
     set _s2_max_b_bytes to 16777216
-    set _s2_max_output_bytes to 1048576
+    // The final PBKDF2 pass uses a derived salt of at least p*r*128 >= 128
+    // bytes and budgets derived_salt_bytes * ceil(dkLen/32) <= 131072, so
+    // ceil(dkLen/32) <= 1024 and the real public output ceiling is 32768
+    // bytes. Larger dkLen values are rejected before allocation or hashing.
+    set _s2_max_output_bytes to 32768
     set _s2_max_power to 4294967296
-    set _s2_max_work to 65536
+    // Mixing cost model: one n*r*p work unit expands to 4*N*r*p Salsa20/8
+    // calls (2*N BlockMix calls per lane, 2*r Salsa calls per BlockMix, p
+    // lanes), 32 quarter-rounds per Salsa20/8 (4 double rounds * 8 QRs), and
+    // 16 estimated interpreter operations per quarter-round. The budget below
+    // caps modeled mixing at 134,217,728 operations (65,536 work units) so a
+    // request cannot consume the interpreter step budget before returning. A
+    // single public BlockMix call gets its own smaller budget so one primitive
+    // call cannot consume an entire derivation's mixing budget.
+    set _s2_salsa_calls_per_work to 4
+    set _s2_qr_per_salsa to 32
+    set _s2_ops_per_qr to 16
+    set _s2_max_mixing_ops to 134217728
+    set _s2_max_blockmix_ops to 8388608
     set _s2_min_recommended_work to 32768
+    set _s2_min_salt_bytes to 4
     set _s2_max_password_bytes to 1024
     set _s2_max_salt_bytes to 1024
     set _s2_max_pbkdf2_bytes to 4194304
     set _s2_max_pbkdf2_work to 131072
-    set _s2_max_phc_chars to 1400000
+    set _s2_max_phc_chars to 45131
     set _s2_max_phc_params_chars to 64
     set _s2_max_phc_salt_chars to 1366
-    set _s2_max_phc_hash_chars to 1398102
+    set _s2_max_phc_hash_chars to 43691
+    set _s2_min_phc_salt_bytes to 4
+    set _s2_min_phc_hash_bytes to 16
+    // Public base64 helpers get tight explicit limits: 32768 decoded bytes
+    // (43691 unpadded base64 characters). The internal PHC decoder already
+    // pre-validates its salt/hash fields against these same maxima.
+    set _s2_max_public_b64_bytes to 32768
+    set _s2_max_public_b64_chars to 43691
+    // Constant-time byte comparison is public too, so it gets the same
+    // explicit decoded-byte ceiling as the other public helpers.
+    set _s2_max_equal_bytes to 32768
+    // Internal helpers are convention-private but still import-reachable, so
+    // they carry their own hard ceilings instead of trusting caller limits.
+    set _s2_max_uint_text_chars to 32
+    set _s2_internal_error_detail to "unexpected internal failure"
+    // Per-call error provenance. The non-throwing wrapper arms a fresh scope
+    // token before deriving; only a failure raised while that exact scope is
+    // armed is trusted. Every consumer consumes and clears the record, and
+    // direct _s2_fail calls outside an armed scope never record provenance.
+    set _s2_error_scope to ""
+    set _s2_error_seq to 0
+    set _s2_error_marker to ""
+    set _s2_error_kind to ""
+    set _s2_error_detail to ""
 
     to _s2_fail(kind, detail)
-        assert(no, "crypto_scrypt: " + kind + ": " + detail)
-        give back nothing
+        set s2_fk_kind to to_text(kind)
+        set s2_fk_detail to to_text(detail)
+        set s2_fk_signature to "crypto_scrypt: " + s2_fk_kind + ": " + s2_fk_detail
+        if _s2_error_scope is not "" then
+            set _s2_error_marker to s2_fk_signature + " [" + _s2_error_scope + "]"
+            set _s2_error_kind to s2_fk_kind
+            set _s2_error_detail to s2_fk_detail
+            set s2_fk_signature to _s2_error_marker
+        end
+        assert(no, s2_fk_signature)
+        // Defense in depth: if a host disables assertion checks, still abort
+        // with an unconditional runtime failure instead of returning a value.
+        set s2_fk_impossible to [][0]
+        give back s2_fk_impossible
     end
 
     to _s2_xor8(left, right)
@@ -60,9 +112,15 @@ module crypto_scrypt
     end
 
     to _s2_data_error_limit(value, label, limit)
+        if not is_number(limit) or limit is not math.floor(limit) or limit < 0 then
+            give back ["bad_parameter", label + " limit must be a non-negative whole number"]
+        end
+        if limit > _s2_max_b_bytes then
+            set limit to _s2_max_b_bytes
+        end
         if is_text(value) then
             if length(value) > limit then
-                give back ["input_too_large", label + " must be at most " + to_text(limit) + " bytes"]
+                give back ["input_too_large", label + " has " + to_text(length(value)) + " characters, which exceeds the " + to_text(limit) + "-byte UTF-8 limit"]
             end
             set s2_del_bytes to nothing
             try
@@ -74,7 +132,7 @@ module crypto_scrypt
                 give back ["bad_input", label + " text could not be converted to UTF-8 bytes"]
             end
             if length(s2_del_bytes) > limit then
-                give back ["input_too_large", label + " must be at most " + to_text(limit) + " bytes"]
+                give back ["input_too_large", label + " must be at most " + to_text(limit) + " UTF-8 bytes"]
             end
             give back []
         end
@@ -451,6 +509,9 @@ module crypto_scrypt
         if not is_list(data) then
             _s2_fail("bad_type", "byte list to copy must be a list")
         end
+        if length(data) > _s2_max_output_bytes then
+            _s2_fail("input_too_large", "byte list to copy exceeds the " + to_text(_s2_max_output_bytes) + "-byte public output limit")
+        end
         set s2_cb_out to []
         set s2_cb_index to 0
         while s2_cb_index < length(data)
@@ -535,10 +596,15 @@ module crypto_scrypt
         if p > math.floor(_s2_max_b_bytes / s2_pe_block_bytes) then
             give back ["parallelism_limit", "p*r requires more than the pure-Redblue buffer limit of " + to_text(_s2_max_b_bytes) + " bytes"]
         end
-        set s2_pe_work_factor to n * r * p
-        if s2_pe_work_factor > _s2_max_work then
-            give back ["work_limit", "N*r*p requires more than the pure-Redblue work budget of " + to_text(_s2_max_work) + " mixing operations"]
+        set s2_pe_cost_per_r to _s2_salsa_calls_per_work * _s2_qr_per_salsa * _s2_ops_per_qr
+        set s2_pe_cost_per_nr to n * r * s2_pe_cost_per_r
+        if s2_pe_cost_per_nr < 1 then
+            give back ["work_limit", "N*r*p requires more than the pure-Redblue mixing-op budget of " + to_text(_s2_max_mixing_ops) + " operations"]
         end
+        if p > math.floor(_s2_max_mixing_ops / s2_pe_cost_per_nr) then
+            give back ["work_limit", "N*r*p requires more than the pure-Redblue mixing-op budget of " + to_text(_s2_max_mixing_ops) + " operations (4*N*r*p Salsa calls x 32 quarter-rounds x " + to_text(_s2_ops_per_qr) + " ops)"]
+        end
+        set s2_pe_work_factor to n * r * p
         if min_work_factor is not nothing then
             if not is_number(min_work_factor) then
                 give back ["bad_parameter", "minimum work factor must be a number"]
@@ -584,13 +650,16 @@ module crypto_scrypt
         end
         set s2_pv_error to _s2_params_error(n, r, p, output_length, salt_length, min_work_factor)
         if length(s2_pv_error) > 0 then
-            give back {ok: no, valid: no, weak: no, kind: s2_pv_error[0], error_code: s2_pv_error[0], error: s2_pv_error[1], n: nothing, N: nothing, r: nothing, p: nothing, dk_len: nothing, dklen: nothing, output_length: nothing, salt_length: s2_pv_salt_length, salt_assumed: s2_pv_salt_assumed, block_bytes: 0, block_size: 0, memory_bytes: 0, memory_size: 0, v_words: 0, b_bytes: 0, work_bytes: 0, work_factor: 0}
+            give back {ok: no, valid: no, weak: no, kind: s2_pv_error[0], error_code: s2_pv_error[0], error: s2_pv_error[1], n: nothing, N: nothing, r: nothing, p: nothing, dk_len: nothing, dklen: nothing, output_length: nothing, salt_length: s2_pv_salt_length, salt_assumed: s2_pv_salt_assumed, block_bytes: 0, block_size: 0, memory_bytes: 0, memory_size: 0, v_words: 0, b_bytes: 0, work_bytes: 0, work_factor: 0, salsa_calls: 0, quarter_rounds: 0, mixing_ops: 0}
         end
         set s2_pv_block_bytes to 128 * r
         set s2_pv_memory_bytes to n * s2_pv_block_bytes
         set s2_pv_b_bytes to p * s2_pv_block_bytes
         set s2_pv_work_factor to n * r * p
-        give back {ok: yes, valid: yes, weak: s2_pv_work_factor < _s2_min_recommended_work, kind: "ok", error_code: "", error: "", n: n, N: n, r: r, p: p, dk_len: output_length, dklen: output_length, output_length: output_length, salt_length: s2_pv_salt_length, salt_assumed: salt_length is nothing, block_bytes: s2_pv_block_bytes, block_size: s2_pv_block_bytes, memory_bytes: s2_pv_memory_bytes, memory_size: s2_pv_memory_bytes, v_words: n * r * 32, b_bytes: s2_pv_b_bytes, work_bytes: s2_pv_b_bytes, work_factor: s2_pv_work_factor}
+        set s2_pv_salsa_calls to _s2_salsa_calls_per_work * s2_pv_work_factor
+        set s2_pv_quarter_rounds to s2_pv_salsa_calls * _s2_qr_per_salsa
+        set s2_pv_mixing_ops to s2_pv_quarter_rounds * _s2_ops_per_qr
+        give back {ok: yes, valid: yes, weak: s2_pv_work_factor < _s2_min_recommended_work, kind: "ok", error_code: "", error: "", n: n, N: n, r: r, p: p, dk_len: output_length, dklen: output_length, output_length: output_length, salt_length: s2_pv_salt_length, salt_assumed: salt_length is nothing, block_bytes: s2_pv_block_bytes, block_size: s2_pv_block_bytes, memory_bytes: s2_pv_memory_bytes, memory_size: s2_pv_memory_bytes, v_words: n * r * 32, b_bytes: s2_pv_b_bytes, work_bytes: s2_pv_b_bytes, work_factor: s2_pv_work_factor, salsa_calls: s2_pv_salsa_calls, quarter_rounds: s2_pv_quarter_rounds, mixing_ops: s2_pv_mixing_ops}
     end
 
     to _s2_salsa20_8_words(input)
@@ -789,6 +858,12 @@ module crypto_scrypt
         if r > math.floor(_s2_max_memory_bytes / 128) then
             _s2_fail("size_overflow", "r is too large to size the BlockMix input safely")
         end
+        // One BlockMix of r blocks performs 2*r Salsa20/8 calls. Enforce the
+        // documented per-call mixing budget so a single public primitive call
+        // cannot monopolize the derivation-wide operation budget.
+        if r * 2 * _s2_qr_per_salsa * _s2_ops_per_qr > _s2_max_blockmix_ops then
+            _s2_fail("work_limit", "r requires more than the per-call BlockMix budget of " + to_text(_s2_max_blockmix_ops) + " mixing operations")
+        end
         if not is_list(words) then
             _s2_fail("bad_type", "BlockMix word input must be a list")
         end
@@ -941,21 +1016,38 @@ module crypto_scrypt
     end
 
     to _s2_error_result(message)
-        set s2_er_kind to _s2_problem_kind(message)
-        if s2_er_kind is "internal_error" then
-            give back {ok: no, weak: no, kind: "internal_error", error_code: "internal_error", detail: message, error: message, bytes: [], key: []}
+        // Consume the armed scope and any provenance state on every call so a
+        // stale marker can never authenticate a later failure.
+        set s2_er_scope to _s2_error_scope
+        set s2_er_marker to _s2_error_marker
+        set s2_er_kind to _s2_error_kind
+        set s2_er_detail to _s2_error_detail
+        set _s2_error_scope to ""
+        set _s2_error_marker to ""
+        set _s2_error_kind to ""
+        set _s2_error_detail to ""
+        if not is_text(message) then
+            give back {ok: no, weak: no, kind: "internal_error", error_code: "internal_error", detail: _s2_internal_error_detail, error: _s2_internal_error_detail, bytes: [], key: []}
         end
-        set s2_er_marker to "crypto_scrypt: " + s2_er_kind + ": "
-        set s2_er_detail to message
-        set s2_er_position to text.index_of(message, s2_er_marker)
-        if s2_er_position is not nothing then
-            set s2_er_start to s2_er_position + length(s2_er_marker)
-            set s2_er_detail to text.slice(message, s2_er_start, length(message) - s2_er_start)
+        // Only the exact error text produced while this call's fresh scope
+        // token was armed is trusted. Any other runtime failure, including a
+        // direct _s2_fail call, is masked.
+        if s2_er_scope is "" or s2_er_marker is "" then
+            give back {ok: no, weak: no, kind: "internal_error", error_code: "internal_error", detail: _s2_internal_error_detail, error: _s2_internal_error_detail, bytes: [], key: []}
+        end
+        set s2_er_wrapped to "Values not equal: Text(\"" + s2_er_marker + "\") vs YesNo(false)"
+        if message is not s2_er_wrapped and message is not s2_er_marker then
+            give back {ok: no, weak: no, kind: "internal_error", error_code: "internal_error", detail: _s2_internal_error_detail, error: _s2_internal_error_detail, bytes: [], key: []}
         end
         give back {ok: no, weak: no, kind: s2_er_kind, error_code: s2_er_kind, detail: s2_er_detail, error: s2_er_detail, bytes: [], key: []}
     end
 
     to scrypt_kdf_result(password, salt, n, r, p, output_length, min_work_factor)
+        set _s2_error_seq to _s2_error_seq + 1
+        set _s2_error_scope to "scope-" + to_text(_s2_error_seq)
+        set _s2_error_marker to ""
+        set _s2_error_kind to ""
+        set _s2_error_detail to ""
         try
             try
                 set s2_kr_bytes to _s2_derive(password, salt, n, r, p, output_length, min_work_factor)
@@ -964,13 +1056,20 @@ module crypto_scrypt
                 if is_number(n) and is_number(r) and is_number(p) then
                     set s2_kr_work to n * r * p
                 end
+                set _s2_error_scope to ""
+                set _s2_error_marker to ""
+                set _s2_error_kind to ""
+                set _s2_error_detail to ""
                 give back {ok: yes, weak: s2_kr_work < _s2_min_recommended_work, kind: "ok", error_code: "", detail: "", error: "", bytes: s2_kr_bytes, key: s2_kr_key}
             catch error of Runtime failure
                 give back _s2_error_result(failure.message)
             end
         catch problem
-            set s2_kr_detail to to_text(problem)
-            give back {ok: no, weak: no, kind: "internal_error", error_code: "internal_error", detail: s2_kr_detail, error: s2_kr_detail, bytes: [], key: []}
+            set _s2_error_scope to ""
+            set _s2_error_marker to ""
+            set _s2_error_kind to ""
+            set _s2_error_detail to ""
+            give back {ok: no, weak: no, kind: "internal_error", error_code: "internal_error", detail: _s2_internal_error_detail, error: _s2_internal_error_detail, bytes: [], key: []}
         end
     end
 
@@ -1006,6 +1105,12 @@ module crypto_scrypt
         end
         if r > math.floor(_s2_max_memory_bytes / 128) then
             _s2_fail("size_overflow", "r is too large to size the BlockMix input safely")
+        end
+        // Enforce the per-call mixing budget before inspecting, scanning, or
+        // converting the input so the byte path cannot trigger a 4 MiB copy
+        // and word conversion for a request guaranteed to exceed the budget.
+        if r * 2 * _s2_qr_per_salsa * _s2_ops_per_qr > _s2_max_blockmix_ops then
+            _s2_fail("work_limit", "r requires more than the per-call BlockMix budget of " + to_text(_s2_max_blockmix_ops) + " mixing operations")
         end
         if not is_list(input) then
             _s2_fail("bad_type", "BlockMix input must be a byte list or word list")
@@ -1060,10 +1165,31 @@ module crypto_scrypt
         give back s2_bv_index
     end
 
+    to _s2_b64_code_value(code)
+        if code >= 65 and code <= 90 then
+            give back code - 65
+        end
+        if code >= 97 and code <= 122 then
+            give back code - 71
+        end
+        if code >= 48 and code <= 57 then
+            give back code + 4
+        end
+        if code is 43 then
+            give back 62
+        end
+        if code is 47 then
+            give back 63
+        end
+        give back -1
+    end
+
     to _s2_b64_encode(data)
         set s2_be_bytes to _s2_to_bytes(data)
-        set s2_be_out to ""
+        set s2_be_parts to []
+        set s2_be_chars to []
         set s2_be_index to 0
+        set s2_be_chunk_chars to 4096
         while s2_be_index < length(s2_be_bytes)
             set s2_be_b0 to s2_be_bytes[s2_be_index]
             set s2_be_b1 to 0
@@ -1075,17 +1201,24 @@ module crypto_scrypt
                 set s2_be_b2 to s2_be_bytes[s2_be_index + 2]
             end
             set s2_be_word to s2_be_b0 * 65536 + s2_be_b1 * 256 + s2_be_b2
-            set s2_be_out to s2_be_out + text.slice(_s2_b64_alphabet, math.floor(s2_be_word / 262144) % 64, 1)
-            set s2_be_out to s2_be_out + text.slice(_s2_b64_alphabet, math.floor(s2_be_word / 4096) % 64, 1)
+            set s2_be_chars to push(s2_be_chars, text.slice(_s2_b64_alphabet, math.floor(s2_be_word / 262144) % 64, 1))
+            set s2_be_chars to push(s2_be_chars, text.slice(_s2_b64_alphabet, math.floor(s2_be_word / 4096) % 64, 1))
             if s2_be_index + 1 < length(s2_be_bytes) then
-                set s2_be_out to s2_be_out + text.slice(_s2_b64_alphabet, math.floor(s2_be_word / 64) % 64, 1)
+                set s2_be_chars to push(s2_be_chars, text.slice(_s2_b64_alphabet, math.floor(s2_be_word / 64) % 64, 1))
             end
             if s2_be_index + 2 < length(s2_be_bytes) then
-                set s2_be_out to s2_be_out + text.slice(_s2_b64_alphabet, s2_be_word % 64, 1)
+                set s2_be_chars to push(s2_be_chars, text.slice(_s2_b64_alphabet, s2_be_word % 64, 1))
+            end
+            if length(s2_be_chars) >= s2_be_chunk_chars then
+                set s2_be_parts to push(s2_be_parts, text.join(s2_be_chars, ""))
+                set s2_be_chars to []
             end
             set s2_be_index to s2_be_index + 3
         end
-        give back s2_be_out
+        if length(s2_be_chars) > 0 then
+            set s2_be_parts to push(s2_be_parts, text.join(s2_be_chars, ""))
+        end
+        give back text.join(s2_be_parts, "")
     end
 
     to _s2_b64_decode(value)
@@ -1095,26 +1228,38 @@ module crypto_scrypt
         if length(value) > 2 * _s2_max_b_bytes then
             _s2_fail("input_too_large", "base64 input exceeds the internal byte ceiling")
         end
-        set s2_bd_text to value
-        if length(s2_bd_text) % 4 is 1 then
+        set s2_bd_text_length to length(value)
+        set s2_bd_input_bytes to nothing
+        try
+            set s2_bd_input_bytes to bytes.from_text(value)
+        catch problem
+            _s2_fail("bad_type", "base64 input contains a non-alphabet character")
+        end
+        if s2_bd_input_bytes is nothing then
+            _s2_fail("bad_type", "base64 input contains a non-alphabet character")
+        end
+        if length(s2_bd_input_bytes) is not s2_bd_text_length then
+            _s2_fail("bad_type", "base64 input contains a non-alphabet character")
+        end
+        if s2_bd_text_length % 4 is 1 then
             _s2_fail("bad_length", "base64 input has an impossible length")
         end
         set s2_bd_out to []
         set s2_bd_index to 0
-        while s2_bd_index < length(s2_bd_text)
-            set s2_bd_remaining to length(s2_bd_text) - s2_bd_index
-            set s2_bd_c0 to _s2_b64_value(text.slice(s2_bd_text, s2_bd_index, 1))
+        while s2_bd_index < s2_bd_text_length
+            set s2_bd_remaining to s2_bd_text_length - s2_bd_index
+            set s2_bd_c0 to _s2_b64_code_value(s2_bd_input_bytes[s2_bd_index])
             set s2_bd_c1 to -1
             if s2_bd_remaining > 1 then
-                set s2_bd_c1 to _s2_b64_value(text.slice(s2_bd_text, s2_bd_index + 1, 1))
+                set s2_bd_c1 to _s2_b64_code_value(s2_bd_input_bytes[s2_bd_index + 1])
             end
             set s2_bd_c2 to 0
             if s2_bd_remaining > 2 then
-                set s2_bd_c2 to _s2_b64_value(text.slice(s2_bd_text, s2_bd_index + 2, 1))
+                set s2_bd_c2 to _s2_b64_code_value(s2_bd_input_bytes[s2_bd_index + 2])
             end
             set s2_bd_c3 to 0
             if s2_bd_remaining > 3 then
-                set s2_bd_c3 to _s2_b64_value(text.slice(s2_bd_text, s2_bd_index + 3, 1))
+                set s2_bd_c3 to _s2_b64_code_value(s2_bd_input_bytes[s2_bd_index + 3])
             end
             if s2_bd_c0 < 0 or s2_bd_c1 < 0 or s2_bd_c2 < 0 or s2_bd_c3 < 0 then
                 _s2_fail("bad_type", "base64 input contains a non-alphabet character")
@@ -1141,8 +1286,40 @@ module crypto_scrypt
         give back s2_bd_out
     end
 
+    to scrypt_base64_encode(data)
+        if is_text(data) then
+            if length(data) > _s2_max_public_b64_bytes then
+                _s2_fail("input_too_large", "base64 encode input exceeds the " + to_text(_s2_max_public_b64_bytes) + "-byte public limit")
+            end
+        else if is_list(data) then
+            if length(data) > _s2_max_public_b64_bytes then
+                _s2_fail("input_too_large", "base64 encode input exceeds the " + to_text(_s2_max_public_b64_bytes) + "-byte public limit")
+            end
+        else
+            _s2_fail("bad_type", "base64 encode input must be text or a list of byte values")
+        end
+        set s2_bpe_bytes to _s2_to_bytes(data)
+        if length(s2_bpe_bytes) > _s2_max_public_b64_bytes then
+            _s2_fail("input_too_large", "base64 encode input exceeds the " + to_text(_s2_max_public_b64_bytes) + "-byte public limit")
+        end
+        give back _s2_b64_encode(s2_bpe_bytes)
+    end
+
+    to scrypt_base64_decode(value)
+        if not is_text(value) then
+            _s2_fail("bad_type", "base64 input must be text")
+        end
+        if length(value) > _s2_max_public_b64_chars then
+            _s2_fail("input_too_large", "base64 input exceeds the " + to_text(_s2_max_public_b64_chars) + "-character public limit")
+        end
+        give back _s2_b64_decode(value)
+    end
+
     to _s2_parse_uint_text(value)
         if not is_text(value) or length(value) is 0 then
+            give back nothing
+        end
+        if length(value) > _s2_max_uint_text_chars then
             give back nothing
         end
         set s2_pu_out to 0
@@ -1203,6 +1380,18 @@ module crypto_scrypt
     end
 
     to _s2_split_bounded(value, separator, max_fields)
+        if not is_text(value) or not is_text(separator) then
+            _s2_fail("bad_type", "split input and separator must be text")
+        end
+        if length(separator) < 1 then
+            _s2_fail("bad_parameter", "split separator must not be empty")
+        end
+        if not is_number(max_fields) or max_fields is not math.floor(max_fields) or max_fields < 1 then
+            _s2_fail("bad_parameter", "split field limit must be a positive whole number")
+        end
+        if length(value) > _s2_max_phc_chars then
+            _s2_fail("input_too_large", "split input exceeds the " + to_text(_s2_max_phc_chars) + "-character internal limit")
+        end
         set s2_sb_out to []
         set s2_sb_rest to value
         while length(s2_sb_out) < max_fields - 1
@@ -1245,6 +1434,12 @@ module crypto_scrypt
         if not is_list(left) or not is_list(right) then
             give back no
         end
+        if length(left) > _s2_max_equal_bytes or length(right) > _s2_max_equal_bytes then
+            _s2_fail("input_too_large", "byte comparison input exceeds the " + to_text(_s2_max_equal_bytes) + "-byte public limit")
+        end
+        if length(left) < 1 or length(right) < 1 then
+            give back no
+        end
         set s2_eq_limit to length(left)
         if length(right) > s2_eq_limit then
             set s2_eq_limit to length(right)
@@ -1274,17 +1469,38 @@ module crypto_scrypt
     end
 
     to scrypt_encode_phc(password, salt, n, r, p, output_length, min_work_factor)
-        set s2_ep_key to _s2_derive(password, salt, n, r, p, output_length, min_work_factor)
+        // Validate all data and PHC format minimums before the expensive
+        // derivation so guaranteed-fail requests cannot consume scrypt work
+        // and so format errors take precedence over weak/work errors.
+        set s2_ep_password_error to _s2_data_error(password, "password")
+        if length(s2_ep_password_error) > 0 then
+            _s2_fail(s2_ep_password_error[0], s2_ep_password_error[1])
+        end
+        set s2_ep_salt_error to _s2_data_error(salt, "salt")
+        if length(s2_ep_salt_error) > 0 then
+            _s2_fail(s2_ep_salt_error[0], s2_ep_salt_error[1])
+        end
         set s2_ep_salt to _s2_to_bytes(salt)
+        if length(s2_ep_salt) < _s2_min_phc_salt_bytes then
+            _s2_fail("bad_format", "PHC scrypt salt must contain at least " + to_text(_s2_min_phc_salt_bytes) + " bytes")
+        end
+        if is_number(output_length) and output_length is math.floor(output_length) and output_length < _s2_min_phc_hash_bytes then
+            _s2_fail("output_too_short", "PHC scrypt hash must contain at least " + to_text(_s2_min_phc_hash_bytes) + " bytes")
+        end
+        set s2_ep_params_error to _s2_params_error(n, r, p, output_length, length(s2_ep_salt), min_work_factor)
+        if length(s2_ep_params_error) > 0 then
+            _s2_fail(s2_ep_params_error[0], s2_ep_params_error[1])
+        end
+        set s2_ep_key to _s2_derive(password, s2_ep_salt, n, r, p, output_length, min_work_factor)
         set s2_ep_ln to _s2_log2_exact(n)
         give back "$scrypt$ln=" + to_text(s2_ep_ln) + ",r=" + to_text(r) + ",p=" + to_text(p) + "$" + _s2_b64_encode(s2_ep_salt) + "$" + _s2_b64_encode(s2_ep_key)
     end
 
     to _s2_phc_error(code, detail)
-        give back {ok: no, kind: code, error_code: code, error: detail, detail: detail, n: 0, N: 0, ln: 0, r: 0, p: 0, dk_len: 0, salt: [], hash: []}
+        give back {ok: no, weak: no, kind: code, error_code: code, error: detail, detail: detail, n: 0, N: 0, ln: 0, r: 0, p: 0, dk_len: 0, work_factor: 0, salt: [], hash: []}
     end
 
-    to scrypt_decode_phc(encoded)
+    to scrypt_decode_phc(encoded, min_work_factor)
         if not is_text(encoded) then
             give back _s2_phc_error("bad_type", "PHC scrypt string must be text")
         end
@@ -1362,18 +1578,21 @@ module crypto_scrypt
             give back _s2_phc_error("input_too_large", "PHC scrypt salt exceeds the 1024-byte limit")
         end
         if length(s2_dp_parts[4]) > _s2_max_phc_hash_chars then
-            give back _s2_phc_error("output_overflow", "PHC scrypt hash exceeds the 1048576-byte limit")
+            give back _s2_phc_error("output_overflow", "PHC scrypt hash exceeds the " + to_text(_s2_max_output_bytes) + "-byte limit")
         end
         set s2_dp_salt_expected to _s2_b64_expected_bytes(length(s2_dp_parts[3]))
         set s2_dp_hash_expected to _s2_b64_expected_bytes(length(s2_dp_parts[4]))
         if s2_dp_salt_expected < 0 or s2_dp_hash_expected < 0 then
             give back _s2_phc_error("bad_format", "PHC scrypt salt and hash must be unpadded base64")
         end
-        if s2_dp_hash_expected < 1 then
-            give back _s2_phc_error("output_too_short", "PHC scrypt hash must contain at least one byte")
+        if s2_dp_salt_expected < _s2_min_phc_salt_bytes then
+            give back _s2_phc_error("bad_format", "PHC scrypt salt must contain at least " + to_text(_s2_min_phc_salt_bytes) + " bytes")
+        end
+        if s2_dp_hash_expected < _s2_min_phc_hash_bytes then
+            give back _s2_phc_error("output_too_short", "PHC scrypt hash must contain at least " + to_text(_s2_min_phc_hash_bytes) + " bytes")
         end
         set s2_dp_n to _s2_pow2(s2_dp_ln)
-        set s2_dp_validation_error to _s2_params_error(s2_dp_n, s2_dp_r, s2_dp_p, s2_dp_hash_expected, s2_dp_salt_expected, nothing)
+        set s2_dp_validation_error to _s2_params_error(s2_dp_n, s2_dp_r, s2_dp_p, s2_dp_hash_expected, s2_dp_salt_expected, min_work_factor)
         if length(s2_dp_validation_error) > 0 then
             give back _s2_phc_error(s2_dp_validation_error[0], s2_dp_validation_error[1])
         end
@@ -1383,12 +1602,17 @@ module crypto_scrypt
             set s2_dp_salt to _s2_b64_decode(s2_dp_parts[3])
             set s2_dp_hash to _s2_b64_decode(s2_dp_parts[4])
         catch error of Runtime failure
+            set _s2_error_scope to ""
+            set _s2_error_marker to ""
+            set _s2_error_kind to ""
+            set _s2_error_detail to ""
             give back _s2_phc_error("bad_format", "PHC scrypt salt and hash must be unpadded base64")
         end
         if length(s2_dp_salt) is not s2_dp_salt_expected or length(s2_dp_hash) is not s2_dp_hash_expected then
             give back _s2_phc_error("bad_format", "PHC scrypt salt and hash must be unpadded base64")
         end
-        give back {ok: yes, kind: "ok", error_code: "", error: "", detail: "", n: s2_dp_n, N: s2_dp_n, ln: s2_dp_ln, r: s2_dp_r, p: s2_dp_p, dk_len: length(s2_dp_hash), salt: s2_dp_salt, hash: s2_dp_hash}
+        set s2_dp_work_factor to s2_dp_n * s2_dp_r * s2_dp_p
+        give back {ok: yes, weak: s2_dp_work_factor < _s2_min_recommended_work, kind: "ok", error_code: "", error: "", detail: "", n: s2_dp_n, N: s2_dp_n, ln: s2_dp_ln, r: s2_dp_r, p: s2_dp_p, dk_len: length(s2_dp_hash), work_factor: s2_dp_work_factor, salt: s2_dp_salt, hash: s2_dp_hash}
     end
 
     to scrypt_verify(password, salt, n, r, p, expected, min_work_factor)
@@ -1408,23 +1632,31 @@ module crypto_scrypt
         try
             set s2_vf_key to _s2_derive(password, salt, n, r, p, length(expected), min_work_factor)
         catch error of Runtime failure
+            set _s2_error_scope to ""
+            set _s2_error_marker to ""
+            set _s2_error_kind to ""
+            set _s2_error_detail to ""
             give back no
         end
         give back scrypt_equal_bytes(s2_vf_key, expected)
     end
 
     to scrypt_verify_phc(password, encoded, min_work_factor)
-        set s2_vp_decoded to scrypt_decode_phc(encoded)
+        set s2_vp_decoded to scrypt_decode_phc(encoded, min_work_factor)
         if s2_vp_decoded.ok is not yes then
             give back no
         end
         try
             set s2_vp_key to _s2_derive(password, s2_vp_decoded.salt, s2_vp_decoded.n, s2_vp_decoded.r, s2_vp_decoded.p, s2_vp_decoded.dk_len, min_work_factor)
         catch error of Runtime failure
+            set _s2_error_scope to ""
+            set _s2_error_marker to ""
+            set _s2_error_kind to ""
+            set _s2_error_detail to ""
             give back no
         end
         give back scrypt_equal_bytes(s2_vp_key, s2_vp_decoded.hash)
     end
 
-    export scrypt_kdf, scrypt_derive, scrypt_kdf_result, scrypt_params_validate, scrypt_salsa20_8, scrypt_blockmix, scrypt_romix, scrypt_equal_bytes, scrypt_verify, scrypt_verify_phc, scrypt_encode_phc, scrypt_decode_phc, scrypt_recommended_params
+    export scrypt_kdf, scrypt_derive, scrypt_kdf_result, scrypt_params_validate, scrypt_salsa20_8, scrypt_blockmix, scrypt_romix, scrypt_equal_bytes, scrypt_verify, scrypt_verify_phc, scrypt_encode_phc, scrypt_decode_phc, scrypt_recommended_params, scrypt_base64_encode, scrypt_base64_decode
 end

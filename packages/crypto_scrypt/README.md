@@ -68,8 +68,8 @@ is reported distinctly as `kind: "internal_error"` with
 Validates parameters without deriving a key. The optional `salt_len` lets callers budget the exact password-salt byte length for the first PBKDF2 call; when omitted it defaults conservatively to the 1,024-byte maximum salt length so every `ok: yes` validation result derives with any valid salt. Invalid `salt_len` values return `bad_parameter` or `input_too_large`. On success it returns a record
 with `ok`, `valid`, `weak`, `n`, `N`, `r`, `p`, `dk_len`, `dklen`,
 `output_length`, `salt_length`, `salt_assumed`, `block_bytes`, `block_size`,
-`memory_bytes`, `memory_size`, `v_words`, `b_bytes`, `work_bytes`, and
-`work_factor`.
+`memory_bytes`, `memory_size`, `v_words`, `b_bytes`, `work_bytes`,
+`work_factor`, `salsa_calls`, `quarter_rounds`, and `mixing_ops`.
 
 On failure it returns `ok: no`, `valid: no`, and a typed `error_code`/`kind`:
 
@@ -81,8 +81,11 @@ On failure it returns `ok: no`, `valid: no`, and a typed `error_code`/`kind`:
 - `size_overflow` when `r` or `p` would make size arithmetic unsafe;
 - `memory_limit` when `N * r * 128` exceeds the memory ceiling;
 - `parallelism_limit` when `p * r * 128` exceeds the input buffer ceiling;
-- `work_limit` when `N * r * p`, the first PBKDF2 output blocks, the salt length times first PBKDF2 blocks, the final derived-salt byte work, or the final PBKDF2 work exceeds budget;
-- `output_overflow` when `dk_len` exceeds the output ceiling;
+- `work_limit` when the modeled mixing cost (`4 * N * r * p` Salsa calls,
+  32 quarter-rounds per call, and 16 interpreter operations per quarter-round),
+  the first PBKDF2 output blocks, the salt length times first PBKDF2 blocks,
+  the final derived-salt byte work, or the final PBKDF2 work exceeds budget;
+- `output_overflow` when `dk_len` exceeds the 32,768-byte output ceiling;
 - `weak_parameters` when an explicit `min_work_factor` rejects `N*r*p`.
 
 An optional sixth argument `min_work_factor` rejects weak parameter sets with
@@ -130,17 +133,17 @@ length does not match `128*r` bytes or `32*r` words.
 
 ### `scrypt_equal_bytes(left, right)`
 
-Compares two valid, equal-length byte lists without early exit on the byte
-values and returns `yes` when they match, otherwise `no`. Type errors,
-non-byte elements, and length mismatches return `no` through separate
-branches, so the constant-flow comparison applies only to fixed-length byte
-lists, not across differing lengths or invalid types.
+Compares two valid, equal-length, non-empty byte lists without early exit on
+the byte values and returns `yes` when they match, otherwise `no`. Type
+errors, empty inputs, non-byte elements, and length mismatches return `no`
+through separate branches, so the constant-flow comparison applies only to
+fixed-length byte lists, not across differing lengths or invalid types.
 
 ### `scrypt_verify(password, salt, N, r, p, expected, min_work_factor?)`
 
 Derives a key with `expected`'s length and compares it with `scrypt_equal_bytes`.
-Returns `yes` or `no`. Non-list, empty, oversized (above the 1 MiB output
-ceiling), non-byte, invalid-parameter, or weak-parameter inputs return `no`,
+Returns `yes` or `no`. Non-list, empty, oversized (above the 32,768-byte
+output ceiling), non-byte, invalid-parameter, or weak-parameter inputs return `no`,
 matching `scrypt_verify_phc` so verification never throws on rejected
 parameters.
 
@@ -156,8 +159,21 @@ Parses a PHC scrypt string into a record with `ok`, `n`, `N`, `ln`, `r`, `p`,
 form with unsigned decimal values without leading zeros is accepted. Parameter
 ranges, decoded size estimates, and PBKDF2 work budgets are validated from the
 field lengths before either base64 field is decoded, and malformed `$`/`,`
-fields are rejected with bounded scans. Malformed strings return `ok: no` with
-`bad_format`, `bad_type`, `n_overflow`, or `output_too_short`.
+fields are rejected with bounded scans. PHC strings are capped at 45,131
+characters (derived from the 1,366-character salt field, 43,691-character
+unpadded base64 hash field, 64-character parameter field, and fixed syntax),
+salt starts at 4 decoded bytes, and hashes start at 16 decoded bytes. Malformed
+or oversized strings return `ok: no` with `bad_format`, `bad_type`,
+`input_too_large`, `n_overflow`, `output_too_short`, or `output_overflow`.
+
+### `scrypt_base64_encode(data)` and `scrypt_base64_decode(value)`
+
+Encode text or a byte list as unpadded standard base64, and decode unpadded
+standard base64 back to bytes. The encoder accumulates `push`ed characters
+into bounded chunks before joining, and the decoder scans UTF-8 bytes and
+`push`es decoded output bytes with strict alphabet and canonical trailing-bit
+checks. Non-text or non-canonical input raises a catchable
+`crypto_scrypt:`-prefixed failure.
 
 ### `scrypt_verify_phc(password, value, min_work_factor?)`
 
@@ -169,27 +185,38 @@ rejected strings return `no`.
 
 Pure Redblue lists make large memory-hard buffers expensive, so the package
 rejects configurations above 4 MiB for `N * r * 128` (recalibrated for
-boxed-list `V` allocation, capping `v_words` at 1,048,576 words), above 16 MiB
-for `p * r * 128`, and above 65,536 for the work factor `N * r * p`. Derived
-output is limited to 1 MiB per call, and password and salt inputs are each
-limited to 1,024 bytes. The first PBKDF2 byte-work budget requires
-`salt_bytes * (4 * p * r) <= 131,072`, the final PBKDF2 byte-work budget
-requires `(p * r * 128) * ceil(output_length / 32) <= 131,072`, and PBKDF2
-itself requires both `iterations * ceil(output_length / 32) <= 131,072` and
+boxed-list `V` allocation, capping `v_words` at 1,048,576 words) and above
+16 MiB for `p * r * 128`. Mixing work is bounded with an explicit operation
+cost model rather than a bare `N * r * p` count: one `N * r * p` work unit
+expands to `4 * N * r * p` Salsa20/8 calls (`2 * N` BlockMix calls per lane,
+`2 * r` Salsa calls per BlockMix, and `p` lanes), each Salsa20/8 call performs
+32 quarter-rounds, and each quarter-round is estimated at 16 interpreter
+operations. The mixing budget is 134,217,728 modeled operations, equivalent
+to 65,536 work units, and `scrypt_params_validate` reports the resulting
+`work_factor`, `salsa_calls`, `quarter_rounds`, and `mixing_ops` fields.
+
+The final PBKDF2 budget requires
+`(p * r * 128) * ceil(output_length / 32) <= 131,072`. Since `p * r >= 1`
+makes the derived salt at least 128 bytes, the real public output ceiling is
+`ceil(output_length / 32) <= 1,024`, or 32,768 bytes; larger `dk_len` values
+are rejected with `output_overflow` before allocation or hashing. Password
+and salt inputs are each limited to 1,024 bytes. The first PBKDF2 byte-work
+budget requires `salt_bytes * (4 * p * r) <= 131,072`, and PBKDF2 itself
+requires both `iterations * ceil(output_length / 32) <= 131,072` and
 `salt_bytes * ceil(output_length / 32) * iterations <= 131,072`. These caps
 apply to caller-provided password and salt inputs; the internal PBKDF2 call
 that consumes the derived mixed salt is separately bounded by the internal
 byte ceiling, so valid combinations with `p * r * 128 > 1024` still derive
-correctly when the byte-work budget permits. These limits are checked before allocation or key stretching so
-oversized requests return typed errors rather than attempting an unsafe
-allocation or burning through the interpreter step budget. PBKDF2 derives the
-HMAC inner and outer pads once per call rather than rehashing the key on every
-block and iteration, and internal PBKDF2/derivation/mixing helpers validate
-their own parameters before looping. In particular,
-`N=1024, r=8, p=16` and `N=131072, r=1, p=1` are rejected with `work_limit`,
-and the default suite uses RFC 7914 vector 1 plus smaller independent vectors
-that exercise the same PBKDF2, Salsa20/8, BlockMix, ROMix, and multi-lane paths
-inside the normal budget.
+correctly when the byte-work budget permits. These limits are checked before
+allocation or key stretching so oversized requests return typed errors rather
+than attempting an unsafe allocation or burning through the interpreter step
+budget. PBKDF2 derives the HMAC inner and outer pads once per call rather than
+rehashing the key on every block and iteration, and internal
+PBKDF2/derivation/mixing helpers validate their own parameters before looping.
+In particular, `N=1024, r=8, p=16` and `N=131072, r=1, p=1` are rejected with
+`work_limit`, and the default suite uses RFC 7914 vector 1 plus smaller
+independent vectors that exercise the same PBKDF2, Salsa20/8, BlockMix, ROMix,
+and multi-lane paths inside the normal budget.
 
 ## Side-channel notes
 
@@ -217,11 +244,23 @@ The test suite covers:
   independent reference results;
 - multi-byte UTF-8, non-BMP, embedded-NUL, and high-byte password/salt inputs;
 - word-list and byte-list primitive inputs for BlockMix and ROMix;
-- work-factor budget rejection, memory cap recalibration, minimum-work guard,
-  PHC encode/decode/verify round-trips, and constant-time equality checks;
+- work-factor budget rejection, explicit mixing cost model fields and boundary,
+  memory cap recalibration, minimum-work guard, PHC encode/decode/verify
+  round-trips, and constant-time equality checks including empty-input
+  rejection;
+- the real 32,768-byte output ceiling with successful maximum-output
+  derivation and typed rejection at 32,769 bytes;
+- structural error provenance masking forged `crypto_scrypt:` markers and
+  UTF-8 character/byte limit reporting;
+- push-based base64 encoder/decoder round-trips at chunk and maximum-output
+  boundaries with malformed alphabet/length/trailing-bit rejection;
 - power-of-two rejection, type errors, zero and negative sizes, overflow
   guards, memory and output ceilings, and catchable failure paths;
-- direct Salsa20/8, BlockMix, and ROMix vectors;
+- direct Salsa20/8, BlockMix, and ROMix vectors, maximum-word equivalence,
+  minimum-N ROMix, and malformed public-helper edge cases;
+- per-function edge cases for fractional/zero parameters, short PHC encode
+  inputs, PHC field tampering with trailing/leading separators, canonical
+  unpadded base64 boundaries, and the recommended-profile one-above guard;
 - caller input immutability.
 
 Run the suite with:
