@@ -31,10 +31,15 @@ A canvas may contain at most 1,000,000 pixels, for example 1000 by 1000, and
 each individual width or height may be at most 1,000,000. Dimensions are
 validated before they are multiplied, so huge finite values such as `1e300`
 are rejected instead of overflowing or triggering an allocation. At most 4,096
-live buffers may be registered at once, a single `set_pixels` batch may
-contain at most 1,000,000 entries, internal repetition counts are capped at
-1,000,000, and any single repetition may produce at most 3,000,000 values.
-Larger values raise a Redblue runtime error.
+live buffers may be registered at once, and their combined live pixels may not
+exceed 4,000,000, so the registry cannot be used to hold many maximum-size
+canvases at once. The aggregate budget is released by `delete_buffer` and
+`clear_buffers`. A single `set_pixels` batch may contain at most 1,000,000
+entries, and no more than eight times the target canvas's pixel count (with a
+floor of 1,024 entries), so a tiny canvas cannot be used to allocate a huge
+batch of update records. Internal repetition counts are capped at 1,000,000,
+and any single repetition may produce at most 3,000,000 values. Larger values
+raise a Redblue runtime error.
 
 Coordinates, rectangle origins, and rectangle extents are capped at
 16,777,216 (`2^24`) in absolute value. This keeps `2 * dy * step`, the Bresenham
@@ -65,10 +70,10 @@ them with `delete_buffer` or `clear_buffers`.
 A color may be any of these forms:
 
 - a single number `0..255` for a gray level, for example `128`
-- an RGB list `[r, g, b]` (an optional fourth alpha value is ignored)
+- an RGB list `[r, g, b]` (an optional fourth alpha value, which must be a non-negative whole number, is ignored)
 - a one-element list `[gray]`
 - an RGB record `{r: 0, g: 128, b: 255}` or `{red: 0, green: 128, blue: 255}`
-- hex text `"#08f"`, `"#0088ff"`, `"0x0088ff"`, or `"0X0088FF"`
+- hex text with a `#` prefix for 3 or 6 digits (`"#08f"`, `"#0088ff"`), or a `0x`/`0X` prefix for exactly 6 digits (`"0x0088ff"`, `"0X0088FF"`)
 
 Channels must be whole numbers in range. Fractional, negative, oversized, and
 malformed values raise a Redblue runtime error.
