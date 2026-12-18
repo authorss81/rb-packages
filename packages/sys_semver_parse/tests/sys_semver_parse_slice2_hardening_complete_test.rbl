@@ -13,7 +13,8 @@ test "spec identifier forms parse and malformed identifier forms are rejected"
         set rejected to no
         try
             S.semver_parse(bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -134,7 +135,8 @@ test "malformed ranges and non-text inputs are rejected"
         set rejected to no
         try
             S.semver_satisfies("1.2.3", bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -143,7 +145,8 @@ test "malformed ranges and non-text inputs are rejected"
         set rejected to no
         try
             S.semver_satisfies("1.2.3", bad_range)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -152,14 +155,16 @@ test "malformed ranges and non-text inputs are rejected"
         set rejected to no
         try
             S.semver_satisfies(bad_version, ">=0.0.0")
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             S.semver_compare(bad_version, "1.2.3")
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -172,13 +177,22 @@ test "record validation accepts empty optional lists and rejects invalid shapes"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: "", build_text: ""}).text to be "1.2.3"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: ["a", 0, 1], build: ["0", "01"]}).text to be "1.2.3-a.0.1+0.01"
     expect S.semver_parse({major: 0, minor: 0, patch: 0, prerelease: [0], build: [0]}).text to be "0.0.0-0+0"
-    expect S.semver_parse({text: "1.2.3", major: yes, minor: [], patch: {}}).text to be "1.2.3"
-    expect S.semver_parse({text: "", major: 1, minor: 2, patch: 3}).text to be "1.2.3"
+    expect S.semver_parse_lax({text: "1.2.3", major: yes, minor: [], patch: {}}).text to be "1.2.3"
+    set empty_text_rejected to no
+    try
+        S.semver_parse({text: "", major: 1, minor: 2, patch: 3})
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "version text must not be empty") is not nothing to be yes
+        set empty_text_rejected to yes
+    end
+    expect empty_text_rejected to be yes
+    expect S.semver_parse_lax({text: "", major: 1, minor: 2, patch: 3}).text to be "1.2.3"
     for each bad in [{text: 7}, {major: yes, minor: 2, patch: 3}, {major: 1, minor: no, patch: 3}, {major: 1, minor: 2, patch: []}, {major: 1, minor: 2, patch: 3, prerelease: ["a", ""]}, {major: 1, minor: 2, patch: 3, prerelease: ["a", "b c"]}, {major: 1, minor: 2, patch: 3, prerelease: [1.5]}, {major: 1, minor: 2, patch: 3, prerelease: [nothing]}, {major: 1, minor: 2, patch: 3, prerelease: ["01"]}, {major: 1, minor: 2, patch: 3, prerelease: ["a..b"]}, {major: 1, minor: 2, patch: 3, prerelease_text: 5}, {major: 1, minor: 2, patch: 3, build: ["a", ""]}, {major: 1, minor: 2, patch: 3, build: ["."]}, {major: 1, minor: 2, patch: 3, build: [1.5]}, {major: 1, minor: 2, patch: 3, build_text: 5}, {major: 9007199254740992, minor: 0, patch: 0}]
         set rejected to no
         try
             S.semver_parse(bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -202,7 +216,8 @@ test "length count and safe-integer limits hold at their boundaries"
     set rejected to no
     try
         S.semver_parse("1.2.3+" + ssp2hc_repeat("a", 4091))
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -212,7 +227,8 @@ test "length count and safe-integer limits hold at their boundaries"
     set rejected to no
     try
         S.semver_bump("1.2.3", ssp2hc_repeat("a", 4097))
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -226,7 +242,8 @@ test "length count and safe-integer limits hold at their boundaries"
     set rejected to no
     try
         S.semver_satisfies("1.2.3", text.join(push(comparators, ">=0.0.0"), " "))
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes

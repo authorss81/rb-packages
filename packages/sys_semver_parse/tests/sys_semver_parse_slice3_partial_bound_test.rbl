@@ -34,7 +34,8 @@ test "semver_parse rejects additional malformed version spellings"
         set rejected to no
         try
             S.semver_parse(bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -46,7 +47,8 @@ test "semver_satisfies rejects additional malformed range spellings"
         set rejected to no
         try
             S.semver_satisfies("1.2.3", bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -54,13 +56,23 @@ test "semver_satisfies rejects additional malformed range spellings"
 end
 test "record text and list fields follow precedence and validation rules"
     import sys_semver_parse to S
-    expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: ["beta"]}).text to be "1.2.3-alpha"
-    expect S.semver_parse({major: 1, minor: 2, patch: 3, build_text: "one", build: ["two"]}).text to be "1.2.3+one"
+    for each conflict in [{major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: ["beta"]}, {major: 1, minor: 2, patch: 3, build_text: "one", build: ["two"]}]
+        set conflict_rejected to no
+        try
+            S.semver_parse(conflict)
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse: version record") is not nothing to be yes
+            set conflict_rejected to yes
+        end
+        expect conflict_rejected to be yes
+    end
+    expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: ["beta"]}).text to be "1.2.3-alpha"
+    expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, build_text: "one", build: ["two"]}).text to be "1.2.3+one"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["beta"]}).text to be "1.2.3-beta"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, build_text: "", build: ["two"]}).text to be "1.2.3+two"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: [0, "0"]}).text to be "1.2.3-0.0"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, build: [0, "007"]}).text to be "1.2.3+0.007"
-    set parsed to S.semver_parse({text: "1.2.3-alpha+build", prerelease: ["beta"], build: ["other"]})
+    set parsed to S.semver_parse_lax({text: "1.2.3-alpha+build", prerelease: ["beta"], build: ["other"]})
     expect parsed.text to be "1.2.3-alpha+build"
     expect parsed.prerelease to be ["alpha"]
     expect parsed.build to be ["build"]

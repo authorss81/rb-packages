@@ -14,7 +14,11 @@ import sys_semver_parse
 ```
 
 The module is resolved from `src/sys_semver_parse.rb` and exports
-`semver_parse`, `semver_compare`, `semver_satisfies`, and `semver_bump`.
+`semver_parse`, `semver_parse_lax`, `semver_compare`, `semver_satisfies`,
+`semver_satisfies_lax`, `semver_satisfies_strict`, and `semver_bump`.
+The `*_lax` entry points preserve
+earlier lenient behaviour for callers that need it; the default entry points
+are strict and fail closed.
 
 ## Parsed version records
 
@@ -41,11 +45,17 @@ by the specification.
 ### `semver_parse(version)`
 
 Parses a SemVer 2.0.0 text into a version record. Surrounding whitespace is
-ignored, and a leading `v`, `V`, or `=` is accepted for convenience. A version
-record may also be passed in to normalise and validate it. When a record carries
-a non-empty `text` field, that text is parsed and validated and the remaining
-fields are ignored; an empty `text` field falls back to the structured fields.
-A non-text `text` field raises an error instead of being silently skipped.
+ignored, and optional single `v`/`V` and `=` prefixes are accepted in either
+order (`v1.2.3`, `=1.2.3`, `v=1.2.3`, `=v1.2.3`). Repeated prefixes such as
+`==1.2.3`, `===1.2.3`, or `v==1.2.3` are malformed and raise an error. A version
+record may also be passed in to normalise and validate it. When a record
+carries a non-empty `text` field, that text is parsed and validated; any
+supplied `major`, `minor`, `patch`, `prerelease`, `prerelease_text`, `build`,
+`build_text`, or `version` field must agree with it or the record is rejected.
+An empty `text` field falls back to the structured fields. A caller-supplied
+`prerelease_ids` field is derived rather than trusted, and a non-text `text`
+field raises an error instead of being silently skipped. `semver_parse_lax`
+restores the older text-takes-precedence behaviour for compatibility.
 
 ```redblue
 set release to sys_semver_parse.semver_parse("1.2.3")
@@ -83,7 +93,7 @@ expect sys_semver_parse.semver_compare("1.2.3+build.1", "1.2.3+build.2") to be 0
 Returns `yes` when `version` satisfies `range`, otherwise `no`. The range
 grammar follows npm/node-semver:
 
-- exact versions: `1.2.3`, `=1.2.3`, `==1.2.3`
+- exact versions: `1.2.3`, `=1.2.3`
 - comparisons: `>1.2.3`, `>=1.2.3`, `<2.0.0`, `<=2.0.0`
 - caret ranges: `^1.2.3`, `^0.2.3`, `^0.0.3`, `^0`, `^0.0`
 - tilde ranges: `~1.2.3`, `~1.2`, `~1`, `~>1.2.3`
@@ -112,7 +122,21 @@ expect sys_semver_parse.semver_satisfies("1.2.3-alpha", ">=1.0.0") to be no
 expect sys_semver_parse.semver_satisfies("1.2.3-beta", ">=1.2.3-alpha") to be yes
 ```
 
-Malformed versions and ranges raise an error.
+Malformed versions and ranges raise an error. `semver_satisfies` and
+`semver_satisfies_strict` are strict by default: `==1.2.3`, an empty range, and
+empty union branches such as `||` or `1.2.3 ||` raise a reason-specific error
+rather than matching nothing or everything. `semver_satisfies_lax` keeps the
+legacy behaviour where `==` matches nothing and an empty union branch matches
+every non-pre-release version. Ranges receive one up-front ASCII byte pass so
+non-ASCII bytes, invalid UTF-8, and embedded separators are rejected before
+normalization; control bytes are still included in sanitized error tokens.
+
+All rejection paths use the private `_ssp_fail` helper. Its descriptive
+message comes from an assertion, backed by the private fail-closed primitive
+`_ssp_fail_closed` (an unconditional division by zero), so rejection still
+raises even when assertion checks are disabled. Error-forging probes are not
+exported; tests exercise the primitive directly and verify public rejection
+paths carry namespaced reasons.
 
 ### `semver_bump(version, part)`
 
@@ -122,11 +146,21 @@ Returns the canonical text of the bumped version. `part` accepts `major`,
 changing the core numbers. Any pre-release or build metadata is cleared by a
 major, minor, or patch bump.
 
+Bumping follows node-semver's pre-release semantics: a pre-release sorts
+immediately before its own release, so bumping a pre-release clears the
+pre-release first. `patch` increments only for a release (`1.2.3-alpha` ->
+`1.2.3`), `minor` increments for a release or when `patch` is non-zero
+(`1.2.3-alpha` -> `1.3.0`, while `1.2.0-alpha` -> `1.2.0`), and `major`
+increments for a release or when `minor` or `patch` is non-zero
+(`1.2.3-alpha` -> `2.0.0`, while `1.0.0-alpha` -> `1.0.0`).
+
 ```redblue
 expect sys_semver_parse.semver_bump("1.2.3", "major") to be "2.0.0"
 expect sys_semver_parse.semver_bump("1.2.3", "minor") to be "1.3.0"
 expect sys_semver_parse.semver_bump("1.2.3", "patch") to be "1.2.4"
-expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "patch") to be "1.2.4"
+expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "patch") to be "1.2.3"
+expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "minor") to be "1.3.0"
+expect sys_semver_parse.semver_bump("1.2.0-alpha", "patch") to be "1.2.0"
 expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "release") to be "1.2.3"
 ```
 
@@ -141,8 +175,10 @@ expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "release") to be "1
   partial versions and wildcard components.
 - Pre-release identifiers may contain ASCII letters, digits, and hyphens, but
   no empty identifiers or leading zeros in numeric identifiers.
-- Build metadata follows the same identifier rules and is ignored by
-  `semver_compare` and `semver_satisfies`.
+- Build metadata follows the same character rules and is ignored by
+  `semver_compare` and `semver_satisfies`. Numeric build identifiers may keep
+  leading zeros (`1.2.3+007` is valid); the leading-zero restriction applies
+  only to core components and numeric pre-release identifiers.
 - A version record's `prerelease` and `build` fields must be text, a list, or
   `nothing`; any other type raises an error. Numeric list items must be
   non-negative whole numbers within the safe integer range, and text items are
@@ -150,18 +186,25 @@ expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "release") to be "1
 - Range upper bounds that would increment past the safe integer ceiling carry
   into the next representable component, or are omitted when no larger major
   version can exist, so valid ceiling versions remain satisfiable.
-- An empty range, `*`, `x`, or `X` matches every non-pre-release version.
+- `*` , `x`, and `X` match every non-pre-release version. An empty range is
+  malformed in strict mode; `semver_satisfies_lax` treats it as any-version.
 - A `>=0.0.0` comparator, including partial forms such as `>=0`, `>=0.0`, and
   hyphen lower bounds that reduce to `>=0.0.0`, is unconstrained inside a
   comparator set, matching npm. It therefore does not exclude pre-release
   versions that another comparator in the same set admits.
-- If any union branch is an any-version branch (`*`, `x`, `X`, `>=0.0.0`, or an
-  empty branch), the whole union collapses to that any-version range. As
-  elsewhere, an any-version range still matches only non-pre-release versions.
+- Empty union branches (`||`, `1.2.3 ||`, `|| 1.2.3`) are malformed in strict
+  mode. In `semver_satisfies_lax` they are explicit any-version branches.
+  In both modes, any syntactically present union branch that is any-version
+  (`*`, `x`, `X`, `>=0.0.0`, or a lax empty branch) collapses the whole union
+  to any-version. Any-version ranges match only non-pre-release versions, even
+  when another branch names a pre-release tuple.
 - `>` and `<` with an entirely wildcard operand match nothing.
 - Range operators must be well formed. Doubled or stacked operators such as
   `<==1.2.3`, `>==1.2.3`, `===1.2.3`, `<<1.2.3`, and `~~1.2.3` raise an error
-  instead of being reinterpreted as a different comparator.
+  instead of being reinterpreted as a different comparator. A doubled equality
+  sign is never an alias: strict parsing rejects `==1.2.3`, while
+  `semver_satisfies_lax` treats it as a matcher that returns no. Only `1.2.3`
+  and `=1.2.3` are exact forms.
 - Only ASCII space, tab, carriage return, and newline are treated as
   surrounding or separating whitespace. Non-ASCII whitespace and control
   bytes are rejected rather than silently trimmed.
@@ -193,7 +236,14 @@ rb test tests/sys_semver_parse_slice3_edge_matrix_test.rbl
 rb test tests/sys_semver_parse_slice3_final_edge_test.rbl
 rb test tests/sys_semver_parse_slice4_hardening_test.rbl
 rb test tests/sys_semver_parse_slice5_hardening_test.rbl
+rb test tests/sys_semver_parse_slice6_deterministic_vectors_test.rbl
+rb test tests/sys_semver_parse_slice7_review_hardening_test.rbl
+rb test tests/sys_semver_parse_review_fixes_test.rbl
+rb test tests/sys_semver_parse_review_final_test.rbl
 ```
+
+`ops-core/verify.sh` runs every `.rbl`, `.redblue`, and `.rb` file in this
+directory, so all hardening suites are executed.
 
 ## Attribution
 

@@ -24,14 +24,16 @@ test "semver_parse enforces exact version length boundaries"
     set rejected to no
     try
         S.semver_parse(prerelease_over_limit)
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         S.semver_parse(build_over_limit)
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -54,14 +56,16 @@ test "semver_parse enforces exact identifier count boundaries"
     set rejected to no
     try
         S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: over_limit})
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         S.semver_parse({major: 1, minor: 2, patch: 3, build: over_limit})
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -71,7 +75,8 @@ test "semver_parse enforces exact identifier count boundaries"
     set rejected to no
     try
         S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: text_over_limit})
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -91,7 +96,8 @@ test "semver_satisfies enforces exact comparator count boundaries"
     set rejected to no
     try
         S.semver_satisfies("1.2.3", h_comparators(1025))
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -117,7 +123,8 @@ test "semver_parse rejects specification violations not covered elsewhere"
         set rejected to no
         try
             S.semver_parse(bad_version)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -126,7 +133,8 @@ test "semver_parse rejects specification violations not covered elsewhere"
         set rejected to no
         try
             S.semver_satisfies("1.2.3", bad_range)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes

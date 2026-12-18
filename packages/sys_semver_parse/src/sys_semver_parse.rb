@@ -18,16 +18,40 @@ module sys_semver_parse
     constant SSP_MAX_RANGE_LENGTH to 16384
     constant SSP_MAX_COMPARATORS to 1024
     constant SSP_MAX_IDENTIFIERS to 1024
+    // Bounded single-entry range parse cache. Repeated checks against the same
+    // range reuse the already validated comparator sets instead of reparsing
+    // attacker-supplied text on every call.
+    set _ssp_range_cache to {text: nothing, strict: nothing, sets: nothing}
     to _ssp_fail(reason)
-        assert(no, "sys_semver_parse: " + reason)
-        give back nothing
+        set ssp_fail_message to "sys_semver_parse: " + reason
+        assert(no, ssp_fail_message)
+        // Assertions supply the descriptive message, but they are not the
+        // fail-closed primitive. If a host strips or disables them, the
+        // structurally non-returning guard below still raises a catchable
+        // runtime failure instead of returning a partial value.
+        _ssp_fail_closed()
+    end
+    to _ssp_fail_closed()
+        // Structurally non-returning: division by zero always raises a
+        // runtime failure in Redblue, independent of assertion support or
+        // input data. There is no normal-return path out of this function.
+        // The divisor is held in a runtime variable so no front-end
+        // constant-folding step can change the fault semantics.
+        set ssp_fail_closed_divisor to 0
+        set ssp_fail_closed_result to 1 / ssp_fail_closed_divisor
+        give back ssp_fail_closed_result
     end
     to _ssp_error_token(value)
         if not is_text(value) then
             give back "<non-text>"
         end
-        set ssp_et_data to bytes.from_text(value)
-        set ssp_et_total to length(ssp_et_data)
+        // Sanitize character by character instead of slicing raw bytes so a
+        // multibyte character near the truncation boundary can never produce
+        // an incomplete UTF-8 sequence. Only printable ASCII is copied; every
+        // other character (including controls, quotes, backslashes, and all
+        // non-ASCII text) becomes a single '?'. The result is built as text
+        // directly and never passed back through bytes.text.
+        set ssp_et_total to length(value)
         set ssp_et_limit to ssp_et_total
         if ssp_et_limit > 80 then
             set ssp_et_limit to 80
@@ -35,24 +59,78 @@ module sys_semver_parse
         set ssp_et_out to []
         set ssp_et_index to 0
         while ssp_et_index < ssp_et_limit
-            set ssp_et_byte to ssp_et_data[ssp_et_index]
-            if ssp_et_byte >= 32 and ssp_et_byte <= 126 then
-                if ssp_et_byte is 39 or ssp_et_byte is 92 then
-                    append("ssp_et_out", 63)
-                else
-                    append("ssp_et_out", ssp_et_byte)
+            set ssp_et_character to text.slice(value, ssp_et_index, 1)
+            set ssp_et_bytes to bytes.from_text(ssp_et_character)
+            set ssp_et_safe to no
+            if length(ssp_et_bytes) is 1 then
+                set ssp_et_byte to ssp_et_bytes[0]
+                if ssp_et_byte >= 32 and ssp_et_byte <= 126 then
+                    if ssp_et_byte is not 39 and ssp_et_byte is not 92 then
+                        set ssp_et_safe to yes
+                    end
                 end
+            end
+            if ssp_et_safe then
+                set ssp_et_out to push(ssp_et_out, ssp_et_character)
             else
-                append("ssp_et_out", 63)
+                set ssp_et_out to push(ssp_et_out, "?")
             end
             set ssp_et_index to ssp_et_index + 1
         end
         if ssp_et_total > ssp_et_limit then
-            append("ssp_et_out", 46)
-            append("ssp_et_out", 46)
-            append("ssp_et_out", 46)
+            set ssp_et_out to push(ssp_et_out, "...")
         end
-        give back bytes.text(ssp_et_out)
+        give back text.join(ssp_et_out, "")
+    end
+    to _ssp_precheck_bytes(value, label, allow_ascii_whitespace)
+        // One up-front byte pass over the whole value. Versions and ranges are
+        // ASCII-only by contract; this rejects malformed UTF-8, signed/out of
+        // range bytes, non-ASCII whitespace, and control bytes before
+        // normalization or token parsing can treat them as separators or
+        // smuggle them into an error token. Only the four ASCII whitespace
+        // bytes are permitted when allow_ascii_whitespace is yes.
+        set ssp_precheck_bytes to bytes.from_text(value)
+        set ssp_precheck_total to length(ssp_precheck_bytes)
+        set ssp_precheck_index to 0
+        while ssp_precheck_index < ssp_precheck_total
+            set ssp_precheck_byte to ssp_precheck_bytes[ssp_precheck_index]
+            if ssp_precheck_byte < 0 or ssp_precheck_byte > 126 then
+                _ssp_fail(label + " contains invalid byte at position " + to_text(ssp_precheck_index))
+            end
+            if ssp_precheck_byte < 32 then
+                set ssp_precheck_whitespace to no
+                if allow_ascii_whitespace then
+                    if ssp_precheck_byte is 9 or ssp_precheck_byte is 10 or ssp_precheck_byte is 13 then
+                        set ssp_precheck_whitespace to yes
+                    end
+                end
+                if not ssp_precheck_whitespace then
+                    _ssp_fail(label + " contains invalid control byte at position " + to_text(ssp_precheck_index))
+                end
+            end
+            set ssp_precheck_index to ssp_precheck_index + 1
+        end
+    end
+    to _ssp_precheck_range_bytes(value)
+        _ssp_precheck_bytes(value, "range", yes)
+    end
+    to _ssp_precheck_range_non_ascii(value)
+        // Early high-byte scan used before formatting operator diagnostics.
+        // ASCII control bytes are intentionally left for the full precheck so
+        // the strict '==' diagnostic can still sanitize them in its token.
+        set ssp_pna_data to bytes.from_text(value)
+        set ssp_pna_total to length(ssp_pna_data)
+        set ssp_pna_index to 0
+        while ssp_pna_index < ssp_pna_total
+            set ssp_pna_byte to ssp_pna_data[ssp_pna_index]
+            if ssp_pna_byte < 0 or ssp_pna_byte > 126 then
+                _ssp_fail("range contains invalid byte at position " + to_text(ssp_pna_index))
+            end
+            set ssp_pna_index to ssp_pna_index + 1
+        end
+    end
+    to _ssp_precheck_version_bytes(value)
+        _ssp_precheck_bytes(value, "version", yes)
     end
     to _ssp_is_whitespace(character)
         if character is "" then
@@ -64,25 +142,43 @@ module sys_semver_parse
         give back yes
     end
     to _ssp_normalize_whitespace(value)
-        set ssp_nw_result to ""
+        set ssp_nw_result to []
         set ssp_nw_pending_space to no
+        set ssp_nw_total to length(value)
         set ssp_nw_index to 0
-        while ssp_nw_index < length(value)
+        while ssp_nw_index < ssp_nw_total
             set ssp_nw_character to text.slice(value, ssp_nw_index, 1)
             if _ssp_is_whitespace(ssp_nw_character) then
-                if ssp_nw_result is not "" then
+                if length(ssp_nw_result) > 0 then
                     set ssp_nw_pending_space to yes
                 end
             else
+                set ssp_nw_cp to _ssp_character_rank(ssp_nw_character)
+                if ssp_nw_cp < 0 then
+                    if text.index_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-.*+<>=^|~ ", ssp_nw_character) is nothing then
+                        // Only reject byte-level invalid UTF-8 and non-ASCII
+                        // whitespace here; other odd characters are preserved
+                        // so the comparator parser can reject them with a
+                        // sanitized, contextual error message.
+                        set ssp_nw_bytes to bytes.from_text(ssp_nw_character)
+                        if length(ssp_nw_bytes) is not 1 then
+                            _ssp_fail("range contains invalid character '" + _ssp_error_token(ssp_nw_character) + "'")
+                        end
+                        set ssp_nw_byte to ssp_nw_bytes[0]
+                        if ssp_nw_byte < 32 or ssp_nw_byte >= 127 then
+                            _ssp_fail("range contains invalid byte '" + _ssp_error_token(ssp_nw_character) + "'")
+                        end
+                    end
+                end
                 if ssp_nw_pending_space then
-                    set ssp_nw_result to ssp_nw_result + " "
+                    set ssp_nw_result to push(ssp_nw_result, " ")
                     set ssp_nw_pending_space to no
                 end
-                set ssp_nw_result to ssp_nw_result + ssp_nw_character
+                set ssp_nw_result to push(ssp_nw_result, ssp_nw_character)
             end
             set ssp_nw_index to ssp_nw_index + 1
         end
-        give back ssp_nw_result
+        give back text.join(ssp_nw_result, "")
     end
     to _ssp_trim_ascii(value)
         set ssp_ta_start to 0
@@ -102,8 +198,9 @@ module sys_semver_parse
         give back text.slice(value, ssp_ta_start, ssp_ta_end - ssp_ta_start)
     end
     to _ssp_skip_whitespace(value, start)
+        set ssp_sw_total to length(value)
         set ssp_sw_index to start
-        while ssp_sw_index < length(value)
+        while ssp_sw_index < ssp_sw_total
             if not _ssp_is_whitespace(text.slice(value, ssp_sw_index, 1)) then
                 break
             end
@@ -111,25 +208,52 @@ module sys_semver_parse
         end
         give back ssp_sw_index
     end
-    to _ssp_strip_version_prefix(value)
-        set ssp_sp_index to _ssp_skip_whitespace(value, 0)
-        while ssp_sp_index < length(value)
-            if text.slice(value, ssp_sp_index, 1) is not "=" then
-                break
-            end
-            set ssp_sp_index to _ssp_skip_whitespace(value, ssp_sp_index + 1)
+    to _ssp_strip_version_prefix(value, allow_combined, allow_spacing)
+        // Shared prefix grammar for semver_parse and range parsing: at most one
+        // optional 'v'/'V' and at most one optional '=' in either order.
+        // Doubled '=' or repeated 'v' prefixes are malformed rather than
+        // silently collapsed. Range operands never allow whitespace inside the
+        // prefix, and comparison operators reject combined v/= prefixes so
+        // malformed spellings such as ">=v=1.2.3" fail closed.
+        set ssp_sp_index to 0
+        if allow_spacing then
+            set ssp_sp_index to _ssp_skip_whitespace(value, 0)
         end
-        if ssp_sp_index < length(value) then
+        set ssp_sp_saw_v to no
+        set ssp_sp_saw_equals to no
+        set ssp_sp_total to length(value)
+        while ssp_sp_index < ssp_sp_total
             set ssp_sp_character to text.slice(value, ssp_sp_index, 1)
             if ssp_sp_character is "v" or ssp_sp_character is "V" then
-                set ssp_sp_index to _ssp_skip_whitespace(value, ssp_sp_index + 1)
-            end
-        end
-        while ssp_sp_index < length(value)
-            if text.slice(value, ssp_sp_index, 1) is not "=" then
+                if ssp_sp_saw_v then
+                    _ssp_fail("version must not repeat the 'v' prefix")
+                end
+                if ssp_sp_saw_equals and not allow_combined then
+                    _ssp_fail("version must not combine the 'v' and '=' prefixes")
+                end
+                set ssp_sp_saw_v to yes
+                set ssp_sp_index to ssp_sp_index + 1
+                if allow_spacing then
+                    set ssp_sp_index to _ssp_skip_whitespace(value, ssp_sp_index)
+                end
+            else if ssp_sp_character is "=" then
+                if ssp_sp_saw_equals then
+                    _ssp_fail("version must not repeat the '=' prefix")
+                end
+                if ssp_sp_saw_v and not allow_combined then
+                    _ssp_fail("version must not combine the 'v' and '=' prefixes")
+                end
+                set ssp_sp_saw_equals to yes
+                set ssp_sp_index to ssp_sp_index + 1
+                if allow_spacing then
+                    set ssp_sp_index to _ssp_skip_whitespace(value, ssp_sp_index)
+                end
+            else
                 break
             end
-            set ssp_sp_index to _ssp_skip_whitespace(value, ssp_sp_index + 1)
+        end
+        if ssp_sp_saw_v and ssp_sp_saw_equals and not allow_combined then
+            _ssp_fail("version must not combine the 'v' and '=' prefixes")
         end
         give back text.slice(value, ssp_sp_index, length(value) - ssp_sp_index)
     end
@@ -167,8 +291,9 @@ module sys_semver_parse
         if length(value) is 0 then
             give back no
         end
+        set ssp_digits_total to length(value)
         set ssp_digits_index to 0
-        while ssp_digits_index < length(value)
+        while ssp_digits_index < ssp_digits_total
             if not _ssp_is_digit(text.slice(value, ssp_digits_index, 1)) then
                 give back no
             end
@@ -181,8 +306,9 @@ module sys_semver_parse
             _ssp_fail(label + " must be within the safe integer range")
         end
         if length(value) is length(SSP_SAFE_MAX_TEXT) then
+            set ssp_rsd_total to length(value)
             set ssp_rsd_index to 0
-            while ssp_rsd_index < length(value)
+            while ssp_rsd_index < ssp_rsd_total
                 set ssp_rsd_digit to text.index_of("0123456789", text.slice(value, ssp_rsd_index, 1))
                 set ssp_rsd_limit to text.index_of("0123456789", text.slice(SSP_SAFE_MAX_TEXT, ssp_rsd_index, 1))
                 if ssp_rsd_digit < ssp_rsd_limit then
@@ -206,8 +332,14 @@ module sys_semver_parse
         if not is_number(value) then
             _ssp_fail(label + " must be a number")
         end
+        if value is not value then
+            _ssp_fail(label + " must be a finite number")
+        end
+        if value - value is not 0 then
+            _ssp_fail(label + " must be a finite number")
+        end
         if value is not math.floor(value) then
-            _ssp_fail(label + " must be a whole number")
+            _ssp_fail(label + " must be an integer")
         end
         if value < 0 then
             _ssp_fail(label + " must not be negative")
@@ -215,7 +347,22 @@ module sys_semver_parse
         if value > SSP_SAFE_MAX then
             _ssp_fail(label + " must be within the safe integer range")
         end
-        give back value
+        // Reject float-typed whole numbers (e.g. 1.0, -0.0) whose text form
+        // can round-trip into an invalid canonical version string.
+        set ssp_rw_text to to_text(value)
+        if text.index_of(ssp_rw_text, ".") is not nothing then
+            _ssp_fail(label + " must be an integer, not a float")
+        end
+        if text.index_of(ssp_rw_text, "e") is not nothing then
+            _ssp_fail(label + " must be an integer, not a float")
+        end
+        if text.index_of(ssp_rw_text, "E") is not nothing then
+            _ssp_fail(label + " must be an integer, not a float")
+        end
+        if text.index_of(ssp_rw_text, "-") is not nothing then
+            _ssp_fail(label + " must be an integer, not a float")
+        end
+        give back math.floor(value)
     end
     to _ssp_parse_numeric_component(value, label)
         if not _ssp_is_all_digits(value) then
@@ -230,8 +377,9 @@ module sys_semver_parse
         give back to_number(value)
     end
     to _ssp_validate_identifier(value, label)
+        set ssp_identifier_total to length(value)
         set ssp_identifier_index to 0
-        while ssp_identifier_index < length(value)
+        while ssp_identifier_index < ssp_identifier_total
             if not _ssp_is_identifier_character(text.slice(value, ssp_identifier_index, 1)) then
                 _ssp_fail(label + " must contain only ASCII letters, digits, or hyphens")
             end
@@ -243,6 +391,7 @@ module sys_semver_parse
         if length(value) > SSP_MAX_VERSION_LENGTH then
             _ssp_fail("prerelease must not exceed 4096 characters")
         end
+        _ssp_precheck_bytes(value, "prerelease", no)
         set ssp_prerelease_parts to text.split(value, ".")
         if length(ssp_prerelease_parts) > SSP_MAX_IDENTIFIERS then
             _ssp_fail("prerelease must not have more than 1024 identifiers")
@@ -274,6 +423,7 @@ module sys_semver_parse
         if length(value) > SSP_MAX_VERSION_LENGTH then
             _ssp_fail("build metadata must not exceed 4096 characters")
         end
+        _ssp_precheck_bytes(value, "build metadata", no)
         set ssp_build_parts to text.split(value, ".")
         if length(ssp_build_parts) > SSP_MAX_IDENTIFIERS then
             _ssp_fail("build metadata must not have more than 1024 identifiers")
@@ -311,12 +461,27 @@ module sys_semver_parse
         end
         give back {core_text: ssp_split_core_text, prerelease_text: ssp_split_prerelease_text, build_text: ssp_split_build_text}
     end
-    to _ssp_parse_text(version)
+    to _ssp_parse_text_mode(version, strict)
         set ssp_parse_source to _ssp_require_text(version, "version")
         if length(ssp_parse_source) > SSP_MAX_VERSION_LENGTH then
             _ssp_fail("version must not exceed 4096 characters")
         end
-        set ssp_parse_work to _ssp_strip_version_prefix(_ssp_trim_ascii(ssp_parse_source))
+        _ssp_precheck_version_bytes(ssp_parse_source)
+        set ssp_parse_work to ssp_parse_source
+        if strict then
+            if length(ssp_parse_source) is 0 then
+                _ssp_fail("version must not be empty")
+            end
+            if _ssp_is_whitespace(text.slice(ssp_parse_source, 0, 1)) or _ssp_is_whitespace(text.slice(ssp_parse_source, length(ssp_parse_source) - 1, 1)) then
+                _ssp_fail("strict version must not contain surrounding whitespace")
+            end
+            set ssp_parse_first to text.slice(ssp_parse_source, 0, 1)
+            if ssp_parse_first is "v" or ssp_parse_first is "V" or ssp_parse_first is "=" then
+                _ssp_fail("strict version must not contain a prefix")
+            end
+        else
+            set ssp_parse_work to _ssp_strip_version_prefix(_ssp_trim_ascii(ssp_parse_source), yes, yes)
+        end
         if length(ssp_parse_work) is 0 then
             _ssp_fail("version must not be empty")
         end
@@ -348,11 +513,17 @@ module sys_semver_parse
         end
         give back {major: ssp_parse_major, minor: ssp_parse_minor, patch: ssp_parse_patch, prerelease: ssp_parse_prerelease_texts, prerelease_ids: ssp_parse_prerelease_values, prerelease_text: ssp_parse_split.prerelease_text, build: ssp_parse_build_texts, build_text: ssp_parse_split.build_text, original: ssp_parse_source, text: ssp_parse_canonical, version: ssp_parse_canonical}
     end
+    to _ssp_parse_text(version)
+        give back _ssp_parse_text_mode(version, no)
+    end
+    to _ssp_parse_text_strict(version)
+        give back _ssp_parse_text_mode(version, yes)
+    end
     to _ssp_partial_component(parts, position, label)
         if position >= length(parts) then
             give back nothing
         end
-        set ssp_partial_part to _ssp_trim_ascii(parts[position])
+        set ssp_partial_part to parts[position]
         if ssp_partial_part is "" then
             _ssp_fail(label + " must not be empty")
         end
@@ -364,14 +535,17 @@ module sys_semver_parse
     to _ssp_any_partial()
         give back {major: nothing, minor: nothing, patch: nothing, prerelease: [], prerelease_ids: [], prerelease_text: "", build: [], build_text: ""}
     end
-    to _ssp_parse_partial(value, label)
+    to _ssp_parse_partial(value, label, allow_combined_prefix)
         set ssp_partial_source to _ssp_require_text(value, label)
         if length(ssp_partial_source) > SSP_MAX_VERSION_LENGTH then
             _ssp_fail(label + " must not exceed 4096 characters")
         end
         set ssp_partial_work to _ssp_trim_ascii(ssp_partial_source)
+        if starts_with(ssp_partial_work, "==") then
+            _ssp_fail(label + " must not use the '==' operator")
+        end
         set ssp_partial_had_source to length(ssp_partial_work) > 0
-        set ssp_partial_work to _ssp_strip_version_prefix(ssp_partial_work)
+        set ssp_partial_work to _ssp_strip_version_prefix(ssp_partial_work, allow_combined_prefix, no)
         if length(ssp_partial_work) is 0 then
             if ssp_partial_had_source then
                 _ssp_fail(label + " must include a version")
@@ -431,7 +605,26 @@ module sys_semver_parse
         give back ssp_version_text_value
     end
     to _ssp_full_version(major, minor, patch, prerelease_text)
-        give back _ssp_parse_text(_ssp_version_text(major, minor, patch, prerelease_text))
+        // Comparators are synthesized only from already validated partial
+        // components, so build the parsed record directly instead of running
+        // the full text parser once per generated comparator. This keeps
+        // large-range expansion linear rather than revalidating every bound.
+        set ssp_full_pre_text to ""
+        if prerelease_text is not nothing and prerelease_text is not "" then
+            set ssp_full_pre_text to prerelease_text
+        end
+        set ssp_full_pre_texts to []
+        set ssp_full_pre_ids to []
+        if ssp_full_pre_text is not "" then
+            set ssp_full_pre_info to _ssp_parse_prerelease(ssp_full_pre_text)
+            set ssp_full_pre_texts to ssp_full_pre_info.texts
+            set ssp_full_pre_ids to ssp_full_pre_info.values
+        end
+        set ssp_full_canonical to to_text(major) + "." + to_text(minor) + "." + to_text(patch)
+        if ssp_full_pre_text is not "" then
+            set ssp_full_canonical to ssp_full_canonical + "-" + ssp_full_pre_text
+        end
+        give back {major: major, minor: minor, patch: patch, prerelease: ssp_full_pre_texts, prerelease_ids: ssp_full_pre_ids, prerelease_text: ssp_full_pre_text, build: [], build_text: "", original: ssp_full_canonical, text: ssp_full_canonical, version: ssp_full_canonical}
     end
     to _ssp_comparator(op, major, minor, patch, prerelease_text)
         give back {op: op, version: _ssp_full_version(major, minor, patch, prerelease_text)}
@@ -636,14 +829,14 @@ module sys_semver_parse
     end
     to _ssp_expand_hyphen(left_text, right_text)
         set ssp_hyphen_result to []
-        set ssp_hyphen_left to _ssp_parse_partial(left_text, "hyphen range lower bound")
+        set ssp_hyphen_left to _ssp_parse_partial(left_text, "hyphen range lower bound", no)
         if not _ssp_partial_is_any(ssp_hyphen_left) then
             set ssp_hyphen_lower to _ssp_lower_bound(">=", ssp_hyphen_left)
             if ssp_hyphen_lower is not nothing then
                 set ssp_hyphen_result to push(ssp_hyphen_result, ssp_hyphen_lower)
             end
         end
-        set ssp_hyphen_right to _ssp_parse_partial(right_text, "hyphen range upper bound")
+        set ssp_hyphen_right to _ssp_parse_partial(right_text, "hyphen range upper bound", no)
         if not _ssp_partial_is_any(ssp_hyphen_right) then
             if _ssp_partial_is_full(ssp_hyphen_right) then
                 set ssp_hyphen_result to push(ssp_hyphen_result, _ssp_comparator("<=", ssp_hyphen_right.major, ssp_hyphen_right.minor, ssp_hyphen_right.patch, ssp_hyphen_right.prerelease_text))
@@ -658,6 +851,7 @@ module sys_semver_parse
     to _ssp_parse_comparator_token(token)
         set ssp_token_op to ""
         set ssp_token_body to token
+        set ssp_token_reject_double_equals to no
         if starts_with(token, ">=") then
             set ssp_token_op to ">="
             set ssp_token_body to text.slice(token, 2, length(token) - 2)
@@ -666,6 +860,7 @@ module sys_semver_parse
             set ssp_token_body to text.slice(token, 2, length(token) - 2)
         else if starts_with(token, "==") then
             set ssp_token_op to "="
+            set ssp_token_reject_double_equals to yes
             set ssp_token_body to text.slice(token, 2, length(token) - 2)
         else if starts_with(token, ">") then
             set ssp_token_op to ">"
@@ -696,7 +891,18 @@ module sys_semver_parse
         if _ssp_is_operator_character(text.slice(ssp_token_body, 0, 1)) then
             _ssp_fail("range comparator '" + _ssp_error_token(token) + "' has an invalid operator sequence")
         end
-        set ssp_token_partial to _ssp_parse_partial(ssp_token_body, "range comparator version")
+        // Doubled equality is never an accepted exact-range alias. Handle it
+        // before partial parsing so malformed operands after '==' still match
+        // nothing instead of leaking a prefix error, while stacked operators
+        // (for example '===1.2.3') were already rejected above.
+        if ssp_token_reject_double_equals then
+            give back [_ssp_impossible_comparator()]
+        end
+        set ssp_token_allow_combined to no
+        if ssp_token_op is "" or ssp_token_op is "=" then
+            set ssp_token_allow_combined to yes
+        end
+        set ssp_token_partial to _ssp_parse_partial(ssp_token_body, "range comparator version", ssp_token_allow_combined)
         give back _ssp_expand_comparator(ssp_token_op, ssp_token_partial)
     end
     to _ssp_parse_comparator_set(part)
@@ -723,8 +929,9 @@ module sys_semver_parse
             end
         end
         set ssp_set_result to []
+        set ssp_set_total to length(ssp_set_tokens)
         set ssp_set_index to 0
-        while ssp_set_index < length(ssp_set_tokens)
+        while ssp_set_index < ssp_set_total
             set ssp_set_token to ssp_set_tokens[ssp_set_index]
             if ssp_set_token is ">" or ssp_set_token is ">=" or ssp_set_token is "<" or ssp_set_token is "<=" or ssp_set_token is "=" or ssp_set_token is "==" or ssp_set_token is "~" or ssp_set_token is "~>" or ssp_set_token is "^" then
                 if ssp_set_index + 1 < length(ssp_set_tokens) then
@@ -754,6 +961,7 @@ module sys_semver_parse
         if length(ssp_range_text) > SSP_MAX_RANGE_LENGTH then
             _ssp_fail("range must not exceed 16384 characters")
         end
+        _ssp_precheck_range_bytes(ssp_range_text)
         set ssp_range_trimmed to _ssp_normalize_whitespace(ssp_range_text)
         if length(ssp_range_trimmed) is 0 then
             give back [[]]
@@ -768,6 +976,12 @@ module sys_semver_parse
             end
             set ssp_range_sets to push(ssp_range_sets, ssp_range_set)
         end
+        // Contract: an empty union branch (including the whole empty range,
+        // "||", "1.2.3 ||", and "|| 1.2.3") is an explicit any-version branch
+        // rather than a parse error. If any branch in a union is any-version,
+        // the entire union collapses to that range. Pre-release admission is
+        // still enforced by _ssp_set_matches, so such a union matches only
+        // non-pre-release versions.
         if length(ssp_range_sets) > 1 then
             for each ssp_range_any_set in ssp_range_sets
                 if length(ssp_range_any_set) is 0 then
@@ -777,14 +991,194 @@ module sys_semver_parse
         end
         give back ssp_range_sets
     end
-    to _ssp_record_to_version(value)
+    to _ssp_record_prerelease_list_text(value)
+        if is_text(value.prerelease) then
+            give back value.prerelease
+        end
+        if is_list(value.prerelease) then
+            if length(value.prerelease) > SSP_MAX_IDENTIFIERS then
+                _ssp_fail("version prerelease must not have more than 1024 identifiers")
+            end
+            set ssp_record_pre_alt_parts to []
+            set ssp_record_pre_alt_chars to 0
+            for each ssp_record_pre_alt_item in value.prerelease
+                if not is_text(ssp_record_pre_alt_item) and not is_number(ssp_record_pre_alt_item) then
+                    _ssp_fail("version prerelease identifiers must be text or numbers")
+                end
+                if is_number(ssp_record_pre_alt_item) then
+                    _ssp_require_whole(ssp_record_pre_alt_item, "prerelease identifier")
+                end
+                set ssp_record_pre_alt_item_text to to_text(ssp_record_pre_alt_item)
+                if ssp_record_pre_alt_item_text is "" then
+                    _ssp_fail("version prerelease identifiers must not be empty")
+                end
+                set ssp_record_pre_alt_chars to ssp_record_pre_alt_chars + length(ssp_record_pre_alt_item_text) + 1
+                if ssp_record_pre_alt_chars > SSP_MAX_VERSION_LENGTH then
+                    _ssp_fail("version prerelease must not exceed 4096 characters")
+                end
+                _ssp_validate_identifier(ssp_record_pre_alt_item_text, "prerelease identifier")
+                set ssp_record_pre_alt_parts to push(ssp_record_pre_alt_parts, ssp_record_pre_alt_item_text)
+            end
+            give back text.join(ssp_record_pre_alt_parts, ".")
+        end
+        if value.prerelease is not nothing then
+            _ssp_fail("version prerelease must be text, a list, or null")
+        end
+        give back ""
+    end
+    to _ssp_record_prerelease_text(value, strict)
+        set ssp_record_pre_fields to keys(value)
+        set ssp_record_pre_text to ""
+        if "prerelease_text" is in ssp_record_pre_fields then
+            if value.prerelease_text is not nothing and value.prerelease_text is not "" then
+                set ssp_record_pre_text to _ssp_require_text(value.prerelease_text, "version prerelease_text")
+            end
+        end
+        set ssp_record_pre_alt to ""
+        if "prerelease" is in ssp_record_pre_fields then
+            if strict or ssp_record_pre_text is "" then
+                set ssp_record_pre_alt to _ssp_record_prerelease_list_text(value)
+            end
+        end
+        if ssp_record_pre_text is not "" then
+            _ssp_parse_prerelease(ssp_record_pre_text)
+        end
+        if ssp_record_pre_alt is not "" then
+            _ssp_parse_prerelease(ssp_record_pre_alt)
+        end
+        if ssp_record_pre_text is not "" and ssp_record_pre_alt is not "" then
+            if ssp_record_pre_text is not ssp_record_pre_alt then
+                if strict then
+                    _ssp_fail("version record prerelease fields conflict")
+                end
+            end
+        end
+        if ssp_record_pre_text is not "" then
+            give back ssp_record_pre_text
+        end
+        give back ssp_record_pre_alt
+    end
+    to _ssp_record_build_list_text(value)
+        if is_text(value.build) then
+            give back value.build
+        end
+        if is_list(value.build) then
+            if length(value.build) > SSP_MAX_IDENTIFIERS then
+                _ssp_fail("version build must not have more than 1024 identifiers")
+            end
+            set ssp_record_build_alt_parts to []
+            set ssp_record_build_alt_chars to 0
+            for each ssp_record_build_alt_item in value.build
+                if not is_text(ssp_record_build_alt_item) and not is_number(ssp_record_build_alt_item) then
+                    _ssp_fail("version build identifiers must be text or numbers")
+                end
+                if is_number(ssp_record_build_alt_item) then
+                    _ssp_require_whole(ssp_record_build_alt_item, "build identifier")
+                end
+                set ssp_record_build_alt_item_text to to_text(ssp_record_build_alt_item)
+                if ssp_record_build_alt_item_text is "" then
+                    _ssp_fail("version build identifiers must not be empty")
+                end
+                set ssp_record_build_alt_chars to ssp_record_build_alt_chars + length(ssp_record_build_alt_item_text) + 1
+                if ssp_record_build_alt_chars > SSP_MAX_VERSION_LENGTH then
+                    _ssp_fail("version build must not exceed 4096 characters")
+                end
+                _ssp_validate_identifier(ssp_record_build_alt_item_text, "build identifier")
+                set ssp_record_build_alt_parts to push(ssp_record_build_alt_parts, ssp_record_build_alt_item_text)
+            end
+            give back text.join(ssp_record_build_alt_parts, ".")
+        end
+        if value.build is not nothing then
+            _ssp_fail("version build must be text, a list, or null")
+        end
+        give back ""
+    end
+    to _ssp_record_build_text(value, strict)
+        set ssp_record_build_fields to keys(value)
+        set ssp_record_build_text_value to ""
+        if "build_text" is in ssp_record_build_fields then
+            if value.build_text is not nothing and value.build_text is not "" then
+                set ssp_record_build_text_value to _ssp_require_text(value.build_text, "version build_text")
+            end
+        end
+        set ssp_record_build_alt to ""
+        if "build" is in ssp_record_build_fields then
+            if strict or ssp_record_build_text_value is "" then
+                set ssp_record_build_alt to _ssp_record_build_list_text(value)
+            end
+        end
+        if ssp_record_build_text_value is not "" then
+            _ssp_parse_build(ssp_record_build_text_value)
+        end
+        if ssp_record_build_alt is not "" then
+            _ssp_parse_build(ssp_record_build_alt)
+        end
+        if ssp_record_build_text_value is not "" and ssp_record_build_alt is not "" then
+            if ssp_record_build_text_value is not ssp_record_build_alt then
+                if strict then
+                    _ssp_fail("version record build fields conflict")
+                end
+            end
+        end
+        if ssp_record_build_text_value is not "" then
+            give back ssp_record_build_text_value
+        end
+        give back ssp_record_build_alt
+    end
+    to _ssp_check_record_agrees(value, parsed)
+        set ssp_agree_fields to keys(value)
+        if "major" is in ssp_agree_fields then
+            set ssp_agree_major to _ssp_require_whole(value.major, "version major")
+            if ssp_agree_major is not parsed.major then
+                _ssp_fail("version record text conflicts with major field")
+            end
+        end
+        if "minor" is in ssp_agree_fields then
+            set ssp_agree_minor to _ssp_require_whole(value.minor, "version minor")
+            if ssp_agree_minor is not parsed.minor then
+                _ssp_fail("version record text conflicts with minor field")
+            end
+        end
+        if "patch" is in ssp_agree_fields then
+            set ssp_agree_patch to _ssp_require_whole(value.patch, "version patch")
+            if ssp_agree_patch is not parsed.patch then
+                _ssp_fail("version record text conflicts with patch field")
+            end
+        end
+        if "prerelease_text" is in ssp_agree_fields or "prerelease" is in ssp_agree_fields then
+            set ssp_agree_pre to _ssp_record_prerelease_text(value, yes)
+            if ssp_agree_pre is not parsed.prerelease_text then
+                _ssp_fail("version record text conflicts with prerelease fields")
+            end
+        end
+        if "build_text" is in ssp_agree_fields or "build" is in ssp_agree_fields then
+            set ssp_agree_build to _ssp_record_build_text(value, yes)
+            if ssp_agree_build is not parsed.build_text then
+                _ssp_fail("version record text conflicts with build fields")
+            end
+        end
+        if "version" is in ssp_agree_fields then
+            set ssp_agree_version to _ssp_require_text(value.version, "version version")
+            if ssp_agree_version is not parsed.text then
+                _ssp_fail("version record text conflicts with version field")
+            end
+        end
+    end
+    to _ssp_record_to_version_mode(value, strict)
         if "text" is in keys(value) then
             set ssp_record_text_value to value.text
             if not is_text(ssp_record_text_value) then
                 _ssp_fail("version text must be text")
             end
             if ssp_record_text_value is not "" then
-                give back _ssp_parse_text(ssp_record_text_value)
+                set ssp_record_parsed to _ssp_parse_text(ssp_record_text_value)
+                if strict then
+                    _ssp_check_record_agrees(value, ssp_record_parsed)
+                end
+                give back ssp_record_parsed
+            end
+            if strict then
+                _ssp_fail("version text must not be empty")
             end
         end
         if not ("major" is in keys(value)) then
@@ -799,88 +1193,8 @@ module sys_semver_parse
         set ssp_record_major to _ssp_require_whole(value.major, "version major")
         set ssp_record_minor to _ssp_require_whole(value.minor, "version minor")
         set ssp_record_patch to _ssp_require_whole(value.patch, "version patch")
-        set ssp_record_prerelease to ""
-        if "prerelease_text" is in keys(value) then
-            if value.prerelease_text is not nothing and value.prerelease_text is not "" then
-                set ssp_record_prerelease to _ssp_require_text(value.prerelease_text, "version prerelease_text")
-            end
-        end
-        if ssp_record_prerelease is "" and "prerelease" is in keys(value) then
-            if is_text(value.prerelease) then
-                set ssp_record_prerelease to value.prerelease
-            else if is_list(value.prerelease) then
-                if length(value.prerelease) > SSP_MAX_IDENTIFIERS then
-                    _ssp_fail("version prerelease must not have more than 1024 identifiers")
-                end
-                set ssp_record_prerelease_parts to []
-                set ssp_record_prerelease_chars to 0
-                for each ssp_record_prerelease_item in value.prerelease
-                    if not is_text(ssp_record_prerelease_item) and not is_number(ssp_record_prerelease_item) then
-                        _ssp_fail("version prerelease identifiers must be text or numbers")
-                    end
-                    if is_number(ssp_record_prerelease_item) then
-                        _ssp_require_whole(ssp_record_prerelease_item, "prerelease identifier")
-                    end
-                    set ssp_record_prerelease_item_text to to_text(ssp_record_prerelease_item)
-                    if ssp_record_prerelease_item_text is "" then
-                        _ssp_fail("version prerelease identifiers must not be empty")
-                    end
-                    _ssp_validate_identifier(ssp_record_prerelease_item_text, "prerelease identifier")
-                    set ssp_record_prerelease_chars to ssp_record_prerelease_chars + length(ssp_record_prerelease_item_text) + 1
-                    if ssp_record_prerelease_chars > SSP_MAX_VERSION_LENGTH then
-                        _ssp_fail("version prerelease must not exceed 4096 characters")
-                    end
-                    set ssp_record_prerelease_parts to push(ssp_record_prerelease_parts, ssp_record_prerelease_item_text)
-                end
-                set ssp_record_prerelease to text.join(ssp_record_prerelease_parts, ".")
-            else if value.prerelease is not nothing then
-                _ssp_fail("version prerelease must be text, a list, or null")
-            end
-        end
-        if ssp_record_prerelease is not "" then
-            _ssp_parse_prerelease(ssp_record_prerelease)
-        end
-        set ssp_record_build to ""
-        if "build_text" is in keys(value) then
-            if value.build_text is not nothing and value.build_text is not "" then
-                set ssp_record_build to _ssp_require_text(value.build_text, "version build_text")
-            end
-        end
-        if ssp_record_build is "" and "build" is in keys(value) then
-            if is_text(value.build) then
-                set ssp_record_build to value.build
-            else if is_list(value.build) then
-                if length(value.build) > SSP_MAX_IDENTIFIERS then
-                    _ssp_fail("version build must not have more than 1024 identifiers")
-                end
-                set ssp_record_build_parts to []
-                set ssp_record_build_chars to 0
-                for each ssp_record_build_item in value.build
-                    if not is_text(ssp_record_build_item) and not is_number(ssp_record_build_item) then
-                        _ssp_fail("version build identifiers must be text or numbers")
-                    end
-                    if is_number(ssp_record_build_item) then
-                        _ssp_require_whole(ssp_record_build_item, "build identifier")
-                    end
-                    set ssp_record_build_item_text to to_text(ssp_record_build_item)
-                    if ssp_record_build_item_text is "" then
-                        _ssp_fail("version build identifiers must not be empty")
-                    end
-                    _ssp_validate_identifier(ssp_record_build_item_text, "build identifier")
-                    set ssp_record_build_chars to ssp_record_build_chars + length(ssp_record_build_item_text) + 1
-                    if ssp_record_build_chars > SSP_MAX_VERSION_LENGTH then
-                        _ssp_fail("version build must not exceed 4096 characters")
-                    end
-                    set ssp_record_build_parts to push(ssp_record_build_parts, ssp_record_build_item_text)
-                end
-                set ssp_record_build to text.join(ssp_record_build_parts, ".")
-            else if value.build is not nothing then
-                _ssp_fail("version build must be text, a list, or null")
-            end
-        end
-        if ssp_record_build is not "" then
-            _ssp_parse_build(ssp_record_build)
-        end
+        set ssp_record_prerelease to _ssp_record_prerelease_text(value, strict)
+        set ssp_record_build to _ssp_record_build_text(value, strict)
         set ssp_record_text to to_text(ssp_record_major) + "." + to_text(ssp_record_minor) + "." + to_text(ssp_record_patch)
         if ssp_record_prerelease is not "" then
             set ssp_record_text to ssp_record_text + "-" + ssp_record_prerelease
@@ -888,7 +1202,17 @@ module sys_semver_parse
         if ssp_record_build is not "" then
             set ssp_record_text to ssp_record_text + "+" + ssp_record_build
         end
-        give back _ssp_parse_text(ssp_record_text)
+        set ssp_record_parsed to _ssp_parse_text(ssp_record_text)
+        if strict then
+            _ssp_check_record_agrees(value, ssp_record_parsed)
+        end
+        give back ssp_record_parsed
+    end
+    to _ssp_record_to_version(value)
+        give back _ssp_record_to_version_mode(value, yes)
+    end
+    to _ssp_record_to_version_lax(value)
+        give back _ssp_record_to_version_mode(value, no)
     end
     to _ssp_as_version(value)
         if is_record(value) then
@@ -1057,20 +1381,118 @@ module sys_semver_parse
         end
         give back _ssp_parse_text(version)
     end
+    // Canonical SemVer 2.0.0 grammar: text must be exactly
+    // major.minor.patch[-pre][+build] with no surrounding whitespace and no
+    // v/= prefix. semver_parse keeps the documented compatibility allowances.
+    to semver_parse_strict(version)
+        if is_record(version) then
+            set ssp_strict_fields to keys(version)
+            if "text" is in ssp_strict_fields then
+                set ssp_strict_text to _ssp_require_text(version.text, "version text")
+                if ssp_strict_text is not "" then
+                    set ssp_strict_parsed to _ssp_parse_text_strict(ssp_strict_text)
+                    _ssp_check_record_agrees(version, ssp_strict_parsed)
+                    give back ssp_strict_parsed
+                end
+            end
+            give back _ssp_record_to_version(version)
+        end
+        give back _ssp_parse_text_strict(version)
+    end
+    // Explicit compatibility API: a non-empty record text field takes
+    // precedence over contradictory structured fields, as in earlier releases.
+    to semver_parse_lax(version)
+        if is_record(version) then
+            give back _ssp_record_to_version_lax(version)
+        end
+        give back _ssp_parse_text(version)
+    end
     to semver_compare(first, second)
         set ssp_compare_first to _ssp_as_version(first)
         set ssp_compare_second to _ssp_as_version(second)
         give back _ssp_compare_versions(ssp_compare_first, ssp_compare_second)
     end
-    to semver_satisfies(version, range)
+    to _ssp_parse_range_strict(range)
+        set ssp_range_text to _ssp_require_text(range, "range")
+        if length(ssp_range_text) > SSP_MAX_RANGE_LENGTH then
+            _ssp_fail("range must not exceed 16384 characters")
+        end
+        // Reject non-ASCII and malformed UTF-8 before formatting the '=='
+        // diagnostic token. ASCII controls are still sanitized by the token
+        // and rejected by the full pre-scan that follows.
+        _ssp_precheck_range_non_ascii(ssp_range_text)
+        set ssp_range_raw_check to _ssp_trim_ascii(ssp_range_text)
+        if text.index_of(ssp_range_text, "==") is not nothing then
+            _ssp_fail("range must not use the '==' operator in '" + _ssp_error_token(ssp_range_raw_check) + "'")
+        end
+        _ssp_precheck_range_bytes(ssp_range_text)
+        set ssp_range_trimmed to _ssp_normalize_whitespace(ssp_range_text)
+        if length(ssp_range_trimmed) is 0 then
+            _ssp_fail("range must not be empty")
+        end
+        set ssp_range_sets to []
+        set ssp_range_comparator_count to 0
+        for each ssp_range_part in text.split(ssp_range_trimmed, "||")
+            set ssp_range_part_trimmed to _ssp_trim_ascii(ssp_range_part)
+            if length(ssp_range_part_trimmed) is 0 then
+                _ssp_fail("range must not contain an empty OR branch")
+            end
+            set ssp_range_set to _ssp_parse_comparator_set(ssp_range_part)
+            set ssp_range_comparator_count to ssp_range_comparator_count + length(ssp_range_set)
+            if ssp_range_comparator_count > SSP_MAX_COMPARATORS then
+                _ssp_fail("range must not contain more than 1024 comparators")
+            end
+            set ssp_range_sets to push(ssp_range_sets, ssp_range_set)
+        end
+        // Any union branch that is any-version (a bare wildcard, or a
+        // comparator such as >=0.0.0 that drops to an empty set) collapses
+        // the whole union to any-version, matching node-semver. Empty source
+        // branches were already rejected above in strict mode.
+        if length(ssp_range_sets) > 1 then
+            for each ssp_range_any_set in ssp_range_sets
+                if length(ssp_range_any_set) is 0 then
+                    give back [[]]
+                end
+            end
+        end
+        give back ssp_range_sets
+    end
+    to _ssp_parse_range_cached(range, strict)
+        set ssp_rc_text to _ssp_require_text(range, "range")
+        if _ssp_range_cache.text is ssp_rc_text and _ssp_range_cache.strict is strict then
+            give back _ssp_range_cache.sets
+        end
+        set ssp_rc_sets to nothing
+        if strict then
+            set ssp_rc_sets to _ssp_parse_range_strict(ssp_rc_text)
+        else
+            set ssp_rc_sets to _ssp_parse_range(ssp_rc_text)
+        end
+        set _ssp_range_cache to {text: ssp_rc_text, strict: strict, sets: ssp_rc_sets}
+        give back ssp_rc_sets
+    end
+    to _ssp_satisfies_with_sets(version, range_sets)
         set ssp_satisfies_version to _ssp_as_version(version)
-        set ssp_satisfies_sets to _ssp_parse_range(range)
-        for each ssp_satisfies_set in ssp_satisfies_sets
+        for each ssp_satisfies_set in range_sets
             if _ssp_set_matches(ssp_satisfies_version, ssp_satisfies_set) then
                 give back yes
             end
         end
         give back no
+    end
+    // Strict is the default: malformed ranges such as '==1.2.3' and empty OR
+    // branches raise instead of being coerced into impossible/any matchers.
+    to semver_satisfies(version, range)
+        give back _ssp_satisfies_with_sets(version, _ssp_parse_range_cached(range, yes))
+    end
+    to semver_satisfies_strict(version, range)
+        give back _ssp_satisfies_with_sets(version, _ssp_parse_range_cached(range, yes))
+    end
+    // Explicit compatibility API for callers that need the legacy lenient
+    // behaviour: '==' matches nothing and an empty union branch matches every
+    // non-pre-release version.
+    to semver_satisfies_lax(version, range)
+        give back _ssp_satisfies_with_sets(version, _ssp_parse_range_cached(range, no))
     end
     to _ssp_next_safe(value, label)
         if value >= SSP_SAFE_MAX then
@@ -1087,14 +1509,32 @@ module sys_semver_parse
             _ssp_fail("bump part must not exceed 4096 characters")
         end
         set ssp_bump_part to text.lowercase(_ssp_trim_ascii(part))
+        set ssp_bump_has_prerelease to length(ssp_bump_version.prerelease_ids) > 0
+        // node-semver semantics: a pre-release sorts immediately before its
+        // own release, so bumping a pre-release clears the pre-release first.
+        // patch increments only for a release; minor increments for a release
+        // or when patch is non-zero; major increments for a release or when
+        // minor or patch is non-zero.
         if ssp_bump_part is "major" or ssp_bump_part is "breaking" or ssp_bump_part is "break" then
-            give back to_text(_ssp_next_safe(ssp_bump_version.major, "major version")) + ".0.0"
+            set ssp_bump_major to ssp_bump_version.major
+            if ssp_bump_version.minor is not 0 or ssp_bump_version.patch is not 0 or not ssp_bump_has_prerelease then
+                set ssp_bump_major to _ssp_next_safe(ssp_bump_version.major, "major version")
+            end
+            give back to_text(ssp_bump_major) + ".0.0"
         end
         if ssp_bump_part is "minor" or ssp_bump_part is "feature" or ssp_bump_part is "feat" then
-            give back to_text(ssp_bump_version.major) + "." + to_text(_ssp_next_safe(ssp_bump_version.minor, "minor version")) + ".0"
+            set ssp_bump_minor to ssp_bump_version.minor
+            if ssp_bump_version.patch is not 0 or not ssp_bump_has_prerelease then
+                set ssp_bump_minor to _ssp_next_safe(ssp_bump_version.minor, "minor version")
+            end
+            give back to_text(ssp_bump_version.major) + "." + to_text(ssp_bump_minor) + ".0"
         end
         if ssp_bump_part is "patch" or ssp_bump_part is "fix" or ssp_bump_part is "bugfix" then
-            give back to_text(ssp_bump_version.major) + "." + to_text(ssp_bump_version.minor) + "." + to_text(_ssp_next_safe(ssp_bump_version.patch, "patch version"))
+            set ssp_bump_patch to ssp_bump_version.patch
+            if not ssp_bump_has_prerelease then
+                set ssp_bump_patch to _ssp_next_safe(ssp_bump_version.patch, "patch version")
+            end
+            give back to_text(ssp_bump_version.major) + "." + to_text(ssp_bump_version.minor) + "." + to_text(ssp_bump_patch)
         end
         if ssp_bump_part is "release" or ssp_bump_part is "none" then
             give back to_text(ssp_bump_version.major) + "." + to_text(ssp_bump_version.minor) + "." + to_text(ssp_bump_version.patch)
@@ -1102,5 +1542,5 @@ module sys_semver_parse
         _ssp_fail("unknown bump part '" + _ssp_error_token(part) + "'")
         give back ""
     end
-    export semver_parse, semver_compare, semver_satisfies, semver_bump
+    export semver_parse, semver_parse_strict, semver_parse_lax, semver_compare, semver_satisfies, semver_satisfies_lax, semver_satisfies_strict, semver_bump
 end

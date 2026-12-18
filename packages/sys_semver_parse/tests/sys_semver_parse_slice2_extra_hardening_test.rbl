@@ -29,7 +29,14 @@ test "version prefixes whitespace and format corners parse cleanly"
     expect S.semver_parse("v1.2.3").text to be "1.2.3"
     expect S.semver_parse("V1.2.3").text to be "1.2.3"
     expect S.semver_parse("=1.2.3").text to be "1.2.3"
-    expect S.semver_parse("==1.2.3").text to be "1.2.3"
+    set rejected to no
+    try
+        S.semver_parse("==1.2.3")
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
     expect S.semver_parse("=v1.2.3").text to be "1.2.3"
     expect S.semver_parse("v=1.2.3").text to be "1.2.3"
     expect S.semver_parse("\t\r\n v1.2.3-alpha.1+build.5 \t\r\n").text to be "1.2.3-alpha.1+build.5"
@@ -53,7 +60,8 @@ test "malformed version cores separators and identifiers are rejected"
         set rejected to no
         try
             S.semver_parse(bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -65,14 +73,16 @@ test "malformed version cores separators and identifiers are rejected"
         set rejected to no
         try
             S.semver_parse("1.2.3-a" + bad_byte + "b")
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             S.semver_parse("1.2.3+build" + bad_byte)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -81,14 +91,16 @@ test "malformed version cores separators and identifiers are rejected"
         set rejected to no
         try
             S.semver_parse(unsafe + ".0.0")
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             S.semver_parse("1.2.3-" + unsafe)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -98,7 +110,7 @@ end
 test "wildcard hyphen tilde and caret range corners are satisfied correctly"
     import sys_semver_parse to S
     for each all_range in ["", " ", "*", "x", "X", "x.x", "x.x.x", "1", "1.x", "1.x.x", "1.*", "1.2", "1.2.x", "1.2.*", "v*", "v1", "v1.2"]
-        expect S.semver_satisfies("1.2.3", all_range) to be yes
+        expect S.semver_satisfies_lax("1.2.3", all_range) to be yes
     end
     expect S.semver_satisfies("2.0.0", "1.x") to be no
     expect S.semver_satisfies("1.3.0", "1.2.x") to be no
@@ -137,7 +149,8 @@ test "malformed range grammar and partial wildcards are rejected"
         set rejected to no
         try
             S.semver_satisfies("1.2.3", bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -145,14 +158,16 @@ test "malformed range grammar and partial wildcards are rejected"
     set rejected to no
     try
         S.semver_satisfies("1.2.3", {op: ">="})
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         S.semver_satisfies({major: 1, minor: 2}, "1.2.3")
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -181,7 +196,7 @@ end
 
 test "record normalization validates fields and honours explicit text"
     import sys_semver_parse to S
-    expect S.semver_parse({text: "2.3.4", major: -1, minor: "bad", patch: nothing}).text to be "2.3.4"
+    expect S.semver_parse_lax({text: "2.3.4", major: -1, minor: "bad", patch: nothing}).text to be "2.3.4"
     expect S.semver_parse({text: "v1.2.3"}).text to be "1.2.3"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: [0, "alpha", 1], build: [0, "x"]}).text to be "1.2.3-0.alpha.1+0.x"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: "alpha.1", build: "sha.001"}).text to be "1.2.3-alpha.1+sha.001"
@@ -191,7 +206,8 @@ test "record normalization validates fields and honours explicit text"
         set rejected to no
         try
             S.semver_parse(bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -206,9 +222,9 @@ test "bump supports aliases case folding and safe boundaries"
     expect S.semver_bump("1.2.3-alpha+build", "minor") to be "1.3.0"
     expect S.semver_bump("1.2.3-alpha+build", "feature") to be "1.3.0"
     expect S.semver_bump("1.2.3-alpha+build", "feat") to be "1.3.0"
-    expect S.semver_bump("1.2.3-alpha+build", "patch") to be "1.2.4"
-    expect S.semver_bump("1.2.3-alpha+build", "fix") to be "1.2.4"
-    expect S.semver_bump("1.2.3-alpha+build", "bugfix") to be "1.2.4"
+    expect S.semver_bump("1.2.3-alpha+build", "patch") to be "1.2.3"
+    expect S.semver_bump("1.2.3-alpha+build", "fix") to be "1.2.3"
+    expect S.semver_bump("1.2.3-alpha+build", "bugfix") to be "1.2.3"
     expect S.semver_bump("1.2.3-alpha+build", "release") to be "1.2.3"
     expect S.semver_bump("1.2.3-alpha+build", "none") to be "1.2.3"
     expect S.semver_bump("  1.2.3-alpha  ", "  MINOR  ") to be "1.3.0"
@@ -220,7 +236,8 @@ test "bump supports aliases case folding and safe boundaries"
         set rejected to no
         try
             S.semver_bump("1.2.3", bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -229,7 +246,8 @@ test "bump supports aliases case folding and safe boundaries"
         set rejected to no
         try
             S.semver_bump(bad_version, "patch")
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         if is_text(bad_version) and bad_version is "1.2.3-alpha+build" then
@@ -241,21 +259,24 @@ test "bump supports aliases case folding and safe boundaries"
     set rejected to no
     try
         S.semver_bump("9007199254740991.0.0", "major")
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         S.semver_bump("1.9007199254740991.0", "minor")
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         S.semver_bump("1.2.9007199254740991", "patch")
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -278,7 +299,8 @@ test "length identifier and comparator limits hold at the boundary"
     set rejected to no
     try
         S.semver_parse("1.2.3-" + ssp2_repeat("a", 4091))
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -288,7 +310,8 @@ test "length identifier and comparator limits hold at the boundary"
     set rejected to no
     try
         S.semver_satisfies("1.2.3", exact_range + " ")
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -302,7 +325,8 @@ test "length identifier and comparator limits hold at the boundary"
     set rejected to no
     try
         S.semver_satisfies("1.2.3", text.join(push(one_thousand_twenty_four, "1.2.3"), " "))
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -319,14 +343,16 @@ test "length identifier and comparator limits hold at the boundary"
     set rejected to no
     try
         S.semver_parse("1.2.3-" + too_many)
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         S.semver_parse("1.2.3+" + too_many)
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes

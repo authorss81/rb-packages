@@ -71,7 +71,8 @@ test "semver_parse rejects separator and control-byte smuggling"
         set rejected to no
         try
             S.semver_parse(bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -80,21 +81,24 @@ test "semver_parse rejects separator and control-byte smuggling"
         set rejected to no
         try
             S.semver_parse(byte + "1.2.3")
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             S.semver_parse("1.2.3-a" + byte + "b")
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             S.semver_parse("1.2.3+b" + byte)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -106,14 +110,15 @@ test "semver_satisfies rejects adversarial range spellings"
         set rejected to no
         try
             S.semver_satisfies("1.2.3", bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
     end
     expect S.semver_satisfies("1.2.3", ">=v1.2.3") to be yes
     expect S.semver_satisfies("1.2.3", "v1.2.3") to be yes
-    expect S.semver_satisfies("1.2.3", "==1.2.3") to be yes
+    expect S.semver_satisfies_lax("1.2.3", "==1.2.3") to be no
     expect S.semver_satisfies("1.2.3", "~> 1.2.3") to be yes
 end
 test "semver_satisfies and compare agree across a bounded invariant sweep"
@@ -146,7 +151,7 @@ test "semver_satisfies and compare agree across a bounded invariant sweep"
         set iteration to iteration + 1
     end
 end
-test "semver_parse strips repeated version prefixes without changing validation"
+test "semver_parse accepts only single version prefixes and rejects repeats"
     import sys_semver_parse to S
     set equals_parts to []
     set index to 0
@@ -155,16 +160,16 @@ test "semver_parse strips repeated version prefixes without changing validation"
         set index to index + 1
     end
     set many_equals to text.join(equals_parts, "")
-    expect S.semver_parse(many_equals + "1.2.3").text to be "1.2.3"
-    expect S.semver_parse("==v==1.2.3").text to be "1.2.3"
-    expect S.semver_parse("  = = v = = 1.2.3  ").text to be "1.2.3"
     expect S.semver_parse("v 1.2.3").text to be "1.2.3"
     expect S.semver_parse("= v 1.2.3").text to be "1.2.3"
-    for each bad in ["v==v1.2.3", "vv1.2.3", "= = =", "v = v 1.2.3", many_equals]
+    expect S.semver_parse("v=1.2.3").text to be "1.2.3"
+    expect S.semver_parse("=v1.2.3").text to be "1.2.3"
+    for each bad in ["v==v1.2.3", "vv1.2.3", "= = =", "v = v 1.2.3", many_equals, "==v==1.2.3", "  = = v = = 1.2.3  ", many_equals + "1.2.3", "==1.2.3"]
         set rejected to no
         try
             S.semver_parse(bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -172,14 +177,15 @@ test "semver_parse strips repeated version prefixes without changing validation"
 end
 test "semver_satisfies strips repeated range prefixes consistently"
     import sys_semver_parse to S
-    expect S.semver_satisfies("1.2.3", "==v==1.2.3") to be yes
     expect S.semver_satisfies("1.2.3", "=v=1.2.3") to be yes
     expect S.semver_satisfies("1.2.3", "v1.2.3") to be yes
+    expect S.semver_satisfies_lax("1.2.3", "==v==1.2.3") to be no
     for each bad in ["v==v1.2.3", "vv1.2.3", "= = =", "v = v 1.2.3"]
         set rejected to no
         try
             S.semver_satisfies("1.2.3", bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes

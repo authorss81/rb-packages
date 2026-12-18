@@ -2,13 +2,14 @@
 // control-byte range rejection, bump part trimming, and mixed precedence.
 test "semver_parse gives non-empty record text precedence over invalid metadata"
     import sys_semver_parse to S
-    expect S.semver_parse({text: "1.2.3+build.007", major: yes, minor: [], patch: {}, prerelease: [nothing], build: {bad: yes}}).text to be "1.2.3+build.007"
-    expect S.semver_parse({text: "v2.0.0-rc.1", prerelease_text: 9, build_text: no}).text to be "2.0.0-rc.1"
+    expect S.semver_parse_lax({text: "1.2.3+build.007", major: yes, minor: [], patch: {}, prerelease: [nothing], build: {bad: yes}}).text to be "1.2.3+build.007"
+    expect S.semver_parse_lax({text: "v2.0.0-rc.1", prerelease_text: 9, build_text: no}).text to be "2.0.0-rc.1"
     for each bad in [{text: "", major: 1, minor: 2, patch: 3, prerelease: [nothing]}, {text: "", major: 1, minor: 2}, {text: "", major: 1, minor: 2, patch: 3, build_text: 5}]
         set rejected to no
         try
             S.semver_parse(bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -17,7 +18,8 @@ test "semver_parse gives non-empty record text precedence over invalid metadata"
     set rejected to no
     try
         S.semver_parse({major: 1, minor: 2, patch: 3, build: ["ok", nul]})
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -28,18 +30,20 @@ test "semver_compare ranks numeric prerelease below hyphen text and ignores buil
     expect S.semver_compare("1.0.0-0", "1.0.0--") to be -1
     expect S.semver_compare("1.0.0--", "1.0.0-0") to be 1
     expect S.semver_compare("1.0.0-0.alpha+build.9", "1.0.0-0.alpha+zzz") to be 0
-    expect S.semver_compare({text: "1.2.3", major: -1, minor: "bad", patch: nothing}, "1.2.3") to be 0
+    expect S.semver_compare(S.semver_parse_lax({text: "1.2.3", major: -1, minor: "bad", patch: nothing}), "1.2.3") to be 0
     set rejected to no
     try
         S.semver_compare({text: "   "}, "1.2.3")
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         S.semver_compare("1.2.3", {text: "v"})
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -57,7 +61,8 @@ test "semver_satisfies normalizes CRLF separators and rejects control bytes"
         set rejected to no
         try
             S.semver_satisfies("1.2.3", bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -72,12 +77,13 @@ test "semver_bump trims ASCII whitespace and rejects embedded control or space"
     expect S.semver_bump("1.2.3", "\nFeAt\t") to be "1.3.0"
     expect S.semver_bump("1.2.3", "BUGFIX ") to be "1.2.4"
     expect S.semver_bump("9007199254740991.9007199254740991.9007199254740991", "release") to be "9007199254740991.9007199254740991.9007199254740991"
-    expect S.semver_bump({text: "1.2.3", major: yes, minor: nothing, patch: []}, "release") to be "1.2.3"
+    expect S.semver_bump(S.semver_parse_lax({text: "1.2.3", major: yes, minor: nothing, patch: []}), "release") to be "1.2.3"
     for each bad in ["ma jor", "major" + vtab, "patch" + formfeed, "break\nbreak", "fix\tfix"]
         set rejected to no
         try
             S.semver_bump("1.2.3", bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes

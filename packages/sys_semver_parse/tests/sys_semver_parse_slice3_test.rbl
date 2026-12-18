@@ -5,22 +5,32 @@ test "semver_parse uses and validates record text fields"
     expect S.semver_parse({text: "1.2.3"}).text to be "1.2.3"
     expect S.semver_parse({text: "v2.0.0-rc.1+build.7"}).text to be "2.0.0-rc.1+build.7"
     expect S.semver_parse({text: "  =1.2.3  "}).text to be "1.2.3"
-    expect S.semver_parse({text: "1.2.3", major: 9, minor: 9, patch: 9}).text to be "1.2.3"
-    expect S.semver_parse({text: "", major: 1, minor: 2, patch: 3}).text to be "1.2.3"
+    expect S.semver_parse_lax({text: "1.2.3", major: 9, minor: 9, patch: 9}).text to be "1.2.3"
+    set empty_text_rejected to no
+    try
+        S.semver_parse({text: "", major: 1, minor: 2, patch: 3})
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse: version text must not be empty") is not nothing to be yes
+        set empty_text_rejected to yes
+    end
+    expect empty_text_rejected to be yes
+    expect S.semver_parse_lax({text: "", major: 1, minor: 2, patch: 3}).text to be "1.2.3"
     expect S.semver_compare({text: "1.2.3"}, "1.2.3") to be 0
     expect S.semver_compare("2.0.0", {text: "1.2.3"}) to be 1
     for each bad_text in [5, yes, no, {label: "bad"}, [1]]
         set rejected to no
         try
             S.semver_parse({text: bad_text, major: 1, minor: 2, patch: 3})
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             S.semver_compare({text: bad_text, major: 1, minor: 2, patch: 3}, "1.2.3")
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -29,7 +39,8 @@ test "semver_parse uses and validates record text fields"
         set rejected to no
         try
             S.semver_parse({text: malformed_text})
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -43,7 +54,8 @@ test "semver_parse accepts every specification example and rejects near misses"
         set ok to yes
         try
             S.semver_parse(version)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set ok to no
         end
         if ok then
@@ -55,7 +67,8 @@ test "semver_parse accepts every specification example and rejects near misses"
         set rejected to no
         try
             S.semver_parse(bad)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -98,7 +111,8 @@ test "semver_bump rejects unsafe ceilings and sanitizes long unknown parts"
         set rejected to no
         try
             S.semver_bump(max_text + "." + max_text + "." + max_text, part)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -114,6 +128,7 @@ test "semver_bump rejects unsafe ceilings and sanitizes long unknown parts"
     try
         S.semver_bump("1.2.3", long_part)
     catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
         set message to failure.message
     end
@@ -139,7 +154,8 @@ test "semver_parse enforces exact version and metadata ceilings"
     set rejected to no
     try
         S.semver_parse(prefix + over_limit)
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -149,7 +165,8 @@ test "semver_parse enforces exact version and metadata ceilings"
     set rejected to no
     try
         S.semver_parse(build_prefix + build_at_limit + "b")
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -158,7 +175,8 @@ test "semver_parse enforces exact version and metadata ceilings"
     set rejected to no
     try
         S.semver_satisfies("1.2.3", "1.2.3" + range_at_limit + " ")
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes

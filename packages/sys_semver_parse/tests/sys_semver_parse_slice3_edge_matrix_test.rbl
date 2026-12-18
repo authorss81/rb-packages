@@ -60,7 +60,8 @@ test "malformed versions and ranges are rejected"
         set rejected to no
         try
             S.semver_parse(bad_version)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -69,7 +70,8 @@ test "malformed versions and ranges are rejected"
         set rejected to no
         try
             S.semver_satisfies("1.2.3", bad_range)
-        catch error
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -88,6 +90,7 @@ test "diagnostics sanitize and bound attacker controlled fragments"
     try
         S.semver_satisfies("1.2.3", noisy)
     catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
         set message to failure.message
     end
@@ -104,14 +107,16 @@ test "record metadata normalizes values and keeps text precedence"
     set rejected to no
     try
         S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: "bad..", prerelease: ["ok"]})
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         S.semver_parse({major: 1, minor: 2, patch: 3, build_text: "bad..", build: ["ok"]})
-    catch error
+    catch error of Runtime failure
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
         set rejected to yes
     end
     expect rejected to be yes
