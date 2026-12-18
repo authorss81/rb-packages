@@ -104,7 +104,9 @@ test "slice3: Max-Age accepts integer forms and rejects every other shape"
     expect W.parse_set_cookie("a=b; Max-Age=-007").max_age to be "-007"
     expect W.parse_set_cookie("a=b; Max-Age=0000").max_age to be "0000"
     expect W.parse_set_cookie("a=b; Max-Age= 42 ").max_age to be "42"
-    expect W.parse_set_cookie("a=b; Max-Age=999999999999999999999999").max_age to be "999999999999999999999999"
+    expect W.parse_set_cookie("a=b; Max-Age=999999999999999999999999").max_age is nothing to be yes
+    expect W.parse_set_cookie("a=b; Max-Age=9007199254740991").max_age to be "9007199254740991"
+    expect W.parse_set_cookie("a=b; Max-Age=9007199254740992").max_age is nothing to be yes
     expect W.parse_set_cookie("a=b; Max-Age=+42").max_age is nothing to be yes
     expect W.parse_set_cookie("a=b; Max-Age=--42").max_age is nothing to be yes
     expect W.parse_set_cookie("a=b; Max-Age=- 42").max_age is nothing to be yes

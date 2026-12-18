@@ -32,8 +32,10 @@ test "slice3 hardening3: serialize_cookie caps Max-Age length and tokenises bare
         set max_index to max_index + 1
     end
     expect length(max_ok) to be 16384
-    expect W.serialize_cookie("a", "b", {max_age: max_ok}) to be "a=b; Max-Age=" + max_ok
+    expect W.serialize_cookie("a", "b", {max_age: max_ok}) to be "a=b"
     expect W.serialize_cookie("a", "b", {max_age: max_ok + "1"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {max_age: "9007199254740991"}) to be "a=b; Max-Age=9007199254740991"
+    expect W.serialize_cookie("a", "b", {max_age: "9007199254740992"}) to be "a=b"
     expect W.serialize_cookie("a", "b", {attributes: ["Bad Token"]}) to be "a=b; Bad%20Token"
     expect W.serialize_cookie("a", "b", {attributes: ["X:Y"]}) to be "a=b; X%3AY"
     expect W.serialize_cookie("a", "b", {attributes: ["Secure", "X-Bare"]}) to be "a=b; Secure; X-Bare"

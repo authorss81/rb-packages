@@ -97,22 +97,23 @@ test "slice3 audit: exact header length cap accepts 131072 and rejects one more"
     set rejected to W.parse_cookie_header(over)
     expect length(keys(rejected)) to be 0
 end
-test "slice3 audit: parse-derived control bytes are neutralised on reserialization"
+test "slice3 audit: parse-derived control bytes are rejected before reserialization"
     import web_cookie_parse to W
     set parsed to W.parse_set_cookie("a=b; Path=/x\r\nSet-Cookie: evil=1")
     expect parsed.name to be "a"
     expect parsed.value to be "b"
+    expect parsed.path is nothing to be yes
     set header to W.serialize_cookie(parsed)
+    expect header to be "a=b"
     expect contains(header, "\r") to be no
     expect contains(header, "\n") to be no
-    expect contains(header, "%0D%0A") to be yes
     set cookies to W.parse_cookie_header("a=b\r\nSet-Cookie: evil=1")
+    expect length(keys(cookies)) to be 0
     set value to W.get_cookie_value(cookies, "a")
-    expect is_text(value) to be yes
-    set cookie_header to W.serialize_cookie("a", value, {})
-    expect contains(cookie_header, "\r") to be no
-    expect contains(cookie_header, "\n") to be no
-    expect contains(cookie_header, "%0D%0A") to be yes
+    expect value is nothing to be yes
+    set attrs to W.cookie_attributes("a=b; Path=/x\r\nSet-Cookie: evil=1")
+    expect keys(attrs) to be ["a"]
+    expect attrs.path is nothing to be yes
 end
 test "slice3 audit: cookie_attributes treats unlabeled text as attribute-only"
     import web_cookie_parse to W

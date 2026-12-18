@@ -86,22 +86,23 @@ test "slice4 parse_set_cookie: junk list entries and oversized headers fail safe
     expect duplicate.path to be "/one"
 end
 
-test "slice4 cookie_attributes: labeled attribute-only text keeps its first attribute"
+test "slice4 cookie_attributes: labeled Set-Cookie strips cookie pairs and keeps bare flags"
     import web_cookie_parse to W
     set direct to W.cookie_attributes("Set-Cookie: Path=/only; Secure; HttpOnly")
-    expect direct.path to be "/only"
+    expect direct.path is nothing to be yes
     expect direct.secure to be yes
     expect direct.http_only to be yes
-    expect length(keys(direct)) to be 3
+    expect length(keys(direct)) to be 2
     set flag_first to W.cookie_attributes("Set-Cookie: Secure; SameSite=Lax")
     expect flag_first.secure to be yes
     expect flag_first.same_site to be "Lax"
     expect length(keys(flag_first)) to be 2
     set nested to W.cookie_attributes({attributes: "Set-Cookie: Domain=example.com; Partitioned"})
-    expect nested.domain to be "example.com"
+    expect nested.domain is nothing to be yes
     expect nested.partitioned to be yes
+    expect length(keys(nested)) to be 1
     set listed to W.cookie_attributes(["Set-Cookie: Path=/l; Secure", "Set-Cookie: sid=1; Domain=e.com"])
-    expect listed.path to be "/l"
+    expect listed.path is nothing to be yes
     expect listed.secure to be yes
     expect listed.domain to be "e.com"
     expect listed.sid is nothing to be yes
