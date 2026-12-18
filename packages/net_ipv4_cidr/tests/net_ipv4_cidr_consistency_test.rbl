@@ -45,13 +45,13 @@ test "consistency: parse_ip honors a record cidr field"
     expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", cidr: 16, prefix: 24}) to be nothing
 end
 
-test "consistency: malformed cidr fields without a valid prefix stay ignored"
+test "consistency: malformed cidr fields are rejected even with a valid prefix"
     import net_ipv4_cidr
-    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: 24, cidr: "garbage"}).prefix to be 24
-    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: 24, cidr: ""}).prefix to be 24
-    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: 24, cidr: "1.2.3.4/33"}).prefix to be 24
-    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", prefix: 24, cidr: "garbage"}) to be [1, 2, 3, 4]
-    expect net_ipv4_cidr.network_addr({ip: "1.2.3.4", prefix: 24, cidr: "garbage"}) to be "1.2.3.0"
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: 24, cidr: "garbage"}) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: 24, cidr: ""}) to be nothing
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: 24, cidr: "1.2.3.4/33"}) to be nothing
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", prefix: 24, cidr: "garbage"}) to be nothing
+    expect net_ipv4_cidr.network_addr({ip: "1.2.3.4", prefix: 24, cidr: "garbage"}) to be nothing
 end
 
 test "consistency stress: generated cidr fields agree or fail deterministically"

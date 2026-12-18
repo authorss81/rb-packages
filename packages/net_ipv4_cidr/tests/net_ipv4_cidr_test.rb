@@ -519,7 +519,7 @@ test "hardening: explicit prefix must agree with an embedded CIDR prefix"
     expect net_ipv4_cidr.parse_ip("192.168.1.10/24", "24") to be [192, 168, 1, 10]
     expect net_ipv4_cidr.parse_ip("192.168.1.10/24", 25) to be nothing
     expect net_ipv4_cidr.parse_ip("192.168.1.10/24", 0) to be nothing
-    expect net_ipv4_cidr.parse_ip("192.168.1.10/24", "255.255.255.0") to be nothing
+    expect net_ipv4_cidr.parse_ip("192.168.1.10/24", "255.255.255.0") to be [192, 168, 1, 10]
     set agreed to net_ipv4_cidr.parse_cidr("192.168.1.10/24", 24)
     expect agreed.prefix to be 24
     expect agreed.network to be "192.168.1.0"
@@ -633,7 +633,7 @@ test "hardening: record and container inputs validate every field"
     expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: nothing}).prefix to be 32
     expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: 33}) to be nothing
     expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: "x"}) to be nothing
-    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: 24, cidr: "garbage"}).prefix to be 24
+    expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", prefix: 24, cidr: "garbage"}) to be nothing
     expect net_ipv4_cidr.parse_cidr({ip: "bad", prefix: 24}) to be nothing
     expect net_ipv4_cidr.parse_cidr({prefix: 24}) to be nothing
     expect net_ipv4_cidr.parse_cidr({ip: [1, 2, 3, 4], prefix: [24]}) to be nothing

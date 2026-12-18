@@ -8,7 +8,7 @@ test "slice3 extra: parse_ip agrees record cidr with an embedded address suffix"
     expect net_ipv4_cidr.parse_ip({address: "1.2.3.4/255.255.255.0", cidr: "1.2.3.0/23"}) to be nothing
     expect net_ipv4_cidr.parse_ip({address: "1.2.3.4/0.0.0.255", cidr: "1.2.3.0/24"}) to be [1, 2, 3, 4]
     expect net_ipv4_cidr.parse_ip({address: "1.2.3.4/0.0.0.255", cidr: 16}) to be nothing
-    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4/24", cidr: "garbage"}) to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4/24", cidr: "garbage"}) to be nothing
     expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4", cidr: "1.2.3.0/16"}) to be [1, 2, 3, 4]
     expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4/24", cidr: "1.2.3.0/24"}, 24) to be [1, 2, 3, 4]
     expect net_ipv4_cidr.parse_ip({ip: "1.2.3.4/24", cidr: "1.2.3.0/24"}, 16) to be nothing

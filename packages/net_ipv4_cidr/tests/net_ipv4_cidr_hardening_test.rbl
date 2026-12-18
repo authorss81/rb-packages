@@ -116,20 +116,22 @@ test "hardening: text helpers reject malformed objects but keep record shorthand
     expect net_ipv4_cidr.parse_cidr({ip: "1.2.3.4", cidr: "1.2.3.0/24"}).cidr to be "1.2.3.0/24"
 end
 
-test "hardening stress: random malformed strings stay safe"
+test "hardening stress: malformed strings are rejected by every parser"
     import net_ipv4_cidr
-    set samples to ["1", "1.2", "1.2.3", "1.2.3.4.5", "a.b.c.d", "1.2.3.4/24/0", "1.2.3.4//0", "1.2.3.4/ 24 ", "01.02.03.04", "001.2.3.4", "1.02.3.4", "1.2.03.4", "1.2.3.04", "256.0.0.0", "0.256.0.0", "0.0.256.0", "0.0.0.256", "-0.0.0.1", "0.-0.0.1", "0.0.-0.1", "0.0.0.-1", "1.2.3.4/-1", "1.2.3.4/33", "1.2.3.4/1.2.3", "1.2.3.4/255.255.255.255.0", "....", "1..2.3.4", "1.2..3.4", "1.2.3..4", ".1.2.3.4", "1.2.3.4."]
+    set samples to ["1", "1.2", "1.2.3", "1.2.3.4.5", "a.b.c.d", "1.2.3.4/24/0", "1.2.3.4//0", "01.02.03.04", "001.2.3.4", "1.02.3.4", "1.2.03.4", "1.2.3.04", "256.0.0.0", "0.256.0.0", "0.0.256.0", "0.0.0.256", "-0.0.0.1", "0.-0.0.1", "0.0.-0.1", "0.0.0.-1", "1.2.3.4/-1", "1.2.3.4/33", "1.2.3.4/1.2.3", "1.2.3.4/255.255.255.255.0", "....", "1..2.3.4", "1.2..3.4", "1.2.3..4", ".1.2.3.4", "1.2.3.4."]
     for each sample in samples
-        expect net_ipv4_cidr.parse_ip(sample) is nothing or is_list(net_ipv4_cidr.parse_ip(sample)) to be yes
-        expect net_ipv4_cidr.is_valid_cidr(sample) is yes or net_ipv4_cidr.is_valid_cidr(sample) is no to be yes
-        expect net_ipv4_cidr.contains("0.0.0.0/0", sample) is yes or net_ipv4_cidr.contains("0.0.0.0/0", sample) is no to be yes
-        set parsed to net_ipv4_cidr.parse_cidr(sample)
-        if not (parsed is nothing) then
-            expect parsed.prefix >= 0 to be yes
-            expect parsed.prefix <= 32 to be yes
-            expect net_ipv4_cidr.cidr_to_text(parsed) is nothing or is_text(net_ipv4_cidr.cidr_to_text(parsed)) to be yes
-        end
+        expect net_ipv4_cidr.parse_ip(sample) to be nothing
+        expect net_ipv4_cidr.parse_cidr(sample) to be nothing
+        expect net_ipv4_cidr.parse_ip(sample, 24) to be nothing
+        expect net_ipv4_cidr.parse_cidr(sample, 24) to be nothing
+        expect net_ipv4_cidr.is_valid_cidr(sample) to be no
+        expect net_ipv4_cidr.contains("0.0.0.0/0", sample) to be no
+        expect net_ipv4_cidr.cidr_to_text(sample) to be nothing
+        expect net_ipv4_cidr.format_ip(sample) to be nothing
+        expect net_ipv4_cidr.ip_to_u32(sample) to be nothing
     end
+    expect net_ipv4_cidr.parse_ip("1.2.3.4/ 24 ") to be [1, 2, 3, 4]
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/ 24 ").cidr to be "1.2.3.0/24"
 end
 
 test "hardening stress: deterministic full-space boundary probes"

@@ -158,7 +158,9 @@ blocks, and a separate prefix field is honored for `cidr`-only records such as
 field and a valid `cidr` field must have the CIDR prefix agree with any record
 prefix or explicit prefix argument; a conflict returns `nothing`. Control
 characters and non-ASCII digits are rejected rather than interpreted as
-separators or numbers.
+separators or numbers. Numeric inputs whose magnitude exceeds `2^53` are
+rejected before integral, mask, or prefix checks, so precision loss and
+non-finite values cannot leak into address or subnet arithmetic.
 
 ## Tests
 
@@ -181,6 +183,7 @@ rb test tests/net_ipv4_cidr_slice3_final_edge_test.rbl
 rb test tests/net_ipv4_cidr_slice3_new_edges_test.rbl
 rb test tests/net_ipv4_cidr_slice3_gap_test.rbl
 rb test tests/net_ipv4_cidr_slice3_uncovered_edges_test.rbl
+rb test tests/net_ipv4_cidr_slice3_overflow_test.rbl
 ```
 
 ## Attribution

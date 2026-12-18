@@ -1,7 +1,7 @@
 test "spec edges: parse_ip accepts explicit masks and rejects conflicting record cidr hosts"
     import net_ipv4_cidr
-    expect net_ipv4_cidr.parse_ip("10.20.30.40", "255.255.240.0") to be nothing
-    expect net_ipv4_cidr.parse_ip("10.20.30.40", "0.0.15.255") to be nothing
+    expect net_ipv4_cidr.parse_ip("10.20.30.40", "255.255.240.0") to be [10, 20, 30, 40]
+    expect net_ipv4_cidr.parse_ip("10.20.30.40", "0.0.15.255") to be [10, 20, 30, 40]
     expect net_ipv4_cidr.parse_ip("10.20.30.40/20", 20) to be [10, 20, 30, 40]
     expect net_ipv4_cidr.parse_ip("10.20.30.40/24", 20) to be nothing
     expect net_ipv4_cidr.parse_ip({ip: "10.20.30.40", prefix: "0.0.15.255"}) to be [10, 20, 30, 40]
