@@ -13,10 +13,12 @@
 //   try_parse_cidr(value, prefix)       parse a CIDR block or return nothing
 //   parse_cidr_result(value, prefix)    structured ok/error record
 //   contains(block, address, prefix)    whole-block or address membership
+//   contains_result(...)                tri-state containment query with ok/code
 //   network_addr(value, prefix)         first address text or nothing
 //   broadcast_addr(value, prefix)       last address text or nothing
 //   prefix_mask(value, family)          contiguous mask text or nothing
 //   overlaps(left, right, ...)          whether two blocks share addresses
+//   overlaps_result(...)                tri-state overlap query with ok/code
 //
 // RFC 791, RFC 4291, RFC 4632, RFC 5952. Behaviour is modelled on Python
 // ipaddress (PSF-2.0), Go net/netip (BSD-3-Clause), and Rust ipnet
@@ -36,6 +38,16 @@ module sys_ipnet
         give back nothing
     end
 
+    to _si_text_contains(value, needle)
+        if not is_text(value) or not is_text(needle) then
+            give back no
+        end
+        if text.index_of(value, needle) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
     to _si_error(code, detail, family)
         give back {ok: no, code: code, error_code: code, error: detail, detail: detail, family: family}
     end
@@ -45,6 +57,12 @@ module sys_ipnet
     end
 
     to _si_valid_block_bytes(value, expected)
+        if not _si_is_whole(expected) then
+            give back no
+        end
+        if expected < 0 or expected > 64 then
+            give back no
+        end
         if not is_list(value) then
             give back no
         end
@@ -72,6 +90,10 @@ module sys_ipnet
     // field lookups never reallocate the whole key/value set. Oversized
     // records are rejected rather than scanned, bounding attacker-controlled
     // record cardinality.
+    // Values are paired with names by an authoritative name lookup rather than
+    // by position, so a runtime that orders keys() and values() differently can
+    // never mis-pair a field with a neighbour's value. Duplicate or unreadable
+    // field names are rejected instead of silently collapsing to one entry.
     to _si_snapshot(record)
         if not is_record(record) then
             give back nothing
@@ -80,7 +102,34 @@ module sys_ipnet
         if length(si_snap_names) > SI_MAX_RECORD_FIELDS then
             give back nothing
         end
-        give back {names: si_snap_names, values: values(record)}
+        set si_snap_values to []
+        set si_snap_index to 0
+        while si_snap_index < length(si_snap_names)
+            set si_snap_name to si_snap_names[si_snap_index]
+            if not is_text(si_snap_name) then
+                give back nothing
+            end
+            set si_snap_dup_index to si_snap_index + 1
+            while si_snap_dup_index < length(si_snap_names)
+                if si_snap_names[si_snap_dup_index] is si_snap_name then
+                    give back nothing
+                end
+                set si_snap_dup_index to si_snap_dup_index + 1
+            end
+            set si_snap_value to nothing
+            set si_snap_readable to yes
+            try
+                set si_snap_value to collections.field(record, si_snap_name)
+            catch si_snap_problem
+                set si_snap_readable to no
+            end
+            if not si_snap_readable then
+                give back nothing
+            end
+            set si_snap_values to push(si_snap_values, si_snap_value)
+            set si_snap_index to si_snap_index + 1
+        end
+        give back {names: si_snap_names, values: si_snap_values}
     end
 
     to _si_snapshot_has(snapshot, name)
@@ -115,20 +164,11 @@ module sys_ipnet
         give back _si_snapshot_field(_si_snapshot(record), name, fallback)
     end
 
-    to _si_field_any(record, names, fallback)
-        set si_fa_index to 0
-        while si_fa_index < length(names)
-            set si_fa_value to _si_field(record, names[si_fa_index], nothing)
-            if si_fa_value is not nothing then
-                give back si_fa_value
-            end
-            set si_fa_index to si_fa_index + 1
-        end
-        give back fallback
-    end
-
     to _si_is_ws(character)
-        if character is "" then
+        if not is_text(character) then
+            give back no
+        end
+        if length(character) is not 1 then
             give back no
         end
         if text.index_of(" \t\n\r", character) is nothing then
@@ -138,6 +178,10 @@ module sys_ipnet
     end
 
     to _si_trim(value)
+        if not is_text(value) then
+            _si_fail("invalid_argument", "trim value must be text")
+            give back nothing
+        end
         set si_t_start to 0
         set si_t_end to length(value)
         while si_t_start < si_t_end
@@ -245,8 +289,10 @@ module sys_ipnet
                     else if not _si_deep_equal(si_sa_first, si_sa_value) then
                         set si_sa_same_text to no
                         if is_text(si_sa_first) and is_text(si_sa_value) then
-                            if _si_trim(si_sa_first) is _si_trim(si_sa_value) then
-                                set si_sa_same_text to yes
+                            if length(si_sa_first) <= SI_MAX_RAW and length(si_sa_value) <= SI_MAX_RAW then
+                                if _si_trim(si_sa_first) is _si_trim(si_sa_value) then
+                                    set si_sa_same_text to yes
+                                end
                             end
                         end
                         if not si_sa_same_text then
@@ -436,7 +482,7 @@ module sys_ipnet
             end
             give back _si_ok_bytes(si_pg_groups)
         end
-        if contains(body, ":::") then
+        if _si_text_contains(body, ":::") then
             give back _si_error("multiple_compression", "'::' must be exactly two colons and may appear only once", SI_IPV6)
         end
         set si_pg_right_text to text.slice(body, si_pg_double + 2, length(body) - si_pg_double - 2)
@@ -489,14 +535,14 @@ module sys_ipnet
         if text.index_of(si_p6_text, "/") is not nothing then
             give back _si_error("unexpected_prefix", "an address parser received CIDR text", SI_IPV6)
         end
-        if contains(si_p6_text, "%") then
+        if _si_text_contains(si_p6_text, "%") then
             give back _si_error("zone_id", "IPv6 zone identifiers are not supported", SI_IPV6)
         end
-        if contains(si_p6_text, " ") or contains(si_p6_text, "\t") or contains(si_p6_text, "\n") or contains(si_p6_text, "\r") then
+        if _si_text_contains(si_p6_text, " ") or _si_text_contains(si_p6_text, "\t") or _si_text_contains(si_p6_text, "\n") or _si_text_contains(si_p6_text, "\r") then
             give back _si_error("invalid_character", "whitespace inside an IPv6 address is not allowed", SI_IPV6)
         end
         set si_p6_body to si_p6_text
-        if contains(si_p6_body, ".") then
+        if _si_text_contains(si_p6_body, ".") then
             set si_p6_last_colon to text.last_index_of(si_p6_body, ":")
             if si_p6_last_colon is nothing then
                 give back _si_error("invalid_ipv4", "an embedded IPv4 address requires an IPv6 prefix", SI_IPV6)
@@ -547,7 +593,7 @@ module sys_ipnet
             end
             if si_pr_dec_len > SI_MAX_PREFIX_TEXT then
                 set si_pr_dec_sample to text.slice(si_pr_dec_text, 0, SI_MAX_PREFIX_TEXT)
-                if contains(si_pr_dec_sample, ".") then
+                if text.index_of(si_pr_dec_text, ".") is not nothing then
                     give back _si_error("prefix_invalid", label + " must be a whole decimal integer", si_pr_family)
                 end
                 give back _si_error("prefix_out_of_range", label + " " + si_pr_dec_sample + "... is out of range for " + si_pr_family, si_pr_family)
@@ -578,6 +624,9 @@ module sys_ipnet
         else if is_number(value) then
             set si_pr_number to value
         else if is_text(value) then
+            if length(value) > SI_MAX_RAW then
+                give back _si_error("prefix_invalid", label + " must be a decimal integer", si_pr_family)
+            end
             set si_pr_text to _si_trim(value)
             set si_pr_len to length(si_pr_text)
             if si_pr_len < 1 then
@@ -624,7 +673,7 @@ module sys_ipnet
         if length(si_ptb_text) is 0 then
             give back _si_error("empty_address", "address or CIDR text must not be empty", nothing)
         end
-        if contains(si_ptb_text, " ") or contains(si_ptb_text, "\t") or contains(si_ptb_text, "\n") or contains(si_ptb_text, "\r") then
+        if _si_text_contains(si_ptb_text, " ") or _si_text_contains(si_ptb_text, "\t") or _si_text_contains(si_ptb_text, "\n") or _si_text_contains(si_ptb_text, "\r") then
             give back _si_error("invalid_character", "whitespace inside an address or CIDR value is not allowed", nothing)
         end
         set si_ptb_slash to text.index_of(si_ptb_text, "/")
@@ -645,7 +694,7 @@ module sys_ipnet
                 give back _si_error("empty_prefix", "CIDR prefix part must not be empty", nothing)
             end
         end
-        if contains(si_ptb_address_text, ":") then
+        if _si_text_contains(si_ptb_address_text, ":") then
             set si_ptb_family to SI_IPV6
         end
         if si_ptb_family is SI_IPV6 then
@@ -684,53 +733,65 @@ module sys_ipnet
         give back {ok: yes, block: _si_build(si_ptb_address_result, si_ptb_family, si_ptb_chosen)}
     end
 
-    to _si_text_matches_block(value, block, is_network)
-        if not is_text(value) then
-            give back yes
-        end
-        set si_tmb_result to _si_parse_text_block(value, block.prefix)
-        if not si_tmb_result.ok then
+    to _si_prefix_field_matches(actual, expected, block_width)
+        if not is_text(actual) or not is_number(expected) then
             give back no
         end
-        set si_tmb_other to si_tmb_result.block
-        if si_tmb_other.family is not block.family then
+        set si_pfm_result to _si_prefix_result(actual, block_width, "prefix")
+        if not si_pfm_result.ok then
             give back no
         end
-        if si_tmb_other.prefix is not block.prefix then
-            give back no
-        end
-        if is_network is yes then
-            if si_tmb_other.network is not block.network then
-                give back no
-            end
-            if si_tmb_other.broadcast is not block.broadcast then
-                give back no
-            end
-            give back yes
-        end
-        if si_tmb_other.address is not block.address then
-            give back no
-        end
-        if si_tmb_other.network is not block.network then
-            give back no
-        end
-        if si_tmb_other.broadcast is not block.broadcast then
-            give back no
-        end
-        give back yes
-    end
-
-    to _si_is_block_record(record)
-        if _si_field(record, "kind", nothing) is "sys_ipnet.cidr" then
-            give back yes
-        end
-        if _si_has_field(record, "network_bytes") or _si_has_field(record, "broadcast_bytes") or _si_has_field(record, "mask_bytes") then
+        if si_pfm_result.value is expected then
             give back yes
         end
         give back no
     end
 
-    to _si_validate_block_snapshot(snapshot, block)
+    to _si_block_field_matches(name, actual, expected, block, nested_next)
+        if _si_deep_equal(actual, expected) then
+            give back yes
+        end
+        if is_text(actual) and is_text(expected) then
+            if length(actual) <= SI_MAX_RAW and length(expected) <= SI_MAX_RAW then
+                if _si_trim(actual) is _si_trim(expected) then
+                    give back yes
+                end
+            end
+        end
+        if name is "prefix" or name is "prefix_len" or name is "prefix_length" or name is "bits" then
+            if _si_prefix_field_matches(actual, expected, block.width) then
+                give back yes
+            end
+        end
+        set si_bfm_nested_ok to no
+        set si_bfm_is_host_alias to text.index_of("|address|ip|addr|host|text|", "|" + name + "|") is not nothing
+        set si_bfm_is_net_alias to text.index_of("|network|network_addr|first|", "|" + name + "|") is not nothing
+        if (is_record(actual) or is_list(actual)) and nested_next is not nothing then
+            if (si_bfm_is_host_alias or si_bfm_is_net_alias) and _si_deep_equal(actual, nested_next) then
+                set si_bfm_nested_ok to yes
+            end
+        else if is_text(actual) and (si_bfm_is_host_alias or si_bfm_is_net_alias) then
+            if text.index_of(actual, "/") is not nothing then
+                set si_bfm_text_block to _si_parse_text_block(actual, block.prefix)
+                if si_bfm_text_block.ok then
+                    set si_bfm_parsed to si_bfm_text_block.block
+                    if si_bfm_parsed.family is block.family and si_bfm_parsed.prefix is block.prefix and si_bfm_parsed.network is block.network and si_bfm_parsed.broadcast is block.broadcast then
+                        if si_bfm_is_host_alias and si_bfm_parsed.address is expected then
+                            set si_bfm_nested_ok to yes
+                        else if si_bfm_is_net_alias and si_bfm_parsed.network is expected then
+                            set si_bfm_nested_ok to yes
+                        end
+                    end
+                end
+            end
+        end
+        if si_bfm_nested_ok then
+            give back yes
+        end
+        give back no
+    end
+
+    to _si_validate_block_snapshot_with_next(snapshot, block, nested_next)
         set si_vbs_block_snapshot to _si_snapshot(block)
         if snapshot is nothing or si_vbs_block_snapshot is nothing then
             give back _si_error("invalid_record", "record could not be validated", block.family)
@@ -740,16 +801,16 @@ module sys_ipnet
             if _si_snapshot_has(snapshot, si_vbs_name) then
                 set si_vbs_actual to _si_snapshot_field(snapshot, si_vbs_name, nothing)
                 set si_vbs_expected to _si_snapshot_field(si_vbs_block_snapshot, si_vbs_name, nothing)
-                if not _si_deep_equal(si_vbs_actual, si_vbs_expected) then
-                    if (is_record(si_vbs_actual) or is_list(si_vbs_actual)) and text.index_of("|address|ip|addr|host|text|network|network_addr|first|", "|" + si_vbs_name + "|") is not nothing then
-                        // A nested wrapper carries its own value and is validated on its own level.
-                    else
-                        give back _si_error("invalid_record", "record field " + si_vbs_name + " is inconsistent with its canonical CIDR value", block.family)
-                    end
+                if not _si_block_field_matches(si_vbs_name, si_vbs_actual, si_vbs_expected, block, nested_next) then
+                    give back _si_error("invalid_record", "record field " + si_vbs_name + " is inconsistent with its canonical CIDR value", block.family)
                 end
             end
         end
         give back nothing
+    end
+
+    to _si_validate_block_snapshot(snapshot, block)
+        give back _si_validate_block_snapshot_with_next(snapshot, block, nothing)
     end
 
     to _si_validate_block_record(record, block)
@@ -761,11 +822,15 @@ module sys_ipnet
         set si_r_prefix_values to []
         set si_r_cidr_values to []
         set si_r_records to []
+        set si_r_nexts to []
         set si_r_depth to 0
         while is_record(si_r_source) and si_r_depth < 16
             set si_r_snapshot to _si_snapshot(si_r_source)
             if si_r_snapshot is nothing then
-                give back _si_error("record_too_large", "record must not contain more than " + to_text(SI_MAX_RECORD_FIELDS) + " fields", nothing)
+                if length(keys(si_r_source)) > SI_MAX_RECORD_FIELDS then
+                    give back _si_error("record_too_large", "record must not contain more than " + to_text(SI_MAX_RECORD_FIELDS) + " fields", nothing)
+                end
+                give back _si_error("invalid_record", "record fields could not be paired with their values", nothing)
             end
             set si_r_records to push(si_r_records, si_r_snapshot)
             for each si_r_pname in ["prefix", "prefix_len", "prefix_length", "bits"]
@@ -802,6 +867,7 @@ module sys_ipnet
             if si_r_next is nothing then
                 give back _si_error("invalid_record", "record does not contain an address or CIDR field", nothing)
             end
+            set si_r_nexts to push(si_r_nexts, si_r_next)
             set si_r_source to si_r_next
             set si_r_depth to si_r_depth + 1
         end
@@ -827,7 +893,7 @@ module sys_ipnet
         if length(si_r_text) is 0 then
             give back _si_error("empty_address", "address or CIDR text must not be empty", nothing)
         end
-        if contains(si_r_text, " ") or contains(si_r_text, "\t") or contains(si_r_text, "\n") or contains(si_r_text, "\r") then
+        if _si_text_contains(si_r_text, " ") or _si_text_contains(si_r_text, "\t") or _si_text_contains(si_r_text, "\n") or _si_text_contains(si_r_text, "\r") then
             give back _si_error("invalid_character", "whitespace inside an address or CIDR value is not allowed", nothing)
         end
         set si_r_slash to text.index_of(si_r_text, "/")
@@ -848,7 +914,7 @@ module sys_ipnet
                 give back _si_error("empty_prefix", "CIDR prefix part must not be empty", nothing)
             end
         end
-        if contains(si_r_address_text, ":") then
+        if _si_text_contains(si_r_address_text, ":") then
             set si_r_family to SI_IPV6
         end
         if si_r_family is SI_IPV6 then
@@ -940,11 +1006,13 @@ module sys_ipnet
                 give back _si_error("record_conflict", "record cidr range conflicts with its address", si_r_family)
             end
         end
-        for each si_r_record in si_r_records
-            set si_r_record_error to _si_validate_block_snapshot(si_r_record, si_r_block)
+        set si_r_validate_index to 0
+        while si_r_validate_index < length(si_r_records)
+            set si_r_record_error to _si_validate_block_snapshot_with_next(si_r_records[si_r_validate_index], si_r_block, si_r_nexts[si_r_validate_index])
             if si_r_record_error is not nothing then
                 give back si_r_record_error
             end
+            set si_r_validate_index to si_r_validate_index + 1
         end
         give back {ok: yes, block: si_r_block}
     end
@@ -980,10 +1048,23 @@ module sys_ipnet
             set si_b_canonical to yes
         end
         set si_b_size to _si_size_text(si_b_width, prefix)
-        set si_b_octets to si_b_bytes
+        // `octets` is a documented independent copy: sharing the `bytes` (or
+        // `groups`) list object would let a caller that mutates one field
+        // silently desynchronize the other.
+        set si_b_octets to []
+        set si_b_octet_index to 0
+        while si_b_octet_index < length(si_b_bytes)
+            set si_b_octets to push(si_b_octets, si_b_bytes[si_b_octet_index])
+            set si_b_octet_index to si_b_octet_index + 1
+        end
         set si_b_version to 4
         if family is SI_IPV6 then
-            set si_b_octets to si_b_groups
+            set si_b_octets to []
+            set si_b_octet_index to 0
+            while si_b_octet_index < length(si_b_groups)
+                set si_b_octets to push(si_b_octets, si_b_groups[si_b_octet_index])
+                set si_b_octet_index to si_b_octet_index + 1
+            end
             set si_b_version to 6
         end
         give back {
@@ -1112,6 +1193,19 @@ module sys_ipnet
     end
 
     to _si_host_mask_bytes(mask)
+        if not is_list(mask) then
+            _si_fail("invalid_argument", "mask bytes must be a list of 4 or 16 bytes")
+            give back nothing
+        end
+        set si_hmb_len to length(mask)
+        if si_hmb_len is not 4 and si_hmb_len is not 16 then
+            _si_fail("invalid_argument", "mask bytes must be a list of 4 or 16 bytes")
+            give back nothing
+        end
+        if not _si_valid_block_bytes(mask, si_hmb_len) then
+            _si_fail("invalid_argument", "mask bytes must contain whole numbers from 0 to 255")
+            give back nothing
+        end
         set si_hmb_bytes to []
         for each si_hmb_byte in mask
             set si_hmb_bytes to push(si_hmb_bytes, 255 - si_hmb_byte)
@@ -1281,6 +1375,15 @@ module sys_ipnet
 
     to _si_bytes_compare(left, right)
         if not is_list(left) or not is_list(right) then
+            _si_fail("invalid_argument", "byte comparison operands must be lists of bytes")
+            give back 0
+        end
+        if length(left) > 16 or length(right) > 16 then
+            _si_fail("invalid_argument", "byte comparison operands must contain at most 16 bytes")
+            give back 0
+        end
+        if not _si_valid_block_bytes(left, length(left)) or not _si_valid_block_bytes(right, length(right)) then
+            _si_fail("invalid_argument", "byte comparison operands must contain whole numbers from 0 to 255")
             give back 0
         end
         set si_bc_index to 0
@@ -1411,27 +1514,12 @@ module sys_ipnet
         end
         set si_hep_source to value
         set si_hep_depth to 0
-        while si_hep_depth < 16
-            if is_text(si_hep_source) then
-                if text.index_of(si_hep_source, "/") is not nothing then
-                    give back yes
-                end
-                give back no
-            end
-            if is_list(si_hep_source) then
-                if length(si_hep_source) is 2 and si_hep_source[1] is not nothing then
-                    give back yes
-                end
-                give back no
-            end
-            if not is_record(si_hep_source) then
-                give back no
-            end
+        while is_record(si_hep_source) and si_hep_depth < 16
             set si_hep_snapshot to _si_snapshot(si_hep_source)
             if si_hep_snapshot is nothing then
                 give back no
             end
-            for each si_hep_pname in ["prefix", "prefix_len", "prefix_length", "bits", "cidr"]
+            for each si_hep_pname in ["prefix", "prefix_len", "prefix_length", "bits"]
                 if _si_snapshot_has(si_hep_snapshot, si_hep_pname) then
                     if _si_snapshot_field(si_hep_snapshot, si_hep_pname, nothing) is not nothing then
                         give back yes
@@ -1439,9 +1527,22 @@ module sys_ipnet
                 end
             end
             set si_hep_next to nothing
-            for each si_hep_aname in ["address", "ip", "addr", "host", "text", "network", "network_addr", "first"]
+            if _si_snapshot_has(si_hep_snapshot, "cidr") then
+                set si_hep_cidr to _si_snapshot_field(si_hep_snapshot, "cidr", nothing)
+                if si_hep_cidr is not nothing then
+                    give back yes
+                end
+            end
+            for each si_hep_aname in ["address", "ip", "addr", "host", "text"]
                 if si_hep_next is nothing and _si_snapshot_has(si_hep_snapshot, si_hep_aname) then
                     set si_hep_next to _si_snapshot_field(si_hep_snapshot, si_hep_aname, nothing)
+                end
+            end
+            if si_hep_next is nothing then
+                for each si_hep_aname in ["network", "network_addr", "first"]
+                    if si_hep_next is nothing and _si_snapshot_has(si_hep_snapshot, si_hep_aname) then
+                        set si_hep_next to _si_snapshot_field(si_hep_snapshot, si_hep_aname, nothing)
+                    end
                 end
             end
             if si_hep_next is nothing then
@@ -1449,6 +1550,23 @@ module sys_ipnet
             end
             set si_hep_source to si_hep_next
             set si_hep_depth to si_hep_depth + 1
+        end
+        if is_text(si_hep_source) then
+            if text.index_of(si_hep_source, "/") is not nothing then
+                give back yes
+            end
+            give back no
+        end
+        if is_list(si_hep_source) then
+            if length(si_hep_source) is 2 then
+                if si_hep_source[1] is not nothing then
+                    give back yes
+                end
+                if is_text(si_hep_source[0]) and text.index_of(si_hep_source[0], "/") is not nothing then
+                    give back yes
+                end
+            end
+            give back no
         end
         give back no
     end
@@ -1470,38 +1588,39 @@ module sys_ipnet
         give back si_pcs_result.block
     end
 
-    to _si_as_block(value, prefix)
-        if is_record(value) then
-            if _si_field(value, "kind", nothing) is "sys_ipnet.cidr" then
-                set si_ab_result to _si_resolve(value, prefix)
-                if not si_ab_result.ok then
-                    give back nothing
-                end
-                give back si_ab_result.block
-            end
+    // Tri-state query helpers: `ok` distinguishes a definite yes/no answer
+    // from malformed, oversized, or conflicting input. The boolean wrappers
+    // below stay fail-closed (they return no) but callers that must not treat
+    // an error as a negative answer can inspect `code` here instead.
+    to contains_result(block, address, prefix)
+        set si_cr_outer_result to _si_resolve(block, prefix)
+        if not si_cr_outer_result.ok then
+            give back {ok: no, value: no, code: si_cr_outer_result.code, error_code: si_cr_outer_result.code, detail: si_cr_outer_result.detail}
         end
-        give back try_parse_cidr(value, prefix)
+        set si_cr_inner_result to _si_resolve(address, nothing)
+        if not si_cr_inner_result.ok then
+            give back {ok: no, value: no, code: si_cr_inner_result.code, error_code: si_cr_inner_result.code, detail: si_cr_inner_result.detail}
+        end
+        set si_cr_outer to si_cr_outer_result.block
+        set si_cr_inner to si_cr_inner_result.block
+        if si_cr_outer.family is not si_cr_inner.family then
+            give back {ok: yes, value: no}
+        end
+        if _si_bytes_compare(si_cr_inner.network_bytes, si_cr_outer.network_bytes) < 0 then
+            give back {ok: yes, value: no}
+        end
+        if _si_bytes_compare(si_cr_inner.broadcast_bytes, si_cr_outer.broadcast_bytes) > 0 then
+            give back {ok: yes, value: no}
+        end
+        give back {ok: yes, value: yes}
     end
 
     to _si_contains_impl(block, address, prefix)
-        set si_c_outer to _si_as_block(block, prefix)
-        if si_c_outer is nothing then
+        set si_c_result to contains_result(block, address, prefix)
+        if not si_c_result.ok then
             give back no
         end
-        set si_c_inner to _si_as_block(address, nothing)
-        if si_c_inner is nothing then
-            give back no
-        end
-        if si_c_outer.family is not si_c_inner.family then
-            give back no
-        end
-        if _si_bytes_compare(si_c_inner.network_bytes, si_c_outer.network_bytes) < 0 then
-            give back no
-        end
-        if _si_bytes_compare(si_c_inner.broadcast_bytes, si_c_outer.broadcast_bytes) > 0 then
-            give back no
-        end
-        give back yes
+        give back si_c_result.value
     end
 
     to contains(block, address, prefix)
@@ -1512,25 +1631,35 @@ module sys_ipnet
         give back _si_contains_impl(block, address, prefix)
     end
 
+    to overlaps_result(left, right, left_prefix, right_prefix)
+        set si_or_left_result to _si_resolve(left, left_prefix)
+        if not si_or_left_result.ok then
+            give back {ok: no, value: no, code: si_or_left_result.code, error_code: si_or_left_result.code, detail: si_or_left_result.detail}
+        end
+        set si_or_right_result to _si_resolve(right, right_prefix)
+        if not si_or_right_result.ok then
+            give back {ok: no, value: no, code: si_or_right_result.code, error_code: si_or_right_result.code, detail: si_or_right_result.detail}
+        end
+        set si_or_left to si_or_left_result.block
+        set si_or_right to si_or_right_result.block
+        if si_or_left.family is not si_or_right.family then
+            give back {ok: yes, value: no}
+        end
+        if _si_bytes_compare(si_or_left.broadcast_bytes, si_or_right.network_bytes) < 0 then
+            give back {ok: yes, value: no}
+        end
+        if _si_bytes_compare(si_or_right.broadcast_bytes, si_or_left.network_bytes) < 0 then
+            give back {ok: yes, value: no}
+        end
+        give back {ok: yes, value: yes}
+    end
+
     to overlaps(left, right, left_prefix, right_prefix)
-        set si_o_left to _si_as_block(left, left_prefix)
-        if si_o_left is nothing then
+        set si_o_result to overlaps_result(left, right, left_prefix, right_prefix)
+        if not si_o_result.ok then
             give back no
         end
-        set si_o_right to _si_as_block(right, right_prefix)
-        if si_o_right is nothing then
-            give back no
-        end
-        if si_o_left.family is not si_o_right.family then
-            give back no
-        end
-        if _si_bytes_compare(si_o_left.broadcast_bytes, si_o_right.network_bytes) < 0 then
-            give back no
-        end
-        if _si_bytes_compare(si_o_right.broadcast_bytes, si_o_left.network_bytes) < 0 then
-            give back no
-        end
-        give back yes
+        give back si_o_result.value
     end
 
     to network_addr(value, prefix)
@@ -1563,6 +1692,9 @@ module sys_ipnet
             give back 0
         end
         if is_text(family) then
+            if length(family) > 16 then
+                give back 0
+            end
             set si_fw_text to lowercase(_si_trim(family))
             if si_fw_text is "ipv6" or si_fw_text is "inet6" or si_fw_text is "6" or si_fw_text is "128" then
                 give back 128
@@ -1574,17 +1706,62 @@ module sys_ipnet
         give back 0
     end
 
-    to _si_prefix_mask_record_only(record)
-        set si_pmo_names to keys(record)
-        if length(si_pmo_names) > SI_MAX_RECORD_FIELDS then
+    to _si_prefix_mask_snapshot_record_only(snapshot)
+        if snapshot is nothing then
             give back no
         end
-        for each si_pmo_name in si_pmo_names
-            if si_pmo_name is not "prefix" and si_pmo_name is not "prefix_len" and si_pmo_name is not "prefix_length" and si_pmo_name is not "bits" and si_pmo_name is not "family" then
+        if length(snapshot.names) > SI_MAX_RECORD_FIELDS then
+            give back no
+        end
+        for each si_pms_name in snapshot.names
+            if not is_text(si_pms_name) then
+                give back no
+            end
+            if si_pms_name is not "prefix" and si_pms_name is not "prefix_len" and si_pms_name is not "prefix_length" and si_pms_name is not "bits" and si_pms_name is not "family" then
                 give back no
             end
         end
         give back yes
+    end
+
+    to _si_prefix_mask_record_only(record)
+        if not is_record(record) then
+            give back no
+        end
+        give back _si_prefix_mask_snapshot_record_only(_si_snapshot(record))
+    end
+
+    to _si_prefix_mask_record_snapshot_result(snapshot)
+        set si_pmr_prefix_raws to []
+        for each si_pmr_pname in ["prefix", "prefix_len", "prefix_length", "bits"]
+            if _si_snapshot_has(snapshot, si_pmr_pname) then
+                set si_pmr_pval to _si_snapshot_field(snapshot, si_pmr_pname, nothing)
+                if si_pmr_pval is nothing then
+                    give back _si_error("invalid_record", "record field " + si_pmr_pname + " must not be nothing", nothing)
+                end
+                set si_pmr_prefix_raws to push(si_pmr_prefix_raws, si_pmr_pval)
+            end
+        end
+        if length(si_pmr_prefix_raws) < 1 then
+            give back _si_error("invalid_record", "record does not contain a prefix field", nothing)
+        end
+        set si_pmr_block_family to nothing
+        if _si_snapshot_has(snapshot, "family") then
+            set si_pmr_record_family to _si_snapshot_field(snapshot, "family", nothing)
+            if si_pmr_record_family is nothing then
+                give back _si_error("invalid_record", "record field family must not be nothing", nothing)
+            end
+            set si_pmr_record_width to _si_family_width(si_pmr_record_family)
+            if si_pmr_record_width is 0 then
+                give back _si_error("invalid_record", "record field family is invalid", nothing)
+            end
+            if si_pmr_record_width is 128 then
+                set si_pmr_block_family to SI_IPV6
+            else
+                set si_pmr_block_family to SI_IPV4
+            end
+        end
+        give back {ok: yes, prefix: si_pmr_prefix_raws[0], prefix_raws: si_pmr_prefix_raws, block_family: si_pmr_block_family}
     end
 
     to prefix_mask(value, family)
@@ -1601,33 +1778,18 @@ module sys_ipnet
             set si_pm_has_family to yes
         end
         if is_record(value) then
-            if _si_prefix_mask_record_only(value) then
-                for each si_pm_pname in ["prefix", "prefix_len", "prefix_length", "bits"]
-                    if _si_has_field(value, si_pm_pname) then
-                        set si_pm_pval to _si_field(value, si_pm_pname, nothing)
-                        if si_pm_pval is not nothing then
-                            set si_pm_prefix_raws to push(si_pm_prefix_raws, si_pm_pval)
-                        end
-                    end
-                end
-                if length(si_pm_prefix_raws) < 1 then
+            set si_pm_record_snapshot to _si_snapshot(value)
+            if si_pm_record_snapshot is nothing then
+                give back nothing
+            end
+            if _si_prefix_mask_snapshot_record_only(si_pm_record_snapshot) then
+                set si_pm_record_result to _si_prefix_mask_record_snapshot_result(si_pm_record_snapshot)
+                if not si_pm_record_result.ok then
                     give back nothing
                 end
-                set si_pm_prefix to si_pm_prefix_raws[0]
-                if _si_has_field(value, "family") then
-                    set si_pm_record_family to _si_field(value, "family", nothing)
-                    if si_pm_record_family is not nothing then
-                        set si_pm_record_width to _si_family_width(si_pm_record_family)
-                        if si_pm_record_width is 0 then
-                            give back nothing
-                        end
-                        if si_pm_record_width is 128 then
-                            set si_pm_block_family to SI_IPV6
-                        else
-                            set si_pm_block_family to SI_IPV4
-                        end
-                    end
-                end
+                set si_pm_prefix to si_pm_record_result.prefix
+                set si_pm_block_family to si_pm_record_result.block_family
+                set si_pm_prefix_raws to si_pm_record_result.prefix_raws
             else
                 set si_pm_resolved to _si_resolve(value, nothing)
                 if not si_pm_resolved.ok then
@@ -1644,7 +1806,7 @@ module sys_ipnet
             set si_pm_prefix to si_pm_list_block.prefix
             set si_pm_block_family to si_pm_list_block.family
         else if is_text(value) then
-            if contains(value, "/") then
+            if _si_text_contains(value, "/") then
                 set si_pm_text_block to try_parse_cidr(value, nothing)
                 if si_pm_text_block is nothing then
                     give back nothing
@@ -1784,5 +1946,5 @@ module sys_ipnet
         give back host_count(value, prefix)
     end
 
-    export parse_ip, parse_cidr, try_parse_cidr, try_parse_ip, parse_cidr_result, parse_ip_result, parse_cidr_strict, contains, contains_addr, overlaps, network_addr, broadcast_addr, prefix_mask, prefix_to_mask, host_mask, format_ip, normalize, cidr_to_text, is_valid_cidr, family_of, host_count, host_count_text
+    export parse_ip, parse_cidr, try_parse_cidr, try_parse_ip, parse_cidr_result, parse_ip_result, parse_cidr_strict, contains, contains_addr, contains_result, overlaps, overlaps_result, network_addr, broadcast_addr, prefix_mask, prefix_to_mask, host_mask, format_ip, normalize, cidr_to_text, is_valid_cidr, family_of, host_count, host_count_text
 end

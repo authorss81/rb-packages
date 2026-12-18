@@ -38,7 +38,8 @@ The record exposes `family`, `version`, `width`, `address`, `prefix`,
 `hostmask`, `cidr`, `canonical`, `size`, `host_count`, `host_count_text`,
 `octets`, `groups`, `bytes`, `network_bytes`, `broadcast_bytes`, and
 `mask_bytes`. IPv4 `octets` are the four decimal octets; IPv6 `octets` and
-`groups` are the eight hextets.
+`groups` are the eight hextets. `octets` is an independent list copy, so
+changing it in place cannot rewrite `bytes`, `groups`, or any other field.
 
 Non-throwing variants are available as `try_parse_cidr`, `try_parse_ip`,
 `parse_cidr_result`, and `parse_ip_result`. A result record is
@@ -93,6 +94,23 @@ expect IP.prefix_mask("2001:db8::/64") to be "ffff:ffff:ffff:ffff::"
 ### `overlaps(left, right, left_prefix, right_prefix)`
 
 Returns `yes` when two blocks of the same family share at least one address.
+
+### `contains_result(...)` and `overlaps_result(...)`
+
+Tri-state versions of `contains` and `overlaps`. They return
+`{ok: yes, value: yes}` or `{ok: yes, value: no}` for valid inputs (including
+differing families, which is a definite `no`), and
+`{ok: no, value: no, code, error_code, detail}` for malformed, oversized, or
+conflicting input such as a conflicting outer prefix. The boolean helpers
+remain fail-closed and return `no` in that case, while callers that must
+distinguish a negative answer from an invalid query can inspect `code`.
+
+```redblue
+set block to IP.parse_cidr("10.0.0.0/8")
+expect IP.overlaps_result(block, "10.0.0.0/16", 8, nothing).value to be yes
+expect IP.overlaps_result(block, "10.0.0.0/16", 16, nothing).ok to be no
+expect IP.overlaps_result(block, "10.0.0.0/16", 16, nothing).code to be "prefix_conflict"
+```
 
 ## Special cases
 
