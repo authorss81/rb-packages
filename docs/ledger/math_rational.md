@@ -54,6 +54,24 @@ copies):
   safe-range behavior, or documented error semantics were removed or changed.
   Valid inputs continue to produce identical results.
 
+## Slice 3 review fixes
+
+- Added `_mr_udigits_result_check`, an output-side companion to the 8-limb
+  input cap. `_mr_udigits_multiply`, `_mr_udigits_multiply_raw`,
+  `_mr_udigits_add`, `_mr_udigits_add_raw`, and `_mr_signed_add_limbs` now
+  trim and reject any result wider than `MR_MAX_LIMBS` with a package-prefixed
+  error instead of returning an oversized limb vector. Valid results,
+  including exactly 8-limb boundary vectors, are unchanged and continue to
+  round-trip through the guarded helpers.
+- Added `tests/math_rational_slice3_nonfinite_output_cap_test.rbl` (6 tests):
+  `_mr_is_finite` classification plus catchability of `1 / 0`, `0 / 0`, and
+  negative-infinity expressions across every public entry point (both slots of
+  every binary/unary entry and `rational_pow`), every exported limb helper,
+  and both naive/checked 8-limb multiply and add overflow boundaries with
+  guarded round-trip checks on accepted outputs. Redblue v0.16.1 still raises
+  its catchable `Division by zero` before a NaN/infinity value can reach the
+  package guard.
+
 ## Tests
 
 Existing suites (preserved unchanged):

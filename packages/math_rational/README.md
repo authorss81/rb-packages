@@ -195,6 +195,19 @@ rb test tests/math_rational_slice3_robustness_test.rbl
 rb test tests/math_rational_slice3_fuzz_regression_test.rbl
 rb test tests/math_rational_slice3_helper_guard_test.rbl
 rb test tests/math_rational_slice3_contract_guard_test.rbl
+rb test tests/math_rational_slice3_dos_guard_test.rbl
+rb test tests/math_rational_slice3_fail_contract_test.rbl
+rb test tests/math_rational_slice3_final_edge_test.rbl
+rb test tests/math_rational_slice3_gapfill_test.rbl
+rb test tests/math_rational_slice3_limb_helper_hardening_test.rbl
+rb test tests/math_rational_slice3_malformed_helper_values_test.rbl
+rb test tests/math_rational_slice3_nonfinite_output_cap_test.rbl
+rb test tests/math_rational_slice3_public_edge_matrix_test.rbl
+rb test tests/math_rational_slice3_raw_helper_guard_test.rbl
+rb test tests/math_rational_slice3_regap_matrix_test.rbl
+rb test tests/math_rational_slice3_requeue_edge_test.rbl
+rb test tests/math_rational_slice3_resumed_edge_test.rbl
+rb test tests/math_rational_slice3_resumed_final_test.rbl
 ```
 
 The original `.rb` suites remain runnable and unchanged. The Slice 3 suites

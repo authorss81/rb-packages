@@ -76,7 +76,11 @@ module math_rational
         if mr_ls_index < 0 or mr_ls_index >= length(values) then
             give back _mr_fail("limb list index must be within the list")
         end
-        give back _mr_list_set_core(values, mr_ls_index, value)
+        set mr_ls_value to _mr_require_whole(value, "limb replacement value")
+        if mr_ls_value < 0 or mr_ls_value >= MR_LIMB_BASE then
+            give back _mr_fail("limb replacement value must be between 0 and " + to_text(MR_LIMB_BASE - 1))
+        end
+        give back _mr_list_set_core(values, mr_ls_index, mr_ls_value)
     end
     to _mr_udigits_count_check(digits, label)
         if length(digits) > MR_MAX_LIMBS then
@@ -162,6 +166,23 @@ module math_rational
         _mr_udigits_validate(digits, label)
         give back _mr_udigits_trim_core(digits)
     end
+    to _mr_udigits_result_check(digits, label)
+        // Output-side companion to the input cap: a helper may accept two
+        // valid limb vectors whose product/addends need more limbs than the
+        // package promises to handle. Reject those results instead of leaking
+        // an oversized vector to callers.
+        if not is_list(digits) then
+            give back _mr_fail(label + " limb result must be a list")
+        end
+        if length(digits) is 0 then
+            give back _mr_fail(label + " limb result must not be empty")
+        end
+        set mr_urc_trimmed to _mr_udigits_trim_core(digits)
+        if length(mr_urc_trimmed) > MR_MAX_LIMBS then
+            give back _mr_fail(label + " limb result exceeds the safe limit")
+        end
+        give back mr_urc_trimmed
+    end
     to _mr_udigits_compare_core(first, second)
         // Defensive: tolerate untrimmed inputs by ignoring trailing zero limbs.
         set mr_ucc_n to length(first)
@@ -235,12 +256,12 @@ module math_rational
     to _mr_udigits_multiply_raw(first, second)
         set mr_um_a to _mr_udigits_trim_raw(first)
         set mr_um_b to _mr_udigits_trim_raw(second)
-        give back _mr_udigits_multiply_core(mr_um_a, mr_um_b)
+        give back _mr_udigits_result_check(_mr_udigits_multiply_core(mr_um_a, mr_um_b), "multiply result")
     end
     to _mr_udigits_multiply(first, second)
         set mr_umw_a to _mr_udigits_checked(first, "multiply first")
         set mr_umw_b to _mr_udigits_checked(second, "multiply second")
-        give back _mr_udigits_multiply_core(mr_umw_a, mr_umw_b)
+        give back _mr_udigits_result_check(_mr_udigits_multiply_core(mr_umw_a, mr_umw_b), "multiply result")
     end
     to _mr_udigits_add_core(first, second)
         set mr_uac_size to length(first)
@@ -270,12 +291,12 @@ module math_rational
     to _mr_udigits_add_raw(first, second)
         set mr_ua_a to _mr_udigits_trim_raw(first)
         set mr_ua_b to _mr_udigits_trim_raw(second)
-        give back _mr_udigits_add_core(mr_ua_a, mr_ua_b)
+        give back _mr_udigits_result_check(_mr_udigits_add_core(mr_ua_a, mr_ua_b), "add result")
     end
     to _mr_udigits_add(first, second)
         set mr_uaw_a to _mr_udigits_checked(first, "add first")
         set mr_uaw_b to _mr_udigits_checked(second, "add second")
-        give back _mr_udigits_add_core(mr_uaw_a, mr_uaw_b)
+        give back _mr_udigits_result_check(_mr_udigits_add_core(mr_uaw_a, mr_uaw_b), "add result")
     end
     to _mr_udigits_sub_core(first, second)
         if _mr_udigits_compare_core(first, second) < 0 then
@@ -339,12 +360,18 @@ module math_rational
         give back {limbs: _mr_udigits_sub_core(mr_slc_big, mr_slc_small), sign: mr_slc_big_sign}
     end
     to _mr_signed_add_limbs(first, first_sign, second, second_sign)
+        if not is_number(first_sign) or not _mr_is_finite(first_sign) or first_sign is not 1 and first_sign is not 0 - 1 then
+            give back _mr_fail("signed add first sign must be 1 or -1")
+        end
+        if not is_number(second_sign) or not _mr_is_finite(second_sign) or second_sign is not 1 and second_sign is not 0 - 1 then
+            give back _mr_fail("signed add second sign must be 1 or -1")
+        end
         set mr_sl_a to _mr_udigits_checked(first, "signed add first")
         set mr_sl_b to _mr_udigits_checked(second, "signed add second")
         set mr_sl_order to _mr_udigits_compare_core(mr_sl_a, mr_sl_b)
         if mr_sl_order is 0 then
             if first_sign is second_sign then
-                give back {limbs: _mr_udigits_add_core(mr_sl_a, mr_sl_b), sign: first_sign}
+                give back {limbs: _mr_udigits_result_check(_mr_udigits_add_core(mr_sl_a, mr_sl_b), "signed add result"), sign: first_sign}
             end
             give back {limbs: [0], sign: 1}
         end
@@ -360,7 +387,7 @@ module math_rational
             set mr_sl_small_sign to first_sign
         end
         if mr_sl_big_sign is mr_sl_small_sign then
-            give back {limbs: _mr_udigits_add_core(mr_sl_big, mr_sl_small), sign: mr_sl_big_sign}
+            give back {limbs: _mr_udigits_result_check(_mr_udigits_add_core(mr_sl_big, mr_sl_small), "signed add result"), sign: mr_sl_big_sign}
         end
         give back {limbs: _mr_udigits_sub_core(mr_sl_big, mr_sl_small), sign: mr_sl_big_sign}
     end
@@ -453,7 +480,7 @@ module math_rational
         give back _mr_udigits_divmod_by_number_core(mr_dnr_digits, divisor)
     end
     to _mr_udigits_divmod_by_number(dividend, divisor)
-        set mr_dnw_digits to _mr_udigits_trim_raw(dividend)
+        set mr_dnw_digits to _mr_udigits_checked(dividend, "divide dividend")
         give back _mr_udigits_divmod_by_number_core(mr_dnw_digits, divisor)
     end
     to _mr_exact_div(value, divisor)
