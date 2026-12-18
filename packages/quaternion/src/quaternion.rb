@@ -1,5 +1,8 @@
 module quaternion
     to _q_fail()
+        // Redblue has no raise statement; indexing an empty list is the
+        // language's own failure path, catchable with try/catch and
+        // independent of assertion configuration.
         set q_impossible to [][0]
         give back q_impossible
     end
@@ -255,9 +258,13 @@ module quaternion
             give back 0
         end
         if qsc_total_exponent > 1023 then
-            give back math.pow(2, qsc_total_exponent) * qsc_mantissa
+            give back _q_fail()
         end
-        give back qsc_mantissa * math.pow(2, qsc_total_exponent)
+        set qsc_value to qsc_mantissa * math.pow(2, qsc_total_exponent)
+        if not _q_is_finite(qsc_value) then
+            give back _q_fail()
+        end
+        give back qsc_value
     end
 
     to _q_sum_terms(qs_terms)
@@ -305,8 +312,17 @@ module quaternion
         give back qs_result.sum + qs_result.comp
     end
 
-    to _q_snap_rotation(qsn_value)
-        if math.abs(qsn_value) < 1e-15 then
+    to _q_snap_rotation(qsn_value, qsn_scale)
+        if not _q_is_finite(qsn_value) then
+            give back _q_fail()
+        end
+        if not _q_is_finite(qsn_scale) then
+            give back _q_fail()
+        end
+        if qsn_scale < 0 then
+            give back _q_fail()
+        end
+        if math.abs(qsn_value) < 1e-15 * qsn_scale then
             give back 0
         end
         give back qsn_value
@@ -483,6 +499,13 @@ module quaternion
     to rotate(vector, rotation)
         set q_v to _q_vector(vector)
         set q_q to normalize(rotation)
+        if q_q.w < 0 then
+            set q_q to {w: 0 - q_q.w, x: 0 - q_q.x, y: 0 - q_q.y, z: 0 - q_q.z}
+        end
+        set q_vec_norm to math.sqrt(q_q.x * q_q.x + q_q.y * q_q.y + q_q.z * q_q.z)
+        if q_q.w < 1e-15 * q_vec_norm then
+            set q_q to {w: 0, x: q_q.x, y: q_q.y, z: q_q.z}
+        end
         set q_r00_terms to []
         set q_r00_terms to push(q_r00_terms, _q_product_term([1], 0))
         set q_r00_terms to push(q_r00_terms, _q_product_term([0 - 1, q_q.y, q_q.y], 1))
@@ -513,15 +536,24 @@ module quaternion
         set q_r22_terms to push(q_r22_terms, _q_product_term([1], 0))
         set q_r22_terms to push(q_r22_terms, _q_product_term([0 - 1, q_q.x, q_q.x], 1))
         set q_r22_terms to push(q_r22_terms, _q_product_term([0 - 1, q_q.y, q_q.y], 1))
-        set q_r00 to _q_snap_rotation(_q_sum_terms(q_r00_terms))
-        set q_r01 to _q_snap_rotation(_q_sum_terms(q_r01_terms))
-        set q_r02 to _q_snap_rotation(_q_sum_terms(q_r02_terms))
-        set q_r10 to _q_snap_rotation(_q_sum_terms(q_r10_terms))
-        set q_r11 to _q_snap_rotation(_q_sum_terms(q_r11_terms))
-        set q_r12 to _q_snap_rotation(_q_sum_terms(q_r12_terms))
-        set q_r20 to _q_snap_rotation(_q_sum_terms(q_r20_terms))
-        set q_r21 to _q_snap_rotation(_q_sum_terms(q_r21_terms))
-        set q_r22 to _q_snap_rotation(_q_sum_terms(q_r22_terms))
+        set q_p to _q_sum_terms(q_r00_terms)
+        set q_r00 to _q_snap_rotation(q_p, 1 + 2 * (q_q.y * q_q.y + q_q.z * q_q.z))
+        set q_p to _q_sum_terms(q_r01_terms)
+        set q_r01 to _q_snap_rotation(q_p, 2 * (math.abs(q_q.x * q_q.y) + math.abs(q_q.w * q_q.z)))
+        set q_p to _q_sum_terms(q_r02_terms)
+        set q_r02 to _q_snap_rotation(q_p, 2 * (math.abs(q_q.x * q_q.z) + math.abs(q_q.w * q_q.y)))
+        set q_p to _q_sum_terms(q_r10_terms)
+        set q_r10 to _q_snap_rotation(q_p, 2 * (math.abs(q_q.x * q_q.y) + math.abs(q_q.w * q_q.z)))
+        set q_p to _q_sum_terms(q_r11_terms)
+        set q_r11 to _q_snap_rotation(q_p, 1 + 2 * (q_q.x * q_q.x + q_q.z * q_q.z))
+        set q_p to _q_sum_terms(q_r12_terms)
+        set q_r12 to _q_snap_rotation(q_p, 2 * (math.abs(q_q.y * q_q.z) + math.abs(q_q.w * q_q.x)))
+        set q_p to _q_sum_terms(q_r20_terms)
+        set q_r20 to _q_snap_rotation(q_p, 2 * (math.abs(q_q.x * q_q.z) + math.abs(q_q.w * q_q.y)))
+        set q_p to _q_sum_terms(q_r21_terms)
+        set q_r21 to _q_snap_rotation(q_p, 2 * (math.abs(q_q.y * q_q.z) + math.abs(q_q.w * q_q.x)))
+        set q_p to _q_sum_terms(q_r22_terms)
+        set q_r22 to _q_snap_rotation(q_p, 1 + 2 * (q_q.x * q_q.x + q_q.y * q_q.y))
         give back {
             x: _q_number(_q_sum_terms([
                 _q_product_term([q_r00, q_v.x], 0),

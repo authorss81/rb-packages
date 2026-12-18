@@ -98,6 +98,15 @@ Returns the four-dimensional dot product
 
 Returns `w*w + x*x + y*y + z*z` without a square root.
 
+Underflow contract: `norm_squared` and `dot` accumulate with exponent
+tracking and return exact `0` when the true squared magnitude falls below the
+smallest representable positive double (`5e-324`). For example,
+`norm_squared([1e-200, 0, 0, 0])` is `0` even though `norm([1e-200, 0, 0, 0])`
+is `1e-200`: `norm` scales by the largest component first and therefore does
+not underflow at that scale. Callers that need the identity
+`math.sqrt(norm_squared(q)) == norm(q)` must handle the documented squared
+underflow band explicitly (or use `norm` directly).
+
 ### `norm(value)`
 
 Returns the Euclidean norm `sqrt(w*w + x*x + y*y + z*z)`.
@@ -178,8 +187,11 @@ terms by magnitude, and accumulate each partition with Neumaier compensation.
 This keeps small representable terms after huge cancellation and allows
 intermediate products above the floating-point ceiling when the final result is
 finite. Vector rotation builds the rotation-matrix coefficients with the same
-compensated accumulation, snaps sub-epsilon coefficients to zero so canonical
-quarter and half turns stay exact, and then applies the matrix with the same
+compensated accumulation, snaps each sub-epsilon coefficient relative to the
+magnitude of its own product terms (and snaps a sub-epsilon scalar part
+relative to the vector norm) so canonical quarter and half turns stay exact
+without erasing genuine tiny-angle rotations on huge vectors, and then applies
+the matrix with the same
 mixed-scale summation. Inverse divides by the squared norm before applying the
 component scale, keeping the `1.4e-309` multi-component band representable.
 `close` compares opposite-sign components without subtracting them directly,
@@ -218,7 +230,7 @@ Hamilton product.
 Run the package tests from this directory:
 
 ```bash
-rb test tests/quaternion_test.rb
+rb test tests/quaternion_legacy_coverage_test.rbl
 rb test tests/quaternion_test.rbl
 rb test tests/quaternion_hardening_test.rbl
 rb test tests/quaternion_spec_stress_test.rbl
@@ -231,12 +243,15 @@ rb test tests/quaternion_slice3_extra_hardening_test.rbl
 rb test tests/quaternion_slice3_stress_edge_test.rbl
 rb test tests/quaternion_slice3_retirement_edge_test.rbl
 rb test tests/quaternion_slice3_final_edge_test.rbl
+rb test tests/quaternion_slice3_spec_edge_test.rbl
+rb test tests/quaternion_slice3_additional_edge_test.rbl
+rb test tests/quaternion_slice3_tiny_rotation_test.rbl
 ```
 
 Or from the repository root:
 
 ```bash
-rb test packages/quaternion/tests/quaternion_test.rb
+rb test packages/quaternion/tests/quaternion_legacy_coverage_test.rbl
 rb test packages/quaternion/tests/quaternion_test.rbl
 rb test packages/quaternion/tests/quaternion_hardening_test.rbl
 rb test packages/quaternion/tests/quaternion_spec_stress_test.rbl
@@ -249,4 +264,7 @@ rb test packages/quaternion/tests/quaternion_slice3_extra_hardening_test.rbl
 rb test packages/quaternion/tests/quaternion_slice3_stress_edge_test.rbl
 rb test packages/quaternion/tests/quaternion_slice3_retirement_edge_test.rbl
 rb test packages/quaternion/tests/quaternion_slice3_final_edge_test.rbl
+rb test packages/quaternion/tests/quaternion_slice3_spec_edge_test.rbl
+rb test packages/quaternion/tests/quaternion_slice3_additional_edge_test.rbl
+rb test packages/quaternion/tests/quaternion_slice3_tiny_rotation_test.rbl
 ```

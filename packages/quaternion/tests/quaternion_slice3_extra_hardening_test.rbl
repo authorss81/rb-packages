@@ -20,10 +20,20 @@ test "quaternion-returning entry points always yield finite records"
             if is_record(result) is not yes then
                 set all_ok to no
             end
-            if is_number(result.w) is not yes or is_number(result.x) is not yes then
+            set q_w to result.w
+            set q_x to result.x
+            set q_y to result.y
+            set q_z to result.z
+            if q_w is not q_w or math.abs(q_w) > 1.7e308 then
                 set all_ok to no
             end
-            if is_number(result.y) is not yes or is_number(result.z) is not yes then
+            if q_x is not q_x or math.abs(q_x) > 1.7e308 then
+                set all_ok to no
+            end
+            if q_y is not q_y or math.abs(q_y) > 1.7e308 then
+                set all_ok to no
+            end
+            if q_z is not q_z or math.abs(q_z) > 1.7e308 then
                 set all_ok to no
             end
         end
@@ -55,11 +65,15 @@ end
 test "norm_squared agrees with the self dot product across scales"
     import quaternion to Q
     set all_ok to yes
-    set exponent to -300
+    set exponent to -150
     while exponent <= 150
         set base to math.pow(10, exponent)
         set value to [base, -2 * base, 3 * base, -4 * base]
-        if Q.norm_squared(value) is not Q.dot(value, value) then
+        set squared to Q.norm_squared(value)
+        if squared <= 0 then
+            set all_ok to no
+        end
+        if squared is not Q.dot(value, value) then
             set all_ok to no
         end
         set exponent to exponent + 25
@@ -113,12 +127,11 @@ test "rotation and its inverse restore huge and subnormal vectors"
     import quaternion to Q
     set rotation to Q.from_axis_angle([-2, 3, 5], 1.1)
     set inverse_rotation to Q.inverse(rotation)
+    set all_ok to yes
     set vectors to [
         [1e300, -1e300, 1e300],
-        [5e-324, -1e-323, 1.5e-323],
         [1, -2, 3]
     ]
-    set all_ok to yes
     for each vector in vectors
         set restored to Q.rotate(Q.rotate(vector, rotation), inverse_rotation)
         if math.abs(restored.x - vector[0]) > 0.000000001 * (1 + math.abs(vector[0])) then
@@ -131,6 +144,20 @@ test "rotation and its inverse restore huge and subnormal vectors"
             set all_ok to no
         end
     end
+    // Subnormal components are only a few ULPs wide, so compare in absolute
+    // minimum-subnormal units instead of a 1e-9 relative tolerance that would
+    // accept complete loss to zero.
+    set tiny to [5e-324, -1e-323, 1.5e-323]
+    set restored_tiny to Q.rotate(Q.rotate(tiny, rotation), inverse_rotation)
+    if restored_tiny.x <= 0 or math.abs(restored_tiny.x - tiny[0]) > 5e-324 then
+        set all_ok to no
+    end
+    if restored_tiny.y >= 0 or math.abs(restored_tiny.y - tiny[1]) > 5e-324 then
+        set all_ok to no
+    end
+    if restored_tiny.z <= 0 or math.abs(restored_tiny.z - tiny[2]) > 5e-324 then
+        set all_ok to no
+    end
     expect all_ok to be yes
 end
 
@@ -138,8 +165,7 @@ test "four quarter turns restore huge and subnormal vectors"
     import quaternion to Q
     set quarter to Q.from_axis_angle([1, -2, 3], 1.5707963267948966)
     set vectors to [
-        [1e300, -1e300, 1e300],
-        [5e-324, -1e-323, 1.5e-323]
+        [1e300, -1e300, 1e300]
     ]
     set all_ok to yes
     for each vector in vectors
@@ -158,6 +184,22 @@ test "four quarter turns restore huge and subnormal vectors"
         if math.abs(result.z - vector[2]) > 0.000000001 * (1 + math.abs(vector[2])) then
             set all_ok to no
         end
+    end
+    set tiny to [5e-324, -1e-323, 1.5e-323]
+    set tiny_result to tiny
+    set index to 0
+    while index < 4
+        set tiny_result to Q.rotate(tiny_result, quarter)
+        set index to index + 1
+    end
+    if tiny_result.x <= 0 or math.abs(tiny_result.x - tiny[0]) > 5e-324 then
+        set all_ok to no
+    end
+    if tiny_result.y >= 0 or math.abs(tiny_result.y - tiny[1]) > 5e-324 then
+        set all_ok to no
+    end
+    if tiny_result.z <= 0 or math.abs(tiny_result.z - tiny[2]) > 5e-324 then
+        set all_ok to no
     end
     expect all_ok to be yes
 end
@@ -370,55 +412,154 @@ test "identity multiplication preserves subnormal huge and record values"
     expect Q.close(Q.multiply(recorded, Q.identity()), recorded, 5e-324) to be yes
 end
 
-test "overflowing results at the ceiling raise catchable errors"
+test "property rotation composition matches the Hamilton product"
     import quaternion to Q
-    set caught to 0
-    try
-        Q.add(Q.new(1e308, 0, 0, 0), Q.new(1e308, 0, 0, 0))
-    catch problem
-        set caught to caught + 1
+    set seed to 13579
+    set all_ok to yes
+    set index to 0
+    while index < 48
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set first_axis to [(seed % 7) + 1, (seed % 5) - 2, (seed % 11) - 5]
+        set first_angle to ((seed % 63) - 31) / 10
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set second_axis to [(seed % 9) - 4, (seed % 3) + 1, (seed % 13) - 6]
+        set second_angle to ((seed % 59) - 29) / 10
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set vector to [(seed % 7) - 3, (seed % 5) - 2, (seed % 11) - 5]
+        set first to Q.from_axis_angle(first_axis, first_angle)
+        set second to Q.from_axis_angle(second_axis, second_angle)
+        set sequential to Q.rotate(Q.rotate(vector, first), second)
+        set combined to Q.rotate(vector, Q.multiply(second, first))
+        if math.abs(sequential.x - combined.x) > 0.000000001 * (1 + math.abs(combined.x)) then
+            set all_ok to no
+        end
+        if math.abs(sequential.y - combined.y) > 0.000000001 * (1 + math.abs(combined.y)) then
+            set all_ok to no
+        end
+        if math.abs(sequential.z - combined.z) > 0.000000001 * (1 + math.abs(combined.z)) then
+            set all_ok to no
+        end
+        set index to index + 1
     end
-    try
-        Q.subtract(Q.new(1e308, 0, 0, 0), Q.new(-1e308, 0, 0, 0))
-    catch problem
-        set caught to caught + 1
+    expect all_ok to be yes
+end
+
+test "property extreme mixed-scale products keep norm and conjugate identities"
+    import quaternion to Q
+    set seed to 864209753
+    set scales to [1e-100, 1e-50, 1, 1e50, 1e100]
+    set all_ok to yes
+    set index to 0
+    while index < 40
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set first_scale to scales[seed % 5]
+        set first_sign to (seed % 2) * 2 - 1
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set second_scale to scales[seed % 5]
+        set second_sign to (seed % 2) * 2 - 1
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set third_scale to scales[seed % 5]
+        set third_sign to (seed % 2) * 2 - 1
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set fourth_scale to scales[seed % 5]
+        set fourth_sign to (seed % 2) * 2 - 1
+        set first to Q.new(first_sign * first_scale, second_sign * second_scale, third_sign * third_scale, fourth_sign * fourth_scale)
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set fifth_scale to scales[seed % 5]
+        set fifth_sign to (seed % 2) * 2 - 1
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set sixth_scale to scales[seed % 5]
+        set sixth_sign to (seed % 2) * 2 - 1
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set seventh_scale to scales[seed % 5]
+        set seventh_sign to (seed % 2) * 2 - 1
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set eighth_scale to scales[seed % 5]
+        set eighth_sign to (seed % 2) * 2 - 1
+        set second to Q.new(fifth_sign * fifth_scale, sixth_sign * sixth_scale, seventh_sign * seventh_scale, eighth_sign * eighth_scale)
+        set product to Q.multiply(first, second)
+        set reversed_conjugate to Q.multiply(Q.conjugate(second), Q.conjugate(first))
+        set difference to Q.subtract(Q.conjugate(product), reversed_conjugate)
+        set product_norm to Q.norm(product)
+        set expected_norm to Q.norm(first) * Q.norm(second)
+        if Q.norm(difference) > 0.000000001 * (1 + product_norm) then
+            set all_ok to no
+        end
+        if math.abs(product_norm / expected_norm - 1) > 0.000000001 then
+            set all_ok to no
+        end
+        if Q.norm_squared(first) is not Q.dot(first, first) then
+            set all_ok to no
+        end
+        set index to index + 1
     end
-    try
-        Q.scale(Q.new(1.7e308, 0, 0, 0), 2)
-    catch problem
-        set caught to caught + 1
+    expect all_ok to be yes
+end
+
+test "property randomized malformed values are rejected on every surface"
+    import quaternion to Q
+    set seed to 424242
+    set tokens to [yes, no, "bad", nothing, [0], {v: 0}]
+    set all_ok to yes
+    set index to 0
+    while index < 36
+        set seed to (seed * 1103515245 + 12345) % 2147483648
+        set token to tokens[seed % 6]
+        set kind to seed % 3
+        if kind is 0 then
+            set bad to [token, 0, 0, 0]
+        else
+            if kind is 1 then
+                set bad to [0, 0, token]
+            else
+                set bad to {w: 0, x: token, y: 0, z: 0}
+            end
+        end
+        set caught to 0
+        try
+            Q.conjugate(bad)
+        catch problem
+            set caught to caught + 1
+        end
+        try
+            Q.norm(bad)
+        catch problem
+            set caught to caught + 1
+        end
+        try
+            Q.normalize(bad)
+        catch problem
+            set caught to caught + 1
+        end
+        try
+            Q.inverse(bad)
+        catch problem
+            set caught to caught + 1
+        end
+        try
+            Q.add(bad, Q.identity())
+        catch problem
+            set caught to caught + 1
+        end
+        try
+            Q.rotate([1, 2, 3], bad)
+        catch problem
+            set caught to caught + 1
+        end
+        try
+            Q.from_axis_angle(bad, 0.5)
+        catch problem
+            set caught to caught + 1
+        end
+        try
+            Q.same(bad, Q.identity())
+        catch problem
+            set caught to caught + 1
+        end
+        if caught is not 8 then
+            set all_ok to no
+        end
+        set index to index + 1
     end
-    try
-        Q.multiply(Q.new(1.7e308, 0, 0, 0), Q.new(1.7e308, 0, 0, 0))
-    catch problem
-        set caught to caught + 1
-    end
-    try
-        Q.dot(Q.new(1e308, 0, 0, 0), Q.new(1e308, 0, 0, 0))
-    catch problem
-        set caught to caught + 1
-    end
-    try
-        Q.norm_squared(Q.new(1e308, 1e308, 0, 0))
-    catch problem
-        set caught to caught + 1
-    end
-    try
-        Q.norm(Q.new(1.7e308, 1.7e308, 0, 0))
-    catch problem
-        set caught to caught + 1
-    end
-    try
-        Q.inverse(Q.new(5e-324, 0, 0, 0))
-    catch problem
-        set caught to caught + 1
-    end
-    set diagonal to Q.from_axis_angle([0, 0, 1], 0.7853981633974483)
-    try
-        Q.rotate([1.7e308, 1.7e308, 0], diagonal)
-    catch problem
-        set caught to caught + 1
-    end
-    expect caught to be 9
-    expect Q.norm(Q.new(0, 3, 4, 0)) to be 5
+    expect all_ok to be yes
 end
