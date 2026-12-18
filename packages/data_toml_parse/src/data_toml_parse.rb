@@ -12,6 +12,8 @@ module data_toml_parse
     set _dtp_pos to 0
     set _dtp_total to 0
     set _dtp_out_lines to []
+    set _dtp_build_size to 0
+    set _dtp_out_size to 0
     set _dtp_active to no
 
     to _dtp_location()
@@ -46,6 +48,8 @@ module data_toml_parse
         set _dtp_pos to 0
         set _dtp_total to 0
         set _dtp_out_lines to []
+        set _dtp_build_size to 0
+        set _dtp_out_size to 0
         set _dtp_active to no
     end
 
@@ -124,7 +128,14 @@ module data_toml_parse
     end
 
     to _dtp_is_forbidden_control(character)
-        set fc_bytes to bytes.from_text(character)
+        if character is "" then
+            give back no
+        end
+        set fc_bytes to might fail bytes.from_text(character)
+        if fc_bytes is nothing then
+            _dtp_fail("source is not valid UTF-8")
+            give back yes
+        end
         if length(fc_bytes) is not 1 then
             give back no
         end
@@ -665,26 +676,67 @@ module data_toml_parse
     end
 
     to _dtp_chars_from_text(value)
-        set cf_bytes to bytes.from_text(value)
+        set cf_bytes to might fail bytes.from_text(value)
+        if cf_bytes is nothing then
+            _dtp_fail("source is not valid UTF-8")
+            give back []
+        end
         set cf_chars to []
         set cf_index to 0
-        while cf_index is less than length(cf_bytes)
+        set cf_total to length(cf_bytes)
+        while cf_index is less than cf_total
             set cf_byte to cf_bytes[cf_index]
             set cf_size to 1
-            if cf_byte is greater than or equal to 240 then
-                set cf_size to 4
-            else if cf_byte is greater than or equal to 224 then
-                set cf_size to 3
-            else if cf_byte is greater than or equal to 192 then
+            if cf_byte is less than 128 then
+                set cf_size to 1
+            else if cf_byte is greater than or equal to 194 and cf_byte is less than or equal to 223 then
                 set cf_size to 2
+            else if cf_byte is greater than or equal to 224 and cf_byte is less than or equal to 239 then
+                set cf_size to 3
+            else if cf_byte is greater than or equal to 240 and cf_byte is less than or equal to 244 then
+                set cf_size to 4
+            else
+                _dtp_fail("source is not valid UTF-8")
+                give back []
+            end
+            if cf_index + cf_size is greater than cf_total then
+                _dtp_fail("source is not valid UTF-8")
+                give back []
+            end
+            set cf_offset to 1
+            while cf_offset is less than cf_size
+                set cf_cont to cf_bytes[cf_index + cf_offset]
+                set cf_min to 128
+                set cf_max to 191
+                if cf_offset is 1 then
+                    if cf_byte is 224 then
+                        set cf_min to 160
+                    else if cf_byte is 237 then
+                        set cf_max to 159
+                    else if cf_byte is 240 then
+                        set cf_min to 144
+                    else if cf_byte is 244 then
+                        set cf_max to 143
+                    end
+                end
+                if cf_cont is less than cf_min or cf_cont is greater than cf_max then
+                    _dtp_fail("source is not valid UTF-8")
+                    give back []
+                end
+                set cf_offset to cf_offset + 1
             end
             set cf_part to []
             set cf_offset to 0
-            while cf_offset is less than cf_size and cf_index + cf_offset is less than length(cf_bytes)
+            while cf_offset is less than cf_size
                 append("cf_part", cf_bytes[cf_index + cf_offset])
                 set cf_offset to cf_offset + 1
             end
-            append("cf_chars", bytes.text(cf_part))
+            set cf_text to might fail bytes.text(cf_part)
+            if cf_text is nothing then
+                _dtp_fail("source is not valid UTF-8")
+                give back []
+            end
+            append("cf_chars", cf_text)
             set cf_index to cf_index + cf_size
         end
         give back cf_chars
@@ -1754,10 +1806,7 @@ module data_toml_parse
             end
             set pn_parsed to might fail to_number(pn_text)
             if pn_parsed is nothing or not _dtp_is_finite_number(pn_parsed) then
-                if pn_sign is -1 then
-                    give back _dtp_wrap("float_overflow", "-inf", token)
-                end
-                give back _dtp_wrap("float_overflow", "inf", token)
+                _dtp_fail("float is out of range")
             end
             set pn_raw to pn_text
             if pn_sign is -1 then
@@ -2172,7 +2221,7 @@ module data_toml_parse
         give back fz_final.value
     end
 
-    to parse_toml(source)
+    to _dtp_parse_impl(source)
         _dtp_reset_state()
         if not is_text(source) then
             _dtp_fail("parse_toml expects text")
@@ -2324,6 +2373,19 @@ module data_toml_parse
         give back pt_final
     end
 
+    to parse_toml(source)
+        _dtp_reset_state()
+        set pt_result to nothing
+        try
+            set pt_result to _dtp_parse_impl(source)
+        catch error of Runtime failure
+            _dtp_reset_state()
+            assert(no, failure.message)
+        end
+        _dtp_reset_state()
+        give back pt_result
+    end
+
     to toml_get(table, path, fallback)
         set _dtp_active to no
         if not is_record(table) then
@@ -2401,36 +2463,42 @@ module data_toml_parse
         give back h4_result
     end
 
-    to _dtp_quote_string(value)
+    to _dtp_quote_string(value, budget)
+        if length(value) is greater than budget then
+            _dtp_fail("TOML output exceeds maximum supported size")
+        end
         set qs_parts to ["\""]
+        set qs_size to 1
         set qs_index to 0
         while qs_index is less than length(value)
             set qs_character to text.slice(value, qs_index, 1)
             set qs_bytes to bytes.from_text(qs_character)
+            set qs_piece to qs_character
             if length(qs_bytes) is 1 then
                 set qs_code to qs_bytes[0]
                 if qs_code is 8 then
-                    append("qs_parts", "\\b")
+                    set qs_piece to "\\b"
                 else if qs_code is 9 then
-                    append("qs_parts", "\\t")
+                    set qs_piece to "\\t"
                 else if qs_code is 10 then
-                    append("qs_parts", "\\n")
+                    set qs_piece to "\\n"
                 else if qs_code is 12 then
-                    append("qs_parts", "\\f")
+                    set qs_piece to "\\f"
                 else if qs_code is 13 then
-                    append("qs_parts", "\\r")
+                    set qs_piece to "\\r"
                 else if qs_code is 34 then
-                    append("qs_parts", "\\\"")
+                    set qs_piece to "\\\""
                 else if qs_code is 92 then
-                    append("qs_parts", "\\\\")
+                    set qs_piece to "\\\\"
                 else if qs_code is less than 32 or qs_code is 127 then
-                    append("qs_parts", "\\u" + _dtp_hex4(qs_code))
-                else
-                    append("qs_parts", qs_character)
+                    set qs_piece to "\\u" + _dtp_hex4(qs_code)
                 end
-            else
-                append("qs_parts", qs_character)
             end
+            set qs_size to qs_size + length(qs_piece)
+            if qs_size is greater than budget then
+                _dtp_fail("TOML output exceeds maximum supported size")
+            end
+            append("qs_parts", qs_piece)
             set qs_index to qs_index + 1
         end
         append("qs_parts", "\"")
@@ -2558,24 +2626,103 @@ module data_toml_parse
         give back ff_text
     end
 
+    to _dtp_wrapper_shape_valid(wrapper)
+        set wv_keys to keys(wrapper)
+        if length(wv_keys) is not 4 then
+            give back no
+        end
+        for each wv_required in ["__dtp_wrapper__", "kind", "value", "raw"]
+            if not contains(wv_keys, wv_required) then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _dtp_expected_special_float(raw)
+        if raw is "inf" or raw is "+inf" then
+            give back "inf"
+        end
+        if raw is "-inf" then
+            give back "-inf"
+        end
+        if raw is "nan" or raw is "+nan" or raw is "-nan" then
+            give back "nan"
+        end
+        give back nothing
+    end
+
     to _dtp_format_wrapper(wrapper)
+        if not _dtp_wrapper_shape_valid(wrapper) then
+            _dtp_fail("invalid internal TOML wrapper")
+        end
         set fw_kind to collections.field(wrapper, "kind")
         set fw_value to collections.field(wrapper, "value")
         set fw_raw to collections.field(wrapper, "raw")
+        if not is_text(fw_kind) or not is_text(fw_raw) then
+            _dtp_fail("invalid internal TOML wrapper")
+        end
+        if length(fw_raw) is greater than DTP_MAX_SOURCE_LENGTH then
+            _dtp_fail("invalid internal TOML wrapper")
+        end
         if fw_kind is "integer" then
+            if not is_number(fw_value) or not _dtp_is_finite_number(fw_value) then
+                _dtp_fail("invalid internal integer value")
+            end
             if not _dtp_valid_integer_raw(fw_raw) then
                 _dtp_fail("invalid internal integer value")
+            end
+            set iw_canonical to _dtp_integer_canonical(fw_raw)
+            if iw_canonical is not nothing then
+                set iw_parsed to might fail to_number(iw_canonical)
+                if iw_parsed is nothing or iw_parsed is not fw_value then
+                    _dtp_fail("invalid internal integer value")
+                end
+            else
+                set iw_base to 0
+                set iw_digits to ""
+                if starts_with(fw_raw, "0x") then
+                    set iw_base to 16
+                    set iw_digits to text.slice(fw_raw, 2, length(fw_raw) - 2)
+                else if starts_with(fw_raw, "0o") then
+                    set iw_base to 8
+                    set iw_digits to text.slice(fw_raw, 2, length(fw_raw) - 2)
+                else if starts_with(fw_raw, "0b") then
+                    set iw_base to 2
+                    set iw_digits to text.slice(fw_raw, 2, length(fw_raw) - 2)
+                end
+                if iw_base is 0 then
+                    _dtp_fail("invalid internal integer value")
+                end
+                set iw_based to might fail _dtp_parse_based_integer(iw_digits, iw_base)
+                if iw_based is nothing or iw_based is not fw_value then
+                    _dtp_fail("invalid internal integer value")
+                end
             end
             give back _dtp_format_integer(fw_value, fw_raw)
         end
         if fw_kind is "float" then
+            if not is_number(fw_value) or not _dtp_is_finite_number(fw_value) then
+                _dtp_fail("invalid internal float value")
+            end
             if not _dtp_valid_float_raw(fw_raw) then
+                _dtp_fail("invalid internal float value")
+            end
+            set fl_text to text.replace(fw_raw, "_", "")
+            if starts_with(fl_text, "+") then
+                set fl_text to text.slice(fl_text, 1, length(fl_text) - 1)
+            end
+            set fl_parsed to might fail to_number(fl_text)
+            if fl_parsed is nothing or fl_parsed is not fw_value then
                 _dtp_fail("invalid internal float value")
             end
             give back _dtp_format_float(fw_value, fw_raw)
         end
         if fw_kind is "datetime" then
             if not _dtp_valid_datetime(fw_raw) then
+                _dtp_fail("invalid internal datetime value")
+            end
+            if not is_text(fw_value) or fw_value is not fw_raw then
                 _dtp_fail("invalid internal datetime value")
             end
             give back fw_raw
@@ -2590,6 +2737,10 @@ module data_toml_parse
             if not _dtp_valid_special_float_raw(fw_raw) then
                 _dtp_fail("invalid internal special float value")
             end
+            set sf_expected to _dtp_expected_special_float(fw_raw)
+            if sf_expected is nothing or not is_text(fw_value) or fw_value is not sf_expected then
+                _dtp_fail("invalid internal special float value")
+            end
             give back fw_raw
         end
         _dtp_fail("invalid internal TOML value kind")
@@ -2599,6 +2750,9 @@ module data_toml_parse
     to _dtp_format_key(key)
         if not is_text(key) then
             set key to to_text(key)
+        end
+        if length(key) is greater than DTP_MAX_KEY_LENGTH then
+            _dtp_fail("TOML key exceeds maximum supported length")
         end
         set fk_valid to yes
         if key is "" then
@@ -2614,7 +2768,7 @@ module data_toml_parse
         if fk_valid then
             give back key
         end
-        give back _dtp_quote_string(key)
+        give back _dtp_quote_string(key, DTP_MAX_SOURCE_LENGTH)
     end
 
     to _dtp_format_path(path)
@@ -2626,45 +2780,126 @@ module data_toml_parse
     end
 
     to _dtp_format_number(value)
-        give back to_text(value)
+        if not is_number(value) or not _dtp_is_finite_number(value) then
+            _dtp_fail("cannot serialize a non-finite number")
+        end
+        set fn_text to to_text(value)
+        if text.index_of(fn_text, ".") is nothing and text.index_of(lowercase(fn_text), "e") is nothing then
+            set fn_digits to fn_text
+            set fn_negative to no
+            if starts_with(fn_digits, "-") then
+                set fn_negative to yes
+                set fn_digits to text.slice(fn_digits, 1, length(fn_digits) - 1)
+            else if starts_with(fn_digits, "+") then
+                set fn_digits to text.slice(fn_digits, 1, length(fn_digits) - 1)
+            end
+            if not _dtp_all_digits(fn_digits) or _dtp_integer_out_of_range(fn_digits, 10, fn_negative) then
+                _dtp_fail("cannot serialize an integer outside the TOML range")
+            end
+        end
+        give back fn_text
     end
 
-    to _dtp_format_value(value)
-        set fv_stack to collections.deque([{kind: "value", value: value}])
+    to _dtp_build_remaining()
+        set br_left to DTP_MAX_SOURCE_LENGTH - _dtp_build_size
+        if br_left is less than 0 then
+            set br_left to 0
+        end
+        give back br_left
+    end
+
+    to _dtp_out_remaining()
+        set or_left to DTP_MAX_SOURCE_LENGTH - _dtp_out_size
+        if or_left is less than 0 then
+            set or_left to 0
+        end
+        give back or_left
+    end
+
+    to _dtp_value_in_ancestors(ancestors, value)
+        for each va_value in ancestors
+            if va_value is value then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _dtp_extend_ancestors(ancestors, value)
+        set ea_result to []
+        for each ea_value in ancestors
+            append("ea_result", ea_value)
+        end
+        append("ea_result", value)
+        give back ea_result
+    end
+
+    to _dtp_add_fragment(parts, piece)
+        if _dtp_build_size + length(piece) is greater than DTP_MAX_SOURCE_LENGTH then
+            _dtp_fail("TOML output exceeds maximum supported size")
+        end
+        set _dtp_build_size to _dtp_build_size + length(piece)
+        set af_parts to parts
+        append("af_parts", piece)
+        give back af_parts
+    end
+
+    to _dtp_out_append(line)
+        set _dtp_out_size to _dtp_out_size + length(line) + 1
+        if _dtp_out_size is greater than DTP_MAX_SOURCE_LENGTH then
+            _dtp_fail("TOML output exceeds maximum supported size")
+        end
+        append("_dtp_out_lines", line)
+    end
+
+    to _dtp_format_value(value, start_depth)
+        set fv_stack to collections.deque([{kind: "value", value: value, depth: start_depth, ancestors: []}])
         set fv_parts to []
+        set _dtp_build_size to 0
         while length(fv_stack) is greater than 0
             set fv_popped to collections.pop_right(fv_stack)
             set fv_task to fv_popped.value
             set fv_stack to fv_popped.deque
             if fv_task.kind is "text" then
-                append("fv_parts", fv_task.text)
+                set fv_parts to _dtp_add_fragment(fv_parts, fv_task.text)
             else
                 set fv_value to fv_task.value
                 if fv_value is nothing then
                     _dtp_fail("TOML has no null value")
                 else if _dtp_is_wrapper(fv_value) then
-                    append("fv_parts", _dtp_format_wrapper(fv_value))
+                    set fv_parts to _dtp_add_fragment(fv_parts, _dtp_format_wrapper(fv_value))
                 else if type_of(fv_value) is "yes/no" then
                     if fv_value is yes then
-                        append("fv_parts", "true")
+                        set fv_parts to _dtp_add_fragment(fv_parts, "true")
                     else
-                        append("fv_parts", "false")
+                        set fv_parts to _dtp_add_fragment(fv_parts, "false")
                     end
                 else if is_text(fv_value) then
-                    append("fv_parts", _dtp_quote_string(fv_value))
+                    set fv_parts to _dtp_add_fragment(fv_parts, _dtp_quote_string(fv_value, _dtp_build_remaining()))
                 else if is_number(fv_value) then
-                    append("fv_parts", _dtp_format_number(fv_value))
+                    set fv_parts to _dtp_add_fragment(fv_parts, _dtp_format_number(fv_value))
                 else if is_record(fv_value) then
+                    if fv_task.depth is greater than or equal to DTP_MAX_DEPTH then
+                        _dtp_fail("TOML value exceeds maximum depth")
+                    end
+                    if _dtp_value_in_ancestors(fv_task.ancestors, fv_value) then
+                        _dtp_fail("TOML value contains a cycle")
+                    end
+                    set fv_child_ancestors to _dtp_extend_ancestors(fv_task.ancestors, fv_value)
+                    set fv_child_depth to fv_task.depth + 1
                     set fv_keys to keys(fv_value)
                     if length(fv_keys) is 0 then
-                        append("fv_parts", "{}")
+                        set fv_parts to _dtp_add_fragment(fv_parts, "{}")
                     else
-                        append("fv_parts", "{ ")
+                        if length(fv_keys) * 7 is greater than _dtp_build_remaining() + 2 then
+                            _dtp_fail("TOML output exceeds maximum supported size")
+                        end
+                        set fv_parts to _dtp_add_fragment(fv_parts, "{ ")
                         set fv_stack to collections.push_right(fv_stack, {kind: "text", text: " }"})
                         set fv_index to length(fv_keys) - 1
                         while fv_index is greater than or equal to 0
                             set fv_key to fv_keys[fv_index]
-                            set fv_stack to collections.push_right(fv_stack, {kind: "value", value: _dtp_field(fv_value, fv_key)})
+                            set fv_stack to collections.push_right(fv_stack, {kind: "value", value: _dtp_field(fv_value, fv_key), depth: fv_child_depth, ancestors: fv_child_ancestors})
                             set fv_stack to collections.push_right(fv_stack, {kind: "text", text: " = "})
                             set fv_stack to collections.push_right(fv_stack, {kind: "text", text: _dtp_format_key(fv_key)})
                             if fv_index is greater than 0 then
@@ -2674,14 +2909,25 @@ module data_toml_parse
                         end
                     end
                 else if is_list(fv_value) then
+                    if fv_task.depth is greater than or equal to DTP_MAX_DEPTH then
+                        _dtp_fail("TOML value exceeds maximum depth")
+                    end
+                    if _dtp_value_in_ancestors(fv_task.ancestors, fv_value) then
+                        _dtp_fail("TOML value contains a cycle")
+                    end
+                    set fv_child_ancestors to _dtp_extend_ancestors(fv_task.ancestors, fv_value)
+                    set fv_child_depth to fv_task.depth + 1
                     if length(fv_value) is 0 then
-                        append("fv_parts", "[]")
+                        set fv_parts to _dtp_add_fragment(fv_parts, "[]")
                     else
-                        append("fv_parts", "[")
+                        if length(fv_value) * 3 is greater than _dtp_build_remaining() + 2 then
+                            _dtp_fail("TOML output exceeds maximum supported size")
+                        end
+                        set fv_parts to _dtp_add_fragment(fv_parts, "[")
                         set fv_stack to collections.push_right(fv_stack, {kind: "text", text: "]"})
                         set fv_index to length(fv_value) - 1
                         while fv_index is greater than or equal to 0
-                            set fv_stack to collections.push_right(fv_stack, {kind: "value", value: fv_value[fv_index]})
+                            set fv_stack to collections.push_right(fv_stack, {kind: "value", value: fv_value[fv_index], depth: fv_child_depth, ancestors: fv_child_ancestors})
                             if fv_index is greater than 0 then
                                 set fv_stack to collections.push_right(fv_stack, {kind: "text", text: ", "})
                             end
@@ -2697,13 +2943,16 @@ module data_toml_parse
     end
 
     to _dtp_emit_table(record, path)
-        set em_stack to collections.deque([{kind: "table", record: record, path: path, value: nothing, item: nothing}])
+        set em_stack to collections.deque([{kind: "table", record: record, path: path, value: nothing, item: nothing, depth: 0, ancestors: [record]}])
         while length(em_stack) is greater than 0
             set em_popped to collections.pop_right(em_stack)
             set em_task to em_popped.value
             set em_stack to em_popped.deque
             if em_task.kind is "table" then
                 set em_keys to keys(em_task.record)
+                if length(em_keys) > 0 and length(em_keys) * 4 is greater than _dtp_out_remaining() + 2 then
+                    _dtp_fail("TOML output exceeds maximum supported size")
+                end
                 set em_scalars to []
                 set em_tables to []
                 for each em_key in em_keys
@@ -2717,49 +2966,82 @@ module data_toml_parse
                     end
                 end
                 for each em_key in em_scalars
-                    set em_line to _dtp_format_key(em_key) + " = " + _dtp_format_value(_dtp_field(em_task.record, em_key))
-                    append("_dtp_out_lines", em_line)
+                    set em_line to _dtp_format_key(em_key) + " = " + _dtp_format_value(_dtp_field(em_task.record, em_key), em_task.depth + 1)
+                    _dtp_out_append(em_line)
                 end
                 set em_index to length(em_tables) - 1
                 while em_index is greater than or equal to 0
                     set em_key to em_tables[em_index]
                     set em_child_path to _dtp_join_paths(em_task.path, [em_key])
-                    set em_stack to collections.push_right(em_stack, {kind: "entry", record: nothing, path: em_child_path, value: _dtp_field(em_task.record, em_key), item: nothing})
+                    set em_stack to collections.push_right(em_stack, {kind: "entry", record: nothing, path: em_child_path, value: _dtp_field(em_task.record, em_key), item: nothing, depth: em_task.depth + 1, ancestors: em_task.ancestors})
                     set em_index to em_index - 1
                 end
             else if em_task.kind is "entry" then
                 if is_record(em_task.value) and not _dtp_is_wrapper(em_task.value) then
-                    if length(_dtp_out_lines) is greater than 0 then
-                        append("_dtp_out_lines", "")
+                    if em_task.depth is greater than or equal to DTP_MAX_DEPTH then
+                        _dtp_fail("TOML value exceeds maximum depth")
                     end
-                    append("_dtp_out_lines", "[" + _dtp_format_path(em_task.path) + "]")
-                    set em_stack to collections.push_right(em_stack, {kind: "table", record: em_task.value, path: em_task.path, value: nothing, item: nothing})
+                    if _dtp_value_in_ancestors(em_task.ancestors, em_task.value) then
+                        _dtp_fail("TOML value contains a cycle")
+                    end
+                    set em_child_ancestors to _dtp_extend_ancestors(em_task.ancestors, em_task.value)
+                    if length(_dtp_out_lines) is greater than 0 then
+                        _dtp_out_append("")
+                    end
+                    _dtp_out_append("[" + _dtp_format_path(em_task.path) + "]")
+                    set em_stack to collections.push_right(em_stack, {kind: "table", record: em_task.value, path: em_task.path, value: nothing, item: nothing, depth: em_task.depth, ancestors: em_child_ancestors})
                 else
+                    if length(em_task.value) * 4 is greater than _dtp_out_remaining() + 2 then
+                        _dtp_fail("TOML output exceeds maximum supported size")
+                    end
                     set em_index to length(em_task.value) - 1
                     while em_index is greater than or equal to 0
-                        set em_stack to collections.push_right(em_stack, {kind: "array_item", record: nothing, path: em_task.path, value: nothing, item: em_task.value[em_index]})
+                        set em_stack to collections.push_right(em_stack, {kind: "array_item", record: nothing, path: em_task.path, value: nothing, item: em_task.value[em_index], depth: em_task.depth, ancestors: em_task.ancestors})
                         set em_index to em_index - 1
                     end
                 end
             else if em_task.kind is "array_item" then
-                if length(_dtp_out_lines) is greater than 0 then
-                    append("_dtp_out_lines", "")
+                if em_task.depth is greater than or equal to DTP_MAX_DEPTH then
+                    _dtp_fail("TOML value exceeds maximum depth")
                 end
-                append("_dtp_out_lines", "[[" + _dtp_format_path(em_task.path) + "]]")
-                set em_stack to collections.push_right(em_stack, {kind: "table", record: em_task.item, path: em_task.path, value: nothing, item: nothing})
+                if _dtp_value_in_ancestors(em_task.ancestors, em_task.item) then
+                    _dtp_fail("TOML value contains a cycle")
+                end
+                set em_item_ancestors to _dtp_extend_ancestors(em_task.ancestors, em_task.item)
+                if length(_dtp_out_lines) is greater than 0 then
+                    _dtp_out_append("")
+                end
+                _dtp_out_append("[[" + _dtp_format_path(em_task.path) + "]]")
+                set em_stack to collections.push_right(em_stack, {kind: "table", record: em_task.item, path: em_task.path, value: nothing, item: nothing, depth: em_task.depth, ancestors: em_item_ancestors})
             end
         end
     end
 
-    to toml_stringify(value)
+    to _dtp_stringify_impl(value)
         _dtp_reset_state()
         if not is_record(value) then
             _dtp_fail("toml_stringify expects a table record")
         end
         _dtp_emit_table(value, [])
         set ts_result to text.join(_dtp_out_lines, "\n")
+        if length(ts_result) is greater than DTP_MAX_SOURCE_LENGTH then
+            _dtp_fail("TOML output exceeds maximum supported size")
+        end
         _dtp_reset_state()
         give back ts_result
+    end
+
+    to toml_stringify(value)
+        _dtp_reset_state()
+        set ts_final to nothing
+        try
+            set ts_final to _dtp_stringify_impl(value)
+        catch error of Runtime failure
+            _dtp_reset_state()
+            assert(no, failure.message)
+        end
+        _dtp_reset_state()
+        give back ts_final
     end
 
     export parse_toml, toml_get, toml_table_keys, toml_stringify

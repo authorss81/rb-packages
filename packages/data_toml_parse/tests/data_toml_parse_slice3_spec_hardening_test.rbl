@@ -57,18 +57,21 @@ test "slice3 spec hardening preserves huge float spellings and rejects malformed
         set index to index + 1
     end
     set finite_huge to huge_digits + ".5e-300"
-    set source to text.join(["pos = 1.5e999", "neg = -1.5e999", "plus = +1.5e999", "under = 1.5e-999", "zero = 0.0e999", "huge = " + finite_huge, ""], "\n")
+    for each source in ["pos = 1.5e999\n", "neg = -1.5e999\n", "plus = +1.5e999\n"]
+        set rejected_overflow to no
+        try
+            T.parse_toml(source)
+        catch problem
+            set rejected_overflow to yes
+        end
+        expect rejected_overflow to be yes
+    end
+    set source to text.join(["under = 1.5e-999", "zero = 0.0e999", "huge = " + finite_huge, ""], "\n")
     set doc to T.parse_toml(source)
-    expect T.toml_get(doc, "pos") to be "inf"
-    expect T.toml_get(doc, "neg") to be "-inf"
-    expect T.toml_get(doc, "plus") to be "inf"
     expect T.toml_get(doc, "under") to be 0
     expect T.toml_get(doc, "zero") to be 0
     expect T.toml_get(doc, "huge") is greater than 0 to be yes
     set rendered to T.toml_stringify(doc)
-    expect contains(rendered, "pos = 1.5e999") to be yes
-    expect contains(rendered, "neg = -1.5e999") to be yes
-    expect contains(rendered, "plus = +1.5e999") to be yes
     expect contains(rendered, "huge = " + finite_huge) to be yes
     set again to T.parse_toml(rendered)
     expect T.toml_stringify(again) to be rendered
