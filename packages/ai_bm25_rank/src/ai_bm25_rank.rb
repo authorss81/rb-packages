@@ -418,7 +418,11 @@ module ai_bm25_rank
         if length(bm25_qu_terms) > BM25_MAX_QUERY_TOKENS then
             _bm25_fail("query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
         end
-        give back _bm25_unique(bm25_qu_terms)
+        set bm25_qu_unique to _bm25_unique(bm25_qu_terms)
+        if length(bm25_qu_unique) > BM25_MAX_QUERY_TOKENS then
+            _bm25_fail("query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
+        end
+        give back bm25_qu_unique
     end
 
     to _bm25_guard_work(unique_terms, documents, extra_terms)

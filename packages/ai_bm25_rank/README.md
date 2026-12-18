@@ -237,6 +237,7 @@ rb test tests/ai_bm25_rank_slice3_gaps_test.rbl
 rb test tests/ai_bm25_rank_slice3_final_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice4_adversarial_test.rbl
 rb test tests/ai_bm25_rank_slice3_resume_edge_test.rbl
+rb test tests/ai_bm25_rank_slice3_spec_edge_test.rbl
 rb test tests/ai_bm25_rank_stress_test.rbl
 ```
 
