@@ -5,8 +5,8 @@ Concept id: `media_media_gif_lzw`
 
 ## Implementation
 
-Canonical source: `src/media_gif_lzw.rbl` (the existing
-`src/media_gif_lzw.rb` is preserved unchanged for compatibility). Both the
+Canonical source: `src/media_gif_lzw.rbl`; `src/media_gif_lzw.rb` is a
+byte-for-byte synchronized `.rb` mirror for compatibility. Both the
 package-local and repository-root `modules/` trees expose the module through
 `.rbl` and `.rb` symlinks; `package.json` and `rb.toml` point at the canonical
 `.rbl` entry.
@@ -18,8 +18,9 @@ Exports:
   explicit `media_gif_lzw:` error for every other value.
 - `code_width(value, min_code_size)` reports the initial width or the width
   required by a next dictionary code, clamped at twelve bits.
-- `reset_dictionary(min_code_size)` returns the clear/end codes, next code,
-  width, overflow boundary, literal reverse table, and transition cache.
+- `reset_dictionary(min_code_size, mode)` returns the clear/end codes, next
+  code, width, overflow boundary, literal reverse table, and transition cache;
+  unknown records and modes outside `encode`/`decode`/`both` are rejected.
 - `lzw_encode(indices, min_code_size, options)` emits a clear code before the
   first data code, grows codes up to twelve bits, emits a clear code when the
   dictionary fills, and flushes a final end-of-information code.
@@ -45,12 +46,15 @@ the VM step budget is exhausted.
   overflow at the two-bit alphabet, mid-stream clear resets, decimal or
   fractional minimum-size rejection, a frozen twelve-bit ceiling with a later
   clear reset, and rejection of an unreachable next-slot data code.
-- `tests/media_gif_lzw_test.rb` — preserved original suite (35 tests).
-- `tests/media_gif_lzw_hardening_test.rb` — preserved hardening suite
-  (8 tests).
+- `tests/media_gif_lzw_hardening_test.rbl` — canonical hardening suite
+  (16 tests) covering default decode/encode limits, strict option validation,
+  record field validation, text-vs-code rejection, reset mode validation, final
+  partial-byte limits, and UTF-8 byte-limit prechecks.
+Duplicate `.rb` test copies were removed so the canonical `.rbl` suites are
+the single source of test truth.
 
-All 87 tests pass with `rb test`. `ops-core/verify.sh media_gif_lzw`
-iterates the `.rbl` and `.rb` suites and exits 0.
+All suites pass with `rb test`. `ops-core/verify.sh media_gif_lzw` iterates the
+`.rbl` suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
 

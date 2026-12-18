@@ -5,9 +5,10 @@ data. The bit stream is packed least-significant-bit first, starts with a clear
 code, ends with an end-of-information code, grows codes up to twelve bits, and
 resets the dictionary whenever the table fills.
 
-The canonical source is `src/media_gif_lzw.rbl`; the original
-`src/media_gif_lzw.rb` is preserved unchanged for compatibility, and both are
-exposed through the `modules/` trees.
+The canonical source is `src/media_gif_lzw.rbl`; `src/media_gif_lzw.rb` is
+kept byte-for-byte synchronized as a `.rb` mirror for compatibility, and both
+are exposed through the `modules/` trees. The canonical `.rbl` test suites are
+the only test copies, so the legacy `.rb` duplicates cannot drift.
 
 ## Installation
 
@@ -26,6 +27,8 @@ error for invalid values instead of returning `no`.
 ### `code_width(value, min_code_size)`
 
 With only a minimum code size, returns the initial code width (`min + 1`).
+A record argument may supply `code_width`, `code_size`, or `min_code_size`;
+width fields are validated as whole numbers from 3 through 12.
 With a next-code value first and a minimum code size second, returns the width
 needed for that next dictionary code, clamped to twelve bits. Passing two values
 that are both in the `2..8` minimum-size range with the next code below the
@@ -38,9 +41,9 @@ L.code_width(6, 2)     // 3
 L.code_width(8, 2)     // 4
 ```
 
-### `reset_dictionary(min_code_size)`
+### `reset_dictionary(min_code_size, mode)`
 
-Returns a fresh codec state record containing `min_code_size`, `clear_code`,
+Returns a fresh codec state record containing `mode`, `min_code_size`, `clear_code`,
 `end_code` (also `eoi_code`), `next_code`, `code_width`, `overflow`, `table`,
 `dictionary`, `reverse`, `transitions`, `literal_reverse`, and
 `reverse_literals`.
@@ -68,9 +71,11 @@ an end-of-information code is flushed at the end. Every index must fit the
 `2^min_code_size` literal alphabet.
 
 The optional `options` record supports `max_input` (maximum number of pixel
-indices) and `max_output` (maximum number of packed bytes). Both limits raise an
-explicit `media_gif_lzw:` error when exceeded; pass `nothing` to disable a
-limit.
+indices, default 262,144) and `max_output` (maximum number of packed bytes,
+default 262,144). Both limits raise an explicit `media_gif_lzw:` error when
+exceeded, including for the encoder's final partial byte; pass `nothing` to
+disable a limit. Text input limits are checked against UTF-8 bytes in bounded
+slices before a full conversion.
 
 ### `lzw_decode(data, min_code_size, options)`
 
@@ -82,15 +87,19 @@ streams, over-wide codes, and data before the initial clear code raise explicit
 
 The optional `options` record also accepts `unpacked`/`codes`, `max_input`,
 `max_codes`, `max_output`, and `strict`. Decoding defaults to a `max_output` of
-524,288 symbols, a `max_input` of 524,288 items, and a `max_codes` of 524,288
+262,144 symbols, a `max_input` of 262,144 items, and a `max_codes` of 262,144
 codes. These conservative defaults keep the worst allowed call inside the fixed
 32,000,000-step VM budget, so a crafted expansion bomb fails with a catchable
 `media_gif_lzw:` limit error instead of a raw step-budget `RuntimeError`. They
-comfortably cover a 512x512 GIF frame while larger payloads can raise the limits
+cover a 512x512 GIF frame (262,144 pixels) exactly while larger payloads can raise the limits
 explicitly (or pass `nothing` to disable one), at which point the caller must
 account for the VM budget. With `strict: yes`, trailing non-zero bytes or bits
 after the end-of-information code (and any trailing codes in unpacked mode) are
-rejected.
+rejected. Non-strict decoding intentionally ignores trailing data after
+end-of-information; callers processing untrusted streams must enable
+`strict: yes`. The `strict`, `unpacked`, and `codes` toggle options must be
+`yes` or `no`, and malformed values raise explicit errors. Text is accepted for
+packed bytes only, not for unpacked code lists.
 
 A record may instead be passed as the first argument:
 `{data: bytes, min_code_size: 8, max_output: 1000000}` or
