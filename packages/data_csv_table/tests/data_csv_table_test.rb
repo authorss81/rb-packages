@@ -60,21 +60,24 @@ test "from_rows validates rows, duplicate headers, widths, and ragged data"
     set non_list_rejected to no
     try
         C.from_rows("not rows")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set non_list_rejected to yes
     end
     expect non_list_rejected to be yes
     set bad_row_rejected to no
     try
         C.from_rows([["a"], "not a row"])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set bad_row_rejected to yes
     end
     expect bad_row_rejected to be yes
     set duplicate_rejected to no
     try
         C.from_rows([["a", "a"], ["1", "2"]])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set duplicate_rejected to yes
     end
     expect duplicate_rejected to be yes
@@ -85,7 +88,8 @@ test "from_rows validates rows, duplicate headers, widths, and ragged data"
     set width_rejected to no
     try
         C.from_rows([["a", "b"], ["1"]], {strict_width: yes})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set width_rejected to yes
     end
     expect width_rejected to be yes
@@ -158,7 +162,8 @@ test "parse_csv rejects malformed input and invalid options"
             else
                 C.parse_csv(bad_source)
             end
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             set rejected to yes
         end
         if rejected is no then
@@ -169,7 +174,8 @@ test "parse_csv rejects malformed input and invalid options"
     set non_text_rejected to no
     try
         C.parse_csv(42)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set non_text_rejected to yes
     end
     expect non_text_rejected to be yes
@@ -179,7 +185,8 @@ test "parse_csv rejects malformed input and invalid options"
         set rejected to no
         try
             C.parse_csv("a,b\n1,2\n", bad_option)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             set rejected to yes
         end
         if rejected is no then
@@ -190,21 +197,24 @@ test "parse_csv rejects malformed input and invalid options"
     set non_record_rejected to no
     try
         C.parse_csv("a,b\n", "not options")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set non_record_rejected to yes
     end
     expect non_record_rejected to be yes
     set filter_non_record_rejected to no
     try
         C.filter_eq(C.from_rows([["a"], ["1"]]), "a", "1", "not options")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set filter_non_record_rejected to yes
     end
     expect filter_non_record_rejected to be yes
     set contains_non_record_rejected to no
     try
         C.filter_contains(C.from_rows([["a"], ["1"]]), "a", "1", "not options")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set contains_non_record_rejected to yes
     end
     expect contains_non_record_rejected to be yes
@@ -219,28 +229,32 @@ test "select_col reads names, indexes, missing cells, and rejects bad columns"
     set missing_rejected to no
     try
         C.select_col(table, "missing")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set missing_rejected to yes
     end
     expect missing_rejected to be yes
     set range_rejected to no
     try
         C.select_col(table, 9)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set range_rejected to yes
     end
     expect range_rejected to be yes
     set negative_rejected to no
     try
         C.select_col(table, -1)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set negative_rejected to yes
     end
     expect negative_rejected to be yes
     set fractional_rejected to no
     try
         C.select_col(table, 1.5)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set fractional_rejected to yes
     end
     expect fractional_rejected to be yes
@@ -260,7 +274,8 @@ test "filter_eq matches exact text and preserves table shape"
     set missing_rejected to no
     try
         C.filter_eq(table, "missing", "x")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set missing_rejected to yes
     end
     expect missing_rejected to be yes
@@ -290,7 +305,8 @@ test "group_count counts first-seen groups and handles empty values"
     set missing_rejected to no
     try
         C.group_count(table, "missing")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set missing_rejected to yes
     end
     expect missing_rejected to be yes
@@ -325,14 +341,16 @@ test "to_csv rejects fields that require quoting when quoting is disabled"
     set rejected to no
     try
         C.to_csv(table, {quote: nothing})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set newline_rejected to no
     try
         C.to_csv(C.from_rows([["a"], ["x\ny"]]), {quote: ""})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set newline_rejected to yes
     end
     expect newline_rejected to be yes
@@ -357,14 +375,16 @@ test "get_cell, set_cell, add_row, and add_column are immutable"
     set out_of_range_rejected to no
     try
         C.get_cell(base, 9, "name")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set out_of_range_rejected to yes
     end
     expect out_of_range_rejected to be yes
     set duplicate_column_rejected to no
     try
         C.add_column(base, "name", ["x", "y"], "")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set duplicate_column_rejected to yes
     end
     expect duplicate_column_rejected to be yes
@@ -376,7 +396,8 @@ test "get_cell, set_cell, add_row, and add_column are immutable"
     set extra_values_rejected to no
     try
         C.add_column(C.from_rows([["a"], ["1"]]), "b", [1, 2, 3], "")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set extra_values_rejected to yes
     end
     expect extra_values_rejected to be yes
@@ -404,14 +425,16 @@ test "to_records and from_records round-trip record-shaped data"
     set duplicate_rejected to no
     try
         C.to_records(C.from_rows([["a", "a"], ["1", "2"]], {allow_duplicate_headers: yes}))
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set duplicate_rejected to yes
     end
     expect duplicate_rejected to be yes
     set from_duplicate_rejected to no
     try
         C.from_records([{a: "1", b: "2"}], {header: ["a", "a"]})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set from_duplicate_rejected to yes
     end
     expect from_duplicate_rejected to be yes
@@ -429,7 +452,8 @@ test "select_columns keeps requested order and rejects unknown columns"
     set rejected to no
     try
         C.select_columns(table, ["name", "missing"])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -448,7 +472,8 @@ test "helpers tolerate raw row lists where a table is expected"
     set reject to no
     try
         C.row_count("not a table")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set reject to yes
     end
     expect reject to be yes
@@ -549,7 +574,8 @@ test "comment markers beginning with the quote or delimiter are rejected"
         set parse_rejected to no
         try
             C.parse_csv("\"#x,y\",z\n", bad_option)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             set parse_rejected to yes
         end
         if parse_rejected is no then
@@ -558,7 +584,8 @@ test "comment markers beginning with the quote or delimiter are rejected"
         set write_rejected to no
         try
             C.to_csv(C.from_rows([["#x,y", "z"]]), bad_option)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             set write_rejected to yes
         end
         if write_rejected is no then
@@ -591,7 +618,8 @@ test "comment markers cannot be formed across field boundaries on output"
     set no_quote_rejected to no
     try
         C.to_csv(boundary_table, {comment: "/,", quote: nothing})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set no_quote_rejected to yes
     end
     expect no_quote_rejected to be yes
@@ -605,7 +633,8 @@ test "parse_csv supports lenient recovery and optional space after a closing quo
     set strict_rejected to no
     try
         C.parse_csv("a,b\n\"x\" ,y\n")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set strict_rejected to yes
     end
     expect strict_rejected to be yes
@@ -641,28 +670,32 @@ test "immutable mutations reject invalid tables, indexes, and widths"
     set width_rejected to no
     try
         C.add_row(table, ["3"])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set width_rejected to yes
     end
     expect width_rejected to be yes
     set non_table_rejected to no
     try
         C.set_cell([["a"], ["1"]], 0, "a", "x")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set non_table_rejected to yes
     end
     expect non_table_rejected to be yes
     set fractional_rejected to no
     try
         C.get_cell(table, 0.5, "a")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set fractional_rejected to yes
     end
     expect fractional_rejected to be yes
     set negative_rejected to no
     try
         C.get_cell(table, -1, "a")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set negative_rejected to yes
     end
     expect negative_rejected to be yes
@@ -723,8 +756,23 @@ test "to_csv normalizes documented option aliases on existing tables"
     expect C.serialize(comment_table, opts) to be C.to_csv(comment_table, opts)
     expect C.format_csv(comment_table, opts) to be C.to_csv(comment_table, opts)
     expect C.to_csv(table, {trim: yes, newline: "lf"}) to be "a,b\n1,2\n"
-    expect C.to_csv(table, {newline: "lf", line_ending: "cr"}) to be "a,b\r1,2\r"
-    expect C.to_csv(table, {separator: "|", delimiter: ";", newline: "lf"}) to be "a;b\n1;2\n"
+    to rejects_option_conflict(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
+            expect contains(failure.message, "conflicting options") to be yes
+            give back yes
+        end
+        give back no
+    end
+    expect rejects_option_conflict(to ()
+        C.to_csv(table, {newline: "lf", line_ending: "cr"})
+    end) to be yes
+    expect rejects_option_conflict(to ()
+        C.to_csv(table, {separator: "|", delimiter: ";", newline: "lf"})
+    end) to be yes
+    expect C.to_csv(table, {newline: "lf", line_ending: "\n"}) to be "a,b\n1,2\n"
 end
 test "to_csv rejects invalid alias option overrides"
     import data_csv_table to C
@@ -735,7 +783,8 @@ test "to_csv rejects invalid alias option overrides"
         set rejected to no
         try
             C.to_csv(table, bad_option)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             set rejected to yes
         end
         if rejected is no then
@@ -751,35 +800,40 @@ test "to_csv and its aliases reject non-record options"
     set table_rejected to no
     try
         C.to_csv(table, "not options")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set table_rejected to yes
     end
     expect table_rejected to be yes
     set raw_rejected to no
     try
         C.to_csv(raw, 42)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set raw_rejected to yes
     end
     expect raw_rejected to be yes
     set stringify_rejected to no
     try
         C.stringify(table, "not options")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set stringify_rejected to yes
     end
     expect stringify_rejected to be yes
     set serialize_rejected to no
     try
         C.serialize(raw, [1, 2])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set serialize_rejected to yes
     end
     expect serialize_rejected to be yes
     set format_rejected to no
     try
         C.format_csv(table, 42)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set format_rejected to yes
     end
     expect format_rejected to be yes
@@ -802,7 +856,8 @@ test "parse_csv honors generated and explicit headers with strict widths"
     set strict_bad to no
     try
         C.parse_csv("a,b\n1\n2,3,4\n", {strict_width: yes})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set strict_bad to yes
     end
     expect strict_bad to be yes
@@ -814,7 +869,7 @@ test "parse_rows trims fields and skips blank records in order"
     expect C.parse_rows("a,b\n   \n1,2\n", {skip_empty_lines: yes, trim_fields: yes}) to be [["a", "b"], ["1", "2"]]
     expect C.parse_rows(",\n", {skip_empty_lines: yes}) to be [["", ""]]
     expect C.parse_rows("\n\n", {skip_empty_lines: yes}) to be []
-    expect C.parse_rows("\"\"\n", {skip_empty_lines: yes}) to be []
+    expect C.parse_rows("\"\"\n", {skip_empty_lines: yes}) to be [[""]]
     expect C.parse_rows("a,b\r\n\r\n1,2\r\n", {skip_empty_lines: yes}) to be [["a", "b"], ["1", "2"]]
 end
 test "comment handling supports multi-character markers, CRLF, EOF, and mid-line text"
@@ -851,7 +906,15 @@ test "parser handles empty fields, delimiter-only rows, and zero-column tables"
     set blank_columns to C.from_rows([[], []])
     expect blank_columns.header to be []
     expect blank_columns.rows to be [[]]
-    expect C.to_csv(blank_columns, {line_ending: "lf"}) to be "\n"
+    set zero_width_rejected to no
+    try
+        C.to_csv(blank_columns, {line_ending: "lf"})
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
+        set zero_width_rejected to yes
+    end
+    expect zero_width_rejected to be yes
+    expect C.to_csv(blank_columns, {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n"
     set empty_name to C.from_rows([[""], [""]])
     expect empty_name.header to be [""]
     expect C.to_csv(empty_name, {line_ending: "lf"}) to be "\n\n"
@@ -901,7 +964,8 @@ test "writer rejects unsafe fields when quoting is disabled"
         set rejected to no
         try
             C.to_csv(bad_table, {quote: nothing})
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             set rejected to yes
         end
         if rejected is no then
@@ -912,14 +976,16 @@ test "writer rejects unsafe fields when quoting is disabled"
     set comment_rejected to no
     try
         C.to_csv(C.from_rows([["a"], ["#x"]]), {quote: "", comment: "#"})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set comment_rejected to yes
     end
     expect comment_rejected to be yes
     set quote_all_rejected to no
     try
         C.to_csv(safe, {quote: nothing, quote_all: yes})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set quote_all_rejected to yes
     end
     expect quote_all_rejected to be yes
@@ -936,7 +1002,8 @@ test "malformed quoted input is rejected with strict mode"
             else
                 C.parse_csv(bad_source)
             end
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             set rejected to yes
         end
         if rejected is no then
@@ -958,14 +1025,16 @@ test "lenient parsing keeps literal quotes and trailing text"
     set strict_rejected to no
     try
         C.parse_csv("a,b\n\"x\" ,y\n")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set strict_rejected to yes
     end
     expect strict_rejected to be yes
     set vertical_rejected to no
     try
         C.parse_csv("a,b\n\"x\",y\n", {allow_space_after_quote: yes})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set vertical_rejected to yes
     end
     expect vertical_rejected to be yes
@@ -987,7 +1056,8 @@ test "column selection accepts names and indexes consistently"
     set missing_rejected to no
     try
         C.select_columns(table, [0, "missing"])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set missing_rejected to yes
     end
     expect missing_rejected to be yes
@@ -1024,7 +1094,8 @@ test "mutations reject invalid indexes, names, widths, and payloads"
         set rejected to no
         try
             C.get_cell(table, bad_index[0], bad_index[1])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             set rejected to yes
         end
         if rejected is no then
@@ -1035,56 +1106,64 @@ test "mutations reject invalid indexes, names, widths, and payloads"
     set column_rejected to no
     try
         C.set_cell(table, 0, "missing", "x")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set column_rejected to yes
     end
     expect column_rejected to be yes
     set non_table_rejected to no
     try
         C.set_cell([["a"], ["1"]], 0, "a", "x")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set non_table_rejected to yes
     end
     expect non_table_rejected to be yes
     set row_payload_rejected to no
     try
         C.add_row(table, "not a row")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set row_payload_rejected to yes
     end
     expect row_payload_rejected to be yes
     set width_rejected to no
     try
         C.add_row(table, ["3"])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set width_rejected to yes
     end
     expect width_rejected to be yes
     set name_rejected to no
     try
         C.add_column(table, 5, ["x"], "")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set name_rejected to yes
     end
     expect name_rejected to be yes
     set values_rejected to no
     try
         C.add_column(table, "c", "x", "")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set values_rejected to yes
     end
     expect values_rejected to be yes
     set extra_values_rejected to no
     try
         C.add_column(table, "c", [1, 2, 3], "")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set extra_values_rejected to yes
     end
     expect extra_values_rejected to be yes
     set duplicate_rejected to no
     try
         C.add_column(table, "a", ["9"], "")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set duplicate_rejected to yes
     end
     expect duplicate_rejected to be yes
@@ -1119,7 +1198,8 @@ test "record conversion handles sparse, scalar, wide, and invalid records"
     set invalid_rejected to no
     try
         C.from_records([{a: "1"}, "bad"])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set invalid_rejected to yes
     end
     expect invalid_rejected to be yes
@@ -1227,7 +1307,8 @@ test "option validation rejects incompatible characters and non-record options"
         set rejected to no
         try
             C.parse_rows("a.b\n", bad_option)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             set rejected to yes
         end
         if rejected is no then
@@ -1238,7 +1319,8 @@ test "option validation rejects incompatible characters and non-record options"
     set rows_non_record_rejected to no
     try
         C.parse_rows("a,b\n", "not options")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set rows_non_record_rejected to yes
     end
     expect rows_non_record_rejected to be yes
@@ -1281,4 +1363,39 @@ test "add_column pads mixed ragged rows with empty values"
     expect mixed.header to be ["a", "b", "c"]
     expect mixed.rows to be [["1", "", ""], ["2", "3", "", "extra"]]
     expect C.select_col(mixed, "c") to be ["", ""]
+end
+test "select_columns handles wide raw-list tables without repeated revalidation"
+    import data_csv_table to C
+    set width to 400
+    set header to []
+    set col to 0
+    while col < width
+        set header to push(header, "c" + to_text(col))
+        set col to col + 1
+    end
+    set raw to [header]
+    set row_index to 0
+    while row_index < 5
+        set row to []
+        set col to 0
+        while col < width
+            set row to push(row, to_text(row_index) + ":" + to_text(col))
+            set col to col + 1
+        end
+        set raw to push(raw, row)
+        set row_index to row_index + 1
+    end
+    set names to []
+    set pos to 0
+    while pos < width
+        set names to push(names, "c" + to_text(width - 1 - pos))
+        set pos to pos + 1
+    end
+    set selected to C.select_columns(raw, names)
+    expect selected.header to be names
+    expect C.row_count(selected) to be 5
+    expect selected.rows[0][0] to be "0:399"
+    expect selected.rows[0][399] to be "0:0"
+    expect selected.rows[4][0] to be "4:399"
+    expect selected.rows[4][399] to be "4:0"
 end

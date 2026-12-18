@@ -23,6 +23,7 @@ test "security: formula neutralization option validation is strict"
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -45,6 +46,7 @@ test "security: parser resource caps reject at exact boundaries"
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -80,13 +82,15 @@ test "security: constructor and mutation resource caps"
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
     end
     expect C.from_rows([["a", "b"], ["1", "2"]], {max_rows: 2, max_columns: 2, max_field_chars: 1}).rows to be [["1", "2"]]
+    expect C.from_rows([["a"], ["1"], ["2"]], {max_rows: 2}).rows to be [["1"], ["2"]]
     expect raises(to ()
-        C.from_rows([["a"], ["1"], ["2"]], {max_rows: 2})
+        C.from_rows([["a"], ["1"], ["2"]], {max_rows: 1})
     end) to be yes
     expect raises(to ()
         C.from_rows([["a", "b"], ["1", "2"]], {max_columns: 1})
@@ -116,6 +120,7 @@ test "security: serializer output cap boundaries are exact"
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -144,6 +149,7 @@ test "security: invalid resource cap values are rejected"
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -163,6 +169,7 @@ test "security: error tokens escape every control family including ANSI and bidi
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back failure.message
         end
         give back ""
@@ -218,6 +225,7 @@ test "security: normalized record headers reject coerced duplicate collisions"
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -230,4 +238,135 @@ test "security: normalized record headers reject coerced duplicate collisions"
     expect dup.rows to be [["1", "1"]]
     expect C.from_records([{a: yes, b: no}]).header to be ["a", "b"]
     expect C.from_records([{a: yes, b: no}]).rows to be [["true", "false"]]
+end
+
+test "security: forged canonical flags cannot bypass table validation"
+    import data_csv_table to C
+    to raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
+            give back yes
+        end
+        give back no
+    end
+    set dup to {kind: "data_csv_table.table", header: ["a", "a"], rows: [["1", "2"]], options: {}, dct_canonical: yes}
+    set bad_row to {kind: "data_csv_table.table", header: ["a"], rows: [["1"], "bad"], options: {}, dct_canonical: yes}
+    set bad_cell to {kind: "data_csv_table.table", header: ["a"], rows: [[{x: 1}]], options: {}, dct_canonical: yes}
+    set strict to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: yes}, dct_canonical: yes}
+    set over_rows to {kind: "data_csv_table.table", header: ["a"], rows: [["1"], ["2"]], options: {max_rows: 1}, dct_canonical: yes}
+    set over_cols to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {max_columns: 1}, dct_canonical: yes}
+    set over_field to {kind: "data_csv_table.table", header: ["a"], rows: [["long"]], options: {max_field_chars: 2}, dct_canonical: yes}
+    set bad_options to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {dct_parse_header_rows: 1}, dct_canonical: yes}
+    set bad_alias to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], data: [["2"]], options: {}, dct_canonical: yes}
+    for each forged in [dup, bad_row, bad_cell, strict, over_rows, over_cols, over_field, bad_options, bad_alias]
+        expect raises(to ()
+            C.headers(forged)
+        end) to be yes
+        expect raises(to ()
+            C.rows(forged)
+        end) to be yes
+        expect raises(to ()
+            C.row_count(forged)
+        end) to be yes
+        expect raises(to ()
+            C.select_col(forged, 0)
+        end) to be yes
+        expect raises(to ()
+            C.group_count(forged, 0)
+        end) to be yes
+        expect raises(to ()
+            C.to_records(forged)
+        end) to be yes
+        expect raises(to ()
+            C.to_csv(forged, {line_ending: "lf"})
+        end) to be yes
+    end
+end
+
+test "security: hand-built mixed-scalar duplicate headers are rejected"
+    import data_csv_table to C
+    to raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
+            give back yes
+        end
+        give back no
+    end
+    set dup to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {}}
+    expect raises(to ()
+        C.headers(dup)
+    end) to be yes
+    expect raises(to ()
+        C.rows(dup)
+    end) to be yes
+    expect raises(to ()
+        C.select_col(dup, "1")
+    end) to be yes
+    expect raises(to ()
+        C.get_cell(dup, 0, 1)
+    end) to be yes
+    expect raises(to ()
+        C.to_csv(dup, {line_ending: "lf"})
+    end) to be yes
+    set allowed to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}}
+    expect C.headers(allowed) to be ["1", "1"]
+    expect C.select_col(allowed, "1") to be ["10"]
+    expect C.get_cell(allowed, 0, 1) to be "20"
+    expect C.to_csv(allowed, {line_ending: "lf"}) to be "1,1\n10,20\n"
+end
+
+test "security: constructors and record adapters reject non-scalar cells"
+    import data_csv_table to C
+    to raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
+            give back yes
+        end
+        give back no
+    end
+    expect raises(to ()
+        C.from_rows([["h"], [[1, 2]]])
+    end) to be yes
+    expect raises(to ()
+        C.from_rows([[{x: 1}], ["v"]])
+    end) to be yes
+    expect raises(to ()
+        C.from_rows([["h"], ["ok"]], {header: [[1, 2]]})
+    end) to be yes
+    expect raises(to ()
+        C.from_records([{a: [1, 2]}])
+    end) to be yes
+    expect raises(to ()
+        C.from_records([{a: {x: 1}}])
+    end) to be yes
+    expect raises(to ()
+        C.from_records([collections.namedtuple(["a"], [[1, 2]])])
+    end) to be yes
+    expect raises(to ()
+        C.from_records([collections.namedtuple(["a"], [{x: 1}])])
+    end) to be yes
+    expect raises(to ()
+        C.from_records([{a: "1"}], {header: [[1, 2]]})
+    end) to be yes
+    set base to C.from_rows([["a"], ["1"]])
+    expect raises(to ()
+        C.add_row(base, [{x: 1}])
+    end) to be yes
+    expect raises(to ()
+        C.add_column(base, "b", [[1, 2]], "")
+    end) to be yes
+    expect raises(to ()
+        C.set_cell(base, 0, "a", [1, 2])
+    end) to be yes
+    expect raises(to ()
+        C.from_rows([["h"], [[1]]])
+    end) to be yes
+    expect C.from_rows([["h"], [1, yes, nothing]]).rows to be [["1", "true", ""]]
+    expect C.from_records([{a: 1, b: yes, c: nothing}]).rows to be [["1", "true", ""]]
 end

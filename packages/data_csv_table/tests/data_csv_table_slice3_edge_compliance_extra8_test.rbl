@@ -9,7 +9,8 @@ test "slice3 extra8: parse_rows empty comment and quoted comment markers"
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -27,7 +28,8 @@ test "slice3 extra8: from_rows and parse_csv headerless and duplicate guards"
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -52,7 +54,8 @@ test "slice3 extra8: parse aliases accept string flags and reject bad endings"
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -87,7 +90,8 @@ test "slice3 extra8: headers, columns, and column_names normalize hand-built cel
     set rejected to no
     try
         C.columns(bad)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -98,7 +102,8 @@ test "slice3 extra8: rows and counts handle empty header rows and malformed tabl
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -121,7 +126,8 @@ test "slice3 extra8: column selectors resolve numeric names and duplicates"
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -147,7 +153,8 @@ test "slice3 extra8: filters accept string and numeric case flags and scalar nee
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -171,7 +178,8 @@ test "slice3 extra8: grouping accepts integral-float selectors and empty keys"
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -195,7 +203,8 @@ test "slice3 extra8: cell access handles float indexes and normalizes manual tab
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -220,7 +229,8 @@ test "slice3 extra8: mutations normalize scalar payloads and enforce widths"
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -247,7 +257,8 @@ test "slice3 extra8: records with empty headers and duplicate guards"
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -274,7 +285,8 @@ test "slice3 extra8: writer handles headerless output, aliases, and failures"
     to dct8_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

@@ -49,9 +49,21 @@ end
 
 test "slice3 extra2: to_csv raw rows include all rows and normalize scalars"
     import data_csv_table to C
+    to raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
+            give back yes
+        end
+        give back no
+    end
     expect C.to_csv([["a", "b"], [1, yes], [nothing, 3.5]], {line_ending: "lf"}) to be "a,b\n1,true\n,3.5\n"
     expect C.to_csv([], {line_ending: "lf"}) to be ""
-    expect C.to_csv([[]], {line_ending: "lf"}) to be "\n"
+    expect raises(to
+        C.to_csv([[]], {line_ending: "lf"})
+    end) to be yes
+    expect C.to_csv([[]], {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n"
 end
 
 test "slice3 extra2: select_columns preserves order and supports index/name mix duplicates"
@@ -89,7 +101,8 @@ test "slice3 extra2: comment prefix boundary behavior"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -112,7 +125,8 @@ test "slice3 extra2: quote-disabled writer rejects unsafe fields but allows plai
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -148,7 +162,8 @@ test "slice3 extra2: invalid mutation targets and bad row shapes fail cleanly"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

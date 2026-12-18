@@ -7,7 +7,8 @@ test "slice3 gap: empty option markers, lenient trailing text, and constructors"
     to dctgap_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -43,7 +44,8 @@ test "slice3 gap: introspection normalizes hand-built and raw shapes"
     to dctgap_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -69,7 +71,8 @@ test "slice3 gap: numeric predicates and duplicate projections"
     to dctgap_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -100,7 +103,8 @@ test "slice3 gap: filters and groups on empty keys and missing cells"
     to dctgap_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -127,7 +131,8 @@ test "slice3 gap: whole-number indexes and normalization in mutations"
     to dctgap_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -169,7 +174,8 @@ test "slice3 gap: record conversion preserves zero-width and ragged rows"
     to dctgap_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -195,7 +201,8 @@ test "slice3 gap: writer aliases handle custom quote comment and mixed escapes"
     to dctgap_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

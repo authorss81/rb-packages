@@ -5,7 +5,8 @@ test "slice3 extra: parse APIs reject non-text sources and bad option shapes"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -41,7 +42,8 @@ test "slice3 extra: to_csv rejects unsupported inputs cleanly"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -68,7 +70,8 @@ test "slice3 extra: column selectors and row indexes reject bad types"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -109,7 +112,8 @@ test "slice3 extra: select_columns supports numeric indexes, duplicates, and emp
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -124,7 +128,10 @@ test "slice3 extra: select_columns supports numeric indexes, duplicates, and emp
     set empty to C.select_columns(table, [])
     expect empty.header to be []
     expect empty.rows to be [[], []]
-    expect C.to_csv(empty, {line_ending: "lf"}) to be "\n\n"
+    expect raises(to
+        C.to_csv(empty, {line_ending: "lf"})
+    end) to be yes
+    expect C.to_csv(empty, {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n\"\"\n"
     expect raises(to
         C.select_columns(table, "name")
     end) to be yes
@@ -141,7 +148,8 @@ test "slice3 extra: filter and group handle empty needles, missing columns, and 
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -168,7 +176,8 @@ test "slice3 extra: empty and header-only tables behave consistently across APIs
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -200,7 +209,8 @@ test "slice3 extra: mutation APIs validate widths, types, and preserve immutabil
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -244,7 +254,8 @@ test "slice3 extra: from_records preserves header order and normalizes scalar va
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -281,7 +292,8 @@ test "slice3 extra: custom line endings and quote escaping round-trip safely"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

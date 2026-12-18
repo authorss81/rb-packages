@@ -8,7 +8,8 @@ test "slice3 mutation: hand-built header and rows normalize through mutations"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -32,7 +33,8 @@ test "slice3 mutation: normalized duplicate names are rejected deterministically
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -57,7 +59,8 @@ test "slice3 mutation: ragged hand-built rows normalize and pad consistently"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

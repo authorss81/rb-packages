@@ -27,7 +27,8 @@ test "slice3 edge: explicit record headers handle duplicates and sparse keys"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

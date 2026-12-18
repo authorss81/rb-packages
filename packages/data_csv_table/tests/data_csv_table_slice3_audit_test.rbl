@@ -6,7 +6,8 @@ test "slice3 audit: raw row lists reject non-row elements on every reader"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -48,7 +49,8 @@ test "slice3 audit: malformed table-record rows are rejected by every reader"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -102,7 +104,8 @@ test "slice3 audit: writer honors strict_width for table records"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

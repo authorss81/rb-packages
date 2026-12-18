@@ -69,7 +69,8 @@ test "slice3 spec: malformed quoted input fails closed except lenient mode"
     to s3d_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -103,7 +104,8 @@ test "slice3 spec: structural option conflicts are rejected on every entry point
     to s3e_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -165,7 +167,8 @@ test "slice3 spec: hand-built tables normalize default mutation options"
     to s3g_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -219,14 +222,18 @@ test "slice3 spec: empty, zero-width, and header-only tables stay consistent"
     to s3i_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
     end
     expect C.to_csv(C.from_rows([])) to be ""
     expect C.row_count(C.from_rows([])) to be 0
-    expect C.to_csv(C.from_rows([[], []]), {line_ending: "lf"}) to be "\n"
+    expect s3i_raises(to
+        C.to_csv(C.from_rows([[], []]), {line_ending: "lf"})
+    end) to be yes
+    expect C.to_csv(C.from_rows([[], []]), {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n"
     expect C.to_csv(C.from_rows([[], ["x"]]), {line_ending: "lf"}) to be "x\n"
     expect C.to_csv(C.from_rows([["a", "b"]]), {line_ending: "lf"}) to be "a,b\n"
     expect C.to_csv(C.from_rows([["a", "b"]]), {include_header: no, line_ending: "lf"}) to be ""
@@ -252,7 +259,18 @@ test "slice3 spec: aliases resolve canonical-first and options survive derivatio
     expect s3j_table.options.delimiter to be ";"
     expect s3j_table.options.line_ending to be "\n"
     expect s3j_table.options.source to be "unit"
-    expect C.to_csv(s3j_table, {separator: "|", delimiter: ";", newline: "lf"}) to be "a;b\n1;2\n"
+    to s3j_conflict(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table: conflicting options") to be yes
+            give back yes
+        end
+        give back no
+    end
+    expect s3j_conflict(to ()
+        C.to_csv(s3j_table, {separator: "|", delimiter: ";", newline: "lf"})
+    end) to be yes
     expect C.to_csv(s3j_table, {separator: "|", newline: "lf"}) to be "a|b\n1|2\n"
     set s3j_selected to C.select_columns(s3j_table, ["b"])
     expect s3j_selected.options.source to be "unit"

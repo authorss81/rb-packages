@@ -32,6 +32,7 @@ test "slice3 extra3: error fragments escape control bytes and stay bounded"
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back failure.message
         end
         give back ""
@@ -140,6 +141,7 @@ test "slice3 extra3: zero-row and header-only mutations stay consistent"
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -210,6 +212,7 @@ test "slice3 extra3: comment writer guards ambiguous first fields"
         try
             action()
         catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

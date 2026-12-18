@@ -13,12 +13,20 @@ module data_csv_table
     constant DCT_DEFAULT_MAX_COLUMNS to 100000
     constant DCT_DEFAULT_MAX_FIELD_CHARS to 1000000
     constant DCT_DEFAULT_MAX_OUTPUT_CHARS to 20000000
+    constant DCT_MAX_OPTION_KEYS to 128
+    constant DCT_MAX_CUSTOM_OPTION_KEYS to 64
+    constant DCT_MAX_OPTION_KEY_CHARS to 128
+    constant DCT_MAX_COMMENT_CHARS to 64
+    constant DCT_MAX_FORMULA_PREFIX_CHARS to 16
     to _dct_fail(reason)
         assert(no, "data_csv_table: " + reason)
-        // Defense in depth: if a host disables assertion checks, still raise a
-        // runtime failure rather than returning a usable value from a rejected path.
-        set dct_fail_guard to text.slice("", 1, 1)
-        give back dct_fail_guard
+        // Defense in depth: if a host disables assertion checks, still raise an
+        // unconditional runtime failure instead of returning a usable value.
+        if is_text(text.slice("", 1, 1)) then
+            // Some hosts clamp slice; force a runtime failure even if it returned text.
+            give back math.floor("data_csv_table: " + reason)
+        end
+        give back math.floor("data_csv_table: " + reason)
     end
     to _dct_limit_option(options, key_name, fallback)
         set dct_limit_value to _dct_option(options, key_name, fallback)
@@ -72,13 +80,17 @@ module data_csv_table
         if unknown_key is known_key then
             give back no
         end
-        if length(unknown_key) is 0 then
+        set dct_near_unknown_length to length(unknown_key)
+        if dct_near_unknown_length is 0 then
+            give back no
+        end
+        // Cap attacker-controlled option names before any character scanning.
+        if dct_near_unknown_length > 64 then
             give back no
         end
         if text.slice(unknown_key, 0, 1) is not text.slice(known_key, 0, 1) then
             give back no
         end
-        set dct_near_unknown_length to length(unknown_key)
         set dct_near_known_length to length(known_key)
         if dct_near_unknown_length > dct_near_known_length + 1 then
             give back no
@@ -149,12 +161,32 @@ module data_csv_table
         if not is_record(options) then
             give back nothing
         end
-        if _dct_option(options, "kind", nothing) is "data_csv_table.options" then
-            give back nothing
+        set dct_validate_option_keys to keys(options)
+        if length(dct_validate_option_keys) > DCT_MAX_OPTION_KEYS then
+            _dct_fail("option key count " + to_text(length(dct_validate_option_keys)) + " exceeds max_option_keys " + to_text(DCT_MAX_OPTION_KEYS))
         end
-        for each dct_validate_key in keys(options)
-            if _dct_index_of(_dct_known_option_keys(), dct_validate_key) is nothing then
-                for each dct_validate_known in _dct_known_option_keys()
+        set dct_validate_known_keys to _dct_known_option_keys()
+        set dct_validate_known_map to collections.defaultdict(no)
+        for each dct_validate_known in dct_validate_known_keys
+            set dct_validate_known_map to collections.put(dct_validate_known_map, dct_validate_known, yes)
+        end
+        set dct_validate_custom_count to 0
+        for each dct_validate_key in dct_validate_option_keys
+            if not is_text(dct_validate_key) then
+                _dct_fail("option names must be text")
+            end
+            if length(dct_validate_key) > DCT_MAX_OPTION_KEY_CHARS then
+                _dct_fail("option name length " + to_text(length(dct_validate_key)) + " exceeds max_option_key_chars " + to_text(DCT_MAX_OPTION_KEY_CHARS))
+            end
+            if starts_with(dct_validate_key, "dct_") then
+                _dct_fail("option '" + _dct_error_token(dct_validate_key) + "' is reserved")
+            end
+            if collections.get(dct_validate_known_map, dct_validate_key).value is no then
+                set dct_validate_custom_count to dct_validate_custom_count + 1
+                if dct_validate_custom_count > DCT_MAX_CUSTOM_OPTION_KEYS then
+                    _dct_fail("custom option key count " + to_text(dct_validate_custom_count) + " exceeds max_custom_option_keys " + to_text(DCT_MAX_CUSTOM_OPTION_KEYS))
+                end
+                for each dct_validate_known in dct_validate_known_keys
                     if _dct_is_near_option_key(dct_validate_key, dct_validate_known) then
                         _dct_fail("unknown option '" + _dct_error_token(dct_validate_key) + "' (did you mean '" + dct_validate_known + "'?)")
                     end
@@ -163,42 +195,88 @@ module data_csv_table
         end
         give back nothing
     end
+    to _dct_alias_values_conflict(canonical, left_value, right_value)
+        if canonical is "line_ending" then
+            give back _dct_line_ending(left_value) is not _dct_line_ending(right_value)
+        end
+        if canonical is "trim_fields" then
+            give back _dct_truthy(left_value, no, canonical) is not _dct_truthy(right_value, no, canonical)
+        end
+        give back left_value is not right_value
+    end
+    to _dct_option_alias(options, canonical, alias, fallback)
+        set dct_oa_has_canonical to no
+        set dct_oa_has_alias to no
+        if is_record(options) then
+            set dct_oa_has_canonical to canonical is in keys(options)
+            set dct_oa_has_alias to alias is in keys(options)
+        end
+        if dct_oa_has_canonical and dct_oa_has_alias then
+            set dct_oa_canonical_value to collections.field(options, canonical)
+            set dct_oa_alias_value to collections.field(options, alias)
+            if _dct_alias_values_conflict(canonical, dct_oa_canonical_value, dct_oa_alias_value) then
+                _dct_fail("conflicting options '" + canonical + "' and '" + alias + "'")
+            end
+            give back dct_oa_canonical_value
+        end
+        if dct_oa_has_canonical then
+            give back collections.field(options, canonical)
+        end
+        if dct_oa_has_alias then
+            give back collections.field(options, alias)
+        end
+        give back fallback
+    end
     to _dct_normalize_aliases(override)
         if not is_record(override) then
             give back override
         end
-        set dct_norm_names to []
-        set dct_norm_values to []
-        for each dct_norm_key in keys(override)
-            if _dct_is_alias_key(dct_norm_key) is no then
-                set dct_norm_pos to _dct_index_of(dct_norm_names, dct_norm_key)
-                set dct_norm_value to collections.field(override, dct_norm_key)
-                if dct_norm_pos is nothing then
-                    set dct_norm_names to push(dct_norm_names, dct_norm_key)
-                    set dct_norm_values to push(dct_norm_values, dct_norm_value)
-                else
-                    set dct_norm_values to _dct_list_replace(dct_norm_values, dct_norm_pos, dct_norm_value)
-                end
-            end
+        set dct_norm_keys to keys(override)
+        set dct_norm_key_map to collections.defaultdict(no)
+        for each dct_norm_check_key in dct_norm_keys
+            set dct_norm_key_map to collections.put(dct_norm_key_map, dct_norm_check_key, yes)
         end
-        for each dct_norm_key in keys(override)
-            if _dct_is_alias_key(dct_norm_key) then
-                set dct_norm_canonical to _dct_alias_key(dct_norm_key)
-                if _dct_index_of(keys(override), dct_norm_canonical) is nothing then
-                    set dct_norm_pos to _dct_index_of(dct_norm_names, dct_norm_canonical)
-                    set dct_norm_value to collections.field(override, dct_norm_key)
-                    if dct_norm_pos is nothing then
-                        set dct_norm_names to push(dct_norm_names, dct_norm_canonical)
-                        set dct_norm_values to push(dct_norm_values, dct_norm_value)
-                    else
-                        set dct_norm_values to _dct_list_replace(dct_norm_values, dct_norm_pos, dct_norm_value)
+        for each dct_norm_check_key in dct_norm_keys
+            if _dct_is_alias_key(dct_norm_check_key) then
+                set dct_norm_check_canonical to _dct_alias_key(dct_norm_check_key)
+                if collections.get(dct_norm_key_map, dct_norm_check_canonical).value is yes then
+                    if _dct_alias_values_conflict(dct_norm_check_canonical, collections.field(override, dct_norm_check_key), collections.field(override, dct_norm_check_canonical)) then
+                        _dct_fail("conflicting options '" + dct_norm_check_canonical + "' and '" + dct_norm_check_key + "'")
                     end
                 end
             end
         end
+        set dct_norm_names to []
+        set dct_norm_values_map to collections.defaultdict(nothing)
+        set dct_norm_seen to collections.defaultdict(no)
+        for each dct_norm_key in dct_norm_keys
+            if _dct_is_alias_key(dct_norm_key) is no then
+                if collections.get(dct_norm_seen, dct_norm_key).value is no then
+                    set dct_norm_names to push(dct_norm_names, dct_norm_key)
+                    set dct_norm_seen to collections.put(dct_norm_seen, dct_norm_key, yes)
+                end
+                set dct_norm_values_map to collections.put(dct_norm_values_map, dct_norm_key, collections.field(override, dct_norm_key))
+            end
+        end
+        for each dct_norm_key in dct_norm_keys
+            if _dct_is_alias_key(dct_norm_key) then
+                set dct_norm_canonical to _dct_alias_key(dct_norm_key)
+                if collections.get(dct_norm_key_map, dct_norm_canonical).value is no then
+                    if collections.get(dct_norm_seen, dct_norm_canonical).value is no then
+                        set dct_norm_names to push(dct_norm_names, dct_norm_canonical)
+                        set dct_norm_seen to collections.put(dct_norm_seen, dct_norm_canonical, yes)
+                    end
+                    set dct_norm_values_map to collections.put(dct_norm_values_map, dct_norm_canonical, collections.field(override, dct_norm_key))
+                end
+            end
+        end
+        set dct_norm_values to []
+        for each dct_norm_name in dct_norm_names
+            set dct_norm_values to push(dct_norm_values, collections.get(dct_norm_values_map, dct_norm_name).value)
+        end
         give back collections.namedtuple(dct_norm_names, dct_norm_values)
     end
-    to _dct_truthy(value, fallback)
+    to _dct_truthy(value, fallback, key_name)
         if value is yes then
             give back yes
         end
@@ -206,7 +284,7 @@ module data_csv_table
             give back no
         end
         if value is nothing then
-            give back fallback
+            _dct_fail(key_name + " must be a boolean (yes/no or true/false)")
         end
         if is_text(value) then
             set dct_truth_word to lowercase(text.trim(value))
@@ -216,14 +294,18 @@ module data_csv_table
             if dct_truth_word is "no" or dct_truth_word is "false" or dct_truth_word is "off" or dct_truth_word is "0" then
                 give back no
             end
+            _dct_fail(key_name + " must be a boolean (yes/no or true/false)")
         end
         if is_number(value) then
             if value is 0 then
                 give back no
             end
-            give back yes
+            if value is 1 then
+                give back yes
+            end
+            _dct_fail(key_name + " must be a boolean (yes/no or true/false)")
         end
-        give back fallback
+        _dct_fail(key_name + " must be a boolean (yes/no or true/false)")
     end
     to _dct_is_whole_number(value)
         if not is_number(value) then
@@ -261,6 +343,162 @@ module data_csv_table
         end
         give back value
     end
+    to _dct_is_formula_ignorable_char(character)
+        if character is " " or character is "\t" or character is "\r" or character is "\n" then
+            give back yes
+        end
+        set dct_fi_code to _dct_char_code(character)
+        if dct_fi_code < 32 then
+            give back yes
+        end
+        if dct_fi_code >= 127 and dct_fi_code <= 159 then
+            give back yes
+        end
+        if _dct_is_control_code(dct_fi_code) then
+            give back yes
+        end
+        if dct_fi_code is 160 or dct_fi_code is 5760 or dct_fi_code is 6158 then
+            give back yes
+        end
+        if dct_fi_code >= 8192 and dct_fi_code <= 8202 then
+            give back yes
+        end
+        if dct_fi_code is 8239 or dct_fi_code is 8287 or dct_fi_code is 12288 then
+            give back yes
+        end
+        give back no
+    end
+    to _dct_is_safe_formula_prefix(prefix)
+        if length(prefix) is 0 then
+            give back no
+        end
+        set dct_sfp_pos to 0
+        while dct_sfp_pos < length(prefix)
+            set dct_sfp_char to text.slice(prefix, dct_sfp_pos, 1)
+            if _dct_is_formula_ignorable_char(dct_sfp_char) then
+                give back no
+            end
+            set dct_sfp_code to _dct_char_code(dct_sfp_char)
+            if _dct_is_control_code(dct_sfp_code) then
+                give back no
+            end
+            if dct_sfp_char is "=" or dct_sfp_char is "+" or dct_sfp_char is "-" or dct_sfp_char is "@" then
+                give back no
+            end
+            set dct_sfp_pos to dct_sfp_pos + 1
+        end
+        give back yes
+    end
+    to _dct_cell_text(value)
+        if is_text(value) then
+            give back value
+        end
+        if value is nothing then
+            give back ""
+        end
+        if value is yes then
+            give back "true"
+        end
+        if value is no then
+            give back "false"
+        end
+        if is_number(value) then
+            give back to_text(value)
+        end
+        give back to_text(value)
+    end
+    to _dct_has_raw_duplicate_header(header)
+        set dct_hrd_seen to collections.defaultdict(no)
+        set dct_hrd_pos to 0
+        while dct_hrd_pos < length(header)
+            set dct_hrd_id to _dct_cell_identity(header[dct_hrd_pos])
+            if collections.get(dct_hrd_seen, dct_hrd_id).value is yes then
+                give back yes
+            end
+            set dct_hrd_seen to collections.put(dct_hrd_seen, dct_hrd_id, yes)
+            set dct_hrd_pos to dct_hrd_pos + 1
+        end
+        give back no
+    end
+    to _dct_cell_identity(value)
+        if is_text(value) then
+            give back "t:" + value
+        end
+        if value is nothing then
+            give back "z:"
+        end
+        if value is yes then
+            give back "b:true"
+        end
+        if value is no then
+            give back "b:false"
+        end
+        if is_number(value) then
+            give back "n:" + to_text(value)
+        end
+        give back "o:" + to_text(value)
+    end
+    to _dct_char_code(character)
+        set dct_cc_bytes to bytes.from_text(character)
+        if length(dct_cc_bytes) is 1 then
+            give back dct_cc_bytes[0]
+        end
+        if length(dct_cc_bytes) is 2 then
+            give back (dct_cc_bytes[0] - 192) * 64 + (dct_cc_bytes[1] - 128)
+        end
+        if length(dct_cc_bytes) is 3 then
+            give back (dct_cc_bytes[0] - 224) * 4096 + (dct_cc_bytes[1] - 128) * 64 + (dct_cc_bytes[2] - 128)
+        end
+        if length(dct_cc_bytes) is 4 then
+            give back (dct_cc_bytes[0] - 240) * 262144 + (dct_cc_bytes[1] - 128) * 4096 + (dct_cc_bytes[2] - 128) * 64 + (dct_cc_bytes[3] - 128)
+        end
+        give back -1
+    end
+    to _dct_is_control_code(code)
+        if code < 0 then
+            give back yes
+        end
+        if code < 32 then
+            give back yes
+        end
+        if code >= 127 and code <= 159 then
+            give back yes
+        end
+        if code is 1564 then
+            give back yes
+        end
+        if code is 8206 or code is 8207 then
+            give back yes
+        end
+        if code >= 8234 and code <= 8238 then
+            give back yes
+        end
+        if code >= 8288 and code <= 8297 then
+            give back yes
+        end
+        if code is 8203 or code is 8204 or code is 8205 then
+            give back yes
+        end
+        if code >= 8232 and code <= 8233 then
+            give back yes
+        end
+        if code is 65279 then
+            give back yes
+        end
+        give back no
+    end
+    to _dct_is_cell_scalar(cell)
+        if is_text(cell) then
+            give back yes
+        end
+        if is_number(cell) then
+            give back yes
+        end
+        if cell is nothing or cell is yes or cell is no then
+            give back yes
+        end
+        give back no
+    end
     to _dct_settings(options)
         if options is nothing then
             set dct_settings_source to collections.namedtuple([], [])
@@ -270,7 +508,7 @@ module data_csv_table
             _dct_fail("options must be a record")
         end
         _dct_validate_option_keys(dct_settings_source)
-        set dct_settings_delimiter to _dct_option(dct_settings_source, "delimiter", _dct_option(dct_settings_source, "separator", ","))
+        set dct_settings_delimiter to _dct_option_alias(dct_settings_source, "delimiter", "separator", ",")
         if not is_text(dct_settings_delimiter) then
             _dct_fail("delimiter must be text")
         end
@@ -283,11 +521,11 @@ module data_csv_table
         if dct_settings_delimiter is DCT_BOM then
             _dct_fail("delimiter must not be the UTF-8 BOM")
         end
-        set dct_settings_quote to _dct_optional_char(_dct_option(dct_settings_source, "quote", _dct_option(dct_settings_source, "quote_char", "\"")), "quote")
+        set dct_settings_quote to _dct_optional_char(_dct_option_alias(dct_settings_source, "quote", "quote_char", "\""), "quote")
         if dct_settings_quote is dct_settings_delimiter then
             _dct_fail("quote and delimiter must differ")
         end
-        set dct_settings_escape to _dct_optional_char(_dct_option(dct_settings_source, "escape", _dct_option(dct_settings_source, "escape_char", nothing)), "escape")
+        set dct_settings_escape to _dct_optional_char(_dct_option_alias(dct_settings_source, "escape", "escape_char", nothing), "escape")
         if dct_settings_escape is dct_settings_delimiter then
             _dct_fail("escape and delimiter must differ")
         end
@@ -296,10 +534,13 @@ module data_csv_table
                 _dct_fail("escape and quote must differ")
             end
         end
-        set dct_settings_comment to _dct_option(dct_settings_source, "comment", _dct_option(dct_settings_source, "comment_prefix", nothing))
+        set dct_settings_comment to _dct_option_alias(dct_settings_source, "comment", "comment_prefix", nothing)
         if dct_settings_comment is not nothing then
             if not is_text(dct_settings_comment) then
                 _dct_fail("comment must be text")
+            end
+            if length(dct_settings_comment) > DCT_MAX_COMMENT_CHARS then
+                _dct_fail("comment length " + to_text(length(dct_settings_comment)) + " exceeds max_comment_chars " + to_text(DCT_MAX_COMMENT_CHARS))
             end
             if length(dct_settings_comment) is 0 then
                 set dct_settings_comment to nothing
@@ -329,40 +570,71 @@ module data_csv_table
                 _dct_fail("comment must not contain a line break")
             end
         end
-        set dct_settings_strict to _dct_truthy(_dct_option(dct_settings_source, "strict", yes), yes)
-        set dct_settings_trim to _dct_truthy(_dct_option(dct_settings_source, "trim_fields", _dct_option(dct_settings_source, "trim", no)), no)
-        set dct_settings_skip_empty to _dct_truthy(_dct_option(dct_settings_source, "skip_empty_lines", no), no)
-        set dct_settings_has_header to _dct_truthy(_dct_option(dct_settings_source, "has_header", yes), yes)
+        set dct_settings_strict to _dct_truthy(_dct_option(dct_settings_source, "strict", yes), yes, "strict")
+        set dct_settings_trim to _dct_truthy(_dct_option_alias(dct_settings_source, "trim_fields", "trim", no), no, "trim_fields")
+        set dct_settings_skip_empty to _dct_truthy(_dct_option(dct_settings_source, "skip_empty_lines", no), no, "skip_empty_lines")
+        set dct_settings_has_header to _dct_truthy(_dct_option(dct_settings_source, "has_header", yes), yes, "has_header")
         set dct_settings_header to _dct_option(dct_settings_source, "header", nothing)
         if dct_settings_header is not nothing then
             if not is_list(dct_settings_header) then
                 _dct_fail("header option must be a list of names")
             end
         end
-        set dct_settings_include_header to _dct_truthy(_dct_option(dct_settings_source, "include_header", dct_settings_has_header), dct_settings_has_header)
-        set dct_settings_strict_width to _dct_truthy(_dct_option(dct_settings_source, "strict_width", no), no)
-        set dct_settings_allow_duplicates to _dct_truthy(_dct_option(dct_settings_source, "allow_duplicate_headers", no), no)
-        set dct_settings_space_after_quote to _dct_truthy(_dct_option(dct_settings_source, "allow_space_after_quote", no), no)
-        set dct_settings_quote_all to _dct_truthy(_dct_option(dct_settings_source, "quote_all", no), no)
-        set dct_settings_trailing to _dct_truthy(_dct_option(dct_settings_source, "trailing_newline", yes), yes)
-        set dct_settings_line_ending to _dct_option(dct_settings_source, "line_ending", _dct_option(dct_settings_source, "newline", "\r\n"))
+        set dct_settings_include_header to _dct_truthy(_dct_option(dct_settings_source, "include_header", dct_settings_has_header), dct_settings_has_header, "include_header")
+        set dct_settings_strict_width to _dct_truthy(_dct_option(dct_settings_source, "strict_width", no), no, "strict_width")
+        set dct_settings_allow_duplicates to _dct_truthy(_dct_option(dct_settings_source, "allow_duplicate_headers", no), no, "allow_duplicate_headers")
+        set dct_settings_space_after_quote to _dct_truthy(_dct_option(dct_settings_source, "allow_space_after_quote", no), no, "allow_space_after_quote")
+        set dct_settings_quote_all to _dct_truthy(_dct_option(dct_settings_source, "quote_all", no), no, "quote_all")
+        set dct_settings_trailing to _dct_truthy(_dct_option(dct_settings_source, "trailing_newline", yes), yes, "trailing_newline")
+        set dct_settings_line_ending to _dct_option_alias(dct_settings_source, "line_ending", "newline", "\r\n")
         set dct_settings_line_ending to _dct_line_ending(dct_settings_line_ending)
-        set dct_settings_neutralize to _dct_truthy(_dct_option(dct_settings_source, "neutralize_formulas", no), no)
+        set dct_settings_neutralize to _dct_truthy(_dct_option(dct_settings_source, "neutralize_formulas", no), no, "neutralize_formulas")
         set dct_settings_formula_prefix to _dct_option(dct_settings_source, "formula_prefix", "'")
-        set dct_settings_zero_width to _dct_truthy(_dct_option(dct_settings_source, "zero_width_rows", no), no)
+        set dct_settings_zero_width to _dct_truthy(_dct_option(dct_settings_source, "zero_width_rows", no), no, "zero_width_rows")
         if not is_text(dct_settings_formula_prefix) then
             _dct_fail("formula_prefix must be text")
         end
         if length(dct_settings_formula_prefix) is 0 then
             _dct_fail("formula_prefix must not be empty")
         end
+        if length(dct_settings_formula_prefix) > DCT_MAX_FORMULA_PREFIX_CHARS then
+            _dct_fail("formula_prefix length " + to_text(length(dct_settings_formula_prefix)) + " exceeds max_formula_prefix_chars " + to_text(DCT_MAX_FORMULA_PREFIX_CHARS))
+        end
+        if not _dct_is_safe_formula_prefix(dct_settings_formula_prefix) then
+            _dct_fail("formula_prefix must not contain control, ignorable, or formula trigger characters")
+        end
         set dct_settings_max_input to _dct_limit_option(dct_settings_source, "max_input_chars", DCT_DEFAULT_MAX_INPUT_CHARS)
         set dct_settings_max_rows to _dct_limit_option(dct_settings_source, "max_rows", DCT_DEFAULT_MAX_ROWS)
         set dct_settings_max_columns to _dct_limit_option(dct_settings_source, "max_columns", DCT_DEFAULT_MAX_COLUMNS)
         set dct_settings_max_field to _dct_limit_option(dct_settings_source, "max_field_chars", DCT_DEFAULT_MAX_FIELD_CHARS)
         set dct_settings_max_output to _dct_limit_option(dct_settings_source, "max_output_chars", DCT_DEFAULT_MAX_OUTPUT_CHARS)
+        if dct_settings_header is not nothing then
+            if length(dct_settings_header) > dct_settings_max_columns then
+                _dct_fail("column count " + to_text(length(dct_settings_header)) + " exceeds max_columns " + to_text(dct_settings_max_columns))
+            end
+            for each dct_settings_header_cell in dct_settings_header
+                if not _dct_is_cell_scalar(dct_settings_header_cell) then
+                    _dct_fail("header option cells must be scalar values")
+                end
+                set dct_settings_header_text to _dct_cell_text(dct_settings_header_cell)
+                if length(dct_settings_header_text) > dct_settings_max_field then
+                    _dct_fail("field length " + to_text(length(dct_settings_header_text)) + " exceeds max_field_chars " + to_text(dct_settings_max_field))
+                end
+            end
+        end
         set dct_settings_normalized to {kind: "data_csv_table.options", version: DCT_VERSION, delimiter: dct_settings_delimiter, quote: dct_settings_quote, escape: dct_settings_escape, comment: dct_settings_comment, strict: dct_settings_strict, trim_fields: dct_settings_trim, skip_empty_lines: dct_settings_skip_empty, has_header: dct_settings_has_header, header: dct_settings_header, include_header: dct_settings_include_header, strict_width: dct_settings_strict_width, allow_duplicate_headers: dct_settings_allow_duplicates, allow_space_after_quote: dct_settings_space_after_quote, quote_all: dct_settings_quote_all, trailing_newline: dct_settings_trailing, line_ending: dct_settings_line_ending, neutralize_formulas: dct_settings_neutralize, formula_prefix: dct_settings_formula_prefix, zero_width_rows: dct_settings_zero_width, max_input_chars: dct_settings_max_input, max_rows: dct_settings_max_rows, max_columns: dct_settings_max_columns, max_field_chars: dct_settings_max_field, max_output_chars: dct_settings_max_output}
-        give back _dct_merge_records(dct_settings_source, dct_settings_normalized)
+        // Store only canonical option keys (plus caller custom keys) so derived
+        // option records never carry stale alias values that conflict later.
+        set dct_settings_source_clean_names to []
+        set dct_settings_source_clean_values to []
+        for each dct_settings_source_key in keys(dct_settings_source)
+            if _dct_is_alias_key(dct_settings_source_key) is no then
+                set dct_settings_source_clean_names to push(dct_settings_source_clean_names, dct_settings_source_key)
+                set dct_settings_source_clean_values to push(dct_settings_source_clean_values, collections.field(dct_settings_source, dct_settings_source_key))
+            end
+        end
+        set dct_settings_source_clean to collections.namedtuple(dct_settings_source_clean_names, dct_settings_source_clean_values)
+        give back _dct_merge_records(dct_settings_source_clean, dct_settings_normalized)
     end
     to _dct_line_ending(value)
         if value is nothing then
@@ -406,32 +678,87 @@ module data_csv_table
         give back no
     end
     to _dct_next_of(source, index, needles)
-        set dct_no_best to length(source)
-        set dct_no_rest to text.slice(source, index, length(source) - index)
+        set dct_no_total to length(source)
+        if index >= dct_no_total then
+            give back dct_no_total
+        end
+        set dct_no_char to text.slice(source, index, 1)
+        set dct_no_maxlen to 0
         for each dct_no_needle in needles
             if dct_no_needle is not nothing then
-                if length(dct_no_needle) > 0 then
-                    set dct_no_found to text.index_of(dct_no_rest, dct_no_needle)
-                    if dct_no_found is not nothing then
-                        if index + dct_no_found < dct_no_best then
-                            set dct_no_best to index + dct_no_found
+                if length(dct_no_needle) > dct_no_maxlen then
+                    set dct_no_maxlen to length(dct_no_needle)
+                end
+                if dct_no_needle is dct_no_char then
+                    give back index
+                end
+            end
+        end
+        set dct_no_pos to index
+        set dct_no_window to 16
+        while dct_no_pos < dct_no_total
+            set dct_no_span to dct_no_window + dct_no_maxlen - 1
+            if dct_no_pos + dct_no_span > dct_no_total then
+                set dct_no_span to dct_no_total - dct_no_pos
+            end
+            set dct_no_rest to text.slice(source, dct_no_pos, dct_no_span)
+            set dct_no_best to nothing
+            for each dct_no_needle in needles
+                if dct_no_needle is not nothing then
+                    if length(dct_no_needle) > 0 then
+                        set dct_no_found to text.index_of(dct_no_rest, dct_no_needle)
+                        if dct_no_found is not nothing then
+                            set dct_no_candidate to dct_no_pos + dct_no_found
+                            if dct_no_best is nothing then
+                                set dct_no_best to dct_no_candidate
+                            else if dct_no_candidate < dct_no_best then
+                                set dct_no_best to dct_no_candidate
+                            end
                         end
                     end
                 end
             end
+            if dct_no_best is not nothing then
+                give back dct_no_best
+            end
+            set dct_no_pos to dct_no_pos + dct_no_window
+            set dct_no_window to dct_no_window * 2
         end
-        give back dct_no_best
+        give back dct_no_total
     end
     to _dct_parse_field_text(chunks)
         give back text.join(chunks, "")
     end
-    to _dct_append_parse_row(rows, row, quoted_only, settings)
+    to _dct_parse_field_value(chunks, field_quoted, settings)
+        set dct_field_value to _dct_parse_field_text(chunks)
+        if settings.trim_fields and not field_quoted then
+            give back text.trim(dct_field_value)
+        end
+        give back dct_field_value
+    end
+    to _dct_append_parse_row(state, row, quoted_only, settings)
+        set dct_append_header_rows to _dct_option(settings, "dct_parse_header_rows", 0)
+        set dct_append_blank to no
+        if length(row) is 1 then
+            if _dct_cell_text(row[0]) is "" and quoted_only is no then
+                set dct_append_blank to yes
+            end
+        end
+        if settings.skip_empty_lines and dct_append_blank then
+            give back state
+        end
+        if length(state.rows) >= settings.max_rows + dct_append_header_rows then
+            _dct_fail("row count " + to_text(length(state.rows) + 1 - dct_append_header_rows) + " exceeds max_rows " + to_text(settings.max_rows))
+        end
         if settings.zero_width_rows and quoted_only and length(row) is 1 then
             if _dct_cell_text(row[0]) is "" then
                 set row to []
             end
         end
-        give back push(rows, row)
+        if length(row) > settings.max_columns then
+            _dct_fail("column count " + to_text(length(row)) + " exceeds max_columns " + to_text(settings.max_columns))
+        end
+        give back {rows: push(state.rows, row), blank_flags: push(state.blank_flags, dct_append_blank)}
     end
     to _dct_parse_records(source, settings)
         if not is_text(source) then
@@ -443,12 +770,12 @@ module data_csv_table
         set dct_p_source to source
         if starts_with(dct_p_source, DCT_BOM) then
             if length(dct_p_source) is 1 then
-                give back []
+                give back {rows: [], blank_flags: []}
             end
             set dct_p_source to text.slice(dct_p_source, 1, length(dct_p_source) - 1)
         end
         if dct_p_source is "" then
-            give back []
+            give back {rows: [], blank_flags: []}
         end
         set dct_p_delimiter to settings.delimiter
         set dct_p_quote to settings.quote
@@ -456,13 +783,14 @@ module data_csv_table
         set dct_p_comment to settings.comment
         set dct_p_strict to settings.strict
         set dct_p_allow_space to settings.allow_space_after_quote
-        set dct_p_rows to []
+        set dct_p_state to {rows: [], blank_flags: []}
         set dct_p_row to []
         set dct_p_chunks to []
         set dct_p_size to 0
         set dct_p_in_quotes to no
         set dct_p_after_quote to no
         set dct_p_field_started to no
+        set dct_p_field_quoted to no
         set dct_p_quoted_only to no
         set dct_p_index to 0
         set dct_p_total to length(dct_p_source)
@@ -473,16 +801,17 @@ module data_csv_table
             if length(dct_p_row) > settings.max_columns then
                 _dct_fail("column count " + to_text(length(dct_p_row)) + " exceeds max_columns " + to_text(settings.max_columns))
             end
-            if length(dct_p_rows) > settings.max_rows then
-                _dct_fail("row count " + to_text(length(dct_p_rows)) + " exceeds max_rows " + to_text(settings.max_rows))
-            end
             set dct_p_character to text.slice(dct_p_source, dct_p_index, 1)
             if dct_p_in_quotes then
                 set dct_p_next to _dct_next_of(dct_p_source, dct_p_index, [dct_p_quote, dct_p_escape])
                 if dct_p_next > dct_p_index then
-                    set dct_p_run to text.slice(dct_p_source, dct_p_index, dct_p_next - dct_p_index)
+                    set dct_p_run_length to dct_p_next - dct_p_index
+                    if dct_p_size + dct_p_run_length > settings.max_field_chars then
+                        _dct_fail("field length " + to_text(dct_p_size + dct_p_run_length) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+                    end
+                    set dct_p_run to text.slice(dct_p_source, dct_p_index, dct_p_run_length)
                     set dct_p_chunks to push(dct_p_chunks, dct_p_run)
-                    set dct_p_size to dct_p_size + length(dct_p_run)
+                    set dct_p_size to dct_p_size + dct_p_run_length
                     set dct_p_quoted_only to no
                     set dct_p_index to dct_p_next
                     skip
@@ -490,6 +819,9 @@ module data_csv_table
                 if dct_p_escape is not nothing and dct_p_character is dct_p_escape then
                     if dct_p_index + 1 >= dct_p_total then
                         _dct_fail("escape character at end of input")
+                    end
+                    if dct_p_size + 1 > settings.max_field_chars then
+                        _dct_fail("field length " + to_text(dct_p_size + 1) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
                     end
                     set dct_p_append to text.slice(dct_p_source, dct_p_index + 1, 1)
                     set dct_p_chunks to push(dct_p_chunks, dct_p_append)
@@ -499,6 +831,9 @@ module data_csv_table
                 else if dct_p_quote is not nothing and dct_p_character is dct_p_quote then
                     if dct_p_index + 1 < dct_p_total then
                         if text.slice(dct_p_source, dct_p_index + 1, 1) is dct_p_quote then
+                            if dct_p_size + length(dct_p_quote) > settings.max_field_chars then
+                                _dct_fail("field length " + to_text(dct_p_size + length(dct_p_quote)) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+                            end
                             set dct_p_chunks to push(dct_p_chunks, dct_p_quote)
                             set dct_p_size to dct_p_size + length(dct_p_quote)
                             set dct_p_quoted_only to no
@@ -514,6 +849,9 @@ module data_csv_table
                         set dct_p_index to dct_p_index + 1
                     end
                 else
+                    if dct_p_size + 1 > settings.max_field_chars then
+                        _dct_fail("field length " + to_text(dct_p_size + 1) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+                    end
                     set dct_p_chunks to push(dct_p_chunks, dct_p_character)
                     set dct_p_size to dct_p_size + 1
                     set dct_p_quoted_only to no
@@ -521,22 +859,24 @@ module data_csv_table
                 end
             else if dct_p_after_quote then
                 if dct_p_character is dct_p_delimiter then
-                    set dct_p_row to push(dct_p_row, _dct_parse_field_text(dct_p_chunks))
+                    set dct_p_row to push(dct_p_row, _dct_parse_field_value(dct_p_chunks, dct_p_field_quoted, settings))
                     set dct_p_chunks to []
                     set dct_p_size to 0
                     set dct_p_quoted_only to no
                     set dct_p_after_quote to no
                     set dct_p_field_started to no
+                    set dct_p_field_quoted to no
                     set dct_p_index to dct_p_index + 1
                 else if dct_p_character is "\r" then
-                    set dct_p_row to push(dct_p_row, _dct_parse_field_text(dct_p_chunks))
-                    set dct_p_rows to _dct_append_parse_row(dct_p_rows, dct_p_row, dct_p_quoted_only, settings)
+                    set dct_p_row to push(dct_p_row, _dct_parse_field_value(dct_p_chunks, dct_p_field_quoted, settings))
+                    set dct_p_state to _dct_append_parse_row(dct_p_state, dct_p_row, dct_p_quoted_only, settings)
                     set dct_p_row to []
                     set dct_p_chunks to []
                     set dct_p_size to 0
                     set dct_p_quoted_only to no
                     set dct_p_after_quote to no
                     set dct_p_field_started to no
+                    set dct_p_field_quoted to no
                     if dct_p_index + 1 < dct_p_total then
                         if text.slice(dct_p_source, dct_p_index + 1, 1) is "\n" then
                             set dct_p_index to dct_p_index + 2
@@ -547,20 +887,24 @@ module data_csv_table
                         set dct_p_index to dct_p_index + 1
                     end
                 else if dct_p_character is "\n" then
-                    set dct_p_row to push(dct_p_row, _dct_parse_field_text(dct_p_chunks))
-                    set dct_p_rows to _dct_append_parse_row(dct_p_rows, dct_p_row, dct_p_quoted_only, settings)
+                    set dct_p_row to push(dct_p_row, _dct_parse_field_value(dct_p_chunks, dct_p_field_quoted, settings))
+                    set dct_p_state to _dct_append_parse_row(dct_p_state, dct_p_row, dct_p_quoted_only, settings)
                     set dct_p_row to []
                     set dct_p_chunks to []
                     set dct_p_size to 0
                     set dct_p_quoted_only to no
                     set dct_p_after_quote to no
                     set dct_p_field_started to no
+                    set dct_p_field_quoted to no
                     set dct_p_index to dct_p_index + 1
                 else if _dct_is_horizontal_space(dct_p_character) and dct_p_allow_space then
                     set dct_p_index to dct_p_index + 1
                 else if dct_p_strict then
                     _dct_fail("unexpected character after closing quote at offset " + to_text(dct_p_index))
                 else
+                    if dct_p_size + 1 > settings.max_field_chars then
+                        _dct_fail("field length " + to_text(dct_p_size + 1) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+                    end
                     set dct_p_chunks to push(dct_p_chunks, dct_p_character)
                     set dct_p_size to dct_p_size + 1
                     set dct_p_quoted_only to no
@@ -598,29 +942,35 @@ module data_csv_table
                 end
                 set dct_p_next to _dct_next_of(dct_p_source, dct_p_index, [dct_p_delimiter, dct_p_quote, "\r", "\n"])
                 if dct_p_next > dct_p_index then
-                    set dct_p_run to text.slice(dct_p_source, dct_p_index, dct_p_next - dct_p_index)
+                    set dct_p_run_length to dct_p_next - dct_p_index
+                    if dct_p_size + dct_p_run_length > settings.max_field_chars then
+                        _dct_fail("field length " + to_text(dct_p_size + dct_p_run_length) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+                    end
+                    set dct_p_run to text.slice(dct_p_source, dct_p_index, dct_p_run_length)
                     set dct_p_chunks to push(dct_p_chunks, dct_p_run)
-                    set dct_p_size to dct_p_size + length(dct_p_run)
+                    set dct_p_size to dct_p_size + dct_p_run_length
                     set dct_p_quoted_only to no
                     set dct_p_field_started to yes
                     set dct_p_index to dct_p_next
                     skip
                 end
                 if dct_p_character is dct_p_delimiter then
-                    set dct_p_row to push(dct_p_row, _dct_parse_field_text(dct_p_chunks))
+                    set dct_p_row to push(dct_p_row, _dct_parse_field_value(dct_p_chunks, dct_p_field_quoted, settings))
                     set dct_p_chunks to []
                     set dct_p_size to 0
                     set dct_p_quoted_only to no
                     set dct_p_field_started to no
+                    set dct_p_field_quoted to no
                     set dct_p_index to dct_p_index + 1
                 else if dct_p_character is "\r" then
-                    set dct_p_row to push(dct_p_row, _dct_parse_field_text(dct_p_chunks))
-                    set dct_p_rows to _dct_append_parse_row(dct_p_rows, dct_p_row, dct_p_quoted_only, settings)
+                    set dct_p_row to push(dct_p_row, _dct_parse_field_value(dct_p_chunks, dct_p_field_quoted, settings))
+                    set dct_p_state to _dct_append_parse_row(dct_p_state, dct_p_row, dct_p_quoted_only, settings)
                     set dct_p_row to []
                     set dct_p_chunks to []
                     set dct_p_size to 0
                     set dct_p_quoted_only to no
                     set dct_p_field_started to no
+                    set dct_p_field_quoted to no
                     if dct_p_index + 1 < dct_p_total then
                         if text.slice(dct_p_source, dct_p_index + 1, 1) is "\n" then
                             set dct_p_index to dct_p_index + 2
@@ -631,19 +981,23 @@ module data_csv_table
                         set dct_p_index to dct_p_index + 1
                     end
                 else if dct_p_character is "\n" then
-                    set dct_p_row to push(dct_p_row, _dct_parse_field_text(dct_p_chunks))
-                    set dct_p_rows to _dct_append_parse_row(dct_p_rows, dct_p_row, dct_p_quoted_only, settings)
+                    set dct_p_row to push(dct_p_row, _dct_parse_field_value(dct_p_chunks, dct_p_field_quoted, settings))
+                    set dct_p_state to _dct_append_parse_row(dct_p_state, dct_p_row, dct_p_quoted_only, settings)
                     set dct_p_row to []
                     set dct_p_chunks to []
                     set dct_p_size to 0
                     set dct_p_quoted_only to no
                     set dct_p_field_started to no
+                    set dct_p_field_quoted to no
                     set dct_p_index to dct_p_index + 1
                 else if dct_p_quote is not nothing and dct_p_character is dct_p_quote then
                     if dct_p_field_started then
                         if dct_p_strict then
                             _dct_fail("quote inside an unquoted field at offset " + to_text(dct_p_index))
                         else
+                            if dct_p_size + 1 > settings.max_field_chars then
+                                _dct_fail("field length " + to_text(dct_p_size + 1) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+                            end
                             set dct_p_chunks to push(dct_p_chunks, dct_p_character)
                             set dct_p_size to dct_p_size + 1
                             set dct_p_quoted_only to no
@@ -653,9 +1007,13 @@ module data_csv_table
                         set dct_p_in_quotes to yes
                         set dct_p_field_started to yes
                         set dct_p_quoted_only to yes
+                        set dct_p_field_quoted to yes
                         set dct_p_index to dct_p_index + 1
                     end
                 else
+                    if dct_p_size + 1 > settings.max_field_chars then
+                        _dct_fail("field length " + to_text(dct_p_size + 1) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+                    end
                     set dct_p_chunks to push(dct_p_chunks, dct_p_character)
                     set dct_p_size to dct_p_size + 1
                     set dct_p_quoted_only to no
@@ -674,53 +1032,13 @@ module data_csv_table
             if length(dct_p_row) + 1 > settings.max_columns then
                 _dct_fail("column count " + to_text(length(dct_p_row) + 1) + " exceeds max_columns " + to_text(settings.max_columns))
             end
-            if length(dct_p_rows) + 1 > settings.max_rows then
-                _dct_fail("row count " + to_text(length(dct_p_rows) + 1) + " exceeds max_rows " + to_text(settings.max_rows))
-            end
-            set dct_p_row to push(dct_p_row, _dct_parse_field_text(dct_p_chunks))
-            set dct_p_rows to _dct_append_parse_row(dct_p_rows, dct_p_row, dct_p_quoted_only, settings)
+            set dct_p_row to push(dct_p_row, _dct_parse_field_value(dct_p_chunks, dct_p_field_quoted, settings))
+            set dct_p_state to _dct_append_parse_row(dct_p_state, dct_p_row, dct_p_quoted_only, settings)
         end
         if length(dct_p_row) > settings.max_columns then
             _dct_fail("column count " + to_text(length(dct_p_row)) + " exceeds max_columns " + to_text(settings.max_columns))
         end
-        if length(dct_p_rows) > settings.max_rows then
-            _dct_fail("row count " + to_text(length(dct_p_rows)) + " exceeds max_rows " + to_text(settings.max_rows))
-        end
-        give back dct_p_rows
-    end
-    to _dct_cell_text(value)
-        if is_text(value) then
-            give back value
-        end
-        if value is nothing then
-            give back ""
-        end
-        if value is yes then
-            give back "true"
-        end
-        if value is no then
-            give back "false"
-        end
-        if is_number(value) then
-            give back to_text(value)
-        end
-        give back to_text(value)
-    end
-    to _dct_char_code(character)
-        set dct_cc_bytes to bytes.from_text(character)
-        if length(dct_cc_bytes) is 1 then
-            give back dct_cc_bytes[0]
-        end
-        if length(dct_cc_bytes) is 2 then
-            give back (dct_cc_bytes[0] - 192) * 64 + (dct_cc_bytes[1] - 128)
-        end
-        if length(dct_cc_bytes) is 3 then
-            give back (dct_cc_bytes[0] - 224) * 4096 + (dct_cc_bytes[1] - 128) * 64 + (dct_cc_bytes[2] - 128)
-        end
-        if length(dct_cc_bytes) is 4 then
-            give back (dct_cc_bytes[0] - 240) * 262144 + (dct_cc_bytes[1] - 128) * 4096 + (dct_cc_bytes[2] - 128) * 64 + (dct_cc_bytes[3] - 128)
-        end
-        give back -1
+        give back dct_p_state
     end
     to _dct_hex_code(value, width)
         set dct_hc_hex to "0123456789abcdef"
@@ -734,39 +1052,6 @@ module data_csv_table
             set dct_hc_index to dct_hc_index + 1
         end
         give back dct_hc_result
-    end
-    to _dct_is_control_code(code)
-        if code < 0 then
-            give back yes
-        end
-        if code < 32 then
-            give back yes
-        end
-        if code >= 127 and code <= 159 then
-            give back yes
-        end
-        if code is 1564 then
-            give back yes
-        end
-        if code is 8206 or code is 8207 then
-            give back yes
-        end
-        if code >= 8234 and code <= 8238 then
-            give back yes
-        end
-        if code >= 8288 and code <= 8297 then
-            give back yes
-        end
-        if code is 8203 or code is 8204 or code is 8205 then
-            give back yes
-        end
-        if code >= 8232 and code <= 8233 then
-            give back yes
-        end
-        if code is 65279 then
-            give back yes
-        end
-        give back no
     end
     to _dct_error_token(value)
         set dct_token_text to _dct_cell_text(value)
@@ -814,9 +1099,32 @@ module data_csv_table
         end
         set dct_text_row_out to []
         for each dct_text_row_cell in row
+            if not _dct_is_cell_scalar(dct_text_row_cell) then
+                _dct_fail("each cell must be a scalar value")
+            end
             set dct_text_row_out to push(dct_text_row_out, _dct_cell_text(dct_text_row_cell))
         end
         give back dct_text_row_out
+    end
+    to _dct_text_row_bounded(row, settings)
+        if not is_list(row) then
+            _dct_fail("each row must be a list of cells")
+        end
+        if length(row) > settings.max_columns then
+            _dct_fail("column count " + to_text(length(row)) + " exceeds max_columns " + to_text(settings.max_columns))
+        end
+        set dct_tb_out to []
+        for each dct_tb_cell in row
+            if not _dct_is_cell_scalar(dct_tb_cell) then
+                _dct_fail("each cell must be a scalar value")
+            end
+            set dct_tb_text to _dct_cell_text(dct_tb_cell)
+            if length(dct_tb_text) > settings.max_field_chars then
+                _dct_fail("field length " + to_text(length(dct_tb_text)) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+            end
+            set dct_tb_out to push(dct_tb_out, dct_tb_text)
+        end
+        give back dct_tb_out
     end
     to _dct_index_of(items, needle)
         set dct_index_pos to 0
@@ -841,10 +1149,33 @@ module data_csv_table
         end
         give back dct_replace_out
     end
+    to _dct_has_duplicate_header(header)
+        if length(header) < 2 then
+            give back no
+        end
+        set dct_hdh_sorted to sort(header)
+        set dct_hdh_pos to 1
+        while dct_hdh_pos < length(dct_hdh_sorted)
+            if dct_hdh_sorted[dct_hdh_pos] is dct_hdh_sorted[dct_hdh_pos - 1] then
+                give back yes
+            end
+            set dct_hdh_pos to dct_hdh_pos + 1
+        end
+        give back no
+    end
     to _dct_header_info(header)
-        set dct_info_indices to collections.defaultdict(-1)
         set dct_info_names to []
         set dct_info_values to []
+        if _dct_has_duplicate_header(header) is no then
+            set dct_info_pos to 0
+            while dct_info_pos < length(header)
+                set dct_info_names to push(dct_info_names, header[dct_info_pos])
+                set dct_info_values to push(dct_info_values, dct_info_pos)
+                set dct_info_pos to dct_info_pos + 1
+            end
+            give back collections.namedtuple(["names", "values", "has_duplicates"], [dct_info_names, dct_info_values, no])
+        end
+        set dct_info_indices to collections.defaultdict(-1)
         set dct_info_pos to 0
         while dct_info_pos < length(header)
             set dct_info_name to header[dct_info_pos]
@@ -852,34 +1183,30 @@ module data_csv_table
             if dct_info_found.value is -1 then
                 set dct_info_names to push(dct_info_names, dct_info_name)
                 set dct_info_values to push(dct_info_values, dct_info_pos)
+                set dct_info_indices to collections.put(dct_info_indices, dct_info_name, dct_info_pos)
             end
-            set dct_info_indices to collections.put(dct_info_indices, dct_info_name, dct_info_pos)
             set dct_info_pos to dct_info_pos + 1
         end
-        set dct_info_duplicates to no
-        if length(dct_info_names) < length(header) then
-            set dct_info_duplicates to yes
-        end
-        give back collections.namedtuple(["names", "values", "has_duplicates"], [dct_info_names, dct_info_values, dct_info_duplicates])
+        give back collections.namedtuple(["names", "values", "has_duplicates"], [dct_info_names, dct_info_values, yes])
     end
     to _dct_unique_names(header)
         give back _dct_header_info(header).names
-    end
-    to _dct_has_duplicate_header(header)
-        give back _dct_header_info(header).has_duplicates
     end
     to _dct_make_index(header)
         set dct_make_info to _dct_header_info(header)
         give back collections.namedtuple(dct_make_info.names, dct_make_info.values)
     end
     to _dct_inherited_settings(table, settings)
-        if _dct_has_duplicate_header(_dct_header_of(table)) then
+        give back _dct_inherited_settings_for_header(_dct_header_of(table), settings)
+    end
+    to _dct_inherited_settings_for_header(header, settings)
+        if _dct_has_duplicate_header(header) then
             give back _dct_settings(_dct_merge_records(settings, {allow_duplicate_headers: yes}))
         end
         give back settings
     end
     to _dct_make_table(header, rows, settings)
-        set dct_make_header to _dct_text_row(header)
+        set dct_make_header to _dct_text_row_bounded(header, settings)
         if _dct_has_duplicate_header(dct_make_header) and settings.allow_duplicate_headers is no then
             _dct_fail("duplicate header names are not allowed without allow_duplicate_headers")
         end
@@ -904,6 +1231,9 @@ module data_csv_table
             end
             set dct_make_cells to []
             for each dct_make_cell in dct_make_row
+                if not _dct_is_cell_scalar(dct_make_cell) then
+                    _dct_fail("each cell must be a scalar value")
+                end
                 set dct_make_cell_text to _dct_cell_text(dct_make_cell)
                 if length(dct_make_cell_text) > settings.max_field_chars then
                     _dct_fail("field length " + to_text(length(dct_make_cell_text)) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
@@ -943,18 +1273,22 @@ module data_csv_table
         if not is_list(rows) then
             _dct_fail("from_rows expects a list of rows")
         end
-        if length(rows) > settings.max_rows then
-            _dct_fail("row count " + to_text(length(rows)) + " exceeds max_rows " + to_text(settings.max_rows))
+        set dct_build_input_count to length(rows)
+        if settings.has_header and settings.header is nothing and dct_build_input_count > 0 then
+            set dct_build_input_count to dct_build_input_count - 1
+        end
+        if dct_build_input_count > settings.max_rows then
+            _dct_fail("row count " + to_text(dct_build_input_count) + " exceeds max_rows " + to_text(settings.max_rows))
         end
         set dct_build_rows to []
         for each dct_build_row in rows
-            set dct_build_rows to push(dct_build_rows, _dct_text_row(dct_build_row))
+            set dct_build_rows to push(dct_build_rows, _dct_text_row_bounded(dct_build_row, settings))
         end
         set dct_build_header to []
         set dct_build_data to []
         if settings.has_header then
             if settings.header is not nothing then
-                set dct_build_header to _dct_text_row(settings.header)
+                set dct_build_header to _dct_text_row_bounded(settings.header, settings)
                 set dct_build_data to dct_build_rows
             else if length(dct_build_rows) > 0 then
                 set dct_build_header to dct_build_rows[0]
@@ -967,7 +1301,7 @@ module data_csv_table
             end
         else
             if settings.header is not nothing then
-                set dct_build_header to _dct_text_row(settings.header)
+                set dct_build_header to _dct_text_row_bounded(settings.header, settings)
             else
                 set dct_build_header to _dct_generated_header(_dct_max_width(dct_build_rows))
             end
@@ -985,7 +1319,73 @@ module data_csv_table
         end
         give back _dct_make_table(dct_build_header, dct_build_data, settings)
     end
-    to _dct_is_table(value)
+    to _dct_table_alias_header_matches(value, alias_name, header, max_field)
+        if not (alias_name is in keys(value)) then
+            give back yes
+        end
+        set dct_ahm_alias to collections.field(value, alias_name)
+        if not is_list(dct_ahm_alias) then
+            give back no
+        end
+        if length(dct_ahm_alias) is not length(header) then
+            give back no
+        end
+        set dct_ahm_pos to 0
+        while dct_ahm_pos < length(header)
+            if not _dct_is_cell_scalar(dct_ahm_alias[dct_ahm_pos]) then
+                give back no
+            end
+            set dct_ahm_text to _dct_cell_text(dct_ahm_alias[dct_ahm_pos])
+            if length(dct_ahm_text) > max_field then
+                give back no
+            end
+            if dct_ahm_text is not _dct_cell_text(header[dct_ahm_pos]) then
+                give back no
+            end
+            set dct_ahm_pos to dct_ahm_pos + 1
+        end
+        give back yes
+    end
+    to _dct_table_alias_rows_match(value, alias_name, rows, max_field)
+        if not (alias_name is in keys(value)) then
+            give back yes
+        end
+        set dct_arm_alias to collections.field(value, alias_name)
+        if not is_list(dct_arm_alias) then
+            give back no
+        end
+        if length(dct_arm_alias) is not length(rows) then
+            give back no
+        end
+        set dct_arm_pos to 0
+        while dct_arm_pos < length(rows)
+            set dct_arm_row to dct_arm_alias[dct_arm_pos]
+            set dct_arm_source to rows[dct_arm_pos]
+            if not is_list(dct_arm_row) then
+                give back no
+            end
+            if length(dct_arm_row) is not length(dct_arm_source) then
+                give back no
+            end
+            set dct_arm_cell_pos to 0
+            while dct_arm_cell_pos < length(dct_arm_source)
+                if not _dct_is_cell_scalar(dct_arm_row[dct_arm_cell_pos]) then
+                    give back no
+                end
+                set dct_arm_text to _dct_cell_text(dct_arm_row[dct_arm_cell_pos])
+                if length(dct_arm_text) > max_field then
+                    give back no
+                end
+                if dct_arm_text is not _dct_cell_text(dct_arm_source[dct_arm_cell_pos]) then
+                    give back no
+                end
+                set dct_arm_cell_pos to dct_arm_cell_pos + 1
+            end
+            set dct_arm_pos to dct_arm_pos + 1
+        end
+        give back yes
+    end
+    to _dct_is_table_record(value)
         if not is_record(value) then
             give back no
         end
@@ -994,6 +1394,15 @@ module data_csv_table
         end
         if collections.field(value, "kind") is not DCT_KIND then
             give back no
+        end
+        if "version" is in keys(value) then
+            set dct_itr_version to collections.field(value, "version")
+            if not _dct_is_whole_number(dct_itr_version) then
+                give back no
+            end
+            if dct_itr_version is not DCT_VERSION then
+                give back no
+            end
         end
         if not ("header" is in keys(value)) then
             give back no
@@ -1007,11 +1416,6 @@ module data_csv_table
         if not is_list(collections.field(value, "rows")) then
             give back no
         end
-        for each dct_table_row in collections.field(value, "rows")
-            if not is_list(dct_table_row) then
-                give back no
-            end
-        end
         if not ("options" is in keys(value)) then
             give back no
         end
@@ -1020,10 +1424,109 @@ module data_csv_table
         end
         give back yes
     end
-    to _dct_validate_raw_rows(rows)
+    to _dct_table_matches_settings(value, dct_it_settings)
+        set dct_it_header to collections.field(value, "header")
+        set dct_it_rows to collections.field(value, "rows")
+        if length(dct_it_header) > dct_it_settings.max_columns then
+            give back no
+        end
+        if length(dct_it_rows) > dct_it_settings.max_rows then
+            give back no
+        end
+        set dct_it_header_pos to 0
+        set dct_it_header_text to []
+        while dct_it_header_pos < length(dct_it_header)
+            set dct_it_header_cell to dct_it_header[dct_it_header_pos]
+            if is_text(dct_it_header_cell) then
+                set dct_it_header_cell_text to dct_it_header_cell
+            else
+                if not _dct_is_cell_scalar(dct_it_header_cell) then
+                    give back no
+                end
+                set dct_it_header_cell_text to _dct_cell_text(dct_it_header_cell)
+            end
+            if length(dct_it_header_cell_text) > dct_it_settings.max_field_chars then
+                give back no
+            end
+            set dct_it_header_text to push(dct_it_header_text, dct_it_header_cell_text)
+            set dct_it_header_pos to dct_it_header_pos + 1
+        end
+        if dct_it_settings.allow_duplicate_headers is no then
+            if _dct_has_duplicate_header(dct_it_header_text) then
+                give back no
+            end
+        end
+        set dct_it_row_pos to 0
+        while dct_it_row_pos < length(dct_it_rows)
+            set dct_it_row to dct_it_rows[dct_it_row_pos]
+            if not is_list(dct_it_row) then
+                give back no
+            end
+            if length(dct_it_row) > dct_it_settings.max_columns then
+                give back no
+            end
+            if dct_it_settings.strict_width and length(dct_it_row) is not length(dct_it_header) then
+                give back no
+            end
+            set dct_it_cell_pos to 0
+            while dct_it_cell_pos < length(dct_it_row)
+                set dct_it_cell to dct_it_row[dct_it_cell_pos]
+                if is_text(dct_it_cell) then
+                    if length(dct_it_cell) > dct_it_settings.max_field_chars then
+                        give back no
+                    end
+                else
+                    if not _dct_is_cell_scalar(dct_it_cell) then
+                        give back no
+                    end
+                    if length(_dct_cell_text(dct_it_cell)) > dct_it_settings.max_field_chars then
+                        give back no
+                    end
+                end
+                set dct_it_cell_pos to dct_it_cell_pos + 1
+            end
+            set dct_it_row_pos to dct_it_row_pos + 1
+        end
+        if not _dct_table_alias_header_matches(value, "headers", dct_it_header, dct_it_settings.max_field_chars) then
+            give back no
+        end
+        if not _dct_table_alias_header_matches(value, "columns", dct_it_header, dct_it_settings.max_field_chars) then
+            give back no
+        end
+        if not _dct_table_alias_header_matches(value, "names", dct_it_header, dct_it_settings.max_field_chars) then
+            give back no
+        end
+        if not _dct_table_alias_rows_match(value, "data", dct_it_rows, dct_it_settings.max_field_chars) then
+            give back no
+        end
+        give back yes
+    end
+    to _dct_is_table(value)
+        if not _dct_is_table_record(value) then
+            give back no
+        end
+        set dct_it_settings to _dct_settings(collections.field(value, "options"))
+        give back _dct_table_matches_settings(value, dct_it_settings)
+    end
+    to _dct_validate_raw_rows(rows, settings)
+        if length(rows) > settings.max_rows then
+            _dct_fail("row count " + to_text(length(rows)) + " exceeds max_rows " + to_text(settings.max_rows))
+        end
         for each dct_raw_row in rows
             if not is_list(dct_raw_row) then
                 _dct_fail("each row must be a list of cells")
+            end
+            if length(dct_raw_row) > settings.max_columns then
+                _dct_fail("column count " + to_text(length(dct_raw_row)) + " exceeds max_columns " + to_text(settings.max_columns))
+            end
+            for each dct_raw_cell in dct_raw_row
+                if not _dct_is_cell_scalar(dct_raw_cell) then
+                    _dct_fail("each cell must be a scalar value")
+                end
+                set dct_raw_cell_text to _dct_cell_text(dct_raw_cell)
+                if length(dct_raw_cell_text) > settings.max_field_chars then
+                    _dct_fail("field length " + to_text(length(dct_raw_cell_text)) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+                end
             end
         end
         give back nothing
@@ -1033,7 +1536,7 @@ module data_csv_table
             give back _dct_text_row(table.header)
         end
         if is_list(table) then
-            _dct_validate_raw_rows(table)
+            _dct_validate_raw_rows(table, _dct_settings(nothing))
             if length(table) > 0 then
                 give back _dct_text_row(table[0])
             end
@@ -1047,7 +1550,7 @@ module data_csv_table
             give back table.rows
         end
         if is_list(table) then
-            _dct_validate_raw_rows(table)
+            _dct_validate_raw_rows(table, _dct_settings(nothing))
             set dct_rows_out to []
             set dct_rows_pos to 1
             while dct_rows_pos < length(table)
@@ -1059,13 +1562,49 @@ module data_csv_table
         _dct_fail("expected a csv table")
         give back []
     end
+    to _dct_source_parts(table)
+        if _dct_is_table(table) then
+            give back {header: _dct_text_row(collections.field(table, "header")), rows: collections.field(table, "rows")}
+        end
+        if is_list(table) then
+            _dct_validate_raw_rows(table, _dct_settings(nothing))
+            set dct_sp_header to []
+            if length(table) > 0 then
+                set dct_sp_header to _dct_text_row(table[0])
+            end
+            set dct_sp_rows to []
+            set dct_sp_pos to 1
+            while dct_sp_pos < length(table)
+                set dct_sp_rows to push(dct_sp_rows, _dct_text_row(table[dct_sp_pos]))
+                set dct_sp_pos to dct_sp_pos + 1
+            end
+            give back {header: dct_sp_header, rows: dct_sp_rows}
+        end
+        _dct_fail("expected a csv table")
+        give back {header: [], rows: []}
+    end
+    to _dct_header_index_map(header)
+        give back _dct_make_index(header)
+    end
+    to _dct_header_index_lookup(header_map, column)
+        set dct_hil_found to -1
+        try
+            set dct_hil_value to collections.field(header_map, column)
+            if _dct_is_whole_number(dct_hil_value) then
+                set dct_hil_found to dct_hil_value
+            end
+        catch error of Runtime failure
+            set dct_hil_found to -1
+        end
+        give back dct_hil_found
+    end
     to _dct_options_of(table, extra)
         if extra is not nothing and not is_record(extra) then
             _dct_fail("options must be a record")
         end
         _dct_validate_option_keys(extra)
         set dct_opts_extra to _dct_normalize_aliases(extra)
-        if _dct_is_table(table) then
+        if _dct_is_table_record(table) then
             if is_record(dct_opts_extra) then
                 give back _dct_merge_records(table.options, dct_opts_extra)
             end
@@ -1078,29 +1617,42 @@ module data_csv_table
     end
     to _dct_merge_records(base, extra)
         set dct_merge_names to []
-        set dct_merge_values to []
+        set dct_merge_values_map to collections.defaultdict(nothing)
+        set dct_merge_seen to collections.defaultdict(no)
         if is_record(base) then
             for each dct_merge_name in keys(base)
-                set dct_merge_names to push(dct_merge_names, dct_merge_name)
-                set dct_merge_values to push(dct_merge_values, collections.field(base, dct_merge_name))
+                if collections.get(dct_merge_seen, dct_merge_name).value is no then
+                    set dct_merge_names to push(dct_merge_names, dct_merge_name)
+                    set dct_merge_seen to collections.put(dct_merge_seen, dct_merge_name, yes)
+                end
+                set dct_merge_values_map to collections.put(dct_merge_values_map, dct_merge_name, collections.field(base, dct_merge_name))
             end
         end
         if is_record(extra) then
             for each dct_merge_name in keys(extra)
-                set dct_merge_value to collections.field(extra, dct_merge_name)
-                set dct_merge_pos to _dct_index_of(dct_merge_names, dct_merge_name)
-                if dct_merge_pos is nothing then
+                if collections.get(dct_merge_seen, dct_merge_name).value is no then
                     set dct_merge_names to push(dct_merge_names, dct_merge_name)
-                    set dct_merge_values to push(dct_merge_values, dct_merge_value)
-                else
-                    set dct_merge_values to _dct_list_replace(dct_merge_values, dct_merge_pos, dct_merge_value)
+                    set dct_merge_seen to collections.put(dct_merge_seen, dct_merge_name, yes)
                 end
+                set dct_merge_values_map to collections.put(dct_merge_values_map, dct_merge_name, collections.field(extra, dct_merge_name))
             end
+        end
+        set dct_merge_values to []
+        for each dct_merge_name in dct_merge_names
+            set dct_merge_values to push(dct_merge_values, collections.get(dct_merge_values_map, dct_merge_name).value)
         end
         give back collections.namedtuple(dct_merge_names, dct_merge_values)
     end
     to _dct_column_index(table, column)
-        set dct_col_header to _dct_header_of(table)
+        set dct_ci_parts to _dct_source_parts(table)
+        set dct_ci_map to _dct_header_index_map(dct_ci_parts.header)
+        give back _dct_column_index_with_map(column, dct_ci_parts.header, dct_ci_map)
+    end
+    to _dct_column_index_in_header(table, column, dct_col_header)
+        set dct_cih_map to _dct_header_index_map(dct_col_header)
+        give back _dct_column_index_with_map(column, dct_col_header, dct_cih_map)
+    end
+    to _dct_column_index_with_map(column, dct_col_header, dct_col_map)
         if is_number(column) then
             if not _dct_is_whole_number(column) then
                 _dct_fail("column index must be a whole number")
@@ -1114,26 +1666,8 @@ module data_csv_table
             give back column
         end
         if is_text(column) then
-            if _dct_is_table(table) then
-                if "index" is in keys(table) then
-                    if is_record(table.index) then
-                        if column is in keys(table.index) then
-                            set dct_col_indexed to collections.field(table.index, column)
-                            if _dct_is_whole_number(dct_col_indexed) then
-                                if dct_col_indexed >= 0 then
-                                    if dct_col_indexed < length(dct_col_header) then
-                                        if dct_col_header[dct_col_indexed] is column then
-                                            give back dct_col_indexed
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            set dct_col_pos to _dct_index_of(dct_col_header, column)
-            if dct_col_pos is nothing then
+            set dct_col_pos to _dct_header_index_lookup(dct_col_map, column)
+            if dct_col_pos < 0 then
                 _dct_fail("unknown column '" + _dct_error_token(column) + "'")
             end
             give back dct_col_pos
@@ -1170,36 +1704,43 @@ module data_csv_table
         end
         give back dct_trim_out
     end
-    to _dct_filter_empty_rows(rows)
+    to _dct_filter_empty_rows(rows, blank_flags, settings)
         set dct_empty_out to []
-        for each dct_empty_row in rows
+        set dct_empty_pos to 0
+        while dct_empty_pos < length(rows)
+            set dct_empty_row to rows[dct_empty_pos]
             set dct_empty_keep to yes
+            set dct_empty_flag to no
+            if dct_empty_pos < length(blank_flags) then
+                set dct_empty_flag to blank_flags[dct_empty_pos]
+            end
             if length(dct_empty_row) is 0 then
-                set dct_empty_keep to no
+                if not settings.zero_width_rows then
+                    set dct_empty_keep to no
+                end
             else if length(dct_empty_row) is 1 then
-                if _dct_cell_text(dct_empty_row[0]) is "" then
+                if _dct_cell_text(dct_empty_row[0]) is "" and dct_empty_flag then
                     set dct_empty_keep to no
                 end
             end
             if dct_empty_keep then
                 set dct_empty_out to push(dct_empty_out, dct_empty_row)
             end
+            set dct_empty_pos to dct_empty_pos + 1
         end
         give back dct_empty_out
     end
-    to _dct_postprocess_rows(rows, settings)
+    to _dct_postprocess_rows(rows, blank_flags, settings)
         set dct_post_rows to rows
-        if settings.trim_fields then
-            set dct_post_rows to _dct_trim_rows(dct_post_rows)
-        end
         if settings.skip_empty_lines then
-            set dct_post_rows to _dct_filter_empty_rows(dct_post_rows)
+            set dct_post_rows to _dct_filter_empty_rows(dct_post_rows, blank_flags, settings)
         end
         give back dct_post_rows
     end
     to parse_rows(source, options)
         set dct_pr_settings to _dct_settings(options)
-        give back _dct_postprocess_rows(_dct_parse_records(source, dct_pr_settings), dct_pr_settings)
+        set dct_pr_parsed to _dct_parse_records(source, dct_pr_settings)
+        give back _dct_postprocess_rows(dct_pr_parsed.rows, dct_pr_parsed.blank_flags, dct_pr_settings)
     end
     to from_rows(rows, options)
         set dct_fr_settings to _dct_settings(options)
@@ -1207,7 +1748,12 @@ module data_csv_table
     end
     to parse_csv(source, options)
         set dct_pc_settings to _dct_settings(options)
-        set dct_pc_rows to _dct_postprocess_rows(_dct_parse_records(source, dct_pc_settings), dct_pc_settings)
+        set dct_pc_parse_settings to dct_pc_settings
+        if dct_pc_settings.has_header and dct_pc_settings.header is nothing then
+            set dct_pc_parse_settings to _dct_merge_records(dct_pc_settings, {dct_parse_header_rows: 1})
+        end
+        set dct_pc_parsed to _dct_parse_records(source, dct_pc_parse_settings)
+        set dct_pc_rows to _dct_postprocess_rows(dct_pc_parsed.rows, dct_pc_parsed.blank_flags, dct_pc_settings)
         give back _dct_table_from_rows(dct_pc_rows, dct_pc_settings)
     end
     to parse(source, options)
@@ -1253,6 +1799,7 @@ module data_csv_table
         if is_record(column) or is_list(column) then
             give back no
         end
+        set dct_hascol_header to _dct_header_of(table)
         if not is_text(column) then
             if is_number(column) then
                 if not _dct_is_whole_number(column) then
@@ -1261,22 +1808,24 @@ module data_csv_table
                 if column < 0 then
                     give back no
                 end
-                if column >= length(_dct_header_of(table)) then
+                if column >= length(dct_hascol_header) then
                     give back no
                 end
                 give back yes
             end
             give back no
         end
-        if _dct_index_of(_dct_header_of(table), column) is nothing then
+        if _dct_index_of(dct_hascol_header, column) is nothing then
             give back no
         end
         give back yes
     end
     to select_col(table, column)
-        set dct_select_index to _dct_column_index(table, column)
+        set dct_select_parts to _dct_source_parts(table)
+        set dct_select_map to _dct_header_index_map(dct_select_parts.header)
+        set dct_select_index to _dct_column_index_with_map(column, dct_select_parts.header, dct_select_map)
         set dct_select_out to []
-        for each dct_select_row in _dct_rows_of(table)
+        for each dct_select_row in dct_select_parts.rows
             set dct_select_out to push(dct_select_out, _dct_row_cell(dct_select_row, dct_select_index))
         end
         give back dct_select_out
@@ -1288,52 +1837,72 @@ module data_csv_table
         if not is_list(names) then
             _dct_fail("select_columns expects a list of column names")
         end
-        set dct_selcol_source_header to _dct_header_of(table)
+        set dct_selcol_parts to _dct_source_parts(table)
+        set dct_selcol_source_header to dct_selcol_parts.header
+        set dct_selcol_source_rows to dct_selcol_parts.rows
+        set dct_selcol_header_map to _dct_header_index_map(dct_selcol_source_header)
+        set dct_selcol_settings to _dct_settings(_dct_merge_records(_dct_options_of(table, nothing), {allow_duplicate_headers: yes}))
+        if length(names) > dct_selcol_settings.max_columns then
+            _dct_fail("column count " + to_text(length(names)) + " exceeds max_columns " + to_text(dct_selcol_settings.max_columns))
+        end
+        if length(dct_selcol_source_rows) > dct_selcol_settings.max_rows then
+            _dct_fail("row count " + to_text(length(dct_selcol_source_rows)) + " exceeds max_rows " + to_text(dct_selcol_settings.max_rows))
+        end
         set dct_selcol_indexes to []
         for each dct_selcol_name in names
-            set dct_selcol_indexes to push(dct_selcol_indexes, _dct_column_index(table, dct_selcol_name))
+            set dct_selcol_indexes to push(dct_selcol_indexes, _dct_column_index_with_map(dct_selcol_name, dct_selcol_source_header, dct_selcol_header_map))
         end
         set dct_selcol_header to []
         for each dct_selcol_index_item in dct_selcol_indexes
             set dct_selcol_header to push(dct_selcol_header, _dct_cell_text(dct_selcol_source_header[dct_selcol_index_item]))
         end
         set dct_selcol_rows to []
-        for each dct_selcol_row in _dct_rows_of(table)
+        for each dct_selcol_row in dct_selcol_source_rows
             set dct_selcol_cells to []
             for each dct_selcol_index in dct_selcol_indexes
                 set dct_selcol_cells to push(dct_selcol_cells, _dct_row_cell(dct_selcol_row, dct_selcol_index))
             end
             set dct_selcol_rows to push(dct_selcol_rows, dct_selcol_cells)
         end
-        set dct_selcol_settings to _dct_settings(_dct_merge_records(_dct_options_of(table, nothing), {allow_duplicate_headers: yes}))
         give back _dct_make_table(dct_selcol_header, dct_selcol_rows, dct_selcol_settings)
     end
     to filter_eq(table, column, value, options)
         if options is not nothing and not is_record(options) then
             _dct_fail("options must be a record")
         end
-        set dct_filter_index to _dct_column_index(table, column)
+        set dct_filter_parts to _dct_source_parts(table)
+        set dct_filter_header_map to _dct_header_index_map(dct_filter_parts.header)
+        set dct_filter_settings to _dct_settings(_dct_options_of(table, options))
+        set dct_filter_index to _dct_column_index_with_map(column, dct_filter_parts.header, dct_filter_header_map)
         set dct_filter_target to _dct_cell_text(value)
-        set dct_filter_case to _dct_truthy(_dct_option(options, "case_sensitive", yes), yes)
+        if length(dct_filter_target) > dct_filter_settings.max_field_chars then
+            _dct_fail("field length " + to_text(length(dct_filter_target)) + " exceeds max_field_chars " + to_text(dct_filter_settings.max_field_chars))
+        end
+        set dct_filter_case to _dct_truthy(_dct_option(options, "case_sensitive", yes), yes, "case_sensitive")
         set dct_filter_rows to []
-        for each dct_filter_row in _dct_rows_of(table)
+        for each dct_filter_row in dct_filter_parts.rows
             set dct_filter_cell to _dct_row_cell(dct_filter_row, dct_filter_index)
             if _dct_same_text(dct_filter_cell, dct_filter_target, dct_filter_case) then
                 set dct_filter_rows to push(dct_filter_rows, dct_filter_row)
             end
         end
-        set dct_filter_settings to _dct_settings(_dct_options_of(table, options))
-        give back _dct_make_table(_dct_header_of(table), dct_filter_rows, _dct_inherited_settings(table, dct_filter_settings))
+        give back _dct_make_table(dct_filter_parts.header, dct_filter_rows, _dct_inherited_settings_for_header(dct_filter_parts.header, dct_filter_settings))
     end
     to filter_contains(table, column, needle, options)
         if options is not nothing and not is_record(options) then
             _dct_fail("options must be a record")
         end
-        set dct_fc_index to _dct_column_index(table, column)
+        set dct_fc_parts to _dct_source_parts(table)
+        set dct_fc_header_map to _dct_header_index_map(dct_fc_parts.header)
+        set dct_fc_settings to _dct_settings(_dct_options_of(table, options))
+        set dct_fc_index to _dct_column_index_with_map(column, dct_fc_parts.header, dct_fc_header_map)
         set dct_fc_target to _dct_cell_text(needle)
-        set dct_fc_case to _dct_truthy(_dct_option(options, "case_sensitive", yes), yes)
+        if length(dct_fc_target) > dct_fc_settings.max_field_chars then
+            _dct_fail("field length " + to_text(length(dct_fc_target)) + " exceeds max_field_chars " + to_text(dct_fc_settings.max_field_chars))
+        end
+        set dct_fc_case to _dct_truthy(_dct_option(options, "case_sensitive", yes), yes, "case_sensitive")
         set dct_fc_rows to []
-        for each dct_fc_row in _dct_rows_of(table)
+        for each dct_fc_row in dct_fc_parts.rows
             set dct_fc_cell to _dct_row_cell(dct_fc_row, dct_fc_index)
             set dct_fc_haystack to dct_fc_cell
             set dct_fc_search to dct_fc_target
@@ -1345,13 +1914,14 @@ module data_csv_table
                 set dct_fc_rows to push(dct_fc_rows, dct_fc_row)
             end
         end
-        set dct_fc_settings to _dct_settings(_dct_options_of(table, options))
-        give back _dct_make_table(_dct_header_of(table), dct_fc_rows, _dct_inherited_settings(table, dct_fc_settings))
+        give back _dct_make_table(dct_fc_parts.header, dct_fc_rows, _dct_inherited_settings_for_header(dct_fc_parts.header, dct_fc_settings))
     end
     to group_count(table, column)
-        set dct_group_index to _dct_column_index(table, column)
+        set dct_group_parts to _dct_source_parts(table)
+        set dct_group_header_map to _dct_header_index_map(dct_group_parts.header)
+        set dct_group_index to _dct_column_index_with_map(column, dct_group_parts.header, dct_group_header_map)
         set dct_group_counts to collections.defaultdict(0)
-        for each dct_group_row in _dct_rows_of(table)
+        for each dct_group_row in dct_group_parts.rows
             set dct_group_key to _dct_row_cell(dct_group_row, dct_group_index)
             set dct_group_found to collections.get(dct_group_counts, dct_group_key)
             set dct_group_counts to collections.put(dct_group_counts, dct_group_key, dct_group_found.value + 1)
@@ -1389,16 +1959,28 @@ module data_csv_table
         if row_index < 0 then
             _dct_fail("row index must not be negative")
         end
-        set dct_get_rows to _dct_rows_of(table)
+        set dct_get_parts to _dct_source_parts(table)
+        set dct_get_rows to dct_get_parts.rows
         if row_index >= length(dct_get_rows) then
             _dct_fail("row index " + to_text(row_index) + " is out of range")
         end
-        set dct_get_index to _dct_column_index(table, column)
+        set dct_get_header_map to _dct_header_index_map(dct_get_parts.header)
+        set dct_get_index to _dct_column_index_with_map(column, dct_get_parts.header, dct_get_header_map)
         give back _dct_row_cell(dct_get_rows[row_index], dct_get_index)
     end
     to set_cell(table, row_index, column, value)
-        if not _dct_is_table(table) then
+        if not _dct_is_table_record(table) then
             _dct_fail("set_cell expects a csv table")
+        end
+        set dct_set_settings_check to _dct_settings(collections.field(table, "options"))
+        if not _dct_table_matches_settings(table, dct_set_settings_check) then
+            if dct_set_settings_check.strict_width is no then
+                _dct_fail("set_cell expects a csv table")
+            end
+            set dct_set_relaxed to _dct_settings(_dct_merge_records(collections.field(table, "options"), {strict_width: no}))
+            if not _dct_table_matches_settings(table, dct_set_relaxed) then
+                _dct_fail("set_cell expects a csv table")
+            end
         end
         if not is_number(row_index) then
             _dct_fail("row index must be a number")
@@ -1409,11 +1991,12 @@ module data_csv_table
         if row_index < 0 then
             _dct_fail("row index must not be negative")
         end
-        set dct_set_rows to _dct_rows_of(table)
+        set dct_set_header to _dct_text_row(collections.field(table, "header"))
+        set dct_set_rows to collections.field(table, "rows")
         if row_index >= length(dct_set_rows) then
             _dct_fail("row index " + to_text(row_index) + " is out of range")
         end
-        set dct_set_index to _dct_column_index(table, column)
+        set dct_set_index to _dct_column_index_in_header(table, column, dct_set_header)
         set dct_set_target to dct_set_rows[row_index]
         set dct_set_cells to []
         set dct_set_pos to 0
@@ -1425,6 +2008,9 @@ module data_csv_table
             end
             set dct_set_pos to dct_set_pos + 1
         end
+        if not _dct_is_cell_scalar(value) then
+            _dct_fail("each cell must be a scalar value")
+        end
         set dct_set_cells to push(dct_set_cells, _dct_cell_text(value))
         set dct_set_pos to dct_set_index + 1
         while dct_set_pos < length(dct_set_target)
@@ -1432,35 +2018,53 @@ module data_csv_table
             set dct_set_pos to dct_set_pos + 1
         end
         set dct_set_updated to _dct_list_replace(dct_set_rows, row_index, dct_set_cells)
-        give back _dct_make_table(_dct_header_of(table), dct_set_updated, _dct_inherited_settings(table, _dct_settings(table.options)))
+        set dct_set_settings to _dct_settings(collections.field(table, "options"))
+        if _dct_has_duplicate_header(dct_set_header) then
+            set dct_set_settings to _dct_settings(_dct_merge_records(dct_set_settings, {allow_duplicate_headers: yes}))
+        end
+        give back _dct_make_table(dct_set_header, dct_set_updated, dct_set_settings)
     end
     to add_row(table, row)
         if not _dct_is_table(table) then
             _dct_fail("add_row expects a csv table")
         end
         set dct_add_settings to _dct_settings(table.options)
-        set dct_add_header to _dct_header_of(table)
-        set dct_add_cells to _dct_text_row(row)
+        set dct_add_header to _dct_text_row(table.header)
+        set dct_add_rows_existing to table.rows
+        if not is_list(row) then
+            _dct_fail("each row must be a list of cells")
+        end
         if dct_add_settings.strict_width then
-            if length(dct_add_cells) is not length(dct_add_header) then
-                _dct_fail("row width " + to_text(length(dct_add_cells)) + " does not match header width " + to_text(length(dct_add_header)))
+            if length(row) is not length(dct_add_header) then
+                _dct_fail("row width " + to_text(length(row)) + " does not match header width " + to_text(length(dct_add_header)))
             end
         end
+        if length(row) > dct_add_settings.max_columns then
+            _dct_fail("column count " + to_text(length(row)) + " exceeds max_columns " + to_text(dct_add_settings.max_columns))
+        end
+        if length(dct_add_rows_existing) >= dct_add_settings.max_rows then
+            _dct_fail("row count " + to_text(length(dct_add_rows_existing) + 1) + " exceeds max_rows " + to_text(dct_add_settings.max_rows))
+        end
+        set dct_add_cells to _dct_text_row_bounded(row, dct_add_settings)
         set dct_add_rows to []
-        for each dct_add_existing in table.rows
+        for each dct_add_existing in dct_add_rows_existing
             set dct_add_rows to push(dct_add_rows, dct_add_existing)
         end
         set dct_add_rows to push(dct_add_rows, dct_add_cells)
-        give back _dct_make_table(dct_add_header, dct_add_rows, _dct_inherited_settings(table, dct_add_settings))
+        give back _dct_make_table(dct_add_header, dct_add_rows, _dct_inherited_settings_for_header(dct_add_header, dct_add_settings))
     end
     to add_column(table, name, values, fill)
         if not _dct_is_table(table) then
             _dct_fail("add_column expects a csv table")
         end
         set dct_addcol_settings to _dct_settings(table.options)
-        set dct_addcol_source_header to _dct_header_of(table)
+        set dct_addcol_source_header to _dct_text_row(table.header)
+        set dct_addcol_source_rows to table.rows
         if not is_text(name) then
             _dct_fail("column name must be text")
+        end
+        if length(name) > dct_addcol_settings.max_field_chars then
+            _dct_fail("field length " + to_text(length(name)) + " exceeds max_field_chars " + to_text(dct_addcol_settings.max_field_chars))
         end
         if _dct_index_of(dct_addcol_source_header, name) is not nothing and dct_addcol_settings.allow_duplicate_headers is no then
             _dct_fail("column '" + _dct_error_token(name) + "' already exists")
@@ -1468,10 +2072,43 @@ module data_csv_table
         if not is_list(values) then
             _dct_fail("column values must be a list")
         end
-        if length(values) > length(table.rows) then
+        if length(values) > length(dct_addcol_source_rows) then
             _dct_fail("column values must not exceed the row count")
         end
+        if length(dct_addcol_source_header) + 1 > dct_addcol_settings.max_columns then
+            _dct_fail("column count " + to_text(length(dct_addcol_source_header) + 1) + " exceeds max_columns " + to_text(dct_addcol_settings.max_columns))
+        end
+        set dct_addcol_scan_pos to 0
+        while dct_addcol_scan_pos < length(dct_addcol_source_rows)
+            set dct_addcol_scan_row to dct_addcol_source_rows[dct_addcol_scan_pos]
+            if dct_addcol_settings.strict_width then
+                if length(dct_addcol_scan_row) > length(dct_addcol_source_header) then
+                    _dct_fail("row width " + to_text(length(dct_addcol_scan_row) + 1) + " does not match header width " + to_text(length(dct_addcol_source_header) + 1))
+                end
+            end
+            if length(dct_addcol_scan_row) + 1 > dct_addcol_settings.max_columns then
+                _dct_fail("column count " + to_text(length(dct_addcol_scan_row) + 1) + " exceeds max_columns " + to_text(dct_addcol_settings.max_columns))
+            end
+            set dct_addcol_scan_pos to dct_addcol_scan_pos + 1
+        end
+        if not _dct_is_cell_scalar(fill) then
+            _dct_fail("each cell must be a scalar value")
+        end
         set dct_addcol_fill to _dct_cell_text(fill)
+        if length(dct_addcol_fill) > dct_addcol_settings.max_field_chars then
+            _dct_fail("field length " + to_text(length(dct_addcol_fill)) + " exceeds max_field_chars " + to_text(dct_addcol_settings.max_field_chars))
+        end
+        set dct_addcol_values to []
+        for each dct_addcol_value in values
+            if not _dct_is_cell_scalar(dct_addcol_value) then
+                _dct_fail("each cell must be a scalar value")
+            end
+            set dct_addcol_value_text to _dct_cell_text(dct_addcol_value)
+            if length(dct_addcol_value_text) > dct_addcol_settings.max_field_chars then
+                _dct_fail("field length " + to_text(length(dct_addcol_value_text)) + " exceeds max_field_chars " + to_text(dct_addcol_settings.max_field_chars))
+            end
+            set dct_addcol_values to push(dct_addcol_values, dct_addcol_value_text)
+        end
         set dct_addcol_header to []
         for each dct_addcol_name in dct_addcol_source_header
             set dct_addcol_header to push(dct_addcol_header, dct_addcol_name)
@@ -1479,8 +2116,8 @@ module data_csv_table
         set dct_addcol_header to push(dct_addcol_header, name)
         set dct_addcol_rows to []
         set dct_addcol_pos to 0
-        while dct_addcol_pos < length(table.rows)
-            set dct_addcol_source to table.rows[dct_addcol_pos]
+        while dct_addcol_pos < length(dct_addcol_source_rows)
+            set dct_addcol_source to dct_addcol_source_rows[dct_addcol_pos]
             set dct_addcol_row to []
             set dct_addcol_cell_pos to 0
             while dct_addcol_cell_pos < length(dct_addcol_source_header)
@@ -1491,8 +2128,8 @@ module data_csv_table
                 end
                 set dct_addcol_cell_pos to dct_addcol_cell_pos + 1
             end
-            if dct_addcol_pos < length(values) then
-                set dct_addcol_row to push(dct_addcol_row, _dct_cell_text(values[dct_addcol_pos]))
+            if dct_addcol_pos < length(dct_addcol_values) then
+                set dct_addcol_row to push(dct_addcol_row, dct_addcol_values[dct_addcol_pos])
             else
                 set dct_addcol_row to push(dct_addcol_row, dct_addcol_fill)
             end
@@ -1507,12 +2144,13 @@ module data_csv_table
         give back _dct_make_table(dct_addcol_header, dct_addcol_rows, dct_addcol_settings)
     end
     to to_records(table)
-        set dct_rec_header to _dct_header_of(table)
+        set dct_rec_parts to _dct_source_parts(table)
+        set dct_rec_header to dct_rec_parts.header
         if _dct_has_duplicate_header(dct_rec_header) then
             _dct_fail("to_records requires unique header names")
         end
         set dct_rec_out to []
-        for each dct_rec_row in _dct_rows_of(table)
+        for each dct_rec_row in dct_rec_parts.rows
             set dct_rec_values to []
             set dct_rec_pos to 0
             while dct_rec_pos < length(dct_rec_header)
@@ -1532,7 +2170,7 @@ module data_csv_table
             _dct_fail("row count " + to_text(length(records)) + " exceeds max_rows " + to_text(dct_frec_settings.max_rows))
         end
         if dct_frec_settings.header is not nothing then
-            set dct_frec_header to _dct_text_row(dct_frec_settings.header)
+            set dct_frec_header to _dct_text_row_bounded(dct_frec_settings.header, dct_frec_settings)
         else
             set dct_frec_header to []
             set dct_frec_seen to collections.defaultdict(no)
@@ -1540,10 +2178,28 @@ module data_csv_table
                 if not is_record(dct_frec_candidate) then
                     _dct_fail("from_records expects records")
                 end
-                for each dct_frec_candidate_name in keys(dct_frec_candidate)
+                set dct_frec_candidate_keys to keys(dct_frec_candidate)
+                if length(dct_frec_candidate_keys) > dct_frec_settings.max_columns then
+                    _dct_fail("column count " + to_text(length(dct_frec_candidate_keys)) + " exceeds max_columns " + to_text(dct_frec_settings.max_columns))
+                end
+                set dct_frec_record_seen to collections.defaultdict(no)
+                for each dct_frec_candidate_name in dct_frec_candidate_keys
+                    if not _dct_is_cell_scalar(dct_frec_candidate_name) then
+                        _dct_fail("record keys must be scalar values")
+                    end
                     set dct_frec_name_text to _dct_cell_text(dct_frec_candidate_name)
+                    if length(dct_frec_name_text) > dct_frec_settings.max_field_chars then
+                        _dct_fail("field length " + to_text(length(dct_frec_name_text)) + " exceeds max_field_chars " + to_text(dct_frec_settings.max_field_chars))
+                    end
+                    if collections.get(dct_frec_record_seen, dct_frec_name_text).value is yes then
+                        _dct_fail("record keys collide after normalization on '" + _dct_error_token(dct_frec_name_text) + "'")
+                    end
+                    set dct_frec_record_seen to collections.put(dct_frec_record_seen, dct_frec_name_text, yes)
                     set dct_frec_found to collections.get(dct_frec_seen, dct_frec_name_text)
                     if dct_frec_found.value is no then
+                        if length(dct_frec_header) >= dct_frec_settings.max_columns then
+                            _dct_fail("column count " + to_text(length(dct_frec_header) + 1) + " exceeds max_columns " + to_text(dct_frec_settings.max_columns))
+                        end
                         set dct_frec_header to push(dct_frec_header, dct_frec_name_text)
                         set dct_frec_seen to collections.put(dct_frec_seen, dct_frec_name_text, yes)
                     end
@@ -1558,10 +2214,33 @@ module data_csv_table
             if not is_record(dct_frec_record) then
                 _dct_fail("from_records expects records")
             end
+            set dct_frec_record_keys to keys(dct_frec_record)
+            if length(dct_frec_record_keys) > dct_frec_settings.max_columns then
+                _dct_fail("column count " + to_text(length(dct_frec_record_keys)) + " exceeds max_columns " + to_text(dct_frec_settings.max_columns))
+            end
             set dct_frec_lookup to collections.defaultdict("")
-            for each dct_frec_key in keys(dct_frec_record)
+            set dct_frec_record_seen to collections.defaultdict(no)
+            for each dct_frec_key in dct_frec_record_keys
+                if not _dct_is_cell_scalar(dct_frec_key) then
+                    _dct_fail("record keys must be scalar values")
+                end
                 set dct_frec_key_text to _dct_cell_text(dct_frec_key)
-                set dct_frec_lookup to collections.put(dct_frec_lookup, dct_frec_key_text, _dct_cell_text(collections.field(dct_frec_record, dct_frec_key)))
+                if length(dct_frec_key_text) > dct_frec_settings.max_field_chars then
+                    _dct_fail("field length " + to_text(length(dct_frec_key_text)) + " exceeds max_field_chars " + to_text(dct_frec_settings.max_field_chars))
+                end
+                if collections.get(dct_frec_record_seen, dct_frec_key_text).value is yes then
+                    _dct_fail("record keys collide after normalization on '" + _dct_error_token(dct_frec_key_text) + "'")
+                end
+                set dct_frec_record_seen to collections.put(dct_frec_record_seen, dct_frec_key_text, yes)
+                set dct_frec_raw_value to collections.field(dct_frec_record, dct_frec_key)
+                if not _dct_is_cell_scalar(dct_frec_raw_value) then
+                    _dct_fail("each cell must be a scalar value")
+                end
+                set dct_frec_value_text to _dct_cell_text(dct_frec_raw_value)
+                if length(dct_frec_value_text) > dct_frec_settings.max_field_chars then
+                    _dct_fail("field length " + to_text(length(dct_frec_value_text)) + " exceeds max_field_chars " + to_text(dct_frec_settings.max_field_chars))
+                end
+                set dct_frec_lookup to collections.put(dct_frec_lookup, dct_frec_key_text, dct_frec_value_text)
             end
             set dct_frec_cells to []
             for each dct_frec_name in dct_frec_header
@@ -1570,31 +2249,6 @@ module data_csv_table
             set dct_frec_rows to push(dct_frec_rows, dct_frec_cells)
         end
         give back _dct_make_table(dct_frec_header, dct_frec_rows, dct_frec_settings)
-    end
-    to _dct_is_formula_ignorable_char(character)
-        if character is " " or character is "\t" or character is "\r" or character is "\n" then
-            give back yes
-        end
-        set dct_fi_code to _dct_char_code(character)
-        if dct_fi_code < 32 then
-            give back yes
-        end
-        if dct_fi_code >= 127 and dct_fi_code <= 159 then
-            give back yes
-        end
-        if _dct_is_control_code(dct_fi_code) then
-            give back yes
-        end
-        if dct_fi_code is 160 or dct_fi_code is 5760 or dct_fi_code is 6158 then
-            give back yes
-        end
-        if dct_fi_code >= 8192 and dct_fi_code <= 8202 then
-            give back yes
-        end
-        if dct_fi_code is 8239 or dct_fi_code is 8287 or dct_fi_code is 12288 then
-            give back yes
-        end
-        give back no
     end
     to _dct_is_formula_dangerous(value)
         if length(value) is 0 then
@@ -1698,25 +2352,31 @@ module data_csv_table
         set dct_csv_lines to []
         set dct_csv_header to []
         set dct_csv_rows to []
-        set dct_csv_is_table to _dct_is_table(table)
+        set dct_csv_is_table to _dct_is_table_record(table)
         if dct_csv_is_table then
-            set dct_csv_header to table.header
-            set dct_csv_rows to table.rows
-        else if is_list(table) then
-            set dct_csv_rows to []
-            for each dct_csv_raw_row in table
-                set dct_csv_rows to push(dct_csv_rows, _dct_text_row(dct_csv_raw_row))
+            if not _dct_table_matches_settings(table, dct_csv_settings) then
+                _dct_fail("table record is not a valid csv table")
             end
+            set dct_csv_header to collections.field(table, "header")
+            set dct_csv_rows to collections.field(table, "rows")
+            if length(dct_csv_rows) > dct_csv_settings.max_rows then
+                _dct_fail("row count " + to_text(length(dct_csv_rows)) + " exceeds max_rows " + to_text(dct_csv_settings.max_rows))
+            end
+        else if is_list(table) then
+            if length(table) > dct_csv_settings.max_rows then
+                _dct_fail("row count " + to_text(length(table)) + " exceeds max_rows " + to_text(dct_csv_settings.max_rows))
+            end
+            set dct_csv_rows to table
         else
             _dct_fail("to_csv expects a csv table or a list of rows")
-        end
-        if length(dct_csv_rows) > dct_csv_settings.max_rows then
-            _dct_fail("row count " + to_text(length(dct_csv_rows)) + " exceeds max_rows " + to_text(dct_csv_settings.max_rows))
         end
         if length(dct_csv_header) > dct_csv_settings.max_columns then
             _dct_fail("column count " + to_text(length(dct_csv_header)) + " exceeds max_columns " + to_text(dct_csv_settings.max_columns))
         end
         for each dct_csv_width_row in dct_csv_rows
+            if not is_list(dct_csv_width_row) then
+                _dct_fail("each row must be a list of cells")
+            end
             if length(dct_csv_width_row) > dct_csv_settings.max_columns then
                 _dct_fail("column count " + to_text(length(dct_csv_width_row)) + " exceeds max_columns " + to_text(dct_csv_settings.max_columns))
             end
@@ -1734,6 +2394,10 @@ module data_csv_table
                 end
             end
         end
+        set dct_csv_width_hint to length(dct_csv_header)
+        if not dct_csv_is_table and length(dct_csv_rows) > 0 then
+            set dct_csv_width_hint to length(dct_csv_rows[0])
+        end
         set dct_csv_size to 0
         set dct_csv_trailing_size to 0
         if dct_csv_settings.trailing_newline then
@@ -1748,6 +2412,9 @@ module data_csv_table
             set dct_csv_lines to push(dct_csv_lines, dct_csv_header_line)
         end
         for each dct_csv_row in dct_csv_rows
+            if length(dct_csv_row) is 0 and dct_csv_settings.zero_width_rows is no then
+                _dct_fail("zero-width row requires zero_width_rows")
+            end
             set dct_csv_line to _dct_encode_row(dct_csv_row, dct_csv_settings, dct_csv_forced_settings)
             if length(dct_csv_lines) is 0 then
                 set dct_csv_size to length(dct_csv_line) + dct_csv_trailing_size

@@ -30,7 +30,18 @@ end
 test "slice3 scoped: zero width csv"
     import data_csv_table to C
     set table to C.from_records([{b: "1"}], {header: []})
-    expect C.to_csv(table, {line_ending: "lf"}) to be "\n"
+    expect table.header to be []
+    expect table.rows to be [[]]
+    set rejected to no
+    try
+        C.to_csv(table, {line_ending: "lf"})
+    catch error of Runtime failure
+        expect contains(failure.message, "data_csv_table:") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect C.to_csv(table, {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n"
+    expect C.to_csv(table, {line_ending: "lf", zero_width_rows: yes, include_header: yes}) to be "\"\"\n"
 end
 
 test "slice3 scoped: misc parsers"

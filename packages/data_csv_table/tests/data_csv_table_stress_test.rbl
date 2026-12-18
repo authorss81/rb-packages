@@ -159,7 +159,8 @@ test "slice3 stress: adversarial quote and escape runs fail without hanging"
     to dcts_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

@@ -8,13 +8,15 @@ test "slice3 extra7: parse_rows quote-disabled, whitespace, comments, and failur
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
     end
     expect C.parse_rows("\"a\",\"b\"", {quote: nothing}) to be [["\"a\"", "\"b\""]]
-    expect C.parse_rows("\"\"\n\"\"", {skip_empty_lines: yes}) to be []
+    expect C.parse_rows("\"\"\n\"\"", {skip_empty_lines: yes}) to be [[""], [""]]
+    expect C.parse_rows("a\n\"\"\n\nb\n", {skip_empty_lines: yes}) to be [["a"], [""], ["b"]]
     expect C.parse_rows("#skip\ra,b\r1,2", {comment: "#"}) to be [["a", "b"], ["1", "2"]]
     expect C.parse_rows("\"a\" \t,b\n\"c\"  ", {allow_space_after_quote: yes}) to be [["a", "b"], ["c"]]
     expect dct7_raises(to
@@ -30,7 +32,8 @@ test "slice3 extra7: from_rows empty explicit headers and normalized duplicates"
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -53,7 +56,8 @@ test "slice3 extra7: parser aliases with disabled quotes, trimming, CR, and BOM"
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -84,12 +88,13 @@ test "slice3 extra7: header aliases preserve duplicate normalized names and raw 
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {}}
+    set manual to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}}
     expect C.headers(manual) to be ["1", "1"]
     expect C.columns(manual) to be ["1", "1"]
     expect C.column_names(manual) to be ["1", "1"]
@@ -105,7 +110,8 @@ test "slice3 extra7: rows and counts handle empty header rows and hand-built tab
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -126,12 +132,13 @@ test "slice3 extra7: has_column and column selectors resolve duplicate normalize
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20], [30, 40]], options: {}}
+    set manual to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20], [30, 40]], options: {allow_duplicate_headers: yes}}
     expect C.has_column(manual, "1") to be yes
     expect C.has_column(manual, 1) to be yes
     expect C.has_column(manual, 2) to be no
@@ -152,7 +159,8 @@ test "slice3 extra7: select_columns empty, duplicate, and strict projections"
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -161,7 +169,10 @@ test "slice3 extra7: select_columns empty, duplicate, and strict projections"
     set empty_projection to C.select_columns(table, [])
     expect empty_projection.header to be []
     expect empty_projection.rows to be [[]]
-    expect C.to_csv(empty_projection, {line_ending: "lf"}) to be "\n"
+    expect dct7_raises(to
+        C.to_csv(empty_projection, {line_ending: "lf"})
+    end) to be yes
+    expect C.to_csv(empty_projection, {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n"
     set duplicate to C.select_columns(table, [1, 1])
     expect duplicate.header to be ["b", "b"]
     expect duplicate.rows to be [["2", "2"]]
@@ -179,7 +190,8 @@ test "slice3 extra7: filters handle ragged raw rows and empty needles"
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -202,7 +214,8 @@ test "slice3 extra7: grouping handles missing cells, numeric selectors, and alia
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -226,12 +239,13 @@ test "slice3 extra7: get_cell and set_cell honor duplicate headers and strict wi
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
     end
-    set duplicate to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {}}
+    set duplicate to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}}
     expect C.get_cell(duplicate, 0, "1") to be "10"
     expect C.get_cell(duplicate, 0, 1) to be "20"
     set changed to C.set_cell(duplicate, 0, "1", "x")
@@ -243,7 +257,9 @@ test "slice3 extra7: get_cell and set_cell honor duplicate headers and strict wi
     expect dct7_raises(to
         C.set_cell(short_strict, 0, "a", "x")
     end) to be yes
-    expect C.set_cell(short_strict, 0, "b", "x").rows to be [["1", "x"]]
+    expect dct7_raises(to
+        C.set_cell(short_strict, 0, "b", "x")
+    end) to be yes
     expect dct7_raises(to
         C.set_cell(custom, -1, "a", "x")
     end) to be yes
@@ -254,7 +270,8 @@ test "slice3 extra7: add_row and add_column preserve options and strict invarian
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -288,7 +305,8 @@ test "slice3 extra7: record conversion handles empty and sparse record sets"
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -310,7 +328,8 @@ test "slice3 extra7: writer aliases handle uppercase endings, comments, and roun
     to dct7_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

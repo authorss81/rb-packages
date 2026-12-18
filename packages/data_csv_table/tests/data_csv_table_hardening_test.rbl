@@ -7,7 +7,8 @@ test "slice3: BOM cannot be used as a structural character"
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -34,7 +35,8 @@ test "slice3: malformed table records are rejected by every reader"
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -67,7 +69,8 @@ test "slice3: whole-number indexes accept integral floats and reject non-finite 
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -171,7 +174,8 @@ test "slice3: quote-disabled output accepts safe fields and rejects every unsafe
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -198,7 +202,8 @@ test "slice3: malformed quoted input is rejected across the strict matrix"
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -224,7 +229,8 @@ test "slice3: lenient parsing keeps quotes and trailing text but still validates
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -246,7 +252,8 @@ test "slice3: invalid option combinations and types are rejected everywhere"
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -327,7 +334,8 @@ test "slice3: headers duplicate rules and strict widths apply to every construct
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -382,7 +390,8 @@ test "slice3: mutations reject malformed indexes payloads and tables"
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -431,7 +440,8 @@ test "slice3: records conversion handles sparse scalar and malformed inputs"
     to dcth_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

@@ -7,7 +7,8 @@ test "slice3 extra5: parse and writer aliases stay equivalent"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -47,7 +48,8 @@ test "slice3 extra5: descriptor aliases and invalid column probes"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -103,7 +105,8 @@ test "slice3 extra5: constructor header modes normalize cells"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -141,7 +144,8 @@ test "slice3 extra5: records conversion handles ragged sparse and duplicate stat
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -174,7 +178,8 @@ test "slice3 extra5: mutation padding fill normalization and duplicate policy"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -230,7 +235,8 @@ test "slice3 extra5: filter and group scalar normalization and alias parity"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -268,7 +274,8 @@ test "slice3 extra5: parser option composition and literal quote mode"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -300,7 +307,8 @@ test "slice3 extra5: writer header comment quoting and strict width failures"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

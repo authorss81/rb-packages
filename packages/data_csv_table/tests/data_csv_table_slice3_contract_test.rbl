@@ -28,7 +28,8 @@ test "slice3 contract: integral float indexes stay consistent across every API"
     to s3l_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -94,7 +95,8 @@ test "slice3 contract: malformed raw rows fail uniformly across every helper"
     to s3n_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

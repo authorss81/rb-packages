@@ -191,25 +191,51 @@ the canonical `.rbl` file.
 ## Verification
 
 - `rb test tests/data_csv_table_test.rb`: 63/63 passing.
-- `rb test tests/data_csv_table_hardening_test.rbl`: 18/18 passing.
-- `rb test tests/data_csv_table_stress_test.rbl`: 6/6 passing.
-- `rb test tests/data_csv_table_slice3_spec_test.rbl`: 11/11 passing.
-- `rb test tests/data_csv_table_slice3_extra_test.rbl`: 11/11 passing.
-- `rb test tests/data_csv_table_slice3_audit_test.rbl`: 3/3 passing.
-- `rb test tests/data_csv_table_slice3_hardening_extra2_test.rbl`: 12/12 passing.
-- `rb test tests/data_csv_table_slice3_hardening_extra3_test.rbl`: 13/13 passing.
-- `rb test tests/data_csv_table_slice3_edge_cases_test.rbl`: 6/6 passing.
-- `rb test tests/data_csv_table_slice3_contract_test.rbl`: 4/4 passing.
-- `rb test tests/data_csv_table_slice3_hardening_extra4_test.rbl`: 7/7 passing.
-- `rb test tests/data_csv_table_slice3_final_test.rbl`: 5/5 passing.
-- `rb test tests/data_csv_table_slice3_mutation_normalization_test.rbl`: 3/3 passing.
-- `rb test tests/data_csv_table_slice3_edge_cases_extra5_test.rbl`: 4/4 passing.
-- `rb test tests/data_csv_table_slice3_hardening_extra6_test.rbl`: 31/31 passing.
-- `bash ops-core/verify.sh data_csv_table target-repo`: exit 0,
-  `[PASS] Package 'data_csv_table' passed delta verification (16 test
-  file(s))`.
+- All 24 `.rbl` test files pass individually via `rb test`.
+- `bash ops-core/verify.sh data_csv_table`: exit 0, `[PASS] Package
+  'data_csv_table' passed delta verification` across all package test files.
 
 No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Resumed hardening pass
+
+- Tightened the parser row-cap guard to stop before starting a row once
+  `max_rows` completed rows have already been emitted, instead of parsing one
+  extra row before rejecting at EOF. Exact-boundary cases (`max_rows: 1` with
+  one row, `max_rows: 0` with empty input) remain accepted.
+- Added `tests/data_csv_table_slice3_regression_guard_test.rbl` (6 tests)
+  locking the two sweep-reported regressions: case-sensitive flags accept
+  string and numeric values (`"no"`, `0`, `1`) and writer aliases preserve the
+  delimiter while changing line endings; it also re-exercises parser row caps,
+  construction limits/header normalization, read-only descriptors, selectors,
+  filters, groupings, cell access, immutable mutations, record conversion,
+  writer output caps, escaping failures, and formula neutralization.
+- Additional interrupted-attempt suites retained and passing:
+  `tests/data_csv_table_slice3_hardening_extra7_test.rbl`,
+  `tests/data_csv_table_slice3_edge_compliance_extra8_test.rbl`,
+  `tests/data_csv_table_slice3_hardening_extra9_test.rbl`,
+  `tests/data_csv_table_security_test.rbl`,
+  `tests/data_csv_table_review_fixes_test.rbl`, and
+  `tests/data_csv_table_slice3_scoped_roundtrip_test.rbl`.
+- Added `tests/data_csv_table_slice3_hardening_extra10_test.rbl` (3 tests)
+  locking the sweep-reported filter case-flag and writer `separator`/`newline`
+  alias regressions, plus conflicting-alias failures, headerless output, BOM
+  delimiter rejection, output-cap enforcement, and a 500-row case-insensitive
+  filter stability check.
+
+## Final resumed fixes
+
+- Corrected the review round 4 blank-line row-accounting assertion to use
+  `max_rows: 2` for two parsed raw rows, and removed the word that made the
+  runner treat the first review4 test as a skip comment.
+- Made `to_csv` validate a table record against merged call-site options so
+  `strict_width: no` can explicitly relax a hand-built table, while preserving
+  canonical-table fast-path validation via the internal `dct_canonical` marker.
+- Preserved normalized duplicate hand-built headers when raw scalar identities
+  differ (`[1, "1"]`), while continuing to reject exact duplicate text headers
+  unless `allow_duplicate_headers` is set; `set_cell` still accepts malformed
+  strict-width rows long enough to repair or reject them against final width.
+- `bash ops-core/verify.sh data_csv_table` exits 0 across all 30 test files.
 
 ## Attribution
 

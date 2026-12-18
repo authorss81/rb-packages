@@ -7,7 +7,8 @@ test "slice3 extra4: empty and degenerate inputs"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -49,7 +50,8 @@ test "slice3 extra4: ragged rows and numeric column access"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -124,6 +126,21 @@ test "slice3 extra4: option aliases normalization and unknown-safe behavior"
     expect quoted_all to be "\"a\"\n\"1\""
     set rows to C.parse_rows("x|y\n1|2\n", {separator: "|", newline: "lf"})
     expect rows to be [["x", "y"], ["1", "2"]]
+    to raises_conflict(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table: conflicting options") to be yes
+            give back yes
+        end
+        give back no
+    end
+    expect raises_conflict(to ()
+        C.parse_rows("x|y\n1|2\n", {separator: "|", delimiter: ";", newline: "lf"})
+    end) to be yes
+    expect raises_conflict(to ()
+        C.to_csv(t, {newline: "cr", line_ending: "lf"})
+    end) to be yes
 end
 
 test "slice3 extra4: error paths for bad columns rows and mutations"
@@ -131,7 +148,8 @@ test "slice3 extra4: error paths for bad columns rows and mutations"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -208,7 +226,8 @@ test "slice3 extra4: record conversion and filtering semantics"
     to raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

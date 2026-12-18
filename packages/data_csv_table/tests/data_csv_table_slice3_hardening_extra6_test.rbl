@@ -5,7 +5,8 @@ test "slice3 extra6: parse_rows partial comments and option boundaries"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -34,7 +35,8 @@ test "slice3 extra6: from_rows explicit headers, widths, and normalized duplicat
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -62,7 +64,8 @@ test "slice3 extra6: parse_csv explicit empty headers and strict widths"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -88,7 +91,8 @@ test "slice3 extra6: parse alias generated headers and bad options"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -109,7 +113,8 @@ test "slice3 extra6: parse_table alias BOM and explicit-header paths"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -127,7 +132,8 @@ test "slice3 extra6: from_csv alias empty and generated-header inputs"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -144,7 +150,8 @@ test "slice3 extra6: headers normalizes raw and malformed rows"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -164,7 +171,8 @@ test "slice3 extra6: columns handles empty and hand-built normalized headers"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -183,7 +191,8 @@ test "slice3 extra6: column_names raw lists and scalar failures"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -203,7 +212,8 @@ test "slice3 extra6: rows normalizes raw scalar cells and rejects scalars"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -221,7 +231,8 @@ test "slice3 extra6: row_count raw header-only and empty lists"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -243,7 +254,8 @@ test "slice3 extra6: column_count raw and hand-built widths"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -262,7 +274,8 @@ test "slice3 extra6: has_column normalized hand-built headers and raw failures"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -284,7 +297,8 @@ test "slice3 extra6: select_col raw ragged cells and float indexes"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -306,7 +320,8 @@ test "slice3 extra6: column_values alias and failure paths"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -327,7 +342,8 @@ test "slice3 extra6: select_columns hand-built headers and selector failures"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -353,7 +369,8 @@ test "slice3 extra6: filter_eq normalized headers and empty cells"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -375,7 +392,8 @@ test "slice3 extra6: filter_contains empty needles and bad options"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -397,7 +415,8 @@ test "slice3 extra6: group_count duplicate headers, empty tables, and bad select
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -418,7 +437,8 @@ test "slice3 extra6: group_counts ragged empty values and bad selectors"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -440,7 +460,8 @@ test "slice3 extra6: value_counts alias order and failure paths"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -462,7 +483,8 @@ test "slice3 extra6: get_cell raw ragged and normalized hand-built cells"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -492,7 +514,8 @@ test "slice3 extra6: set_cell normalized rows, padding, and raw-list rejection"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -516,7 +539,8 @@ test "slice3 extra6: add_row header-only normalization and strict widths"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -538,7 +562,8 @@ test "slice3 extra6: add_column header-only fills, widths, and duplicate names"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -570,7 +595,8 @@ test "slice3 extra6: to_records raw rows, normalized headers, and duplicate fail
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -594,7 +620,8 @@ test "slice3 extra6: from_records normalization, normalized duplicates, and fail
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -619,7 +646,8 @@ test "slice3 extra6: to_csv header inclusion and raw strict-width enforcement"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -627,7 +655,11 @@ test "slice3 extra6: to_csv header inclusion and raw strict-width enforcement"
     set nohead to C.from_rows([["1", "2"]], {has_header: no, header: ["a", "b"]})
     expect C.to_csv(nohead, {line_ending: "lf"}) to be "1,2\n"
     expect C.to_csv(nohead, {line_ending: "lf", include_header: yes}) to be "a,b\n1,2\n"
-    expect C.to_csv([[], []], {line_ending: "lf"}) to be "\n\n"
+    expect dct6_raises(to
+        C.to_csv([[], []], {line_ending: "lf"})
+    end) to be yes
+    expect C.to_csv([[], []], {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n\"\"\n"
+    expect C.to_csv([[]], {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n"
     expect C.to_csv([["a", "b"], ["1", "2"]], {strict_width: yes, line_ending: "lf"}) to be "a,b\n1,2\n"
     expect dct6_raises(to
         C.to_csv([["a", "b"], ["1"]], {strict_width: yes})
@@ -648,7 +680,8 @@ test "slice3 extra6: stringify alias options and failures"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -669,7 +702,8 @@ test "slice3 extra6: serialize alias header-only and unsafe fields"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no
@@ -691,7 +725,8 @@ test "slice3 extra6: format_csv alias quote-all and failures"
     to dct6_raises(action)
         try
             action()
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
             give back yes
         end
         give back no

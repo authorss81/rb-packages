@@ -116,22 +116,23 @@ keys are ignored and preserved by table operations.
 | `line_ending` / `newline` | `"\r\n"` | `CRLF`, `LF`, `CR`, or the literal line ending. |
 | `neutralize_formulas` | `no` | Opt in to CSV formula-injection neutralization on output. |
 | `formula_prefix` | `"'"` | Non-empty prefix inserted before formula-like fields when `neutralize_formulas` is enabled. |
-| `max_input_chars` | `10000000` | Maximum parsed input length in characters. |
-| `max_rows` | `1000000` | Maximum rows/records accepted or emitted. |
-| `max_columns` | `100000` | Maximum header/row width in columns. |
-| `max_field_chars` | `1000000` | Maximum characters in any header name or cell. |
-| `max_output_chars` | `20000000` | Maximum serialized CSV output length in characters. |
+| `case_sensitive` | `yes` | Default case sensitivity for `filter_eq` and `filter_contains`; persists in table settings and accepts per-call overrides. |
+| `max_input_chars` | `10000000` | Maximum parsed input length in characters (at most `100000000`). |
+| `max_rows` | `1000000` | Maximum rows/records accepted or emitted (at most `100000000`). |
+| `max_columns` | `100000` | Maximum header/row width in columns (at most `10000000`). |
+| `max_field_chars` | `1000000` | Maximum characters in any header name or cell (at most `100000000`). |
+| `max_output_chars` | `20000000` | Maximum serialized CSV output length in characters (at most `200000000`). |
 
 The writer quotes fields containing the delimiter, the quote character, CR,
-LF, or leading/trailing spaces or tabs. Quotes are doubled by default; when an
+LF, or leading/trailing whitespace of any Unicode whitespace character. Quotes are doubled by default; when an
 escape character is configured it is used instead. If quoting is disabled and
 a field cannot be represented safely, `to_csv` raises instead of emitting a
 lossy record.
 
 Opt-in formula neutralization (`neutralize_formulas: yes`) prefixes output
-fields whose first non-whitespace character is `=`, `+`, `-`, or `@` with
-`formula_prefix` (default `'`). Parsed and in-memory table values are left
-unchanged. All numeric resource caps must be non-negative whole numbers and
+fields whose first non-whitespace character is `=`, `+`, `-`, or `@`, or that
+begin with a tab, CR, or LF, with `formula_prefix` (default `'`). Parsed and in-memory table values are left
+unchanged. All numeric resource caps must be safe non-negative whole numbers within the documented upper bounds and
 fail fast with a normal runtime failure when an input, row, column, field, or
 output boundary is exceeded. Error fragments quoting untrusted names escape
 control, ANSI, C1, bidi, and invisible format characters as `\xNN`, `\uNNNN`,
@@ -172,21 +173,13 @@ Run from the package directory:
 
 ```sh
 rb test tests/data_csv_table_test.rb
-rb test tests/data_csv_table_hardening_test.rbl
-rb test tests/data_csv_table_stress_test.rbl
-rb test tests/data_csv_table_slice3_extra_test.rbl
-rb test tests/data_csv_table_slice3_hardening_extra2_test.rbl
-rb test tests/data_csv_table_slice3_hardening_extra3_test.rbl
-rb test tests/data_csv_table_slice3_edge_cases_test.rbl
-rb test tests/data_csv_table_slice3_contract_test.rbl
-rb test tests/data_csv_table_slice3_spec_test.rbl
-rb test tests/data_csv_table_slice3_audit_test.rbl
-rb test tests/data_csv_table_slice3_hardening_extra4_test.rbl
-rb test tests/data_csv_table_slice3_final_test.rbl
-rb test tests/data_csv_table_slice3_mutation_normalization_test.rbl
-rb test tests/data_csv_table_slice3_hardening_extra5_test.rbl
-rb test tests/data_csv_table_slice3_hardening_extra6_test.rbl
-rb test tests/data_csv_table_security_test.rbl
+for f in tests/*.rbl; do rb test "$f"; done
+```
+
+Or run the delta gate from the workspace root:
+
+```sh
+bash ops-core/verify.sh data_csv_table target-repo
 ```
 
 The canonical source is `src/data_csv_table.rbl`; `src/data_csv_table.rb`
