@@ -201,8 +201,31 @@ module data_toml_parse
         give back ls_result
     end
 
+    to _dtp_value_in_ancestors(ancestors, value)
+        if ancestors is nothing then
+            give back no
+        end
+        for each va_value in ancestors
+            if va_value is value then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _dtp_extend_ancestors(ancestors, value)
+        set ea_result to []
+        if ancestors is not nothing then
+            for each ea_value in ancestors
+                append("ea_result", ea_value)
+            end
+        end
+        append("ea_result", value)
+        give back ea_result
+    end
+
     to _dtp_untag(value)
-        set ut_stack to collections.deque([{kind: "visit", value: value}])
+        set ut_stack to collections.deque([{kind: "visit", value: value, depth: 0, ancestors: nothing}])
         set ut_results to collections.deque()
         while length(ut_stack) is greater than 0
             set ut_popped to collections.pop_right(ut_stack)
@@ -213,18 +236,32 @@ module data_toml_parse
                 if _dtp_is_wrapper(ut_value) then
                     set ut_results to collections.push_right(ut_results, collections.field(ut_value, "value"))
                 else if is_record(ut_value) then
+                    if ut_task.depth is greater than DTP_MAX_DEPTH then
+                        _dtp_fail("TOML value exceeds maximum depth")
+                    end
+                    if _dtp_value_in_ancestors(ut_task.ancestors, ut_value) then
+                        _dtp_fail("TOML value contains a cycle")
+                    end
+                    set ut_child_ancestors to _dtp_extend_ancestors(ut_task.ancestors, ut_value)
                     set ut_names to keys(ut_value)
                     set ut_stack to collections.push_right(ut_stack, {kind: "record", names: ut_names, count: length(ut_names)})
                     set ut_index to length(ut_names) - 1
                     while ut_index is greater than or equal to 0
-                        set ut_stack to collections.push_right(ut_stack, {kind: "visit", value: collections.field(ut_value, ut_names[ut_index])})
+                        set ut_stack to collections.push_right(ut_stack, {kind: "visit", value: collections.field(ut_value, ut_names[ut_index]), depth: ut_task.depth + 1, ancestors: ut_child_ancestors})
                         set ut_index to ut_index - 1
                     end
                 else if is_list(ut_value) then
+                    if ut_task.depth is greater than DTP_MAX_DEPTH then
+                        _dtp_fail("TOML value exceeds maximum depth")
+                    end
+                    if _dtp_value_in_ancestors(ut_task.ancestors, ut_value) then
+                        _dtp_fail("TOML value contains a cycle")
+                    end
+                    set ut_child_ancestors to _dtp_extend_ancestors(ut_task.ancestors, ut_value)
                     set ut_stack to collections.push_right(ut_stack, {kind: "list", count: length(ut_value)})
                     set ut_index to length(ut_value) - 1
                     while ut_index is greater than or equal to 0
-                        set ut_stack to collections.push_right(ut_stack, {kind: "visit", value: ut_value[ut_index]})
+                        set ut_stack to collections.push_right(ut_stack, {kind: "visit", value: ut_value[ut_index], depth: ut_task.depth + 1, ancestors: ut_child_ancestors})
                         set ut_index to ut_index - 1
                     end
                 else
@@ -2375,13 +2412,7 @@ module data_toml_parse
 
     to parse_toml(source)
         _dtp_reset_state()
-        set pt_result to nothing
-        try
-            set pt_result to _dtp_parse_impl(source)
-        catch error of Runtime failure
-            _dtp_reset_state()
-            assert(no, failure.message)
-        end
+        set pt_result to _dtp_parse_impl(source)
         _dtp_reset_state()
         give back pt_result
     end
@@ -2713,7 +2744,7 @@ module data_toml_parse
                 set fl_text to text.slice(fl_text, 1, length(fl_text) - 1)
             end
             set fl_parsed to might fail to_number(fl_text)
-            if fl_parsed is nothing or fl_parsed is not fw_value then
+            if fl_parsed is nothing or not _dtp_is_finite_number(fl_parsed) or fl_parsed is not fw_value then
                 _dtp_fail("invalid internal float value")
             end
             give back _dtp_format_float(fw_value, fw_raw)
@@ -2814,24 +2845,6 @@ module data_toml_parse
             set or_left to 0
         end
         give back or_left
-    end
-
-    to _dtp_value_in_ancestors(ancestors, value)
-        for each va_value in ancestors
-            if va_value is value then
-                give back yes
-            end
-        end
-        give back no
-    end
-
-    to _dtp_extend_ancestors(ancestors, value)
-        set ea_result to []
-        for each ea_value in ancestors
-            append("ea_result", ea_value)
-        end
-        append("ea_result", value)
-        give back ea_result
     end
 
     to _dtp_add_fragment(parts, piece)
@@ -3033,13 +3046,7 @@ module data_toml_parse
 
     to toml_stringify(value)
         _dtp_reset_state()
-        set ts_final to nothing
-        try
-            set ts_final to _dtp_stringify_impl(value)
-        catch error of Runtime failure
-            _dtp_reset_state()
-            assert(no, failure.message)
-        end
+        set ts_final to _dtp_stringify_impl(value)
         _dtp_reset_state()
         give back ts_final
     end
