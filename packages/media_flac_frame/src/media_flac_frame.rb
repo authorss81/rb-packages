@@ -16,6 +16,7 @@ module media_flac_frame
     constant MFF_MAX_UTF8_NUMBER to 68719476735
     constant MFF_MAX_FIXED_FRAME_NUMBER to 2147483647
     constant MFF_UTF8_SEVEN_MIN to 2147483648
+    constant MFF_MAX_KEY_LENGTH to 64
     set _mff_crc8_table_cache to []
     set _mff_crc16_table_cache to []
     set _mff_xor_nibble_table_cache to []
@@ -29,8 +30,56 @@ module media_flac_frame
         give back {ok: no, valid: no, error_code: code, code: code, error: message, reason: message, message: message}
     end
 
-    to _mff_is_whole(value)
+    to _mff_safe_key(key)
+        if not is_text(key) then
+            give back "<non-text-key>"
+        end
+        set mff_sk_limit to length(key)
+        set mff_sk_truncated to no
+        if mff_sk_limit > MFF_MAX_KEY_LENGTH then
+            set mff_sk_limit to MFF_MAX_KEY_LENGTH
+            set mff_sk_truncated to yes
+        end
+        set mff_sk_parts to []
+        set mff_sk_index to 0
+        while mff_sk_index < mff_sk_limit
+            set mff_sk_char to text.slice(key, mff_sk_index, 1)
+            set mff_sk_codes to bytes.from_text(mff_sk_char)
+            set mff_sk_bad to no
+            if length(mff_sk_codes) > 0 then
+                set mff_sk_code to mff_sk_codes[0]
+                if mff_sk_code < 32 or mff_sk_code is 127 then
+                    set mff_sk_bad to yes
+                end
+            end
+            if mff_sk_bad is yes then
+                set mff_sk_parts to push(mff_sk_parts, "?")
+            else
+                set mff_sk_parts to push(mff_sk_parts, mff_sk_char)
+            end
+            set mff_sk_index to mff_sk_index + 1
+        end
+        if mff_sk_truncated is yes then
+            set mff_sk_parts to push(mff_sk_parts, "...(truncated)")
+        end
+        give back text.join(mff_sk_parts, "")
+    end
+
+    to _mff_is_finite(value)
         if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _mff_is_whole(value)
+        if not _mff_is_finite(value) then
             give back no
         end
         if value is not math.floor(value) then
@@ -49,15 +98,34 @@ module media_flac_frame
         give back yes
     end
 
+    to _mff_text_over_byte_cap(value)
+        set mff_tobc_total to 0
+        set mff_tobc_index to 0
+        set mff_tobc_size to length(value)
+        while mff_tobc_index < mff_tobc_size
+            set mff_tobc_count to 8192
+            if mff_tobc_index + mff_tobc_count > mff_tobc_size then
+                set mff_tobc_count to mff_tobc_size - mff_tobc_index
+            end
+            set mff_tobc_chunk to text.slice(value, mff_tobc_index, mff_tobc_count)
+            set mff_tobc_total to mff_tobc_total + length(bytes.from_text(mff_tobc_chunk))
+            if mff_tobc_total > MFF_MAX_INPUT_BYTES then
+                give back yes
+            end
+            set mff_tobc_index to mff_tobc_index + mff_tobc_count
+        end
+        give back no
+    end
+
     to _mff_try_bytes(value, label)
         if is_text(value) then
             if length(value) > MFF_MAX_INPUT_BYTES then
                 give back {ok: no, data: [], error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
             end
-            set mff_tb_data to bytes.from_text(value)
-            if length(mff_tb_data) > MFF_MAX_INPUT_BYTES then
+            if _mff_text_over_byte_cap(value) then
                 give back {ok: no, data: [], error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
             end
+            set mff_tb_data to bytes.from_text(value)
             give back {ok: yes, data: mff_tb_data, error_code: "", error: ""}
         end
         if not is_list(value) then
@@ -301,7 +369,7 @@ module media_flac_frame
         end
         set mff_u8_first to data[start]
         if mff_u8_first < 128 then
-            give back {ok: yes, valid: yes, value: mff_u8_first, next: start + 1, size: 1, start: start, end_offset: start + 1, error_code: "", error: ""}
+            give back {ok: yes, valid: yes, value: mff_u8_first, next: start + 1, size: 1, start: start, end_offset: start + 1, error_code: "", error: "", code: "", reason: "", message: ""}
         end
         if mff_u8_first >= 128 and mff_u8_first <= 191 then
             give back _mff_error("invalid_utf8", "FLAC UTF-8 coded number begins with a continuation byte " + to_text(mff_u8_first) + " at byte " + to_text(start))
@@ -359,7 +427,7 @@ module media_flac_frame
             end
             give back _mff_error("invalid_utf8", "FLAC UTF-8 coded number exceeds 36 bits at byte " + to_text(start))
         end
-        give back {ok: yes, valid: yes, value: mff_u8_value, next: start + mff_u8_size, size: mff_u8_size, start: start, end_offset: start + mff_u8_size, error_code: "", error: ""}
+        give back {ok: yes, valid: yes, value: mff_u8_value, next: start + mff_u8_size, size: mff_u8_size, start: start, end_offset: start + mff_u8_size, error_code: "", error: "", code: "", reason: "", message: ""}
     end
 
     to decode_utf8_number(value, offset)
@@ -409,8 +477,20 @@ module media_flac_frame
         give back nothing
     end
 
+    to _mff_frame_sample_count_known_keys()
+        give back ["block_size_code", "blocksize_code", "size_code", "code", "block_size_minus_one", "extra", "value", "raw", "offset_value", "block_size"]
+    end
+
     to _mff_frame_sample_count_record(record)
         set mff_fsc_keys to keys(record)
+        set mff_fsc_known to _mff_frame_sample_count_known_keys()
+        for each mff_fsc_key in mff_fsc_keys
+            if mff_fsc_key is in mff_fsc_known then
+                set mff_fsc_known to mff_fsc_known
+            else
+                _mff_fail("[bad_block_size_record] '" + _mff_safe_key(mff_fsc_key) + "' is not a supported block size record field")
+            end
+        end
         set mff_fsc_code_key to nothing
         set mff_fsc_code to nothing
         for each mff_fsc_name in ["block_size_code", "blocksize_code", "size_code", "code"]
@@ -442,10 +522,16 @@ module media_flac_frame
         give back {code: mff_fsc_code, extra: mff_fsc_extra, direct: nothing, has_direct: no}
     end
 
-    to frame_sample_count(block_size_code, extra)
+    to frame_sample_count(block_size_code, extra, beyond)
+        if beyond is not nothing then
+            _mff_fail("[bad_block_size_arguments] too many arguments")
+        end
         set mff_fsc_code to block_size_code
         set mff_fsc_extra to extra
         if is_record(block_size_code) then
+            if extra is not nothing then
+                _mff_fail("[mixed_block_size_arguments] record and positional block-size arguments cannot be combined")
+            end
             set mff_fsc_parts to _mff_frame_sample_count_record(block_size_code)
             if mff_fsc_parts.has_direct is yes then
                 if not _mff_is_whole(mff_fsc_parts.direct) then
@@ -470,6 +556,9 @@ module media_flac_frame
         end
         if mff_fsc_code is 0 then
             _mff_fail("[reserved_block_size] block size code 0 is reserved")
+        end
+        if mff_fsc_extra is not nothing and mff_fsc_code is not 6 and mff_fsc_code is not 7 then
+            _mff_fail("[bad_block_size] block size code " + to_text(mff_fsc_code) + " does not take a block size payload")
         end
         if mff_fsc_code is 6 then
             if mff_fsc_extra is nothing then
@@ -611,7 +700,7 @@ module media_flac_frame
         end
         set mff_tao_seen to seen
         if mff_tao_seen is nothing then
-            set mff_tao_seen to {verify_crc8: no, verify_crc16: no}
+            set mff_tao_seen to {verify_crc8: no, verify_crc16: no, offset: no, frame_size: no, crc16_value: nothing}
         end
         set mff_tao_keys to keys(source)
         set mff_tao_known to _mff_option_known_keys()
@@ -619,7 +708,7 @@ module media_flac_frame
             if mff_tao_key is in mff_tao_known then
                 set mff_tao_known to mff_tao_known
             else
-                give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_options", error: "[" + mff_tao_key + "] is not a supported option"}
+                give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_options", error: "[" + _mff_safe_key(mff_tao_key) + "] is not a supported option"}
             end
         end
         set mff_tao_crc8_names to []
@@ -650,9 +739,21 @@ module media_flac_frame
             if mff_tao_seen.verify_crc16 is yes then
                 give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_options", error: "conflicting verify_crc16 option '" + mff_tao_crc16_names[0] + "' is set by more than one options record"}
             end
+            set mff_tao_crc16_key to mff_tao_crc16_names[0]
+            set mff_tao_crc16_parts to _mff_try_yes_no(collections.field(source, mff_tao_crc16_key), mff_tao_crc16_key, nothing)
+            if mff_tao_crc16_parts.ok is no then
+                give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: mff_tao_crc16_parts.error_code, error: mff_tao_crc16_parts.error}
+            end
+            if mff_tao_seen.crc16_value is not nothing and mff_tao_seen.crc16_value is not mff_tao_crc16_parts.value then
+                give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_options", error: "conflicting verify_crc16 option '" + mff_tao_crc16_key + "' disagrees with the implicit frame_size CRC-16 setting"}
+            end
             set mff_tao_seen.verify_crc16 to yes
+            set mff_tao_seen.crc16_value to mff_tao_crc16_parts.value
         end
         if "offset" is in keys(source) then
+            if mff_tao_seen.offset is yes then
+                give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_options", error: "conflicting offset option 'offset' is set by more than one options record or positional argument"}
+            end
             if source.offset is nothing then
                 give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_offset", error: "[offset] must be a whole number"}
             end
@@ -660,6 +761,7 @@ module media_flac_frame
             if mff_tao_parts.ok is no then
                 give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: mff_tao_parts.error_code, error: mff_tao_parts.error}
             end
+            set mff_tao_seen.offset to yes
             set opts.offset to mff_tao_parts.value
         end
         if "verify_crc8" is in keys(source) then
@@ -705,12 +807,22 @@ module media_flac_frame
             set opts.verify_crc16 to mff_tao_parts.value
         end
         if "frame_size" is in keys(source) then
+            if mff_tao_seen.frame_size is yes then
+                give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_options", error: "conflicting frame_size option is set by more than one options record"}
+            end
             if not _mff_is_whole(source.frame_size) then
                 give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_frame_size", error: "frame_size must be a whole number"}
             end
             if source.frame_size < 2 then
                 give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_frame_size", error: "frame_size must be at least two bytes"}
             end
+            if length(mff_tao_crc16_names) is 0 then
+                if mff_tao_seen.crc16_value is no then
+                    give back {ok: no, opts: opts, seen: mff_tao_seen, error_code: "bad_options", error: "conflicting frame_size option implies CRC-16 verification but verify_crc16 was disabled by another options record"}
+                end
+                set mff_tao_seen.crc16_value to yes
+            end
+            set mff_tao_seen.frame_size to yes
             set opts.frame_size to source.frame_size
         end
         give back {ok: yes, opts: opts, seen: mff_tao_seen, error_code: "", error: ""}
@@ -726,7 +838,7 @@ module media_flac_frame
 
     to _mff_try_normalize_options(offset_or_options, options)
         set mff_no_opts to {offset: 0, verify_crc8: yes, verify_crc16: nothing, frame_size: nothing, ok: yes}
-        set mff_no_seen to {verify_crc8: no, verify_crc16: no}
+        set mff_no_seen to {verify_crc8: no, verify_crc16: no, offset: no, frame_size: no, crc16_value: nothing}
         if is_record(offset_or_options) then
             set mff_no_result to _mff_try_apply_options(mff_no_opts, offset_or_options, mff_no_seen)
             if mff_no_result.ok is no then
@@ -736,12 +848,14 @@ module media_flac_frame
             set mff_no_seen to mff_no_result.seen
         else if offset_or_options is yes or offset_or_options is no then
             set mff_no_opts.verify_crc8 to offset_or_options
+            set mff_no_seen.verify_crc8 to yes
         else if offset_or_options is not nothing then
             set mff_no_parts to _mff_try_offset(offset_or_options, "offset", 0)
             if mff_no_parts.ok is no then
                 give back {ok: no, opts: mff_no_opts, error_code: mff_no_parts.error_code, error: mff_no_parts.error}
             end
             set mff_no_opts.offset to mff_no_parts.value
+            set mff_no_seen.offset to yes
         end
         if is_record(options) then
             set mff_no_result to _mff_try_apply_options(mff_no_opts, options, mff_no_seen)
@@ -749,8 +863,13 @@ module media_flac_frame
                 give back {ok: no, opts: mff_no_opts, error_code: mff_no_result.error_code, error: mff_no_result.error}
             end
             set mff_no_opts to mff_no_result.opts
+            set mff_no_seen to mff_no_result.seen
         else if options is yes or options is no then
+            if mff_no_seen.verify_crc8 is yes then
+                give back {ok: no, opts: mff_no_opts, error_code: "bad_options", error: "conflicting verify_crc8 option is set by more than one options record or positional argument"}
+            end
             set mff_no_opts.verify_crc8 to options
+            set mff_no_seen.verify_crc8 to yes
         else if options is not nothing then
             give back {ok: no, opts: mff_no_opts, error_code: "bad_options", error: "options must be a record or yes/no"}
         end

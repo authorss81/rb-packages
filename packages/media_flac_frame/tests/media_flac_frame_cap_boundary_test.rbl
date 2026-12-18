@@ -34,3 +34,44 @@ test "enforces the input cap at the exact 1 MiB boundary for text and lists"
     expect at_cap_list_result.ok to be no
     expect at_cap_list_result.error_code to be "bad_sync"
 end
+test "enforces the byte cap for multibyte UTF-8 text before encoding beyond the cap"
+    import media_flac_frame to F
+
+    to repeat_to(target, unit)
+        set piece to unit
+        while length(piece) < target
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, target)
+    end
+
+    // Two-byte UTF-8: 524288 characters are exactly 1048576 bytes.
+    set at_cap_two to repeat_to(524288, "é")
+    expect length(at_cap_two) to be 524288
+    expect length(bytes.from_text(at_cap_two)) to be 1048576
+    set at_cap_two_result to F.try_parse_frame_header(at_cap_two)
+    expect at_cap_two_result.ok to be no
+    expect at_cap_two_result.error_code to be "bad_sync"
+
+    // 524289 characters are 1048578 bytes, still under the character cap.
+    set over_cap_two to repeat_to(524289, "é")
+    expect length(over_cap_two) to be 524289
+    set over_two_result to F.try_parse_frame_header(over_cap_two)
+    expect over_two_result.ok to be no
+    expect over_two_result.error_code to be "too_large"
+    expect F.verify_frame_crc16(over_cap_two).error_code to be "too_large"
+
+    // Four-byte UTF-8: 262144 characters are exactly 1048576 bytes.
+    set at_cap_four to repeat_to(262144, "😀")
+    expect length(bytes.from_text(at_cap_four)) to be 1048576
+    set at_cap_four_result to F.decode_utf8_number_at(at_cap_four)
+    expect at_cap_four_result.ok to be yes
+    expect at_cap_four_result.value to be 128512
+    expect at_cap_four_result.next to be 4
+
+    set over_cap_four to repeat_to(262145, "😀")
+    expect length(bytes.from_text(over_cap_four)) to be 1048580
+    set over_four_result to F.try_parse_frame_header(over_cap_four)
+    expect over_four_result.ok to be no
+    expect over_four_result.error_code to be "too_large"
+end

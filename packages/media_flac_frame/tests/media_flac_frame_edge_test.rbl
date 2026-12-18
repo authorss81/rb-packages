@@ -330,3 +330,32 @@ test "parse_frame_header reports truncated_frame when explicit frame_size exceed
     expect verify_oversized.ok to be no
     expect verify_oversized.error_code to be "truncated_frame"
 end
+test "frame_sample_count rejects payloads and unknown keys on fixed codes"
+    import media_flac_frame to F
+    set bad_calls to [[1, 0], [3, -1], [10, 1e308]]
+    for each call in bad_calls
+        set rejected to no
+        try
+            F.frame_sample_count(call[0], call[1])
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+    set bad_records to [
+        {code: 1, extra: 0},
+        {code: 12, value: 0},
+        {code: 14, block_size_minus_one: -1},
+        {block_size: 4096, unknown: 1},
+        {code: 12, block_size_minus_1: 0}
+    ]
+    for each bad in bad_records
+        set rejected to no
+        try
+            F.frame_sample_count(bad)
+        catch error
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
