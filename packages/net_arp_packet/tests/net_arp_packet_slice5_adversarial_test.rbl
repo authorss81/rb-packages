@@ -143,7 +143,17 @@ test "slice5 parse_arp never auto-unwraps ambiguous Ethernet or ARP bytes"
     end
     expect ambiguous_arp[12] to be 8
     expect ambiguous_arp[13] to be 6
-    set parsed to net_arp_packet.parse_arp(ambiguous_arp)
+    // Auto mode fails closed: a 42+ byte buffer whose bytes 12-13 form a real
+    // EtherType is treated as an Ethernet frame even if it also parses as a
+    // padded bare ARP packet.
+    set caught_ambiguous to no
+    try
+        net_arp_packet.parse_arp(ambiguous_arp)
+    catch ambiguous_error
+        set caught_ambiguous to yes
+    end
+    expect caught_ambiguous to be yes
+    set parsed to net_arp_packet.parse_arp(ambiguous_arp, "bare")
     expect parsed.opcode to be 1
     expect parsed.sender_mac to be [0, 1, 2, 3, 8, 6]
     expect parsed.packet_length to be 48

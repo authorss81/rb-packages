@@ -86,12 +86,15 @@ test "canonical parsers reject truncation and declared-length abuse"
     set bad_containers to [yes, no, 12345, nothing, "short", {x: 1}, [[]], [[0, 1]]]
     for each container in bad_containers
         set caught to no
+        set msg to ""
         try
             net_arp_packet.parse_ethernet(container)
-        catch container_error
+        catch error of Runtime
             set caught to yes
+            set msg to to_text(error.message)
         end
         expect caught to be yes
+        expect contains(msg, "net_arp_packet:") to be yes
     end
 end
 

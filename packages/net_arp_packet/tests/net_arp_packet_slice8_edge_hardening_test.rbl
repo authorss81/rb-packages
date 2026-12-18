@@ -111,3 +111,58 @@ test "slice8 edge checksum_valid rejects bare IPv6 and long generic sums"
     expect net_arp_packet.checksum_valid(generic14) to be no
     expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243]) to be yes
 end
+
+test "slice8 edge parse_ethernet and checksum_valid agree on trailing bytes"
+    import net_arp_packet
+    set mac_a to [0, 1, 2, 3, 4, 5]
+    set mac_b to [6, 7, 8, 9, 10, 11]
+    set ipv4 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
+
+    set v4_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 2048, payload: ipv4})
+    expect net_arp_packet.parse_ethernet(v4_frame).valid to be yes
+    expect net_arp_packet.checksum_valid(v4_frame) to be yes
+
+    set v4_zero to push(ipv4, 0)
+    set v4_zero_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 2048, payload: v4_zero})
+    expect net_arp_packet.parse_ethernet(v4_zero_frame).valid to be yes
+    expect net_arp_packet.checksum_valid(v4_zero_frame) to be yes
+
+    set v4_garbage to push(ipv4, 7)
+    set v4_garbage_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 2048, payload: v4_garbage})
+    set parsed_v4_garbage to net_arp_packet.parse_ethernet(v4_garbage_frame)
+    expect parsed_v4_garbage.valid to be no
+    expect parsed_v4_garbage.payload_valid to be no
+    expect parsed_v4_garbage.truncated to be no
+    expect net_arp_packet.checksum_valid(v4_garbage_frame) to be no
+
+    set v6 to [96, 0, 0, 0, 0, 0, 59, 64]
+    set index to 0
+    while index < 32
+        set v6 to push(v6, 0)
+        set index to index + 1
+    end
+    set v6_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 34525, payload: v6})
+    expect net_arp_packet.parse_ethernet(v6_frame).valid to be yes
+    expect net_arp_packet.checksum_valid(v6_frame) to be yes
+
+    set v6_zero to push(v6, 0)
+    set v6_zero_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 34525, payload: v6_zero})
+    expect net_arp_packet.parse_ethernet(v6_zero_frame).valid to be yes
+    expect net_arp_packet.checksum_valid(v6_zero_frame) to be yes
+
+    set v6_garbage to push(v6, 7)
+    set v6_garbage_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 34525, payload: v6_garbage})
+    set parsed_v6_garbage to net_arp_packet.parse_ethernet(v6_garbage_frame)
+    expect parsed_v6_garbage.valid to be no
+    expect parsed_v6_garbage.payload_valid to be no
+    expect parsed_v6_garbage.truncated to be no
+    expect net_arp_packet.checksum_valid(v6_garbage_frame) to be no
+
+    // Zero Ethernet minimum-length padding must stay valid for both APIs.
+    set v4_padded_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 2048, payload: ipv4, min_length: 60})
+    expect net_arp_packet.parse_ethernet(v4_padded_frame).valid to be yes
+    expect net_arp_packet.checksum_valid(v4_padded_frame) to be yes
+    set v6_padded_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 34525, payload: v6, min_length: 60})
+    expect net_arp_packet.parse_ethernet(v6_padded_frame).valid to be yes
+    expect net_arp_packet.checksum_valid(v6_padded_frame) to be yes
+end

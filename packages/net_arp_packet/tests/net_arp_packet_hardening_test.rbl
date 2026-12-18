@@ -55,12 +55,21 @@ test "parse_arp reports trailing padding beyond the declared address fields"
         set ambiguous to push(ambiguous, 0)
         set index to index + 1
     end
-    set ambiguous_parsed to net_arp_packet.parse_arp(ambiguous)
+    set ambiguous_parsed to net_arp_packet.parse_arp(ambiguous, "bare")
     expect ambiguous_parsed.opcode to be 1
     expect ambiguous_parsed.sender_mac to be [0, 1, 2, 3, 8, 6]
     expect ambiguous_parsed.target_mac to be [6, 4, 8, 9, 10, 11]
     expect ambiguous_parsed.packet_length to be 48
     expect ambiguous_parsed.padding_length to be 20
+    // Auto mode fails closed on 42+ byte buffers carrying a real EtherType:
+    // callers must state the bare framing explicitly.
+    set caught_ambiguous to no
+    try
+        net_arp_packet.parse_arp(ambiguous)
+    catch ambiguous_error
+        set caught_ambiguous to yes
+    end
+    expect caught_ambiguous to be yes
 end
 
 test "parse_arp unwraps Ethernet frames with extended and unknown opcodes"

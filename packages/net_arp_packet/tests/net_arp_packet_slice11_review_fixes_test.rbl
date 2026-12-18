@@ -380,3 +380,147 @@ test "slice11 cross-API differential agreement on one frame"
     expect net_arp_packet.is_gratuitous_arp(other_parsed_frame) to be no
     expect net_arp_packet.is_gratuitous_arp(other_frame) to be no
 end
+
+test "slice11 checksum expected operand honors the explicit format contract"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_s to [10, 0, 0, 2]
+    set ip_t to [10, 0, 0, 1]
+    set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
+    set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp})
+
+    set bare_sum to 0
+    set index to 0
+    while index + 1 < length(arp)
+        set bare_sum to bare_sum + arp[index] * 256 + arp[index + 1]
+        set bare_sum to (bare_sum % 65536) + math.floor(bare_sum / 65536)
+        set index to index + 2
+    end
+    if index < length(arp) then
+        set bare_sum to bare_sum + arp[index] * 256
+    end
+    while bare_sum > 65535
+        set bare_sum to (bare_sum % 65536) + math.floor(bare_sum / 65536)
+    end
+    set bare_expected to 65535 - bare_sum
+
+    set frame_sum to 0
+    set index to 0
+    while index + 1 < length(frame)
+        set frame_sum to frame_sum + frame[index] * 256 + frame[index + 1]
+        set frame_sum to (frame_sum % 65536) + math.floor(frame_sum / 65536)
+        set index to index + 2
+    end
+    set frame_expected to 65535 - frame_sum
+
+    expect net_arp_packet.checksum_valid(arp, bare_expected, "arp") to be yes
+    expect net_arp_packet.checksum_valid(arp, bare_expected, "bare") to be yes
+    expect net_arp_packet.checksum_valid(arp, bare_expected, "raw") to be yes
+    expect net_arp_packet.checksum_valid(arp, bare_expected, "ethernet") to be no
+    expect net_arp_packet.checksum_valid(arp, bare_expected, "frame") to be no
+    expect net_arp_packet.checksum_valid(frame, frame_expected, "ethernet") to be yes
+    expect net_arp_packet.checksum_valid(frame, frame_expected, "frame") to be yes
+    expect net_arp_packet.checksum_valid(frame, frame_expected, "arp") to be no
+    expect net_arp_packet.checksum_valid(frame, frame_expected, "bare") to be no
+    expect net_arp_packet.checksum_valid(frame, frame_expected, "raw") to be no
+    expect net_arp_packet.checksum_valid(frame, frame_expected, "bogus") to be no
+    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219, "arp") to be no
+    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219, "ethernet") to be no
+    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219) to be yes
+end
+
+test "slice11 parse_arp auto mode rejects all Ethernet framing"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+
+    // Ethernet ARP frame whose inner hardware type is not Ethernet.
+    set non_eth_hw to net_arp_packet.build_arp({hardware_type: 6, protocol_type: 2048, opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+    set frame_non_eth_hw to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: non_eth_hw})
+    expect net_arp_packet.parse_ethernet(frame_non_eth_hw).is_arp to be yes
+    set caught to no
+    try
+        net_arp_packet.parse_arp(frame_non_eth_hw)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Attacker-chosen destination MAC bytes look like a bare ARP header.
+    set spoof_dst to [0, 1, 8, 0, 6, 4]
+    set spoofed_frame to net_arp_packet.build_ethernet({destination_mac: spoof_dst, source_mac: mac_s, ethertype: 2054, payload: non_eth_hw})
+    expect length(spoofed_frame) to be 42
+    set caught_spoof to no
+    try
+        net_arp_packet.parse_arp(spoofed_frame)
+    catch e
+        set caught_spoof to yes
+    end
+    expect caught_spoof to be yes
+    // Explicit bare mode remains available to callers that ask for it.
+    expect net_arp_packet.parse_arp(spoofed_frame, "bare").hardware_length to be 6
+
+    // Upper-case/length-field framing and other EtherTypes also fail closed.
+    set unknown_frame to net_arp_packet.build_ethernet({destination_mac: spoof_dst, source_mac: mac_s, ethertype: 34981, payload: [1, 2, 3, 4], min_length: 60})
+    set caught_unknown to no
+    try
+        net_arp_packet.parse_arp(unknown_frame)
+    catch e
+        set caught_unknown to yes
+    end
+    expect caught_unknown to be yes
+
+    set ipv4_payload to [69, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2]
+    set short_ipv4_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ipv4_payload})
+    set caught_short_ipv4 to no
+    try
+        net_arp_packet.parse_arp(short_ipv4_frame)
+    catch e
+        set caught_short_ipv4 to yes
+    end
+    expect caught_short_ipv4 to be yes
+end
+
+test "slice11 Ethernet record metadata is cross-checked against raw bytes"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+    set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp})
+    set parsed to net_arp_packet.parse_ethernet(frame)
+    expect net_arp_packet.checksum_valid(parsed) to be yes
+    expect net_arp_packet.is_gratuitous_arp(parsed) to be yes
+
+    set forged_is_arp to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, is_arp: no}
+    expect net_arp_packet.checksum_valid(forged_is_arp) to be no
+    expect net_arp_packet.is_gratuitous_arp(forged_is_arp) to be no
+
+    set forged_is_rarp to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, is_rarp: yes}
+    expect net_arp_packet.checksum_valid(forged_is_rarp) to be no
+
+    set forged_meta to [
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, valid: no},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, truncated: yes},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, payload_valid: no},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, ethertype_name: "IPv4"},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, undersized: no},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, has_padding: yes},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, padding_length: 1},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, frame_length: 41},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, length: 43},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, header_length: 16},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: parsed.payload, raw: frame, payload_length: 27}
+    ]
+    for each record in forged_meta
+        expect net_arp_packet.checksum_valid(record) to be no
+    end
+
+    // A raw IPv4 frame cannot be relabelled as ARP by metadata alone.
+    set ipv4_payload to [69, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2]
+    set ipv4_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ipv4_payload})
+    set forged_ipv4 to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ipv4_payload, raw: ipv4_frame, is_arp: yes}
+    expect net_arp_packet.checksum_valid(forged_ipv4) to be no
+end
