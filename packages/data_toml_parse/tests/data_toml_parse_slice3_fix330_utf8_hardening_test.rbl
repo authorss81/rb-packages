@@ -16,19 +16,27 @@ end
 
 test "slice3 fix330 parse_toml enforces utf8 byte limits and accepts valid multibyte text"
     import data_toml_parse as T
-    set bad_sequences to [[192, 128], [193, 191], [128], [191], [226, 130], [224, 128, 128], [237, 160, 128], [240, 128, 128, 128], [244, 144, 128, 128], [245, 128, 128, 128], [255]]
-    for each sequence in bad_sequences
-        set rejected to no
+    set bad_byte_like_inputs to [[192, 128], [193, 191], [128], [191], [226, 130], [224, 128, 128], [237, 160, 128], [240, 128, 128, 128], [244, 144, 128, 128], [245, 128, 128, 128], [255], bytes.from_text("ok = 1\n")]
+    for each byte_like in bad_byte_like_inputs
+        set rejected_input to no
+        set input_cause to ""
         try
-            bytes.text(sequence)
-        catch problem
-            set rejected to yes
+            T.parse_toml(byte_like)
+        catch error of Runtime failure
+            set rejected_input to yes
+            set input_cause to failure.message
         end
-        expect rejected to be yes
+        expect rejected_input to be yes
+        expect contains(input_cause, "parse_toml expects text") to be yes
+        set recovered_input to T.parse_toml("still = 1\n")
+        expect T.toml_get(recovered_input, "still") to be 1
     end
     set ok to T.parse_toml("ok = \"caf\u00e9 \u4e16\u754c\"\n")
     expect T.toml_get(ok, "ok") to be "caf\u00e9 \u4e16\u754c"
     set emoji to bytes.text([240, 159, 152, 128])
+    set doc to T.parse_toml("emoji = \"" + emoji + "\"\n")
+    expect T.toml_get(doc, "emoji") to be emoji
+    expect T.toml_stringify(doc) to be "emoji = \"" + emoji + "\""
     set parts to []
     set i to 0
     while i < 270000
