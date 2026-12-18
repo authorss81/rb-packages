@@ -31,7 +31,10 @@ The full u64 and i64 range uses decimal arithmetic internally. Reads return an
 ordinary number inside the exact integer range and an exact decimal above it,
 so the maximum u64 value and the minimum/maximum i64 values round-trip without
 loss in both endian orders. Native order follows the little-endian convention
-used by the Redblue runtime.
+used by the Redblue runtime, documented and tested against every little-endian
+counterpart. Only public read/write/native functions are exported; helpers and
+tables stay private. No-target write padding is capped at 65,536 bytes, and
+buffer-first writes require explicit target, offset, and value arguments.
 
 ## Tests
 

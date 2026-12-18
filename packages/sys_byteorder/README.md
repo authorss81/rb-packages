@@ -43,12 +43,18 @@ B.write_u64_le(decimal.from_text("18446744073709551615"))
 
 Each write takes the value first, followed by an optional target slice and
 optional offset. For convenience, a target-first call such as
-`B.write_u16_le(buffer, offset, value)` is also accepted.
+`B.write_u16_le(buffer, offset, value)` is also accepted; buffer-first calls
+require all three positions explicitly (target, offset, value) so an explicit
+`nothing` value is rejected instead of being reinterpreted. No-target writes
+that pad with leading zero bytes are capped at 65,536 bytes of padding to keep
+huge offsets bounded.
 
 ## Native order
 
 `*_native` functions follow the little-endian convention used by the Redblue
-runtime. `native_is_little_endian()` reports `yes` and `endian_name()` reports
+runtime. This invariant is documented in the source and checked by the test
+suite: every native read/write matches its little-endian counterpart.
+`native_is_little_endian()` reports `yes` and `endian_name()` reports
 `"little"`.
 
 ## API
@@ -56,6 +62,9 @@ runtime. `native_is_little_endian()` reports `yes` and `endian_name()` reports
 Reads: `read_u8`, `read_i8`, and `read_{u,i}{16,32,64}_{le,be,native}`.
 
 Writes: `write_u8`, `write_i8`, and `write_{u,i}{16,32,64}_{le,be,native}`.
+
+Only the public read, write, and native-order query functions are exported;
+internal helpers and lookup tables remain private module state.
 
 ## Attribution
 
