@@ -78,12 +78,19 @@ Results use `{ok: yes|no, error_code: "...", error: "..."}` plus the operation's
 normal output fields. On failure the output field is an empty list. Codes include
 `authentication_failed`, `counter_overflow`, `length_limit`, `invalid_key`,
 `invalid_nonce`, `invalid_tag`, `invalid_counter`, `invalid_data`, and
-`invalid_input`.
+`invalid_input`. Malformed key, nonce, and tag values (including wrong types
+or oversized text) report `invalid_key`, `invalid_nonce`, and `invalid_tag`
+respectively rather than a generic `invalid_data`. Unexpected/internal
+exceptions are also reported with a non-empty `error_code` (`invalid_input`)
+and a non-empty `error` detail rather than an empty code.
 
 `chacha20_poly1305_max_plaintext()` returns the RFC 8439 limit
 `274877906880` bytes (`2^38 - 64`). `chacha20_poly1305_check_length(n)` returns a
 typed success or `length_limit` error record without allocating or processing
-`n` bytes.
+`n` bytes. The internal Poly1305 message limit covers the maximum padded AEAD
+MAC input (`2 * CP_MAX_PLAINTEXT + 32` bytes), so accepting the boundary length
+from `chacha20_poly1305_check_length` remains internally consistent for AAD and
+ciphertext together.
 
 ## Behaviour and edge cases
 
@@ -102,16 +109,56 @@ typed success or `length_limit` error record without allocating or processing
   and never exposes a plaintext result.
 - Caller-supplied lists are copied and are not mutated.
 
-## Side-channel limitations
+## Side-channel and timing model
 
-The Poly1305 modulo arithmetic and ChaCha20 ARX operations use pure Redblue
-integer arithmetic. Tag comparison is written without an early exit, but this
-package is not a substitute for a platform-hardened constant-time
-implementation when an attacker can observe local cache or timing behaviour.
+This package is **not constant-time** and does not claim to be. The timing
+model is explicitly constrained as follows:
+
+- Tag comparison (`_cp_constant_equal`) does not exit early on differing tag
+  bytes for equal-length inputs; tag length is fixed and validated before the
+  comparison.
+- All other secret-dependent work uses pure Redblue integer arithmetic and
+  control flow. In particular, ChaCha20 XOR table lookups, Poly1305 bit
+  extraction/limb normalization/reduction branches, and list indexing may
+  depend on key, nonce, plaintext, or ciphertext values. They must not be
+  assumed to execute in constant time.
+- Consequently, this package is suitable only where attackers cannot observe
+  fine-grained local timing, cache, power, or other microarchitectural
+  side channels (for example, remote network attackers or trusted runtimes).
+  If that threat model does not hold, run it behind a platform-hardened
+  constant-time implementation.
 
 Callers must use a fresh, unpredictable nonce for every encryption under the
 same key. Reusing a nonce with ChaCha20-Poly1305 is catastrophic for both
 confidentiality and authenticity.
+
+## Error-state handling and reentrancy
+
+Failures are propagated explicitly through typed internal result records rather
+than through shared mutable module-global error variables. A failed call cannot
+leave stale state that changes the result of a later call, including
+`chacha20_poly1305_check_length`, which never reads or mutates operation error
+state. Result companions always report their own non-empty `error_code` and
+`error` on failure and empty strings on success. Throwing entry points raise a
+catchable package assertion tagged with the same typed code and detail.
+
+Malformed numeric lengths and counters (`NaN`, infinities, booleans, strings,
+and fractions) fail closed. The runtime currently rejects non-finite numeric
+values at construction time before they reach this package; the package's
+`_cp_is_whole` and `_cp_is_byte` guards remain as defense in depth if a future
+runtime allows them.
+
+## Sensitive input handling and zeroization
+
+Keys, nonces, plaintexts, ciphertexts, tags, AAD, and message lists are copied
+into fresh byte lists for processing, and caller-supplied lists are never
+mutated. Failed decryption and authentication return or raise with no plaintext
+output. This pure Redblue package cannot perform guaranteed secure memory
+zeroization: internal copies, intermediate byte lists, and VM/runtime memory are
+not wiped, and garbage-collected values may persist in process memory. Callers
+that require zeroization must clear or discard their own sensitive buffers
+promptly and use a runtime/hardware environment that provides memory-wiping
+guarantees. Do not rely on this package to scrub caller-held keys or plaintext.
 
 ## Attribution
 
