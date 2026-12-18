@@ -100,3 +100,44 @@ test "negative sub-ULP phase preserves sign through a real buffer and advances"
     expect sine_value[1] > 0 to be yes
     expect ramp_value[1] > 0 to be yes
 end
+
+test "positive and negative near-multiple phases keep residual sign for all waveforms"
+    import media_pcm_wave to W
+    set near_multiples to [
+        6440.2649398590747,
+        6440.2649398590756,
+        6440.2649398590765,
+        6446.548125166255,
+        6446.548125166256,
+        6446.548125166257,
+        0 - 6440.2649398590747,
+        0 - 6440.2649398590756,
+        0 - 6440.2649398590765,
+        0 - 6446.548125166255,
+        0 - 6446.548125166256,
+        0 - 6446.548125166257
+    ]
+    for each phase in near_multiples
+        set want to math.sin(phase)
+        expect math.abs(want) > 0.0000000000001 to be yes
+        set cycle to W._mpw_reduce_phase(phase)
+        expect cycle >= 0 to be yes
+        expect cycle < 1 to be yes
+        set sine_value to W.sine_wave(0, 1, 1, 1, phase)[0]
+        set ramp_value to W.triangle_wave(0, 1, 1, 1, phase)[0]
+        set pulse_value to W.square_wave(0, 1, 1, 1, 0.5, phase)[0]
+        expect math.abs(sine_value - want) < 0.000000001 to be yes
+        if want > 0 then
+            expect pulse_value to be 1
+            expect ramp_value >= 0 to be yes
+        else
+            expect pulse_value to be 0 - 1
+            expect ramp_value <= 0 to be yes
+        end
+    end
+    expect W.square_wave(0, 1, 1, 1, 0.5, 6446.548125166255) to be [0 - 1]
+    expect W._mpw_reduce_phase(6446.548125166255) > 0.99 to be yes
+    expect W._mpw_reduce_phase(6446.548125166256) > 0 to be yes
+    expect W._mpw_reduce_phase(6440.264939859076) > 0.99 to be yes
+    expect math.abs(W.sine_wave(0, 1, 1, 1, 6446.548125166255)[0] - math.sin(6446.548125166255)) < 0.000000001 to be yes
+end

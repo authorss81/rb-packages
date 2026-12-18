@@ -129,38 +129,50 @@ test "frequency bounds accept the inclusive maximum and reject beyond"
     import media_pcm_wave to W
     expect length(W.sine_wave(1000000000, 1, 1)) to be 1
     set caught to no
+    set caught_message to ""
     try
         W.sine_wave(1000000001, 1, 1)
-    catch error
+    catch error of Runtime
         set caught to yes
+        set caught_message to to_text(error)
     end
     expect caught to be yes
+    expect text.contains(caught_message, "media_pcm_wave:") to be yes
     set caught_high to no
+    set caught_high_message to ""
     try
         W.triangle_wave(1.7e308, 1, 1)
-    catch error
+    catch error of Runtime
         set caught_high to yes
+        set caught_high_message to to_text(error)
     end
     expect caught_high to be yes
+    expect text.contains(caught_high_message, "media_pcm_wave:") to be yes
 end
 test "phase bounds accept the inclusive magnitude and reject beyond"
     import media_pcm_wave to W
     expect length(W.sine_wave(0, 1, 1, 1, 1000000000000)) to be 1
     expect length(W.sine_wave(0, 1, 1, 1, 0 - 1000000000000)) to be 1
     set caught to no
+    set caught_message to ""
     try
         W.sine_wave(0, 1, 1, 1, 1000000000001)
-    catch error
+    catch error of Runtime
         set caught to yes
+        set caught_message to to_text(error)
     end
     expect caught to be yes
+    expect text.contains(caught_message, "media_pcm_wave:") to be yes
     set caught_low to no
+    set caught_low_message to ""
     try
         W.triangle_wave(0, 1, 1, 1, 0 - 1000000000001)
-    catch error
+    catch error of Runtime
         set caught_low to yes
+        set caught_low_message to to_text(error)
     end
     expect caught_low to be yes
+    expect text.contains(caught_low_message, "media_pcm_wave:") to be yes
 end
 test "phase bounds change generated sample values"
     import media_pcm_wave to W
@@ -326,12 +338,15 @@ test "sample rate bounds accept the inclusive minimum and maximum"
     set bad_rates to [0, 0 - 1, 0.0000000001, 10000001, 1e308]
     for each bad in bad_rates
         set caught to no
+        set caught_message to ""
         try
             W.sine_wave(1, bad, 1)
-        catch error
+        catch error of Runtime
             set caught to yes
+            set caught_message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(caught_message, "media_pcm_wave:") to be yes
     end
 end
 test "oversized sample counts are rejected with package errors"
@@ -357,12 +372,15 @@ test "amplitude bounds accept the inclusive maximum and reject beyond"
     set bad_amplitudes to [1000001, 1.7e308, 0 - 1]
     for each bad in bad_amplitudes
         set caught to no
+        set caught_message to ""
         try
             W.sine_wave(1, 8, 1, bad)
-        catch error
+        catch error of Runtime
             set caught to yes
+            set caught_message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(caught_message, "media_pcm_wave:") to be yes
     end
 end
 test "extreme finite sample magnitudes are rejected before arithmetic"
@@ -414,37 +432,49 @@ test "clamp_sample rejects malformed bounds and values"
     set bad_values to [nothing, yes, no, "1", [1], {value: 1}]
     for each bad in bad_values
         set caught to no
+        set caught_message to ""
         try
             W.clamp_sample(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
+            set caught_message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(caught_message, "media_pcm_wave:") to be yes
     end
     set bad_bounds to [yes, no, "zero", [0], {value: 0}]
     for each bad in bad_bounds
         set min_caught to no
+        set min_message to ""
         try
             W.clamp_sample(1, bad, 1)
-        catch error
+        catch error of Runtime
             set min_caught to yes
+            set min_message to to_text(error)
         end
         set max_caught to no
+        set max_message to ""
         try
             W.clamp_sample(1, 0 - 1, bad)
-        catch error
+        catch error of Runtime
             set max_caught to yes
+            set max_message to to_text(error)
         end
         expect min_caught to be yes
         expect max_caught to be yes
+        expect text.contains(min_message, "media_pcm_wave:") to be yes
+        expect text.contains(max_message, "media_pcm_wave:") to be yes
     end
     set inverted_caught to no
+    set inverted_caught_message to ""
     try
         W.clamp_sample(1, 5, 0)
-    catch error
+    catch error of Runtime
         set inverted_caught to yes
+        set inverted_caught_message to to_text(error)
     end
     expect inverted_caught to be yes
+    expect text.contains(inverted_caught_message, "media_pcm_wave:") to be yes
 end
 test "mix_tracks sums unequal lengths and clips both directions"
     import media_pcm_wave to W
@@ -472,22 +502,28 @@ test "mix_tracks rejects malformed tracks"
     set bad_tracks to [nothing, 1, 3.14, "tracks", yes, no, {tracks: []}]
     for each bad in bad_tracks
         set caught to no
+        set caught_message to ""
         try
             W.mix_tracks(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
+            set caught_message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(caught_message, "media_pcm_wave:") to be yes
     end
     set bad_shapes to [[1, 2], [{samples: [1]}], [[1, "two"]], [[1, yes]], [[1, nothing]], [[1, [2]]]]
     for each bad in bad_shapes
         set shape_caught to no
+        set shape_caught_message to ""
         try
             W.mix_tracks(bad)
-        catch error
+        catch error of Runtime
             set shape_caught to yes
+            set shape_caught_message to to_text(error)
         end
         expect shape_caught to be yes
+        expect text.contains(shape_caught_message, "media_pcm_wave:") to be yes
     end
 end
 test "mix_tracks enforces track count and total sample caps"
@@ -511,21 +547,27 @@ test "mix_tracks enforces track count and total sample caps"
     expect W.mix_tracks(empty_tracks) to be []
     set too_many to push(empty_tracks, [])
     set count_caught to no
+    set count_caught_message to ""
     try
         W.mix_tracks(too_many)
-    catch error
+    catch error of Runtime
         set count_caught to yes
+        set count_caught_message to to_text(error)
     end
     expect count_caught to be yes
+    expect text.contains(count_caught_message, "media_pcm_wave:") to be yes
     set big to mpw_h_fill(0, 500001)
     expect length(big) to be 500001
     set total_caught to no
+    set total_caught_message to ""
     try
         W.mix_tracks([big, big])
-    catch error
+    catch error of Runtime
         set total_caught to yes
+        set total_caught_message to to_text(error)
     end
     expect total_caught to be yes
+    expect text.contains(total_caught_message, "media_pcm_wave:") to be yes
 end
 test "sample list length cap rejects oversized inputs"
     import media_pcm_wave to W
@@ -551,12 +593,15 @@ test "mix_tracks rejects invalid limits"
     set bad_limits to [0, 0 - 1, "1", yes, no, 1e151, 1.7e308]
     for each bad in bad_limits
         set caught to no
+        set caught_message to ""
         try
             W.mix_tracks([[1]], bad)
-        catch error
+        catch error of Runtime
             set caught to yes
+            set caught_message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(caught_message, "media_pcm_wave:") to be yes
     end
     expect W.mix_tracks([[0]], 1e150) to be [0]
     expect W.mix_tracks([[1]], nothing) to be [1]
@@ -577,28 +622,35 @@ test "rms_level rejects malformed and oversized samples"
     set bad_lists to [nothing, 1, 3.14, "audio", yes, no, {samples: []}]
     for each bad in bad_lists
         set caught to no
+        set caught_message to ""
         try
             W.rms_level(bad)
-        catch error
+        catch error of Runtime
             set caught to yes
+            set caught_message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(caught_message, "media_pcm_wave:") to be yes
     end
     set bad_values to [[1, "two", 3], [1, yes], [nothing], [1, {v: 2}], [1.7e308]]
     for each bad in bad_values
         set value_caught to no
+        set value_caught_message to ""
         try
             W.rms_level(bad)
-        catch error
+        catch error of Runtime
             set value_caught to yes
+            set value_caught_message to to_text(error)
         end
         expect value_caught to be yes
+        expect text.contains(value_caught_message, "media_pcm_wave:") to be yes
     end
 end
 test "every generator rejects malformed required and optional arguments"
     import media_pcm_wave to W
     to mpw_h_generator_rejects(kind, position, value)
         set caught to no
+        set caught_message to ""
         try
             if kind is "sine" then
                 if position is 0 then
@@ -625,8 +677,9 @@ test "every generator rejects malformed required and optional arguments"
                     W.triangle_wave(440, 8000, value)
                 end
             end
-        catch error
-            set caught to yes
+        catch error of Runtime
+            set caught_message to to_text(error)
+            set caught to text.contains(caught_message, "media_pcm_wave:")
         end
         give back caught
     end
@@ -644,40 +697,52 @@ test "every generator rejects malformed required and optional arguments"
     set bad_optional to [yes, no, "440", [440], {value: 440}]
     for each bad in bad_optional
         set sine_amplitude_caught to no
+        set sine_amplitude_message to ""
         try
             W.sine_wave(440, 8000, 1, bad)
-        catch error
+        catch error of Runtime
             set sine_amplitude_caught to yes
+            set sine_amplitude_message to to_text(error)
         end
         set sine_phase_caught to no
+        set sine_phase_message to ""
         try
             W.sine_wave(440, 8000, 1, 1, bad)
-        catch error
+        catch error of Runtime
             set sine_phase_caught to yes
+            set sine_phase_message to to_text(error)
         end
         set square_amplitude_caught to no
+        set square_amplitude_message to ""
         try
             W.square_wave(440, 8000, 1, bad)
-        catch error
+        catch error of Runtime
             set square_amplitude_caught to yes
+            set square_amplitude_message to to_text(error)
         end
         set square_phase_caught to no
+        set square_phase_message to ""
         try
             W.square_wave(440, 8000, 1, 1, 0.5, bad)
-        catch error
+        catch error of Runtime
             set square_phase_caught to yes
+            set square_phase_message to to_text(error)
         end
         set triangle_amplitude_caught to no
+        set triangle_amplitude_message to ""
         try
             W.triangle_wave(440, 8000, 1, bad)
-        catch error
+        catch error of Runtime
             set triangle_amplitude_caught to yes
+            set triangle_amplitude_message to to_text(error)
         end
         set triangle_phase_caught to no
+        set triangle_phase_message to ""
         try
             W.triangle_wave(440, 8000, 1, 1, bad)
-        catch error
+        catch error of Runtime
             set triangle_phase_caught to yes
+            set triangle_phase_message to to_text(error)
         end
         expect sine_amplitude_caught to be yes
         expect sine_phase_caught to be yes
@@ -685,6 +750,12 @@ test "every generator rejects malformed required and optional arguments"
         expect square_phase_caught to be yes
         expect triangle_amplitude_caught to be yes
         expect triangle_phase_caught to be yes
+        expect text.contains(sine_amplitude_message, "media_pcm_wave:") to be yes
+        expect text.contains(sine_phase_message, "media_pcm_wave:") to be yes
+        expect text.contains(square_amplitude_message, "media_pcm_wave:") to be yes
+        expect text.contains(square_phase_message, "media_pcm_wave:") to be yes
+        expect text.contains(triangle_amplitude_message, "media_pcm_wave:") to be yes
+        expect text.contains(triangle_phase_message, "media_pcm_wave:") to be yes
     end
 end
 test "square_wave rejects malformed duty cycles"
@@ -692,12 +763,15 @@ test "square_wave rejects malformed duty cycles"
     set bad_duties to [yes, no, "half", [0.5], {duty: 0.5}, 0 - 0.1, 1.1, 1.7e308]
     for each bad in bad_duties
         set caught to no
+        set caught_message to ""
         try
             W.square_wave(1, 8, 1, 1, bad)
-        catch error
+        catch error of Runtime
             set caught to yes
+            set caught_message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(caught_message, "media_pcm_wave:") to be yes
     end
 end
 test "large integer-turn phases keep their true fractional residual"
@@ -882,4 +956,47 @@ test "large-phase reduction and sine/square stay consistent across the range"
         expect math.abs(triangle_value) <= 1.000000001 to be yes
         set index to index + 1
     end
+end
+test "compensated remainder helper validates phase and turns"
+    import media_pcm_wave to W
+    expect W._mpw_compensated_remainder(0, 0) to be 0
+    set valid to W._mpw_compensated_remainder(6.283185307179586, 1)
+    expect math.abs(valid) < 0.0000000001 to be yes
+    set negative to W._mpw_compensated_remainder(0 - 6.283185307179586, 0 - 1)
+    expect math.abs(negative) < 0.0000000001 to be yes
+    expect W._mpw_compensated_remainder(nothing, 0) to be 0
+    set bad_phases to [1000000000001, 0 - 1000000000001, "1", yes, no, [1], {value: 1}]
+    for each bad in bad_phases
+        set caught to no
+        set message to ""
+        try
+            W._mpw_compensated_remainder(bad, 0)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_pcm_wave:") to be yes
+        expect text.contains(message, "phase") to be yes
+    end
+    set bad_turns to [1000000000001, 0 - 1000000000001, "1", yes, no, [1], nothing]
+    for each bad in bad_turns
+        set caught to no
+        set message to ""
+        try
+            W._mpw_compensated_remainder(0, bad)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_pcm_wave:") to be yes
+        expect text.contains(message, "turns") to be yes
+    end
+end
+test "compensated remainder helper stays finite at accepted bounds"
+    import media_pcm_wave to W
+    set turns to 1000000000000
+    set remainder to W._mpw_compensated_remainder(1000000000000, turns)
+    expect math.abs(remainder - (1000000000000 - turns * 6.283185307179586)) < 0.01 to be yes
 end

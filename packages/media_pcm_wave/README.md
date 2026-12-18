@@ -66,7 +66,12 @@ set ramp to W.triangle_wave(110, 8000, 1, 0.5)
 ### `clamp_sample(value, minimum, maximum)`
 
 Clamps one sample. `minimum` defaults to `-1` and `maximum` defaults to `1`.
-The returned value is always within the inclusive bounds.
+The returned value is always within the inclusive bounds. `value`, `minimum`,
+and `maximum` must be finite numbers; `clamp_sample` intentionally does not apply
+the `1e150` sample-magnitude cap because it only compares values without any
+arithmetic that could overflow, so extreme finite bounds such as `+/-1e308` are
+accepted. Any zero result or bound, including negative zero, is returned as the
+canonical literal `0`.
 
 ```redblue
 expect W.clamp_sample(5) to be 1
@@ -138,8 +143,12 @@ for example, a quotient in `[2^51, 2^52)` rounds to a multiple of `0.5` cycles,
 which can erase a true drift such as `0.0409` and collapse a waveform to a
 constant. Because every increment is derived from the remainder and wrapped
 into `[0, 1)`, a huge integer quotient is harmless: the old `2^52` quotient cap
-is retired, and validation now checks only that the remainder-based increment is
-finite. Large initial phases use a compensated multi-part decomposition
+is retired, and validation now checks that the remainder-based increment is
+finite and lies in `[0, 0.9999999999999999]`; the validated increment is
+returned by the cycle-precision helper and consumed by all three generators.
+All accepted zero-valued parameters, bounds, and outputs are canonicalized to
+the literal `0`, so negative zero cannot leak from amplitudes, phases, samples,
+mixes, or RMS results. Large initial phases use a compensated multi-part decomposition
 of `2*pi`, so accepted phases up to the maximum magnitude retain their
 fractional-cycle position instead of collapsing to an integer or the wrong side
 of a duty/segment boundary. The direct division path is used only for
