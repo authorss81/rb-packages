@@ -101,7 +101,7 @@ test "slice3 stress: hamming at the documented ceiling"
     expect D.normalized_distance(aed_s3_h_a, aed_s3_h_b, "hamming") to be 1
     expect math.abs(D.normalized_distance(aed_s3_h_a, aed_s3_h_c, "hamming") - (1 / 4096)) < 0.000000001 to be yes
 end
-test "slice3 stress: long identical text is constant-space for every metric"
+test "slice3 stress: long identical text is rejected by size guards for every metric"
     import ai_edit_distance to D
     to aed_s3_repeat(piece, count)
         set aed_s3r_parts to []
@@ -114,12 +114,46 @@ test "slice3 stress: long identical text is constant-space for every metric"
     end
     set aed_s3_ident to aed_s3_repeat("q", 10000)
     expect length(aed_s3_ident) to be 10000
-    expect D.levenshtein(aed_s3_ident, aed_s3_ident) to be 0
-    expect D.damerau_levenshtein(aed_s3_ident, aed_s3_ident) to be 0
-    expect D.jaro_winkler(aed_s3_ident, aed_s3_ident) to be 1
-    expect D.hamming(aed_s3_ident, aed_s3_ident) to be 0
-    expect D.normalized_distance(aed_s3_ident, aed_s3_ident, "levenshtein") to be 0
-    expect D.normalized_distance(aed_s3_ident, aed_s3_ident, "damerau") to be 0
-    expect D.normalized_distance(aed_s3_ident, aed_s3_ident, "hamming") to be 0
-    expect D.normalized_distance(aed_s3_ident, aed_s3_ident, "jaro_winkler") to be 0
+    set aed_s3_ident_errors to 0
+    try
+        D.levenshtein(aed_s3_ident, aed_s3_ident)
+    catch error of Runtime failure
+        set aed_s3_ident_errors to aed_s3_ident_errors + 1
+    end
+    try
+        D.damerau_levenshtein(aed_s3_ident, aed_s3_ident)
+    catch error of Runtime failure
+        set aed_s3_ident_errors to aed_s3_ident_errors + 1
+    end
+    try
+        D.jaro_winkler(aed_s3_ident, aed_s3_ident)
+    catch error of Runtime failure
+        set aed_s3_ident_errors to aed_s3_ident_errors + 1
+    end
+    try
+        D.hamming(aed_s3_ident, aed_s3_ident)
+    catch error of Runtime failure
+        set aed_s3_ident_errors to aed_s3_ident_errors + 1
+    end
+    try
+        D.normalized_distance(aed_s3_ident, aed_s3_ident, "levenshtein")
+    catch error of Runtime failure
+        set aed_s3_ident_errors to aed_s3_ident_errors + 1
+    end
+    try
+        D.normalized_distance(aed_s3_ident, aed_s3_ident, "damerau")
+    catch error of Runtime failure
+        set aed_s3_ident_errors to aed_s3_ident_errors + 1
+    end
+    try
+        D.normalized_distance(aed_s3_ident, aed_s3_ident, "hamming")
+    catch error of Runtime failure
+        set aed_s3_ident_errors to aed_s3_ident_errors + 1
+    end
+    try
+        D.normalized_distance(aed_s3_ident, aed_s3_ident, "jaro_winkler")
+    catch error of Runtime failure
+        set aed_s3_ident_errors to aed_s3_ident_errors + 1
+    end
+    expect aed_s3_ident_errors to be 8
 end

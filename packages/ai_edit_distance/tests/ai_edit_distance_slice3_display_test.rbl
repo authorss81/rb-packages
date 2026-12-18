@@ -70,3 +70,27 @@ test "slice3 display: truncation happens before escaping and hides the tail"
     expect contains(aed_s3d_message, "\n") to be no
     expect length(aed_s3d_message) < 200 to be yes
 end
+
+test "slice3 display: complete format and bidi controls sanitize to question marks"
+    import ai_edit_distance to D
+    set aed_s3d_all_controls to "؜​‌‍‎‏⁠⁡⁢⁣⁤⁥⁦⁧⁨⁩⁪⁫⁬⁭⁮⁯﻿󠀀󠀁󠀂󠀃󠀄󠀅󠀆󠀇󠀈󠀉󠀊󠀋󠀌󠀍󠀎󠀏󠀐󠀑󠀒󠀓󠀔󠀕󠀖󠀗󠀘󠀙󠀚󠀛󠀜󠀝󠀞󠀟󠀠󠀡󠀢󠀣󠀤󠀥󠀦󠀧󠀨󠀩󠀪󠀫󠀬󠀭󠀮󠀯󠀰󠀱󠀲󠀳󠀴󠀵󠀶󠀷󠀸󠀹󠀺󠀻󠀼󠀽󠀾󠀿󠁀󠁁󠁂󠁃󠁄󠁅󠁆󠁇󠁈󠁉󠁊󠁋󠁌󠁍󠁎󠁏󠁐󠁑󠁒󠁓󠁔󠁕󠁖󠁗󠁘󠁙󠁚󠁛󠁜󠁝󠁞󠁟󠁠󠁡󠁢󠁣󠁤󠁥󠁦󠁧󠁨󠁩󠁪󠁫󠁬󠁭󠁮󠁯󠁰󠁱󠁲󠁳󠁴󠁵󠁶󠁷󠁸󠁹󠁺󠁻󠁼󠁽󠁾󠁿"
+    expect length(aed_s3d_all_controls) to be 151
+    set aed_s3d_control_index to 0
+    while aed_s3d_control_index < length(aed_s3d_all_controls)
+        set aed_s3d_control to text.slice(aed_s3d_all_controls, aed_s3d_control_index, 1)
+        set aed_s3d_metric to "x" + aed_s3d_control + "y"
+        set aed_s3d_caught to no
+        set aed_s3d_message to ""
+        try
+            D.normalized_distance("a", "b", aed_s3d_metric)
+        catch error of Runtime failure
+            set aed_s3d_caught to yes
+            set aed_s3d_message to failure.message
+        end
+        expect aed_s3d_caught to be yes
+        expect contains(aed_s3d_message, "x?y") to be yes
+        expect contains(aed_s3d_message, aed_s3d_control) to be no
+        expect length(aed_s3d_message) < 200 to be yes
+        set aed_s3d_control_index to aed_s3d_control_index + 1
+    end
+end

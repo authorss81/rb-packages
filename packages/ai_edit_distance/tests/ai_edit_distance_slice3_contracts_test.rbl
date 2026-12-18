@@ -99,7 +99,7 @@ test "slice3 contracts: equal-length hamming ceiling errors name the cap"
     expect contains(aed_s3c_direct, "4096 codepoints") to be yes
     expect contains(aed_s3c_normalized, "4096 codepoints") to be yes
 end
-test "slice3 contracts: all aliases return zero for over-limit identical text"
+test "slice3 contracts: all aliases reject over-limit identical text"
     import ai_edit_distance to D
     to aed_s3c_repeat(piece, count)
         set aed_s3c_parts to []
@@ -113,10 +113,16 @@ test "slice3 contracts: all aliases return zero for over-limit identical text"
     set aed_s3c_big to aed_s3c_repeat("z", 6000)
     set aed_s3c_metrics to ["levenshtein", "edit", "damerau", "damerau_levenshtein", "damerau-levenshtein", "dl", "hamming", "jaro_winkler", "jaro-winkler", "jaro"]
     for each aed_s3c_metric in aed_s3c_metrics
-        expect D.normalized_distance(aed_s3c_big, aed_s3c_big, aed_s3c_metric) to be 0
+        set aed_s3c_caught to no
+        try
+            D.normalized_distance(aed_s3c_big, aed_s3c_big, aed_s3c_metric)
+        catch error of Runtime failure
+            set aed_s3c_caught to yes
+        end
+        expect aed_s3c_caught to be yes
     end
 end
-test "slice3 contracts: separately built equal text uses value identity over limits"
+test "slice3 contracts: separately built equal text is guarded over limits"
     import ai_edit_distance to D
     to aed_s3c_repeat(piece, count)
         set aed_s3c_parts to []
@@ -131,11 +137,33 @@ test "slice3 contracts: separately built equal text uses value identity over lim
     set aed_s3c_right to aed_s3c_repeat("q", 5000)
     expect length(aed_s3c_left) to be 5000
     expect length(aed_s3c_right) to be 5000
-    expect D.levenshtein(aed_s3c_left, aed_s3c_right) to be 0
-    expect D.damerau_levenshtein(aed_s3c_left, aed_s3c_right) to be 0
-    expect D.jaro_winkler(aed_s3c_left, aed_s3c_right) to be 1
-    expect D.hamming(aed_s3c_left, aed_s3c_right) to be 0
-    expect D.normalized_distance(aed_s3c_left, aed_s3c_right, "hamming") to be 0
+    set aed_s3c_error_count to 0
+    try
+        D.levenshtein(aed_s3c_left, aed_s3c_right)
+    catch error of Runtime failure
+        set aed_s3c_error_count to aed_s3c_error_count + 1
+    end
+    try
+        D.damerau_levenshtein(aed_s3c_left, aed_s3c_right)
+    catch error of Runtime failure
+        set aed_s3c_error_count to aed_s3c_error_count + 1
+    end
+    try
+        D.jaro_winkler(aed_s3c_left, aed_s3c_right)
+    catch error of Runtime failure
+        set aed_s3c_error_count to aed_s3c_error_count + 1
+    end
+    try
+        D.hamming(aed_s3c_left, aed_s3c_right)
+    catch error of Runtime failure
+        set aed_s3c_error_count to aed_s3c_error_count + 1
+    end
+    try
+        D.normalized_distance(aed_s3c_left, aed_s3c_right, "hamming")
+    catch error of Runtime failure
+        set aed_s3c_error_count to aed_s3c_error_count + 1
+    end
+    expect aed_s3c_error_count to be 5
 end
 test "slice3 contracts: exactly 64-code-point unknown metric is truncated safely"
     import ai_edit_distance to D

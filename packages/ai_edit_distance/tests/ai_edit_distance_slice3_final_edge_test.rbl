@@ -32,7 +32,13 @@ test "slice3 final: levenshtein work-cell guard outranks the length guard at 102
     expect contains(aed_fe_message, "ai_edit_distance:") to be yes
     expect contains(aed_fe_message, "levenshtein input requires more than 250000 comparison cells") to be yes
     expect contains(aed_fe_message, "1024 codepoints") to be no
-    expect D.levenshtein(aed_fe_left, aed_fe_left) to be 0
+    set aed_fe_ident_caught to no
+    try
+        D.levenshtein(aed_fe_left, aed_fe_left)
+    catch error of Runtime failure
+        set aed_fe_ident_caught to yes
+    end
+    expect aed_fe_ident_caught to be yes
 end
 test "slice3 final: damerau work-cell failures name the damerau operation"
     import ai_edit_distance to D
@@ -62,7 +68,13 @@ test "slice3 final: damerau work-cell failures name the damerau operation"
     end
     expect contains(aed_fe_direct, "damerau_levenshtein input requires more than 250000 comparison cells") to be yes
     expect contains(aed_fe_normalized, "damerau_levenshtein input requires more than 250000 comparison cells") to be yes
-    expect D.damerau_levenshtein(aed_fe_left, aed_fe_left) to be 0
+    set aed_fe_dl_ident_caught to no
+    try
+        D.damerau_levenshtein(aed_fe_left, aed_fe_left)
+    catch error of Runtime failure
+        set aed_fe_dl_ident_caught to yes
+    end
+    expect aed_fe_dl_ident_caught to be yes
 end
 test "slice3 final: jaro-winkler length failures name the metric and cap"
     import ai_edit_distance to D
@@ -98,7 +110,13 @@ test "slice3 final: jaro-winkler length failures name the metric and cap"
         expect contains(aed_fe_message, "ai_edit_distance:") to be yes
         expect contains(aed_fe_message, "jaro_winkler input must be at most 1024 codepoints") to be yes
     end
-    expect D.jaro_winkler(aed_fe_big, aed_fe_big) to be 1
+    set aed_fe_jw_ident_caught to no
+    try
+        D.jaro_winkler(aed_fe_big, aed_fe_big)
+    catch error of Runtime failure
+        set aed_fe_jw_ident_caught to yes
+    end
+    expect aed_fe_jw_ident_caught to be yes
 end
 test "slice3 final: hamming compares code points across mixed text widths"
     import ai_edit_distance to D

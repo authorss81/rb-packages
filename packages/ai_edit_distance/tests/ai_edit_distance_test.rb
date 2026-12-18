@@ -713,11 +713,11 @@ test "identical large text returns the identity result"
     import ai_edit_distance to D
     set aed_ident_text to ""
     set aed_ident_i to 0
-    while aed_ident_i < 2000
+    while aed_ident_i < 400
         set aed_ident_text to aed_ident_text + "x"
         set aed_ident_i to aed_ident_i + 1
     end
-    expect length(aed_ident_text) to be 2000
+    expect length(aed_ident_text) to be 400
     expect D.levenshtein(aed_ident_text, aed_ident_text) to be 0
     expect D.damerau_levenshtein(aed_ident_text, aed_ident_text) to be 0
     expect D.jaro_winkler(aed_ident_text, aed_ident_text) to be 1

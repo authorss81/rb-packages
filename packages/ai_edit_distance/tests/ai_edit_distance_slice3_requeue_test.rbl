@@ -44,7 +44,13 @@ test "slice3 requeue: levenshtein work guard accepts a capped astral side only u
     end
     expect aed_rq_caught to be yes
     expect contains(aed_rq_message, "levenshtein input requires more than 250000 comparison cells") to be yes
-    expect D.levenshtein(aed_rq_capped, aed_rq_capped) to be 0
+    set aed_rq_ident_caught to no
+    try
+        D.levenshtein(aed_rq_capped, aed_rq_capped)
+    catch error of Runtime failure
+        set aed_rq_ident_caught to yes
+    end
+    expect aed_rq_ident_caught to be yes
 end
 test "slice3 requeue: damerau transposes maximum scalars and guards capped products"
     import ai_edit_distance to D
@@ -74,7 +80,13 @@ test "slice3 requeue: damerau transposes maximum scalars and guards capped produ
     end
     expect aed_rq_caught to be yes
     expect contains(aed_rq_message, "damerau_levenshtein input requires more than 250000 comparison cells") to be yes
-    expect D.damerau_levenshtein(aed_rq_capped, aed_rq_capped) to be 0
+    set aed_rq_dl_ident_caught to no
+    try
+        D.damerau_levenshtein(aed_rq_capped, aed_rq_capped)
+    catch error of Runtime failure
+        set aed_rq_dl_ident_caught to yes
+    end
+    expect aed_rq_dl_ident_caught to be yes
 end
 test "slice3 requeue: jaro-winkler honors astral length boundaries"
     import ai_edit_distance to D

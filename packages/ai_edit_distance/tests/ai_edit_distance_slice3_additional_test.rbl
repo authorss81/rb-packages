@@ -37,7 +37,7 @@ test "slice3 additional: all documented aliases resolve under arbitrary casing"
     expect D.normalized_distance("MARTHA", "MARHTA", "JaRo-WiNkLeR") to be D.normalized_distance("MARTHA", "MARHTA", "jaro_winkler")
     expect D.normalized_distance("MARTHA", "MARHTA", "JaRo") to be D.normalized_distance("MARTHA", "MARHTA", "jaro_winkler")
 end
-test "slice3 additional: equal-length hamming above ceiling is rejected but identity bypasses"
+test "slice3 additional: equal-length hamming above ceiling rejects identity too"
     import ai_edit_distance to D
     to aed_s3a_repeat(piece, count)
         set aed_s3a_parts to []
@@ -67,8 +67,20 @@ test "slice3 additional: equal-length hamming above ceiling is rejected but iden
     expect aed_s3a_h_caught to be yes
     expect aed_s3a_n_caught to be yes
     set aed_s3a_ident to aed_s3a_repeat("z", 10000)
-    expect D.hamming(aed_s3a_ident, aed_s3a_ident) to be 0
-    expect D.normalized_distance(aed_s3a_ident, aed_s3a_ident, "hamming") to be 0
+    set aed_s3a_ident_h_caught to no
+    set aed_s3a_ident_n_caught to no
+    try
+        D.hamming(aed_s3a_ident, aed_s3a_ident)
+    catch error of Runtime failure
+        set aed_s3a_ident_h_caught to yes
+    end
+    try
+        D.normalized_distance(aed_s3a_ident, aed_s3a_ident, "hamming")
+    catch error of Runtime failure
+        set aed_s3a_ident_n_caught to yes
+    end
+    expect aed_s3a_ident_h_caught to be yes
+    expect aed_s3a_ident_n_caught to be yes
 end
 test "slice3 additional: normalized damerau obeys the work ceiling in both orders"
     import ai_edit_distance to D

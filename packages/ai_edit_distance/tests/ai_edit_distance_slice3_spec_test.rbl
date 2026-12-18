@@ -113,7 +113,7 @@ test "slice3 spec: levenshtein obeys the triangle inequality"
         end
     end
 end
-test "slice3 spec: identical inputs bypass every size guard"
+test "slice3 spec: identical inputs are rejected over every size guard"
     import ai_edit_distance to D
     set aed_s3_big to ""
     set aed_s3_big_i to 0
@@ -122,14 +122,48 @@ test "slice3 spec: identical inputs bypass every size guard"
         set aed_s3_big_i to aed_s3_big_i + 1
     end
     expect length(aed_s3_big) to be 5000
-    expect D.levenshtein(aed_s3_big, aed_s3_big) to be 0
-    expect D.damerau_levenshtein(aed_s3_big, aed_s3_big) to be 0
-    expect D.jaro_winkler(aed_s3_big, aed_s3_big) to be 1
-    expect D.hamming(aed_s3_big, aed_s3_big) to be 0
-    expect D.normalized_distance(aed_s3_big, aed_s3_big) to be 0
-    expect D.normalized_distance(aed_s3_big, aed_s3_big, "damerau") to be 0
-    expect D.normalized_distance(aed_s3_big, aed_s3_big, "hamming") to be 0
-    expect D.normalized_distance(aed_s3_big, aed_s3_big, "jaro_winkler") to be 0
+    set aed_s3_big_errors to 0
+    try
+        D.levenshtein(aed_s3_big, aed_s3_big)
+    catch error of Runtime failure
+        set aed_s3_big_errors to aed_s3_big_errors + 1
+    end
+    try
+        D.damerau_levenshtein(aed_s3_big, aed_s3_big)
+    catch error of Runtime failure
+        set aed_s3_big_errors to aed_s3_big_errors + 1
+    end
+    try
+        D.jaro_winkler(aed_s3_big, aed_s3_big)
+    catch error of Runtime failure
+        set aed_s3_big_errors to aed_s3_big_errors + 1
+    end
+    try
+        D.hamming(aed_s3_big, aed_s3_big)
+    catch error of Runtime failure
+        set aed_s3_big_errors to aed_s3_big_errors + 1
+    end
+    try
+        D.normalized_distance(aed_s3_big, aed_s3_big)
+    catch error of Runtime failure
+        set aed_s3_big_errors to aed_s3_big_errors + 1
+    end
+    try
+        D.normalized_distance(aed_s3_big, aed_s3_big, "damerau")
+    catch error of Runtime failure
+        set aed_s3_big_errors to aed_s3_big_errors + 1
+    end
+    try
+        D.normalized_distance(aed_s3_big, aed_s3_big, "hamming")
+    catch error of Runtime failure
+        set aed_s3_big_errors to aed_s3_big_errors + 1
+    end
+    try
+        D.normalized_distance(aed_s3_big, aed_s3_big, "jaro_winkler")
+    catch error of Runtime failure
+        set aed_s3_big_errors to aed_s3_big_errors + 1
+    end
+    expect aed_s3_big_errors to be 8
 end
 test "slice3 spec: non-identical one-sided text obeys the length guard"
     import ai_edit_distance to D
