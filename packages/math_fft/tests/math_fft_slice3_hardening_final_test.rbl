@@ -36,7 +36,8 @@ test "slice3 hardening final: fft rejects pair-valued record fields without muta
     set caught to no
     try
         F.fft(signal)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -80,7 +81,8 @@ test "slice3 hardening final: ifft rejects a pair-valued record field without mu
     set caught to no
     try
         F.ifft(spectrum)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -111,7 +113,8 @@ test "slice3 hardening final: fft_shift swaps two invalid elements and preserves
         set failed to no
         try
             F.fft_shift(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set failed to yes
         end
         if failed is not yes then
@@ -157,7 +160,8 @@ test "slice3 hardening final: magnitude_spectrum rejects pair-valued record fiel
     set caught to no
     try
         F.magnitude_spectrum(signal)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -168,40 +172,39 @@ test "slice3 hardening final: magnitude_spectrum rejects pair-valued record fiel
     expect signal[1].imag to be 0
 end
 
-test "slice3 hardening final: direct and conjugation helpers reject malformed inputs"
+test "slice3 hardening final: public transforms reject malformed inputs with package errors"
     import math_fft to F
     set failures to 0
     set bad_values to [nothing, yes, no, 4, "123", {real: 1, imag: 2}]
     for each bad in bad_values
-        set direct_failed to no
+        set fft_failed to no
         try
-            F._fft_direct(bad)
-        catch problem
-            set direct_failed to yes
+            F.fft(bad)
+        catch error of Runtime failure
+            set fft_failed to yes
+            if contains(failure.message, "math_fft:") is not yes then
+                set failures to failures + 1
+            end
         end
-        if direct_failed is not yes then
+        if fft_failed is not yes then
             set failures to failures + 1
         end
-        set conjugated_failed to no
+        set ifft_failed to no
         try
-            F._fft_conjugated(bad)
-        catch problem
-            set conjugated_failed to yes
+            F.ifft(bad)
+        catch error of Runtime failure
+            set ifft_failed to yes
+            if contains(failure.message, "math_fft:") is not yes then
+                set failures to failures + 1
+            end
         end
-        if conjugated_failed is not yes then
+        if ifft_failed is not yes then
             set failures to failures + 1
         end
     end
     expect failures to be 0
-    set direct_empty_failed to no
-    try
-        F._fft_direct([])
-    catch problem
-        set direct_empty_failed to yes
-    end
-    expect direct_empty_failed to be yes
-    expect F._fft_conjugated([]) to be []
-    set direct to F._fft_direct([{real: 1, imag: 0}, {real: 0, imag: 0}, {real: 0, imag: 0}])
+    expect F.ifft([]) to be []
+    set direct to F.fft([{real: 1, imag: 0}, {real: 0, imag: 0}, {real: 0, imag: 0}])
     expect length(direct) to be 3
     set index to 0
     while index < 3
@@ -209,9 +212,10 @@ test "slice3 hardening final: direct and conjugation helpers reject malformed in
         expect math.abs(direct[index].imag) < 0.000000001 to be yes
         set index to index + 1
     end
-    set conjugated to F._fft_conjugated([{real: 1, imag: 2}, {real: -3, imag: 4}])
-    expect conjugated[0].real to be 1
-    expect conjugated[0].imag to be -2
-    expect conjugated[1].real to be -3
-    expect conjugated[1].imag to be -4
+    set spectrum to [{real: 1, imag: 2}, {real: -3, imag: 4}]
+    set restored to F.ifft(spectrum)
+    expect math.abs(restored[0].real + 1) < 0.000000001 to be yes
+    expect math.abs(restored[0].imag - 3) < 0.000000001 to be yes
+    expect math.abs(restored[1].real - 2) < 0.000000001 to be yes
+    expect math.abs(restored[1].imag + 1) < 0.000000001 to be yes
 end

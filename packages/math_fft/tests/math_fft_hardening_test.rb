@@ -201,7 +201,8 @@ test "fft rejects every malformed sample form"
         set caught to no
         try
             F.fft([bad])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -214,13 +215,15 @@ test "ifft and magnitude_spectrum reject malformed samples"
         set ifft_caught to no
         try
             F.ifft([bad])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set ifft_caught to yes
         end
         set magnitude_caught to no
         try
             F.magnitude_spectrum([bad])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set magnitude_caught to yes
         end
         expect ifft_caught to be yes
@@ -234,25 +237,29 @@ test "all transforms reject non-list inputs"
         set fft_caught to no
         try
             F.fft(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set fft_caught to yes
         end
         set ifft_caught to no
         try
             F.ifft(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set ifft_caught to yes
         end
         set magnitude_caught to no
         try
             F.magnitude_spectrum(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set magnitude_caught to yes
         end
         set shift_caught to no
         try
             F.fft_shift(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set shift_caught to yes
         end
         expect fft_caught to be yes

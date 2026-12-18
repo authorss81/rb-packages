@@ -24,7 +24,8 @@ test "slice3 final: fft accepts negative zero records and rejects nested empty p
         set failed to no
         try
             F.fft(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set failed to yes
         end
         if failed is not yes then
@@ -54,7 +55,8 @@ test "slice3 final: ifft matches the closed form for two bins and rejects nested
         set failed to no
         try
             F.ifft(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set failed to yes
         end
         if failed is not yes then
@@ -83,7 +85,8 @@ test "slice3 final: fft_shift places a DC spike and repeated shifts restore the 
         set failed to no
         try
             F.fft_shift(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set failed to yes
         end
         if failed is not yes then
@@ -125,7 +128,8 @@ test "slice3 final: magnitude_spectrum cancels symmetric complex bins and reject
         set failed to no
         try
             F.magnitude_spectrum(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set failed to yes
         end
         if failed is not yes then
@@ -135,23 +139,27 @@ test "slice3 final: magnitude_spectrum cancels symmetric complex bins and reject
     expect failures to be 0
 end
 
-test "slice3 final: radix2 helper rejects invalid lengths and preserves power of two results"
+test "slice3 final: public fft rejects malformed lengths and preserves power-of-two results"
     import math_fft to F
     set failures to 0
-    set bad_values to [[], [1, 2, 3], [1, 2, 3, 4, 5, 6], "1234", nothing, 4]
+    set bad_values to ["1234", nothing, 4, {}, yes]
     for each bad in bad_values
         set failed to no
         try
-            F._fft_radix2(bad)
-        catch problem
+            F.fft(bad)
+        catch error of Runtime failure
             set failed to yes
+            if contains(failure.message, "math_fft:") is not yes then
+                set failures to failures + 1
+            end
         end
         if failed is not yes then
             set failures to failures + 1
         end
     end
     expect failures to be 0
-    set result to F._fft_radix2([{real: 1, imag: 0}, {real: 0, imag: 0}, {real: 0, imag: 0}, {real: 0, imag: 0}])
+    expect F.fft([]) to be []
+    set result to F.fft([{real: 1, imag: 0}, {real: 0, imag: 0}, {real: 0, imag: 0}, {real: 0, imag: 0}])
     expect length(result) to be 4
     set index to 0
     while index < 4
@@ -159,4 +167,7 @@ test "slice3 final: radix2 helper rejects invalid lengths and preserves power of
         expect math.abs(result[index].imag) < 0.000000001 to be yes
         set index to index + 1
     end
+    set non_power to F.fft([1, 0, 0])
+    expect length(non_power) to be 3
+    expect math.abs(non_power[0].real - 1) < 0.000000001 to be yes
 end

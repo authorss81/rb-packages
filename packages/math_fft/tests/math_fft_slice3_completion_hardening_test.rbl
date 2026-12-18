@@ -25,7 +25,8 @@ test "slice3 completion: fft aliases repeated complex records without mutation"
     set caught to no
     try
         F.fft([shared, {real: 1}])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -47,7 +48,8 @@ test "slice3 completion: ifft of one complex record keeps it canonical"
     set caught to no
     try
         F.ifft([input, {real: 1, imag: [2]}])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -99,7 +101,8 @@ test "slice3 completion: magnitude_spectrum handles aliased negative-zero record
     set caught to no
     try
         F.magnitude_spectrum([zero_record, {real: 1, imag: [2]}])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes

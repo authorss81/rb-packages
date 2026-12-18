@@ -154,48 +154,61 @@ test "slice3 adversarial: radix two handles two thousand forty eight samples"
     expect max_error < 0.000000001 to be yes
 end
 
-test "slice3 adversarial: shape predicates cover every documented form"
+test "slice3 adversarial: public API accepts every documented sample form"
     import math_fft to F
-    expect F._fft_is_complex(1) to be yes
-    expect F._fft_is_complex(0 - 2.5) to be yes
-    expect F._fft_is_complex([1, 2]) to be yes
-    expect F._fft_is_complex([1.5, 0 - 2.5]) to be yes
-    expect F._fft_is_complex({real: 1, imag: 2}) to be yes
-    expect F._fft_is_complex({real: 1, imag: 2, unit: "V"}) to be yes
+    expect F.fft([1])[0].real to be 1
+    expect F.fft([0 - 2.5])[0].real to be 0 - 2.5
+    expect F.fft([[1, 2]])[0].real to be 1
+    expect F.fft([[1, 2]])[0].imag to be 2
+    expect F.fft([{real: 1, imag: 2}])[0].real to be 1
+    expect F.fft([{real: 1, imag: 2, unit: "V"}])[0].imag to be 2
     set bad_values to [nothing, yes, no, "1", "", [], [1], [1, 2, 3], ["1", 2], [1, "2"], {}, {real: 1}, {imag: 2}, {real: "1", imag: 2}, {real: 1, imag: [2]}]
     set failures to 0
     for each value in bad_values
-        set result to yes
+        set input to [value]
+        set caught to no
         try
-            set result to F._fft_is_complex(value)
-        catch problem
+            F.fft(input)
+        catch error of Runtime failure
+            set caught to yes
+            if contains(failure.message, "math_fft:") is not yes then
+                set failures to failures + 1
+            end
+        end
+        if caught is not yes then
             set failures to failures + 1
         end
-        if result is not no then
+        if length(input) is not 1 then
             set failures to failures + 1
         end
     end
     expect failures to be 0
-    expect F._fft_is_nonneg_integer(0) to be yes
-    expect F._fft_is_nonneg_integer(1) to be yes
-    expect F._fft_is_nonneg_integer(2.0) to be yes
-    expect F._fft_is_nonneg_integer(1024) to be yes
-    expect F._fft_is_nonneg_integer(0 - 1) to be no
-    expect F._fft_is_nonneg_integer(0.5) to be no
-    expect F._fft_is_nonneg_integer(1.5) to be no
-    expect F._fft_is_nonneg_integer("1") to be no
-    expect F._fft_is_nonneg_integer(nothing) to be no
-    expect F._fft_is_nonneg_integer(yes) to be no
 end
 
-test "slice3 adversarial: large powers of two are classified and non powers rejected"
+test "slice3 adversarial: public transform handles power-of-two and non-power lengths at boundaries"
     import math_fft to F
-    set powers to [1, 2, 4, 8, 16, 256, 65536, 1048576, 1073741824]
-    for each value in powers
-        expect F._fft_is_power_of_two(value) to be yes
+    set power to []
+    set index to 0
+    while index < 256
+        set power to push(power, index % 5 - 2)
+        set index to index + 1
     end
-    set non_powers to [0, 3, 5, 7, 9, 1023, 1025, 1073741823, 0 - 1, 0.5]
-    for each value in non_powers
-        expect F._fft_is_power_of_two(value) to be no
+    set power_bins to F.fft(power)
+    expect length(power_bins) to be 256
+    set non_power to []
+    set index to 0
+    while index < 255
+        set non_power to push(non_power, index % 5 - 2)
+        set index to index + 1
+    end
+    set non_power_bins to F.fft(non_power)
+    expect length(non_power_bins) to be 255
+    set restored to F.ifft(non_power_bins)
+    expect length(restored) to be 255
+    set index to 0
+    while index < 255
+        expect math.abs(restored[index].real - non_power[index]) < 0.000000001 to be yes
+        expect math.abs(restored[index].imag) < 0.000000001 to be yes
+        set index to index + 1
     end
 end

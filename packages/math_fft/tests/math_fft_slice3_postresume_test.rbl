@@ -24,7 +24,8 @@ test "slice3 postresume: fft rejects boolean and nested invalid pair parts"
         set failed to no
         try
             F.fft(input)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set failed to yes
         end
         if failed is not yes then
@@ -56,7 +57,8 @@ test "slice3 postresume: ifft matches closed form one-bin phases at four bins"
         set failed to no
         try
             F.ifft(input)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set failed to yes
         end
         if failed is not yes then
@@ -116,7 +118,8 @@ test "slice3 postresume: magnitude_spectrum mixes all forms and rejects booleans
         set failed to no
         try
             F.magnitude_spectrum(input)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set failed to yes
         end
         if failed is not yes then

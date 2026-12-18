@@ -23,19 +23,22 @@ test "slice3 extended: nested malformed sample shapes are rejected everywhere"
         set fft_failed to no
         try
             F.fft([bad])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set fft_failed to yes
         end
         set ifft_failed to no
         try
             F.ifft([bad])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set ifft_failed to yes
         end
         set magnitude_failed to no
         try
             F.magnitude_spectrum([bad])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set magnitude_failed to yes
         end
         if fft_failed is not yes then
@@ -51,27 +54,43 @@ test "slice3 extended: nested malformed sample shapes are rejected everywhere"
     expect failures to be 0
 end
 
-test "slice3 extended: finite probe accepts only finite numbers"
+test "slice3 extended: non-number samples fail with package errors and no mutation"
     import math_fft to F
-    set non_numbers to [nothing, yes, no, "1", "", [], [1], {real: 1, imag: 2}, {value: 1}]
+    set non_numbers to [nothing, yes, no, "1", "", [], [1], {real: 1}, {value: 1}]
     set failures to 0
     for each value in non_numbers
-        set result to yes
+        set input to [0, value, 2]
+        set caught to no
         try
-            set result to F._fft_is_finite_number(value)
-        catch problem
+            F.fft(input)
+        catch error of Runtime failure
+            set caught to yes
+            if contains(failure.message, "math_fft:") is not yes then
+                set failures to failures + 1
+            end
+            if contains(failure.message, "signal[1]") is not yes then
+                set failures to failures + 1
+            end
+        end
+        if caught is not yes then
             set failures to failures + 1
         end
-        if result is not no then
+        if length(input) is not 3 then
+            set failures to failures + 1
+        end
+        if input[0] is not 0 then
+            set failures to failures + 1
+        end
+        if input[2] is not 2 then
             set failures to failures + 1
         end
     end
     expect failures to be 0
-    expect F._fft_is_finite_number(0) to be yes
-    expect F._fft_is_finite_number(0 - 0.0) to be yes
-    expect F._fft_is_finite_number(1.5) to be yes
-    expect F._fft_is_finite_number(0 - 1.5) to be yes
-    expect F._fft_is_finite_number(9007199254740991) to be yes
+    set signed_zero_bins to F.fft([0 - 0.0, 0])
+    expect signed_zero_bins[0].real to be 0
+    expect signed_zero_bins[1].real to be 0
+    set large_integer_bins to F.fft([9007199254740991])
+    expect large_integer_bins[0].real to be 9007199254740991
 end
 
 test "slice3 extended: scalar pair and record inputs agree across lengths"
@@ -243,19 +262,22 @@ test "slice3 extended: malformed sample at every position aborts without mutatio
         set fft_failed to no
         try
             F.fft(signal)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set fft_failed to yes
         end
         set ifft_failed to no
         try
             F.ifft(signal)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set ifft_failed to yes
         end
         set magnitude_failed to no
         try
             F.magnitude_spectrum(signal)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set magnitude_failed to yes
         end
         expect fft_failed to be yes

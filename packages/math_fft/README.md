@@ -22,8 +22,12 @@ lists of `{real, imag}` records. Transforming an empty list returns an empty
 list.
 
 Power-of-two lengths use an iterative Cooley-Tukey radix-2 transform. Other
-lengths use a direct DFT, so every list length is supported and the output
-length always equals the input length.
+lengths use a direct DFT. Every input length from `0` through `4096` is
+accepted when its path is within budget, and the output length always equals
+the input length. The direct DFT is charged its real work cost `n*n*8` against
+an `8_000_000` budget, so non-power-of-two lengths through `1000` are accepted
+and larger non-power-of-two lengths (for example `1009` and `4095`) fail with
+`work budget` instead of running an unbounded quadratic loop.
 
 ## API
 
@@ -72,28 +76,44 @@ expect math.abs(magnitudes[0] - 1) < 0.000000001 to be yes
 ## Edge cases and guarantees
 
 - Inputs are never modified. `fft`, `ifft`, `fft_shift`, and
-  `magnitude_spectrum` all return fresh lists.
+  `magnitude_spectrum` all return fresh lists; `fft_shift` deeply copies
+  nested arbitrary elements so its output does not share mutable records or
+  lists with its input.
 - Empty inputs return empty lists, and single-sample inputs are transformed
   without special cases around the length.
-- Every length is supported: power-of-two lengths use the radix-2 path and all
-  other lengths use the direct DFT path. The output length always matches the
-  input length.
+- Supported lengths are `0` through `4096`. Power-of-two lengths use the
+  radix-2 path and other lengths use the direct DFT path subject to the
+  real-work budget described above. Output length always matches input length.
 - The zero-frequency bin equals the sum of the samples. For real signals the
   spectrum is conjugate-symmetric and the Parseval energy identity holds.
+  Direct-path twiddle angles are reduced modulo the signal length before
+  trigonometric evaluation to avoid large-argument precision loss.
+- Output zeros are normalized to canonical `0` (signed zero is folded) so
+  equality checks are deterministic.
 - `fft_shift` rolls the list by `floor(length / 2)`. Rolling twice restores an
   even-length spectrum; for odd lengths it rolls by `length - 1`, matching
-  `numpy.fft.fftshift`. It also works on lists of arbitrary values because it
-  only reorders items.
+  `numpy.fft.fftshift`. Within the uniform public input cap of `4096` elements
+  it works on lists of arbitrary values because it only reorders and copies
+  items.
 - The transform rejects non-finite numbers defensively, even though the
-  Redblue runtime normally raises before non-finite values can be constructed.
+  Redblue runtime normally raises before non-finite values such as `0/0`,
+  `1/0`, or `1e309` can be constructed.
+- Redblue `is` is numeric value equality, including `-0.0 is 0` and
+  `4.0 is 4`; the finite/integer/zero helpers rely on that semantics and the
+  test suite pins it explicitly.
 
 ## Error behavior
 
 Non-list signals, samples that are not finite numbers or valid complex values,
-records missing a numeric `real` or `imag` field, and complex lists that do not
-contain exactly two numeric parts raise a Redblue runtime error. Messages name
-the offending sample position, for example `signal[2]`. Tests exercise these
-paths with `try` / `catch`.
+records missing a numeric `real` or `imag` field, complex lists that do not
+contain exactly two numeric parts, over-limit lengths, and direct transforms
+over the work budget raise a catchable Redblue `Runtime failure` whose message
+contains the `math_fft:` package prefix and a specific reason. Messages name
+the offending sample position, for example `signal[2]`. Validation uses an
+explicit runtime failure path rather than `assert`, and callers recover with
+`try` / `catch error of Runtime failure`. Arithmetic overflow during a
+transform is reported as a non-finite result instead of being misclassified by
+substring matching.
 
 ## Attribution
 
@@ -119,6 +139,9 @@ rb test tests/math_fft_slice3_adversarial_test.rbl
 rb test tests/math_fft_slice3_final_edge_test.rbl
 rb test tests/math_fft_slice3_hardening_final_test.rbl
 rb test tests/math_fft_slice3_postresume_test.rbl
+rb test tests/math_fft_slice3_resume_final_test.rbl
+rb test tests/math_fft_slice3_review_edge_test.rbl
+rb test tests/math_fft_review_fixes_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -157,13 +180,12 @@ The Slice 3 contract suite verifies that every transform bin exposes exactly
 module stays usable after rejected inputs, and that the exported shape
 predicates classify pair and record samples correctly.
 
-The Slice 3 helper guard suite pins the internal numeric helpers: power-of-two
-classification rejects non-number forms without raising, `log2` and bit
-reversal reject malformed indices through the package error path, complex
-coercion normalizes scalar/pair/record forms, and the complex arithmetic
-helpers preserve their identities. It also confirms that direct arbitrary-value
-`fft_shift` reordering remains validation-free and that public transforms stay
-correct after a guarded helper failure.
+The Slice 3 helper guard suite verifies malformed-sample rejection with the
+package error prefix, non-list rejection across all entry points, the direct
+work-budget boundary (`1009` rejected, `1000` accepted), maximum-length
+`4096`/`4097` boundaries, overflow failures, near-max finite magnitude
+handling, public sample-form equivalence, arbitrary-value `fft_shift`, and
+recovery after rejected calls.
 
 The Slice 3 adversarial suite adds closed-form two-point transforms, zero-signal
 spectra for every length through sixteen, exact short `fft_shift` permutations,
@@ -175,15 +197,25 @@ The Slice 3 final edge suite adds negative-zero complex records, nested empty
 pair rejection for every transform, closed-form two-bin inverse transforms,
 DC-spike shift placement with repeated-shift identity, complex cancellation in
 the magnitude spectrum, zero-signal magnitudes for lengths zero through six,
-and explicit rejection of invalid lengths by the exported radix-2 helper.
+and recovery after malformed public calls.
 
 The final Slice 3 hardening suite adds an impulse at the last direct-path
 index, pair-valued record-field rejection for every transform, a closed-form
 single-bin negative-imaginary inverse, two-element shifts of invalid elements,
-complex direct-path magnitude checks, and explicit guards on the exported
-direct and conjugation helpers.
+complex direct-path magnitude checks, and typed package-error checks.
 
 The post-resume Slice 3 suite adds boolean and nested pair rejection for
 `fft`, `ifft`, and `magnitude_spectrum`, closed-form single-bin inverse phases
 at four bins, modular `fft_shift` permutations for odd lengths 31 and 33, and
 mixed scalar/pair/record magnitude checks.
+
+The resume-final Slice 3 suite covers the modulo-reduced twiddle angle in the
+direct DFT path at a prime length, wrapped complex-record pair rejection for
+every public entry point, non-conjugate inverse spectra, singleton invalid
+`fft_shift` elements, opposite-scale magnitude parts, and normalized helper
+results. The review-edge suite covers the exact maximum length `4096`, the
+`4097` rejection, maximum-length shifts, and hypot overflow boundaries. The
+review-fixes suite covers non-finite construction barriers, direct-budget
+rejection at `4095` without relabeling validation errors as overflow,
+`fft_shift` deep-copy/non-aliasing behavior, repeated `fft` result independence,
+numeric `is` equality semantics, and the reachable defensive helper guards.

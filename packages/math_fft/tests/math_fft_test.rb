@@ -226,7 +226,8 @@ test "fft rejects a non-list signal"
     set caught to no
     try
         F.fft(42)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -236,7 +237,8 @@ test "fft rejects a signal containing a string"
     set caught to no
     try
         F.fft([1, "two", 3])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -246,7 +248,8 @@ test "fft rejects a complex record without an imaginary part"
     set caught to no
     try
         F.fft([{real: 1}])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -256,7 +259,8 @@ test "fft rejects a three element complex list"
     set caught to no
     try
         F.fft([[1, 2, 3]])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -266,7 +270,8 @@ test "ifft rejects a non-list spectrum"
     set caught to no
     try
         F.ifft("spectrum")
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -276,7 +281,8 @@ test "ifft rejects a complex list with a non-number part"
     set caught to no
     try
         F.ifft([[1, "2"]])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -286,7 +292,8 @@ test "fft_shift rejects a non-list spectrum"
     set caught to no
     try
         F.fft_shift({real: 1, imag: 0})
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -296,7 +303,8 @@ test "magnitude_spectrum rejects an invalid sample"
     set caught to no
     try
         F.magnitude_spectrum([1, nothing])
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes

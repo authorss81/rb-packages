@@ -101,19 +101,22 @@ test "slice3 extra: malformed sample does not mutate later valid input"
         set fft_failed to no
         try
             F.fft(signal)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set fft_failed to yes
         end
         set ifft_failed to no
         try
             F.ifft(signal)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set ifft_failed to yes
         end
         set magnitude_failed to no
         try
             F.magnitude_spectrum(signal)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set magnitude_failed to yes
         end
         expect fft_failed to be yes
@@ -132,25 +135,29 @@ test "slice3 extra: non-list errors are raised for all entry points including sh
         set fft_failed to no
         try
             F.fft(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set fft_failed to yes
         end
         set ifft_failed to no
         try
             F.ifft(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set ifft_failed to yes
         end
         set magnitude_failed to no
         try
             F.magnitude_spectrum(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set magnitude_failed to yes
         end
         set shift_failed to no
         try
             F.fft_shift(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set shift_failed to yes
         end
         expect fft_failed to be yes

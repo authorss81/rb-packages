@@ -44,19 +44,22 @@ test "slice3 edge: every transform rejects malformed sample shapes"
         set fft_failed to no
         try
             F.fft([bad])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set fft_failed to yes
         end
         set ifft_failed to no
         try
             F.ifft([bad])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set ifft_failed to yes
         end
         set magnitude_failed to no
         try
             F.magnitude_spectrum([bad])
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set magnitude_failed to yes
         end
         if fft_failed is not yes then
@@ -92,25 +95,29 @@ test "slice3 edge: non-list inputs are rejected by every public transform"
         set fft_failed to no
         try
             F.fft(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set fft_failed to yes
         end
         set ifft_failed to no
         try
             F.ifft(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set ifft_failed to yes
         end
         set magnitude_failed to no
         try
             F.magnitude_spectrum(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set magnitude_failed to yes
         end
         set shift_failed to no
         try
             F.fft_shift(bad)
-        catch problem
+        catch error of Runtime failure
+            expect contains(failure.message, "math_fft:") to be yes
             set shift_failed to yes
         end
         if fft_failed is not yes then
@@ -295,7 +302,8 @@ test "slice3 edge: a malformed sample prevents any partial result"
     set caught to no
     try
         F.fft(input)
-    catch problem
+    catch error of Runtime failure
+        expect contains(failure.message, "math_fft:") to be yes
         set caught to yes
     end
     expect caught to be yes
