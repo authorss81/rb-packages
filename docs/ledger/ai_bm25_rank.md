@@ -131,6 +131,39 @@ reported `[PASS] Package 'ai_bm25_rank' passed delta verification (10 test
 file(s))` with exit code 0. No remaining blocker required a `[BLOCKED_BY_CORE]`
 entry.
 
+## Resume pass (requeued pkg-ai.inference.bm25-140)
+
+Existing source and all earlier tests were preserved. The README test list
+contained leftover merge-conflict markers (`<<<<<<< ours` / `=======` /
+`>>>>>>> theirs`); these were resolved by keeping both the requeue and function
+edge suites and listing all current test files.
+
+New `tests/ai_bm25_rank_slice3_resume_edge_test.rbl` (8 tests) adds uncovered
+edges across every public function and alias:
+
+- `tokenize`/`tokenise`: stopword entry boundary (10000 accepted, 10001
+  rejected), stopword token-length boundary (4096 accepted, 4097 rejected).
+- `term_freq`/`term_frequencies`: atomic Unicode, hyphenated, and numeric list
+  tokens are addressable fields and compose with stopword filtering.
+- `idf`/`inverse_document_frequency`: corpus document boundary (20000 accepted,
+  20001 rejected) and absent-term IDF over a large empty-document corpus.
+- `idf_from_counts`/`idf` count dispatch: document frequency above document
+  count at the `2^53` ceiling is rejected while nearby valid counts stay
+  finite.
+- `score_doc`/`score_document`/`bm25_score`: `b: 1` over an all-empty corpus
+  (average length 0) stays finite and deterministic; `rank_corpus` over the
+  same corpus keeps stable zero ordering.
+- `rank_corpus`/`rank_documents`: raw corpus token budget boundary (200000
+  accepted, 220000 rejected).
+- `rank`: cumulative corpus character budget boundary (2000000 accepted,
+  2000001 rejected).
+- `rank_corpus`/`rank`/`rank_documents`: document cap acceptance at 20000 and
+  rejection at 20001.
+
+All 8 new tests pass against the existing source; no source defect required a
+change in this pass. Final delta verification (`ops-core/verify.sh
+ai_bm25_rank`) exits 0 across all test files. No `[BLOCKED_BY_CORE]` condition.
+
 ## Known limitation
 
 The package does not normalize Unicode (NFC/NFD). Composed and decomposed
