@@ -283,6 +283,43 @@ module data_toml_parse
         give back collections.namedtuple(["__dtp_builder__", "head", "map"], [DTP_BUILDER_TAG, nothing, nothing])
     end
 
+    to _dtp_builder_shape_valid(value)
+        if not is_record(value) then
+            give back no
+        end
+        set bv_keys to keys(value)
+        if length(bv_keys) is not 3 then
+            give back no
+        end
+        for each bv_required in ["__dtp_builder__", "head", "map"]
+            if not contains(bv_keys, bv_required) then
+                give back no
+            end
+        end
+        try
+            if collections.field(value, "__dtp_builder__") is not DTP_BUILDER_TAG then
+                give back no
+            end
+        catch problem
+            give back no
+        end
+        give back yes
+    end
+
+    to _dtp_has_builder_marker(value)
+        if not is_record(value) then
+            give back no
+        end
+        if not contains(keys(value), "__dtp_builder__") then
+            give back no
+        end
+        set hbm_tag to might fail collections.field(value, "__dtp_builder__")
+        if hbm_tag is nothing then
+            give back yes
+        end
+        give back no
+    end
+
     to _dtp_is_builder(value)
         if not is_record(value) then
             give back no
@@ -2766,10 +2803,14 @@ module data_toml_parse
 
     to parse_toml(source)
         set pt_snapshot to _dtp_snapshot_state()
-        _dtp_reset_state()
-        set pt_result to _dtp_parse_impl(source)
-        _dtp_reset_state()
-        _dtp_restore_state(pt_snapshot)
+        set pt_result to nothing
+        try
+            _dtp_reset_state()
+            set pt_result to _dtp_parse_impl(source)
+            _dtp_reset_state()
+        finally
+            _dtp_restore_state(pt_snapshot)
+        end
         give back pt_result
     end
 
@@ -3174,6 +3215,8 @@ module data_toml_parse
                 if collections.field(vw_value, "kind") is "float_overflow" then
                     _dtp_fail("invalid internal overflowing float value")
                 end
+            else if _dtp_has_builder_marker(vw_value) then
+                _dtp_fail("invalid internal TOML builder")
             else if is_record(vw_value) then
                 if vw_task.depth is greater than DTP_MAX_DEPTH then
                     _dtp_fail("TOML value exceeds maximum depth")
@@ -3203,11 +3246,9 @@ module data_toml_parse
         give back nothing
     end
 
-    to _dtp_lookup(table, path, fallback, exact)
-        set tg_snapshot to _dtp_snapshot_state()
+    to _dtp_lookup_impl(table, path, fallback, exact)
         set _dtp_active to no
         if not is_record(table) then
-            _dtp_restore_state(tg_snapshot)
             give back fallback
         end
         set tg_path to path
@@ -3219,27 +3260,33 @@ module data_toml_parse
                 _dtp_validate_wrapper_tree(tg_exact_raw)
                 set tg_exact to _dtp_untag(tg_exact_raw, exact)
                 if tg_exact is nothing then
-                    _dtp_restore_state(tg_snapshot)
                     give back fallback
                 end
-                _dtp_restore_state(tg_snapshot)
                 give back tg_exact
             else
                 set tg_path to text.split(tg_path, ".")
             end
         end
         if not is_list(tg_path) then
-            _dtp_restore_state(tg_snapshot)
             give back fallback
         end
         set tg_value to _dtp_get_path_any(table, tg_path)
         if tg_value is nothing then
-            _dtp_restore_state(tg_snapshot)
             give back fallback
         end
         _dtp_validate_wrapper_tree(tg_value)
         set tg_result to _dtp_untag(tg_value, exact)
-        _dtp_restore_state(tg_snapshot)
+        give back tg_result
+    end
+
+    to _dtp_lookup(table, path, fallback, exact)
+        set tg_snapshot to _dtp_snapshot_state()
+        set tg_result to fallback
+        try
+            set tg_result to _dtp_lookup_impl(table, path, fallback, exact)
+        finally
+            _dtp_restore_state(tg_snapshot)
+        end
         give back tg_result
     end
 
@@ -3252,23 +3299,30 @@ module data_toml_parse
     end
 
     to toml_table_keys(table, path)
-        set _dtp_active to no
-        set tk_table to table
-        if path is not nothing then
-            if is_text(path) then
-                if path is not "" then
+        set tk_snapshot to _dtp_snapshot_state()
+        set tk_result to []
+        try
+            set _dtp_active to no
+            set tk_table to table
+            set tk_skip to no
+            if path is not nothing then
+                if is_text(path) then
+                    if path is not "" then
+                        set tk_table to toml_get(table, path, nothing)
+                    end
+                else if is_list(path) then
                     set tk_table to toml_get(table, path, nothing)
+                else
+                    set tk_skip to yes
                 end
-            else if is_list(path) then
-                set tk_table to toml_get(table, path, nothing)
-            else
-                give back []
             end
+            if tk_skip is no and is_record(tk_table) then
+                set tk_result to keys(tk_table)
+            end
+        finally
+            _dtp_restore_state(tk_snapshot)
         end
-        if not is_record(tk_table) then
-            give back []
-        end
-        give back keys(tk_table)
+        give back tk_result
     end
 
     to _dtp_format_key(key)
@@ -3566,10 +3620,14 @@ module data_toml_parse
 
     to toml_stringify(value)
         set ts_snapshot to _dtp_snapshot_state()
-        _dtp_reset_state()
-        set ts_final to _dtp_stringify_impl(value)
-        _dtp_reset_state()
-        _dtp_restore_state(ts_snapshot)
+        set ts_final to ""
+        try
+            _dtp_reset_state()
+            set ts_final to _dtp_stringify_impl(value)
+            _dtp_reset_state()
+        finally
+            _dtp_restore_state(ts_snapshot)
+        end
         give back ts_final
     end
 

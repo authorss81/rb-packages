@@ -32,8 +32,8 @@ rejected through the same catchable error path. Sources are capped at
 budgets. TOML has no null value, so `toml_stringify` rejects records or
 arrays that contain `nothing`.
 Floating-point literals that overflow binary64 (for example `1e999`) are
-exposed as `"inf"` / `"-inf"`, the same representation used for explicit
-`inf` tokens; their original spelling is preserved by `toml_stringify`.
+rejected through the same catchable error path with a `float is out of range`
+diagnostic; explicit `inf`, `+inf`, `-inf`, and `nan` tokens remain supported.
 Integers must fit the signed 64-bit TOML range (`-9223372036854775808` to
 `9223372036854775807`) in decimal, hexadecimal, octal, and binary forms;
 out-of-range literals are rejected through the same catchable error path with
