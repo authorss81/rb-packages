@@ -200,6 +200,19 @@ boundaries, multi-chunk OSC payloads, idempotent stripping, exhaustive
 force/disable precedence, malformed environment list entries, and additional
 failure paths. The original tests remain unchanged.
 
+`tests/cli_ansi_color_slice5_edge_contract_test.rbl` adds a further focused
+edge/failure test for every public function: empty and prefix-only colour names
+and malformed channel lists for `colorize`; empty, pre-escaped and container
+payloads for `style_bold`, `bold` and `dim`; empty payloads, long RGB records,
+missing channels and padded hex records for `fg_rgb`; bare and padded hex,
+malformed prefixes and invalid switches for `hex_to_ansi`; exact reset bytes
+and termination for `reset`; aborting-control preservation, double-ESC restart,
+private CSI forms and malformed non-text inputs for `strip_ansi`; empty,
+control-only, combining, keycap and VS16 cluster corners for `visible_len`;
+empty, CRLF and zero-width scalar counts for `codepoint_len`; and combined
+precedence, whitespace-trimmed hints, malformed list entries and invalid
+containers for `supports_color`.
+
 The Slice 3 files extend the package further without modifying earlier tests:
 
 - `tests/cli_ansi_color_slice3_edge_test.rbl` covers leading/trailing and
@@ -271,3 +284,11 @@ CSI removal and missing-argument failures, bounded background-record nesting in
 negative-zero and equals-containing colour-support switches, mixed
 integral/float scalar RGB channels, reset bytes embedded in OSC payloads, and
 multi-bracket legacy CSI measurement in `visible_len`.
+
+`tests/cli_ansi_color_slice6_resumed_test.rbl` completes the resumed hardening
+pass with one new edge/failure case per exported function: fullwidth
+hexadecimal lookalikes and non-text overlapping RGB fields, C1 string controls
+embedded in styling wrappers, lone combining enclosing keycap marks measured as
+zero width (valid digit/`#`/`*` keycaps remain two columns), cross-terminator
+OSC/DCS cancellation and STRING resumption, scalar counts for NUL and keycap
+marks, and directory `env_file` fallback for colour support.

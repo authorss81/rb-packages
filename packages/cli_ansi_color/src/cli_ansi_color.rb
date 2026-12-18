@@ -411,6 +411,7 @@ module cli_ansi_color
         set ac_cw_has_vs16 to no
         set ac_cw_has_keycap to no
         set ac_cw_ri_count to 0
+        set ac_cw_base to _ac_code_at(ac_cw_source, ac_cw_start)
         while ac_cw_index < ac_cw_finish
             set ac_cw_code to _ac_code_at(ac_cw_source, ac_cw_index)
             if ac_cw_code is 8205 then
@@ -418,7 +419,12 @@ module cli_ansi_color
             else if ac_cw_code is 65039 then
                 set ac_cw_has_vs16 to yes
             else if ac_cw_code is 8419 then
-                set ac_cw_has_keycap to yes
+                // A combining enclosing keycap only forms a two-column keycap
+                // glyph after an ASCII digit, '#' or '*'. Without a keycap base
+                // it is a zero-width combining mark and must not inflate width.
+                if (ac_cw_base >= 48 and ac_cw_base <= 57) or ac_cw_base is 35 or ac_cw_base is 42 then
+                    set ac_cw_has_keycap to yes
+                end
             else
                 if ac_cw_code >= 127462 and ac_cw_code <= 127487 then
                     set ac_cw_ri_count to ac_cw_ri_count + 1
@@ -433,10 +439,10 @@ module cli_ansi_color
         if ac_cw_has_keycap then
             give back 2
         end
-        if ac_cw_has_vs16 and _ac_is_emoji_base(_ac_code_at(ac_cw_source, ac_cw_start)) then
+        if ac_cw_has_vs16 and _ac_is_emoji_base(ac_cw_base) then
             give back 2
         end
-        if ac_cw_has_join and _ac_is_emoji_base(_ac_code_at(ac_cw_source, ac_cw_start)) then
+        if ac_cw_has_join and _ac_is_emoji_base(ac_cw_base) then
             give back 2
         end
         if ac_cw_ri_count >= 2 then
