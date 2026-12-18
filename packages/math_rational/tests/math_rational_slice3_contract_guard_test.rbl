@@ -1,11 +1,13 @@
 // Slice 3 contract guard: limb vectors must stay canonical.
 //
 // The limb helpers are internal, but they are still reachable from tests and
-// from future refactors. These tests pin the hardening added in this slice:
-// every limb element must itself be a safe whole number in [0, MR_LIMB_BASE),
-// so a hostile vector cannot smuggle a negative, fractional, non-numeric,
-// oversized, or out-of-range digit into the arithmetic core. Valid limb
-// vectors keep their exact canonical encoding.
+// from future refactors. These tests pin the container/element guards on
+// _mr_udigits_validate and _mr_limbs_to_number; the other limb-consuming
+// helpers (trim, compare, multiply, add, sub, divmod, signed add, gcd) are
+// covered by math_rational_slice3_limb_helper_hardening_test.rbl. Together
+// they prove a hostile vector cannot smuggle a negative, fractional,
+// non-numeric, oversized, or out-of-range digit into the arithmetic core.
+// Valid limb vectors keep their exact canonical encoding.
 test "limb validation rejects malformed and out-of-range elements"
     import math_rational to R
     set bad to [
