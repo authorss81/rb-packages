@@ -114,12 +114,28 @@ keys are ignored and preserved by table operations.
 | `quote_all` | `no` | Quote every field on output. |
 | `trailing_newline` | `yes` | Append a final line ending on output. |
 | `line_ending` / `newline` | `"\r\n"` | `CRLF`, `LF`, `CR`, or the literal line ending. |
+| `neutralize_formulas` | `no` | Opt in to CSV formula-injection neutralization on output. |
+| `formula_prefix` | `"'"` | Non-empty prefix inserted before formula-like fields when `neutralize_formulas` is enabled. |
+| `max_input_chars` | `10000000` | Maximum parsed input length in characters. |
+| `max_rows` | `1000000` | Maximum rows/records accepted or emitted. |
+| `max_columns` | `100000` | Maximum header/row width in columns. |
+| `max_field_chars` | `1000000` | Maximum characters in any header name or cell. |
+| `max_output_chars` | `20000000` | Maximum serialized CSV output length in characters. |
 
 The writer quotes fields containing the delimiter, the quote character, CR,
 LF, or leading/trailing spaces or tabs. Quotes are doubled by default; when an
 escape character is configured it is used instead. If quoting is disabled and
 a field cannot be represented safely, `to_csv` raises instead of emitting a
 lossy record.
+
+Opt-in formula neutralization (`neutralize_formulas: yes`) prefixes output
+fields whose first non-whitespace character is `=`, `+`, `-`, or `@` with
+`formula_prefix` (default `'`). Parsed and in-memory table values are left
+unchanged. All numeric resource caps must be non-negative whole numbers and
+fail fast with a normal runtime failure when an input, row, column, field, or
+output boundary is exceeded. Error fragments quoting untrusted names escape
+control, ANSI, C1, bidi, and invisible format characters as `\xNN`, `\uNNNN`,
+or `\UNNNNNNNN` sequences.
 
 ## Filtering and grouping
 
@@ -170,6 +186,7 @@ rb test tests/data_csv_table_slice3_final_test.rbl
 rb test tests/data_csv_table_slice3_mutation_normalization_test.rbl
 rb test tests/data_csv_table_slice3_hardening_extra5_test.rbl
 rb test tests/data_csv_table_slice3_hardening_extra6_test.rbl
+rb test tests/data_csv_table_security_test.rbl
 ```
 
 The canonical source is `src/data_csv_table.rbl`; `src/data_csv_table.rb`
@@ -242,6 +259,12 @@ Slice 3 hardening adds:
   `strict_width` enforcement.
 - A canonical `src/data_csv_table.rbl` mirror registered through the package
   and repository module paths, while the existing `.rb` source stays valid.
+
+Adversarial security coverage adds opt-in CSV formula-injection
+neutralization (including custom prefixes and quoted/raw-row output),
+configurable parser/constructor/mutation/serializer resource caps at exact
+boundaries, full control/ANSI/C1/bidi/invisible-character escaping in error
+tokens, and normalized record-key duplicate validation in `from_records`.
 
 ## Attribution
 
