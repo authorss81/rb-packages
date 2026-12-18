@@ -24,6 +24,8 @@ module crypto_argon2
     set _a2_max_memory_kib to 4096
     set _a2_max_hash_length to 4096
     set _a2_max_time_cost to 64
+    set _a2_max_verify_memory_kib to 4096
+    set _a2_max_verify_time_cost to 64
     set _a2_max_salt_length to 1024
     set _a2_max_input_length to 65536
     set _a2_max_b64_length to 8192
@@ -1848,6 +1850,16 @@ module crypto_argon2
         if length(text_value) is 0 then
             give back _a2_fail("bad_encoding", label + " must not be empty")
         end
+        // Bound the digit count before calling to_number so an attacker cannot
+        // feed an arbitrarily long decimal string into the native parser.
+        if length(text_value) > 10 then
+            give back _a2_fail("bad_encoding", label + " is too long to be a 32-bit decimal number")
+        end
+        // Require canonical decimal encoding: no leading zeros (a lone "0" is
+        // the only representation that may start with a zero digit).
+        if length(text_value) > 1 and text.slice(text_value, 0, 1) is "0" then
+            give back _a2_fail("bad_encoding", label + " must use canonical decimal encoding without leading zeros")
+        end
         set a2_dp_i to 0
         while a2_dp_i < length(text_value)
             set a2_dp_digit to text.index_of("0123456789", text.slice(text_value, a2_dp_i, 1))
@@ -2266,13 +2278,8 @@ module crypto_argon2
         give back memory
     end
 
-    to _a2_fill_memory(context, debug_pass)
+    to _a2_fill_memory(context)
         set context to _a2_context_validate(context)
-        if debug_pass is not nothing then
-            if not _a2_is_finite_number(debug_pass) or debug_pass is not math.floor(debug_pass) then
-                give back _a2_fail("bad_parameter", "debug pass must be a whole number")
-            end
-        end
         set a2_fm_memory to []
         set a2_fm_i to 0
         while a2_fm_i < context.memory_blocks
@@ -2292,9 +2299,6 @@ module crypto_argon2
             set a2_fm_memory to _a2_list_set(a2_fm_memory, a2_fm_lane * context.lane_length + 1, a2_fm_block)
             set a2_fm_lane to a2_fm_lane + 1
         end
-        if debug_pass is -1 then
-            give back a2_fm_memory
-        end
         set a2_fm_pass to 0
         while a2_fm_pass < context.t_cost
             set a2_fm_slice to 0
@@ -2307,9 +2311,6 @@ module crypto_argon2
                 set a2_fm_slice to a2_fm_slice + 1
             end
             set a2_fm_pass to a2_fm_pass + 1
-            if debug_pass is a2_fm_pass - 1 then
-                give back a2_fm_memory
-            end
         end
         set a2_fm_final to a2_fm_memory[context.lane_length - 1]
         set a2_fm_lane to 1
@@ -2355,7 +2356,7 @@ module crypto_argon2
         if mode is yes then
             give back a2_h_result.tag
         end
-        give back a2_h_result.encoded
+        give back _a2_fail("bad_parameter", "mode must be one of raw, bytes, tag, list, record, all, or a boolean")
     end
 
     to argon2_hash_raw(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data)
@@ -2413,20 +2414,18 @@ module crypto_argon2
         end
         set a2_pe_type to _a2_type_value(a2_pe_parts[1])
         set a2_pe_version_part to a2_pe_parts[2]
-        if length(a2_pe_version_part) < 3 or text.slice(a2_pe_version_part, 0, 2) is not "v=" then
-            give back _a2_fail("bad_encoding", "version field must be v=19")
+        if a2_pe_version_part is not "v=19" then
+            give back _a2_fail("bad_encoding", "version field must be exactly v=19")
         end
-        set a2_pe_version to _a2_decimal_parse(text.slice(a2_pe_version_part, 2, length(a2_pe_version_part) - 2), "version", 4294967295)
-        if a2_pe_version is not 19 then
-            give back _a2_fail("bad_version", "only Argon2 version 19 is supported")
-        end
+        set a2_pe_version to 19
         set a2_pe_params to split(a2_pe_parts[3], ",")
+        if length(a2_pe_params) is not 3 then
+            give back _a2_fail("bad_encoding", "parameter field must contain exactly m, t, and p")
+        end
+        set a2_pe_order to ["m", "t", "p"]
         set a2_pe_m to nothing
         set a2_pe_t to nothing
         set a2_pe_p to nothing
-        set a2_pe_seen_m to no
-        set a2_pe_seen_t to no
-        set a2_pe_seen_p to no
         set a2_pe_i to 0
         while a2_pe_i < length(a2_pe_params)
             set a2_pe_item to a2_pe_params[a2_pe_i]
@@ -2439,29 +2438,16 @@ module crypto_argon2
             end
             set a2_pe_key to text.slice(a2_pe_item, 0, a2_pe_eq)
             set a2_pe_val_text to text.slice(a2_pe_item, a2_pe_eq + 1, length(a2_pe_item) - a2_pe_eq - 1)
+            if a2_pe_key is not a2_pe_order[a2_pe_i] then
+                give back _a2_fail("bad_encoding", "parameters must appear in canonical order m,t,p")
+            end
             if a2_pe_key is "m" then
-                if a2_pe_seen_m then
-                    give back _a2_fail("bad_encoding", "duplicate m parameter")
-                end
-                set a2_pe_seen_m to yes
                 set a2_pe_m to _a2_decimal_parse(a2_pe_val_text, "memory cost", 4294967295)
             else
                 if a2_pe_key is "t" then
-                    if a2_pe_seen_t then
-                        give back _a2_fail("bad_encoding", "duplicate t parameter")
-                    end
-                    set a2_pe_seen_t to yes
                     set a2_pe_t to _a2_decimal_parse(a2_pe_val_text, "time cost", 4294967295)
                 else
-                    if a2_pe_key is "p" then
-                        if a2_pe_seen_p then
-                            give back _a2_fail("bad_encoding", "duplicate p parameter")
-                        end
-                        set a2_pe_seen_p to yes
-                        set a2_pe_p to _a2_decimal_parse(a2_pe_val_text, "parallelism", 16777215)
-                    else
-                        give back _a2_fail("bad_encoding", "unknown parameter " + a2_pe_key)
-                    end
+                    set a2_pe_p to _a2_decimal_parse(a2_pe_val_text, "parallelism", 16777215)
                 end
             end
             set a2_pe_i to a2_pe_i + 1
@@ -2533,9 +2519,25 @@ module crypto_argon2
         give back a2_ce_difference is 0
     end
 
-    to argon2_verify(password, encoded, secret, associated_data)
+    to argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost)
         try
+            if max_m_cost is nothing then
+                set max_m_cost to _a2_max_verify_memory_kib
+            end
+            if max_t_cost is nothing then
+                set max_t_cost to _a2_max_verify_time_cost
+            end
+            set a2_ve_cap_m to _a2_uint(max_m_cost, "verification memory ceiling", _a2_max_verify_memory_kib)
+            set a2_ve_cap_t to _a2_uint(max_t_cost, "verification time ceiling", _a2_max_verify_time_cost)
             set a2_ve_parsed to _a2_parse_encoded(encoded)
+            // Refuse attacker-controlled work above the caller's verification
+            // budget before touching the block-filling loop.
+            if a2_ve_parsed.m_cost > a2_ve_cap_m then
+                give back no
+            end
+            if a2_ve_parsed.t_cost > a2_ve_cap_t then
+                give back no
+            end
             set a2_ve_context to _a2_cost_params(password, a2_ve_parsed.salt, a2_ve_parsed.type, a2_ve_parsed.m_cost, a2_ve_parsed.t_cost, a2_ve_parsed.parallelism, length(a2_ve_parsed.tag), secret, associated_data)
             set a2_ve_tag to _a2_hash_raw_context(a2_ve_context)
             give back _a2_constant_eq(a2_ve_tag, a2_ve_parsed.tag)
@@ -2557,9 +2559,11 @@ module crypto_argon2
         set a2_en_t to _a2_uint(t_cost, "time cost", 4294967295)
         set a2_en_p to _a2_uint(parallelism, "parallelism", 16777215)
         set a2_en_valid to _a2_validate_result(a2_en_m, a2_en_t, a2_en_p, a2_en_salt, length(a2_en_tag), nothing, nothing)
+        if a2_en_valid.ok is not yes then
+            give back _a2_fail("bad_parameter", "encoded parameters are not valid")
+        end
         give back _a2_encode(a2_en_type, a2_en_m, a2_en_t, a2_en_p, a2_en_salt, a2_en_tag)
     end
 
     export argon2_hash, argon2_hash_raw, argon2_hash_record, argon2id_hash, argon2id_hash_raw, argon2i_hash, argon2i_hash_raw, argon2d_hash, argon2d_hash_raw, argon2_verify, argon2_decode, argon2_encode, argon2_params_validate
-    export _a2_add3, _a2_add64, _a2_mul32, _a2_blamka, _a2_xor32, _a2_xor64, _a2_rotr64, _a2_g, _a2_read64le, _a2_xor_blocks, _a2_block_to_bytes, _a2_b2_hash, _a2_b2_long, _a2_fill_block, _a2_cost_params, _a2_h0, _a2_fill_memory
 end

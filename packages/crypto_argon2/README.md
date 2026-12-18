@@ -49,12 +49,14 @@ set encoded to A.argon2id_hash("password", "saltsalt", 32, 3, 1, 32)
 
 Return the raw tag as a list of bytes from `0` to `255`.
 
-### `argon2_verify(password, encoded, secret, associated_data)`
+### `argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost)`
 
 Recomputes the tag from a PHC-encoded hash and compares it with the encoded tag
 in constant time. Returns `yes` when the password matches and `no` for a wrong
 password or any malformed or invalid encoded hash. It never panics on malformed
-input.
+input. The optional `max_m_cost` and `max_t_cost` arguments bound the
+verification work before hashing; they default to the package limits of 4096 KiB
+and 64 iterations, and values above those limits are rejected.
 
 ```redblue
 expect A.argon2_verify("password", encoded) to be yes
