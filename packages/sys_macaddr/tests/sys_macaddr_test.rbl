@@ -64,6 +64,11 @@ test "multicast and local bits follow the first octet"
     expect M.is_local("021A2B3C4D5E") to be yes
     expect M.is_local("not-a-mac") to be no
     expect M.is_multicast(nothing) to be no
+    expect M.is_multicast("ff:ff:ff:ff:ff:ff:ff:ff") to be yes
+    expect M.is_multicast([1, 0, 94, 0, 0, 1]) to be yes
+    expect M.is_multicast("02:1a:2b:3c:4d:5e") to be no
+    expect M.is_multicast([]) to be no
+    expect M.is_multicast(42) to be no
 end
 
 test "zero and broadcast boundary addresses are recognized"

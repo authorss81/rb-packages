@@ -3,23 +3,105 @@ module sys_macaddr
     set _sm_colon to ":"
     set _sm_hyphen to "-"
     set _sm_dot to "."
+    // Longest valid notation is an eight-octet colon-separated address
+    // (8 * 2 hex digits + 7 separators = 23 characters), so any longer text
+    // can be rejected in O(1) before scanning or splitting the input.
+    constant _SM_MAX_TEXT_LENGTH to 23
+    // Error details embed at most this many input characters and bytes, so an
+    // oversized value is truncated before it is converted to bytes.
+    constant _SM_MAX_ESCAPE_CHARS to 80
+    constant _SM_MAX_ESCAPE_BYTES to 80
+    constant _SM_MAX_DECIMAL_TEXT to 48
+    constant _SM_MAX_DECIMAL_DIGITS to 38
+    set _sm_zero_decimal to decimal.from_text("0")
+    set _sm_255_decimal to decimal.from_text("255")
 
     to _sm_fail(code, detail)
-        assert(no, "sys_macaddr: " + code + ": " + detail)
-        give back nothing
+        set sm_fail_message to "sys_macaddr: " + code + ": " + detail
+        // The rejection path must never return to its caller. Assertions raise
+        // the structured message, and the surrounding loop re-raises instead of
+        // falling through if a runtime ever ignored an assertion. There is no
+        // reachable normal return, so callers cannot continue on rejected input.
+        while yes
+            assert(no, sm_fail_message)
+        end
+    end
+
+    to _sm_fail_closed()
+        // Kept as the explicit fail-closed primitive for direct probing. It is
+        // non-returning for the same reason as _sm_fail: the loop can only exit
+        // by raising, never by giving a value back.
+        while yes
+            assert(no, "sys_macaddr: internal_error: fail-closed guard")
+        end
+    end
+
+    to _sm_escape(value)
+        if not is_text(value) then
+            give back "<non-text>"
+        end
+        // Bound the input before allocating its byte form. Direct helper calls
+        // can pass arbitrarily long text, so slicing first keeps the allocation
+        // proportional to the escape limit rather than to the input.
+        set sm_e_text to value
+        if length(sm_e_text) > _SM_MAX_ESCAPE_CHARS then
+            set sm_e_text to text.slice(sm_e_text, 0, _SM_MAX_ESCAPE_CHARS)
+        end
+        set sm_e_bytes to bytes.from_text(sm_e_text)
+        set sm_e_limit to length(sm_e_bytes)
+        if sm_e_limit > _SM_MAX_ESCAPE_BYTES then
+            set sm_e_limit to _SM_MAX_ESCAPE_BYTES
+        end
+        set sm_e_out to []
+        set sm_e_index to 0
+        while sm_e_index < sm_e_limit
+            set sm_e_byte to sm_e_bytes[sm_e_index]
+            if sm_e_byte >= 32 and sm_e_byte <= 126 and sm_e_byte is not 92 and sm_e_byte is not 34 then
+                set sm_e_out to push(sm_e_out, sm_e_byte)
+            else
+                set sm_e_high to math.floor(sm_e_byte / 16)
+                set sm_e_low to sm_e_byte % 16
+                set sm_e_out to push(sm_e_out, 92)
+                set sm_e_out to push(sm_e_out, 120)
+                if sm_e_high < 10 then
+                    set sm_e_out to push(sm_e_out, 48 + sm_e_high)
+                else
+                    set sm_e_out to push(sm_e_out, 87 + sm_e_high)
+                end
+                if sm_e_low < 10 then
+                    set sm_e_out to push(sm_e_out, 48 + sm_e_low)
+                else
+                    set sm_e_out to push(sm_e_out, 87 + sm_e_low)
+                end
+            end
+            set sm_e_index to sm_e_index + 1
+        end
+        give back bytes.text(sm_e_out)
     end
 
     to _sm_nibble(character)
+        if length(character) is not 1 then
+            _sm_fail("invalid_hex", "expected exactly one hexadecimal digit")
+        end
+        if not text.contains("0123456789abcdefABCDEF", character) then
+            _sm_fail("invalid_hex", "character \"" + _sm_escape(character) + "\" is not a hexadecimal digit")
+        end
         set sm_n_index to text.index_of(_sm_hex, text.lowercase(character))
         if sm_n_index is nothing then
-            _sm_fail("invalid_hex", "character \"" + character + "\" is not a hexadecimal digit")
+            _sm_fail("invalid_hex", "character \"" + _sm_escape(character) + "\" is not a hexadecimal digit")
+        end
+        if not is_number(sm_n_index) then
+            _sm_fail("internal_error", "hexadecimal digit lookup produced an invalid value")
+        end
+        if sm_n_index < 0 or sm_n_index > 15 then
+            _sm_fail("internal_error", "hexadecimal digit lookup produced an invalid value")
         end
         give back sm_n_index
     end
 
     to _sm_pair_value(pair)
         if length(pair) is not 2 then
-            _sm_fail("invalid_group", "octet \"" + pair + "\" must contain exactly two hexadecimal digits")
+            _sm_fail("invalid_group", "octet \"" + _sm_escape(pair) + "\" must contain exactly two hexadecimal digits")
         end
         set sm_pv_high to _sm_nibble(text.slice(pair, 0, 1))
         set sm_pv_low to _sm_nibble(text.slice(pair, 1, 1))
@@ -51,35 +133,33 @@ module sys_macaddr
     end
 
     to _sm_parts_from_groups(groups, separator)
+        set sm_pg_group_count to length(groups)
+        if sm_pg_group_count < 1 then
+            _sm_fail("invalid_group", "separated address must contain at least one group")
+        end
         set sm_pg_group_length to length(groups[0])
         if sm_pg_group_length is not 2 and sm_pg_group_length is not 4 then
             _sm_fail("invalid_group", "each separated group must contain two or four hexadecimal digits")
         end
+        if separator is not _sm_dot and sm_pg_group_length is not 2 then
+            _sm_fail("invalid_group", separator + "-separated addresses must use two hexadecimal digits per group")
+        end
+        set sm_pg_octets to sm_pg_group_count * sm_pg_group_length / 2
+        if sm_pg_group_length is 2 then
+            if sm_pg_group_count is not 6 and sm_pg_group_count is not 8 then
+                _sm_fail("invalid_length", "expected 6 or 8 octets, got " + to_text(sm_pg_octets))
+            end
+        else
+            if sm_pg_group_count is not 3 and sm_pg_group_count is not 4 then
+                _sm_fail("invalid_length", "expected 6 or 8 octets, got " + to_text(sm_pg_octets))
+            end
+        end
         set sm_pg_index to 0
-        while sm_pg_index < length(groups)
+        while sm_pg_index < sm_pg_group_count
             if length(groups[sm_pg_index]) is not sm_pg_group_length then
                 _sm_fail("invalid_group", "separated groups must all have the same length")
             end
             set sm_pg_index to sm_pg_index + 1
-        end
-        set sm_pg_octets to length(groups) * sm_pg_group_length / 2
-        if separator is _sm_dot then
-            if sm_pg_group_length is 2 then
-                if sm_pg_octets is not 6 and sm_pg_octets is not 8 then
-                    _sm_fail("invalid_length", "expected 6 or 8 octets, got " + to_text(sm_pg_octets))
-                end
-            else
-                if (length(groups) is not 3) and (length(groups) is not 4) then
-                    _sm_fail("invalid_length", "expected 6 or 8 octets, got " + to_text(sm_pg_octets))
-                end
-            end
-        else
-            if sm_pg_group_length is not 2 then
-                _sm_fail("invalid_group", separator + "-separated addresses must use two hexadecimal digits per group")
-            end
-            if sm_pg_octets is not 6 and sm_pg_octets is not 8 then
-                _sm_fail("invalid_length", "expected 6 or 8 octets, got " + to_text(sm_pg_octets))
-            end
         end
         set sm_pg_parts to []
         for each sm_pg_group in groups
@@ -116,6 +196,9 @@ module sys_macaddr
         if length(value) is 0 then
             _sm_fail("empty_input", label + " must not be empty")
         end
+        if length(value) > _SM_MAX_TEXT_LENGTH then
+            _sm_fail("invalid_length", _sm_length_detail(label, length(value)))
+        end
         set sm_c_separator to _sm_separator(value)
         set sm_c_parts to nothing
         if sm_c_separator is "" then
@@ -123,7 +206,119 @@ module sys_macaddr
         else
             set sm_c_parts to _sm_parts_from_groups(text.split(value, sm_c_separator), sm_c_separator)
         end
-        give back text.join(sm_c_parts, _sm_colon)
+        // Post-condition guard: never return a non-canonical value even if a
+        // helper path were altered or a failure primitive unexpectedly returned.
+        if length(sm_c_parts) is not 6 and length(sm_c_parts) is not 8 then
+            _sm_fail("internal_error", "canonical parser produced an invalid octet count")
+        end
+        set sm_c_result to text.join(sm_c_parts, _sm_colon)
+        if length(sm_c_result) is not 17 and length(sm_c_result) is not 23 then
+            _sm_fail("internal_error", "canonical parser produced an invalid canonical length")
+        end
+        give back sm_c_result
+    end
+
+    to _sm_length_detail(label, actual)
+        if actual > _SM_MAX_TEXT_LENGTH then
+            give back label + " must be at most " + to_text(_SM_MAX_TEXT_LENGTH) + " characters, got " + to_text(actual)
+        end
+        give back label + " has an invalid length of " + to_text(actual)
+    end
+
+    // Returns the exact decimal text, or nothing when the value is not a
+    // finite, plain-decimal representation with a bounded number of digits.
+    // Exponent forms and non-finite values are rejected without conversion.
+    to _sm_decimal_text(value)
+        set sm_dt_text to nothing
+        try
+            set sm_dt_text to decimal.to_text(value)
+        catch sm_dt_problem
+            give back nothing
+        end
+        if not is_text(sm_dt_text) then
+            give back nothing
+        end
+        set sm_dt_length to length(sm_dt_text)
+        if sm_dt_length < 1 or sm_dt_length > _SM_MAX_DECIMAL_TEXT then
+            give back nothing
+        end
+        set sm_dt_index to 0
+        set sm_dt_digits to 0
+        set sm_dt_dots to 0
+        set sm_dt_signs to 0
+        while sm_dt_index < sm_dt_length
+            set sm_dt_char to text.slice(sm_dt_text, sm_dt_index, 1)
+            if text.index_of("0123456789", sm_dt_char) is not nothing then
+                set sm_dt_digits to sm_dt_digits + 1
+            else if sm_dt_char is "." then
+                set sm_dt_dots to sm_dt_dots + 1
+            else if sm_dt_char is "-" and sm_dt_index is 0 then
+                set sm_dt_signs to sm_dt_signs + 1
+            else
+                give back nothing
+            end
+            set sm_dt_index to sm_dt_index + 1
+        end
+        if sm_dt_dots > 1 or sm_dt_signs > 1 or sm_dt_digits < 1 then
+            give back nothing
+        end
+        // Count only digits that carry magnitude. Leading integer zeros and
+        // trailing fractional zeros are insignificant, so an exact whole value
+        // such as 255.000...0 is not rejected because of textual zero padding.
+        set sm_dt_dot to text.index_of(sm_dt_text, ".")
+        set sm_dt_int_start to 0
+        if text.slice(sm_dt_text, 0, 1) is "-" then
+            set sm_dt_int_start to 1
+        end
+        set sm_dt_int_end to sm_dt_length
+        if sm_dt_dot is not nothing then
+            set sm_dt_int_end to sm_dt_dot
+        end
+        set sm_dt_scan to sm_dt_int_start
+        set sm_dt_strip to yes
+        while sm_dt_scan < sm_dt_int_end and sm_dt_strip is yes
+            if text.slice(sm_dt_text, sm_dt_scan, 1) is "0" then
+                set sm_dt_scan to sm_dt_scan + 1
+            else
+                set sm_dt_strip to no
+            end
+        end
+        set sm_dt_significant to sm_dt_int_end - sm_dt_scan
+        if sm_dt_dot is not nothing then
+            set sm_dt_frac_zeros to 0
+            set sm_dt_frac_scan to sm_dt_length - 1
+            while sm_dt_frac_scan > sm_dt_dot
+                if text.slice(sm_dt_text, sm_dt_frac_scan, 1) is "0" then
+                    set sm_dt_frac_zeros to sm_dt_frac_zeros + 1
+                    set sm_dt_frac_scan to sm_dt_frac_scan - 1
+                else
+                    set sm_dt_frac_scan to sm_dt_dot
+                end
+            end
+            set sm_dt_significant to sm_dt_significant + (sm_dt_length - (sm_dt_dot + 1) - sm_dt_frac_zeros)
+        end
+        if sm_dt_significant > _SM_MAX_DECIMAL_DIGITS then
+            give back nothing
+        end
+        give back sm_dt_text
+    end
+
+    // True only when the exact decimal text has no significant fractional
+    // digits. Rounding through a host float would accept values such as
+    // 255.000000000000000001, so the text form is checked digit by digit.
+    to _sm_decimal_is_whole(decimal_text)
+        set sm_dw_dot to text.index_of(decimal_text, ".")
+        if sm_dw_dot is nothing then
+            give back yes
+        end
+        set sm_dw_index to sm_dw_dot + 1
+        while sm_dw_index < length(decimal_text)
+            if text.slice(decimal_text, sm_dw_index, 1) is not "0" then
+                give back no
+            end
+            set sm_dw_index to sm_dw_index + 1
+        end
+        give back yes
     end
 
     to _sm_byte_value(value, index)
@@ -131,17 +326,27 @@ module sys_macaddr
             _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
         end
         if type_of(value) is "decimal" then
-            set sm_bv_ok to yes
-            set sm_bv_number to 0
-            try
-                set sm_bv_number to decimal.to_number(value)
-            catch sm_bv_problem
-                set sm_bv_ok to no
-            end
-            if sm_bv_ok is no then
+            set sm_bv_text to _sm_decimal_text(value)
+            if sm_bv_text is nothing then
                 _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
             end
-            set value to sm_bv_number
+            if value < _sm_zero_decimal or value > _sm_255_decimal then
+                _sm_fail("out_of_range", "octet " + to_text(index + 1) + " must be in the range 0 to 255")
+            end
+            if not _sm_decimal_is_whole(sm_bv_text) then
+                _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
+            end
+            set sm_bv_number to decimal.to_number(value)
+            if not is_number(sm_bv_number) then
+                _sm_fail("internal_error", "decimal octet conversion produced an invalid value")
+            end
+            if sm_bv_number < 0 or sm_bv_number > 255 then
+                _sm_fail("internal_error", "decimal octet conversion produced an invalid value")
+            end
+            if sm_bv_number is not math.floor(sm_bv_number) then
+                _sm_fail("internal_error", "decimal octet conversion produced an invalid value")
+            end
+            give back sm_bv_number
         end
         if not is_number(value) then
             _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
@@ -149,16 +354,16 @@ module sys_macaddr
         if value is not value then
             _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
         end
-        if value - value is not 0 then
-            _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
+        if value < 0 or value > 255 then
+            _sm_fail("out_of_range", "octet " + to_text(index + 1) + " must be in the range 0 to 255")
         end
         if value is not math.floor(value) then
             _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
         end
-        if value < 0 or value > 255 then
-            _sm_fail("out_of_range", "octet " + to_text(index + 1) + " must be in the range 0 to 255")
+        if value is 0 then
+            give back 0
         end
-        give back value
+        give back math.floor(value)
     end
 
     to _sm_canonical_from_bytes(values, label)
@@ -176,6 +381,9 @@ module sys_macaddr
             set sm_cb_parts to push(sm_cb_parts, sm_cb_hex)
             set sm_cb_index to sm_cb_index + 1
         end
+        if length(sm_cb_parts) is not length(values) or (length(sm_cb_parts) is not 6 and length(sm_cb_parts) is not 8) then
+            _sm_fail("internal_error", "byte conversion produced an invalid octet count")
+        end
         give back text.join(sm_cb_parts, _sm_colon)
     end
 
@@ -189,9 +397,19 @@ module sys_macaddr
             _sm_fail("invalid_type", label + " must be text or a list of octets")
         end
         set sm_tb_parts to text.split(sm_tb_canonical, _sm_colon)
+        if length(sm_tb_parts) is not 6 and length(sm_tb_parts) is not 8 then
+            _sm_fail("internal_error", "byte conversion produced an invalid octet count")
+        end
         set sm_tb_bytes to []
         for each sm_tb_part in sm_tb_parts
-            set sm_tb_bytes to push(sm_tb_bytes, _sm_pair_value(sm_tb_part))
+            set sm_tb_part_value to _sm_pair_value(sm_tb_part)
+            if sm_tb_part_value < 0 or sm_tb_part_value > 255 then
+                _sm_fail("internal_error", "byte conversion produced an out-of-range octet")
+            end
+            set sm_tb_bytes to push(sm_tb_bytes, sm_tb_part_value)
+        end
+        if length(sm_tb_bytes) is not length(sm_tb_parts) then
+            _sm_fail("internal_error", "byte conversion produced an incomplete list")
         end
         give back sm_tb_bytes
     end
@@ -313,5 +531,34 @@ module sys_macaddr
         give back no
     end
 
-    export parse_mac, format_mac, is_multicast, is_local, is_unicast, normalize_mac, to_bytes, is_broadcast, is_zero, is_eui64, is_eui48
+    // Compares canonical octets rather than raw text, so differently formatted
+    // text and octet lists for the same address compare equal.
+    //
+    // SECURITY: this comparison is variable-time. It returns as soon as a byte
+    // differs (and immediately on a length mismatch), so it must only be used
+    // for public MAC/EUI identifiers. Do not use it to compare secrets,
+    // authentication tokens, or other confidential values.
+    to equal(left, right)
+        set sm_eq_left to _sm_try_bytes(left)
+        if sm_eq_left is nothing then
+            give back no
+        end
+        set sm_eq_right to _sm_try_bytes(right)
+        if sm_eq_right is nothing then
+            give back no
+        end
+        if length(sm_eq_left) is not length(sm_eq_right) then
+            give back no
+        end
+        set sm_eq_index to 0
+        while sm_eq_index < length(sm_eq_left)
+            if sm_eq_left[sm_eq_index] is not sm_eq_right[sm_eq_index] then
+                give back no
+            end
+            set sm_eq_index to sm_eq_index + 1
+        end
+        give back yes
+    end
+
+    export parse_mac, format_mac, is_multicast, is_local, is_unicast, normalize_mac, to_bytes, is_broadcast, is_zero, is_eui64, is_eui48, equal
 end

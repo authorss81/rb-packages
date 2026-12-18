@@ -76,6 +76,18 @@ expect M.is_local("00:00:00:00:00:00") to be no
   all-ones equivalent.
 - `is_zero(value)` recognizes all-zero addresses.
 - `is_eui48(value)` and `is_eui64(value)` report the parsed width.
+- `equal(left, right)` compares canonical octets rather than raw text, so
+  differently formatted text or octet lists for the same address compare
+  equal. It returns `no` for malformed inputs and never raises.
+
+```redblue
+expect M.equal("00-1A-2B-3C-4D-5E", "001a.2b3c.4d5e") to be yes
+expect M.equal([0, 26, 43, 60, 77, 94], "00:1a:2b:3c:4d:5e") to be yes
+```
+
+`equal` is a variable-time comparison and is intended only for public MAC/EUI
+identifiers. Do not use it for secrets, tokens, or authentication values; use a
+constant-time comparison from a dedicated crypto package instead.
 
 ## Errors
 
@@ -95,6 +107,18 @@ Surrounding whitespace, mixed separators, wrong octet counts, non-hexadecimal
 nibbles, inconsistent group lengths, non-integer bytes, booleans, and values
 outside `0..255` are rejected. Non-throwing classifiers return `no` for
 malformed input.
+
+Text inputs longer than the maximum supported notation (23 characters) are
+rejected with `invalid_length` in constant time before any separator scan or
+split, so megabyte-scale inputs cannot stall parsing. User-controlled fragments
+echoed in error messages are escaped as printable `\xNN` sequences and
+truncated to a bounded prefix before byte allocation, preventing raw
+control-character injection into logs. Decimal octets are validated from their
+exact decimal text rather than a rounded host float, so high-precision values
+such as `255.000000000000000001` are rejected instead of silently accepted.
+Rejection paths use a fail-closed runtime primitive that stays non-returning
+even when assertion checks are disabled, and internal conversion helpers
+enforce post-condition guards on octet counts and ranges.
 
 ## Verification
 
