@@ -25,12 +25,22 @@ validation, overflow guards, and a non-throwing result companion.
   primitive; Salsa20/8, BlockMix, ROMix, byte/word conversion, and all
   memory-hard mixing are implemented in pure Redblue.
 - Bounds: `N * r * 128 <= 16 MiB`, `p * r * 128 <= 16 MiB`,
-  `N * r * p <= 65,536`, and output `<= 1 MiB`.
+  `N * r * p <= 65,536`, output `<= 1 MiB`, first PBKDF2 byte work
+  `salt_bytes * (4 * p * r) <= 131,072`, final PBKDF2 byte work
+  `(p * r * 128) * ceil(output_length / 32) <= 131,072`, and PBKDF2 byte work
+  `salt_bytes * ceil(output_length / 32) * iterations <= 131,072` alongside
+  the corresponding block/iteration cap. `scrypt_params_validate` accepts an
+  optional `salt_len`; omitting it budgets the 1,024-byte maximum salt so
+  validated parameters always derive with any valid salt.
+- Composition regression tests cover max `p * r` with max output length,
+  large derived salts with large outputs, and byte-XOR length/type mismatches.
 - XOR mixing uses fixed-count integer arithmetic rather than secret-indexed
   lookup tables; remaining interpreter/ROMix timing considerations are
   documented in the package README.
-- `scrypt_kdf_result` pre-validates password and salt conversion so malformed
-  data returns `bad_input`, while internal derivation failures are reported as
+- `scrypt_kdf` and `scrypt_kdf_result` share the `bad_input` taxonomy for
+  malformed password and salt data; typed derivation failures raised internally
+  are propagated by `scrypt_kdf_result` as their original `kind`/`error_code`
+  (for example `work_limit`), with only unexpected failures reported as
   `internal_error`.
 
 ## Tests

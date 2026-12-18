@@ -235,7 +235,8 @@ test "scrypt_derive rejects invalid parameters and matches kdf over byte inputs"
     import crypto_scrypt to S
     set password to [0, 255, 128, 1]
     set salt to [255, 0, 1, 128]
-    expect hex.encode(S.scrypt_derive(password, salt, 8, 2, 1, 24)) to be hex.encode(S.scrypt_kdf(password, salt, 8, 2, 1, 24))
+    expect hex.encode(S.scrypt_derive(password, salt, 8, 2, 1, 24)) to be "44622333811f0b625ff15ad3af3263ede34aef4294795939"
+    expect hex.encode(S.scrypt_kdf(password, salt, 8, 2, 1, 24)) to be "44622333811f0b625ff15ad3af3263ede34aef4294795939"
     set caught to no
     try
         S.scrypt_derive("password", "salt", 6, 1, 1, 16)
@@ -279,10 +280,11 @@ test "scrypt_params_validate enforces boundaries and negative r or p"
     expect S.scrypt_params_validate(4294967297, 1, 1, 16).error_code to be "n_overflow"
     expect S.scrypt_params_validate(262144, 1, 1, 16).error_code to be "memory_limit"
     expect S.scrypt_params_validate(131072, 1, 1, 16).ok to be no
-    expect S.scrypt_params_validate(131072, 1, 1, 16).error_code to be "work_limit"
-    expect S.scrypt_params_validate(65536, 1, 1, 16).ok to be yes
-    expect S.scrypt_params_validate(65536, 1, 1, 16).memory_bytes to be 8388608
-    expect S.scrypt_params_validate(65536, 1, 1, 16).work_factor to be 65536
+    expect S.scrypt_params_validate(131072, 1, 1, 16).error_code to be "memory_limit"
+    expect S.scrypt_params_validate(65536, 1, 1, 16).error_code to be "memory_limit"
+    expect S.scrypt_params_validate(32768, 1, 1, 16).ok to be yes
+    expect S.scrypt_params_validate(32768, 1, 1, 16).memory_bytes to be 4194304
+    expect S.scrypt_params_validate(32768, 1, 1, 16).work_factor to be 32768
     expect S.scrypt_params_validate(16, 131073, 1, 16).error_code to be "size_overflow"
     expect S.scrypt_params_validate(16, 1, 131073, 16).error_code to be "size_overflow"
 end
@@ -353,6 +355,36 @@ test "scrypt_blockmix rejects non-list input and invalid r values"
         S.scrypt_blockmix([0, 1, 2], 1.5)
     catch problem
         set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_blockmix([0, 1, 2], "1")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_blockmix([0, 1, 2], nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_blockmix([0, 1, 2], 131073)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "size_overflow") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_blockmix([0, 1, 2], 1000000000)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "size_overflow") to be yes
     end
     expect caught to be yes
 end

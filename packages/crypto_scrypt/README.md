@@ -28,7 +28,8 @@ whole-number byte values from `0` to `255`. Each password and salt is capped
 at 1,024 bytes; larger inputs are rejected with `input_too_large` before any
 derivation work. Empty passwords are valid when the salt is valid, and empty
 salts are accepted for compatibility with RFC 7914 vector 1. Caller-provided
-lists are not mutated.
+lists are not mutated. Malformed password and salt inputs use the same
+`bad_input` taxonomy across both `scrypt_kdf` and `scrypt_kdf_result`.
 
 ## Key derivation
 
@@ -62,12 +63,13 @@ is reported distinctly as `kind: "internal_error"` with
 
 ## Parameter validation
 
-### `scrypt_params_validate(N, r, p, dk_len)`
+### `scrypt_params_validate(N, r, p, dk_len, salt_len?)`
 
-Validates parameters without deriving a key. On success it returns a record
-with `ok`, `valid`, `n`, `N`, `r`, `p`, `dk_len`, `dklen`, `output_length`,
-`block_bytes`, `block_size`, `memory_bytes`, `memory_size`, `b_bytes`, and
-`work_bytes`.
+Validates parameters without deriving a key. The optional `salt_len` lets callers budget the exact password-salt byte length for the first PBKDF2 call; when omitted it defaults conservatively to the 1,024-byte maximum salt length so every `ok: yes` validation result derives with any valid salt. Invalid `salt_len` values return `bad_parameter` or `input_too_large`. On success it returns a record
+with `ok`, `valid`, `weak`, `n`, `N`, `r`, `p`, `dk_len`, `dklen`,
+`output_length`, `salt_length`, `salt_assumed`, `block_bytes`, `block_size`,
+`memory_bytes`, `memory_size`, `v_words`, `b_bytes`, `work_bytes`, and
+`work_factor`.
 
 On failure it returns `ok: no`, `valid: no`, and a typed `error_code`/`kind`:
 
@@ -79,8 +81,21 @@ On failure it returns `ok: no`, `valid: no`, and a typed `error_code`/`kind`:
 - `size_overflow` when `r` or `p` would make size arithmetic unsafe;
 - `memory_limit` when `N * r * 128` exceeds the memory ceiling;
 - `parallelism_limit` when `p * r * 128` exceeds the input buffer ceiling;
-- `work_limit` when `N * r * p` exceeds the work-factor ceiling;
-- `output_overflow` when `dk_len` exceeds the output ceiling.
+- `work_limit` when `N * r * p`, the first PBKDF2 output blocks, the salt length times first PBKDF2 blocks, the final derived-salt byte work, or the final PBKDF2 work exceeds budget;
+- `output_overflow` when `dk_len` exceeds the output ceiling;
+- `weak_parameters` when an explicit `min_work_factor` rejects `N*r*p`.
+
+An optional sixth argument `min_work_factor` rejects weak parameter sets with
+`weak_parameters`; the helper `scrypt_recommended_params()` returns a profile
+with `N=8192, r=4, p=1, dk_len=32` and `min_work_factor=32768`. Successful
+result records also carry a `weak` flag so callers can detect low-work
+parameters without passing a guard.
+
+```redblue
+set profile to S.scrypt_recommended_params()
+set checked to S.scrypt_params_validate(profile.N, profile.r, profile.p, profile.dk_len, nothing, profile.min_work_factor)
+expect checked.weak to be no
+```
 
 ```redblue
 set good to S.scrypt_params_validate(1024, 8, 16, 64)
@@ -107,18 +122,65 @@ Runs BlockMix over `2*r` 64-byte blocks. `input` may be `128*r` bytes or `32*r`
 Runs ROMix with `N` iterations and `r` blocks per iteration. `input` may be
 `128*r` bytes or `32*r` 32-bit words; the result uses the same representation
 as the input. The memory-size and power-of-two checks are applied before the
-`V` array is allocated.
+`V` array is allocated. Both mixing helpers report `bad_type` for non-lists or
+invalid element types at the expected length, and `bad_length` for lists whose
+length does not match `128*r` bytes or `32*r` words.
+
+## Verification and PHC strings
+
+### `scrypt_equal_bytes(left, right)`
+
+Compares two valid, equal-length byte lists without early exit on the byte
+values and returns `yes` when they match, otherwise `no`. Type errors,
+non-byte elements, and length mismatches return `no` through separate
+branches, so the constant-flow comparison applies only to fixed-length byte
+lists, not across differing lengths or invalid types.
+
+### `scrypt_verify(password, salt, N, r, p, expected, min_work_factor?)`
+
+Derives a key with `expected`'s length and compares it with `scrypt_equal_bytes`.
+Returns `yes` or `no`. Non-list, empty, oversized (above the 1 MiB output
+ceiling), non-byte, invalid-parameter, or weak-parameter inputs return `no`,
+matching `scrypt_verify_phc` so verification never throws on rejected
+parameters.
+
+### `scrypt_encode_phc(password, salt, N, r, p, dk_len, min_work_factor?)`
+
+Returns a PHC-style `$scrypt$ln=...,r=...,p=...$<salt>$<hash>` string using
+unpadded standard base64 for the salt and derived key.
+
+### `scrypt_decode_phc(value)`
+
+Parses a PHC scrypt string into a record with `ok`, `n`, `N`, `ln`, `r`, `p`,
+`dk_len`, `salt`, and `hash`. Only the canonical ordered `ln=...,r=...,p=...`
+form with unsigned decimal values without leading zeros is accepted. Parameter
+ranges, decoded size estimates, and PBKDF2 work budgets are validated from the
+field lengths before either base64 field is decoded, and malformed `$`/`,`
+fields are rejected with bounded scans. Malformed strings return `ok: no` with
+`bad_format`, `bad_type`, `n_overflow`, or `output_too_short`.
+
+### `scrypt_verify_phc(password, value, min_work_factor?)`
+
+Decodes a PHC scrypt string and verifies `password` against its stored hash in
+constant time via `scrypt_equal_bytes`. Returns `yes` or `no`; malformed or
+rejected strings return `no`.
 
 ## Bounds
 
 Pure Redblue lists make large memory-hard buffers expensive, so the package
-rejects configurations above 16 MiB for `N * r * 128`, above 16 MiB for
-`p * r * 128`, and above 65,536 for the work factor `N * r * p`. Derived output
-is limited to 1 MiB per call, and password and salt inputs are each limited to
-1,024 bytes. Those caps apply to caller-provided password and salt inputs;
-the internal PBKDF2 call that consumes the derived mixed salt is separately
-bounded by the internal byte ceiling, so valid parameters with
-`p * r * 128 > 1024` still derive correctly. These limits are checked before allocation or key stretching so
+rejects configurations above 4 MiB for `N * r * 128` (recalibrated for
+boxed-list `V` allocation, capping `v_words` at 1,048,576 words), above 16 MiB
+for `p * r * 128`, and above 65,536 for the work factor `N * r * p`. Derived
+output is limited to 1 MiB per call, and password and salt inputs are each
+limited to 1,024 bytes. The first PBKDF2 byte-work budget requires
+`salt_bytes * (4 * p * r) <= 131,072`, the final PBKDF2 byte-work budget
+requires `(p * r * 128) * ceil(output_length / 32) <= 131,072`, and PBKDF2
+itself requires both `iterations * ceil(output_length / 32) <= 131,072` and
+`salt_bytes * ceil(output_length / 32) * iterations <= 131,072`. These caps
+apply to caller-provided password and salt inputs; the internal PBKDF2 call
+that consumes the derived mixed salt is separately bounded by the internal
+byte ceiling, so valid combinations with `p * r * 128 > 1024` still derive
+correctly when the byte-work budget permits. These limits are checked before allocation or key stretching so
 oversized requests return typed errors rather than attempting an unsafe
 allocation or burning through the interpreter step budget. PBKDF2 derives the
 HMAC inner and outer pads once per call rather than rehashing the key on every
@@ -155,8 +217,8 @@ The test suite covers:
   independent reference results;
 - multi-byte UTF-8, non-BMP, embedded-NUL, and high-byte password/salt inputs;
 - word-list and byte-list primitive inputs for BlockMix and ROMix;
-- work-factor budget rejection and malformed password/salt error separation in
-  `scrypt_kdf_result`;
+- work-factor budget rejection, memory cap recalibration, minimum-work guard,
+  PHC encode/decode/verify round-trips, and constant-time equality checks;
 - power-of-two rejection, type errors, zero and negative sizes, overflow
   guards, memory and output ceilings, and catchable failure paths;
 - direct Salsa20/8, BlockMix, and ROMix vectors;
