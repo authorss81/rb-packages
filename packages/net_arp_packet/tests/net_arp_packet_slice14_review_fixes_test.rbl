@@ -126,8 +126,9 @@ test "slice14 expected-checksum explicit ARP format validates structure"
     end
     set t_expected to 65535 - t_sum
     expect net_arp_packet.checksum_valid(trailing, t_expected, "arp") to be no
-    // Auto format with an expected operand stays a generic checksum operand.
-    expect net_arp_packet.checksum_valid(trailing, t_expected) to be yes
+    // Auto format with an expected operand must also reject structurally
+    // invalid ARP bytes rather than treating them as a generic checksum block.
+    expect net_arp_packet.checksum_valid(trailing, t_expected) to be no
 end
 
 test "slice14 record-form build_ethernet rejects explicit nothing fields"
