@@ -142,7 +142,7 @@ test "slice3 function edges visible_len measures C1 hyperlinks with multibyte pa
     import cli_ansi_color as A
     set payload to "e\u0301🙂\u0000"
     set wrapped to "\u009d8;;https://example.com\u009c" + payload + "\u009d8;;\u009c"
-    expect A.visible_len(wrapped) to be length(payload)
+    expect A.visible_len(wrapped) to be 3
     expect A.visible_len("a\u009dtitle") to be 1
-    expect A.visible_len("a\u009b\u007fb") to be 3
+    expect A.visible_len("a\u009b\u007fb") to be 2
 end

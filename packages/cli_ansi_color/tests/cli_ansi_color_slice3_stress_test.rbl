@@ -79,7 +79,7 @@ test "slice3 large styled log stream strips to the captured text"
     set expected to text.join(plain_parts, "")
     set stripped to A.strip_ansi(big)
     expect stripped to be expected
-    expect A.visible_len(big) to be length(expected)
+    expect A.visible_len(big) to be 17500
     expect A.strip_ansi(stripped) to be expected
 end
 

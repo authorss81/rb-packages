@@ -8,7 +8,7 @@ test "slice3 final contract colorize keeps RGB precedence over malformed hex and
     set wrapped to A.colorize(payload, "cyan")
     expect wrapped to be esc + "[36m" + payload + reset
     expect A.strip_ansi(wrapped) to be payload
-    expect A.visible_len(wrapped) to be length(payload)
+    expect A.visible_len(wrapped) to be 6
 end
 
 test "slice3 final contract strip_ansi handles repeated ESC and aborted charset intermediates"
@@ -50,7 +50,7 @@ test "slice3 final contract style_bold preserves NUL CRLF DEL and astral unicode
     set wrapped to A.style_bold(payload)
     expect wrapped to be esc + "[1m" + payload + reset
     expect A.strip_ansi(wrapped) to be payload
-    expect A.visible_len(wrapped) to be length(payload)
+    expect A.visible_len(wrapped) to be 5
 end
 
 test "slice3 final contract bold matches style_bold across control and newline payloads"
@@ -124,9 +124,9 @@ test "slice3 final contract visible_len handles CRLF and lone C1 controls precis
     import cli_ansi_color as A
     set esc to "\u001b"
     set sample to "\r\n\u0000\u007f" + "\u009c" + "\u009b31mX" + esc + "]0;t\u0007"
-    expect A.visible_len(sample) to be 5
+    expect A.visible_len(sample) to be 1
     expect A.visible_len("\u009c") to be 0
-    expect A.visible_len("a\u0018b\u001ab") to be 5
+    expect A.visible_len("a\u0018b\u001ab") to be 3
     set caught to no
     try
         A.visible_len(["\u001b[31mx"])

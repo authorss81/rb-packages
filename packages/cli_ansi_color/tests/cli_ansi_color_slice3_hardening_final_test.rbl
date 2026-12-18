@@ -159,8 +159,8 @@ test "slice3 final pass visible_len counts combining marks and aborted controls"
     set esc to "\u001b"
     expect A.visible_len("") to be 0
     expect A.visible_len(esc + "[31m" + esc + "[0m") to be 0
-    expect A.visible_len("\u0301\u0302") to be 2
+    expect A.visible_len("\u0301\u0302") to be 0
     expect A.visible_len("A" + esc + "\u00e9B") to be 3
-    expect A.visible_len("A\u009b31\u007fmB") to be 4
+    expect A.visible_len("A\u009b31\u007fmB") to be 3
     expect A.visible_len("A" + esc + "] " + esc + "\\B") to be 2
 end

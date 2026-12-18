@@ -176,13 +176,13 @@ test "strip_ansi tolerates malformed and trailing escapes"
     expect A.strip_ansi(esc + "]unterminated") to be ""
 end
 
-test "visible_len counts characters rather than escape bytes"
+test "visible_len counts terminal columns rather than escape bytes"
     import cli_ansi_color as A
     set esc to "\u001b"
     expect A.visible_len("hello") to be 5
     expect A.visible_len(esc + "[31mhello" + esc + "[0m") to be 5
     expect A.visible_len("café") to be 4
-    expect A.visible_len(A.style_bold("世界")) to be 2
+    expect A.visible_len(A.style_bold("世界")) to be 4
     expect A.visible_len(A.colorize("", "red")) to be 0
 end
 
@@ -828,14 +828,14 @@ test "strip_ansi preserves controls unicode and is idempotent"
     expect A.strip_ansi(link) to be "链接"
 end
 
-test "visible_len counts code points and ignores only escape bytes"
+test "visible_len measures display width and ignores only escape bytes"
     import cli_ansi_color as A
     set esc to "\u001b"
     expect A.visible_len("") to be 0
-    expect A.visible_len("\n\t") to be 2
-    expect A.visible_len("e\u0301") to be 2
-    expect A.visible_len("🙂🙂") to be 2
-    expect A.visible_len(esc + "[31m🙂" + esc + "[0m") to be 1
+    expect A.visible_len("\n\t") to be 0
+    expect A.visible_len("e\u0301") to be 1
+    expect A.visible_len("🙂🙂") to be 4
+    expect A.visible_len(esc + "[31m🙂" + esc + "[0m") to be 2
 end
 
 test "supports_color normalises whitespace and safe force switches"
@@ -941,7 +941,7 @@ test "large repeated styled and malformed inputs strip cleanly"
         set index to index + 1
     end
     expect A.strip_ansi(big) to be expected_big
-    expect A.visible_len(big) to be length(expected_big)
+    expect A.visible_len(big) to be 1500
 
     set junk to ""
     set index to 0
@@ -1153,12 +1153,12 @@ test "strip_ansi keeps non-ST escapes inside control strings opaque"
     expect A.strip_ansi("a" + esc + "]title" + esc) to be "a"
 end
 
-test "visible_len counts code points across combining marks and emoji"
+test "visible_len measures display width across combining marks and emoji clusters"
     import cli_ansi_color as A
     set esc to "\u001b"
     set bel to "\u0007"
-    expect A.visible_len(esc + "[31me\u0301" + esc + "[0m") to be 2
-    expect A.visible_len("👨‍👩‍👧‍👦") to be 7
+    expect A.visible_len(esc + "[31me\u0301" + esc + "[0m") to be 1
+    expect A.visible_len("👨‍👩‍👧‍👦") to be 2
     expect A.visible_len("🇺🇸") to be 2
     expect A.visible_len("👍🏽") to be 2
     expect A.visible_len(esc + "]0;title" + bel) to be 0
@@ -1169,7 +1169,7 @@ test "strip_ansi keeps plain CAN SUB and NUL controls intact"
     import cli_ansi_color as A
     set sample to "a\u0000b\u0018c\u001ad\u007fe"
     expect A.strip_ansi(sample) to be sample
-    expect A.visible_len(sample) to be length(sample)
+    expect A.visible_len(sample) to be 5
 end
 
 test "strip_ansi crosses chunk boundaries without losing or duplicating bytes"
@@ -1225,7 +1225,7 @@ test "strip_ansi handles large mixed styled malformed and truncated inputs"
     set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
     expect length(big) > 250000 to be yes
     expect stripped to be expected
-    expect A.visible_len(big) to be length(expected)
+    expect A.visible_len(big) to be 25004
     expect A.strip_ansi(stripped) to be expected
     expect elapsed < 20 to be yes
 end

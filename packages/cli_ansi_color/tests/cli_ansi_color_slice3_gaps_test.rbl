@@ -65,7 +65,7 @@ test "slice3 gaps style_bold and bold preserve multiline payloads verbatim"
     expect A.style_bold(payload) to be esc + "[1m" + payload + reset
     expect A.bold(payload) to be esc + "[1m" + payload + reset
     expect A.strip_ansi(A.bold(payload)) to be payload
-    expect A.visible_len(A.bold(payload)) to be length(payload)
+    expect A.visible_len(A.bold(payload)) to be 22
 end
 
 test "slice3 gaps dim preserves payload and composes with reset"
@@ -124,9 +124,9 @@ end
 test "slice3 gaps visible_len counts controls that are not escapes"
     import cli_ansi_color as A
     set esc to "\u001b"
-    expect A.visible_len("a\u0000b") to be 3
-    expect A.visible_len("a\u0018b\u001ac") to be 5
+    expect A.visible_len("a\u0000b") to be 2
+    expect A.visible_len("a\u0018b\u001ac") to be 3
     expect A.visible_len("\u001b[2J\u001b[0m") to be 0
     expect A.visible_len("\u009b2J\u009b0m") to be 0
-    expect A.visible_len("\u001b[31m\n\t\u001b[0m") to be 2
+    expect A.visible_len("\u001b[31m\n\t\u001b[0m") to be 0
 end

@@ -280,7 +280,7 @@ test "slice3 visible_len and strip_ansi handle mixed unicode and controls"
     set esc to "\u001b"
     set textv to "a" + esc + "[31m" + "é" + esc + "[0m" + "界" + esc + "]0;t\u0007" + "🙂"
     expect A.strip_ansi(textv) to be "aé界🙂"
-    expect A.visible_len(textv) to be 4
+    expect A.visible_len(textv) to be 6
     // combining-free plain text
     expect A.visible_len("café") to be 4
     expect A.visible_len("") to be 0

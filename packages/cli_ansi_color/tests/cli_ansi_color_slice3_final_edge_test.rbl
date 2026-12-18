@@ -56,7 +56,7 @@ test "slice3 final DEL and non-C1 high bytes survive stripping"
     expect A.strip_ansi("a" + esc + "\u00ffb") to be "a\u00ffb"
     // A C1 lead byte followed by a non-C1 high byte is plain Latin-1 text.
     expect A.strip_ansi("a\u00bfb") to be "a\u00bfb"
-    expect A.visible_len("a" + esc + "\u007fb") to be 3
+    expect A.visible_len("a" + esc + "\u007fb") to be 2
 end
 
 test "slice3 final every Unicode separator normalises to an underscore"
@@ -101,7 +101,7 @@ test "slice3 final deterministic fuzz preserves stripping invariants"
         end
         set once to A.strip_ansi(sample)
         expect A.strip_ansi(once) to be once
-        expect A.visible_len(sample) to be length(once)
+        expect A.codepoint_len(sample) to be length(once)
         expect text.index_of(once, esc) to be nothing
         set code to 128
         while code <= 159

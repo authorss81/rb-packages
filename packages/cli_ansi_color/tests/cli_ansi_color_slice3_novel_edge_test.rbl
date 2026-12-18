@@ -161,7 +161,7 @@ test "slice3 novel visible_len handles lone ST C1-only and cancelled ESC samples
     set cancel to "\u0018"
     expect A.visible_len(esc + "\\") to be 0
     expect A.visible_len("\u009c") to be 0
-    expect A.visible_len("a" + esc + cancel + "b") to be 3
+    expect A.visible_len("a" + esc + cancel + "b") to be 2
     expect A.visible_len(esc + "]8;;url" + esc + "\\link" + esc + "]8;;" + esc + "\\") to be 4
     set caught to no
     try

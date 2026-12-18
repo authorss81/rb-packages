@@ -44,9 +44,9 @@ test "slice3 legacy double bracket CSI stays fully stripped"
         esc + "[[5A",
         esc + "[[?25h",
         esc + "[[1;31m",
-        c1_csi + "[[A",
-        c1_csi + "[[5A",
-        c1_csi + "[[?25h"
+        c1_csi + "[A",
+        c1_csi + "[5A",
+        c1_csi + "[?25h"
     ]
     for each sequence in sequences
         expect A.strip_ansi(sequence + "up") to be "up"

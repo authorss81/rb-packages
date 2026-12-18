@@ -97,7 +97,7 @@ Removes ANSI escape sequences from text. It handles SGR/CSI sequences, cursor
 and erase commands, OSC hyperlinks and titles terminated by ST or BEL, DCS and
 other string controls (including CAN/SUB cancellation), character-set
 designations, C1 CSI/OSC/SS3 forms, legacy Linux-console `ESC[[`/`CSI [`
-introducer prefixes, every CSI parameter/intermediate byte, every two-character
+introducer prefixes (at most one extra `[` is consumed), every CSI parameter/intermediate byte, every two-character
 ESC final byte, standalone C1 controls, adjacent escapes, malformed or trailing
 escapes, and CSI sequences aborted by an invalid control byte. Plain text,
 Unicode characters and standalone C0 controls are preserved. Stripping scans a
@@ -111,15 +111,26 @@ expect A.strip_ansi(coloured) to be "done"
 expect A.strip_ansi("\u001b]8;;https://example.com\u001b\\link\u001b]8;;\u001b\\") to be "link"
 ```
 
-### `visible_len(text)`
+### `visible_len(text)` and `codepoint_len(text)`
 
-Returns the number of visible characters after stripping escape sequences.
-Redblue `length` counts characters, so multibyte text is measured correctly.
+`visible_len` returns the terminal display width (columns) after stripping ANSI
+escape sequences. It follows Unicode East Asian Width: wide/fullwidth CJK
+scalars and emoji presentation glyphs occupy two columns, while combining
+marks, variation selectors, zero-width joiners/format controls and C0/C1
+control bytes (including tabs and newlines) occupy none. Grapheme clusters
+such as ZWJ emoji sequences, skin-tone modifiers, keycaps and regional-indicator
+flags are measured as a single glyph.
+
+`codepoint_len` is the raw Unicode code-point count after stripping escapes,
+for callers that need character counts rather than columns.
 
 ```redblue
 expect A.visible_len("\u001b[31mred\u001b[0m") to be 3
 expect A.visible_len("café") to be 4
-expect A.visible_len(A.style_bold("世界")) to be 2
+expect A.visible_len(A.style_bold("世界")) to be 4
+expect A.visible_len("e\u0301") to be 1
+expect A.visible_len("👨‍👩‍👧‍👦") to be 2
+expect A.codepoint_len(A.style_bold("世界")) to be 2
 ```
 
 ## Colour support detection
@@ -251,3 +262,12 @@ stripped, exercises intermediate and private forms, verifies aborted CSI
 sequences preserve their aborting control byte, runs a deterministic
 final-byte/tail matrix, and slides bracket-final sequences across a 250000-byte
 chunk boundary.
+
+`tests/cli_ansi_color_slice3_coverage_completion_test.rbl` adds a final
+coverage-completion edge/failure case for every exported function: linear-time
+handling of an adversarial separator pad in `colorize`, multi-bracket legacy
+CSI removal and missing-argument failures, bounded background-record nesting in
+`hex_to_ansi`, nested style composition for `style_bold`/`bold`/`dim`,
+negative-zero and equals-containing colour-support switches, mixed
+integral/float scalar RGB channels, reset bytes embedded in OSC payloads, and
+multi-bracket legacy CSI measurement in `visible_len`.

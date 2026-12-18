@@ -15,7 +15,7 @@ test "slice3 catalog preserves every standalone C0 control except ESC"
             set control to bytes_text([code])
             set sample to "a" + control + "b"
             expect A.strip_ansi(sample) to be sample
-            expect A.visible_len(sample) to be 3
+            expect A.visible_len(sample) to be 2
         end
         set code to code + 1
     end
@@ -97,7 +97,7 @@ test "slice3 catalog every palette index round-trips with a multibyte payload"
         set painted to A.colorize(payload, code)
         expect painted to be esc + "[38;5;" + to_text(code) + "m" + payload + reset
         expect A.strip_ansi(painted) to be payload
-        expect A.visible_len(painted) to be length(payload)
+        expect A.visible_len(painted) to be 11
         set code to code + 1
     end
 end

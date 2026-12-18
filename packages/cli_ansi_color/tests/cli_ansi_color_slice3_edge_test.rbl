@@ -256,7 +256,7 @@ test "slice3 strip_ansi preserves valid UTF-8 around removed C1 controls"
     expect A.strip_ansi("a¿b") to be "a¿b"
     expect A.strip_ansi("a\u0080b") to be "ab"
     expect A.strip_ansi("a\u00a0\u009b0mb") to be "a\u00a0b"
-    expect A.visible_len("café\u009b31m世界\u009b0m🙂") to be 7
+    expect A.visible_len("café\u009b31m世界\u009b0m🙂") to be 10
 end
 
 test "slice3 strip_ansi keeps consecutive malformed sequences idempotent"
@@ -303,10 +303,10 @@ test "slice3 visible_len counts new unicode and control samples"
     import cli_ansi_color as A
     set esc to "\u001b"
     expect A.visible_len("a\u00a0b") to be 3
-    expect A.visible_len("\u009b31m世界\u009b0m") to be 2
+    expect A.visible_len("\u009b31m世界\u009b0m") to be 4
     expect A.visible_len(esc + "NAbc") to be 3
     expect A.visible_len("\u0090data" + esc + "\\body") to be 4
-    expect A.visible_len("👨‍👩‍👧‍👦") to be 7
+    expect A.visible_len("👨‍👩‍👧‍👦") to be 2
     expect A.visible_len("🇺🇸") to be 2
 end
 

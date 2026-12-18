@@ -1,4 +1,4 @@
-test "scratch probe negative zero and duplicates"
+test "negative zero RGB channels and duplicate env keys keep deterministic precedence"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"

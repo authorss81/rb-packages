@@ -544,7 +544,7 @@ test "strip_ansi is idempotent across all escape families"
     for each sample in samples
         set once to A.strip_ansi(sample)
         expect A.strip_ansi(once) to be once
-        expect A.visible_len(sample) to be length(once)
+        expect A.codepoint_len(sample) to be length(once)
     end
 end
 
@@ -664,7 +664,7 @@ test "mixed real-world terminal output strips to visible text"
     set bel to "\u0007"
     set sample to esc + "[?25l" + esc + "[2J" + esc + "[H" + esc + "[1;32mOK" + esc + "[0m" + esc + "[K" + "\n" + esc + "]0;title" + bel + esc + "]8;;https://example.com" + esc + "\\" + "link" + esc + "]8;;" + esc + "\\" + "\u009b?25h" + " done"
     expect A.strip_ansi(sample) to be "OK\nlink done"
-    expect A.visible_len(sample) to be 12
+    expect A.visible_len(sample) to be 11
 end
 
 test "styled output always ends with a reset and strips cleanly"

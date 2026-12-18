@@ -12,7 +12,7 @@ test "slice3 remainder colorize preserves embedded controls and rejects padded u
     set payload to "a\u0000" + esc + "]0;title\u0007" + "\u009b2Jb"
     expect A.colorize(payload, "red") to be esc + "[31m" + payload + reset
     expect A.strip_ansi(A.colorize(payload, "red")) to be "a\u0000b"
-    expect A.visible_len(A.colorize(payload, "red")) to be 3
+    expect A.visible_len(A.colorize(payload, "red")) to be 2
     set caught to no
     try
         A.colorize("x", {hex: " abc "})
@@ -179,8 +179,8 @@ test "slice3 remainder visible_len handles truncated and compound controls"
     expect A.visible_len("\u009b") to be 0
     expect A.visible_len(esc + "[31") to be 0
     expect A.visible_len(esc + "]0;title") to be 0
-    expect A.visible_len("a" + esc + "[31" + nul + "b") to be 3
-    expect A.visible_len(A.colorize(nul + esc + "[31m" + "b", "red")) to be 2
+    expect A.visible_len("a" + esc + "[31" + nul + "b") to be 2
+    expect A.visible_len(A.colorize(nul + esc + "[31m" + "b", "red")) to be 1
     set caught to no
     try
         A.visible_len(yes)

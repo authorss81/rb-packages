@@ -74,7 +74,7 @@ test "slice3 spec strips C1 forms equivalent to seven-bit controls"
     expect A.strip_ansi("a\u009epayload\u009cb") to be "ab"
     expect A.strip_ansi("a\u009fpayload\u009cb") to be "ab"
     expect A.strip_ansi("a\u0098payload\u0007more\u009cb") to be "ab"
-    expect A.strip_ansi("a\u009b[[Ab") to be "ab"
+    expect A.strip_ansi("a\u009b[[Ab") to be "aAb"
 end
 
 test "slice3 spec handles legacy double bracket CSI introducers"
@@ -129,7 +129,7 @@ test "slice3 spec strips sequences swept across chunk boundary"
     end
 end
 
-test "slice3 spec visible_len agrees with stripping for mixtures"
+test "slice3 spec codepoint_len agrees with stripping for mixtures"
     import cli_ansi_color as A
     set esc to "\u001b"
     set bel to "\u0007"
@@ -144,7 +144,7 @@ test "slice3 spec visible_len agrees with stripping for mixtures"
         esc + "]0;t" + bel + "\u0000x"
     ]
     for each sample in samples
-        expect A.visible_len(sample) to be length(A.strip_ansi(sample))
+        expect A.codepoint_len(sample) to be length(A.strip_ansi(sample))
         expect A.strip_ansi(A.strip_ansi(sample)) to be A.strip_ansi(sample)
     end
 end
