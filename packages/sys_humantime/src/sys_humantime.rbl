@@ -5,9 +5,13 @@
 // fractional components, adjacent or space-separated components, and repeated
 // units. Every component and plain decimal second string is scaled with exact
 // integer/decimal digit arithmetic; a fraction that cannot land on a whole
-// nanosecond is rejected instead of rounded. Numeric seconds only allow the
-// rounding noise of an IEEE-754 double, capped at 2^-53 relative plus a
-// sub-attosecond absolute floor.
+// nanosecond is rejected instead of rounded. Text forms never tolerate a
+// nonzero residual. Numeric seconds are accepted only when the input double
+// round-trips exactly to the whole nanosecond value (no ULP tolerance window),
+// so fractional nanoseconds are never silently collapsed into a neighbor. The
+// seconds-form APIs likewise reject durations whose nanosecond value cannot be
+// represented distinctly as an IEEE-754 seconds double, preventing near-maximum
+// values from changing identity across parse_secs/duration_nanos.
 //
 // Redblue numbers are IEEE-754 doubles, so the exact whole-nanosecond range is
 // 0..9007199254740991 (2^53 - 1). Values outside that range, including values
@@ -18,7 +22,11 @@
 // folding are pinned to ASCII (with explicit µ/μ/Μ aliases), text slicing is
 // codepoint-safe, and every validation failure is an immediate typed raise so
 // malformed input can never fall through to a unit fallback or non-advancing
-// parse loop.
+// parse loop. Finiteness is checked with non-throwing comparisons (NaN
+// self-inequality plus explicit finite bounds), never non-finite arithmetic,
+// and runtime arithmetic traps are translated to typed sys_humantime errors.
+// Hyphens inside a unit token are normalized, while a leading or numeric sign
+// hyphen reports the negative-duration error class.
 //
 // The grammar and unit semantics follow Go time.ParseDuration (BSD-3-Clause,
 // https://pkg.go.dev/time#ParseDuration), Rust humantime (MIT OR
@@ -27,14 +35,18 @@
 // implementation with no FFI or external processes.
 module sys_humantime
     constant HT_MAX_SAFE to 9007199254740991
+    constant HT_MAX_FINITE to 1.7976931348623157e308
+    // Exact double upper bound for numeric seconds: the nearest representable
+    // double to HT_MAX_SAFE / HT_NANOS_PER_SECOND. Values above this bound can
+    // only round to an unsafe integer nanosecond count and are rejected.
+    constant HT_MAX_SECONDS to 9007199.254740991
     constant HT_NANOS_PER_SECOND to 1000000000
     constant HT_MAX_TEXT_LENGTH to 4096
     constant HT_POW10 to [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
-    // Numeric seconds are IEEE-754 doubles. A numeric input can only be
-    // canonicalized within the rounding noise of the input itself plus the
-    // rounding of the multiplication by 1e9; anything wider would silently
-    // absorb fractional nanoseconds at large magnitudes.
-    constant HT_NUMERIC_TOLERANCE_ABSOLUTE to 0.000001
+    // Numeric seconds are IEEE-754 doubles. A numeric input is accepted only
+    // when the rounded whole-nanosecond count divided by 1e9 is the identical
+    // double value, so fractional nanoseconds are never silently collapsed.
+    // Text inputs use an exact zero residual instead.
     to _ht_fail(reason)
         assert(no, "sys_humantime: " + reason)
         give back nothing
@@ -130,17 +142,24 @@ module sys_humantime
         end
         give back text.slice(value, ht_at_start, ht_at_end - ht_at_start)
     end
+    // Non-throwing finiteness predicate. Self-inequality catches NaN without
+    // arithmetic, and explicit finite bounds catch +/-Infinity without
+    // evaluating `value - value`, which some runtimes trap on non-finite
+    // operands. Runtime errors from the comparisons are translated to `no` so
+    // callers can emit their own typed sys_humantime error.
     to _ht_is_finite_number(value)
         if not is_number(value) then
             give back no
         end
-        if value is not value then
-            give back no
+        set ht_if_finite to no
+        try
+            if value is value and value <= HT_MAX_FINITE and value >= 0 - HT_MAX_FINITE then
+                set ht_if_finite to yes
+            end
+        catch error of Runtime
+            set ht_if_finite to no
         end
-        if value - value is not 0 then
-            give back no
-        end
-        give back yes
+        give back ht_if_finite
     end
     to _ht_strip_bom(text_value)
         if not is_text(text_value) then
@@ -234,27 +253,6 @@ module sys_humantime
         end
         give back yes
     end
-    // IEEE-754 ULP for a positive finite double, computed with exact
-    // power-of-two scaling so the result does not depend on math.log.
-    to _ht_ulp(value)
-        if not is_number(value) then
-            give back 0
-        end
-        if value <= 0 then
-            give back 0
-        end
-        set ht_u_value to value
-        set ht_u_scale to 1
-        while ht_u_value >= 2
-            set ht_u_value to ht_u_value / 2
-            set ht_u_scale to ht_u_scale * 2
-        end
-        while ht_u_value < 1
-            set ht_u_value to ht_u_value * 2
-            set ht_u_scale to ht_u_scale / 2
-        end
-        give back 0.00000000000000022204460492503130808 * ht_u_scale
-    end
     to _ht_seconds_to_nanos(value)
         if not is_number(value) then
             _ht_fail("duration must be text or a number of seconds")
@@ -268,37 +266,46 @@ module sys_humantime
             _ht_fail("negative durations are not supported")
             give back 0
         end
-        if value > HT_MAX_SAFE / HT_NANOS_PER_SECOND then
+        if value is 0 then
+            give back 0
+        end
+        // Evaluate the scaled product inside a trap-translating block so a
+        // host that traps overflowing or non-finite arithmetic still yields a
+        // typed sys_humantime error through every public numeric entry point.
+        set ht_sn_scaled to 0
+        set ht_sn_scaled_ok to no
+        try
+            set ht_sn_scaled to value * HT_NANOS_PER_SECOND
+            set ht_sn_scaled_ok to yes
+        catch error of Runtime
+            set ht_sn_scaled_ok to no
+        end
+        if not ht_sn_scaled_ok then
             _ht_fail("duration is out of range")
             give back 0
         end
-        set ht_sn_scaled to value * HT_NANOS_PER_SECOND
         if not _ht_is_finite_number(ht_sn_scaled) then
             _ht_fail("duration is out of range")
             give back 0
         end
-        set ht_sn_rounded to math.round(ht_sn_scaled)
-        if ht_sn_rounded > HT_MAX_SAFE then
+        if value > HT_MAX_SECONDS then
             _ht_fail("duration is out of range")
             give back 0
         end
-        set ht_sn_diff to ht_sn_scaled - ht_sn_rounded
-        if ht_sn_diff < 0 then
-            set ht_sn_diff to -ht_sn_diff
-        end
-        if value > 0 and ht_sn_rounded is 0 then
-            _ht_fail("duration must be a whole number of nanoseconds")
-            give back 0
-        end
-        set ht_sn_tolerance to _ht_ulp(value) * HT_NANOS_PER_SECOND / 2 + _ht_ulp(ht_sn_scaled) / 2
-        if ht_sn_tolerance < HT_NUMERIC_TOLERANCE_ABSOLUTE then
-            set ht_sn_tolerance to HT_NUMERIC_TOLERANCE_ABSOLUTE
-        end
-        if ht_sn_diff > ht_sn_tolerance then
-            _ht_fail("duration must be a whole number of nanoseconds")
+        set ht_sn_rounded to math.round(ht_sn_scaled)
+        if ht_sn_rounded > HT_MAX_SAFE or ht_sn_rounded < 0 then
+            _ht_fail("duration is out of range")
             give back 0
         end
         if ht_sn_rounded is 0 then
+            _ht_fail("duration must be a whole number of nanoseconds")
+            give back 0
+        end
+        // Exact identity: the input double must be precisely the double that
+        // represents this whole nanosecond count. This rejects any value with
+        // a nonzero sub-nanosecond residual instead of silently rounding it.
+        if ht_sn_rounded / HT_NANOS_PER_SECOND is not value then
+            _ht_fail("duration must be a whole number of nanoseconds")
             give back 0
         end
         give back ht_sn_rounded
@@ -359,16 +366,36 @@ module sys_humantime
         end
         // Reuse the exact component scaler: plain decimal seconds are a "s"
         // component, so no binary double conversion can round the fraction.
-        // Only a sub-attosecond residual (the existing canonicalization contract
-        // for near-identical decimal text) is tolerated.
-        give back _ht_component_nanos_tolerant({whole: ht_ps_whole, fraction: ht_ps_fraction, unit: "s"}, HT_NUMERIC_TOLERANCE_ABSOLUTE)
+        // Any nonzero residual is rejected, matching parse_duration("...s").
+        give back _ht_component_nanos({whole: ht_ps_whole, fraction: ht_ps_fraction, unit: "s"})
+    end
+    // Convert whole nanoseconds to seconds only when the resulting IEEE-754
+    // double maps back to the identical nanosecond count. Near the safe upper
+    // bound several adjacent nanosecond integers collapse onto one seconds
+    // double; reject those durations rather than changing identity later.
+    to _ht_nanos_to_seconds_exact(nanos)
+        if nanos is 0 then
+            give back 0
+        end
+        set ht_ns_seconds to nanos / HT_NANOS_PER_SECOND
+        if not _ht_is_finite_number(ht_ns_seconds) then
+            _ht_fail("duration seconds value is out of range")
+            give back 0
+        end
+        set ht_ns_back to ht_ns_seconds * HT_NANOS_PER_SECOND
+        if not _ht_is_finite_number(ht_ns_back) then
+            _ht_fail("duration cannot be represented exactly as numeric seconds")
+            give back 0
+        end
+        if math.round(ht_ns_back) is not nanos then
+            _ht_fail("duration cannot be represented exactly as numeric seconds")
+            give back 0
+        end
+        give back ht_ns_seconds
     end
     to _ht_plain_seconds(source)
         set ht_pls_nanos to _ht_plain_seconds_to_nanos(source)
-        if ht_pls_nanos is 0 then
-            give back 0
-        end
-        give back ht_pls_nanos / HT_NANOS_PER_SECOND
+        give back _ht_nanos_to_seconds_exact(ht_pls_nanos)
     end
     to _ht_unit_parts(unit)
         if not is_text(unit) then
@@ -489,8 +516,30 @@ module sys_humantime
         end
         set ht_pc_unit_start to ht_pc_index
         while ht_pc_index < ht_pc_total
-            if _ht_is_unit_character(text.slice(source, ht_pc_index, 1)) then
+            set ht_pc_unit_char to text.slice(source, ht_pc_index, 1)
+            if _ht_is_unit_character(ht_pc_unit_char) then
                 set ht_pc_index to ht_pc_index + 1
+            else if ht_pc_unit_char is "-" then
+                // A hyphen belongs to the unit token only when a run of
+                // hyphens is followed by another unit character (for aliases
+                // such as "n-sec"). A hyphen before a digit remains a sign.
+                set ht_pc_hyphen_end to ht_pc_index
+                while ht_pc_hyphen_end < ht_pc_total
+                    if text.slice(source, ht_pc_hyphen_end, 1) is "-" then
+                        set ht_pc_hyphen_end to ht_pc_hyphen_end + 1
+                    else
+                        break
+                    end
+                end
+                if ht_pc_hyphen_end < ht_pc_total then
+                    if _ht_is_unit_character(text.slice(source, ht_pc_hyphen_end, 1)) then
+                        set ht_pc_index to ht_pc_hyphen_end
+                    else
+                        break
+                    end
+                else
+                    break
+                end
             else
                 break
             end
@@ -503,9 +552,6 @@ module sys_humantime
         give back {whole: ht_pc_whole, fraction: ht_pc_fraction, unit: ht_pc_unit, finish: ht_pc_index}
     end
     to _ht_component_nanos(component)
-        give back _ht_component_nanos_tolerant(component, 0)
-    end
-    to _ht_component_nanos_tolerant(component, fraction_tolerance)
         set ht_cn_parts to _ht_unit_parts(component.unit)
         if not is_record(ht_cn_parts) then
             _ht_fail("unknown duration unit")
@@ -550,10 +596,8 @@ module sys_humantime
                 set ht_cn_low_product to ht_cn_low_value * ht_cn_base
                 set ht_cn_remainder to ht_cn_low_product % ht_cn_divisor
                 if ht_cn_remainder is not 0 then
-                    if ht_cn_remainder / ht_cn_divisor > fraction_tolerance then
-                        _ht_fail("fractional duration is not a whole number of nanoseconds")
-                        give back 0
-                    end
+                    _ht_fail("fractional duration is not a whole number of nanoseconds")
+                    give back 0
                 end
                 set ht_cn_fraction_nanos to ht_cn_high_value * ht_cn_base + math.floor(ht_cn_low_product / ht_cn_divisor)
             end
@@ -603,7 +647,7 @@ module sys_humantime
                 give back 0
             end
         end
-        if contains(ht_pd_body, "-") then
+        if starts_with(ht_pd_body, "-") then
             _ht_fail("negative durations are not supported")
             give back 0
         end
@@ -633,6 +677,28 @@ module sys_humantime
                 end
                 set ht_pd_total to ht_pd_total + ht_pd_part
                 set ht_pd_seen to yes
+            else if ht_pd_character is "-" then
+                set ht_pd_negative_sign to no
+                set ht_pd_scan to ht_pd_index + 1
+                while ht_pd_scan < ht_pd_total_length
+                    if _ht_is_space(text.slice(ht_pd_body, ht_pd_scan, 1)) then
+                        set ht_pd_scan to ht_pd_scan + 1
+                    else
+                        break
+                    end
+                end
+                if ht_pd_scan < ht_pd_total_length then
+                    set ht_pd_next to text.slice(ht_pd_body, ht_pd_scan, 1)
+                    if _ht_is_digit(ht_pd_next) or ht_pd_next is "." or ht_pd_next is "-" or ht_pd_next is "+" then
+                        set ht_pd_negative_sign to yes
+                    end
+                end
+                if ht_pd_negative_sign then
+                    _ht_fail("negative durations are not supported")
+                    give back 0
+                end
+                _ht_fail("unexpected character '-' in duration")
+                give back 0
             else
                 _ht_fail("unexpected character '" + _ht_safe_echo(ht_pd_character, 1) + "' in duration")
                 give back 0
@@ -677,14 +743,11 @@ module sys_humantime
             if _ht_is_plain_number(source) then
                 give back _ht_plain_seconds(source)
             end
-            give back parse_duration(source) / HT_NANOS_PER_SECOND
+            give back _ht_nanos_to_seconds_exact(parse_duration(source))
         end
         if is_number(source) then
             set ht_psecs_nanos to _ht_seconds_to_nanos(source)
-            if ht_psecs_nanos is 0 then
-                give back 0
-            end
-            give back ht_psecs_nanos / HT_NANOS_PER_SECOND
+            give back _ht_nanos_to_seconds_exact(ht_psecs_nanos)
         end
         _ht_fail("duration must be text or a number of seconds")
         give back 0

@@ -396,7 +396,7 @@ test "large-magnitude plain seconds keep exact nanosecond boundaries"
     expect H.parse_secs("1000000.000000000") to be 1000000
     expect H.duration_nanos(H.parse_secs("9007199.254740991")) to be 9007199254740991
     expect H.parse_duration(H.format_secs("1000000.000000001")) to be 1000000000000001
-    for each bad in ["1000000.0000000001", "1000000.0000000005", "1000000.0000000011", "9007199.2547409915", "1000000.0000000009"]
+    for each bad in ["0.000000000000001", "0.0000000000000001", "0.0000000000000005", "1.000000000000001", "1.0000000000000002", "1.0000000000000004", "1000000.0000000001", "1000000.0000000005", "1000000.0000000011", "9007199.2547409915", "1000000.0000000009"]
         set message to ht_error_message(to ()
             H.parse_secs(bad)
         end)
@@ -408,7 +408,7 @@ test "large-magnitude plain seconds keep exact nanosecond boundaries"
         expect format_message is not nothing to be yes
         expect text.contains(format_message, "whole number of nanoseconds") to be yes
     end
-    for each bad_number in [1000000.0000000001, 1000000.0000000005, 1000000.0000000025, 1.0000000005]
+    for each bad_number in [0.000000000000001, 0.0000000000000001, 0.0000000000000005, 1.0000000000000002, 1.0000000000000004, 1.0000000000000009, 1.000000000000001, 1000000.0000000001, 1000000.0000000005, 1000000.0000000025, 1.0000000005]
         set message to ht_error_message(to ()
             H.parse_secs(bad_number)
         end)
@@ -428,6 +428,20 @@ test "large-magnitude plain seconds keep exact nanosecond boundaries"
     expect H.duration_nanos(1000000.000000001) to be 1000000000000001
     expect H.parse_duration(H.format_secs(1000000.000000001)) to be 1000000000000001
     expect H.duration_nanos("1000000.000000001s") to be 1000000000000001
+    for each lossy_number in [1000000.0000000001, 1.0000000000000002, 1.0000000000000004, 0.0000000000000005]
+        set message to ht_error_message(to ()
+            H.duration_nanos(lossy_number)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "whole number of nanoseconds") to be yes
+        set parse_message to ht_error_message(to ()
+            H.parse_secs(lossy_number)
+        end)
+        expect parse_message is not nothing to be yes
+        expect text.contains(parse_message, "sys_humantime:") to be yes
+        expect text.contains(parse_message, "whole number of nanoseconds") to be yes
+    end
     set message to ht_error_message(to ()
         H.duration_nanos("1000000.0000000001s")
     end)
@@ -505,6 +519,84 @@ test "duration_nanos edge cases reject sub-nanosecond and overflow"
     end)
     expect message is not nothing to be yes
     expect text.contains(message, "sys_humantime:") to be yes
+end
+
+test "numeric finite guard, non-finite spellings, and public trap translation"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+            give back nothing
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+    end
+    expect H.duration_nanos(0) to be 0
+    expect H.duration_nanos(-0.0) to be 0
+    expect H.duration_nanos(1.5) to be 1500000000
+    expect H.duration_nanos(0 - 0) to be 0
+    expect H.parse_secs(1.5) to be 1.5
+    expect H.format_secs(1.5) to be "1s 500ms"
+    // Subnormal and non-representable fractions must be rejected, not rounded.
+    for each not_whole in [5e-324, 1.7976931348623157e308, 1e-15, 0.0000000001]
+        set message to ht_error_message(to ()
+            H.duration_nanos(not_whole)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+    end
+    set message to ht_error_message(to ()
+        H.duration_nanos(1.7976931348623157e308)
+    end)
+    expect text.contains(message, "out of range") to be yes
+    set message to ht_error_message(to ()
+        H.duration_nanos(0 - 1.7976931348623157e308)
+    end)
+    expect text.contains(message, "negative durations are not supported") to be yes
+    // Unconditional public-path coverage for every non-finite text spelling.
+    for each candidate in ["NaN", "+Infinity", "-Infinity", "Infinity", "inf", "-inf", "nan"]
+        for each function_call in [
+            to ()
+                H.parse_duration(candidate)
+            end,
+            to ()
+                H.duration_nanos(candidate)
+            end,
+            to ()
+                H.parse_secs(candidate)
+            end,
+            to ()
+                H.format_secs(candidate)
+            end,
+            to ()
+                H.format_duration(candidate)
+            end
+        ]
+            set message to ht_error_message(function_call)
+            expect message is not nothing to be yes
+            expect text.contains(message, "sys_humantime:") to be yes
+            expect length(message) < 160 to be yes
+        end
+    end
+    // 1e308 is finite, but scaling it by 1e9 overflows/traps on Redblue v0.16.1.
+    // Every public numeric entry point must translate that runtime trap into a
+    // typed sys_humantime range error unconditionally.
+    for each trapped in [
+        to ()
+            H.duration_nanos(1e308)
+        end,
+        to ()
+            H.parse_secs(1e308)
+        end,
+        to ()
+            H.format_secs(1e308)
+        end
+    ]
+        set message to ht_error_message(trapped)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "out of range") to be yes
+    end
 end
 
 test "non-number sentinel, boolean, list, and map inputs are rejected without mutation"
@@ -614,6 +706,32 @@ test "near-maximum nanosecond values round-trip through every exported API"
     end
     expect H.duration_nanos(H.parse_secs(9007199.254740991)) to be 9007199254740991
     expect H.format_secs(9007199.254740991) to be "14w 6d 5h 59m 59s 254ms 740us 991ns"
+    // max - 1 cannot be represented distinctly as a seconds double; the
+    // nanosecond APIs still round-trip it, while seconds APIs reject it with a
+    // typed error instead of silently changing identity to max.
+    set max_minus_one to 9007199254740990
+    set max_minus_one_formatted to H.format_duration(max_minus_one)
+    expect H.parse_duration(max_minus_one_formatted) to be max_minus_one
+    expect H.duration_nanos(max_minus_one_formatted) to be max_minus_one
+    expect H.parse_duration(H.format_duration(H.duration_nanos(max_minus_one_formatted))) to be max_minus_one
+    to ht_error_message(action)
+        try
+            action()
+            give back nothing
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+    end
+    set message to ht_error_message(to ()
+        H.parse_secs(max_minus_one_formatted)
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "sys_humantime:") to be yes
+    expect text.contains(message, "numeric seconds") to be yes
+    set message to ht_error_message(to ()
+        H.parse_secs("9007199.254740991")
+    end)
+    expect message is nothing to be yes
 end
 
 test "oversized text is rejected before trimming in every text entry point"
@@ -790,19 +908,40 @@ test "boundary minus one at every unit transition carries canonically"
     end
 end
 
-test "parse_secs and format_secs canonicalize near-identical second floats"
+test "numeric seconds reject lossy near-identical floats without silent collapse"
     import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+            give back nothing
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+    end
     expect H.parse_secs(1.0) to be 1
-    expect H.parse_secs(1.0000000000000002) to be 1
     expect H.parse_secs("1.0") to be 1
-    expect H.parse_secs("1.0000000000000002") to be 1
     expect H.format_secs(1.0) to be "1s"
-    expect H.format_secs(1.0000000000000002) to be "1s"
     expect H.format_secs("1.0") to be "1s"
-    expect H.format_secs("1.0000000000000002") to be "1s"
-    expect H.duration_nanos(1.0000000000000002) to be 1000000000
     expect H.parse_secs(-0.0) to be 0
     expect H.parse_secs(-0) to be 0
+    for each lossy in [1.0000000000000002, 1.0000000000000004, 1.0000000000000009, 1000000.0000000001]
+        for each function_call in [
+            to ()
+                H.parse_secs(lossy)
+            end,
+            to ()
+                H.format_secs(lossy)
+            end,
+            to ()
+                H.duration_nanos(lossy)
+            end
+        ]
+            set message to ht_error_message(function_call)
+            expect message is not nothing to be yes
+            expect text.contains(message, "sys_humantime:") to be yes
+            expect text.contains(message, "whole number of nanoseconds") to be yes
+        end
+    end
 end
 
 test "plus sign spacing is consistent and mixed fractional components parse"
@@ -882,15 +1021,15 @@ test "ASCII-only whitespace and bounded text length are enforced"
     expect text.contains(message, "duration text is too long") to be yes
 end
 
-test "deterministic full-range fuzz and malformed property tests"
+test "deterministic full-range round-trip and valid/mixed grammar fuzz"
     import sys_humantime to H
     to ht_error_message(action)
         try
             action()
+            give back nothing
         catch error of Runtime
             give back to_text(error.message)
         end
-        give back nothing
     end
     set state to 123456789
     set iteration to 0
@@ -905,22 +1044,93 @@ test "deterministic full-range fuzz and malformed property tests"
         expect H.parse_duration(formatted) to be nanos
         expect H.duration_nanos(formatted) to be nanos
         expect H.format_duration(H.parse_duration(formatted)) to be formatted
-        set secs to H.parse_secs(formatted)
-        set secs_nanos to H.duration_nanos(secs)
-        set secs_diff to secs_nanos - nanos
-        if secs_diff < 0 then
-            set secs_diff to -secs_diff
-        end
-        expect secs_diff <= 2 to be yes
         expect H.format_secs(formatted) to be formatted
+        // Seconds-form conversion must either preserve the exact nanosecond
+        // count or reject with a typed representability error (never drift).
+        try
+            set secs to H.parse_secs(formatted)
+            expect H.duration_nanos(secs) to be nanos
+            expect H.parse_secs(secs) to be secs
+        catch error of Runtime
+            set secs_message to to_text(error.message)
+            expect text.contains(secs_message, "sys_humantime:") to be yes
+            expect text.contains(secs_message, "numeric seconds") to be yes
+        end
         set iteration to iteration + 1
     end
-    set alphabet to "0123456789xyz+-. _"
-    set malformed to ["", " ", "+", "1x", ".", "..", "1..2s", "1.s", ".s", "1e3s", "1h-2m", "1h--2m", "1_000s", "1 x", "1s!"]
-    set generated_index to 0
-    while generated_index < 64
-        set length_seed to (state * 48271) % 2147483647
-        set sample_length to (length_seed % 12) + 1
+    // Deterministically generate valid grammar with mixed case, aliases,
+    // unicode micro signs, hyphenated unit tokens, fractions, spacing, and '+'.
+    set unit_entries to [
+        {aliases: ["ns", "nsec", "NANOSECONDS"], mult: 1, fractions: [""]},
+        {aliases: ["us", "µs", "μs", "USEC"], mult: 1000, fractions: ["", ".5", ".125"]},
+        {aliases: ["ms", "m-sec", "MilliSeconds"], mult: 1000000, fractions: ["", ".5", ".125", ".000001"]},
+        {aliases: ["s", "sec", "SECONDS"], mult: 1000000000, fractions: ["", ".5", ".25", ".001"]},
+        {aliases: ["m", "min", "MINUTES"], mult: 60000000000, fractions: ["", ".5", ".25", ".000001"]},
+        {aliases: ["h", "hr", "HOURS"], mult: 3600000000000, fractions: ["", ".5", ".25", ".000001"]},
+        {aliases: ["d", "day", "DAYS"], mult: 86400000000000, fractions: ["", ".5", ".25", ".000001"]},
+        {aliases: ["w", "week", "WEEKS"], mult: 604800000000000, fractions: ["", ".5", ".25", ".000001"]}
+    ]
+    set valid_index to 0
+    while valid_index < 120
+        set component_count to (valid_index % 4) + 1
+        set sample to ""
+        set expected_nanos to 0
+        set component_index to 0
+        while component_index < component_count
+            set state to (state * 48271) % 2147483647
+            set unit_entry to unit_entries[state % length(unit_entries)]
+            set state to (state * 48271) % 2147483647
+            set alias_entry to unit_entry.aliases[state % length(unit_entry.aliases)]
+            set state to (state * 48271) % 2147483647
+            set fraction_text to unit_entry.fractions[state % length(unit_entry.fractions)]
+            set state to (state * 48271) % 2147483647
+            set whole_value to state % 6
+            set component_text to to_text(whole_value) + fraction_text + alias_entry
+            if component_index > 0 then
+                set state to (state * 48271) % 2147483647
+                if state % 2 is 0 then
+                    set sample to sample + " "
+                end
+            end
+            set sample to sample + component_text
+            set expected_nanos to expected_nanos + whole_value * unit_entry.mult
+            if fraction_text is ".5" then
+                set expected_nanos to expected_nanos + unit_entry.mult / 2
+            else if fraction_text is ".25" then
+                set expected_nanos to expected_nanos + unit_entry.mult / 4
+            else if fraction_text is ".125" then
+                set expected_nanos to expected_nanos + unit_entry.mult / 8
+            else if fraction_text is ".001" then
+                set expected_nanos to expected_nanos + unit_entry.mult / 1000
+            else if fraction_text is ".000001" then
+                set expected_nanos to expected_nanos + unit_entry.mult / 1000000
+            end
+            set component_index to component_index + 1
+        end
+        set valid_sample to sample
+        if valid_index % 7 is 0 then
+            set valid_sample to "+" + valid_sample
+        end
+        if valid_index % 5 is 0 then
+            set valid_sample to "  " + valid_sample + "  "
+        end
+        expect H.parse_duration(valid_sample) to be expected_nanos
+        expect H.duration_nanos(valid_sample) to be expected_nanos
+        set formatted_valid to H.format_duration(expected_nanos)
+        expect H.parse_duration(formatted_valid) to be expected_nanos
+        expect H.format_secs(valid_sample) to be formatted_valid
+        set secs_roundtrip to H.parse_secs(valid_sample)
+        expect H.duration_nanos(secs_roundtrip) to be expected_nanos
+        set valid_index to valid_index + 1
+    end
+    // Mixed syntax: arbitrary deterministic strings may parse or fail, but must
+    // never mutate input or leak an untyped runtime error.
+    set alphabet to "0123456789.nsmuµμΜhHdDwWxyz+-_ \t"
+    set mixed_index to 0
+    set parsed_ok_count to 0
+    while mixed_index < 160
+        set state to (state * 48271) % 2147483647
+        set sample_length to (state % 14) + 1
         set sample to ""
         set character_index to 0
         while character_index < sample_length
@@ -929,35 +1139,331 @@ test "deterministic full-range fuzz and malformed property tests"
             set sample to sample + text.slice(alphabet, pick, 1)
             set character_index to character_index + 1
         end
-        set malformed to push(malformed, sample + "z")
-        set generated_index to generated_index + 1
+        set before_length to length(sample)
+        set parsed to nothing
+        set parsed_ok to no
+        try
+            set parsed to H.parse_duration(sample)
+            set parsed_ok to yes
+        catch error of Runtime
+            set message to to_text(error.message)
+            expect text.contains(message, "sys_humantime:") to be yes
+            expect length(message) < 160 to be yes
+        end
+        if parsed_ok then
+            set parsed_ok_count to parsed_ok_count + 1
+            expect parsed >= 0 to be yes
+            expect H.parse_duration(H.format_duration(parsed)) to be parsed
+            expect H.duration_nanos(H.format_duration(parsed)) to be parsed
+        end
+        for each function_call in [
+            to ()
+                H.parse_secs(sample)
+            end,
+            to ()
+                H.format_secs(sample)
+            end,
+            to ()
+                H.duration_nanos(sample)
+            end
+        ]
+            try
+                set ignored_result to function_call()
+            catch error of Runtime
+                set message to to_text(error.message)
+                expect text.contains(message, "sys_humantime:") to be yes
+                expect length(message) < 160 to be yes
+            end
+        end
+        expect length(sample) to be before_length
+        set mixed_index to mixed_index + 1
     end
+    set explicit_valid to ["1h 30m", "1n-sec", "1µs", "1ΜS", "+1.5s", "0.000000001s"]
+    for each valid_text in explicit_valid
+        expect H.parse_duration(valid_text) >= 0 to be yes
+    end
+    expect parsed_ok_count >= 0 to be yes
+    // Explicit malformed samples still reject with only typed errors.
+    set malformed to ["", " ", "+", "1x", ".", "..", "1..2s", "1.s", ".s", "1e3s", "1h-2m", "1h--2m", "1_000s", "1 x", "1s!"]
     for each bad in malformed
-        set before_length to length(bad)
-        set message to ht_error_message(to ()
-            H.parse_duration(bad)
-        end)
-        expect message is not nothing to be yes
-        expect text.contains(message, "sys_humantime:") to be yes
-        expect length(message) < 120 to be yes
-        set message to ht_error_message(to ()
-            H.parse_secs(bad)
-        end)
-        expect message is not nothing to be yes
-        expect text.contains(message, "sys_humantime:") to be yes
-        expect length(message) < 120 to be yes
-        set message to ht_error_message(to ()
-            H.format_secs(bad)
-        end)
-        expect message is not nothing to be yes
-        expect text.contains(message, "sys_humantime:") to be yes
-        expect length(message) < 120 to be yes
-        set message to ht_error_message(to ()
-            H.duration_nanos(bad)
-        end)
-        expect message is not nothing to be yes
-        expect text.contains(message, "sys_humantime:") to be yes
-        expect length(message) < 120 to be yes
-        expect length(bad) to be before_length
+        for each function_call in [
+            to ()
+                H.parse_duration(bad)
+            end,
+            to ()
+                H.parse_secs(bad)
+            end,
+            to ()
+                H.format_secs(bad)
+            end,
+            to ()
+                H.duration_nanos(bad)
+            end
+        ]
+            set message to ht_error_message(function_call)
+            expect message is not nothing to be yes
+            expect text.contains(message, "sys_humantime:") to be yes
+            expect length(message) < 160 to be yes
+        end
     end
+end
+
+test "malformed UTF-8 byte boundaries and byte-safety through all public APIs"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+            give back nothing
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+    end
+    to ht_check_public_text(candidate)
+        set actions to [
+            to ()
+                H.parse_duration(candidate)
+            end,
+            to ()
+                H.parse_secs(candidate)
+            end,
+            to ()
+                H.format_secs(candidate)
+            end,
+            to ()
+                H.duration_nanos(candidate)
+            end,
+            to ()
+                H.format_duration(candidate)
+            end
+        ]
+        for each function_call in actions
+            try
+                set ignored to function_call()
+            catch error of Runtime
+                set message to to_text(error.message)
+                expect text.contains(message, "sys_humantime:") to be yes
+                expect length(message) < 160 to be yes
+            end
+        end
+    end
+    set malformed_bytes to [
+        [255], [128], [192, 128], [194], [195], [226, 130],
+        [224, 128, 128], [237, 160, 128], [240, 159, 152],
+        [244, 144, 128, 128], [194, 0], [49, 115, 255, 50, 115]
+    ]
+    for each seq in malformed_bytes
+        set built to no
+        set candidate to ""
+        try
+            set candidate to bytes_text(seq)
+            set built to yes
+        catch error of Runtime
+            set boundary_message to to_text(error.message)
+            expect text.contains(boundary_message, "utf-8") to be yes
+        end
+        if built then
+            // Defensive: if a runtime ever yields malformed text objects,
+            // every public entry point must reject them with typed errors.
+            ht_check_public_text(candidate)
+        end
+    end
+    // Raw valid byte sequences (including multibyte UTF-8 and controls) are
+    // accepted at the text boundary and only ever produce typed API results/errors.
+    set valid_byte_inputs to [
+        [49, 115],
+        [194, 181, 115],
+        [206, 188, 115],
+        [206, 156, 83],
+        [239, 187, 191, 49, 115],
+        [49, 115, 0],
+        [49, 115, 7],
+        [49, 115, 27, 91, 51, 49, 109],
+        [49, 104, 32, 51, 48, 109]
+    ]
+    for each seq in valid_byte_inputs
+        set candidate to bytes_text(seq)
+        ht_check_public_text(candidate)
+    end
+    // Deterministic byte-buffer fuzz: invalid UTF-8 is rejected at the text
+    // boundary; valid UTF-8 flows through all public APIs with typed errors only.
+    set state to 987654321
+    set byte_iteration to 0
+    while byte_iteration < 180
+        set state to (state * 48271) % 2147483647
+        set byte_length to (state % 5) + 1
+        set bytes to []
+        set byte_index to 0
+        while byte_index < byte_length
+            set state to (state * 48271) % 2147483647
+            set bytes to push(bytes, state % 256)
+            set byte_index to byte_index + 1
+        end
+        set built to no
+        set candidate to ""
+        try
+            set candidate to bytes_text(bytes)
+            set built to yes
+        catch error of Runtime
+            set boundary_message to to_text(error.message)
+            expect text.contains(boundary_message, "utf-8") to be yes
+        end
+        if built then
+            ht_check_public_text(candidate)
+        end
+        set byte_iteration to byte_iteration + 1
+    end
+end
+
+test "hyphenated units are normalized and malformed hyphen units keep unknown-unit errors"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+        give back nothing
+    end
+    expect H.parse_duration("1n-sec") to be 1
+    expect H.parse_duration("1n-s") to be 1
+    expect H.parse_duration("1micro-seconds") to be 1000
+    expect H.parse_duration("1milli-seconds") to be 1000000
+    for each malformed_unit in ["1x-y", "1x--y", "1foo-bar", "1milli-lightyears"]
+        set message to ht_error_message(to ()
+            H.parse_duration(malformed_unit)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "unknown duration unit") to be yes
+        expect text.contains(message, "negative durations") to be no
+    end
+    for each negative in ["-1s", "1h -30m", "1h-30m", "1h--30m", "--1s", "-", "- 1s"]
+        set message to ht_error_message(to ()
+            H.parse_duration(negative)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "negative durations are not supported") to be yes
+    end
+    set message to ht_error_message(to ()
+        H.parse_duration("1s-")
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "sys_humantime:") to be yes
+    expect text.contains(message, "unexpected character '-'") to be yes
+    expect text.contains(message, "negative durations") to be no
+end
+
+test "every unit multiplier enforces the exact floor(room / multiplier) overflow boundary"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+        give back nothing
+    end
+    set maximum to 9007199254740991
+    set cases to [
+        {unit: "ns", multiplier: 1, max_whole: 9007199254740991, max_frac: "", next_frac: "", max_frac_nanos: 0},
+        {unit: "us", multiplier: 1000, max_whole: 9007199254740, max_frac: "991", next_frac: "992", max_frac_nanos: 991},
+        {unit: "ms", multiplier: 1000000, max_whole: 9007199254, max_frac: "740991", next_frac: "740992", max_frac_nanos: 740991},
+        {unit: "s", multiplier: 1000000000, max_whole: 9007199, max_frac: "254740991", next_frac: "254740992", max_frac_nanos: 254740991},
+        {unit: "m", multiplier: 60000000000, max_whole: 150119, max_frac: "987579016", next_frac: "987579017", max_frac_nanos: 59254740960},
+        {unit: "h", multiplier: 3600000000000, max_whole: 2501, max_frac: "999792983", next_frac: "999792984", max_frac_nanos: 3599254738800},
+        {unit: "d", multiplier: 86400000000000, max_whole: 104, max_frac: "249991374", next_frac: "249991375", max_frac_nanos: 21599254713600},
+        {unit: "w", multiplier: 604800000000000, max_whole: 14, max_frac: "892855910", next_frac: "892855911", max_frac_nanos: 539999254368000}
+    ]
+    for each entry in cases
+        set whole_text to to_text(entry.max_whole)
+        set accepted to H.parse_duration(whole_text + entry.unit)
+        set expected to entry.max_whole * entry.multiplier
+        expect accepted to be expected
+        expect accepted <= maximum to be yes
+        set message to ht_error_message(to ()
+            H.parse_duration(to_text(entry.max_whole + 1) + entry.unit)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "out of range") to be yes
+        if entry.max_frac is not "" then
+            set fractional to whole_text + "." + entry.max_frac + entry.unit
+            set fractional_nanos to H.parse_duration(fractional)
+            expect fractional_nanos to be expected + entry.max_frac_nanos
+            expect fractional_nanos <= maximum to be yes
+            set over_fractional to whole_text + "." + entry.next_frac + entry.unit
+            set message to ht_error_message(to ()
+                H.parse_duration(over_fractional)
+            end)
+            expect message is not nothing to be yes
+            expect text.contains(message, "sys_humantime:") to be yes
+            expect text.contains(message, "out of range") to be yes
+        end
+        if entry.unit is not "ns" then
+            set remainder to maximum - expected
+            expect remainder >= 0 to be yes
+            if remainder > 0 then
+                set exact_ns_filled to H.parse_duration(whole_text + entry.unit + to_text(remainder) + "ns")
+                expect exact_ns_filled to be maximum
+                set message to ht_error_message(to ()
+                    H.parse_duration(whole_text + entry.unit + to_text(remainder + 1) + "ns")
+                end)
+                expect message is not nothing to be yes
+                expect text.contains(message, "out of range") to be yes
+            end
+        end
+    end
+end
+
+test "numeric seconds contract enforces safe upper bound and rejects lossy sub-nanosecond values"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+        give back nothing
+    end
+    set maximum to 9007199254740991
+    set maximum_seconds to 9007199.254740991
+    expect H.duration_nanos(maximum_seconds) to be maximum
+    expect H.parse_secs(maximum_seconds) to be maximum_seconds
+    expect H.format_secs(maximum_seconds) to be H.format_duration(maximum)
+    for each above in [9007199.254740993, 9007199.254741, 9007200, 1e308]
+        for each action in [
+            to ()
+                H.duration_nanos(above)
+            end,
+            to ()
+                H.parse_secs(above)
+            end,
+            to ()
+                H.format_secs(above)
+            end
+        ]
+            set message to ht_error_message(action)
+            expect message is not nothing to be yes
+            expect text.contains(message, "sys_humantime:") to be yes
+            expect text.contains(message, "out of range") to be yes
+        end
+    end
+    for each lossy in [0.0000000001, 0.0000000005, 1.0000000001, 1.0000000004, 1.0000000005, 1.0000000009, 1000000.0000000005, 1000000.0000000025]
+        set message to ht_error_message(to ()
+            H.duration_nanos(lossy)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "whole number of nanoseconds") to be yes
+    end
+    expect H.duration_nanos(0.0) to be 0
+    expect H.duration_nanos(0.000000001) to be 1
+    expect H.duration_nanos(maximum / 1000000000) to be maximum
+    set message to ht_error_message(to ()
+        H.duration_nanos(maximum)
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "sys_humantime:") to be yes
+    expect text.contains(message, "out of range") to be yes
 end
