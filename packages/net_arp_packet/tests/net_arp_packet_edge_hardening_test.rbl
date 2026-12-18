@@ -93,15 +93,20 @@ test "edge checksum odd-length and operand boundary handling"
     expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246], 243.0) to be yes
     expect net_arp_packet.checksum_valid([0, 0, 255, 255], 0) to be yes
     expect net_arp_packet.checksum_valid([0, 0, 255, 255], 0.0) to be yes
-    expect net_arp_packet.checksum_valid([], 65535) to be yes
+    expect net_arp_packet.checksum_valid([], 65535) to be no
     expect net_arp_packet.checksum_valid([], 0) to be no
+    expect net_arp_packet.checksum_valid([1], 65534) to be no
+    expect net_arp_packet.checksum_valid([1, 1], 65534) to be no
+    expect net_arp_packet.checksum_valid([0, 0], 65535) to be yes
+    expect net_arp_packet.checksum_valid([255, 255], 65535) to be no
+    expect net_arp_packet.checksum_valid([0, 0, 255, 255], 65535) to be yes
     expect net_arp_packet.checksum_valid([1, 2, 3, 4], 64505.0) to be yes
     expect net_arp_packet.checksum_valid([1, 2, 3, 4], 64505.5) to be no
 end
 
 test "edge builder rejects frames whose payload exceeds the budget"
     import net_arp_packet
-    set max_frame to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1], min_length: 65535})
+    set max_frame to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1], ethertype: 34915, min_length: 65535})
     expect length(max_frame) to be 65535
     set caught to no
     try
@@ -123,18 +128,18 @@ end
 test "edge numeric pad flags validate before padding"
     import net_arp_packet
     set base to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3]}
-    expect length(net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], pad: 0})) to be 17
-    expect length(net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], pad: 42})) to be 42
+    expect length(net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: 0})) to be 17
+    expect length(net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: 42})) to be 42
     set caught_negative to no
     try
-        set wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], pad: -1})
+        set wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: -1})
     catch negative_pad
         set caught_negative to yes
     end
     expect caught_negative to be yes
     set caught_fractional to no
     try
-        set wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], pad: 1.5})
+        set wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: 1.5})
     catch fractional_pad
         set caught_fractional to yes
     end

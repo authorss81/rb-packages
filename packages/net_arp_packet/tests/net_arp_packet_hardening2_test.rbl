@@ -79,7 +79,7 @@ end
 
 test "parse_arp rejects payload that is an IPv4 ethernet frame not ARP"
     import net_arp_packet
-    set frame to net_arp_packet.build_ethernet([1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], 2048, [1, 2, 3, 4])
+    set frame to net_arp_packet.build_ethernet([1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], 2048, [69, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2])
     set caught to no
     try
         set a to net_arp_packet.parse_arp(frame)

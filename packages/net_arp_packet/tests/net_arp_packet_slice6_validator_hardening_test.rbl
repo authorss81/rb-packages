@@ -82,7 +82,7 @@ end
 
 test "slice6 long bare IPv4 option header remains valid"
     import net_arp_packet
-    set options60 to [79, 0, 0, 60, 0, 1, 0, 0, 64, 6, 92, 185, 10, 0, 0, 1, 10, 0, 0, 2]
+    set options60 to [79, 0, 0, 60, 0, 1, 0, 0, 64, 6, 95, 177, 5, 6, 0, 1, 10, 0, 0, 2, 1, 1, 1, 1]
     while length(options60) < 60
         set options60 to push(options60, 0)
     end

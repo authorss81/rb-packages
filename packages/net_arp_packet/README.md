@@ -142,9 +142,9 @@ oversized declared address lengths, and unsupported builder address lengths.
 The Slice 2 suite adds malformed-input and specification coverage on top of the
 original nominal tests:
 
-- Ethernet frame detection is structural, so `parse_arp` unwraps ARP/RARP
-  frames whose opcode is outside the classic `1..4` range (for example
-  `OPCODE_5` or `OPCODE_65535`) and still reports Ethernet padding separately.
+- `parse_arp` accepts only raw ARP/RARP bytes. Ethernet-framed ARP, RARP,
+  IPv4, and IPv6 bytes are rejected with a framing error and must be parsed
+  with `parse_ethernet`, including frames whose opcode is outside `1..4`.
 - `checksum_valid` treats structurally valid ARP and RARP packets as valid
   regardless of opcode, while IPv4 payload validation now checks the header
   version nibble as well as the IHL and checksum.
@@ -169,9 +169,9 @@ The Slice 3 suite adds defence-in-depth for hostile text and boundary inputs:
 - Text inputs are bounded before splitting or per-character scanning, so
   oversized hostile strings fail quickly. MAC and IPv4 hex/digit scanning also
   rejects fullwidth and non-ASCII lookalike characters.
-- `parse_arp` unwraps complete Ethernet ARP/RARP frames of any total length,
-  including short non-classic frames (`hlen`/`plen` other than 6/4) that are
-  shorter than the classic 42-byte frame.
+- `parse_ethernet` remains the framing-explicit entry point for Ethernet
+  ARP/RARP frames, including short non-classic frames (`hlen`/`plen` other
+  than 6/4) shorter than the classic 42-byte frame.
 - The two-argument `checksum_valid` validates that the expected checksum is a
   whole number in `0..65535` before comparing it. IPv4 header validation covers
   option-bearing headers with IHL greater than 5.
@@ -200,21 +200,22 @@ The Slice 5 adversarial suite closes the remaining review findings:
   payload length. Truncated ARP frames and overclaiming IPv6 lengths fail.
 - `parse_ethernet` and `parse_arp` share one declared address-length contract
   (1..64) for ARP/RARP payloads.
+- Checksum validation uses explicit ARP, IPv4, and IPv6 validators that
+  require zero-valued trailing padding and reject conflicting byte aliases.
+- `parse_arp` rejects Ethernet-framed bytes; `build_ethernet` enforces minimum
+  payload sizes for known EtherTypes (IPv4 20, IPv6 40, ARP/RARP 8).
+- IPv4 dotted-quad parsing rejects octal-ambiguous leading zeros, record
+  field counts are capped, and recursive record values are validated for NaN,
+  infinity, and alias conflicts.
 
 ## Tests
 
 Run from the package directory:
 
 ```bash
-rb test tests/net_arp_packet_test.rb
-rb test tests/net_arp_packet_test.rbl
-rb test tests/net_arp_packet_hardening_test.rbl
-rb test tests/net_arp_packet_hardening2_test.rbl
-rb test tests/net_arp_packet_slice3_hardening_test.rbl
-rb test tests/net_arp_packet_edge_hardening_test.rbl
-rb test tests/net_arp_packet_spec_compliance_test.rbl
-rb test tests/net_arp_packet_slice4_hardening_test.rbl
-rb test tests/net_arp_packet_slice5_adversarial_test.rbl
+for test_file in tests/*.rbl; do
+    rb test "$test_file"
+done
 ```
 
 ## Attribution

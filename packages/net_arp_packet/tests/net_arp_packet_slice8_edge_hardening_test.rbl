@@ -35,9 +35,12 @@ test "slice8 edge checksum_valid prefers byte containers over ARP aliases"
     set mac_t to [6, 7, 8, 9, 10, 11]
     set good_record to {opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 1]}
     expect net_arp_packet.checksum_valid(good_record) to be yes
-    set raw_good to [1, 2, 3, 4, 5, 6, 246, 243]
+    set raw_good to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 1]})
     set with_good to {opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 1], raw: raw_good}
     expect net_arp_packet.checksum_valid(with_good) to be yes
+    // Conflicting raw bytes must be rejected even if they look checksum-valid.
+    set with_conflict to {opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 1], raw: [1, 2, 3, 4, 5, 6, 246, 243]}
+    expect net_arp_packet.checksum_valid(with_conflict) to be no
     set with_bad to {opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 1], raw: [1, 2, 3, 4, 5, 6, 246, 244]}
     expect net_arp_packet.checksum_valid(with_bad) to be no
     expect net_arp_packet.checksum_valid({opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 1], bytes: 12345}) to be no

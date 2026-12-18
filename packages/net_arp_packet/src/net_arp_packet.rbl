@@ -30,6 +30,8 @@ module net_arp_packet
     constant NPA_MAX_TEXT to 64
     constant NPA_MAX_FRAME_LENGTH to 65535
     constant NPA_MAX_UNWRAP_DEPTH to 32
+    constant NPA_MAX_RECORD_FIELDS to 128
+    constant NPA_MAX_VALUE_DEPTH to 16
 
     to _npa_fail(reason)
         assert(no, "net_arp_packet: " + reason)
@@ -37,13 +39,10 @@ module net_arp_packet
     end
 
     to _npa_is_byte(value)
-        if not is_number(value) then
+        if not _npa_whole(value) then
             give back no
         end
-        if not (value is math.floor(value)) then
-            give back no
-        end
-        if value < 0 or value > 255 then
+        if not (value >= 0) or not (value <= 255) then
             give back no
         end
         give back yes
@@ -53,7 +52,15 @@ module net_arp_packet
         if not is_number(value) then
             give back no
         end
-        give back value is math.floor(value)
+        // Reject NaN and infinities explicitly before flooring: NaN fails
+        // both bounds comparisons, while infinities fail the finite bound.
+        if not (value >= -1.0e308) or not (value <= 1.0e308) then
+            give back no
+        end
+        if not (value is math.floor(value)) then
+            give back no
+        end
+        give back yes
     end
 
     to _npa_is_whitespace(character)
@@ -348,6 +355,11 @@ module net_arp_packet
         if npa_io_length < 1 or npa_io_length > 3 then
             give back nothing
         end
+        // Reject leading zeros so octal-looking octets such as 010 cannot be
+        // reinterpreted ambiguously by downstream inet_aton-style parsers.
+        if npa_io_length > 1 and text.slice(part, 0, 1) is "0" then
+            give back nothing
+        end
         set npa_io_value to 0
         set npa_io_index to 0
         while npa_io_index < npa_io_length
@@ -448,8 +460,15 @@ module net_arp_packet
         give back join(npa_it_parts, ".")
     end
 
-    to _npa_field(record, name, fallback)
+    to _npa_record_within_cap(record)
         if not is_record(record) then
+            give back no
+        end
+        give back length(keys(record)) <= NPA_MAX_RECORD_FIELDS
+    end
+
+    to _npa_field(record, name, fallback)
+        if not _npa_record_within_cap(record) then
             give back fallback
         end
         set npa_f_names to keys(record)
@@ -465,7 +484,7 @@ module net_arp_packet
     end
 
     to _npa_has_field(record, name)
-        if not is_record(record) then
+        if not _npa_record_within_cap(record) then
             give back no
         end
         set npa_hf_names to keys(record)
@@ -479,16 +498,88 @@ module net_arp_packet
         give back no
     end
 
+    to _npa_same_value_depth(left, right, depth)
+        if depth > NPA_MAX_VALUE_DEPTH then
+            give back left is right
+        end
+        if is_record(left) or is_record(right) then
+            if not is_record(left) or not is_record(right) then
+                give back no
+            end
+            if not _npa_record_within_cap(left) or not _npa_record_within_cap(right) then
+                give back no
+            end
+            set npa_svd_keys to keys(left)
+            if length(npa_svd_keys) is not length(keys(right)) then
+                give back no
+            end
+            set npa_svd_index to 0
+            while npa_svd_index < length(npa_svd_keys)
+                set npa_svd_key to npa_svd_keys[npa_svd_index]
+                if not _npa_has_field(right, npa_svd_key) then
+                    give back no
+                end
+                set npa_svd_left to _npa_field(left, npa_svd_key, nothing)
+                set npa_svd_right to _npa_field(right, npa_svd_key, nothing)
+                if not _npa_same_value_depth(npa_svd_left, npa_svd_right, depth + 1) then
+                    give back no
+                end
+                set npa_svd_index to npa_svd_index + 1
+            end
+            give back yes
+        end
+        if is_list(left) or is_list(right) then
+            if not is_list(left) or not is_list(right) then
+                give back no
+            end
+            if length(left) is not length(right) then
+                give back no
+            end
+            set npa_sv_index to 0
+            while npa_sv_index < length(left)
+                if not _npa_same_value_depth(left[npa_sv_index], right[npa_sv_index], depth + 1) then
+                    give back no
+                end
+                set npa_sv_index to npa_sv_index + 1
+            end
+            give back yes
+        end
+        give back left is right
+    end
+
+    to _npa_same_value(left, right)
+        give back _npa_same_value_depth(left, right, 0)
+    end
+
     to _npa_field_any(record, names, fallback)
+        if not _npa_record_within_cap(record) then
+            give back fallback
+        end
+        set npa_fa_value to nothing
+        set npa_fa_seen to no
         set npa_fa_index to 0
         while npa_fa_index < length(names)
-            set npa_fa_value to _npa_field(record, names[npa_fa_index], nothing)
-            if not (npa_fa_value is nothing) then
-                give back npa_fa_value
+            set npa_fa_candidate to _npa_field(record, names[npa_fa_index], nothing)
+            if not (npa_fa_candidate is nothing) then
+                if not npa_fa_seen then
+                    set npa_fa_value to npa_fa_candidate
+                    set npa_fa_seen to yes
+                else
+                    if not _npa_same_value(npa_fa_value, npa_fa_candidate) then
+                        _npa_fail("conflicting values for aliased field " + names[npa_fa_index])
+                    end
+                end
             end
             set npa_fa_index to npa_fa_index + 1
         end
+        if npa_fa_seen then
+            give back npa_fa_value
+        end
         give back fallback
+    end
+
+    to _npa_bc_names()
+        give back ["bytes", "raw", "wire", "data", "payload"]
     end
 
     to _npa_has_any(record, names)
@@ -506,13 +597,10 @@ module net_arp_packet
         if value is nothing then
             give back fallback
         end
-        if not is_number(value) then
+        if not _npa_whole(value) then
             _npa_fail(label + " must be a whole number")
         end
-        if not (value is math.floor(value)) then
-            _npa_fail(label + " must be a whole number")
-        end
-        if value < 0 or value > 65535 then
+        if not (value >= 0) or not (value <= 65535) then
             _npa_fail(label + " must be between 0 and 65535")
         end
         give back math.floor(value)
@@ -645,6 +733,23 @@ module net_arp_packet
         give back yes
     end
 
+    to _npa_all_zero_range(data, start)
+        if not is_list(data) then
+            give back no
+        end
+        if start < 0 or start > length(data) then
+            give back no
+        end
+        set npa_azr_index to start
+        while npa_azr_index < length(data)
+            if data[npa_azr_index] is not 0 then
+                give back no
+            end
+            set npa_azr_index to npa_azr_index + 1
+        end
+        give back yes
+    end
+
     to _npa_checksum_sum(data)
         set npa_cs_sum to 0
         set npa_cs_index to 0
@@ -691,17 +796,6 @@ module net_arp_packet
         give back yes
     end
 
-    to _npa_looks_like_arp_packet(data)
-        if not _npa_is_arp_structure(data) then
-            give back no
-        end
-        set npa_lap_opcode to data[6] * 256 + data[7]
-        if npa_lap_opcode < 1 or npa_lap_opcode > 4 then
-            give back no
-        end
-        give back yes
-    end
-
     to _npa_ethertype_at(data, offset)
         if not is_list(data) then
             give back nothing
@@ -731,227 +825,7 @@ module net_arp_packet
         give back yes
     end
 
-    to _npa_is_bare_arp_packet(data)
-        // A bare ARP packet is accepted only when it is too short to be a
-        // complete Ethernet + ARP frame, and only when bytes 12-13 do not
-        // form a non-ARP Ethernet EtherType (short Ethernet frames always
-        // keep their framing interpretation).
-        if not _npa_is_arp_structure(data) then
-            give back no
-        end
-        if length(data) >= NPA_ETH_HEADER_SIZE + NPA_ARP_IPV4_LENGTH then
-            give back no
-        end
-        if _npa_has_non_arp_ethertype(data) then
-            give back no
-        end
-        if data[0] is not 0 or data[1] is not NPA_HTYPE_ETHERNET then
-            give back no
-        end
-        if data[2] is not math.floor(NPA_ETHERTYPE_IPV4 / 256) or data[3] is not NPA_ETHERTYPE_IPV4 % 256 then
-            give back no
-        end
-        if data[4] is not 6 or data[5] is not 4 then
-            give back no
-        end
-        set npa_bap_caught to no
-        try
-            set npa_bap_parsed to parse_arp(data)
-        catch npa_bap_error
-            set npa_bap_caught to yes
-        end
-        if npa_bap_caught then
-            give back no
-        end
-        if not (npa_bap_parsed is nothing) then
-            give back yes
-        end
-        give back no
-    end
-
-    to _npa_arp_meta_valid(record)
-        if not is_record(record) then
-            give back no
-        end
-        set npa_amv_caught to no
-        try
-            set npa_amv_ht to _npa_field_any(record, ["hardware_type", "htype", "hwtype", "hardware"], nothing)
-            if not (npa_amv_ht is nothing) then
-                set npa_amv_ht_num to _npa_int_value(npa_amv_ht, "hardware_type", NPA_HTYPE_ETHERNET)
-            end
-            set npa_amv_pt to _npa_field_any(record, ["protocol_type", "ptype", "protocol"], nothing)
-            if not (npa_amv_pt is nothing) then
-                set npa_amv_pt_num to _npa_int_value(npa_amv_pt, "protocol_type", NPA_ETHERTYPE_IPV4)
-            end
-            set npa_amv_hlen to _npa_field_any(record, ["hardware_length", "hlen", "hwlen", "hardware_len"], nothing)
-            set npa_amv_hlen_num to 6
-            if not (npa_amv_hlen is nothing) then
-                set npa_amv_hlen_num to _npa_int_value(npa_amv_hlen, "hardware_length", 6)
-            end
-            if npa_amv_hlen_num < 1 or npa_amv_hlen_num > NPA_MAX_ADDRESS_LENGTH then
-                _npa_fail("unsupported hardware address length " + to_text(npa_amv_hlen_num))
-            end
-            set npa_amv_plen to _npa_field_any(record, ["protocol_length", "plen", "protocol_len"], nothing)
-            set npa_amv_plen_num to 4
-            if not (npa_amv_plen is nothing) then
-                set npa_amv_plen_num to _npa_int_value(npa_amv_plen, "protocol_length", 4)
-            end
-            if npa_amv_plen_num < 1 or npa_amv_plen_num > NPA_MAX_ADDRESS_LENGTH then
-                _npa_fail("unsupported protocol address length " + to_text(npa_amv_plen_num))
-            end
-            set npa_amv_required to NPA_ARP_HEADER_SIZE + npa_amv_hlen_num * 2 + npa_amv_plen_num * 2
-            // Declared address lengths must match every supplied address field's
-            // actual width. This closes the former "parsed" marker trust path:
-            // arbitrary raw/packet_length keys can no longer relax validation.
-            set npa_amv_sha to _npa_field_any(record, _npa_sender_mac_names(), nothing)
-            if not (npa_amv_sha is nothing) then
-                set npa_amv_checked to _npa_parse_address(npa_amv_sha, npa_amv_hlen_num, "sender MAC", yes)
-            end
-            set npa_amv_spa to _npa_field_any(record, _npa_sender_ip_names(), nothing)
-            if not (npa_amv_spa is nothing) then
-                set npa_amv_checked to _npa_parse_address(npa_amv_spa, npa_amv_plen_num, "sender IP", no)
-            end
-            set npa_amv_tha to _npa_field_any(record, _npa_target_mac_names(), nothing)
-            if not (npa_amv_tha is nothing) then
-                set npa_amv_checked to _npa_parse_address(npa_amv_tha, npa_amv_hlen_num, "target MAC", yes)
-            end
-            set npa_amv_tpa to _npa_field_any(record, _npa_target_ip_names(), nothing)
-            if not (npa_amv_tpa is nothing) then
-                set npa_amv_checked to _npa_parse_address(npa_amv_tpa, npa_amv_plen_num, "target IP", no)
-            end
-            set npa_amv_req_field to _npa_field_any(record, ["required_length"], nothing)
-            if not (npa_amv_req_field is nothing) then
-                set npa_amv_req_num to _npa_int_value(npa_amv_req_field, "required_length", npa_amv_required)
-                if npa_amv_req_num is not npa_amv_required then
-                    _npa_fail("required_length does not match declared ARP address lengths")
-                end
-            end
-            set npa_amv_pkt_field to _npa_field_any(record, ["packet_length"], nothing)
-            if not (npa_amv_pkt_field is nothing) then
-                set npa_amv_pkt_num to _npa_int_value(npa_amv_pkt_field, "packet_length", npa_amv_required)
-                if npa_amv_pkt_num < npa_amv_required then
-                    _npa_fail("packet_length is shorter than the declared ARP record")
-                end
-            end
-            set npa_amv_op to _npa_field_any(record, ["opcode", "oper", "operation", "op"], nothing)
-            if not (npa_amv_op is nothing) then
-                set npa_amv_op_num to _npa_int_value(npa_amv_op, "opcode", 1)
-            end
-        catch npa_amv_error
-            set npa_amv_caught to yes
-        end
-        if npa_amv_caught then
-            give back no
-        end
-        give back yes
-    end
-
-    to _npa_arp_record_valid(record)
-        if not is_record(record) then
-            give back no
-        end
-        if not _npa_looks_arp_record(record) then
-            give back no
-        end
-        if not _npa_arp_meta_valid(record) then
-            give back no
-        end
-        set npa_arv_sender_mac to _npa_field_any(record, _npa_sender_mac_names(), nothing)
-        set npa_arv_sender_ip to _npa_field_any(record, _npa_sender_ip_names(), nothing)
-        set npa_arv_target_mac to _npa_field_any(record, _npa_target_mac_names(), nothing)
-        set npa_arv_target_ip to _npa_field_any(record, _npa_target_ip_names(), nothing)
-        if npa_arv_sender_mac is nothing or npa_arv_sender_ip is nothing then
-            give back no
-        end
-        if npa_arv_target_mac is nothing or npa_arv_target_ip is nothing then
-            give back no
-        end
-        set npa_arv_caught to no
-        try
-            // Address widths come from the declared ARP metadata (validated as
-            // 6/4 by _npa_arp_meta_valid) rather than hard-coded parsers that
-            // could silently ignore a mismatched declaration.
-            set npa_arv_hlen to _npa_int_value(_npa_field_any(record, ["hardware_length", "hlen", "hwlen", "hardware_len"], nothing), "hardware_length", 6)
-            set npa_arv_plen to _npa_int_value(_npa_field_any(record, ["protocol_length", "plen", "protocol_len"], nothing), "protocol_length", 4)
-            set npa_arv_sender_mac_bytes to _npa_parse_address(npa_arv_sender_mac, npa_arv_hlen, "sender MAC", yes)
-            set npa_arv_sender_ip_bytes to _npa_parse_address(npa_arv_sender_ip, npa_arv_plen, "sender IPv4", no)
-            set npa_arv_target_mac_bytes to _npa_parse_address(npa_arv_target_mac, npa_arv_hlen, "target MAC", yes)
-            set npa_arv_target_ip_bytes to _npa_parse_address(npa_arv_target_ip, npa_arv_plen, "target IPv4", no)
-        catch npa_arv_error
-            set npa_arv_caught to yes
-        end
-        if npa_arv_caught then
-            give back no
-        end
-        give back yes
-    end
-
-    to _npa_ipv4_checksum_valid(data, allow_padding)
-        if length(data) < 20 then
-            give back no
-        end
-        if math.floor(data[0] / 16) is not 4 then
-            give back no
-        end
-        set npa_icv_ihl to data[0] % 16
-        if npa_icv_ihl < 5 then
-            give back no
-        end
-        set npa_icv_header_length to npa_icv_ihl * 4
-        if length(data) < npa_icv_header_length then
-            give back no
-        end
-        set npa_icv_total_length to data[2] * 256 + data[3]
-        if npa_icv_total_length < npa_icv_header_length then
-            give back no
-        end
-        if npa_icv_total_length > length(data) then
-            give back no
-        end
-        if npa_icv_total_length < length(data) then
-            if not allow_padding then
-                give back no
-            end
-            set npa_icv_pad_index to npa_icv_total_length
-            while npa_icv_pad_index < length(data)
-                if data[npa_icv_pad_index] is not 0 then
-                    give back no
-                end
-                set npa_icv_pad_index to npa_icv_pad_index + 1
-            end
-        end
-        if _npa_checksum(_npa_slice(data, 0, npa_icv_header_length)) is 0 then
-            give back yes
-        end
-        give back no
-    end
-
-    to _npa_ipv6_packet_valid(data)
-        if length(data) < 40 then
-            give back no
-        end
-        if math.floor(data[0] / 16) is not 6 then
-            give back no
-        end
-        set npa_i6_payload_length to data[4] * 256 + data[5]
-        set npa_i6_total to 40 + npa_i6_payload_length
-        if npa_i6_total > length(data) then
-            give back no
-        end
-        // Bytes beyond the declared IPv6 payload length may only be zero
-        // Ethernet padding, matching the strict trailing-byte model used for
-        // IPv4 frames. Underclaimed payloads carrying garbage are rejected.
-        set npa_i6_index to npa_i6_total
-        while npa_i6_index < length(data)
-            if data[npa_i6_index] is not 0 then
-                give back no
-            end
-            set npa_i6_index to npa_i6_index + 1
-        end
-        give back yes
-    end
-
-    to parse_arp(value)
+    to _npa_parse_arp_impl(value)
         set npa_pa_data to _npa_bytes(value, "ARP packet")
         set npa_pa_total to length(npa_pa_data)
         if npa_pa_total < NPA_ARP_HEADER_SIZE then
@@ -1085,6 +959,77 @@ module net_arp_packet
         }
     end
 
+    to _npa_is_ethernet_framed_arp(data)
+        if not is_list(data) then
+            give back no
+        end
+        if length(data) < NPA_ETH_HEADER_SIZE then
+            give back no
+        end
+        set npa_ief_ethertype to _npa_ethertype_at(data, 12)
+        if npa_ief_ethertype is nothing then
+            give back no
+        end
+        set npa_ief_payload_length to length(data) - NPA_ETH_HEADER_SIZE
+        if npa_ief_ethertype is NPA_ETHERTYPE_ARP or npa_ief_ethertype is NPA_ETHERTYPE_RARP then
+            if npa_ief_payload_length < NPA_ARP_HEADER_SIZE then
+                give back no
+            end
+            set npa_ief_payload to _npa_slice(data, NPA_ETH_HEADER_SIZE, npa_ief_payload_length)
+            set npa_ief_caught to no
+            try
+                set npa_ief_parsed to _npa_parse_arp_impl(npa_ief_payload)
+            catch npa_ief_error
+                set npa_ief_caught to yes
+            end
+            if not npa_ief_caught then
+                if is_record(npa_ief_parsed) then
+                    if npa_ief_parsed.valid is yes and npa_ief_parsed.hardware_type is 1 and npa_ief_parsed.protocol_type is 2048 then
+                        give back yes
+                    end
+                end
+            end
+            give back no
+        end
+        if npa_ief_ethertype is NPA_ETHERTYPE_IPV4 then
+            if npa_ief_payload_length >= 20 then
+                if math.floor(data[14] / 16) is 4 then
+                    set npa_ief_ihl to data[14] % 16
+                    if npa_ief_ihl >= 5 then
+                        set npa_ief_header_len to npa_ief_ihl * 4
+                        if npa_ief_header_len <= npa_ief_payload_length then
+                            set npa_ief_total_len to data[16] * 256 + data[17]
+                            if npa_ief_total_len >= npa_ief_header_len and npa_ief_total_len <= npa_ief_payload_length then
+                                give back yes
+                            end
+                        end
+                    end
+                end
+            end
+            give back no
+        end
+        if npa_ief_ethertype is 34525 then
+            if npa_ief_payload_length >= 40 then
+                if math.floor(data[14] / 16) is 6 then
+                    set npa_ief_v6_payload to data[18] * 256 + data[19]
+                    if 40 + npa_ief_v6_payload <= npa_ief_payload_length then
+                        give back yes
+                    end
+                end
+            end
+            give back no
+        end
+        give back no
+    end
+
+    to parse_arp(value)
+        set npa_pa_direct to _npa_bytes(value, "ARP packet")
+        if _npa_is_ethernet_framed_arp(npa_pa_direct) then
+            _npa_fail("Ethernet-framed bytes must be parsed with parse_ethernet")
+        end
+        give back _npa_parse_arp_impl(npa_pa_direct)
+    end
+
     to _npa_parse_address(value, width, label, is_mac)
         if width is 6 and is_mac then
             give back _npa_parse_mac(value, label)
@@ -1099,15 +1044,329 @@ module net_arp_packet
         give back npa_pa_raw
     end
 
+    to _npa_is_bare_arp_packet(data)
+        // A bare ARP packet is accepted only when it is too short to be a
+        // complete Ethernet + ARP frame, and only when bytes 12-13 do not
+        // form a non-ARP Ethernet EtherType (short Ethernet frames always
+        // keep their framing interpretation).
+        if not _npa_is_arp_structure(data) then
+            give back no
+        end
+        if length(data) >= NPA_ETH_HEADER_SIZE + NPA_ARP_IPV4_LENGTH then
+            give back no
+        end
+        if _npa_has_non_arp_ethertype(data) then
+            give back no
+        end
+        if data[0] is not 0 or data[1] is not NPA_HTYPE_ETHERNET then
+            give back no
+        end
+        if data[2] is not math.floor(NPA_ETHERTYPE_IPV4 / 256) or data[3] is not NPA_ETHERTYPE_IPV4 % 256 then
+            give back no
+        end
+        if data[4] is not 6 or data[5] is not 4 then
+            give back no
+        end
+        set npa_bap_caught to no
+        try
+            set npa_bap_parsed to _npa_parse_arp_impl(data)
+        catch npa_bap_error
+            set npa_bap_caught to yes
+        end
+        if npa_bap_caught then
+            give back no
+        end
+        if npa_bap_parsed is nothing then
+            give back no
+        end
+        if not _npa_all_zero_range(data, npa_bap_parsed.required_length) then
+            give back no
+        end
+        give back yes
+    end
+
+    to _npa_arp_meta_valid(record)
+        if not is_record(record) then
+            give back no
+        end
+        set npa_amv_caught to no
+        try
+            set npa_amv_ht to _npa_field_any(record, ["hardware_type", "htype", "hwtype", "hardware"], nothing)
+            if not (npa_amv_ht is nothing) then
+                set npa_amv_ht_num to _npa_int_value(npa_amv_ht, "hardware_type", NPA_HTYPE_ETHERNET)
+            end
+            set npa_amv_pt to _npa_field_any(record, ["protocol_type", "ptype", "protocol"], nothing)
+            if not (npa_amv_pt is nothing) then
+                set npa_amv_pt_num to _npa_int_value(npa_amv_pt, "protocol_type", NPA_ETHERTYPE_IPV4)
+            end
+            set npa_amv_hlen to _npa_field_any(record, ["hardware_length", "hlen", "hwlen", "hardware_len"], nothing)
+            set npa_amv_hlen_num to 6
+            if not (npa_amv_hlen is nothing) then
+                set npa_amv_hlen_num to _npa_int_value(npa_amv_hlen, "hardware_length", 6)
+            end
+            if npa_amv_hlen_num < 1 or npa_amv_hlen_num > NPA_MAX_ADDRESS_LENGTH then
+                _npa_fail("unsupported hardware address length " + to_text(npa_amv_hlen_num))
+            end
+            set npa_amv_plen to _npa_field_any(record, ["protocol_length", "plen", "protocol_len"], nothing)
+            set npa_amv_plen_num to 4
+            if not (npa_amv_plen is nothing) then
+                set npa_amv_plen_num to _npa_int_value(npa_amv_plen, "protocol_length", 4)
+            end
+            if npa_amv_plen_num < 1 or npa_amv_plen_num > NPA_MAX_ADDRESS_LENGTH then
+                _npa_fail("unsupported protocol address length " + to_text(npa_amv_plen_num))
+            end
+            set npa_amv_required to NPA_ARP_HEADER_SIZE + npa_amv_hlen_num * 2 + npa_amv_plen_num * 2
+            // Declared address lengths must match every supplied address field's
+            // actual width. This closes the former "parsed" marker trust path:
+            // arbitrary raw/packet_length keys can no longer relax validation.
+            set npa_amv_sha to _npa_field_any(record, _npa_sender_mac_names(), nothing)
+            if not (npa_amv_sha is nothing) then
+                set npa_amv_checked to _npa_parse_address(npa_amv_sha, npa_amv_hlen_num, "sender MAC", yes)
+            end
+            set npa_amv_spa to _npa_field_any(record, _npa_sender_ip_names(), nothing)
+            if not (npa_amv_spa is nothing) then
+                set npa_amv_checked to _npa_parse_address(npa_amv_spa, npa_amv_plen_num, "sender IP", no)
+            end
+            set npa_amv_tha to _npa_field_any(record, _npa_target_mac_names(), nothing)
+            if not (npa_amv_tha is nothing) then
+                set npa_amv_checked to _npa_parse_address(npa_amv_tha, npa_amv_hlen_num, "target MAC", yes)
+            end
+            set npa_amv_tpa to _npa_field_any(record, _npa_target_ip_names(), nothing)
+            if not (npa_amv_tpa is nothing) then
+                set npa_amv_checked to _npa_parse_address(npa_amv_tpa, npa_amv_plen_num, "target IP", no)
+            end
+            set npa_amv_req_field to _npa_field_any(record, ["required_length"], nothing)
+            if not (npa_amv_req_field is nothing) then
+                set npa_amv_req_num to _npa_int_value(npa_amv_req_field, "required_length", npa_amv_required)
+                if npa_amv_req_num is not npa_amv_required then
+                    _npa_fail("required_length does not match declared ARP address lengths")
+                end
+            end
+            set npa_amv_pkt_field to _npa_field_any(record, ["packet_length"], nothing)
+            if not (npa_amv_pkt_field is nothing) then
+                set npa_amv_pkt_num to _npa_int_value(npa_amv_pkt_field, "packet_length", npa_amv_required)
+                if npa_amv_pkt_num < npa_amv_required then
+                    _npa_fail("packet_length is shorter than the declared ARP record")
+                end
+            end
+            set npa_amv_op to _npa_field_any(record, ["opcode", "oper", "operation", "op"], nothing)
+            if not (npa_amv_op is nothing) then
+                set npa_amv_op_num to _npa_int_value(npa_amv_op, "opcode", 1)
+            end
+        catch npa_amv_error
+            set npa_amv_caught to yes
+        end
+        if npa_amv_caught then
+            give back no
+        end
+        give back yes
+    end
+
+    to _npa_drc_check(record, canonical, require_zero_padding)
+        if not is_record(record) or not is_list(canonical) then
+            give back no
+        end
+        set npa_drc_raw to nothing
+        set npa_drc_names to _npa_bc_names()
+        set npa_drc_index to 0
+        while npa_drc_index < length(npa_drc_names)
+            if _npa_has_field(record, npa_drc_names[npa_drc_index]) then
+                set npa_drc_candidate to _npa_field(record, npa_drc_names[npa_drc_index], nothing)
+                set npa_drc_decoded to _npa_try_bytes(npa_drc_candidate, "declared raw bytes")
+                if npa_drc_decoded is nothing then
+                    give back no
+                end
+                if npa_drc_raw is nothing then
+                    set npa_drc_raw to npa_drc_decoded
+                else
+                    if not _npa_list_equal(npa_drc_raw, npa_drc_decoded) then
+                        give back no
+                    end
+                end
+            end
+            set npa_drc_index to npa_drc_index + 1
+        end
+        if npa_drc_raw is nothing then
+            give back yes
+        end
+        set npa_drc_required to length(canonical)
+        if length(npa_drc_raw) < npa_drc_required then
+            give back no
+        end
+        if not _npa_list_equal(_npa_slice(npa_drc_raw, 0, npa_drc_required), canonical) then
+            give back no
+        end
+        set npa_drc_req to _npa_field(record, "required_length", nothing)
+        if not (npa_drc_req is nothing) then
+            if not _npa_whole(npa_drc_req) or npa_drc_req < 0 or npa_drc_req > 65535 then
+                give back no
+            end
+            if math.floor(npa_drc_req) is not npa_drc_required then
+                give back no
+            end
+        end
+        set npa_drc_len to _npa_field(record, "length", nothing)
+        if not (npa_drc_len is nothing) then
+            if not _npa_whole(npa_drc_len) or npa_drc_len < 0 or npa_drc_len > 65535 then
+                give back no
+            end
+            if math.floor(npa_drc_len) is not length(npa_drc_raw) then
+                give back no
+            end
+        end
+        set npa_drc_pkt to _npa_field(record, "packet_length", nothing)
+        if not (npa_drc_pkt is nothing) then
+            if not _npa_whole(npa_drc_pkt) or npa_drc_pkt < 0 or npa_drc_pkt > 65535 then
+                give back no
+            end
+            if math.floor(npa_drc_pkt) is not length(npa_drc_raw) then
+                give back no
+            end
+        else
+            if length(npa_drc_raw) is not npa_drc_required then
+                give back no
+            end
+        end
+        set npa_drc_pad to _npa_field(record, "padding", nothing)
+        if not (npa_drc_pad is nothing) then
+            set npa_drc_pad_bytes to _npa_try_bytes(npa_drc_pad, "ARP padding")
+            if npa_drc_pad_bytes is nothing then
+                give back no
+            end
+            if length(npa_drc_pad_bytes) is not length(npa_drc_raw) - npa_drc_required then
+                give back no
+            end
+            if not _npa_list_equal(npa_drc_pad_bytes, _npa_slice(npa_drc_raw, npa_drc_required, length(npa_drc_pad_bytes))) then
+                give back no
+            end
+        else if length(npa_drc_raw) > npa_drc_required then
+            give back no
+        end
+        if require_zero_padding then
+            if not _npa_all_zero_range(npa_drc_raw, npa_drc_required) then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _npa_arp_record_valid(record)
+        if not is_record(record) then
+            give back no
+        end
+        if not _npa_looks_arp_record(record) then
+            give back no
+        end
+        if not _npa_arp_meta_valid(record) then
+            give back no
+        end
+        set npa_arv_caught to no
+        try
+            set npa_arv_sender_mac to _npa_field_any(record, _npa_sender_mac_names(), nothing)
+            set npa_arv_sender_ip to _npa_field_any(record, _npa_sender_ip_names(), nothing)
+            set npa_arv_target_mac to _npa_field_any(record, _npa_target_mac_names(), nothing)
+            set npa_arv_target_ip to _npa_field_any(record, _npa_target_ip_names(), nothing)
+            if npa_arv_sender_mac is nothing or npa_arv_sender_ip is nothing then
+                _npa_fail("ARP record is missing sender address fields")
+            end
+            if npa_arv_target_mac is nothing or npa_arv_target_ip is nothing then
+                _npa_fail("ARP record is missing target address fields")
+            end
+            // Address widths come from the declared ARP metadata (validated as
+            // 6/4 by _npa_arp_meta_valid) rather than hard-coded parsers that
+            // could silently ignore a mismatched declaration.
+            set npa_arv_hlen to _npa_int_value(_npa_field_any(record, ["hardware_length", "hlen", "hwlen", "hardware_len"], nothing), "hardware_length", 6)
+            set npa_arv_plen to _npa_int_value(_npa_field_any(record, ["protocol_length", "plen", "protocol_len"], nothing), "protocol_length", 4)
+            set npa_arv_sender_mac_bytes to _npa_parse_address(npa_arv_sender_mac, npa_arv_hlen, "sender MAC", yes)
+            set npa_arv_sender_ip_bytes to _npa_parse_address(npa_arv_sender_ip, npa_arv_plen, "sender IPv4", no)
+            set npa_arv_target_mac_bytes to _npa_parse_address(npa_arv_target_mac, npa_arv_hlen, "target MAC", yes)
+            set npa_arv_target_ip_bytes to _npa_parse_address(npa_arv_target_ip, npa_arv_plen, "target IPv4", no)
+            if _npa_has_any(record, _npa_bc_names()) then
+                set npa_arv_canonical to build_arp(record)
+                if not _npa_drc_check(record, npa_arv_canonical, yes) then
+                    _npa_fail("declared raw bytes do not match the ARP fields")
+                end
+            end
+        catch npa_arv_error
+            set npa_arv_caught to yes
+        end
+        if npa_arv_caught then
+            give back no
+        end
+        give back yes
+    end
+
+    to _npa_ipv4_checksum_valid(data, allow_padding)
+        if length(data) < 20 then
+            give back no
+        end
+        if math.floor(data[0] / 16) is not 4 then
+            give back no
+        end
+        set npa_icv_ihl to data[0] % 16
+        if npa_icv_ihl < 5 then
+            give back no
+        end
+        set npa_icv_header_length to npa_icv_ihl * 4
+        if length(data) < npa_icv_header_length then
+            give back no
+        end
+        set npa_icv_total_length to data[2] * 256 + data[3]
+        if npa_icv_total_length < npa_icv_header_length then
+            give back no
+        end
+        if npa_icv_total_length > length(data) then
+            give back no
+        end
+        if npa_icv_total_length < length(data) then
+            if not allow_padding then
+                give back no
+            end
+            set npa_icv_pad_index to npa_icv_total_length
+            while npa_icv_pad_index < length(data)
+                if data[npa_icv_pad_index] is not 0 then
+                    give back no
+                end
+                set npa_icv_pad_index to npa_icv_pad_index + 1
+            end
+        end
+        if _npa_checksum(_npa_slice(data, 0, npa_icv_header_length)) is 0 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _npa_ipv6_packet_valid(data)
+        if length(data) < 40 then
+            give back no
+        end
+        if math.floor(data[0] / 16) is not 6 then
+            give back no
+        end
+        set npa_i6_payload_length to data[4] * 256 + data[5]
+        set npa_i6_total to 40 + npa_i6_payload_length
+        if npa_i6_total > length(data) then
+            give back no
+        end
+        // Bytes beyond the declared IPv6 payload length may only be zero
+        // Ethernet padding, matching the strict trailing-byte model used for
+        // IPv4 frames. Underclaimed payloads carrying garbage are rejected.
+        set npa_i6_index to npa_i6_total
+        while npa_i6_index < length(data)
+            if data[npa_i6_index] is not 0 then
+                give back no
+            end
+            set npa_i6_index to npa_i6_index + 1
+        end
+        give back yes
+    end
+
     to build_arp(htype, ptype, hlen, plen, opcode, sender_mac, sender_ip, target_mac, target_ip)
         set npa_ba_spec to nothing
         if is_record(htype) then
             set npa_ba_spec to htype
         else if _npa_looks_mac(htype) and _npa_looks_ip(ptype) and _npa_looks_mac(hlen) and _npa_looks_ip(plen) then
-            set npa_ba_opcode to 1
-            if is_number(opcode) then
-                set npa_ba_opcode to opcode
-            end
+            set npa_ba_opcode to _npa_int_value(opcode, "opcode", 1)
             set npa_ba_spec to {hardware_type: NPA_HTYPE_ETHERNET, protocol_type: NPA_ETHERTYPE_IPV4, hardware_length: 6, protocol_length: 4, opcode: npa_ba_opcode, sender_mac: htype, sender_ip: ptype, target_mac: hlen, target_ip: plen}
         else if is_number(htype) and _npa_looks_mac(ptype) and _npa_looks_ip(hlen) and _npa_looks_mac(plen) and _npa_looks_ip(opcode) then
             set npa_ba_spec to {hardware_type: NPA_HTYPE_ETHERNET, protocol_type: NPA_ETHERTYPE_IPV4, hardware_length: 6, protocol_length: 4, opcode: htype, sender_mac: ptype, sender_ip: hlen, target_mac: plen, target_ip: opcode}
@@ -1161,6 +1420,13 @@ module net_arp_packet
         end
         for each npa_ba_value in npa_ba_tpa
             set npa_ba_out to push(npa_ba_out, math.floor(npa_ba_value))
+        end
+        if is_record(htype) then
+            if _npa_has_any(htype, _npa_bc_names()) then
+                if not _npa_drc_check(htype, npa_ba_out, no) then
+                    _npa_fail("declared raw bytes do not match the ARP fields")
+                end
+            end
         end
         give back npa_ba_out
     end
@@ -1240,6 +1506,19 @@ module net_arp_packet
         set npa_be_src_bytes to _npa_parse_mac(npa_be_src, "source MAC")
         set npa_be_ethertype_value to _npa_int_value(npa_be_ethertype, "ethertype", NPA_ETHERTYPE_ARP)
         set npa_be_payload_bytes_value to _npa_payload_bytes(npa_be_payload, "Ethernet payload")
+        if npa_be_ethertype_value is NPA_ETHERTYPE_IPV4 then
+            if length(npa_be_payload_bytes_value) < 20 then
+                _npa_fail("IPv4 Ethernet payload must contain at least a 20-byte header")
+            end
+        else if npa_be_ethertype_value is 34525 then
+            if length(npa_be_payload_bytes_value) < 40 then
+                _npa_fail("IPv6 Ethernet payload must contain at least a 40-byte header")
+            end
+        else if npa_be_ethertype_value is NPA_ETHERTYPE_ARP or npa_be_ethertype_value is NPA_ETHERTYPE_RARP then
+            if length(npa_be_payload_bytes_value) < NPA_ARP_HEADER_SIZE then
+                _npa_fail("ARP/RARP Ethernet payload must contain at least the 8-byte fixed header")
+            end
+        end
         set npa_be_out to []
         for each npa_be_value in npa_be_dst_bytes
             set npa_be_out to push(npa_be_out, npa_be_value)
@@ -1316,10 +1595,10 @@ module net_arp_packet
             set npa_pe_is_rarp to yes
         end
         if npa_pe_is_arp or npa_pe_is_rarp then
-            set npa_pe_arp_parsed to parse_arp(npa_pe_payload)
+            set npa_pe_arp_parsed to _npa_parse_arp_impl(npa_pe_payload)
             set npa_pe_arp_required to _npa_field(npa_pe_arp_parsed, "required_length", NPA_ARP_IPV4_LENGTH)
             if npa_pe_arp_required < npa_pe_payload_length then
-                set npa_pe_arp to parse_arp(_npa_slice(npa_pe_payload, 0, npa_pe_arp_required))
+                set npa_pe_arp to _npa_parse_arp_impl(_npa_slice(npa_pe_payload, 0, npa_pe_arp_required))
             else
                 set npa_pe_arp to npa_pe_arp_parsed
             end
@@ -1386,6 +1665,22 @@ module net_arp_packet
         }
     end
 
+    to _npa_is_eth_rec(record)
+        if not is_record(record) then
+            give back no
+        end
+        if not _npa_has_any(record, ["destination", "dst", "destination_mac", "dst_mac", "dest", "dest_mac"]) then
+            give back no
+        end
+        if not _npa_has_any(record, ["source", "src", "source_mac", "src_mac"]) then
+            give back no
+        end
+        if not _npa_has_any(record, ["ethertype", "ether_type", "eth_type"]) then
+            give back no
+        end
+        give back yes
+    end
+
     to _npa_bytes_to_arp(data)
         set npa_bta_size to length(data)
         if npa_bta_size >= NPA_ETH_ARP_MIN_LENGTH then
@@ -1399,6 +1694,9 @@ module net_arp_packet
                 give back nothing
             end
             if is_record(npa_bta_frame.arp) then
+                if not _npa_all_zero_range(npa_bta_frame.padding, 0) then
+                    give back nothing
+                end
                 give back npa_bta_frame.arp
             end
             give back nothing
@@ -1414,6 +1712,9 @@ module net_arp_packet
                 end
                 if not npa_bta_caught then
                     if is_record(npa_bta_short_frame.arp) then
+                        if not _npa_all_zero_range(npa_bta_short_frame.padding, 0) then
+                            give back nothing
+                        end
                         give back npa_bta_short_frame.arp
                     end
                 end
@@ -1426,7 +1727,7 @@ module net_arp_packet
         end
         set npa_bta_bare_caught to no
         try
-            set npa_bta_bare to parse_arp(data)
+            set npa_bta_bare to _npa_parse_arp_impl(data)
         catch npa_bta_bare_error
             set npa_bta_bare_caught to yes
         end
@@ -1434,6 +1735,54 @@ module net_arp_packet
             give back nothing
         end
         give back npa_bta_bare
+    end
+
+    to _npa_eth_alias_values_ok(record)
+        if not is_record(record) then
+            give back no
+        end
+        set npa_eav_arp to _npa_field_any(record, ["arp", "arp_packet", "decoded_arp", "decoded_payload"], nothing)
+        set npa_eav_payload to _npa_field_any(record, ["payload", "data", "body"], nothing)
+        if npa_eav_arp is nothing or npa_eav_payload is nothing then
+            give back yes
+        end
+        if is_record(npa_eav_arp) or is_record(npa_eav_payload) then
+            if not is_record(npa_eav_arp) or not is_record(npa_eav_payload) then
+                if is_record(npa_eav_arp) then
+                    if not _npa_arp_record_valid(npa_eav_arp) then
+                        give back no
+                    end
+                    set npa_eav_pbytes to _npa_try_bytes(npa_eav_payload, "Ethernet payload")
+                    if npa_eav_pbytes is nothing then
+                        give back no
+                    end
+                    set npa_eav_caught to no
+                    try
+                        set npa_eav_canonical to build_arp(npa_eav_arp)
+                    catch npa_eav_error
+                        set npa_eav_caught to yes
+                    end
+                    if npa_eav_caught then
+                        give back no
+                    end
+                    if length(npa_eav_pbytes) < length(npa_eav_canonical) then
+                        give back no
+                    end
+                    if not _npa_list_equal(_npa_slice(npa_eav_pbytes, 0, length(npa_eav_canonical)), npa_eav_canonical) then
+                        give back no
+                    end
+                    if not _npa_all_zero_range(npa_eav_pbytes, length(npa_eav_canonical)) then
+                        give back no
+                    end
+                    give back yes
+                end
+                give back no
+            end
+            if not _npa_same_value(npa_eav_arp, npa_eav_payload) then
+                give back no
+            end
+        end
+        give back yes
     end
 
     to _npa_resolve_arp(value)
@@ -1454,7 +1803,20 @@ module net_arp_packet
             if _npa_looks_arp_record(npa_ra_current) then
                 give back npa_ra_current
             end
-            set npa_ra_nested to _npa_field_any(npa_ra_current, npa_ra_nested_names, nothing)
+            if _npa_is_eth_rec(npa_ra_current) then
+                if not _npa_eth_alias_values_ok(npa_ra_current) then
+                    give back nothing
+                end
+                set npa_ra_nested to _npa_field_any(npa_ra_current, ["arp", "arp_packet", "decoded_arp", "decoded_payload"], nothing)
+                if npa_ra_nested is nothing then
+                    set npa_ra_nested to _npa_field_any(npa_ra_current, ["payload", "data", "body"], nothing)
+                    if not is_record(npa_ra_nested) then
+                        set npa_ra_nested to nothing
+                    end
+                end
+            else
+                set npa_ra_nested to _npa_field_any(npa_ra_current, npa_ra_nested_names, nothing)
+            end
             if is_record(npa_ra_nested) then
                 if npa_ra_depth >= NPA_MAX_UNWRAP_DEPTH then
                     give back nothing
@@ -1481,7 +1843,7 @@ module net_arp_packet
         if not is_record(record) then
             give back no
         end
-        if not _npa_arp_meta_valid(record) then
+        if not _npa_arp_record_valid(record) then
             give back no
         end
         set npa_agv_opcode to _npa_field_any(record, ["opcode", "oper", "operation", "op"], nothing)
@@ -1504,7 +1866,7 @@ module net_arp_packet
         give back yes
     end
 
-    to is_gratuitous_arp(value, target_ip)
+    to _npa_gr_impl(value, target_ip)
         if not (target_ip is nothing) then
             set npa_g2_sender to nothing
             if _npa_looks_ip(value) then
@@ -1563,9 +1925,156 @@ module net_arp_packet
         give back _npa_list_equal(npa_g_sender, npa_g_target_value)
     end
 
-    to checksum_valid(value, expected)
+    to is_gratuitous_arp(value, target_ip)
+        set npa_wg_out to no
+        set npa_wg_caught to no
+        try
+            set npa_wg_out to _npa_gr_impl(value, target_ip)
+        catch npa_wg_error
+            set npa_wg_caught to yes
+        end
+        if npa_wg_caught then
+            give back no
+        end
+        give back npa_wg_out
+    end
+
+    to _npa_eth_raw_ok(record, raw_data)
+        if not is_list(raw_data) then
+            give back no
+        end
+        if not _npa_eth_alias_values_ok(record) then
+            give back no
+        end
+        if length(raw_data) < NPA_ETH_HEADER_SIZE then
+            give back no
+        end
+        set npa_erc_dst to _npa_field_any(record, ["destination", "dst", "destination_mac", "dst_mac", "dest", "dest_mac"], nothing)
+        set npa_erc_src to _npa_field_any(record, ["source", "src", "source_mac", "src_mac"], nothing)
+        set npa_erc_type to _npa_field_any(record, ["ethertype", "ether_type", "eth_type"], nothing)
+        if npa_erc_dst is nothing or npa_erc_src is nothing or npa_erc_type is nothing then
+            give back no
+        end
+        set npa_erc_dst_bytes to _npa_try_bytes(npa_erc_dst, "destination MAC")
+        set npa_erc_src_bytes to _npa_try_bytes(npa_erc_src, "source MAC")
+        if npa_erc_dst_bytes is nothing or npa_erc_src_bytes is nothing then
+            give back no
+        end
+        if length(npa_erc_dst_bytes) is not 6 or length(npa_erc_src_bytes) is not 6 then
+            give back no
+        end
+        if not _npa_whole(npa_erc_type) or npa_erc_type < 0 or npa_erc_type > 65535 then
+            give back no
+        end
+        set npa_erc_payload to _npa_field_any(record, ["payload", "data", "body"], nothing)
+        if npa_erc_payload is nothing then
+            give back no
+        end
+        set npa_erc_payload_bytes to _npa_try_bytes(npa_erc_payload, "Ethernet payload")
+        if npa_erc_payload_bytes is nothing then
+            give back no
+        end
+        if length(raw_data) is not NPA_ETH_HEADER_SIZE + length(npa_erc_payload_bytes) then
+            give back no
+        end
+        if not _npa_list_equal(_npa_slice(raw_data, 0, 6), npa_erc_dst_bytes) then
+            give back no
+        end
+        if not _npa_list_equal(_npa_slice(raw_data, 6, 6), npa_erc_src_bytes) then
+            give back no
+        end
+        if not _npa_list_equal(_npa_slice(raw_data, 12, 2), [math.floor(npa_erc_type / 256), math.floor(npa_erc_type % 256)]) then
+            give back no
+        end
+        if not _npa_list_equal(_npa_slice(raw_data, NPA_ETH_HEADER_SIZE, length(npa_erc_payload_bytes)), npa_erc_payload_bytes) then
+            give back no
+        end
+        set npa_erc_frame_len to _npa_field(record, "frame_length", nothing)
+        if not (npa_erc_frame_len is nothing) then
+            if not _npa_whole(npa_erc_frame_len) or npa_erc_frame_len is not length(raw_data) then
+                give back no
+            end
+        end
+        set npa_erc_len to _npa_field(record, "length", nothing)
+        if not (npa_erc_len is nothing) then
+            if not _npa_whole(npa_erc_len) or npa_erc_len is not length(raw_data) then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _npa_alias_ok(record)
+        if not is_record(record) then
+            give back no
+        end
+        set npa_agc_checked to _npa_field_any(record, _npa_sender_mac_names(), nothing)
+        set npa_agc_checked to _npa_field_any(record, _npa_sender_ip_names(), nothing)
+        set npa_agc_checked to _npa_field_any(record, _npa_target_mac_names(), nothing)
+        set npa_agc_checked to _npa_field_any(record, _npa_target_ip_names(), nothing)
+        set npa_agc_checked to _npa_field_any(record, ["hardware_type", "htype", "hwtype", "hardware"], nothing)
+        set npa_agc_checked to _npa_field_any(record, ["protocol_type", "ptype", "protocol"], nothing)
+        set npa_agc_checked to _npa_field_any(record, ["hardware_length", "hlen", "hwlen", "hardware_len"], nothing)
+        set npa_agc_checked to _npa_field_any(record, ["protocol_length", "plen", "protocol_len"], nothing)
+        set npa_agc_checked to _npa_field_any(record, ["opcode", "oper", "operation", "op"], nothing)
+        give back yes
+    end
+
+    to _npa_rec_bytes(record_bytes, is_ethernet)
+        if is_list(record_bytes) or is_text(record_bytes) then
+            // Always return a validated defensive copy rather than aliasing
+            // the caller's mutable list.
+            give back _npa_try_bytes(record_bytes, "checksum data")
+        end
+        give back nothing
+    end
+
+    to _npa_arp_checksum_valid(payload)
+        if not is_list(payload) then
+            give back no
+        end
+        if length(payload) < NPA_ARP_HEADER_SIZE then
+            give back no
+        end
+        set npa_acv_caught to no
+        try
+            set npa_acv_parsed to _npa_parse_arp_impl(payload)
+        catch npa_acv_error
+            set npa_acv_caught to yes
+        end
+        if npa_acv_caught then
+            give back no
+        end
+        if not is_record(npa_acv_parsed) then
+            give back no
+        end
+        if npa_acv_parsed.valid is not yes then
+            give back no
+        end
+        if npa_acv_parsed.required_length > length(payload) then
+            give back no
+        end
+        if not _npa_all_zero_range(payload, npa_acv_parsed.required_length) then
+            give back no
+        end
+        give back yes
+    end
+
+    to _npa_cv_impl(value, expected)
         if is_record(value) then
-            set npa_cv_names to ["bytes", "raw", "wire", "data", "payload"]
+            set npa_cv_is_arp_fields to _npa_looks_arp_record(value)
+            if not _npa_alias_ok(value) then
+                give back no
+            end
+            set npa_cv_is_ethernet to _npa_is_eth_rec(value)
+            if npa_cv_is_ethernet then
+                // Ethernet frame records keep frame-level byte aliases (raw,
+                // wire, bytes) separate from payload aliases (payload, data,
+                // body); payload agreement is enforced by _npa_eth_raw_ok.
+                set npa_cv_names to ["bytes", "raw", "wire"]
+            else
+                set npa_cv_names to _npa_bc_names()
+            end
             set npa_cv_found to no
             set npa_cv_record_bytes to nothing
             set npa_cv_index to 0
@@ -1573,26 +2082,55 @@ module net_arp_packet
                 if _npa_has_field(value, npa_cv_names[npa_cv_index]) then
                     set npa_cv_found to yes
                     set npa_cv_candidate to _npa_field(value, npa_cv_names[npa_cv_index], nothing)
-                    if not (npa_cv_candidate is nothing) then
-                        set npa_cv_record_bytes to npa_cv_candidate
-                        break
+                    if npa_cv_candidate is nothing then
+                        give back no
+                    end
+                    set npa_cv_decoded to _npa_try_bytes(npa_cv_candidate, "checksum data")
+                    if npa_cv_decoded is nothing then
+                        give back no
+                    end
+                    if npa_cv_record_bytes is nothing then
+                        set npa_cv_record_bytes to npa_cv_decoded
+                    else
+                        if not _npa_list_equal(npa_cv_record_bytes, npa_cv_decoded) then
+                            give back no
+                        end
                     end
                 end
                 set npa_cv_index to npa_cv_index + 1
             end
-            if not npa_cv_found then
-                if _npa_looks_arp_record(value) then
+            if npa_cv_is_arp_fields then
+                if not (expected is nothing) then
+                    give back no
+                end
+                if not _npa_arp_record_valid(value) then
+                    give back no
+                end
+                if npa_cv_record_bytes is nothing then
+                    set npa_cv_record_bytes to build_arp(value)
+                end
+            end
+            if npa_cv_found then
+                if npa_cv_record_bytes is nothing then
+                    give back no
+                end
+                if npa_cv_is_ethernet then
+                    if not _npa_eth_raw_ok(value, npa_cv_record_bytes) then
+                        give back no
+                    end
+                end
+            else
+                if npa_cv_is_arp_fields then
                     if not (expected is nothing) then
                         give back no
                     end
-                    give back _npa_arp_record_valid(value)
+                    if _npa_arp_record_valid(value) then
+                        give back yes
+                    end
                 end
                 give back no
             end
-            if npa_cv_record_bytes is nothing then
-                give back no
-            end
-            set npa_cv_data to _npa_try_bytes(npa_cv_record_bytes, "checksum data")
+            set npa_cv_data to _npa_rec_bytes(npa_cv_record_bytes, npa_cv_is_ethernet)
             if npa_cv_data is nothing then
                 give back no
             end
@@ -1615,15 +2153,19 @@ module net_arp_packet
             if expected < 0 or expected > 65535 then
                 give back no
             end
-            if _npa_checksum(npa_cv_data) is expected then
-                give back yes
+            if length(npa_cv_data) >= 2 then
+                if _npa_checksum(npa_cv_data) is expected then
+                    give back yes
+                end
             end
             if length(npa_cv_data) >= 2 then
                 set npa_cv_stored to npa_cv_data[length(npa_cv_data) - 2] * 256 + npa_cv_data[length(npa_cv_data) - 1]
                 if npa_cv_stored is expected then
                     set npa_cv_without to _npa_slice(npa_cv_data, 0, length(npa_cv_data) - 2)
-                    if _npa_checksum(npa_cv_without) is npa_cv_stored then
-                        give back yes
+                    if length(npa_cv_without) >= 1 then
+                        if _npa_checksum(npa_cv_without) is npa_cv_stored then
+                            give back yes
+                        end
                     end
                 end
             end
@@ -1633,21 +2175,7 @@ module net_arp_packet
             set npa_cv_ethertype to npa_cv_data[12] * 256 + npa_cv_data[13]
             if npa_cv_ethertype is NPA_ETHERTYPE_ARP or npa_cv_ethertype is NPA_ETHERTYPE_RARP then
                 set npa_cv_payload to _npa_slice(npa_cv_data, NPA_ETH_HEADER_SIZE, length(npa_cv_data) - NPA_ETH_HEADER_SIZE)
-                set npa_cv_arp_valid to no
-                if length(npa_cv_payload) >= NPA_ARP_HEADER_SIZE then
-                    set npa_cv_caught to no
-                    try
-                        set npa_cv_parsed to parse_arp(npa_cv_payload)
-                    catch npa_cv_error
-                        set npa_cv_caught to yes
-                    end
-                    if not npa_cv_caught then
-                        if npa_cv_parsed.valid is yes then
-                            set npa_cv_arp_valid to yes
-                        end
-                    end
-                end
-                if npa_cv_arp_valid is yes then
+                if _npa_arp_checksum_valid(npa_cv_payload) then
                     give back yes
                 end
                 // A short bare ARP packet whose sender MAC ends in 08:06 can
@@ -1665,6 +2193,14 @@ module net_arp_packet
             end
             if npa_cv_ethertype is 34525 then
                 give back _npa_ipv6_packet_valid(_npa_slice(npa_cv_data, NPA_ETH_HEADER_SIZE, length(npa_cv_data) - NPA_ETH_HEADER_SIZE))
+            end
+            if length(npa_cv_data) >= NPA_ETH_ARP_MIN_LENGTH then
+                if npa_cv_ethertype >= 1536 then
+                    // A complete Ethernet-sized frame carrying an unrecognized
+                    // non-ARP/IPv4/IPv6 EtherType must never be reinterpreted as
+                    // a bare IPv4 header or a generic checksum operand.
+                    give back no
+                end
             end
             if length(npa_cv_data) >= 20 then
                 if math.floor(npa_cv_data[0] / 16) is 4 then
@@ -1692,13 +2228,27 @@ module net_arp_packet
         if length(npa_cv_data) >= 14 then
             give back no
         end
-        if length(npa_cv_data) < 2 then
+        if length(npa_cv_data) < 3 then
             give back no
         end
         if _npa_checksum(npa_cv_data) is 0 then
             give back yes
         end
         give back no
+    end
+
+    to checksum_valid(value, expected)
+        set npa_wcv_out to no
+        set npa_wcv_caught to no
+        try
+            set npa_wcv_out to _npa_cv_impl(value, expected)
+        catch npa_wcv_error
+            set npa_wcv_caught to yes
+        end
+        if npa_wcv_caught then
+            give back no
+        end
+        give back npa_wcv_out
     end
 
     to mac_to_text(value)

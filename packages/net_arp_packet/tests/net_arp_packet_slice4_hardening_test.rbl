@@ -16,11 +16,11 @@ end
 
 test "slice4 build_ethernet accepts whole-number float padding and min_length"
     import net_arp_packet
-    set frame to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], padding: 2.0})
+    set frame to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: 2.0})
     expect length(frame) to be 19
     expect frame[17] to be 0
     expect frame[18] to be 0
-    set frame2 to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], min_length: 20.0})
+    set frame2 to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: 20.0})
     expect length(frame2) to be 20
 end
 
@@ -90,7 +90,7 @@ end
 
 test "slice4 parse_ethernet reports undersized non-ARP frames and preserves payload"
     import net_arp_packet
-    set frame to net_arp_packet.build_ethernet([1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], 2048, [9, 8, 7])
+    set frame to [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 8, 0, 9, 8, 7]
     expect length(frame) to be 17
     set parsed to net_arp_packet.parse_ethernet(frame)
     expect parsed.ethertype to be 2048

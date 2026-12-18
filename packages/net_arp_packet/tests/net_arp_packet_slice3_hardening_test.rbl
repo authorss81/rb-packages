@@ -11,7 +11,7 @@ test "slice3 text parsing trims ASCII whitespace only"
     import net_arp_packet
     expect net_arp_packet.mac_to_text("\t  00:1A:2B:3C:4D:5E \r\n") to be "00:1a:2b:3c:4d:5e"
     expect net_arp_packet.mac_to_text("001A2B3C4D5E\n") to be "00:1a:2b:3c:4d:5e"
-    expect net_arp_packet.ipv4_to_text("\t192.168.001.010\r\n") to be "192.168.1.10"
+    expect net_arp_packet.ipv4_to_text("\t192.168.1.10\r\n") to be "192.168.1.10"
     expect net_arp_packet.ipv4_to_text(" 0.0.0.0 ") to be "0.0.0.0"
 end
 
@@ -168,13 +168,20 @@ test "slice3 MAC presentation forms round-trip case-insensitively"
     expect net_arp_packet.mac_to_text([170, 187, 204, 221, 238, 255]) to be "aa:bb:cc:dd:ee:ff"
 end
 
-test "slice3 IPv4 text boundaries and leading zeros normalize exactly"
+test "slice3 IPv4 text boundaries and leading zeros reject"
     import net_arp_packet
     expect net_arp_packet.ipv4_to_text("0.0.0.0") to be "0.0.0.0"
     expect net_arp_packet.ipv4_to_text("255.255.255.255") to be "255.255.255.255"
-    expect net_arp_packet.ipv4_to_text("000.000.000.000") to be "0.0.0.0"
-    expect net_arp_packet.ipv4_to_text("001.002.003.004") to be "1.2.3.4"
-    expect net_arp_packet.ipv4_to_text("10.0.0.007") to be "10.0.0.7"
+    set leading_zero_ips to ["000.000.000.000", "001.002.003.004", "10.0.0.007"]
+    for each candidate in leading_zero_ips
+        set caught to no
+        try
+            set text to net_arp_packet.ipv4_to_text(candidate)
+        catch leading_zero_error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
     set bad_ips to ["256.0.0.1", "1.2.3.4.5", "1.2.3.", ".1.2.3", "1.2.3.-1", "1.2.3.+1", "1.2.3.0000", "1.2.3", "1..2.3", "1.2.3.4 "]
     set index to 0
     while index < length(bad_ips)
@@ -313,19 +320,19 @@ end
 
 test "slice3 builder padding and minimum frame boundaries are no-ops when empty"
     import net_arp_packet
-    set base to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2054, [1, 2, 3, 4])
+    set base to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 34915, [1, 2, 3, 4])
     expect length(base) to be 18
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3, 4], padding: []}) to be base
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3, 4], padding: 0}) to be base
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3, 4], min_length: 0}) to be base
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3, 4], pad: no}) to be base
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3, 4], min_length: 5}) to be base
-    set padded_text to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3, 4], padding: "abc"})
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], padding: []}) to be base
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], padding: 0}) to be base
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], min_length: 0}) to be base
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], pad: no}) to be base
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], min_length: 5}) to be base
+    set padded_text to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], padding: "abc"})
     expect length(padded_text) to be 21
     expect padded_text[18] to be 97
     expect padded_text[19] to be 98
     expect padded_text[20] to be 99
-    set already_long to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3, 4], pad: yes, min_length: 60})
+    set already_long to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], pad: yes, min_length: 60})
     set no_truncate to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: already_long, pad: yes})
     expect length(no_truncate) to be 74
 end
@@ -371,7 +378,8 @@ test "slice3 gratuitous ARP handles probes, zero, broadcast, and text forms"
     expect net_arp_packet.is_gratuitous_arp([0, 0, 0, 0], [0, 0, 0, 0]) to be yes
     expect net_arp_packet.is_gratuitous_arp("0.0.0.0", "0.0.0.0") to be yes
     expect net_arp_packet.is_gratuitous_arp([255, 255, 255, 255], [255, 255, 255, 255]) to be yes
-    expect net_arp_packet.is_gratuitous_arp("192.168.001.050", [192, 168, 1, 50]) to be yes
+    expect net_arp_packet.is_gratuitous_arp("192.168.001.050", [192, 168, 1, 50]) to be no
+    expect net_arp_packet.is_gratuitous_arp("192.168.1.50", [192, 168, 1, 50]) to be yes
     expect net_arp_packet.is_gratuitous_arp("192.168.1.50", "192.168.1.51") to be no
     expect net_arp_packet.is_gratuitous_arp([0, 0, 0, 0], [192, 168, 1, 1]) to be no
 

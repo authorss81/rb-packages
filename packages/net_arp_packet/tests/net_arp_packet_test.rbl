@@ -27,7 +27,13 @@ test "canonical nominal ARP request frame round-trips"
     expect net_arp_packet.mac_to_text("AA-BB-CC-DD-EE-FF") to be "aa:bb:cc:dd:ee:ff"
     expect net_arp_packet.mac_to_text("AABB.CCDD.EEFF") to be "aa:bb:cc:dd:ee:ff"
     expect net_arp_packet.mac_to_text("AABBCCDDEEFF") to be "aa:bb:cc:dd:ee:ff"
-    expect net_arp_packet.ipv4_to_text("010.000.000.001") to be "10.0.0.1"
+    set caught_leading to no
+    try
+        net_arp_packet.ipv4_to_text("010.000.000.001")
+    catch leading_zero_error
+        set caught_leading to yes
+    end
+    expect caught_leading to be yes
 end
 
 test "canonical nominal RARP reply frame decodes separately from ARP"
@@ -91,12 +97,12 @@ end
 
 test "canonical builder caps hostile padding and minimum lengths"
     import net_arp_packet
-    set base to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3]}
+    set base to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3]}
     set oversized to [65536, 100000, 2147483647]
     for each count in oversized
         set caught to no
         try
-            net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], padding: count})
+            net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: count})
         catch padding_error
             set caught to yes
         end
@@ -104,7 +110,7 @@ test "canonical builder caps hostile padding and minimum lengths"
 
         set caught to no
         try
-            net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], min_length: count})
+            net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: count})
         catch min_error
             set caught to yes
         end
@@ -113,7 +119,7 @@ test "canonical builder caps hostile padding and minimum lengths"
 
     set caught to no
     try
-        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], min_length: "60"})
+        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: "60"})
     catch text_min_error
         set caught to yes
     end
@@ -121,17 +127,17 @@ test "canonical builder caps hostile padding and minimum lengths"
 
     set caught to no
     try
-        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], padding: [9, 256]})
+        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: [9, 256]})
     catch wide_padding
         set caught to yes
     end
     expect caught to be yes
 
-    set at_limit to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], min_length: 65535})
+    set at_limit to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: 65535})
     expect length(at_limit) to be 65535
     expect at_limit[0] to be 0
     expect at_limit[65534] to be 0
-    expect net_arp_packet.build_ethernet(base) to be net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], padding: 0, min_length: 0, pad: no})
+    expect net_arp_packet.build_ethernet(base) to be net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: 0, min_length: 0, pad: no})
 end
 
 test "canonical checksum accepts validated expected operands and IPv4 options"
@@ -157,7 +163,8 @@ end
 
 test "canonical gratuitous ARP and text boundaries stay total"
     import net_arp_packet
-    expect net_arp_packet.is_gratuitous_arp("192.168.001.050", [192, 168, 1, 50]) to be yes
+    expect net_arp_packet.is_gratuitous_arp("192.168.001.050", [192, 168, 1, 50]) to be no
+    expect net_arp_packet.is_gratuitous_arp("192.168.1.50", [192, 168, 1, 50]) to be yes
     expect net_arp_packet.is_gratuitous_arp("192.168.1.50", "192.168.1.51") to be no
     expect net_arp_packet.is_gratuitous_arp([0, 0, 0, 0], [0, 0, 0, 0]) to be yes
     expect net_arp_packet.is_gratuitous_arp([0, 0, 0, 0], [192, 168, 1, 1]) to be no

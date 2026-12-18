@@ -358,23 +358,23 @@ test "build_ethernet validates padding counts and minimum frame lengths"
 
     set caught to no
     try
-        set wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2], padding: [9, 256]})
+        set wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2], ethertype: 34915, padding: [9, 256]})
     catch wide_padding_byte
         set caught to yes
     end
     expect caught to be yes
 
-    set explicit to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], padding: [9, 8, 7]})
+    set explicit to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: [9, 8, 7]})
     expect length(explicit) to be 20
     expect explicit[17] to be 9
     expect explicit[18] to be 8
     expect explicit[19] to be 7
 
-    set counted to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], padding: 4})
+    set counted to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: 4})
     expect length(counted) to be 21
     expect counted[20] to be 0
 
-    set short_min to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], min_length: 5})
+    set short_min to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: 5})
     expect length(short_min) to be 17
 end
 
@@ -387,7 +387,7 @@ test "build_ethernet accepts pad flags, aliases, and positional ARP records"
     expect parsed.padding_length to be 18
     expect parsed.arp.sender_ip to be [10, 0, 0, 2]
 
-    set numeric_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], pad: 25})
+    set numeric_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: 25})
     expect length(numeric_pad) to be 25
     expect numeric_pad[24] to be 0
 
@@ -410,7 +410,7 @@ test "formatting helpers accept separator variants and reject malformed text"
     expect net_arp_packet.mac_to_text("001a.2b3c.4d5e") to be "00:1a:2b:3c:4d:5e"
     expect net_arp_packet.mac_to_text("  00-1a-2b-3c-4d-5e  ") to be "00:1a:2b:3c:4d:5e"
     expect net_arp_packet.mac_to_text("FF:FF:FF:FF:FF:FF") to be "ff:ff:ff:ff:ff:ff"
-    expect net_arp_packet.ipv4_to_text("001.002.003.004") to be "1.2.3.4"
+    expect net_arp_packet.ipv4_to_text("1.2.3.4") to be "1.2.3.4"
     expect net_arp_packet.ipv4_to_text([0, 0, 0, 0]) to be "0.0.0.0"
     expect net_arp_packet.ipv4_to_text([255, 255, 255, 255]) to be "255.255.255.255"
 
@@ -425,7 +425,7 @@ test "formatting helpers accept separator variants and reject malformed text"
         expect caught to be yes
     end
 
-    set bad_ips to ["1.2.3", "1.2.3.4.5", "256.1.1.1", "1.2.3.-1", "a.b.c.d", "", "1..2.3", "1. 2.3.4"]
+    set bad_ips to ["1.2.3", "1.2.3.4.5", "256.1.1.1", "1.2.3.-1", "a.b.c.d", "", "1..2.3", "1. 2.3.4", "001.002.003.004", "10.0.0.007"]
     for each candidate in bad_ips
         set caught to no
         try
@@ -473,7 +473,7 @@ test "checksum_valid recognizes ARP regardless of opcode and checks IPv4 version
     set small_ihl to [68, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]
     set small_ihl_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, small_ihl)
     expect net_arp_packet.checksum_valid(small_ihl_frame) to be no
-    set truncated_ipv4 to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, [69, 0, 0, 20])
+    set truncated_ipv4 to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 8, 0, 69, 0, 0, 20]
     expect net_arp_packet.checksum_valid(truncated_ipv4) to be no
     set ipv6_payload to [96, 0, 0, 0, 0, 0, 59, 64]
     set index to 0
@@ -483,9 +483,9 @@ test "checksum_valid recognizes ARP regardless of opcode and checks IPv4 version
     end
     set ipv6_header to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 34525, ipv6_payload)
     expect net_arp_packet.checksum_valid(ipv6_header) to be yes
-    set truncated_ipv6 to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 34525, [96, 0, 0, 0])
+    set truncated_ipv6 to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 134, 221, 96, 0, 0, 0]
     expect net_arp_packet.checksum_valid(truncated_ipv6) to be no
-    set wrong_version_ipv6 to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 34525, [64, 0, 0, 0, 0, 0, 59, 64])
+    set wrong_version_ipv6 to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 134, 221, 64, 0, 0, 0, 0, 0, 59, 64]
     expect net_arp_packet.checksum_valid(wrong_version_ipv6) to be no
 
     expect net_arp_packet.checksum_valid([0, 0], 65535) to be yes
@@ -529,13 +529,15 @@ test "parse_ethernet distinguishes ARP, RARP, IPv4, IPv6, and unknown payloads"
     expect parsed_rarp.arp.opcode to be 4
     expect parsed_rarp.arp.opcode_name to be "RARP_REPLY"
 
-    set ipv4_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, [69, 0, 0, 20])
+    set valid_ipv4_payload to [69, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2]
+    set ipv4_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, valid_ipv4_payload)
     set parsed_ipv4 to net_arp_packet.parse_ethernet(ipv4_frame)
     expect parsed_ipv4.ethertype_name to be "IPv4"
     expect parsed_ipv4.arp is nothing to be yes
-    expect parsed_ipv4.payload to be [69, 0, 0, 20]
+    expect parsed_ipv4.payload to be valid_ipv4_payload
 
-    set ipv6_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 34525, [96, 0, 0, 0])
+    set valid_ipv6_payload to [96, 0, 0, 0, 0, 0, 59, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set ipv6_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 34525, valid_ipv6_payload)
     set parsed_ipv6 to net_arp_packet.parse_ethernet(ipv6_frame)
     expect parsed_ipv6.ethertype_name to be "IPv6"
     expect parsed_ipv6.is_arp to be no
@@ -586,11 +588,17 @@ test "big-endian fields round-trip at zero and maximum boundaries"
 
     set ethertypes to [0, 1, 2048, 34525, 34915, 65535]
     for each ethertype in ethertypes
-        set frame_wire to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], ethertype, [1, 2, 3, 4])
+        set probe_payload to [1, 2, 3, 4]
+        if ethertype is 2048 then
+            set probe_payload to [69, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2]
+        else if ethertype is 34525 then
+            set probe_payload to [96, 0, 0, 0, 0, 0, 59, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        end
+        set frame_wire to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], ethertype, probe_payload)
         set frame to net_arp_packet.parse_ethernet(frame_wire)
         expect frame.ethertype to be ethertype
         expect frame.header_length to be 14
-        expect frame.payload_length to be 4
+        expect frame.payload_length to be length(probe_payload)
     end
 
     set arp_payload to net_arp_packet.build_arp(1, [0, 1, 2, 3, 4, 5], [10, 0, 0, 2], [6, 7, 8, 9, 10, 11], [10, 0, 0, 1])
