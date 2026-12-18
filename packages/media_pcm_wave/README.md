@@ -152,15 +152,19 @@ mixes, or RMS results. Large initial phases use a compensated multi-part decompo
 of `2*pi`, so accepted phases up to the maximum magnitude retain their
 fractional-cycle position instead of collapsing to an integer or the wrong side
 of a duty/segment boundary. The direct division path is used only for
-`|phase| <= 10000`, preserving exact small multiples of `2*pi` and half-cycle
-boundaries there; larger phases always use the compensated path, and no rounded
-integer-turn shortcut is applied. When a negative direct-path phase divides to
-an exact integer turn, the compensated residual decides whether the phase is
-just below the boundary, so the duty sign is not flipped by the division
-rounding. Wrapping each increment modulo one before
-accumulation keeps `cycle + step` below `2`, so a long duration with many total
-cycles cannot cause large-angle error or a degenerate constant waveform even
-when the rounded quotient has a very large integer part. Negative phases whose
+`|phase| <= 10000`, preserving half-cycle boundaries there; every exact
+positive or negative direct-range multiple of `2*pi` canonicalizes
+deterministically to cycle `0`, so small and large exact turns agree across all
+waveforms. Non-exact direct phases near an integer turn use the compensated
+residual to decide which side of the boundary they lie on, so the duty sign is
+not flipped by division rounding. Larger phases always use the compensated
+path, and no rounded integer-turn shortcut is applied. Wrapping each increment
+modulo one before compensated (Kahan) accumulation keeps `cycle + step` below
+`2` and prevents cumulative per-sample rounding drift over the full accepted
+`1000000`-sample window, even at the maximum `1000000` amplitude; a long
+duration with many total cycles cannot cause large-angle error or a degenerate
+constant waveform even when the rounded quotient has a very large integer
+part. Negative phases whose
 wrapped fractional part rounds up to exactly `1.0` are reduced to the largest
 double below one (`0.9999999999999999`), so a phase just below zero keeps the
 correct just-below-one cycle position and the square-wave duty sign. The same
@@ -206,4 +210,6 @@ rb test tests/media_pcm_wave_slice4_hardening_test.rbl
 rb test tests/media_pcm_wave_slice4_requeue_hardening_test.rbl
 rb test tests/media_pcm_wave_slice4_requeue_holdout_test.rbl
 rb test tests/media_pcm_wave_slice5_hardening_test.rbl
+rb test tests/media_pcm_wave_slice4_completion_test.rbl
+rb test tests/media_pcm_wave_slice6_hardening_test.rbl
 ```

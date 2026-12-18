@@ -126,18 +126,26 @@ test "positive and negative near-multiple phases keep residual sign for all wave
         set sine_value to W.sine_wave(0, 1, 1, 1, phase)[0]
         set ramp_value to W.triangle_wave(0, 1, 1, 1, phase)[0]
         set pulse_value to W.square_wave(0, 1, 1, 1, 0.5, phase)[0]
-        expect math.abs(sine_value - want) < 0.000000001 to be yes
-        if want > 0 then
+        set turns to math.round(phase / 6.283185307179586)
+        if phase is turns * 6.283185307179586 then
+            expect cycle to be 0
+            expect sine_value to be 0
             expect pulse_value to be 1
-            expect ramp_value >= 0 to be yes
+            expect ramp_value to be 0
         else
-            expect pulse_value to be 0 - 1
-            expect ramp_value <= 0 to be yes
+            expect math.abs(sine_value - want) < 0.000000001 to be yes
+            if want > 0 then
+                expect pulse_value to be 1
+                expect ramp_value >= 0 to be yes
+            else
+                expect pulse_value to be 0 - 1
+                expect ramp_value <= 0 to be yes
+            end
         end
     end
     expect W.square_wave(0, 1, 1, 1, 0.5, 6446.548125166255) to be [0 - 1]
     expect W._mpw_reduce_phase(6446.548125166255) > 0.99 to be yes
-    expect W._mpw_reduce_phase(6446.548125166256) > 0 to be yes
-    expect W._mpw_reduce_phase(6440.264939859076) > 0.99 to be yes
+    expect W._mpw_reduce_phase(6446.548125166256) to be 0
+    expect W._mpw_reduce_phase(6440.264939859076) to be 0
     expect math.abs(W.sine_wave(0, 1, 1, 1, 6446.548125166255)[0] - math.sin(6446.548125166255)) < 0.000000001 to be yes
 end

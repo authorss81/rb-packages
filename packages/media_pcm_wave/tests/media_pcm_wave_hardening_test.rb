@@ -994,9 +994,53 @@ test "compensated remainder helper validates phase and turns"
         expect text.contains(message, "turns") to be yes
     end
 end
-test "compensated remainder helper stays finite at accepted bounds"
+test "compensated remainder matches independent high-precision residuals and boundary signs"
     import media_pcm_wave to W
-    set turns to 1000000000000
-    set remainder to W._mpw_compensated_remainder(1000000000000, turns)
-    expect math.abs(remainder - (1000000000000 - turns * 6.283185307179586)) < 0.01 to be yes
+    set two_pi to 6.283185307179586
+    set cases to [
+        [5 * two_pi, 5, 0 - 1.2246467991473533e-15, 1e-16],
+        [0 - 5 * two_pi, 0 - 5, 1.2246467991473533e-15, 1e-16],
+        [8 * two_pi, 8, 0 - 1.959434878635765e-15, 1e-16],
+        [0 - 8 * two_pi, 0 - 8, 1.959434878635765e-15, 1e-16],
+        [1591 * two_pi, 1591, 0 - 4.252097482766928e-13, 1e-16],
+        [0 - 1591 * two_pi, 0 - 1591, 4.252097482766928e-13, 1e-16],
+        [999999999997.516, 159154943092, 0 - 3.1416335481992865, 0.000000001],
+        [0 - 999999999997.516, 0 - 159154943092, 3.1416335481992865, 0.000000001],
+        [999999999994.3744, 159154943091, 0 - 0.00004980351969999055, 0.000000001],
+        [0 - 999999999994.3744, 0 - 159154943091, 0.00004980351969999055, 0.000000001]
+    ]
+    for each item in cases
+        set remainder to W._mpw_compensated_remainder(item[0], item[1])
+        expect math.abs(remainder - item[2]) < item[3] to be yes
+        if item[2] < 0 then
+            expect remainder < 0 to be yes
+        else
+            expect remainder > 0 to be yes
+        end
+        if math.abs(remainder) < 1 then
+            if item[2] < 0 then
+                expect W._mpw_wrap01(remainder / two_pi) > 0.99 to be yes
+            else
+                expect W._mpw_wrap01(remainder / two_pi) < 0.01 to be yes
+            end
+        end
+    end
+    set boundary_cases to [
+        [999999999997.516, 1, 1],
+        [0 - 999999999997.516, 0 - 1, 0 - 1],
+        [999999999994.3744, 0 - 1, 0 - 1],
+        [0 - 999999999994.3744, 1, 1],
+        [6283188.4487722395, 1, 1],
+        [0 - 6283188.4487722395, 0 - 1, 0 - 1]
+    ]
+    for each item in boundary_cases
+        set phase to item[0]
+        expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [item[1]]
+        set ramp to W.triangle_wave(0, 1, 1, 1, phase)[0]
+        if item[2] > 0 then
+            expect ramp > 0 to be yes
+        else
+            expect ramp < 0 to be yes
+        end
+    end
 end

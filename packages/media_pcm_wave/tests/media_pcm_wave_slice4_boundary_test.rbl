@@ -7,25 +7,22 @@
 // an independent sine oracle while keeping the deliberately snapped small
 // multiples (k = 1..4) at zero.
 
-test "negative integer-turn phases below the true boundary keep their sign"
+test "exact negative integer-turn phases canonicalize to zero across the direct range"
     import media_pcm_wave to W
     set two_pi to 6.283185307179586
-    set turns_list to [17, 21, 25, 50, 100]
+    set turns_list to [1, 4, 5, 8, 17, 21, 25, 50, 100, 1591]
     for each turns in turns_list
         set phase to 0 - (turns * two_pi)
         set cycle to W._mpw_reduce_phase(phase)
-        expect cycle < 1 to be yes
-        expect cycle > 0.99 to be yes
-        set sine_value to W.sine_wave(0, 1, 1, 1, phase)[0]
-        set want to math.sin(phase)
-        expect want < 0 to be yes
-        expect sine_value < 0 to be yes
-        expect math.abs(sine_value - want) < 0.000000001 to be yes
-        expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [0 - 1]
-        expect W.square_wave(0, 1, 1, 1, 0.25, phase) to be [0 - 1]
-        expect W.square_wave(0, 1, 1, 1, 0.75, phase) to be [0 - 1]
+        expect cycle to be 0
+        expect W.square_wave(0, 1, 1, 1, 0.5, phase) to be [1]
+        expect W.square_wave(0, 1, 1, 1, 0.25, phase) to be [1]
+        expect W.square_wave(0, 1, 1, 1, 0.75, phase) to be [1]
         expect W.square_wave(0, 1, 1, 1, 1, phase) to be [1]
-        expect W.triangle_wave(0, 1, 1, 1, phase)[0] < 0 to be yes
+        expect W.sine_wave(0, 1, 1, 1, phase)[0] to be 0
+        expect W.triangle_wave(0, 1, 1, 1, phase)[0] to be 0
+        set positive_cycle to W._mpw_reduce_phase(0 - phase)
+        expect positive_cycle to be 0
     end
 end
 test "negative integer-turn phases above the true boundary stay at zero"
@@ -54,7 +51,7 @@ end
 test "negative integer-turn boundary sign survives a stepping buffer"
     import media_pcm_wave to W
     set two_pi to 6.283185307179586
-    set phase to 0 - (100 * two_pi)
+    set phase to 0 - (100 * two_pi) - 0.000000001
     set pulse to W.square_wave(1, 8, 1, 1, 0.5, phase)
     expect length(pulse) to be 8
     expect pulse[0] to be 0 - 1

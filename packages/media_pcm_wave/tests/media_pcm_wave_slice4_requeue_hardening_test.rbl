@@ -107,7 +107,7 @@ end
 
 test "wrap01 keeps negative cycles adjacent to large integers strictly inside the unit interval"
     import media_pcm_wave to W
-    set values to [0 - 0.5000000000000001, 0 - 3.0000000000000004, 0 - 999999.9999999999, 0 - 1000000000000.0001]
+    set values to [0 - 0.5000000000000001, 0 - 3.0000000000000004, 0 - 999999.9999999999, 0 - 999999999999.9999]
     for each value in values
         set wrapped to W._mpw_wrap01(value)
         expect wrapped > 0 to be yes
@@ -115,6 +115,16 @@ test "wrap01 keeps negative cycles adjacent to large integers strictly inside th
     end
     expect W._mpw_wrap01(0 - 1000000000000) to be 0
     expect W._mpw_wrap01(0 - 999999) to be 0
+    set caught to no
+    set message to ""
+    try
+        W._mpw_wrap01(0 - 1000000000000.0001)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_pcm_wave:") to be yes
 end
 
 test "reduce_phase maps negative integer-adjacent phases to the correct side"

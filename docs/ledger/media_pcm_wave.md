@@ -492,6 +492,29 @@ remainder-based increment.
 - `rb lint` passes for the source and the new/extended test files.
 - No `[BLOCKED_BY_CORE]` items.
 
+## Slice 6 review fixes (pkg-media.graphics.pcm-155)
+
+- Canonicalized exact positive and negative direct-range multiples of `2*pi`
+  (`turns` in `1, 4, 5, 8, 1591` and all other direct values) to cycle `0`, so
+  `sine_wave`, `square_wave`, and `triangle_wave` agree deterministically on
+  both signs and on small and large exact turns. Non-exact near-boundary
+  phases still use the compensated residual for their side of the boundary.
+- Hardened every exposed `_mpw_*` helper argument: `_mpw_fail` and label-based
+  helpers now preserve the `media_pcm_wave:` runtime error prefix even for
+  non-text labels or reasons, `_mpw_normalize_zero` rejects non-finite values,
+  `_mpw_check_cycle_precision` enforces the `MPW_MAX_SAMPLES` count cap, and
+  `_mpw_wrap01` enforces the `MPW_MAX_PHASE_MAGNITUDE` working cap.
+- Replaced incremental phase addition in all three generators with Kahan
+  compensated accumulation, preventing cumulative phase drift across the full
+  `1,000,000`-sample window when multiplied by amplitudes up to `1,000,000`.
+- Replaced the tautological `_mpw_compensated_remainder` test with independent
+  high-precision residual references across small/large, positive/negative,
+  near-boundary phases, with cycle-side and square/triangle sign assertions.
+- Added `tests/media_pcm_wave_slice6_hardening_test.rbl` and updated the
+  conflicting exact-multiple expectations in the earlier completion, boundary,
+  edge, and wrap-cap suites. `bash ops-core/verify.sh media_pcm_wave .` exits 0
+  with 24 test files passing.
+
 ## Attribution
 
 Waveform, RMS, clamping, and track-mixing semantics continue to follow NumPy

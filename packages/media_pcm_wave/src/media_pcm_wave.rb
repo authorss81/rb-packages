@@ -20,8 +20,19 @@ module media_pcm_wave
     constant MPW_TWO_PI_4 to -1.1572117790234288e-54
 
     to _mpw_fail(reason)
-        assert(no, "media_pcm_wave: " + reason)
+        set mpw_f_reason to "invalid argument"
+        if is_text(reason) then
+            set mpw_f_reason to reason
+        end
+        assert(no, "media_pcm_wave: " + mpw_f_reason)
         give back nothing
+    end
+
+    to _mpw_label(label)
+        if not is_text(label) then
+            _mpw_fail("label must be text")
+        end
+        give back label
     end
 
     to _mpw_is_finite(value)
@@ -38,6 +49,9 @@ module media_pcm_wave
     end
 
     to _mpw_normalize_zero(value)
+        if not _mpw_is_finite(value) then
+            _mpw_fail("value must be a finite number")
+        end
         if value is 0 then
             give back 0
         end
@@ -45,8 +59,9 @@ module media_pcm_wave
     end
 
     to _mpw_number(value, label)
+        set mpw_n_label to _mpw_label(label)
         if not _mpw_is_finite(value) then
-            _mpw_fail(label + " must be a finite number")
+            _mpw_fail(mpw_n_label + " must be a finite number")
         end
         give back _mpw_normalize_zero(value)
     end
@@ -91,22 +106,24 @@ module media_pcm_wave
     end
 
     to _mpw_amplitude(value, label)
+        set mpw_a_label to _mpw_label(label)
         set mpw_a_amount to 1
         if value is not nothing then
-            set mpw_a_amount to _mpw_non_negative(value, label)
+            set mpw_a_amount to _mpw_non_negative(value, mpw_a_label)
             if mpw_a_amount > MPW_MAX_AMPLITUDE then
-                _mpw_fail(label + " must be at most " + to_text(MPW_MAX_AMPLITUDE))
+                _mpw_fail(mpw_a_label + " must be at most " + to_text(MPW_MAX_AMPLITUDE))
             end
         end
         give back mpw_a_amount
     end
 
     to _mpw_phase(value, label)
+        set mpw_ph_label to _mpw_label(label)
         set mpw_ph_amount to 0
         if value is not nothing then
-            set mpw_ph_amount to _mpw_number(value, label)
+            set mpw_ph_amount to _mpw_number(value, mpw_ph_label)
             if math.abs(mpw_ph_amount) > MPW_MAX_PHASE_MAGNITUDE then
-                _mpw_fail(label + " must have magnitude at most " + to_text(MPW_MAX_PHASE_MAGNITUDE))
+                _mpw_fail(mpw_ph_label + " must have magnitude at most " + to_text(MPW_MAX_PHASE_MAGNITUDE))
             end
         end
         give back mpw_ph_amount
@@ -134,7 +151,10 @@ module media_pcm_wave
     to _mpw_check_cycle_precision(frequency, sample_rate, count, phase)
         set mpw_cp_frequency to _mpw_frequency(frequency)
         set mpw_cp_rate to _mpw_sample_rate(sample_rate)
-        _mpw_non_negative(count, "count")
+        set mpw_cp_count to _mpw_non_negative(count, "count")
+        if mpw_cp_count > MPW_MAX_SAMPLES then
+            _mpw_fail("count must be at most " + to_text(MPW_MAX_SAMPLES))
+        end
         _mpw_phase(phase, "phase")
         set mpw_cp_increment to (mpw_cp_frequency mod mpw_cp_rate) / mpw_cp_rate
         if not _mpw_is_finite(mpw_cp_increment) then
@@ -147,18 +167,19 @@ module media_pcm_wave
     end
 
     to _mpw_samples(value, label)
+        set mpw_s_label to _mpw_label(label)
         if not is_list(value) then
-            _mpw_fail(label + " must be a list")
+            _mpw_fail(mpw_s_label + " must be a list")
         end
         if length(value) > MPW_MAX_SAMPLES then
-            _mpw_fail(label + " must contain at most " + to_text(MPW_MAX_SAMPLES) + " samples")
+            _mpw_fail(mpw_s_label + " must contain at most " + to_text(MPW_MAX_SAMPLES) + " samples")
         end
         for each mpw_s_item in value
             if not _mpw_is_finite(mpw_s_item) then
-                _mpw_fail(label + " must contain only finite numbers")
+                _mpw_fail(mpw_s_label + " must contain only finite numbers")
             end
             if math.abs(mpw_s_item) > MPW_MAX_SAMPLE_MAGNITUDE then
-                _mpw_fail(label + " must contain samples with magnitude at most " + to_text(MPW_MAX_SAMPLE_MAGNITUDE))
+                _mpw_fail(mpw_s_label + " must contain samples with magnitude at most " + to_text(MPW_MAX_SAMPLE_MAGNITUDE))
             end
         end
         give back value
@@ -196,6 +217,9 @@ module media_pcm_wave
 
     to _mpw_wrap01(value)
         set mpw_w_value to _mpw_number(value, "value")
+        if math.abs(mpw_w_value) > MPW_MAX_PHASE_MAGNITUDE then
+            _mpw_fail("value must have magnitude at most " + to_text(MPW_MAX_PHASE_MAGNITUDE))
+        end
         set mpw_w_lower to math.floor(mpw_w_value)
         set mpw_w_wrapped to mpw_w_value - mpw_w_lower
         if mpw_w_wrapped < 0 then
@@ -241,22 +265,14 @@ module media_pcm_wave
         set mpw_rp_phase to _mpw_phase(phase, "phase")
         if math.abs(mpw_rp_phase) <= MPW_DIRECT_PHASE_LIMIT then
             set mpw_rp_quotient to mpw_rp_phase / MPW_TWO_PI
+            set mpw_rp_turns to math.round(mpw_rp_quotient)
+            set mpw_rp_exact to mpw_rp_turns * MPW_TWO_PI
+            if mpw_rp_phase is mpw_rp_exact then
+                give back 0
+            end
             set mpw_rp_cycle to _mpw_wrap01(mpw_rp_quotient)
             if mpw_rp_cycle is 0 then
-                set mpw_rp_turns to math.round(mpw_rp_quotient)
                 set mpw_rp_residual to _mpw_compensated_remainder(mpw_rp_phase, mpw_rp_turns)
-                set mpw_rp_exact to mpw_rp_turns * MPW_TWO_PI
-                if mpw_rp_phase is mpw_rp_exact then
-                    if mpw_rp_turns is 0 then
-                        give back 0
-                    end
-                    if mpw_rp_turns < 0 and mpw_rp_residual >= 0 then
-                        give back 0
-                    end
-                    if mpw_rp_turns > 0 and mpw_rp_turns <= 4 then
-                        give back 0
-                    end
-                end
                 if mpw_rp_residual is not 0 then
                     set mpw_rp_cycle to _mpw_wrap01(mpw_rp_residual / MPW_TWO_PI)
                     if mpw_rp_cycle is 0 and mpw_rp_residual < 0 then
@@ -287,10 +303,20 @@ module media_pcm_wave
         set mpw_sn_cycle to _mpw_reduce_phase(mpw_sn_phase)
         set mpw_sn_step to _mpw_wrap01(mpw_sn_increment)
         set mpw_sn_out to []
+        set mpw_sn_comp to 0
         set mpw_sn_index to 0
         while mpw_sn_index < mpw_sn_count
             append("mpw_sn_out", _mpw_normalize_zero(mpw_sn_amplitude * math.sin(MPW_TWO_PI * mpw_sn_cycle)))
-            set mpw_sn_cycle to _mpw_wrap01(mpw_sn_cycle + mpw_sn_step)
+            set mpw_sn_y to mpw_sn_step - mpw_sn_comp
+            set mpw_sn_sum to mpw_sn_cycle + mpw_sn_y
+            set mpw_sn_comp to (mpw_sn_sum - mpw_sn_cycle) - mpw_sn_y
+            if mpw_sn_sum >= 1 then
+                set mpw_sn_sum to mpw_sn_sum - 1
+            end
+            if mpw_sn_sum < 0 then
+                set mpw_sn_sum to _mpw_wrap01(mpw_sn_sum)
+            end
+            set mpw_sn_cycle to _mpw_normalize_zero(mpw_sn_sum)
             set mpw_sn_index to mpw_sn_index + 1
         end
         give back mpw_sn_out
@@ -314,6 +340,7 @@ module media_pcm_wave
         set mpw_sq_cycle to _mpw_reduce_phase(mpw_sq_phase)
         set mpw_sq_step to _mpw_wrap01(mpw_sq_increment)
         set mpw_sq_out to []
+        set mpw_sq_comp to 0
         set mpw_sq_index to 0
         while mpw_sq_index < mpw_sq_count
             if mpw_sq_cycle < mpw_sq_duty then
@@ -321,7 +348,16 @@ module media_pcm_wave
             else
                 append("mpw_sq_out", _mpw_normalize_zero(0 - mpw_sq_amplitude))
             end
-            set mpw_sq_cycle to _mpw_wrap01(mpw_sq_cycle + mpw_sq_step)
+            set mpw_sq_y to mpw_sq_step - mpw_sq_comp
+            set mpw_sq_sum to mpw_sq_cycle + mpw_sq_y
+            set mpw_sq_comp to (mpw_sq_sum - mpw_sq_cycle) - mpw_sq_y
+            if mpw_sq_sum >= 1 then
+                set mpw_sq_sum to mpw_sq_sum - 1
+            end
+            if mpw_sq_sum < 0 then
+                set mpw_sq_sum to _mpw_wrap01(mpw_sq_sum)
+            end
+            set mpw_sq_cycle to _mpw_normalize_zero(mpw_sq_sum)
             set mpw_sq_index to mpw_sq_index + 1
         end
         give back mpw_sq_out
@@ -338,6 +374,7 @@ module media_pcm_wave
         set mpw_tw_cycle to _mpw_reduce_phase(mpw_tw_phase)
         set mpw_tw_step to _mpw_wrap01(mpw_tw_increment)
         set mpw_tw_out to []
+        set mpw_tw_comp to 0
         set mpw_tw_index to 0
         while mpw_tw_index < mpw_tw_count
             set mpw_tw_value to 0
@@ -349,7 +386,16 @@ module media_pcm_wave
                 set mpw_tw_value to 4 * mpw_tw_cycle - 4
             end
             append("mpw_tw_out", _mpw_normalize_zero(mpw_tw_amplitude * mpw_tw_value))
-            set mpw_tw_cycle to _mpw_wrap01(mpw_tw_cycle + mpw_tw_step)
+            set mpw_tw_y to mpw_tw_step - mpw_tw_comp
+            set mpw_tw_sum to mpw_tw_cycle + mpw_tw_y
+            set mpw_tw_comp to (mpw_tw_sum - mpw_tw_cycle) - mpw_tw_y
+            if mpw_tw_sum >= 1 then
+                set mpw_tw_sum to mpw_tw_sum - 1
+            end
+            if mpw_tw_sum < 0 then
+                set mpw_tw_sum to _mpw_wrap01(mpw_tw_sum)
+            end
+            set mpw_tw_cycle to _mpw_normalize_zero(mpw_tw_sum)
             set mpw_tw_index to mpw_tw_index + 1
         end
         give back mpw_tw_out
