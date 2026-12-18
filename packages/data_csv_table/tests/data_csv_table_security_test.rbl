@@ -1,10 +1,11 @@
 // Adversarial hardening: formula injection neutralization, resource caps,
 // control-character error sanitization, and normalized record-key headers.
-test "security: formula neutralization is opt-in and covers spreadsheet triggers"
+test "security: formula neutralization is enabled by default and covers spreadsheet triggers"
     import data_csv_table to C
     set rows to [["h1", "h2"], ["=SUM(A1:A2)", "plain"], ["+1", "-2"], ["@cmd", " =1"], ["\t=tab", "'already"]]
     set table to C.from_rows(rows)
-    expect C.to_csv(table, {line_ending: "lf"}) to be "h1,h2\n=SUM(A1:A2),plain\n+1,-2\n@cmd,\" =1\"\n\"\t=tab\",'already\n"
+    expect C.to_csv(table, {line_ending: "lf"}) to be "h1,h2\n'=SUM(A1:A2),plain\n'+1,'-2\n'@cmd,' =1\n'\t=tab,'already\n"
+    expect C.to_csv(table, {neutralize_formulas: no, line_ending: "lf"}) to be "h1,h2\n=SUM(A1:A2),plain\n+1,-2\n@cmd,\" =1\"\n\"\t=tab\",'already\n"
     set safe to C.to_csv(table, {neutralize_formulas: yes, line_ending: "lf"})
     expect safe to be "h1,h2\n'=SUM(A1:A2),plain\n'+1,'-2\n'@cmd,' =1\n'\t=tab,'already\n"
     set custom to C.to_csv(table, {neutralize_formulas: yes, formula_prefix: "`", line_ending: "lf"})
@@ -104,11 +105,11 @@ test "security: constructor and mutation resource caps"
     expect raises(to ()
         C.from_records([{a: "long"}], {max_field_chars: 3})
     end) to be yes
-    set table to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {max_rows: 1}}
+    set table to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {max_rows: 1}, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"]]}
     expect raises(to ()
         C.add_row(table, ["2"])
     end) to be yes
-    set wide to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {max_columns: 1}}
+    set wide to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {max_columns: 1}, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"]]}
     expect raises(to ()
         C.add_column(wide, "b", ["2"], "")
     end) to be yes
@@ -251,15 +252,15 @@ test "security: forged canonical flags cannot bypass table validation"
         end
         give back no
     end
-    set dup to {kind: "data_csv_table.table", header: ["a", "a"], rows: [["1", "2"]], options: {}, dct_canonical: yes}
-    set bad_row to {kind: "data_csv_table.table", header: ["a"], rows: [["1"], "bad"], options: {}, dct_canonical: yes}
-    set bad_cell to {kind: "data_csv_table.table", header: ["a"], rows: [[{x: 1}]], options: {}, dct_canonical: yes}
-    set strict to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: yes}, dct_canonical: yes}
-    set over_rows to {kind: "data_csv_table.table", header: ["a"], rows: [["1"], ["2"]], options: {max_rows: 1}, dct_canonical: yes}
-    set over_cols to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {max_columns: 1}, dct_canonical: yes}
-    set over_field to {kind: "data_csv_table.table", header: ["a"], rows: [["long"]], options: {max_field_chars: 2}, dct_canonical: yes}
-    set bad_options to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {dct_parse_header_rows: 1}, dct_canonical: yes}
-    set bad_alias to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], data: [["2"]], options: {}, dct_canonical: yes}
+    set dup to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a", "a"], rows: [["1", "2"]], options: {}, dct_canonical: yes, headers: ["a", "a"], columns: ["a", "a"], names: ["a", "a"], data: [["1", "2"]]}
+    set bad_row to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"], "bad"], options: {}, dct_canonical: yes, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"], "bad"]}
+    set bad_cell to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [[{x: 1}]], options: {}, dct_canonical: yes, headers: ["a"], columns: ["a"], names: ["a"], data: [[{x: 1}]]}
+    set strict to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: yes}, dct_canonical: yes, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1"]]}
+    set over_rows to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"], ["2"]], options: {max_rows: 1}, dct_canonical: yes, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"], ["2"]]}
+    set over_cols to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {max_columns: 1}, dct_canonical: yes, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]}
+    set over_field to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["long"]], options: {max_field_chars: 2}, dct_canonical: yes, headers: ["a"], columns: ["a"], names: ["a"], data: [["long"]]}
+    set bad_options to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {dct_parse_header_rows: 1}, dct_canonical: yes, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"]]}
+    set bad_alias to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], data: [["2"]], options: {}, dct_canonical: yes, headers: ["a"], columns: ["a"], names: ["a"]}
     for each forged in [dup, bad_row, bad_cell, strict, over_rows, over_cols, over_field, bad_options, bad_alias]
         expect raises(to ()
             C.headers(forged)
@@ -296,7 +297,7 @@ test "security: hand-built mixed-scalar duplicate headers are rejected"
         end
         give back no
     end
-    set dup to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {}}
+    set dup to {version: 2, index: collections.namedtuple(["1"], [0]), kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {}, headers: [1, "1"], columns: [1, "1"], names: [1, "1"], data: [[10, 20]]}
     expect raises(to ()
         C.headers(dup)
     end) to be yes
@@ -312,7 +313,7 @@ test "security: hand-built mixed-scalar duplicate headers are rejected"
     expect raises(to ()
         C.to_csv(dup, {line_ending: "lf"})
     end) to be yes
-    set allowed to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}}
+    set allowed to {version: 2, index: collections.namedtuple(["1"], [0]), kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}, headers: [1, "1"], columns: [1, "1"], names: [1, "1"], data: [[10, 20]]}
     expect C.headers(allowed) to be ["1", "1"]
     expect C.select_col(allowed, "1") to be ["10"]
     expect C.get_cell(allowed, 0, 1) to be "20"

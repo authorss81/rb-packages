@@ -94,14 +94,14 @@ test "slice3 extra7: header aliases preserve duplicate normalized names and raw 
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}}
+    set manual to {version: 2, index: collections.namedtuple(["1"], [0]), kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}, headers: [1, "1"], columns: [1, "1"], names: [1, "1"], data: [[10, 20]]}
     expect C.headers(manual) to be ["1", "1"]
     expect C.columns(manual) to be ["1", "1"]
     expect C.column_names(manual) to be ["1", "1"]
     expect C.columns([]) to be []
     expect C.column_names([["x", "y"], ["1", "2"]]) to be ["x", "y"]
     expect dct7_raises(to
-        C.headers({kind: "data_csv_table.table", header: ["a"], rows: [[1], 2], options: {}})
+        C.headers({version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [[1], 2], options: {}, headers: ["a"], columns: ["a"], names: ["a"], data: [[1], 2]})
     end) to be yes
 end
 
@@ -119,11 +119,11 @@ test "slice3 extra7: rows and counts handle empty header rows and hand-built tab
     expect C.rows([[], ["x"], ["y"]]) to be [["x"], ["y"]]
     expect C.row_count([[], []]) to be 1
     expect C.row_count(C.from_rows([[], [], []])) to be 2
-    set manual to {kind: "data_csv_table.table", header: [1, 2, 3], rows: [], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", "2", "3"], [0, 1, 2]), kind: "data_csv_table.table", header: [1, 2, 3], rows: [], options: {}, headers: [1, 2, 3], columns: [1, 2, 3], names: [1, 2, 3], data: []}
     expect C.column_count(manual) to be 3
     expect C.rows(C.from_rows([["a"]], {has_header: no, header: ["a"]})) to be [["a"]]
     expect dct7_raises(to
-        C.column_count({kind: "data_csv_table.table", header: ["a"], rows: "bad", options: {}})
+        C.column_count({version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: "bad", options: {}, headers: ["a"], columns: ["a"], names: ["a"], data: "bad"})
     end) to be yes
 end
 
@@ -138,7 +138,7 @@ test "slice3 extra7: has_column and column selectors resolve duplicate normalize
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20], [30, 40]], options: {allow_duplicate_headers: yes}}
+    set manual to {version: 2, index: collections.namedtuple(["1"], [0]), kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20], [30, 40]], options: {allow_duplicate_headers: yes}, headers: [1, "1"], columns: [1, "1"], names: [1, "1"], data: [[10, 20], [30, 40]]}
     expect C.has_column(manual, "1") to be yes
     expect C.has_column(manual, 1) to be yes
     expect C.has_column(manual, 2) to be no
@@ -245,7 +245,7 @@ test "slice3 extra7: get_cell and set_cell honor duplicate headers and strict wi
         end
         give back no
     end
-    set duplicate to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}}
+    set duplicate to {version: 2, index: collections.namedtuple(["1"], [0]), kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}, headers: [1, "1"], columns: [1, "1"], names: [1, "1"], data: [[10, 20]]}
     expect C.get_cell(duplicate, 0, "1") to be "10"
     expect C.get_cell(duplicate, 0, 1) to be "20"
     set changed to C.set_cell(duplicate, 0, "1", "x")
@@ -253,7 +253,7 @@ test "slice3 extra7: get_cell and set_cell honor duplicate headers and strict wi
     expect duplicate.rows to be [[10, 20]]
     set custom to C.from_rows([["a"], ["1"]], {custom_flag: "keep"})
     expect C.set_cell(custom, 0, "a", "2").options.custom_flag to be "keep"
-    set short_strict to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: yes}}
+    set short_strict to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: yes}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1"]]}
     expect dct7_raises(to
         C.set_cell(short_strict, 0, "a", "x")
     end) to be yes
@@ -291,7 +291,7 @@ test "slice3 extra7: add_row and add_column preserve options and strict invarian
     expect C.select_col(duplicate, "a") to be ["1"]
     set strict to C.from_rows([["a"], ["1"]], {strict_width: yes})
     expect C.add_column(strict, "b", ["2"], "").rows to be [["1", "2"]]
-    set broken_strict to {kind: "data_csv_table.table", header: ["a"], rows: [["1", "extra"]], options: {strict_width: yes}}
+    set broken_strict to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1", "extra"]], options: {strict_width: yes}, headers: ["a"], columns: ["a"], names: ["a"], data: [["1", "extra"]]}
     expect dct7_raises(to
         C.add_column(broken_strict, "b", ["2"], "")
     end) to be yes

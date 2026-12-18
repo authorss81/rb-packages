@@ -34,11 +34,12 @@ test "slice3 spec: every unsafe field form round-trips byte-stably"
         set s3b_pos to s3b_pos + 1
     end
     set s3b_table to C.from_rows(s3b_rows)
-    set s3b_rendered to C.to_csv(s3b_table)
+    set s3b_opts to {neutralize_formulas: no}
+    set s3b_rendered to C.to_csv(s3b_table, s3b_opts)
     set s3b_again to C.parse_csv(s3b_rendered)
     expect s3b_again.header to be s3b_table.header
     expect s3b_again.rows to be s3b_table.rows
-    expect C.to_csv(s3b_again) to be s3b_rendered
+    expect C.to_csv(s3b_again, s3b_opts) to be s3b_rendered
     expect contains(s3b_rendered, "\"a,b\"") to be yes
     expect contains(s3b_rendered, "\"a\"\"b\"") to be yes
     expect contains(s3b_rendered, "\"" + s3b_bom + "bom\"") to be yes
@@ -173,7 +174,7 @@ test "slice3 spec: hand-built tables normalize default mutation options"
         end
         give back no
     end
-    set s3g_manual to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {}}
+    set s3g_manual to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]}
     expect s3g_raises(to
         C.add_column(s3g_manual, "a", ["9"], "")
     end) to be yes
@@ -185,13 +186,13 @@ test "slice3 spec: hand-built tables normalize default mutation options"
     expect s3g_widened.options.line_ending to be "\r\n"
     set s3g_appended to C.add_row(s3g_manual, ["3"])
     expect s3g_appended.rows to be [["1", "2"], ["3"]]
-    set s3g_dup to C.add_column({kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {allow_duplicate_headers: "yes"}}, "a", ["2"], "")
+    set s3g_dup to C.add_column({version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {allow_duplicate_headers: "yes"}, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"]]}, "a", ["2"], "")
     expect s3g_dup.header to be ["a", "a"]
     expect s3g_dup.options.allow_duplicate_headers to be yes
     expect s3g_raises(to
-        C.add_row({kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {strict_width: "true"}}, ["3"])
+        C.add_row({version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {strict_width: "true"}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]}, ["3"])
     end) to be yes
-    set s3g_custom to C.add_row({kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {source: "unit", custom_flag: "keep"}}, ["2"])
+    set s3g_custom to C.add_row({version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {source: "unit", custom_flag: "keep"}, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"]]}, ["2"])
     expect s3g_custom.options.source to be "unit"
     expect s3g_custom.options.custom_flag to be "keep"
     expect s3g_custom.options.strict_width to be no
@@ -205,7 +206,7 @@ test "slice3 spec: records support sparse, subset, and overridden headers"
     set s3h_source to C.from_records([{name: "Ada", age: 36}, {age: 40, city: "Paris"}])
     expect s3h_source.header to be ["name", "age", "city"]
     expect s3h_source.rows to be [["Ada", "36", ""], ["", "40", "Paris"]]
-    set s3h_subset to C.from_records([{name: "Ada", age: 36, city: "London"}], {header: ["city", "name", "missing"]})
+    set s3h_subset to C.from_records([{name: "Ada", age: 36, city: "London"}], {header: ["city", "name", "missing"], allow_lossy_projection: yes})
     expect s3h_subset.header to be ["city", "name", "missing"]
     expect s3h_subset.rows to be [["London", "Ada", ""]]
     set s3h_round to C.from_records(C.to_records(s3h_source))

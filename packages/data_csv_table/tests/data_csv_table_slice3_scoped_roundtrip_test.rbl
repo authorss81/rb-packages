@@ -1,6 +1,6 @@
 test "slice3 scoped: adversarial roundtrip"
     import data_csv_table to C
-    set opts to {delimiter: ";", quote: "'", escape: "\\", comment: "##", line_ending: "lf"}
+    set opts to {delimiter: ";", quote: "'", escape: "\\", comment: "##", line_ending: "lf", neutralize_formulas: no}
     set values to ["", " ", "\t", "a b", "a;b", "a\nb", "a\rb", "a\r\nb", "'", "\\", "#x", "x##y", "x#", " leading", "trailing ", "\tleading", "a§b", "'quoted'", "z\\'y"]
     set table to C.from_rows([["k"], values], opts)
     set text to C.to_csv(table, opts)
@@ -29,7 +29,7 @@ end
 
 test "slice3 scoped: zero width csv"
     import data_csv_table to C
-    set table to C.from_records([{b: "1"}], {header: []})
+    set table to C.from_records([{b: "1"}], {header: [], allow_lossy_projection: yes})
     expect table.header to be []
     expect table.rows to be [[]]
     set rejected to no

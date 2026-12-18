@@ -1,30 +1,39 @@
 // Slice 3 extra hardening round 3: defensive index validation, sanitized error
 // fragments, BOM/comment/escape interplay, selector ambiguity, option
 // preservation, and a deterministic writer/parser round-trip invariant.
-test "slice3 extra3: stale malformed and in-range index records fall back to the header"
+test "slice3 extra3: malformed and inconsistent index metadata is rejected strictly"
     import data_csv_table to C
-    set t_bad to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], index: {a: "x"}, options: {}}
-    expect C.select_col(t_bad, "a") to be ["1"]
-    expect C.get_cell(t_bad, 0, "a") to be "1"
-    expect C.set_cell(t_bad, 0, "a", "z").rows to be [["z", "2"]]
-    set t_neg to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], index: {a: -3}, options: {}}
-    expect C.select_col(t_neg, "a") to be ["1"]
-    set t_oob to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], index: {a: 9}, options: {}}
-    expect C.select_col(t_oob, "a") to be ["1"]
-    expect C.set_cell(t_oob, 0, "a", "z").rows to be [["z", "2"]]
-    set t_stale to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], index: {a: 1}, options: {}}
-    expect C.select_col(t_stale, "a") to be ["1"]
-    set t_swapped to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], index: {a: 1, b: 0}, options: {}}
-    expect C.select_col(t_swapped, "a") to be ["1"]
-    expect C.select_col(t_swapped, "b") to be ["2"]
-    set t_valid to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], index: {a: 0, b: 1}, options: {}}
+    to dct3_raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
+            give back yes
+        end
+        give back no
+    end
+    set bad_indexes to [
+        {kind: "data_csv_table.table", version: 2, header: ["a", "b"], rows: [["1", "2"]], index: {a: "x"}, options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]},
+        {kind: "data_csv_table.table", version: 2, header: ["a", "b"], rows: [["1", "2"]], index: {a: -3}, options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]},
+        {kind: "data_csv_table.table", version: 2, header: ["a", "b"], rows: [["1", "2"]], index: {a: 9}, options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]},
+        {kind: "data_csv_table.table", version: 2, header: ["a", "b"], rows: [["1", "2"]], index: {a: 1}, options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]},
+        {kind: "data_csv_table.table", version: 2, header: ["a", "b"], rows: [["1", "2"]], index: {a: 1, b: 0}, options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]},
+        {kind: "data_csv_table.table", version: 2, header: ["a", "b"], rows: [["1", "2"]], options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]}
+    ]
+    for each bad_index in bad_indexes
+        expect dct3_raises(to ()
+            C.select_col(bad_index, "a")
+        end) to be yes
+        expect dct3_raises(to ()
+            C.get_cell(bad_index, 0, "a")
+        end) to be yes
+        expect dct3_raises(to ()
+            C.set_cell(bad_index, 0, "a", "z")
+        end) to be yes
+    end
+    set t_valid to {kind: "data_csv_table.table", version: 2, header: ["a", "b"], rows: [["1", "2"]], index: {a: 0, b: 1}, options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]}
     expect C.select_col(t_valid, "a") to be ["1"]
     expect C.select_col(t_valid, "b") to be ["2"]
-    set t_missing to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], index: {c: 0}, options: {}}
-    expect C.select_col(t_missing, "b") to be ["2"]
-    set t_none to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {}}
-    expect C.select_col(t_none, "b") to be ["2"]
-    expect C.select_col(t_none, 0) to be ["1"]
 end
 test "slice3 extra3: error fragments escape control bytes and stay bounded"
     import data_csv_table to C
@@ -247,7 +256,7 @@ test "slice3 extra3: deterministic writer parser round-trip invariant"
         end
         give back out
     end
-    set option_sets to [{}, {line_ending: "lf"}, {delimiter: ";", line_ending: "lf"}, {quote: "'", line_ending: "lf"}, {escape: "\\", line_ending: "lf"}, {quote: "'", escape: "\\", delimiter: "|", comment: "#", line_ending: "lf"}, {quote_all: yes, quote: "'", escape: "\\", line_ending: "cr"}]
+    set option_sets to [{neutralize_formulas: no}, {line_ending: "lf", neutralize_formulas: no}, {delimiter: ";", line_ending: "lf", neutralize_formulas: no}, {quote: "'", line_ending: "lf", neutralize_formulas: no}, {escape: "\\", line_ending: "lf", neutralize_formulas: no}, {quote: "'", escape: "\\", delimiter: "|", comment: "#", line_ending: "lf", neutralize_formulas: no}, {quote_all: yes, quote: "'", escape: "\\", line_ending: "cr", neutralize_formulas: no}]
     set state to 7
     set failures to 0
     set total to 0

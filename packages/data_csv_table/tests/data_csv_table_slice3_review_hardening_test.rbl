@@ -86,10 +86,10 @@ test "review hardening: duplicate headers always resolve to first occurrence"
     set counts to C.group_count(parsed, "a")
     expect collections.field(counts, "1") to be 1
     expect collections.field(counts, "3") to be 1
-    set manual to {kind: "data_csv_table.table", header: ["a", "a"], rows: [["1", "2"], ["3", "4"]], index: {a: 1}, options: {allow_duplicate_headers: yes}}
+    set manual to {kind: "data_csv_table.table", version: 2, header: ["a", "a"], rows: [["1", "2"], ["3", "4"]], index: {a: 0}, options: {allow_duplicate_headers: yes}, headers: ["a", "a"], columns: ["a", "a"], names: ["a", "a"], data: [["1", "2"], ["3", "4"]]}
     expect C.select_col(manual, "a") to be ["1", "3"]
     expect C.column_values(manual, "a") to be ["1", "3"]
-    set manual_first to {kind: "data_csv_table.table", header: ["a", "a"], rows: [["1", "2"], ["3", "4"]], index: {a: 0}, options: {allow_duplicate_headers: yes}}
+    set manual_first to {kind: "data_csv_table.table", version: 2, header: ["a", "a"], rows: [["1", "2"], ["3", "4"]], index: {a: 0}, options: {allow_duplicate_headers: yes}, headers: ["a", "a"], columns: ["a", "a"], names: ["a", "a"], data: [["1", "2"], ["3", "4"]]}
     expect C.select_col(manual_first, "a") to be ["1", "3"]
 end
 

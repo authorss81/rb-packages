@@ -14,7 +14,7 @@ test "slice3 mutation: hand-built header and rows normalize through mutations"
         end
         give back no
     end
-    set table to {kind: "data_csv_table.table", header: [1, "a", yes], rows: [[10, "x", no]], options: {}}
+    set table to {version: 2, index: collections.namedtuple(["1", "a", "true"], [0, 1, 2]), kind: "data_csv_table.table", header: [1, "a", yes], rows: [[10, "x", no]], options: {}, headers: [1, "a", yes], columns: [1, "a", yes], names: [1, "a", yes], data: [[10, "x", no]]}
     set appended to C.add_row(table, [20, "y", yes])
     expect appended.header to be ["1", "a", "true"]
     expect appended.rows to be [["10", "x", "false"], ["20", "y", "true"]]
@@ -39,7 +39,7 @@ test "slice3 mutation: normalized duplicate names are rejected deterministically
         end
         give back no
     end
-    set table to {kind: "data_csv_table.table", header: [1, "a", yes], rows: [[10, "x", no]], options: {}}
+    set table to {version: 2, index: collections.namedtuple(["1", "a", "true"], [0, 1, 2]), kind: "data_csv_table.table", header: [1, "a", yes], rows: [[10, "x", no]], options: {}, headers: [1, "a", yes], columns: [1, "a", yes], names: [1, "a", yes], data: [[10, "x", no]]}
     expect raises(to
         C.add_column(table, "1", [1], "")
     end) to be yes
@@ -49,7 +49,7 @@ test "slice3 mutation: normalized duplicate names are rejected deterministically
     expect raises(to
         C.add_column(table, "a", [1], "")
     end) to be yes
-    set allowed to {kind: "data_csv_table.table", header: [1], rows: [[10]], options: {allow_duplicate_headers: yes}}
+    set allowed to {version: 2, index: collections.namedtuple(["1"], [0]), kind: "data_csv_table.table", header: [1], rows: [[10]], options: {allow_duplicate_headers: yes}, headers: [1], columns: [1], names: [1], data: [[10]]}
     expect C.add_column(allowed, "1", [20], "").header to be ["1", "1"]
     expect C.add_column(allowed, "1", [20], "").rows to be [["10", "20"]]
 end
@@ -65,11 +65,11 @@ test "slice3 mutation: ragged hand-built rows normalize and pad consistently"
         end
         give back no
     end
-    set table to {kind: "data_csv_table.table", header: [1, 2], rows: [[10], [20, 30, 40]], options: {}}
+    set table to {version: 2, index: collections.namedtuple(["1", "2"], [0, 1]), kind: "data_csv_table.table", header: [1, 2], rows: [[10], [20, 30, 40]], options: {}, headers: [1, 2], columns: [1, 2], names: [1, 2], data: [[10], [20, 30, 40]]}
     set widened to C.add_column(table, "c", [], "")
     expect widened.header to be ["1", "2", "c"]
     expect widened.rows to be [["10", "", ""], ["20", "30", "", "40"]]
-    set strict to {kind: "data_csv_table.table", header: [1, 2], rows: [[10, "x"]], options: {strict_width: yes}}
+    set strict to {version: 2, index: collections.namedtuple(["1", "2"], [0, 1]), kind: "data_csv_table.table", header: [1, 2], rows: [[10, "x"]], options: {strict_width: yes}, headers: [1, 2], columns: [1, 2], names: [1, 2], data: [[10, "x"]]}
     expect raises(to
         C.add_row(strict, [20])
     end) to be yes

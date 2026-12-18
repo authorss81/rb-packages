@@ -57,7 +57,7 @@ test "review5: set_cell rejects ragged strict-width tables"
         end
         give back no
     end
-    set ragged_strict to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: yes}}
+    set ragged_strict to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: yes}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1"]]}
     expect raises(to ()
         C.set_cell(ragged_strict, 0, "a", "x")
     end) to be yes

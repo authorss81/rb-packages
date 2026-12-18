@@ -50,19 +50,19 @@ test "slice3 gap: introspection normalizes hand-built and raw shapes"
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: [yes, no, nothing], rows: [[1, 2, 3], [4, yes, no]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["true", "false", ""], [0, 1, 2]), kind: "data_csv_table.table", header: [yes, no, nothing], rows: [[1, 2, 3], [4, yes, no]], options: {}, headers: [yes, no, nothing], columns: [yes, no, nothing], names: [yes, no, nothing], data: [[1, 2, 3], [4, yes, no]]}
     expect C.headers(manual) to be ["true", "false", ""]
     expect C.columns([["x"], []]) to be ["x"]
     expect C.column_names([[]]) to be []
     expect C.rows(manual) to be [["1", "2", "3"], ["4", "true", "false"]]
     expect C.row_count([[], ["a"], [], ["b"]]) to be 3
     expect C.column_count([[]]) to be 0
-    expect C.column_count({kind: "data_csv_table.table", header: [], rows: [[1, 2]], options: {}}) to be 0
+    expect C.column_count({version: 2, index: collections.namedtuple([], []), kind: "data_csv_table.table", header: [], rows: [[1, 2]], options: {}, headers: [], columns: [], names: [], data: [[1, 2]]}) to be 0
     expect dctgap_raises(to
-        C.rows({kind: "data_csv_table.table", header: ["a"], rows: "bad", options: {}})
+        C.rows({version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: "bad", options: {}, headers: ["a"], columns: ["a"], names: ["a"], data: "bad"})
     end) to be yes
     expect dctgap_raises(to
-        C.headers({kind: "data_csv_table.table", header: "bad", rows: [], options: {}})
+        C.headers({kind: "data_csv_table.table", header: "bad", rows: [], options: {}, headers: "bad", columns: "bad", names: "bad", data: []})
     end) to be yes
 end
 
@@ -188,7 +188,7 @@ test "slice3 gap: record conversion preserves zero-width and ragged rows"
     expect empty_records.rows to be []
     set subset to C.from_records([{b: "2"}], {header: ["a", "b"]})
     expect subset.rows to be [["", "2"]]
-    set zero_width to C.from_records([{b: yes}], {header: []})
+    set zero_width to C.from_records([{b: yes}], {header: [], allow_lossy_projection: yes})
     expect zero_width.header to be []
     expect zero_width.rows to be [[]]
     expect dctgap_raises(to

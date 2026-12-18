@@ -4,7 +4,7 @@
 
 test "slice3 contract: hand-built header cells normalize to text on every read"
     import data_csv_table to C
-    set table to {kind: "data_csv_table.table", header: [1, "a", yes], rows: [[10, "x", "true"]], options: {}}
+    set table to {version: 2, index: collections.namedtuple(["1", "a", "true"], [0, 1, 2]), kind: "data_csv_table.table", header: [1, "a", yes], rows: [[10, "x", "true"]], options: {}, headers: [1, "a", yes], columns: [1, "a", yes], names: [1, "a", yes], data: [[10, "x", "true"]]}
     expect C.headers(table) to be ["1", "a", "true"]
     expect C.columns(table) to be ["1", "a", "true"]
     expect C.column_names(table) to be ["1", "a", "true"]

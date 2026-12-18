@@ -44,7 +44,7 @@ test "slice3 edge: explicit record headers handle duplicates and sparse keys"
     expect raises(to
         C.to_records(table)
     end) to be yes
-    set subset to C.from_records(records, {header: ["b"]})
+    set subset to C.from_records(records, {header: ["b"], allow_lossy_projection: yes})
     expect subset.rows to be [["2"], ["3"]]
     expect C.from_records([], {header: ["x", "y"]}).header to be ["x", "y"]
     expect C.from_records([], {header: ["x", "y"]}).rows to be []

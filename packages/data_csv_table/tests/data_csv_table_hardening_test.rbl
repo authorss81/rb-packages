@@ -41,7 +41,7 @@ test "slice3: malformed table records are rejected by every reader"
         end
         give back no
     end
-    set dcth_bad_tables to [{kind: "data_csv_table.table"}, {kind: "data_csv_table.table", header: "a", rows: [], options: {}}, {kind: "data_csv_table.table", header: [], rows: "a", options: {}}, {kind: "data_csv_table.table", header: [], rows: [], options: "disabled"}, {kind: "data_csv_table.table", header: [], rows: [], options: []}, {kind: "not_csv_table", header: [], rows: [], options: {}}]
+    set dcth_bad_tables to [{kind: "data_csv_table.table"}, {kind: "data_csv_table.table", header: "a", rows: [], options: {}, headers: "a", columns: "a", names: "a", data: []}, {version: 2, index: collections.namedtuple([], []), kind: "data_csv_table.table", header: [], rows: "a", options: {}, headers: [], columns: [], names: [], data: "a"}, {version: 2, index: collections.namedtuple([], []), kind: "data_csv_table.table", header: [], rows: [], options: "disabled", headers: [], columns: [], names: [], data: []}, {version: 2, index: collections.namedtuple([], []), kind: "data_csv_table.table", header: [], rows: [], options: [], headers: [], columns: [], names: [], data: []}, {kind: "not_csv_table", header: [], rows: [], options: {}}]
     for each dcth_bad in dcth_bad_tables
         expect dcth_raises(to
             C.headers(dcth_bad)
@@ -158,7 +158,7 @@ test "slice3: writer quotes every documented unsafe field form"
         set dcth_index to dcth_index + 1
     end
     set dcth_table to C.from_rows(dcth_rows)
-    set dcth_rendered to C.to_csv(dcth_table, {line_ending: "lf", comment: "#"})
+    set dcth_rendered to C.to_csv(dcth_table, {line_ending: "lf", comment: "#", neutralize_formulas: no})
     set dcth_again to C.parse_csv(dcth_rendered, {line_ending: "lf", comment: "#"})
     expect dcth_again.rows to be dcth_table.rows
     expect contains(dcth_rendered, "\"a,b\"") to be yes
@@ -186,7 +186,7 @@ test "slice3: quote-disabled output accepts safe fields and rejects every unsafe
     set dcth_unsafe_values to ["x,y", "x\ry", "x\ny", " x", "x ", "\tx", "x\t", dcth_bom + "x"]
     for each dcth_value in dcth_unsafe_values
         expect dcth_raises(to
-            C.to_csv(C.from_rows([["a"], [dcth_value]]), {quote: nothing})
+            C.to_csv(C.from_rows([["a"], [dcth_value]]), {quote: nothing, neutralize_formulas: no})
         end) to be yes
     end
     expect dcth_raises(to
@@ -467,7 +467,7 @@ test "slice3: records conversion handles sparse scalar and malformed inputs"
     expect dcth_raises(to
         C.to_records(C.from_rows([["a", "a"], ["1", "2"]], {allow_duplicate_headers: yes}))
     end) to be yes
-    set dcth_duplicate to C.from_records([{a: "1", b: "2"}], {header: ["a", "a"], allow_duplicate_headers: yes})
+    set dcth_duplicate to C.from_records([{a: "1", b: "2"}], {header: ["a", "a"], allow_duplicate_headers: yes, allow_lossy_projection: yes})
     expect dcth_duplicate.header to be ["a", "a"]
     expect dcth_duplicate.rows to be [["1", "1"]]
 end

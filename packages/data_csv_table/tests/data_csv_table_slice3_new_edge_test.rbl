@@ -149,7 +149,7 @@ test "slice3 new edge: record conversion pads missing cells and validates input"
     expect collections.field(recs[0], "b") to be ""
     set built to C.from_records([{a: 1, b: 2}, {a: 3}], {header: ["a", "b"]})
     expect built.rows to be [["1", "2"], ["3", ""]]
-    set empty to C.from_records([{a: "1"}], {header: []})
+    set empty to C.from_records([{a: "1"}], {header: [], allow_lossy_projection: yes})
     expect empty.header to be []
     expect empty.rows to be [[]]
     expect C.row_count(empty) to be 1

@@ -438,7 +438,7 @@ test "to_records and from_records round-trip record-shaped data"
         set from_duplicate_rejected to yes
     end
     expect from_duplicate_rejected to be yes
-    set from_duplicate_allowed to C.from_records([{a: "1", b: "2"}], {header: ["a", "a"], allow_duplicate_headers: yes})
+    set from_duplicate_allowed to C.from_records([{a: "1", b: "2"}], {header: ["a", "a"], allow_duplicate_headers: yes, allow_lossy_projection: yes})
     expect from_duplicate_allowed.header to be ["a", "a"]
     expect from_duplicate_allowed.index.a to be 0
     expect from_duplicate_allowed.rows to be [["1", "1"]]
@@ -495,7 +495,7 @@ test "parse_csv handles malformed-looking but valid quoted content"
     expect rows[1] to be ["\"quoted\"", ",", "line\r\nbreak"]
     expect rows[2] to be ["", " ", "\t"]
     set table to C.from_rows(rows)
-    expect C.to_csv(table) to be source
+    expect C.to_csv(table, {neutralize_formulas: no}) to be source
 end
 test "parser and writer handle large deterministic tables"
     import data_csv_table to C
@@ -649,7 +649,7 @@ test "escaped quoted fields round-trip through the writer"
 end
 test "from_records honors explicit header order and from_rows uses the widest row"
     import data_csv_table to C
-    set table to C.from_records([{name: "Ada", age: 36, city: "London"}], {header: ["city", "name"]})
+    set table to C.from_records([{name: "Ada", age: 36, city: "London"}], {header: ["city", "name"], allow_lossy_projection: yes})
     expect table.header to be ["city", "name"]
     expect table.rows to be [["London", "Ada"]]
     set generated to C.from_rows([["Ada"], ["Bob", "40", "Paris"]], {has_header: no})

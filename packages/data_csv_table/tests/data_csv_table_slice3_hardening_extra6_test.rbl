@@ -179,7 +179,7 @@ test "slice3 extra6: columns handles empty and hand-built normalized headers"
     end
     expect C.columns([]) to be []
     expect C.columns([[]]) to be []
-    set manual to {kind: "data_csv_table.table", header: [1, nothing], rows: [[yes]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", ""], [0, 1]), kind: "data_csv_table.table", header: [1, nothing], rows: [[yes]], options: {}, headers: [1, nothing], columns: [1, nothing], names: [1, nothing], data: [[yes]]}
     expect C.columns(manual) to be ["1", ""]
     expect dct6_raises(to
         C.columns([["a"], "bad"])
@@ -219,7 +219,7 @@ test "slice3 extra6: rows normalizes raw scalar cells and rejects scalars"
         give back no
     end
     expect C.rows([["a", "b"], [1, yes], [nothing, 2.5]]) to be [["1", "true"], ["", "2.5"]]
-    set manual to {kind: "data_csv_table.table", header: [1], rows: [[no]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1"], [0]), kind: "data_csv_table.table", header: [1], rows: [[no]], options: {}, headers: [1], columns: [1], names: [1], data: [[no]]}
     expect C.rows(manual) to be [["false"]]
     expect dct6_raises(to
         C.rows([["a"], 3])
@@ -262,7 +262,7 @@ test "slice3 extra6: column_count raw and hand-built widths"
     end
     expect C.column_count([]) to be 0
     expect C.column_count([["a", "b"], ["1"]]) to be 2
-    set manual to {kind: "data_csv_table.table", header: [1, 2, 3], rows: [], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", "2", "3"], [0, 1, 2]), kind: "data_csv_table.table", header: [1, 2, 3], rows: [], options: {}, headers: [1, 2, 3], columns: [1, 2, 3], names: [1, 2, 3], data: []}
     expect C.column_count(manual) to be 3
     expect dct6_raises(to
         C.column_count([["a"], "x"])
@@ -280,7 +280,7 @@ test "slice3 extra6: has_column normalized hand-built headers and raw failures"
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: [1, nothing, "a"], rows: [["x", "y", "z"]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", "", "a"], [0, 1, 2]), kind: "data_csv_table.table", header: [1, nothing, "a"], rows: [["x", "y", "z"]], options: {}, headers: [1, nothing, "a"], columns: [1, nothing, "a"], names: [1, nothing, "a"], data: [["x", "y", "z"]]}
     expect C.has_column(manual, "1") to be yes
     expect C.has_column(manual, "") to be yes
     expect C.has_column(manual, 0) to be yes
@@ -348,7 +348,7 @@ test "slice3 extra6: select_columns hand-built headers and selector failures"
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: [1, 2], rows: [[10, 20]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", "2"], [0, 1]), kind: "data_csv_table.table", header: [1, 2], rows: [[10, 20]], options: {}, headers: [1, 2], columns: [1, 2], names: [1, 2], data: [[10, 20]]}
     set projected to C.select_columns(manual, [0, 1])
     expect projected.header to be ["1", "2"]
     expect projected.rows to be [["10", "20"]]
@@ -375,7 +375,7 @@ test "slice3 extra6: filter_eq normalized headers and empty cells"
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: [1, "a"], rows: [[yes, "x"], [no, ""], [nothing, "X"]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", "a"], [0, 1]), kind: "data_csv_table.table", header: [1, "a"], rows: [[yes, "x"], [no, ""], [nothing, "X"]], options: {}, headers: [1, "a"], columns: [1, "a"], names: [1, "a"], data: [[yes, "x"], [no, ""], [nothing, "X"]]}
     expect C.filter_eq(manual, "1", "true").rows to be [["true", "x"]]
     expect C.filter_eq(manual, "a", "").rows to be [["false", ""]]
     expect C.filter_eq(manual, "a", "x", {case_sensitive: no}).rows to be [["true", "x"], ["", "X"]]
@@ -493,7 +493,7 @@ test "slice3 extra6: get_cell raw ragged and normalized hand-built cells"
     expect C.get_cell(raw, 0, "a") to be "1"
     expect C.get_cell(raw, 1, 1) to be "true"
     expect C.get_cell(raw, 0, "b") to be ""
-    set manual to {kind: "data_csv_table.table", header: [1], rows: [[yes]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1"], [0]), kind: "data_csv_table.table", header: [1], rows: [[yes]], options: {}, headers: [1], columns: [1], names: [1], data: [[yes]]}
     expect C.get_cell(manual, 0, "1") to be "true"
     expect dct6_raises(to
         C.get_cell(raw, 2, "a")
@@ -520,7 +520,7 @@ test "slice3 extra6: set_cell normalized rows, padding, and raw-list rejection"
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: [1, "a"], rows: [[10], [20, 30, 40]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", "a"], [0, 1]), kind: "data_csv_table.table", header: [1, "a"], rows: [[10], [20, 30, 40]], options: {}, headers: [1, "a"], columns: [1, "a"], names: [1, "a"], data: [[10], [20, 30, 40]]}
     set changed to C.set_cell(manual, 0, "1", yes)
     expect changed.header to be ["1", "a"]
     expect changed.rows to be [["true"], ["20", "30", "40"]]
@@ -578,7 +578,7 @@ test "slice3 extra6: add_column header-only fills, widths, and duplicate names"
     expect dct6_raises(to
         C.add_column(header_only, "a", [], "")
     end) to be yes
-    set manual to {kind: "data_csv_table.table", header: [1, 2], rows: [[10], [20, 30]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", "2"], [0, 1]), kind: "data_csv_table.table", header: [1, 2], rows: [[10], [20, 30]], options: {}, headers: [1, 2], columns: [1, 2], names: [1, 2], data: [[10], [20, 30]]}
     set filled to C.add_column(manual, "3", [yes], nothing)
     expect filled.header to be ["1", "2", "3"]
     expect filled.rows to be [["10", "", "true"], ["20", "30", ""]]
@@ -602,7 +602,7 @@ test "slice3 extra6: to_records raw rows, normalized headers, and duplicate fail
         give back no
     end
     expect C.to_records([["a", "b"], [1], [2, yes]]) to be [{a: "1", b: ""}, {a: "2", b: "true"}]
-    set manual to {kind: "data_csv_table.table", header: [1, "a"], rows: [[yes, no]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", "a"], [0, 1]), kind: "data_csv_table.table", header: [1, "a"], rows: [[yes, no]], options: {}, headers: [1, "a"], columns: [1, "a"], names: [1, "a"], data: [[yes, no]]}
     set records to C.to_records(manual)
     expect length(records) to be 1
     expect collections.field(records[0], "1") to be "true"
@@ -629,7 +629,7 @@ test "slice3 extra6: from_records normalization, normalized duplicates, and fail
     set table to C.from_records([{a: 1, b: yes}, {b: no, c: nothing}])
     expect table.header to be ["a", "b", "c"]
     expect table.rows to be [["1", "true", ""], ["", "false", ""]]
-    expect C.from_records([{a: "1", b: "2"}], {header: ["a", "a"], allow_duplicate_headers: yes}).rows to be [["1", "1"]]
+    expect C.from_records([{a: "1", b: "2"}], {header: ["a", "a"], allow_duplicate_headers: yes, allow_lossy_projection: yes}).rows to be [["1", "1"]]
     expect dct6_raises(to
         C.from_records([{a: "1"}], {header: [1, "1"]})
     end) to be yes

@@ -166,7 +166,7 @@ test "slice3 extra9: grouping on empty and manual tables"
         end
         give back no
     end
-    set empty to {kind: "data_csv_table.table", header: ["a"], rows: [], options: {}}
+    set empty to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [], options: {}, headers: ["a"], columns: ["a"], names: ["a"], data: []}
     expect C.group_counts(empty, "a") to be []
     expect C.value_counts(empty, "a") to be []
     expect keys(C.group_count(empty, "a")) to be []
@@ -188,7 +188,7 @@ test "slice3 extra9: cell access on ragged and out-of-range indexes"
         end
         give back no
     end
-    set t to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {}}
+    set t to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1"]]}
     expect C.get_cell(t, 0, 1) to be ""
     expect dct9_raises(to
         C.get_cell(t, 1, 0)

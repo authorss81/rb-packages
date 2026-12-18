@@ -58,7 +58,7 @@ test "slice3 extra: to_csv rejects unsupported inputs cleanly"
         C.to_csv(nothing)
     end) to be yes
     expect raises(to
-        C.to_csv({kind: "data_csv_table.table", header: "bad", rows: [], options: {}})
+        C.to_csv({kind: "data_csv_table.table", header: "bad", rows: [], options: {}, headers: "bad", columns: "bad", names: "bad", data: []})
     end) to be yes
     expect raises(to
         C.to_csv([["ok"], "bad"])

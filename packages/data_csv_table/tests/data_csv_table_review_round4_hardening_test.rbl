@@ -118,7 +118,7 @@ test "review4: canonical table predicate enforces duplicate and strict-width inv
         end
         give back no
     end
-    set dup to {kind: "data_csv_table.table", header: ["a", "a"], rows: [["1", "2"]], options: {}}
+    set dup to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a", "a"], rows: [["1", "2"]], options: {}, headers: ["a", "a"], columns: ["a", "a"], names: ["a", "a"], data: [["1", "2"]]}
     expect r4_raises(to ()
         C.headers(dup)
     end) to be yes
@@ -131,13 +131,13 @@ test "review4: canonical table predicate enforces duplicate and strict-width inv
     expect r4_raises(to ()
         C.set_cell(dup, 0, "a", "x")
     end) to be yes
-    set dup_norm to {kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}}
+    set dup_norm to {version: 2, index: collections.namedtuple(["1"], [0]), kind: "data_csv_table.table", header: [1, "1"], rows: [[10, 20]], options: {allow_duplicate_headers: yes}, headers: [1, "1"], columns: [1, "1"], names: [1, "1"], data: [[10, 20]]}
     expect C.headers(dup_norm) to be ["1", "1"]
     expect C.get_cell(dup_norm, 0, 1) to be "20"
-    set dup_ok to {kind: "data_csv_table.table", header: ["a", "a"], rows: [["1", "2"]], options: {allow_duplicate_headers: yes}}
+    set dup_ok to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a", "a"], rows: [["1", "2"]], options: {allow_duplicate_headers: yes}, headers: ["a", "a"], columns: ["a", "a"], names: ["a", "a"], data: [["1", "2"]]}
     expect C.headers(dup_ok) to be ["a", "a"]
     expect C.to_csv(dup_ok, {line_ending: "lf"}) to be "a,a\n1,2\n"
-    set ragged_strict to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: yes}}
+    set ragged_strict to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: yes}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1"]]}
     expect r4_raises(to ()
         C.headers(ragged_strict)
     end) to be yes
@@ -150,7 +150,7 @@ test "review4: canonical table predicate enforces duplicate and strict-width inv
     expect r4_raises(to ()
         C.add_column(ragged_strict, "c", [], "")
     end) to be yes
-    set ragged_ok to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: no}}
+    set ragged_ok to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {strict_width: no}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1"]]}
     expect C.to_csv(ragged_ok, {line_ending: "lf"}) to be "a,b\n1\n"
 end
 

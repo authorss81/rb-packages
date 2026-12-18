@@ -63,7 +63,7 @@ test "review3: add_row and add_column enforce caps before copying or rebuilding"
     expect raises(to ()
         C.add_column(at_field_cap, "b", [], "long")
     end) to be yes
-    set ragged_strict to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2", "extra"]], options: {strict_width: yes}}
+    set ragged_strict to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2", "extra"]], options: {strict_width: yes}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2", "extra"]]}
     expect raises(to ()
         C.add_column(ragged_strict, "c", [], "")
     end) to be yes
@@ -107,7 +107,7 @@ test "review3: custom option key count is bounded and normalization stays linear
     expect raises(to ()
         C.to_csv([["a"], ["1"]], many)
     end) to be yes
-    set forged to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: many}
+    set forged to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: many, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"]]}
     expect raises(to ()
         C.headers(forged)
     end) to be yes

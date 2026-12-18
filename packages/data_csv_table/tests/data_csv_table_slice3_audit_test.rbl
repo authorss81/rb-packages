@@ -55,7 +55,7 @@ test "slice3 audit: malformed table-record rows are rejected by every reader"
         end
         give back no
     end
-    set bad_tables to [{kind: "data_csv_table.table", header: ["a"], rows: ["bad"], options: {}}, {kind: "data_csv_table.table", header: ["a"], rows: [["1"], "bad"], options: {}}, {kind: "data_csv_table.table", header: ["a"], rows: [[1], 2], options: {}}]
+    set bad_tables to [{version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: ["bad"], options: {}, headers: ["a"], columns: ["a"], names: ["a"], data: ["bad"]}, {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"], "bad"], options: {}, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"], "bad"]}, {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [[1], 2], options: {}, headers: ["a"], columns: ["a"], names: ["a"], data: [[1], 2]}]
     for each bad_table in bad_tables
         expect raises(to
             C.headers(bad_table)
@@ -116,13 +116,15 @@ test "slice3 audit: writer honors strict_width for table records"
     expect raises(to
         C.to_csv(ragged, {strict_width: yes})
     end) to be yes
-    set strict_table to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {strict_width: yes, line_ending: "lf"}}
+    set strict_table to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {strict_width: yes, line_ending: "lf"}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]}
     expect C.to_csv(strict_table) to be "a,b\n1,2\n"
-    set bad_strict to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"], ["2", "3", "4"]], options: {strict_width: yes}}
+    set bad_strict to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"], ["2", "3", "4"]], options: {strict_width: yes}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1"], ["2", "3", "4"]]}
     expect raises(to
         C.to_csv(bad_strict)
     end) to be yes
-    expect C.to_csv(bad_strict, {strict_width: no, line_ending: "lf"}) to be "a,b\n1\n2,3,4\n"
+    expect raises(to
+        C.to_csv(bad_strict, {strict_width: no, line_ending: "lf"})
+    end) to be yes
     expect raises(to
         C.to_csv(bad_strict, {strict_width: "yes", line_ending: "lf"})
     end) to be yes

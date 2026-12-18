@@ -81,12 +81,12 @@ end
 
 test "slice3 extra8: headers, columns, and column_names normalize hand-built cells"
     import data_csv_table to C
-    set manual to {kind: "data_csv_table.table", header: [1, nothing, yes], rows: [[1, no]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", "", "true"], [0, 1, 2]), kind: "data_csv_table.table", header: [1, nothing, yes], rows: [[1, no]], options: {}, headers: [1, nothing, yes], columns: [1, nothing, yes], names: [1, nothing, yes], data: [[1, no]]}
     expect C.headers(manual) to be ["1", "", "true"]
     expect C.columns(manual) to be ["1", "", "true"]
     expect C.column_names(manual) to be ["1", "", "true"]
     expect C.headers([["a", 2]]) to be ["a", "2"]
-    set bad to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: 7}
+    set bad to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: 7, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"]]}
     set rejected to no
     try
         C.columns(bad)
@@ -108,7 +108,7 @@ test "slice3 extra8: rows and counts handle empty header rows and malformed tabl
         end
         give back no
     end
-    set manual to {kind: "data_csv_table.table", header: ["a", "b"], rows: [[1, yes], []], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [[1, yes], []], options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [[1, yes], []]}
     expect C.rows(manual) to be [["1", "true"], []]
     expect C.row_count(manual) to be 2
     expect C.row_count([[], ["a"], []]) to be 2
@@ -214,7 +214,7 @@ test "slice3 extra8: cell access handles float indexes and normalizes manual tab
     expect dct8_raises(to
         C.get_cell(t, 0, yes)
     end) to be yes
-    set manual to {kind: "data_csv_table.table", header: [1, nothing], rows: [[10]], options: {}}
+    set manual to {version: 2, index: collections.namedtuple(["1", ""], [0, 1]), kind: "data_csv_table.table", header: [1, nothing], rows: [[10]], options: {}, headers: [1, nothing], columns: [1, nothing], names: [1, nothing], data: [[10]]}
     set changed to C.set_cell(manual, 0, "1", "x")
     expect changed.header to be ["1", ""]
     expect changed.rows to be [["x"]]
@@ -263,13 +263,13 @@ test "slice3 extra8: records with empty headers and duplicate guards"
         end
         give back no
     end
-    set blank to C.from_records([{a: "1"}], {header: []})
+    set blank to C.from_records([{a: "1"}], {header: [], allow_lossy_projection: yes})
     expect blank.header to be []
     expect blank.rows to be [[]]
     set blank_records to C.to_records(blank)
     expect length(blank_records) to be 1
     expect keys(blank_records[0]) to be []
-    expect C.from_records([{a: "1", extra: "z"}], {header: ["a"]}).rows to be [["1"]]
+    expect C.from_records([{a: "1", extra: "z"}], {header: ["a"], allow_lossy_projection: yes}).rows to be [["1"]]
     set duplicates to C.from_records([{a: "1"}, {a: "2"}], {header: ["a", "a"], allow_duplicate_headers: yes})
     expect duplicates.header to be ["a", "a"]
     expect dct8_raises(to

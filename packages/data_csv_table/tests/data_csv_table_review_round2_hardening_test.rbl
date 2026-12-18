@@ -41,14 +41,14 @@ test "review2: forged table structural metadata is validated on entry"
         end
         give back no
     end
-    set bad_version to {kind: "data_csv_table.table", version: 99, header: ["a"], rows: [], options: {}}
+    set bad_version to {kind: "data_csv_table.table", version: 99, header: ["a"], rows: [], options: {}, headers: ["a"], columns: ["a"], names: ["a"], data: []}
     expect r2_raises(to ()
         C.headers(bad_version)
     end) to be yes
-    set bad_headers to {kind: "data_csv_table.table", header: ["a", "b"], headers: ["a"], rows: [], options: {}}
-    set bad_columns to {kind: "data_csv_table.table", header: ["a"], columns: ["a", "b"], rows: [], options: {}}
-    set bad_names to {kind: "data_csv_table.table", header: ["a"], names: [1], rows: [], options: {}}
-    set bad_data to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], data: [["2"]], options: {}}
+    set bad_headers to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], headers: ["a"], rows: [], options: {}, columns: ["a", "b"], names: ["a", "b"], data: []}
+    set bad_columns to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], columns: ["a", "b"], rows: [], options: {}, headers: ["a"], names: ["a"], data: []}
+    set bad_names to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], names: [1], rows: [], options: {}, headers: ["a"], columns: ["a"], data: []}
+    set bad_data to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], data: [["2"]], options: {}, headers: ["a"], columns: ["a"], names: ["a"]}
     for each bad_alias in [bad_headers, bad_columns, bad_names, bad_data]
         expect r2_raises(to ()
             C.headers(bad_alias)
@@ -60,10 +60,10 @@ test "review2: forged table structural metadata is validated on entry"
             C.to_csv(bad_alias)
         end) to be yes
     end
-    set over_rows to {kind: "data_csv_table.table", header: ["a"], rows: [["1"], ["2"]], options: {max_rows: 1}}
-    set over_cols to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {max_columns: 1}}
-    set over_field to {kind: "data_csv_table.table", header: ["a"], rows: [["long"]], options: {max_field_chars: 2}}
-    set bad_cell to {kind: "data_csv_table.table", header: ["a"], rows: [[{x: 1}]], options: {}}
+    set over_rows to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"], ["2"]], options: {max_rows: 1}, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"], ["2"]]}
+    set over_cols to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], options: {max_columns: 1}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]}
+    set over_field to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["long"]], options: {max_field_chars: 2}, headers: ["a"], columns: ["a"], names: ["a"], data: [["long"]]}
+    set bad_cell to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [[{x: 1}]], options: {}, headers: ["a"], columns: ["a"], names: ["a"], data: [[{x: 1}]]}
     for each bad_limit in [over_rows, over_cols, over_field, bad_cell]
         expect r2_raises(to ()
             C.headers(bad_limit)
@@ -75,10 +75,14 @@ test "review2: forged table structural metadata is validated on entry"
             C.to_csv(bad_limit)
         end) to be yes
     end
-    set stale_index to {kind: "data_csv_table.table", header: ["a", "b"], rows: [["1", "2"]], index: {a: 1, b: 0}, options: {}}
-    expect C.select_col(stale_index, "a") to be ["1"]
-    expect C.select_col(stale_index, "b") to be ["2"]
-    set valid_alias to {kind: "data_csv_table.table", version: 2, header: ["a"], headers: ["a"], columns: ["a"], names: ["a"], rows: [["1"]], data: [["1"]], options: {}}
+    set stale_index to {kind: "data_csv_table.table", version: 2, header: ["a", "b"], rows: [["1", "2"]], index: {a: 1, b: 0}, options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1", "2"]]}
+    expect r2_raises(to ()
+        C.select_col(stale_index, "a")
+    end) to be yes
+    expect r2_raises(to ()
+        C.select_col(stale_index, "b")
+    end) to be yes
+    set valid_alias to {kind: "data_csv_table.table", version: 2, header: ["a"], headers: ["a"], columns: ["a"], names: ["a"], rows: [["1"]], data: [["1"]], index: {a: 0}, options: {}}
     expect C.rows(valid_alias) to be [["1"]]
 end
 
@@ -111,8 +115,9 @@ test "review2: constructors and writer enforce limits before bulk copying"
     expect r2_raises(to ()
         C.from_rows([["a"], ["long"]], {max_field_chars: 2})
     end) to be yes
+    expect C.to_csv([["a"], ["1"], ["2"]], {max_rows: 2, line_ending: "lf"}) to be "a\n1\n2\n"
     expect r2_raises(to ()
-        C.to_csv([["a"], ["1"], ["2"]], {max_rows: 2, line_ending: "lf"})
+        C.to_csv([["a"], ["1"], ["2"]], {max_rows: 1, line_ending: "lf"})
     end) to be yes
     expect r2_raises(to ()
         C.to_csv([["a", "b"]], {max_columns: 1, line_ending: "lf"})
@@ -169,7 +174,7 @@ test "review2: conflicting aliases and reserved internal options are rejected"
     expect r2_raises(to ()
         C.from_rows([["a"], ["1"]], {dct_parse_header_rows: 1})
     end) to be yes
-    set injected_table to {kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {dct_parse_header_rows: 1}}
+    set injected_table to {version: 2, index: collections.namedtuple(["a"], [0]), kind: "data_csv_table.table", header: ["a"], rows: [["1"]], options: {dct_parse_header_rows: 1}, headers: ["a"], columns: ["a"], names: ["a"], data: [["1"]]}
     expect r2_raises(to ()
         C.to_csv(injected_table)
     end) to be yes

@@ -13,8 +13,9 @@ Required table operations:
   header name or a zero-based index.
 - `filter_eq(table, column, value, options)` returns a table containing only
   rows whose cell equals `value` exactly.
-- `group_count(table, column)` returns a record mapping each distinct cell to
-  its occurrence count, in first-seen order.
+- `group_count(table, column, options)` returns a record mapping each distinct
+  cell to its occurrence count, in first-seen order. Distinct groups are capped
+  by `max_groups` (default `10000`).
 - `to_csv(table, options)` renders a table as RFC 4180 text.
 
 Additional helpers:
@@ -31,10 +32,12 @@ Additional helpers:
 - `filter_contains(table, column, needle, options)` keeps rows whose cell
   contains a substring.
 - `group_counts` / `value_counts` return grouped results as a list of
-  `{value, count}` records.
+  `{value, count}` records and accept the same optional `max_groups` options.
 - `get_cell`, `set_cell`, `add_row`, and `add_column` provide immutable
   mutations.
 - `to_records` / `from_records` convert between tables and record lists.
+  With an explicit `header`, `from_records` rejects record keys that are not in
+  the header unless `{allow_lossy_projection: yes}` is supplied.
 - `stringify`, `serialize`, and `format_csv` are aliases for `to_csv`.
 
 ## Quick example
@@ -114,7 +117,7 @@ keys are ignored and preserved by table operations.
 | `quote_all` | `no` | Quote every field on output. |
 | `trailing_newline` | `yes` | Append a final line ending on output. |
 | `line_ending` / `newline` | `"\r\n"` | `CRLF`, `LF`, `CR`, or the literal line ending. |
-| `neutralize_formulas` | `no` | Opt in to CSV formula-injection neutralization on output. |
+| `neutralize_formulas` | `yes` | Neutralize CSV formula-injection prefixes on output by default; set to `no` to emit raw legacy output. |
 | `formula_prefix` | `"'"` | Non-empty prefix inserted before formula-like fields when `neutralize_formulas` is enabled. |
 | `case_sensitive` | `yes` | Default case sensitivity for `filter_eq` and `filter_contains`; persists in table settings and accepts per-call overrides. |
 | `max_input_chars` | `10000000` | Maximum parsed input length in characters (at most `100000000`). |
@@ -122,6 +125,8 @@ keys are ignored and preserved by table operations.
 | `max_columns` | `100000` | Maximum header/row width in columns (at most `10000000`). |
 | `max_field_chars` | `1000000` | Maximum characters in any header name or cell (at most `100000000`). |
 | `max_output_chars` | `20000000` | Maximum serialized CSV output length in characters (at most `200000000`). |
+| `max_groups` | `10000` | Maximum distinct groups accepted by `group_count`, `group_counts`, and `value_counts` (at most `1000000`). |
+| `allow_lossy_projection` | `no` | Permit `from_records` explicit-header projection to discard record keys not present in the header. |
 
 The writer quotes fields containing the delimiter, the quote character, CR,
 LF, or leading/trailing whitespace of any Unicode whitespace character. Quotes are doubled by default; when an
@@ -129,12 +134,14 @@ escape character is configured it is used instead. If quoting is disabled and
 a field cannot be represented safely, `to_csv` raises instead of emitting a
 lossy record.
 
-Opt-in formula neutralization (`neutralize_formulas: yes`) prefixes output
-fields whose first non-whitespace character is `=`, `+`, `-`, or `@`, or that
-begin with a tab, CR, or LF, with `formula_prefix` (default `'`). Parsed and in-memory table values are left
-unchanged. All numeric resource caps must be safe non-negative whole numbers within the documented upper bounds and
+Formula neutralization is enabled by default and prefixes output fields whose
+first non-whitespace character is `=`, `+`, `-`, or `@`, or that begin with a
+tab, CR, or LF, with `formula_prefix` (default `'`). Parsed and in-memory table
+values are left unchanged; pass `{neutralize_formulas: no}` only for a trusted
+raw-output path. All numeric resource caps must be safe non-negative whole numbers within the documented upper bounds and
 fail fast with a normal runtime failure when an input, row, column, field, or
-output boundary is exceeded. Error fragments quoting untrusted names escape
+output boundary is exceeded. For raw row lists, `max_rows` counts data rows
+after the first header row, matching constructor, reader, and table semantics. Error fragments quoting untrusted names escape
 control, ANSI, C1, bidi, and invisible format characters as `\xNN`, `\uNNNN`,
 or `\UNNNNNNNN` sequences.
 
@@ -152,9 +159,11 @@ set city_entries to C.group_counts(table, "city")
 ```
 
 `group_count` returns a record whose keys are the distinct cell values and
-whose values are counts. `group_counts` returns the same information as a list
-of `{value, count}` records, which is convenient when group values are not
-valid identifiers.
+whose values are counts, with distinct cardinality bounded by `max_groups`.
+`group_counts` returns the same information as a list of `{value, count}`
+records, which is convenient when group values are not valid identifiers.
+Non-finite numeric scalars (`NaN`, `Infinity`, `-Infinity`) are rejected by
+constructors, mutators, filters, grouping, and the writer.
 
 ## Mutation
 
