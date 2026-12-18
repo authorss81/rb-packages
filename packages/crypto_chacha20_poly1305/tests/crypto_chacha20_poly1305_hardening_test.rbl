@@ -175,9 +175,9 @@ end
 test "length helper and maximum counter arithmetic stay exact"
     import crypto_chacha20_poly1305 to C
     set limit to C.chacha20_poly1305_max_plaintext()
-    // 64 bytes per block across the full 32-bit counter space starting at 1.
-    expect limit to be 64 * 4294967295
-    expect limit / 64 to be 4294967295
+    // Practical 64 KiB AEAD input cap (the counter still supports a full 32-bit range).
+    expect limit to be 65536
+    expect limit to be 64 * 1024
     expect C.chacha20_poly1305_check_length(0).ok to be yes
     expect C.chacha20_poly1305_check_length(limit).ok to be yes
     expect C.chacha20_poly1305_check_length(limit + 64).ok to be no
@@ -187,7 +187,7 @@ test "length helper and maximum counter arithmetic stay exact"
     set boolean_length to C.chacha20_poly1305_check_length(yes)
     expect boolean_length.ok to be no
     expect boolean_length.error_code to be "length_limit"
-    set huge to C.chacha20_poly1305_check_length(274877906880 * 2)
+    set huge to C.chacha20_poly1305_check_length(65536 * 2)
     expect huge.ok to be no
     expect huge.error_code to be "length_limit"
 end
@@ -343,94 +343,59 @@ test "UTF-8 expanding text keys, nonces, tags, and messages validate on bytes"
     expect C.poly1305_mac(mac_key, "café") to be C.poly1305_mac(mac_key, bytes.from_text("café"))
 end
 
-test "public APIs reject NaN and infinity inputs without corrupting state"
+test "public APIs reject malformed finite numeric and byte inputs"
     import crypto_chacha20_poly1305 to C
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
-    // Non-finite values cannot be represented as ordinary Redblue numbers, so
-    // constructing NaN or +/-Infinity must itself fail closed before reaching
-    // the dedicated guards in _cp_is_whole / _cp_is_byte. Exercise each
-    // expression shape explicitly for length and counter entry points.
-    set caught to no
-    try
-        C.chacha20_poly1305_check_length(0.0 / 0.0)
-    catch problem
-        set caught to yes
+    // Redblue rejects NaN and infinity at expression-evaluation time, before a
+    // value can reach this package. The _cp_is_whole/_cp_is_byte guards remain
+    // defense in depth; below we exercise the malformed values the runtime can
+    // actually represent and pass across the API boundary.
+    set bad_lengths to ["64", yes, no, nothing, 1.25, -0.5, [64]]
+    set index to 0
+    while index < length(bad_lengths)
+        set checked to C.chacha20_poly1305_check_length(bad_lengths[index])
+        expect checked.ok to be no
+        expect checked.error_code to be "length_limit"
+        expect checked.error is not "" to be yes
+        set index to index + 1
     end
-    expect caught to be yes
-    set caught to no
-    try
-        C.chacha20_poly1305_check_length(1.0 / 0.0)
-    catch problem
-        set caught to yes
+    set bad_counters to ["1", -1, 1.5, yes, no, nothing, [1]]
+    set index to 0
+    while index < length(bad_counters)
+        set block_result to C.chacha20_block_result(key, bad_counters[index], nonce)
+        expect block_result.ok to be no
+        expect block_result.error_code to be "invalid_counter"
+        expect block_result.bytes to be []
+        set index to index + 1
     end
-    expect caught to be yes
-    set caught to no
-    try
-        C.chacha20_poly1305_check_length(-1.0 / 0.0)
-    catch problem
-        set caught to yes
+    set over_counter to C.chacha20_block_result(key, 4294967296, nonce)
+    expect over_counter.ok to be no
+    expect over_counter.error_code to be "counter_overflow"
+    // Fractional, boolean, null, text, negative, and oversized byte entries
+    // reach _cp_is_byte directly and are rejected as typed invalid_data errors.
+    set bad_payloads to [[0, 0.5], [0, 256], [0, -1], [0, yes], [0, nothing], [0, "1"], [0, [1]]]
+    set index to 0
+    while index < length(bad_payloads)
+        set encrypted to C.chacha20_poly1305_encrypt_result(key, nonce, bad_payloads[index], [])
+        expect encrypted.ok to be no
+        expect encrypted.error_code to be "invalid_data"
+        expect encrypted.ciphertext to be []
+        expect encrypted.tag to be []
+        set from_aad to C.chacha20_poly1305_encrypt_result(key, nonce, "data", bad_payloads[index])
+        expect from_aad.ok to be no
+        expect from_aad.error_code to be "invalid_data"
+        set mac to C.poly1305_mac_result(key, bad_payloads[index])
+        expect mac.ok to be no
+        expect mac.error_code to be "invalid_data"
+        expect mac.tag to be []
+        set index to index + 1
     end
-    expect caught to be yes
-    set caught to no
-    try
-        C.chacha20_poly1305_check_length(1e999)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        C.chacha20_block_result(key, 0.0 / 0.0, nonce)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        C.chacha20_block_result(key, 1.0 / 0.0, nonce)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        C.chacha20_block_result(key, -1.0 / 0.0, nonce)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        C.chacha20_block_result(key, 1e999, nonce)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        C.chacha20_block(key, 0.0 / 0.0, nonce)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        C.chacha20_block(key, 1e999, nonce)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    // A non-finite byte entry cannot reach byte validation either and must
-    // reject rather than being coerced to 0.
-    set caught to no
-    try
-        C.chacha20_poly1305_encrypt_result(chain(key, [0.0 / 0.0]), nonce, "data", "aad")
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-    // Finite boundaries and malformed finite shapes still return typed errors.
+    // Text inputs that expand past fixed key/nonce/tag byte lengths are
+    // rejected by the post-UTF-8 byte checks.
+    expect C.chacha20_poly1305_encrypt_result("ééééééééééééééééé", nonce, "data").error_code to be "invalid_key"
+    expect C.chacha20_poly1305_encrypt_result(key, "ééééééé", "data").error_code to be "invalid_nonce"
+    // Finite boundaries still behave exactly.
     set limit to C.chacha20_poly1305_max_plaintext()
     expect C.chacha20_poly1305_check_length(limit).ok to be yes
     set over to C.chacha20_poly1305_check_length(limit + 1)
@@ -618,7 +583,7 @@ test "combined seal and open fail closed on invalid keys nonces AAD and sealed d
     expect C.chacha20_poly1305_open(key, nonce, fresh, "aad") to be bytes.from_text(plaintext)
 end
 
-test "caller-owned sensitive lists are never mutated or implicitly zeroized"
+test "caller-owned sensitive lists are not mutated on failure or success"
     import crypto_chacha20_poly1305 to C
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
@@ -673,15 +638,13 @@ test "caller-owned sensitive lists are never mutated or implicitly zeroized"
     expect length(mac) to be 16
     expect mac_key to be mac_key_snapshot
     expect message to be message_snapshot
-    // The package performs no in-place zeroization: callers remain responsible
-    // for clearing or discarding their own sensitive buffers after use.
-    set cleared_marker to no
-    set plaintext to []
-    if length(plaintext) is 0 then
-        set cleared_marker to yes
-    end
-    expect cleared_marker to be yes
+    // The package performs no in-place zeroization: caller-owned key,
+    // plaintext, and AAD lists remain intact after both successful and failed
+    // operations. Callers must clear or discard their own buffers if needed.
     expect key to be key_snapshot
+    expect plaintext to be plaintext_snapshot
+    expect aad to be aad_snapshot
+    expect C.chacha20_poly1305_decrypt_result(key, nonce, encrypted.ciphertext, bad_tag, aad).plaintext to be []
 end
 
 test "public tag verification rejects first middle last and all-byte mismatches"
@@ -766,4 +729,191 @@ test "AEAD padding boundaries round-trip across AAD and ciphertext sizes"
     expect bad_cipher.ok to be no
     expect bad_cipher.error_code to be "invalid_data"
     expect bad_cipher.plaintext to be []
+end
+
+test "practical 64 KiB resource bounds reject oversized input before processing"
+    import crypto_chacha20_poly1305 to C
+    set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+    set nonce to hex.decode("0102030405060708090a0b0c")
+    // Build long ASCII text in O(log n) concatenations.
+    set chunk to "a"
+    set oversized_plain to ""
+    set remaining to 65537
+    while remaining > 0
+        if remaining % 2 is 1 then
+            set oversized_plain to oversized_plain + chunk
+        end
+        set chunk to chunk + chunk
+        set remaining to math.floor(remaining / 2)
+    end
+    expect length(oversized_plain) to be 65537
+    set plain_fail to C.chacha20_poly1305_encrypt_result(key, nonce, oversized_plain, [])
+    expect plain_fail.ok to be no
+    expect plain_fail.error_code to be "length_limit"
+    expect plain_fail.ciphertext to be []
+    expect plain_fail.tag to be []
+    set aad_fail to C.chacha20_poly1305_encrypt_result(key, nonce, "data", oversized_plain)
+    expect aad_fail.ok to be no
+    expect aad_fail.error_code to be "length_limit"
+    // Sealed text must exceed the 64 KiB + 16-byte tag limit to be rejected
+    // before any stream or Poly1305 work begins; 65552 bytes or fewer is a
+    // valid sealed length and would be authenticated.
+    set oversized_sealed to oversized_plain + "0123456789abcdef"
+    expect length(oversized_sealed) to be 65553
+    set sealed_fail to C.chacha20_poly1305_decrypt_result(key, nonce, oversized_sealed, "0123456789abcdef", [])
+    expect sealed_fail.ok to be no
+    expect sealed_fail.error_code to be "length_limit"
+    expect sealed_fail.plaintext to be []
+    set caught to no
+    try
+        C.chacha20_poly1305_open(key, nonce, oversized_sealed, [])
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set mac_over to ""
+    set chunk to "b"
+    set remaining to 131105
+    while remaining > 0
+        if remaining % 2 is 1 then
+            set mac_over to mac_over + chunk
+        end
+        set chunk to chunk + chunk
+        set remaining to math.floor(remaining / 2)
+    end
+    set mac_fail to C.poly1305_mac_result(key, mac_over)
+    expect mac_fail.ok to be no
+    expect mac_fail.error_code to be "length_limit"
+    // A realistic multi-block payload inside the bound round-trips exactly.
+    set block_text to "c"
+    set steps to 10
+    set step to 0
+    while step < steps
+        set block_text to block_text + block_text
+        set step to step + 1
+    end
+    expect length(block_text) to be 1024
+    set sealed to C.chacha20_poly1305_encrypt(key, nonce, block_text, "large aad")
+    expect length(sealed.ciphertext) to be 1024
+    expect length(sealed.tag) to be 16
+    expect C.chacha20_poly1305_decrypt(key, nonce, sealed.ciphertext, sealed.tag, "large aad") to be bytes.from_text(block_text)
+end
+
+test "multibyte UTF-8 byte-length accounting fails closed across variable-length inputs"
+    import crypto_chacha20_poly1305 to C
+    set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+    set nonce to hex.decode("0102030405060708090a0b0c")
+    // 32769 U+00E9 characters: 32769 code points is under the 65536 character
+    // pre-check, but UTF-8 expands to 65538 bytes, past the byte limit.
+    set chunk to "é"
+    set wide_plain to ""
+    set remaining to 32769
+    while remaining > 0
+        if remaining % 2 is 1 then
+            set wide_plain to wide_plain + chunk
+        end
+        set chunk to chunk + chunk
+        set remaining to math.floor(remaining / 2)
+    end
+    expect length(wide_plain) to be 32769
+    expect length(bytes.from_text(wide_plain)) to be 65538
+    set plain_fail to C.chacha20_poly1305_encrypt_result(key, nonce, wide_plain, [])
+    expect plain_fail.ok to be no
+    expect plain_fail.error_code to be "length_limit"
+    expect plain_fail.ciphertext to be []
+    expect plain_fail.tag to be []
+    set aad_fail to C.chacha20_poly1305_encrypt_result(key, nonce, "data", wide_plain)
+    expect aad_fail.ok to be no
+    expect aad_fail.error_code to be "length_limit"
+    expect aad_fail.ciphertext to be []
+    // Message text: 65553 code points stay under 131104 characters but encode
+    // to 131106 bytes, exceeding the Poly1305 message byte limit.
+    set chunk to "é"
+    set wide_message to ""
+    set remaining to 65553
+    while remaining > 0
+        if remaining % 2 is 1 then
+            set wide_message to wide_message + chunk
+        end
+        set chunk to chunk + chunk
+        set remaining to math.floor(remaining / 2)
+    end
+    expect length(wide_message) to be 65553
+    expect length(bytes.from_text(wide_message)) to be 131106
+    set mac_fail to C.poly1305_mac_result(key, wide_message)
+    expect mac_fail.ok to be no
+    expect mac_fail.error_code to be "length_limit"
+    expect mac_fail.tag to be []
+    expect mac_fail.mac to be []
+    // Sealed text: 32777 code points stay under 65552 characters but encode to
+    // 65554 bytes, exceeding the 64 KiB + 16-byte tag byte limit.
+    set chunk to "é"
+    set wide_sealed to ""
+    set remaining to 32777
+    while remaining > 0
+        if remaining % 2 is 1 then
+            set wide_sealed to wide_sealed + chunk
+        end
+        set chunk to chunk + chunk
+        set remaining to math.floor(remaining / 2)
+    end
+    expect length(wide_sealed) to be 32777
+    expect length(bytes.from_text(wide_sealed)) to be 65554
+    set sealed_fail to C.chacha20_poly1305_decrypt_result(key, nonce, wide_sealed, "0123456789abcdef", [])
+    expect sealed_fail.ok to be no
+    expect sealed_fail.error_code to be "length_limit"
+    expect sealed_fail.plaintext to be []
+    // Exact byte boundaries still hold: 8 U+00E9 characters are exactly a
+    // 16-byte tag, so the value passes length validation and fails only auth.
+    set exact_tag to "éééééééé"
+    expect length(exact_tag) to be 8
+    expect length(bytes.from_text(exact_tag)) to be 16
+    set sealed to C.chacha20_poly1305_encrypt(key, nonce, "tag bytes", "aad")
+    set auth_fail to C.chacha20_poly1305_decrypt_result(key, nonce, sealed.ciphertext, exact_tag, "aad")
+    expect auth_fail.ok to be no
+    expect auth_fail.error_code to be "authentication_failed"
+    expect auth_fail.plaintext to be []
+    // 7 characters encode to 14 bytes and fail length validation instead.
+    set short_tag to C.chacha20_poly1305_decrypt_result(key, nonce, sealed.ciphertext, "ééééééé", "aad")
+    expect short_tag.ok to be no
+    expect short_tag.error_code to be "invalid_tag"
+end
+
+test "result companion fields are independent copies"
+    import crypto_chacha20_poly1305 to C
+    set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+    set nonce to hex.decode("0102030405060708090a0b0c")
+    set block_result to C.chacha20_block_result(key, 0, nonce)
+    expect block_result.ok to be yes
+    expect length(block_result.block) to be 64
+    expect block_result.block to be block_result.bytes
+    // Redblue lists are immutable values: push yields a new list and cannot
+    // alter either companion field.
+    set grown to push(block_result.bytes, 999)
+    expect length(grown) to be 65
+    expect length(block_result.bytes) to be 64
+    expect length(block_result.block) to be 64
+    expect block_result.block to be block_result.bytes
+    set mac_key to hex.decode("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+    set mac_result to C.poly1305_mac_result(mac_key, "companions")
+    expect mac_result.ok to be yes
+    expect length(mac_result.tag) to be 16
+    expect mac_result.tag to be mac_result.mac
+    set grown_mac to push(mac_result.tag, 256)
+    expect length(grown_mac) to be 17
+    expect length(mac_result.tag) to be 16
+    expect length(mac_result.mac) to be 16
+    expect mac_result.tag to be C.poly1305_mac(mac_key, "companions")
+    expect mac_result.mac to be C.poly1305_mac(mac_key, "companions")
+    // Failed companions also expose fresh empty lists and typed errors.
+    set bad_block to C.chacha20_block_result([0, 1], 0, nonce)
+    expect bad_block.ok to be no
+    expect bad_block.error_code to be "invalid_key"
+    expect bad_block.block to be []
+    expect bad_block.bytes to be []
+    set bad_mac to C.poly1305_mac_result([0, 1], "message")
+    expect bad_mac.ok to be no
+    expect bad_mac.error_code to be "invalid_key"
+    expect bad_mac.tag to be []
+    expect bad_mac.mac to be []
 end
