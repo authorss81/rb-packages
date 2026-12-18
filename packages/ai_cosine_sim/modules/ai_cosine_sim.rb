@@ -1,1 +1,0 @@
-../src/ai_cosine_sim.rb
