@@ -16,7 +16,8 @@ test "smoke vectors"
     set st2 to S.siphash_hash(st2, [0,1,2])
     set st2 to S.siphash_hash(st2, [3,4,5,6])
     expect S.siphash_finish(st2) to be "ab0200f58b01d137"
-    expect S.siphash24_decimal(key, []) is S.siphash24_decimal(key, []) to be yes
+    expect S.siphash24_decimal(key, []) to be decimal.from_text("8246050544436514353")
+    expect S.siphash24_decimal(key, []) to be S.siphash24(key, [], "decimal")
     expect S.siphash24(key, [0,1,2,3,4,5,6,7], "bytes") to be [147,245,245,121,154,147,36,98]
     expect S.siphash_finish(st, "hex") to be "d3927d989bb11140"
 end

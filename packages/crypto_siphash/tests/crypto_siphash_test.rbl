@@ -193,33 +193,48 @@ test "crypto_siphash: keys that are not exactly 16 bytes are rejected"
     set long_key to [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]
     set empty_key to []
     set cases to [empty_key, [0], short_key, long_key, "short", "0123456789abcdefg"]
-    set rejected to 0
     for each bad_key in cases
-        set caught to 0
+        set caught to no
+        set message to ""
         try
             S.siphash13(bad_key, [])
-        catch problem
-            set caught to caught + 1
+        catch error of Runtime failure
+            set caught to yes
+            set message to failure.message
         end
+        expect caught to be yes
+        expect contains(message, "crypto_siphash: key must be exactly 16 bytes") to be yes
+        set caught to no
+        set message to ""
         try
             S.siphash24(bad_key, [])
-        catch problem
-            set caught to caught + 1
+        catch error of Runtime failure
+            set caught to yes
+            set message to failure.message
         end
+        expect caught to be yes
+        expect contains(message, "crypto_siphash: key must be exactly 16 bytes") to be yes
+        set caught to no
+        set message to ""
         try
             S.siphash_key_from_bytes(bad_key)
-        catch problem
-            set caught to caught + 1
+        catch error of Runtime failure
+            set caught to yes
+            set message to failure.message
         end
+        expect caught to be yes
+        expect contains(message, "crypto_siphash: key must be exactly 16 bytes") to be yes
+        set caught to no
+        set message to ""
         try
             S.siphash_hash(bad_key, [])
-        catch problem
-            set caught to caught + 1
+        catch error of Runtime failure
+            set caught to yes
+            set message to failure.message
         end
-        expect caught to be 4
-        set rejected to rejected + 1
+        expect caught to be yes
+        expect contains(message, "crypto_siphash: key must be exactly 16 bytes") to be yes
     end
-    expect rejected to be length(cases)
     expect S.siphash24([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15], []) to be "726fdb47dd0e0e31"
 end
 
