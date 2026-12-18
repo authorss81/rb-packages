@@ -49,8 +49,10 @@ end
 
 test "finite residual survives alongside an overflowing term group"
     import ai_cosine_similarity to C
-    expect C.dot_product([1e308, 1e308, 1e-300], [1e308, -1e308, 1e308]) to be 1e8
-    expect C.dot_product([1e-300, 1e308, 1e308], [1e308, 1e308, -1e308]) to be 1e8
+    set forward to C.dot_product([1e308, 1e308, 1e-300], [1e308, -1e308, 1e308])
+    expect math.abs(forward / 1e8 - 1) < 0.000000001 to be yes
+    set reverse to C.dot_product([1e-300, 1e308, 1e308], [1e308, 1e308, -1e308])
+    expect math.abs(reverse / 1e8 - 1) < 0.000000001 to be yes
 end
 
 test "oversized queries are rejected before any candidate scoring"

@@ -25,6 +25,8 @@
 //   scikit-learn cosine_similarity    BSD-3-Clause  https://scikit-learn.org
 module ai_cosine_similarity
     constant ACS_MAX_VECTOR_LENGTH to 131072
+    constant ACS_MAX_CANDIDATES to 131072
+    constant ACS_MAX_RANK_WORK to 1048576
     constant ACS_MAX_FINITE to 1.7976931348623157e308
     constant ACS_DOT_SCALE to math.pow(2, 0 - 600)
     constant ACS_DOT_UNSCALE to math.pow(2, 600)
@@ -124,7 +126,7 @@ module ai_cosine_similarity
 
     to _acs_limit_value(value)
         if not _acs_is_finite_number(value) then
-            give back _acs_fail("limit must be a whole number")
+            give back _acs_fail("limit must be a non-negative finite whole number")
         end
         if value < 0 then
             give back _acs_fail("limit must not be negative")
@@ -133,6 +135,44 @@ module ai_cosine_similarity
             give back _acs_fail("limit must be a whole number")
         end
         give back value
+    end
+
+    to _acs_vector_length(value)
+        if not is_list(value) then
+            give back _acs_fail("vector must be a non-empty list of finite numbers")
+        end
+        if length(value) is 0 then
+            give back _acs_fail("vector must be a non-empty list of finite numbers")
+        end
+        if length(value) > ACS_MAX_VECTOR_LENGTH then
+            give back _acs_fail("vector must contain at most " + to_text(ACS_MAX_VECTOR_LENGTH) + " finite numbers")
+        end
+        give back length(value)
+    end
+
+    to _acs_candidate_source(candidate)
+        if is_list(candidate) then
+            give back candidate
+        end
+        if is_record(candidate) then
+            for each acs_cs_name in ["vector", "embedding", "vec"]
+                if acs_cs_name is in keys(candidate) then
+                    set acs_cs_value to collections.field(candidate, acs_cs_name)
+                    if acs_cs_value is not nothing then
+                        give back acs_cs_value
+                    end
+                end
+            end
+            give back _acs_fail("candidate record must contain a vector field")
+        end
+        give back _acs_fail("candidate must be a vector or a record with a vector field")
+    end
+
+    to _acs_check_candidate_count(candidates)
+        if length(candidates) > ACS_MAX_CANDIDATES then
+            give back _acs_fail("candidates must contain at most " + to_text(ACS_MAX_CANDIDATES) + " entries")
+        end
+        give back yes
     end
 
     to _acs_limit(options)
@@ -181,21 +221,7 @@ module ai_cosine_similarity
     end
 
     to _acs_candidate_vector(candidate)
-        if is_list(candidate) then
-            give back _acs_vector(candidate)
-        end
-        if is_record(candidate) then
-            for each acs_cv_name in ["vector", "embedding", "vec"]
-                if acs_cv_name is in keys(candidate) then
-                    set acs_cv_value to collections.field(candidate, acs_cv_name)
-                    if acs_cv_value is not nothing then
-                        give back _acs_vector(acs_cv_value)
-                    end
-                end
-            end
-            give back _acs_fail("candidate record must contain a vector field")
-        end
-        give back _acs_fail("candidate must be a vector or a record with a vector field")
+        give back _acs_vector(_acs_candidate_source(candidate))
     end
 
     to _acs_score_candidate(candidate)
@@ -219,6 +245,7 @@ module ai_cosine_similarity
         if not is_list(candidates) then
             give back _acs_fail("candidates must be a list")
         end
+        _acs_check_candidate_count(candidates)
         set acs_rs_candidates to []
         set acs_rs_index to 0
         for each acs_rs_candidate in candidates
@@ -255,36 +282,21 @@ module ai_cosine_similarity
         give back acs_p2_unit
     end
 
-    to _acs_fsum_insert(partials, value)
-        set acs_fs_out to []
-        set acs_fs_left to value
-        for each acs_fs_part in partials
-            if math.abs(acs_fs_left) < math.abs(acs_fs_part) then
-                set acs_fs_swap to acs_fs_left
-                set acs_fs_left to acs_fs_part
-                set acs_fs_part to acs_fs_swap
-            end
-            set acs_fs_high to acs_fs_left + acs_fs_part
-            set acs_fs_low to acs_fs_part - (acs_fs_high - acs_fs_left)
-            if acs_fs_low is not 0 then
-                append("acs_fs_out", acs_fs_low)
-            end
-            set acs_fs_left to acs_fs_high
-        end
-        append("acs_fs_out", acs_fs_left)
-        give back acs_fs_out
-    end
-
     to _acs_fsum(values)
-        set acs_fsum_partials to []
-        for each acs_fsum_item in values
-            set acs_fsum_partials to _acs_fsum_insert(acs_fsum_partials, acs_fsum_item)
-        end
+        // Neumaier compensated summation keeps O(1) state per call instead of
+        // rebuilding a Shewchuk partials list for every element.
         set acs_fsum_total to 0
-        for each acs_fsum_part in acs_fsum_partials
-            set acs_fsum_total to acs_fsum_total + acs_fsum_part
+        set acs_fsum_correction to 0
+        for each acs_fsum_item in values
+            set acs_fsum_next to acs_fsum_total + acs_fsum_item
+            if math.abs(acs_fsum_total) >= math.abs(acs_fsum_item) then
+                set acs_fsum_correction to acs_fsum_correction + ((acs_fsum_total - acs_fsum_next) + acs_fsum_item)
+            else
+                set acs_fsum_correction to acs_fsum_correction + ((acs_fsum_item - acs_fsum_next) + acs_fsum_total)
+            end
+            set acs_fsum_total to acs_fsum_next
         end
-        give back acs_fsum_total
+        give back acs_fsum_total + acs_fsum_correction
     end
 
     to _acs_sum_values(values)
@@ -405,11 +417,16 @@ module ai_cosine_similarity
         set acs_dp_second to acs_dp_pair[1]
         set acs_dp_total to 0
         set acs_dp_adjust to 0
+        set acs_dp_max to 0
         set acs_dp_index to 0
         set acs_dp_ok to yes
         try
             while acs_dp_index < length(acs_dp_first)
                 set acs_dp_product to acs_dp_first[acs_dp_index] * acs_dp_second[acs_dp_index]
+                set acs_dp_abs to math.abs(acs_dp_product)
+                if acs_dp_abs > acs_dp_max then
+                    set acs_dp_max to acs_dp_abs
+                end
                 set acs_dp_y to acs_dp_product - acs_dp_adjust
                 set acs_dp_next to acs_dp_total + acs_dp_y
                 set acs_dp_adjust to (acs_dp_next - acs_dp_total) - acs_dp_y
@@ -422,6 +439,9 @@ module ai_cosine_similarity
         if acs_dp_ok is yes then
             if _acs_is_finite_number(acs_dp_total) then
                 if acs_dp_total is 0 then
+                    give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
+                end
+                if math.abs(acs_dp_total) < acs_dp_max then
                     give back _acs_scaled_dot(acs_dp_first, acs_dp_second)
                 end
                 give back acs_dp_total
@@ -535,6 +555,82 @@ module ai_cosine_similarity
         give back _acs_clamp(acs_cs_score)
     end
 
+    to _acs_prepare_query(query)
+        set acs_pq_vector to _acs_vector(query)
+        set acs_pq_scale to _acs_max_abs(acs_pq_vector)
+        if acs_pq_scale is 0 then
+            give back _acs_fail("cosine similarity is undefined for a zero vector")
+        end
+        set acs_pq_scaled to []
+        set acs_pq_total to 0
+        set acs_pq_adjust to 0
+        for each acs_pq_item in acs_pq_vector
+            set acs_pq_component to acs_pq_item / acs_pq_scale
+            append("acs_pq_scaled", acs_pq_component)
+            set acs_pq_square to acs_pq_component * acs_pq_component
+            set acs_pq_y to acs_pq_square - acs_pq_adjust
+            set acs_pq_next to acs_pq_total + acs_pq_y
+            set acs_pq_adjust to (acs_pq_next - acs_pq_total) - acs_pq_y
+            set acs_pq_total to acs_pq_next
+        end
+        set acs_pq_norm to math.sqrt(acs_pq_total)
+        if acs_pq_norm is 0 then
+            give back _acs_fail("cosine similarity is undefined for a zero vector")
+        end
+        give back {vector: acs_pq_vector, scaled: acs_pq_scaled, norm: acs_pq_norm}
+    end
+
+    to _acs_prepare_candidate(prepared_query, source)
+        set acs_pc_vector to _acs_vector(source)
+        set acs_pc_scale to _acs_max_abs(acs_pc_vector)
+        if acs_pc_scale is 0 then
+            give back _acs_fail("cannot normalize a zero vector")
+        end
+        if length(acs_pc_vector) is not length(prepared_query.vector) then
+            give back _acs_fail("vectors must have equal length")
+        end
+        set acs_pc_total to 0
+        set acs_pc_adjust to 0
+        set acs_pc_dot to 0
+        set acs_pc_dot_adjust to 0
+        set acs_pc_index to 0
+        while acs_pc_index < length(acs_pc_vector)
+            set acs_pc_right to acs_pc_vector[acs_pc_index] / acs_pc_scale
+            set acs_pc_square to acs_pc_right * acs_pc_right
+            set acs_pc_y to acs_pc_square - acs_pc_adjust
+            set acs_pc_next to acs_pc_total + acs_pc_y
+            set acs_pc_adjust to (acs_pc_next - acs_pc_total) - acs_pc_y
+            set acs_pc_total to acs_pc_next
+            set acs_pc_product to prepared_query.scaled[acs_pc_index] * acs_pc_right
+            set acs_pc_dot_y to acs_pc_product - acs_pc_dot_adjust
+            set acs_pc_dot_next to acs_pc_dot + acs_pc_dot_y
+            set acs_pc_dot_adjust to (acs_pc_dot_next - acs_pc_dot) - acs_pc_dot_y
+            set acs_pc_dot to acs_pc_dot_next
+            set acs_pc_index to acs_pc_index + 1
+        end
+        set acs_pc_norm to math.sqrt(acs_pc_total)
+        if acs_pc_norm is 0 then
+            give back _acs_fail("cannot normalize a zero vector")
+        end
+        set acs_pc_unit to []
+        for each acs_pc_item in acs_pc_vector
+            if acs_pc_item is 0 then
+                append("acs_pc_unit", 0)
+            else
+                append("acs_pc_unit", (acs_pc_item / acs_pc_scale) / acs_pc_norm)
+            end
+        end
+        set acs_pc_denominator to prepared_query.norm * acs_pc_norm
+        if acs_pc_denominator is 0 then
+            give back _acs_fail("cosine similarity is undefined for a zero vector")
+        end
+        set acs_pc_score to acs_pc_dot / acs_pc_denominator
+        if not _acs_is_finite_number(acs_pc_score) then
+            give back _acs_fail("cosine similarity is outside the finite number range")
+        end
+        give back {score: _acs_clamp(acs_pc_score), vector: acs_pc_unit}
+    end
+
     to rank_by_score(query, candidates, options)
         if candidates is nothing then
             give back _acs_rank_scores(query, options)
@@ -542,21 +638,30 @@ module ai_cosine_similarity
         if not is_list(candidates) then
             give back _acs_fail("candidates must be a list")
         end
+        set acs_rbs_query to _acs_prepare_query(query)
         set acs_rbs_limit to _acs_limit(options)
-        set acs_rbs_query to _acs_vector(query)
-        if _acs_max_abs(acs_rbs_query) is 0 then
-            give back _acs_fail("cosine similarity is undefined for a zero vector")
-        end
+        _acs_check_candidate_count(candidates)
         if length(candidates) is 0 then
             give back []
         end
+        set acs_rbs_sources to []
+        set acs_rbs_work to length(acs_rbs_query.vector)
+        set acs_rbs_scan to 0
+        while acs_rbs_scan < length(candidates)
+            set acs_rbs_source to _acs_candidate_source(candidates[acs_rbs_scan])
+            set acs_rbs_source_length to _acs_vector_length(acs_rbs_source)
+            set acs_rbs_work to acs_rbs_work + acs_rbs_source_length
+            if acs_rbs_work > ACS_MAX_RANK_WORK then
+                give back _acs_fail("candidate vectors exceed the total work limit of " + to_text(ACS_MAX_RANK_WORK) + " components")
+            end
+            append("acs_rbs_sources", acs_rbs_source)
+            set acs_rbs_scan to acs_rbs_scan + 1
+        end
         set acs_rbs_candidates to []
         set acs_rbs_index to 0
-        for each acs_rbs_candidate in candidates
-            set acs_rbs_source to _acs_candidate_vector(acs_rbs_candidate)
-            set acs_rbs_vector to normalize_vector(acs_rbs_source)
-            set acs_rbs_score to cosine_similarity(acs_rbs_query, acs_rbs_source)
-            set acs_rbs_item to {index: acs_rbs_index, score: acs_rbs_score, neg: 0 - acs_rbs_score, vector: acs_rbs_vector, value: acs_rbs_candidate}
+        while acs_rbs_index < length(candidates)
+            set acs_rbs_prepared to _acs_prepare_candidate(acs_rbs_query, acs_rbs_sources[acs_rbs_index])
+            set acs_rbs_item to {index: acs_rbs_index, score: acs_rbs_prepared.score, neg: 0 - acs_rbs_prepared.score, vector: acs_rbs_prepared.vector, value: candidates[acs_rbs_index]}
             append("acs_rbs_candidates", acs_rbs_item)
             set acs_rbs_index to acs_rbs_index + 1
         end

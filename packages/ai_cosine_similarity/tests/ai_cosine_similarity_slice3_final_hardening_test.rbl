@@ -89,19 +89,36 @@ end
 test "vector mode validates query before limit parsing side effects matter"
     import ai_cosine_similarity to C
     set bad_query to no
+    set bad_query_message to ""
     try
         C.rank_by_score([1, "2"], [[1, 0]], {limit: 1})
-    catch problem
+    catch error of Runtime failure
         set bad_query to yes
+        set bad_query_message to failure.message
     end
     expect bad_query to be yes
-    set bad_query_limit to no
+    expect contains(bad_query_message, "vector must be a non-empty list of finite numbers") to be yes
+    set zero_query_limit to no
+    set zero_query_message to ""
     try
-        C.rank_by_score([1, "2"], [[1, 0]], {limit: -1})
-    catch problem
-        set bad_query_limit to yes
+        C.rank_by_score([0, 0], [[1, 0]], {limit: -1})
+    catch error of Runtime failure
+        set zero_query_limit to yes
+        set zero_query_message to failure.message
     end
-    expect bad_query_limit to be yes
+    expect zero_query_limit to be yes
+    expect contains(zero_query_message, "cosine similarity is undefined for a zero vector") to be yes
+    expect contains(zero_query_message, "limit") to be no
+    set bad_limit to no
+    set bad_limit_message to ""
+    try
+        C.rank_by_score([1, 0], [[1, 0]], {limit: -1})
+    catch error of Runtime failure
+        set bad_limit to yes
+        set bad_limit_message to failure.message
+    end
+    expect bad_limit to be yes
+    expect contains(bad_limit_message, "limit must not be negative") to be yes
 end
 
 test "candidate record with no recognized vector field is rejected"

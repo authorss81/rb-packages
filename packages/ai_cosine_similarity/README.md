@@ -23,7 +23,10 @@ set score to C.cosine_similarity([1, 0], [1, 0])
 A vector is a non-empty list of finite numbers. Every public function validates
 the input and raises a catchable Redblue runtime error for malformed vectors.
 Vectors are capped at 131,072 components and functions never modify their
-arguments.
+arguments. Ranking also accepts at most 131,072 candidates and rejects calls
+whose query plus candidate vectors exceed 1,048,576 total components, so a
+single call has a predictable work bound. `rank_by_score` validates and scales
+the query once before scoring candidates.
 
 Norm and cosine calculations scale by the largest component magnitude first, so
 very large and very small finite inputs do not overflow or underflow
@@ -116,9 +119,14 @@ set top to C.rank_by_score([1, 0], [[0, 1], [1, 0]], {limit: 1})
 expect length(top) to be 1
 ```
 
-When called with a single list of raw scores, `rank_by_score` ranks those scores
-instead and returns records `{index, score, value}` in descending score order.
-Records that already contain a numeric `score` field are accepted as well.
+When called with `nothing` as the second argument, `rank_by_score` treats the
+first argument as a list of raw scores, ranks those scores instead, and returns
+records `{index, score, value}` in descending score order. Records that already
+contain a numeric `score` field are accepted as well. A non-`nothing` second
+argument always selects vector mode, even when every candidate is a bare number;
+in that case candidates must be vectors or records with a vector alias. In both
+modes the query/score list is validated before the result is computed, so an
+empty raw score list returns `[]` while an empty vector query raises an error.
 
 ```redblue
 set ranked to C.rank_by_score([0.2, 0.9, 0.5])
@@ -144,8 +152,15 @@ error:
 - a dot product or norm outside the finite number range
 - a candidate that is neither a vector nor a record with a non-`nothing` vector field
 - a candidate alias present with an invalid (non-list or non-numeric) value
-- a negative or fractional limit, or an invalid options value
+- more than 131,072 candidates, or ranking work above 1,048,576 components
+- a candidate vector whose length differs from the query
+- a negative or fractional limit, a non-number/non-finite limit, or an invalid options value
 - a scored candidate without a numeric score
+
+Invalid limit values use distinct messages: non-number/non-finite shapes report
+`limit must be a non-negative finite whole number`, negative numbers report
+`limit must not be negative`, and fractional numbers report `limit must be a
+whole number`. All errors are prefixed with `ai_cosine_similarity:`.
 
 Use `try` / `catch` when input is untrusted.
 
@@ -170,6 +185,7 @@ rb test tests/ai_cosine_similarity_slice3_additional_edge_test.rbl
 rb test tests/ai_cosine_similarity_realworld_edge_test.rbl
 rb test tests/ai_cosine_similarity_slice2_hardening_test.rbl
 rb test tests/ai_cosine_similarity_stress_test.rbl
+rb test tests/ai_cosine_similarity_slice4_hardening_test.rbl
 ```
 
 ## Attribution
