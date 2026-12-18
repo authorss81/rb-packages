@@ -103,10 +103,20 @@ test "inertia computes a single-point explicit-centroid score and rejects a nega
     expect negative_caught to be yes
 end
 
-test "kmeans_fit accepts an enormous finite tolerance and converges after one update"
+test "kmeans_fit rejects an enormous finite tolerance and stays usable"
     import ai_kmeans to K
     set points to [[0], [2], [10], [12]]
-    set model to K.kmeans_fit(points, 2, {tolerance: 1.0e308})
+    set caught to no
+    set message to ""
+    try
+        K.kmeans_fit(points, 2, {tolerance: 1.0e308})
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "ai_kmeans: tolerance must not exceed") to be yes
+    set model to K.kmeans_fit(points, 2, {tolerance: 1.0e12})
     expect model.converged to be yes
     expect model.iterations to be 1
     expect length(model.centroids) to be 2

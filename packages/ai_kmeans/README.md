@@ -30,7 +30,8 @@ default seeding is deterministic farthest-first, so repeated runs on the same
 input produce the same model.
 
 Explicit `centroids`/`initial_centroids` take precedence over `init`. Unknown
-option keys are ignored so callers can pass shared configuration records.
+option keys fail catchably with a sanitized key name instead of being ignored
+silently.
 `centroids` and `initial_centroids` keys holding `nothing` are malformed and
 fail catchably instead of silently falling back to `init`.
 `predict` reads `centroids`, `cluster_centers`, or `cluster_centers_` from a
@@ -44,11 +45,18 @@ and `max_iterations` at 1,000,000. Points and centroids also share a cell
 budget (`count * dimension <= 500,000`) and fitting enforces a joint
 `points * k * dimension * iterations <= 1,000,000,000` work budget, so
 individually valid bounds cannot combine into an unbounded allocation or run.
-Initialization is budgeted separately: farthest-first and k-means++ seeding
-charge `points * k * k * dimension`, while random seeding bounds its probe
-loop and rejects collisions beyond its deterministic budget. Init mode text
-longer than 256 characters is rejected before normalization or error
-formatting.
+Initialization is budgeted as part of the same cumulative `kmeans_fit`
+budget: farthest-first and k-means++ seeding charge
+`points * k * k * dimension`, while random seeding bounds its probe loop and
+rejects collisions beyond its deterministic budget. Initialization may only
+use the work remaining after the fit/iteration budget is reserved. `inertia`
+charges its assignment/computation path together with validation and distance
+work under one cumulative budget.
+Text length and slicing in Redblue count Unicode code points, not bytes or
+grapheme clusters. Init mode text longer than 256 characters is rejected
+before normalization or error formatting, option keys longer than 64
+characters are rejected before sanitization, and reflected mode/key text is
+bounded and sanitized to printable ASCII before formatting.
 `src/ai_kmeans.rbl` is the single shipped implementation; the file under
 `modules/` is a symlink to it, so the two can never drift.
 

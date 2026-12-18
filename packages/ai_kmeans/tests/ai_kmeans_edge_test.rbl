@@ -152,35 +152,47 @@ test "kmeans_fit rejects non-record options and invalid option values"
     set zero_iter to no
     set negative_iter to no
     set negative_tol to no
+    set list_message to ""
+    set number_message to ""
+    set text_message to ""
+    set zero_message to ""
+    set negative_message to ""
+    set negative_tol_message to ""
     try
         K.kmeans_fit([[0, 0]], 1, [])
-    catch problem
+    catch error of Runtime failure
         set list_options to yes
+        set list_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 1, 42)
-    catch problem
+    catch error of Runtime failure
         set number_options to yes
+        set number_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 1, "fast")
-    catch problem
+    catch error of Runtime failure
         set text_options to yes
+        set text_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 1, {max_iterations: 0})
-    catch problem
+    catch error of Runtime failure
         set zero_iter to yes
+        set zero_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 1, {max_iterations: -1})
-    catch problem
+    catch error of Runtime failure
         set negative_iter to yes
+        set negative_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 1, {tolerance: -0.1})
-    catch problem
+    catch error of Runtime failure
         set negative_tol to yes
+        set negative_tol_message to failure.message
     end
     expect list_options to be yes
     expect number_options to be yes
@@ -188,6 +200,12 @@ test "kmeans_fit rejects non-record options and invalid option values"
     expect zero_iter to be yes
     expect negative_iter to be yes
     expect negative_tol to be yes
+    expect contains(list_message, "ai_kmeans: options must be a record when provided") to be yes
+    expect contains(number_message, "ai_kmeans: options must be a record when provided") to be yes
+    expect contains(text_message, "ai_kmeans: options must be a record when provided") to be yes
+    expect contains(zero_message, "ai_kmeans: max_iterations must be at least 1") to be yes
+    expect contains(negative_message, "ai_kmeans: max_iterations must be at least 1") to be yes
+    expect contains(negative_tol_message, "ai_kmeans: tolerance must not be negative") to be yes
 end
 test "kmeans_fit rejects NaN and Infinity coordinates"
     import ai_kmeans to K

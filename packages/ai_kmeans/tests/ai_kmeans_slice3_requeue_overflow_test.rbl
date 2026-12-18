@@ -67,6 +67,27 @@ test "inertia rejects a squared distance overflowing after a zero term"
     expect caught to be yes
     expect K.inertia([[1.0e308]], [[1.0e308]], [0]) to be 0
 end
+test "inertia rejects positive squared distances that underflow to zero"
+    import ai_kmeans to K
+    set caught to no
+    set message to ""
+    try
+        K.inertia([[0], [1.0e-200]], [[0], [2.0e-200]], [0, 0])
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "ai_kmeans: inertia underflows the finite numeric range") to be yes
+    set mixed_caught to no
+    try
+        K.inertia([[0], [1.0e-200], [1.0e-210]], [[0], [2.0e-200]], [0, 0, 0])
+    catch error of Runtime failure
+        set mixed_caught to yes
+    end
+    expect mixed_caught to be yes
+    expect K.inertia([[0]], [[0]], [0]) to be 0
+end
 test "kmeans_fit handles k equal to duplicate point count without mutation"
     import ai_kmeans to K
     set points to [[2, 3], [2, 3], [2, 3]]

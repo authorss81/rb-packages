@@ -44,13 +44,32 @@ test "zero tolerance with adversarial points still honours max_iterations"
     expect model.converged to be no
     expect length(model.centroids) to be 5
 end
-test "extreme finite tolerance is operationally bounded but still accepted"
+test "tolerance above the operational cap is rejected instead of silently clamped"
     import ai_kmeans to K
     set points to [[0], [2], [10], [12]]
-    set model to K.kmeans_fit(points, 2, {tolerance: 1.0e308})
-    expect model.converged to be yes
-    expect model.iterations to be 1
-    expect K.kmeans_fit(points, 2, {tolerance: 1000000}) to be K.kmeans_fit(points, 2, {tolerance: 1.0e308})
+    set caught to no
+    set message to ""
+    try
+        K.kmeans_fit(points, 2, {tolerance: 1.0e308})
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "ai_kmeans: tolerance must not exceed") to be yes
+    set over_caught to no
+    set over_message to ""
+    try
+        K.kmeans_fit(points, 2, {tolerance: 1000000000001})
+    catch error of Runtime failure
+        set over_caught to yes
+        set over_message to failure.message
+    end
+    expect over_caught to be yes
+    expect contains(over_message, "ai_kmeans: tolerance must not exceed") to be yes
+    set boundary to K.kmeans_fit(points, 2, {tolerance: 1000000000000})
+    expect boundary.converged to be yes
+    expect boundary.iterations to be 1
     expect points to be [[0], [2], [10], [12]]
 end
 test "whole-valued floats are normalized for k and assignments"

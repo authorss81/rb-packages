@@ -103,7 +103,17 @@ test "random initialization handles dense collisions deterministically and bound
         set over_message to failure.message
     end
     expect over_caught to be yes
-    expect contains(over_message, "random initialization exceeds the maximum collision budget") to be yes
+    expect contains(over_message, "ai_kmeans: k must not exceed the number of points") to be yes
+    set bad_points_caught to no
+    set bad_points_message to ""
+    try
+        K._akm_initial_random("not points", 1)
+    catch error of Runtime failure
+        set bad_points_caught to yes
+        set bad_points_message to failure.message
+    end
+    expect bad_points_caught to be yes
+    expect contains(bad_points_message, "ai_kmeans: points must be a non-empty list of vectors") to be yes
 end
 test "oversized centroid-list candidates reject before per-element scans in every call shape"
     import ai_kmeans to K

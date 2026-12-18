@@ -296,36 +296,51 @@ test "kmeans_fit rejects invalid k values"
     set fraction_caught to no
     set text_caught to no
     set too_large_caught to no
+    set zero_message to ""
+    set negative_message to ""
+    set fraction_message to ""
+    set text_message to ""
+    set too_large_message to ""
     try
         K.kmeans_fit([[0, 0]], 0)
-    catch problem
+    catch error of Runtime failure
         set zero_caught to yes
+        set zero_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], -1)
-    catch problem
+    catch error of Runtime failure
         set negative_caught to yes
+        set negative_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 1.5)
-    catch problem
+    catch error of Runtime failure
         set fraction_caught to yes
+        set fraction_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], "one")
-    catch problem
+    catch error of Runtime failure
         set text_caught to yes
+        set text_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 2)
-    catch problem
+    catch error of Runtime failure
         set too_large_caught to yes
+        set too_large_message to failure.message
     end
     expect zero_caught to be yes
     expect negative_caught to be yes
     expect fraction_caught to be yes
     expect text_caught to be yes
     expect too_large_caught to be yes
+    expect contains(zero_message, "ai_kmeans: k must be at least 1") to be yes
+    expect contains(negative_message, "ai_kmeans: k must be at least 1") to be yes
+    expect contains(fraction_message, "ai_kmeans: k must be a whole number") to be yes
+    expect contains(text_message, "ai_kmeans: k must be a whole number") to be yes
+    expect contains(too_large_message, "ai_kmeans: k must not exceed the number of points") to be yes
 end
 test "kmeans_fit rejects malformed data sets"
     import ai_kmeans to K
@@ -333,30 +348,42 @@ test "kmeans_fit rejects malformed data sets"
     set ragged_caught to no
     set text_caught to no
     set scalar_caught to no
+    set empty_message to ""
+    set ragged_message to ""
+    set text_message to ""
+    set scalar_message to ""
     try
         K.kmeans_fit([], 1)
-    catch problem
+    catch error of Runtime failure
         set empty_caught to yes
+        set empty_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0], [1, 1, 1]], 1)
-    catch problem
+    catch error of Runtime failure
         set ragged_caught to yes
+        set ragged_message to failure.message
     end
     try
         K.kmeans_fit([[0, "0"]], 1)
-    catch problem
+    catch error of Runtime failure
         set text_caught to yes
+        set text_message to failure.message
     end
     try
         K.kmeans_fit([1, 2, 3], 1)
-    catch problem
+    catch error of Runtime failure
         set scalar_caught to yes
+        set scalar_message to failure.message
     end
     expect empty_caught to be yes
     expect ragged_caught to be yes
     expect text_caught to be yes
     expect scalar_caught to be yes
+    expect contains(empty_message, "ai_kmeans: points must be a non-empty list of vectors") to be yes
+    expect contains(ragged_message, "ai_kmeans: all points must have the same dimension") to be yes
+    expect contains(text_message, "ai_kmeans: each point must be a non-empty list of numbers") to be yes
+    expect contains(scalar_message, "ai_kmeans: each point must be a non-empty list of numbers") to be yes
 end
 test "kmeans_fit rejects invalid options"
     import ai_kmeans to K
@@ -364,30 +391,42 @@ test "kmeans_fit rejects invalid options"
     set iterations_caught to no
     set tolerance_caught to no
     set init_caught to no
+    set record_message to ""
+    set iterations_message to ""
+    set tolerance_message to ""
+    set init_message to ""
     try
         K.kmeans_fit([[0, 0]], 1, "options")
-    catch problem
+    catch error of Runtime failure
         set record_caught to yes
+        set record_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 1, {max_iterations: 0})
-    catch problem
+    catch error of Runtime failure
         set iterations_caught to yes
+        set iterations_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 1, {tolerance: -1})
-    catch problem
+    catch error of Runtime failure
         set tolerance_caught to yes
+        set tolerance_message to failure.message
     end
     try
         K.kmeans_fit([[0, 0]], 1, {init: "mystery"})
-    catch problem
+    catch error of Runtime failure
         set init_caught to yes
+        set init_message to failure.message
     end
     expect record_caught to be yes
     expect iterations_caught to be yes
     expect tolerance_caught to be yes
     expect init_caught to be yes
+    expect contains(record_message, "ai_kmeans: options must be a record when provided") to be yes
+    expect contains(iterations_message, "ai_kmeans: max_iterations must be at least 1") to be yes
+    expect contains(tolerance_message, "ai_kmeans: tolerance must not be negative") to be yes
+    expect contains(init_message, "ai_kmeans: unknown init mode: mystery") to be yes
 end
 test "kmeans_fit rejects explicit centroids with the wrong size or dimension"
     import ai_kmeans to K
@@ -710,12 +749,20 @@ test "kmeans_fit accepts integral floating point k values"
     expect model.assignments to be [0, 1]
     expect model.inertia to be 0
 end
-test "kmeans_fit accepts max_iter and tol aliases and ignores unknown options"
+test "kmeans_fit accepts max_iter and tol aliases and rejects unknown options"
     import ai_kmeans to K
     set points to [[0, 0], [2, 0], [10, 0], [12, 0]]
-    set quick to K.kmeans_fit(points, 2, {max_iter: 1, tol: 1000, mystery: "ignored"})
+    set quick to K.kmeans_fit(points, 2, {max_iter: 1, tol: 1000})
     expect quick.iterations to be 1
     expect quick.converged to be yes
+    set unknown_caught to no
+    try
+        K.kmeans_fit(points, 2, {max_iter: 1, tol: 1000, mystery: "ignored"})
+    catch error of Runtime failure
+        set unknown_caught to yes
+        expect contains(failure.message, "ai_kmeans: options contains unsupported key 'mystery'") to be yes
+    end
+    expect unknown_caught to be yes
     set labelled to K.kmeans_fit(points, 2, {iterations: 2, tolerance: 0.0001})
     expect labelled.iterations to be 2
 end
