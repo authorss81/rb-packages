@@ -128,6 +128,46 @@ end
 test "net_uri_parse slice3 final: bounded deterministic stress stays reparsable and idempotent"
     import net_uri_parse as U
 
+    set oracle_valid to [
+        ["HTTP://Example.COM:080/a?x=1#f", "http://example.com:80/a?x=1#f"],
+        ["/a/b?x=1#f", "/a/b?x=1#f"],
+        ["urn:example:a%2Fb?q=%7e#%2f", "urn:example:a%2Fb?q=%7e#%2f"],
+        ["http://1.2.3.4/", "http://1.2.3.4/"],
+        ["http://[FE80::1]:80/x", "http://[fe80::1]:80/x"]
+    ]
+    for each pair in oracle_valid
+        expect U.parse_uri(pair[0]).href to be pair[1]
+    end
+    set oracle_invalid to [
+        "http://1.2.3.999/",
+        "http://127.1/",
+        "http://2130706433/",
+        "http://0177.0.0.1/",
+        "http://0x7f.0.0.1/",
+        "http://example.com./",
+        "http://ex%3Cample.com/",
+        "http://ex%3Eample.com/",
+        "http://ex%5Eample.com/",
+        "http://ex%60ample.com/",
+        "http://ex%7Bample.com/",
+        "http://ex%7Cample.com/",
+        "http://ex%7Dample.com/",
+        "http://h:65536/",
+        "http://[::1%25eth0]/",
+        "http://h/%",
+        "/?a=%FF",
+        "/?%FF=one&%25FF=two"
+    ]
+    for each bad in oracle_invalid
+        set caught to no
+        try
+            U.parse_uri(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
     set seed to 424242
     set alphabet to ["a", "b", "0", "1", ":", "/", "?", "#", "@", "[", "]", "%", "2", "F", ".", "-", "_", "~", "&", "=", "+", ";", ","]
     set count to 0
@@ -198,6 +238,6 @@ test "net_uri_parse slice3 final: bounded deterministic stress stays reparsable 
         set count to count + 1
     end
     expect count to be 500
-    expect stable is greater than 0 to be yes
+    expect stable is greater than or equal to 250 to be yes
     expect reports to be 0
 end

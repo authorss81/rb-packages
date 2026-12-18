@@ -191,27 +191,39 @@ test "net_uri_parse review final: query record keys are escaped injectively"
     end
 end
 
-test "net_uri_parse review final: invalid UTF-8 percent escapes do not collide"
+test "net_uri_parse review final: invalid UTF-8 percent escapes fail closed without colliding with literals"
     import net_uri_parse as U
 
-    expect U.query_pairs("a=%FF") to be [["a", "%FF"]]
-    expect U.query_pairs("a=%FE") to be [["a", "%FE"]]
-    expect U.query_pairs("a=%E2%82") to be [["a", "%E2%82"]]
-    expect U.query_pairs("a=%C0%80") to be [["a", "%C0%80"]]
-    expect U.query_pairs("a=%ED%A0%80") to be [["a", "%ED%A0%80"]]
-    expect U.query_pairs("a=%F4%90%80%80") to be [["a", "%F4%90%80%80"]]
+    set bads to ["a=%FF", "a=%FE", "a=%E2%82", "a=%C0%80", "a=%ED%A0%80", "a=%F4%90%80%80", "?%FF=one&%25FF=two", "/?%FF=one", "/?k=%FF"]
+    for each bad in bads
+        set caught to no
+        try
+            U.query_pairs(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
 
-    set ff to U.parse_uri("/?%FF=one")
-    set fe to U.parse_uri("/?%FE=two")
-    expect keys(ff.query_params) to be ["%25FF"]
-    expect keys(fe.query_params) to be ["%25FE"]
-    expect keys(ff.query_params) is not keys(fe.query_params) to be yes
-    expect collections.field(ff.query_params, "%25FF") to be "one"
-    expect collections.field(fe.query_params, "%25FE") to be "two"
+    // Literal percent escapes remain unambiguous because invalid byte escapes
+    // are rejected rather than rewritten into the same "%NN" text.
+    expect U.query_pairs("a=%25FF") to be [["a", "%FF"]]
+    expect U.query_pairs("a=%25FE") to be [["a", "%FE"]]
+    expect U.parse_uri("/?%25FF=one&%25FE=two").query_pairs to be [["%FF", "one"], ["%FE", "two"]]
+    set literal to U.parse_uri("/?k=%25FF")
+    expect literal.query_params.k to be "%FF"
+    expect keys(literal.query_params) to be ["k"]
 
-    expect U.parse_uri("/?k=%FF").query_params.k to be "%FF"
-    expect U.parse_uri("/?k=%FE").query_params.k to be "%FE"
-    expect U.parse_uri("/?k=%FF").query_params.k is not U.parse_uri("/?k=%FE").query_params.k to be yes
+    set parse_bads to ["/?%FF=one", "/?k=%FF"]
+    for each bad in parse_bads
+        set caught to no
+        try
+            U.parse_uri(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
 end
 
 test "net_uri_parse review final: format_uri rejects userinfo conflicts and bad numeric ports"
@@ -257,6 +269,13 @@ test "net_uri_parse review final: malformed hosts and special schemes fail with 
         ["http://ex%4/", "invalid percent-encoding in host"],
         ["http://ex%2Fample.com/", "invalid percent-encoded byte in host"],
         ["http://ex%00ample.com/", "invalid percent-encoded byte in host"],
+        ["http://ex%3Cample.com/", "invalid percent-encoded byte in host"],
+        ["http://ex%3Eample.com/", "invalid percent-encoded byte in host"],
+        ["http://ex%5Eample.com/", "invalid percent-encoded byte in host"],
+        ["http://ex%60ample.com/", "invalid percent-encoded byte in host"],
+        ["http://ex%7Bample.com/", "invalid percent-encoded byte in host"],
+        ["http://ex%7Cample.com/", "invalid percent-encoded byte in host"],
+        ["http://ex%7Dample.com/", "invalid percent-encoded byte in host"],
         ["http://%C3%A9.example/", "invalid percent-encoded byte in host"],
         ["http://%FF/", "invalid percent-encoded byte in host"],
         ["http://exämple.com/", "invalid character in host"],

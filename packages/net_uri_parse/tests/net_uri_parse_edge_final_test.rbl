@@ -105,7 +105,7 @@ test "net_uri_parse final edge: join inherits and replaces query fragment precis
     end
 end
 
-test "net_uri_parse final edge: query decoding preserves malformed UTF-8 bytes distinctly"
+test "net_uri_parse final edge: query decoding rejects malformed UTF-8 bytes distinctly"
     import net_uri_parse as U
 
     expect U.query_pairs("") to be []
@@ -115,12 +115,9 @@ test "net_uri_parse final edge: query decoding preserves malformed UTF-8 bytes d
     expect U.query_pairs("%3D=1") to be [["=", "1"]]
     expect U.query_pairs("a=1;b=2") to be [["a", "1;b=2"]]
     expect U.query_pairs("?a=%E2%82%AC") to be [["a", "€"]]
-    expect U.query_pairs("a=%E2%82") to be [["a", "%E2%82"]]
-    expect U.query_pairs("a=%FF") to be [["a", "%FF"]]
-    expect U.query_pairs("a=%FE") to be [["a", "%FE"]]
-    expect U.query_pairs("a=%FF") is not U.query_pairs("a=%FE") to be yes
+    expect U.query_pairs("a=%25FF") to be [["a", "%FF"]]
 
-    set bads to ["a=%", "%3D=%zz", "a=%E2%82%", "a=1#frag"]
+    set bads to ["a=%", "%3D=%zz", "a=%E2%82%", "a=1#frag", "a=%E2%82", "a=%FF", "a=%FE", "?%FF=one&%25FF=two"]
     for each bad in bads
         set caught to no
         try

@@ -1,4 +1,4 @@
-test "net_uri_parse slice3 requeue hardening: parse keeps encoded reserved data and decodes lossy query text"
+test "net_uri_parse slice3 requeue hardening: parse keeps encoded reserved data and rejects invalid UTF-8 query escapes"
     import net_uri_parse as U
 
     set parsed to U.parse_uri("http://h/a%2Fb?k=%2F#%2f")
@@ -8,7 +8,13 @@ test "net_uri_parse slice3 requeue hardening: parse keeps encoded reserved data 
     expect parsed.query_pairs to be [["k", "/"]]
     expect parsed.href to be "http://h/a%2Fb?k=%2F#%2f"
 
-    expect U.parse_uri("http://h/?k=%FF").query_params.k to be "%FF"
+    set caught to no
+    try
+        U.parse_uri("http://h/?k=%FF")
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
     expect U.parse_uri("http://h/?k=%C3%A9").query_params.k to be bytes.text([195, 169])
 
     set fullwidth_one to bytes.text([239, 188, 145])
@@ -57,22 +63,23 @@ test "net_uri_parse slice3 requeue hardening: join handles authority-only bases 
     expect caught to be yes
 end
 
-test "net_uri_parse slice3 requeue hardening: query_pairs replaces malformed UTF-8 without leaking escapes"
+test "net_uri_parse slice3 requeue hardening: query_pairs rejects malformed UTF-8 without leaking escapes"
     import net_uri_parse as U
 
-    set replacement to bytes.text([239, 191, 189])
-    expect U.query_pairs("x=%FF") to be [["x", "%FF"]]
-    expect U.query_pairs("x=%80") to be [["x", "%80"]]
     expect U.query_pairs("x=%C3%A9") to be [["x", bytes.text([195, 169])]]
+    expect U.query_pairs("x=%25FF") to be [["x", "%FF"]]
     expect U.query_pairs("a=b%20c+d") to be [["a", "b c d"]]
 
-    set caught to no
-    try
-        U.query_pairs("a=%2G")
-    catch error of Runtime
-        set caught to yes
+    set bads to ["x=%FF", "x=%80", "a=%2G"]
+    for each bad in bads
+        set caught to no
+        try
+            U.query_pairs(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
     end
-    expect caught to be yes
 end
 
 test "net_uri_parse slice3 requeue hardening: format_uri honors component-only authorities and empty records"

@@ -65,21 +65,53 @@ test "net_uri_parse hardening: normalize removes every supported default port"
     expect U.normalize_uri("http://Example.COM:65535/x") to be "http://example.com:65535/x"
 end
 
-test "net_uri_parse hardening: IPv4-looking reg-names are not forced to be valid IPv4"
+test "net_uri_parse hardening: numeric and trailing-dot hosts follow the canonical host policy"
     import net_uri_parse as U
-    set cases to [
-        ["http://1.2.3.4/", "1.2.3.4"],
-        ["http://1.2.3.999/", "1.2.3.999"],
-        ["http://999.999.999.999/", "999.999.999.999"],
-        ["http://01.2.3.4/", "01.2.3.4"],
-        ["http://1.2.3.4.5/", "1.2.3.4.5"],
-        ["http://1.2.3./", "1.2.3."],
-        ["http://example.123/", "example.123"]
+    expect U.parse_uri("http://1.2.3.4/").host to be "1.2.3.4"
+    expect U.parse_uri("http://127%2e0%2e0%2e1/").host to be "127.0.0.1"
+    expect U.parse_uri("http://example.com/").host to be "example.com"
+    expect U.normalize_uri("HTTP://1.2.3.4:80/") to be "http://1.2.3.4/"
+
+    set bads to [
+        "http://1.2.3.999/",
+        "http://999.999.999.999/",
+        "http://01.2.3.4/",
+        "http://1.2.3.4.5/",
+        "http://1.2.3./",
+        "http://127.1/",
+        "http://2130706433/",
+        "http://0177.0.0.1/",
+        "http://0x7f.0.0.1/",
+        "http://example.123/",
+        "http://example.0x7f/",
+        "http://example.com./",
+        "http://Ex%41mple.COM./x",
+        "http://example..com/",
+        "http://."
     ]
-    for each pair in cases
-        expect U.parse_uri(pair[0]).host to be pair[1]
+    for each bad in bads
+        set caught to no
+        try
+            U.parse_uri(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+        set caught to no
+        try
+            U.normalize_uri(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
     end
-    expect U.normalize_uri("HTTP://1.2.3.999:80/") to be "http://1.2.3.999/"
+    set caught to no
+    try
+        U.format_uri({scheme: "http", host: "example.com.", path: "/"})
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
 test "net_uri_parse hardening: embedded IPv4 counts as two IPv6 groups"

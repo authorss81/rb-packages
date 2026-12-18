@@ -79,16 +79,22 @@ test "net_uri_parse hardening final: join replaces authority and keeps encoded d
     expect caught to be yes
 end
 
-test "net_uri_parse hardening final: query_pairs keeps literal Unicode and preserves malformed UTF-8"
+test "net_uri_parse hardening final: query_pairs keeps literal Unicode and rejects malformed UTF-8"
     import net_uri_parse as U
 
     expect U.query_pairs("café=ü&emoji=😀") to be [["café", "ü"], ["emoji", "😀"]]
     expect U.query_pairs("??a=1") to be [["?a", "1"]]
 
-    expect U.query_pairs("a=%C0%80") to be [["a", "%C0%80"]]
-    expect U.query_pairs("a=%F4%90%80%80") to be [["a", "%F4%90%80%80"]]
-    expect U.query_pairs("a=%FF") to be [["a", "%FF"]]
-    expect U.query_pairs("a=%FE") to be [["a", "%FE"]]
+    set bads to ["a=%C0%80", "a=%F4%90%80%80", "a=%FF", "a=%FE"]
+    for each bad in bads
+        set caught to no
+        try
+            U.query_pairs(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
 end
 
 test "net_uri_parse hardening final: format_uri component precedence and empty scheme guards"

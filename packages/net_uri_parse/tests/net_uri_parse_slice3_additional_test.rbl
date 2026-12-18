@@ -199,7 +199,7 @@ test "net_uri_parse additional: deterministic parse and normalize fuzz stays sta
     end
 
     expect count to be 400
-    expect accepted is greater than 0 to be yes
+    expect accepted is greater than or equal to 120 to be yes
     expect reports to be 0
 end
 
@@ -279,6 +279,6 @@ test "net_uri_parse additional: deterministic join fuzz is reparsable and idempo
     end
 
     expect count to be 300
-    expect joined_count is greater than 0 to be yes
+    expect joined_count is greater than or equal to 150 to be yes
     expect reports to be 0
 end

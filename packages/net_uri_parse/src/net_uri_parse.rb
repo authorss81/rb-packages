@@ -400,16 +400,11 @@ module net_uri_parse
     end
 
     // Percent-encoded reg-name bytes must stay inside the host grammar once
-    // decoded. Controls, delimiters, and '%' are refused so a downstream
-    // decoder cannot turn an escaped byte into a new host/path delimiter.
+    // decoded. Use the same allowlist as a raw reg-name byte so escaped
+    // controls, delimiters, unwise punctuation, and '%' can never smuggle a
+    // byte that a raw host would reject.
     to is_host_percent_byte(byte)
-        if byte is less than 33 or byte is greater than 126 then
-            give back no
-        end
-        if byte is 34 or byte is 35 or byte is 37 or byte is 47 or byte is 58 or byte is 63 or byte is 64 or byte is 91 or byte is 92 or byte is 93 then
-            give back no
-        end
-        give back yes
+        give back is_reg_name_byte(byte)
     end
 
     to normalize_host(value)
@@ -526,6 +521,67 @@ module net_uri_parse
             end
         end
         give back yes
+    end
+
+    to is_prefixed_hex_digits(value)
+        if length(value) is less than 3 then
+            give back no
+        end
+        set nup_phd_prefix to text.slice(value, 0, 2)
+        if nup_phd_prefix is not "0x" and nup_phd_prefix is not "0X" then
+            give back no
+        end
+        set nup_phd_index to 2
+        while nup_phd_index is less than length(value)
+            if not is_hex_digit(text.slice(value, nup_phd_index, 1)) then
+                give back no
+            end
+            set nup_phd_index to nup_phd_index + 1
+        end
+        give back yes
+    end
+
+    to is_ipv4_number_label(value)
+        if is_all_digits(value) then
+            give back yes
+        end
+        if is_prefixed_hex_digits(value) then
+            give back yes
+        end
+        give back no
+    end
+
+    // Explicit reg-name host policy. Browsers and system resolvers disagree
+    // about shorthand/legacy IPv4 (127.1, 2130706433, 0177.0.0.1, 0x7f.0.0.1)
+    // and trailing-dot names, so accepting them as opaque reg-names creates a
+    // host-confusion boundary. Only canonical dotted-quad IPv4 is allowed for
+    // numeric hosts; every other numeric-looking host is rejected. DNS names
+    // must not contain empty labels or a trailing root dot.
+    to validate_reg_name_host_policy(host)
+        if host is "" then
+            give back host
+        end
+        if text.slice(host, length(host) - 1, 1) is "." then
+            refuse("a host cannot end with a trailing dot")
+        end
+        set nup_rhp_parts to text.split(host, ".")
+        for each nup_rhp_part in nup_rhp_parts
+            if nup_rhp_part is "" then
+                refuse("a host cannot contain an empty label")
+            end
+        end
+        set nup_rhp_last to nup_rhp_parts[length(nup_rhp_parts) - 1]
+        if is_ipv4_number_label(nup_rhp_last) then
+            if length(nup_rhp_parts) is not 4 then
+                refuse("noncanonical numeric host")
+            end
+            for each nup_rhp_part in nup_rhp_parts
+                if not is_ipv4_octet(nup_rhp_part) then
+                    refuse("noncanonical IPv4 host")
+                end
+            end
+        end
+        give back host
     end
 
     to is_ipv6_groups(value)
@@ -693,7 +749,9 @@ module net_uri_parse
                 refuse("invalid character in host")
             end
         end
-        give back normalize_host(host)
+        set nup_vh_normalized to normalize_host(host)
+        validate_reg_name_host_policy(nup_vh_normalized)
+        give back nup_vh_normalized
     end
 
     to reconstruct_segments(segments, parents, top)
@@ -830,6 +888,23 @@ module net_uri_parse
             set nup_np_index to nup_np_index + 1
         end
         set nup_np_output to reconstruct_segments(nup_np_values, nup_np_parents, nup_np_top)
+        // A guard dot kept before an empty segment can become unnecessary after
+        // later parent segments pop that empty segment. Drop such leading dot
+        // segments so normalization is idempotent; format_uri still inserts a
+        // guard whenever the final path would be scheme- or authority-like.
+        if length(nup_np_output) is greater than 0 then
+            if nup_np_output[0] is "." then
+                if absolute is yes then
+                    set nup_np_cleaned to []
+                    set nup_np_clean_index to 1
+                    while nup_np_clean_index is less than length(nup_np_output)
+                        append("nup_np_cleaned", nup_np_output[nup_np_clean_index])
+                        set nup_np_clean_index to nup_np_clean_index + 1
+                    end
+                    set nup_np_output to nup_np_cleaned
+                end
+            end
+        end
         if absolute is yes then
             give back "/" + join(nup_np_output, "/")
         end
@@ -1084,6 +1159,33 @@ module net_uri_parse
                 refuse("authority exceeds maximum length")
             end
         end
+        if nup_fmt_userinfo is not nothing then
+            if length(nup_fmt_userinfo) is greater than NUP_MAX_URI_LENGTH then
+                refuse("userinfo exceeds maximum length")
+            end
+        end
+        if nup_fmt_username is not nothing then
+            if length(nup_fmt_username) is greater than NUP_MAX_URI_LENGTH then
+                refuse("username exceeds maximum length")
+            end
+        end
+        if nup_fmt_password is not nothing then
+            if length(nup_fmt_password) is greater than NUP_MAX_URI_LENGTH then
+                refuse("password exceeds maximum length")
+            end
+        end
+        if nup_fmt_host is not nothing then
+            if length(nup_fmt_host) is greater than NUP_MAX_URI_LENGTH then
+                refuse("host exceeds maximum length")
+            end
+        end
+        if nup_fmt_port is not nothing then
+            if is_text(nup_fmt_port) then
+                if length(nup_fmt_port) is greater than NUP_MAX_URI_LENGTH then
+                    refuse("port exceeds maximum length")
+                end
+            end
+        end
         if nup_fmt_path is not nothing then
             if length(nup_fmt_path) is greater than NUP_MAX_URI_LENGTH then
                 refuse("path exceeds maximum length")
@@ -1169,80 +1271,19 @@ module net_uri_parse
         give back nup_fmt_output
     end
 
-    to bytes_text_preserve_invalid(data)
-        set nup_btp_output to []
-        set nup_btp_index to 0
-        set nup_btp_total to length(data)
-        while nup_btp_index is less than nup_btp_total
-            set nup_btp_b0 to data[nup_btp_index]
-            if nup_btp_b0 is less than 128 then
-                append("nup_btp_output", nup_btp_b0)
-                set nup_btp_index to nup_btp_index + 1
-            else
-                set nup_btp_needed to 0
-                set nup_btp_low to 128
-                set nup_btp_high to 191
-                if nup_btp_b0 is greater than or equal to 194 and nup_btp_b0 is less than or equal to 223 then
-                    set nup_btp_needed to 2
-                else if nup_btp_b0 is greater than or equal to 224 and nup_btp_b0 is less than or equal to 239 then
-                    set nup_btp_needed to 3
-                    if nup_btp_b0 is 224 then
-                        set nup_btp_low to 160
-                    else if nup_btp_b0 is 237 then
-                        set nup_btp_high to 159
-                    end
-                else if nup_btp_b0 is greater than or equal to 240 and nup_btp_b0 is less than or equal to 244 then
-                    set nup_btp_needed to 4
-                    if nup_btp_b0 is 240 then
-                        set nup_btp_low to 144
-                    else if nup_btp_b0 is 244 then
-                        set nup_btp_high to 143
-                    end
-                end
-                set nup_btp_ok to no
-                if nup_btp_needed is greater than 0 and nup_btp_index + nup_btp_needed is less than or equal to nup_btp_total then
-                    set nup_btp_ok to yes
-                    set nup_btp_j to nup_btp_index + 1
-                    set nup_btp_seen to 1
-                    while nup_btp_seen is less than nup_btp_needed
-                        set nup_btp_c to data[nup_btp_j]
-                        if nup_btp_seen is 1 then
-                            if nup_btp_c is less than nup_btp_low or nup_btp_c is greater than nup_btp_high then
-                                set nup_btp_ok to no
-                                break
-                            end
-                        else if nup_btp_c is less than 128 or nup_btp_c is greater than 191 then
-                            set nup_btp_ok to no
-                            break
-                        end
-                        set nup_btp_j to nup_btp_j + 1
-                        set nup_btp_seen to nup_btp_seen + 1
-                    end
-                end
-                if nup_btp_ok is yes then
-                    set nup_btp_copy to nup_btp_index
-                    while nup_btp_copy is less than nup_btp_index + nup_btp_needed
-                        append("nup_btp_output", data[nup_btp_copy])
-                        set nup_btp_copy to nup_btp_copy + 1
-                    end
-                    set nup_btp_index to nup_btp_index + nup_btp_needed
-                else
-                    // Preserve malformed UTF-8 bytes as uppercase percent escapes
-                    // so distinct invalid byte sequences never collide after decoding.
-                    set nup_btp_high_nibble to 0
-                    set nup_btp_rem to nup_btp_b0
-                    while nup_btp_rem is greater than or equal to 16
-                        set nup_btp_high_nibble to nup_btp_high_nibble + 1
-                        set nup_btp_rem to nup_btp_rem - 16
-                    end
-                    append("nup_btp_output", 37)
-                    append("nup_btp_output", hex_digit_byte(nup_btp_high_nibble))
-                    append("nup_btp_output", hex_digit_byte(nup_btp_rem))
-                    set nup_btp_index to nup_btp_index + 1
-                end
-            end
+    // Percent-decoded query data is a security boundary. Fail closed on any
+    // byte sequence that is not valid UTF-8 instead of inventing a textual
+    // "%NN" representation: a preserved invalid escape would be identical to
+    // a literal percent escape (for example %FF versus %25FF), enabling query
+    // parameter smuggling and cross-form key/value collisions.
+    to bytes_text_strict(data)
+        set nup_bts_index to 0
+        set nup_bts_total to length(data)
+        while nup_bts_index is less than nup_bts_total
+            set nup_bts_decoded to utf8_code_point_at(data, nup_bts_index)
+            set nup_bts_index to nup_bts_decoded[1]
         end
-        give back bytes.text(nup_btp_output)
+        give back bytes.text(data)
     end
 
     to percent_decode(value)
@@ -1276,7 +1317,7 @@ module net_uri_parse
                 set nup_pd_index to nup_pd_index + 1
             end
         end
-        give back bytes_text_preserve_invalid(nup_pd_output)
+        give back bytes_text_strict(nup_pd_output)
     end
 
     to hex_escape_query_key_bytes(nup_sqk_data)
@@ -1420,6 +1461,49 @@ module net_uri_parse
 
     to query_record(query)
         give back query_record_from_pairs(query_pairs(query))
+    end
+
+    // Named validation boundary for callers that feed decoded query data into
+    // headers, filenames, logs, or commands. query_pairs keeps its historical
+    // permissive decoding contract; query_pairs_strict refuses decoded C0,
+    // DEL, C1, and Unicode line/paragraph separators so encoded CRLF/NUL
+    // payloads cannot cross that boundary silently.
+    to is_decoded_control_code_point(code_point)
+        if code_point is less than 32 or code_point is 127 then
+            give back yes
+        end
+        if code_point is greater than or equal to 128 and code_point is less than or equal to 159 then
+            give back yes
+        end
+        if code_point is 8232 or code_point is 8233 then
+            give back yes
+        end
+        give back no
+    end
+
+    to validate_decoded_query_component(value, component)
+        if not is_text(value) then
+            refuse(component + " must be text")
+        end
+        set nup_dqc_data to bytes.from_text(value)
+        set nup_dqc_index to 0
+        while nup_dqc_index is less than length(nup_dqc_data)
+            set nup_dqc_decoded to utf8_code_point_at(nup_dqc_data, nup_dqc_index)
+            if is_decoded_control_code_point(nup_dqc_decoded[0]) then
+                refuse("control character in decoded " + component)
+            end
+            set nup_dqc_index to nup_dqc_decoded[1]
+        end
+        give back value
+    end
+
+    to query_pairs_strict(query)
+        set nup_qps_pairs to query_pairs(query)
+        for each nup_qps_pair in nup_qps_pairs
+            validate_decoded_query_component(nup_qps_pair[0], "query name")
+            validate_decoded_query_component(nup_qps_pair[1], "query value")
+        end
+        give back nup_qps_pairs
     end
 
     to parse_uri(raw)
@@ -1785,5 +1869,5 @@ module net_uri_parse
         give back format_uri(nup_join_target)
     end
 
-    export parse_uri, normalize_uri, join_uri, query_pairs, format_uri
+    export parse_uri, normalize_uri, join_uri, query_pairs, query_pairs_strict, validate_decoded_query_component, format_uri
 end

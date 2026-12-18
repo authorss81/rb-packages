@@ -911,7 +911,13 @@ test "net_uri_parse: normalize handles additional syntax boundaries"
     expect U.normalize_uri("http://example.com/?q=a+b") to be "http://example.com/?q=a+b"
     expect U.normalize_uri("http://example.com/?q=%C3%A9") to be "http://example.com/?q=%C3%A9"
     expect U.normalize_uri("http://example.com/café") to be "http://example.com/café"
-    expect U.normalize_uri("HTTP://EXAMPLE.COM.:80/") to be "http://example.com./"
+    set trailing_dot_caught to no
+    try
+        U.normalize_uri("HTTP://EXAMPLE.COM.:80/")
+    catch error of Runtime
+        set trailing_dot_caught to yes
+    end
+    expect trailing_dot_caught to be yes
     expect U.normalize_uri("HTTP://Example.COM:00080/x") to be "http://example.com/x"
     expect U.normalize_uri("git://Example.COM:9418/x") to be "git://example.com:9418/x"
     expect U.normalize_uri("HTTP://[FE80::1]:80/x") to be "http://[fe80::1]/x"
@@ -928,7 +934,6 @@ test "net_uri_parse: normalize stays idempotent on extended corpus"
         "http://example.com/?q=a+b",
         "http://example.com/?q=%C3%A9",
         "http://example.com/café",
-        "HTTP://EXAMPLE.COM.:80/",
         "git://Example.COM:9418/x",
         "HTTP://[FE80::1]:80/x",
         "HTTP://[vF.Foo:Bar]/x",
@@ -1113,14 +1118,27 @@ test "net_uri_parse: parse rejects raw URI delimiters in wrong components"
     expect U.parse_uri("http://a%40b:pw@example.com/x").host to be "example.com"
 end
 
-test "net_uri_parse: query decoding preserves malformed UTF-8 distinctly"
+test "net_uri_parse: query decoding rejects malformed UTF-8 fail-closed"
     import net_uri_parse as U
-    expect U.query_pairs("a=%FF") to be [["a", "%FF"]]
-    expect U.query_pairs("a=%FE") to be [["a", "%FE"]]
-    expect U.query_pairs("a=%C3") to be [["a", "%C3"]]
-    expect U.query_pairs("a=%ED%A0%80") to be [["a", "%ED%A0%80"]]
-    expect U.parse_uri("http://x/?a=%FF").query_params.a to be "%FF"
-    expect U.parse_uri("http://x/?a=%FF").query_params.a is not U.parse_uri("http://x/?a=%FE").query_params.a to be yes
+    set bads to ["a=%FF", "a=%FE", "a=%C3", "a=%ED%A0%80", "a=%C0%80", "a=%F4%90%80%80", "?%FF=one&%25FF=two"]
+    for each bad in bads
+        set caught to no
+        try
+            U.query_pairs(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set caught to no
+    try
+        U.parse_uri("/?a=%FF")
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    expect U.query_pairs("a=%25FF") to be [["a", "%FF"]]
+    expect U.query_pairs("a=%25FE") to be [["a", "%FE"]]
 end
 
 test "net_uri_parse: query parsing handles thousands of unique keys and last value wins"
@@ -1283,10 +1301,17 @@ end
 
 test "net_uri_parse: parse canonicalizes reg-name hosts consistently"
     import net_uri_parse as U
-    expect U.parse_uri("http://Ex%41mple.COM./x").host to be "example.com."
+    expect U.parse_uri("http://example.com/x").host to be "example.com"
     expect U.parse_uri("http://ex%7eample.com/x").host to be "ex~ample.com"
     expect U.parse_uri("http://%45XAMPLE.com/x").host to be "example.com"
-    expect U.normalize_uri("HTTP://Ex%41mple.COM./x") to be "http://example.com./x"
+    expect U.normalize_uri("HTTP://Ex%41mple.COM/x") to be "http://example.com/x"
+    set trailing_dot_caught to no
+    try
+        U.parse_uri("http://Ex%41mple.COM./x")
+    catch error of Runtime
+        set trailing_dot_caught to yes
+    end
+    expect trailing_dot_caught to be yes
     for each bad in ["http://ex%2fample.com/x", "http://ex%3Aample.com/x"]
         set caught to no
         try
@@ -1644,19 +1669,28 @@ test "net_uri_parse: join rejects malformed bases and references"
     end
 end
 
-test "net_uri_parse: query_pairs decodes every byte escape without failing"
+test "net_uri_parse: query_pairs decodes valid byte escapes and rejects invalid UTF-8"
     import net_uri_parse as U
     set escapes to [
         "%00", "%01", "%09", "%0A", "%0D", "%1F", "%20", "%21", "%23",
         "%25", "%26", "%2B", "%2F", "%3B", "%3D", "%3F", "%40", "%5B",
-        "%5D", "%5E", "%60", "%7B", "%7D", "%7E", "%7F", "%80", "%9F",
-        "%A0", "%C2%A0", "%C3%A9", "%E2%82%AC", "%F0%9F%98%80",
-        "%F0%9F%98", "%C0%AF", "%ED%A0%80", "%FF"
+        "%5D", "%5E", "%60", "%7B", "%7D", "%7E", "%7F",
+        "%C2%A0", "%C3%A9", "%E2%82%AC", "%F0%9F%98%80"
     ]
     for each escape in escapes
         set pairs to U.query_pairs("b=" + escape)
         expect length(pairs) to be 1
         expect pairs[0][0] to be "b"
+    end
+    set bad_escapes to ["%80", "%9F", "%A0", "%F0%9F%98", "%C0%AF", "%ED%A0%80", "%FF"]
+    for each escape in bad_escapes
+        set caught to no
+        try
+            U.query_pairs("b=" + escape)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
     end
     expect U.query_pairs("b=%2B%26%3D") to be [["b", "+&="]]
     expect U.query_pairs("b=+%2B") to be [["b", " +"]]
@@ -1737,7 +1771,7 @@ test "net_uri_parse: parse and normalize round trip a generated URI matrix"
     set schemes to ["http", "HTTPS", "git"]
     set hosts to ["example.com", "ex%41mple.com", "127.0.0.1", "[::1]", "[fe80::1]", "[v1.a]"]
     set paths to ["", "/", "/a/./b", "/a/../b", "/%7euser/%2f", "/caf%C3%A9", "/a//b"]
-    set queries to [nothing, "", "a=1&b=two+words", "a=%FF"]
+    set queries to [nothing, "", "a=1&b=two+words", "a=%C3%A9"]
     set fragments to [nothing, "", "f?x/y", "%7e"]
     for each scheme in schemes
         for each host in hosts
