@@ -153,53 +153,20 @@ module cli_progress_bar
     end
 
     to _pow10(cpb_p10_count)
+        set cpb_p10_n to _require_int(cpb_p10_count, "exponent")
+        if cpb_p10_n < 0 then
+            _fail("exponent must not be negative")
+        end
+        if cpb_p10_n > MAX_DECIMALS then
+            _fail("exponent must be at most " + to_text(MAX_DECIMALS))
+        end
         set cpb_p10_result to 1
         set cpb_p10_index to 0
-        while cpb_p10_index < cpb_p10_count
+        while cpb_p10_index < cpb_p10_n
             set cpb_p10_result to cpb_p10_result * 10
             set cpb_p10_index to cpb_p10_index + 1
         end
         give back cpb_p10_result
-    end
-
-    to _pad_left(cpb_pl_text, cpb_pl_width, cpb_pl_pad)
-        set cpb_pl_out to _require_text(cpb_pl_text, "text")
-        set cpb_pl_target to _require_int(cpb_pl_width, "width")
-        set cpb_pl_pad_char to _require_text(cpb_pl_pad, "pad_char")
-        if length(cpb_pl_pad_char) is not 1 then
-            _fail("pad_char must be a single character")
-        end
-        if cpb_pl_target < 0 then
-            _fail("width must not be negative")
-        end
-        if cpb_pl_target > MAX_TEXT_LENGTH or length(cpb_pl_out) > MAX_TEXT_LENGTH then
-            _fail("width is too large")
-        end
-        while length(cpb_pl_out) < cpb_pl_target
-            set cpb_pl_out to cpb_pl_pad_char + cpb_pl_out
-        end
-        give back cpb_pl_out
-    end
-
-    to _repeat_text(cpb_rep_text, cpb_rep_count)
-        set cpb_rep_chunk to _require_text(cpb_rep_text, "text")
-        set cpb_rep_total to _require_int(cpb_rep_count, "count")
-        if cpb_rep_total < 0 then
-            _fail("count must not be negative")
-        end
-        if length(cpb_rep_chunk) > MAX_TEXT_LENGTH or cpb_rep_total > MAX_TEXT_LENGTH then
-            _fail("count is too large")
-        end
-        if length(cpb_rep_chunk) * cpb_rep_total > MAX_TEXT_LENGTH then
-            _fail("count is too large")
-        end
-        set cpb_rep_out to ""
-        set cpb_rep_index to 0
-        while cpb_rep_index < cpb_rep_total
-            set cpb_rep_out to cpb_rep_out + cpb_rep_chunk
-            set cpb_rep_index to cpb_rep_index + 1
-        end
-        give back cpb_rep_out
     end
 
     to _in_ranges(cpb_ir_ranges, cpb_ir_code)
@@ -277,6 +244,223 @@ module cli_progress_bar
         end
         _fail("text contains malformed UTF-8")
         give back -1
+    end
+
+    to _is_zero_width_code(cpb_zw_code)
+        if cpb_zw_code is 173 or cpb_zw_code is 847 then
+            give back yes
+        end
+        if cpb_zw_code is 4447 then
+            give back yes
+        end
+        if cpb_zw_code >= 768 and cpb_zw_code <= 879 then
+            give back yes
+        end
+        if cpb_zw_code >= 1155 and cpb_zw_code <= 1161 then
+            give back yes
+        end
+        if cpb_zw_code >= 1425 and cpb_zw_code <= 1469 then
+            give back yes
+        end
+        if cpb_zw_code >= 1536 and cpb_zw_code <= 1541 then
+            give back yes
+        end
+        if cpb_zw_code >= 1552 and cpb_zw_code <= 1562 then
+            give back yes
+        end
+        if cpb_zw_code >= 1611 and cpb_zw_code <= 1631 then
+            give back yes
+        end
+        if cpb_zw_code >= 1750 and cpb_zw_code <= 1764 then
+            give back yes
+        end
+        if cpb_zw_code >= 1840 and cpb_zw_code <= 1866 then
+            give back yes
+        end
+        if cpb_zw_code >= 1958 and cpb_zw_code <= 1968 then
+            give back yes
+        end
+        if cpb_zw_code >= 2027 and cpb_zw_code <= 2035 then
+            give back yes
+        end
+        if cpb_zw_code >= 2070 and cpb_zw_code <= 2093 then
+            give back yes
+        end
+        if cpb_zw_code >= 2250 and cpb_zw_code <= 2306 then
+            give back yes
+        end
+        if cpb_zw_code >= 8203 and cpb_zw_code <= 8207 then
+            give back yes
+        end
+        if cpb_zw_code >= 8234 and cpb_zw_code <= 8238 then
+            give back yes
+        end
+        if cpb_zw_code >= 8288 and cpb_zw_code <= 8303 then
+            give back yes
+        end
+        if cpb_zw_code >= 65024 and cpb_zw_code <= 65039 then
+            give back yes
+        end
+        if cpb_zw_code is 65279 then
+            give back yes
+        end
+        if cpb_zw_code >= 917760 and cpb_zw_code <= 917999 then
+            give back yes
+        end
+        if _in_ranges(ZERO_WIDTH_RANGES, cpb_zw_code) then
+            give back yes
+        end
+        give back no
+    end
+
+    to _is_wide_code(cpb_wc_code)
+        if cpb_wc_code >= 4352 and cpb_wc_code <= 4447 then
+            give back yes
+        end
+        if cpb_wc_code >= 8986 and cpb_wc_code <= 8987 then
+            give back yes
+        end
+        if cpb_wc_code >= 9001 and cpb_wc_code <= 9002 then
+            give back yes
+        end
+        if cpb_wc_code >= 9193 and cpb_wc_code <= 9196 then
+            give back yes
+        end
+        if cpb_wc_code is 9200 or cpb_wc_code is 9203 then
+            give back yes
+        end
+        if cpb_wc_code >= 9725 and cpb_wc_code <= 9726 then
+            give back yes
+        end
+        if cpb_wc_code >= 9748 and cpb_wc_code <= 9749 then
+            give back yes
+        end
+        if cpb_wc_code >= 9776 and cpb_wc_code <= 9783 then
+            give back yes
+        end
+        if cpb_wc_code >= 9800 and cpb_wc_code <= 9811 then
+            give back yes
+        end
+        if cpb_wc_code is 9855 or cpb_wc_code is 9875 or cpb_wc_code is 9889 then
+            give back yes
+        end
+        if cpb_wc_code >= 9866 and cpb_wc_code <= 9871 then
+            give back yes
+        end
+        if cpb_wc_code >= 9898 and cpb_wc_code <= 9899 then
+            give back yes
+        end
+        if cpb_wc_code >= 9917 and cpb_wc_code <= 9918 then
+            give back yes
+        end
+        if cpb_wc_code >= 9924 and cpb_wc_code <= 9925 then
+            give back yes
+        end
+        if cpb_wc_code is 9934 or cpb_wc_code is 9940 then
+            give back yes
+        end
+        if cpb_wc_code is 9962 then
+            give back yes
+        end
+        if cpb_wc_code >= 9970 and cpb_wc_code <= 9971 then
+            give back yes
+        end
+        if cpb_wc_code is 9973 or cpb_wc_code is 9978 or cpb_wc_code is 9981 then
+            give back yes
+        end
+        if cpb_wc_code is 9989 then
+            give back yes
+        end
+        if cpb_wc_code >= 9994 and cpb_wc_code <= 9995 then
+            give back yes
+        end
+        if cpb_wc_code is 10024 or cpb_wc_code is 10060 or cpb_wc_code is 10062 then
+            give back yes
+        end
+        if cpb_wc_code >= 10067 and cpb_wc_code <= 10069 then
+            give back yes
+        end
+        if cpb_wc_code is 10071 then
+            give back yes
+        end
+        if cpb_wc_code >= 10133 and cpb_wc_code <= 10135 then
+            give back yes
+        end
+        if cpb_wc_code is 10160 or cpb_wc_code is 10175 then
+            give back yes
+        end
+        if cpb_wc_code >= 11035 and cpb_wc_code <= 11036 then
+            give back yes
+        end
+        if cpb_wc_code is 11088 or cpb_wc_code is 11093 then
+            give back yes
+        end
+        if cpb_wc_code >= 11904 and cpb_wc_code <= 42182 then
+            give back yes
+        end
+        if cpb_wc_code >= 43360 and cpb_wc_code <= 43388 then
+            give back yes
+        end
+        if cpb_wc_code >= 44032 and cpb_wc_code <= 55203 then
+            give back yes
+        end
+        if cpb_wc_code >= 63744 and cpb_wc_code <= 64255 then
+            give back yes
+        end
+        if cpb_wc_code >= 65040 and cpb_wc_code <= 65049 then
+            give back yes
+        end
+        if cpb_wc_code >= 65072 and cpb_wc_code <= 65131 then
+            give back yes
+        end
+        if cpb_wc_code >= 65281 and cpb_wc_code <= 65376 then
+            give back yes
+        end
+        if cpb_wc_code >= 65504 and cpb_wc_code <= 65510 then
+            give back yes
+        end
+        if cpb_wc_code >= 94176 and cpb_wc_code <= 94193 then
+            give back yes
+        end
+        if cpb_wc_code >= 94208 and cpb_wc_code <= 101589 then
+            give back yes
+        end
+        if cpb_wc_code >= 101631 and cpb_wc_code <= 101640 then
+            give back yes
+        end
+        if cpb_wc_code >= 110576 and cpb_wc_code <= 110951 then
+            give back yes
+        end
+        if cpb_wc_code >= 110960 and cpb_wc_code <= 111355 then
+            give back yes
+        end
+        if cpb_wc_code >= 119552 and cpb_wc_code <= 119670 then
+            give back yes
+        end
+        if cpb_wc_code >= 126980 and cpb_wc_code <= 129784 then
+            give back yes
+        end
+        if cpb_wc_code >= 131072 and cpb_wc_code <= 262141 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _glyph_width(cpb_gw_glyph)
+        set cpb_gw_code to _char_code(cpb_gw_glyph)
+        if cpb_gw_code < 0 then
+            give back 1
+        end
+        if cpb_gw_code < 32 or cpb_gw_code >= 127 and cpb_gw_code < 160 then
+            _fail("glyph must not contain control characters")
+        end
+        if _is_zero_width_code(cpb_gw_code) then
+            give back 0
+        end
+        if _is_wide_code(cpb_gw_code) then
+            give back 2
+        end
+        give back 1
     end
 
     to _is_format_control(cpb_fc_code)
@@ -381,6 +565,66 @@ module cli_progress_bar
             _fail(cpb_rc_label + " must not contain line breaks or control characters")
         end
         give back cpb_rc_text
+    end
+
+    to _reject_zero_width_glyphs(cpb_rz_text, cpb_rz_label)
+        set cpb_rz_index to 0
+        while cpb_rz_index < length(cpb_rz_text)
+            set cpb_rz_glyph to text.slice(cpb_rz_text, cpb_rz_index, 1)
+            if _glyph_width(cpb_rz_glyph) < 1 then
+                _fail(cpb_rz_label + " must not contain zero-width glyphs")
+            end
+            set cpb_rz_index to cpb_rz_index + 1
+        end
+        give back cpb_rz_text
+    end
+
+    to _pad_left(cpb_pl_text, cpb_pl_width, cpb_pl_pad)
+        set cpb_pl_out to _require_text(cpb_pl_text, "text")
+        set cpb_pl_target to _require_int(cpb_pl_width, "width")
+        set cpb_pl_pad_char to _require_text(cpb_pl_pad, "pad_char")
+        if length(cpb_pl_pad_char) is not 1 then
+            _fail("pad_char must be a single character")
+        end
+        _reject_controls(cpb_pl_out, "text")
+        _reject_zero_width_glyphs(cpb_pl_out, "text")
+        _reject_controls(cpb_pl_pad_char, "pad_char")
+        if _glyph_width(cpb_pl_pad_char) is not 1 then
+            _fail("pad_char must occupy exactly one terminal column")
+        end
+        if cpb_pl_target < 0 then
+            _fail("width must not be negative")
+        end
+        if cpb_pl_target > MAX_TEXT_LENGTH or length(cpb_pl_out) > MAX_TEXT_LENGTH then
+            _fail("width is too large")
+        end
+        while length(cpb_pl_out) < cpb_pl_target
+            set cpb_pl_out to cpb_pl_pad_char + cpb_pl_out
+        end
+        give back cpb_pl_out
+    end
+
+    to _repeat_text(cpb_rep_text, cpb_rep_count)
+        set cpb_rep_chunk to _require_text(cpb_rep_text, "text")
+        set cpb_rep_total to _require_int(cpb_rep_count, "count")
+        _reject_controls(cpb_rep_chunk, "text")
+        _reject_zero_width_glyphs(cpb_rep_chunk, "text")
+        if cpb_rep_total < 0 then
+            _fail("count must not be negative")
+        end
+        if length(cpb_rep_chunk) > MAX_TEXT_LENGTH or cpb_rep_total > MAX_TEXT_LENGTH then
+            _fail("count is too large")
+        end
+        if length(cpb_rep_chunk) * cpb_rep_total > MAX_TEXT_LENGTH then
+            _fail("count is too large")
+        end
+        set cpb_rep_out to ""
+        set cpb_rep_index to 0
+        while cpb_rep_index < cpb_rep_total
+            set cpb_rep_out to cpb_rep_out + cpb_rep_chunk
+            set cpb_rep_index to cpb_rep_index + 1
+        end
+        give back cpb_rep_out
     end
 
     to _reject_decoration(cpb_rdc_value, cpb_rdc_label)
@@ -702,9 +946,6 @@ module cli_progress_bar
         if cpb_fp_abs < 0 then
             set cpb_fp_abs to 0 - cpb_fp_abs
         end
-        if cpb_fp_abs > MAX_FORMAT_VALUE / 100 then
-            _fail("value is too large to format")
-        end
 
         set cpb_fp_negative to cpb_fp_n < 0
         set cpb_fp_scaled_text to ""
@@ -714,6 +955,9 @@ module cli_progress_bar
         else if cpb_fp_clamp and cpb_fp_n > 1 then
             set cpb_fp_scaled_text to "100"
         else
+            if cpb_fp_abs > MAX_FORMAT_VALUE / 100 then
+                _fail("value is too large to format")
+            end
             set cpb_fp_scaled_abs to cpb_fp_abs * 100
             set cpb_fp_factor to _pow10(cpb_fp_decimals)
             if cpb_fp_scaled_abs > MAX_FORMAT_VALUE / cpb_fp_factor then
@@ -727,223 +971,6 @@ module cli_progress_bar
             set cpb_fp_out to "-" + cpb_fp_out
         end
         give back cpb_fp_out + "%"
-    end
-
-    to _is_zero_width_code(cpb_zw_code)
-        if cpb_zw_code is 173 or cpb_zw_code is 847 then
-            give back yes
-        end
-        if cpb_zw_code is 4447 then
-            give back yes
-        end
-        if cpb_zw_code >= 768 and cpb_zw_code <= 879 then
-            give back yes
-        end
-        if cpb_zw_code >= 1155 and cpb_zw_code <= 1161 then
-            give back yes
-        end
-        if cpb_zw_code >= 1425 and cpb_zw_code <= 1469 then
-            give back yes
-        end
-        if cpb_zw_code >= 1536 and cpb_zw_code <= 1541 then
-            give back yes
-        end
-        if cpb_zw_code >= 1552 and cpb_zw_code <= 1562 then
-            give back yes
-        end
-        if cpb_zw_code >= 1611 and cpb_zw_code <= 1631 then
-            give back yes
-        end
-        if cpb_zw_code >= 1750 and cpb_zw_code <= 1764 then
-            give back yes
-        end
-        if cpb_zw_code >= 1840 and cpb_zw_code <= 1866 then
-            give back yes
-        end
-        if cpb_zw_code >= 1958 and cpb_zw_code <= 1968 then
-            give back yes
-        end
-        if cpb_zw_code >= 2027 and cpb_zw_code <= 2035 then
-            give back yes
-        end
-        if cpb_zw_code >= 2070 and cpb_zw_code <= 2093 then
-            give back yes
-        end
-        if cpb_zw_code >= 2250 and cpb_zw_code <= 2306 then
-            give back yes
-        end
-        if cpb_zw_code >= 8203 and cpb_zw_code <= 8207 then
-            give back yes
-        end
-        if cpb_zw_code >= 8234 and cpb_zw_code <= 8238 then
-            give back yes
-        end
-        if cpb_zw_code >= 8288 and cpb_zw_code <= 8303 then
-            give back yes
-        end
-        if cpb_zw_code >= 65024 and cpb_zw_code <= 65039 then
-            give back yes
-        end
-        if cpb_zw_code is 65279 then
-            give back yes
-        end
-        if cpb_zw_code >= 917760 and cpb_zw_code <= 917999 then
-            give back yes
-        end
-        if _in_ranges(ZERO_WIDTH_RANGES, cpb_zw_code) then
-            give back yes
-        end
-        give back no
-    end
-
-    to _is_wide_code(cpb_wc_code)
-        if cpb_wc_code >= 4352 and cpb_wc_code <= 4447 then
-            give back yes
-        end
-        if cpb_wc_code >= 8986 and cpb_wc_code <= 8987 then
-            give back yes
-        end
-        if cpb_wc_code >= 9001 and cpb_wc_code <= 9002 then
-            give back yes
-        end
-        if cpb_wc_code >= 9193 and cpb_wc_code <= 9196 then
-            give back yes
-        end
-        if cpb_wc_code is 9200 or cpb_wc_code is 9203 then
-            give back yes
-        end
-        if cpb_wc_code >= 9725 and cpb_wc_code <= 9726 then
-            give back yes
-        end
-        if cpb_wc_code >= 9748 and cpb_wc_code <= 9749 then
-            give back yes
-        end
-        if cpb_wc_code >= 9776 and cpb_wc_code <= 9783 then
-            give back yes
-        end
-        if cpb_wc_code >= 9800 and cpb_wc_code <= 9811 then
-            give back yes
-        end
-        if cpb_wc_code is 9855 or cpb_wc_code is 9875 or cpb_wc_code is 9889 then
-            give back yes
-        end
-        if cpb_wc_code >= 9866 and cpb_wc_code <= 9871 then
-            give back yes
-        end
-        if cpb_wc_code >= 9898 and cpb_wc_code <= 9899 then
-            give back yes
-        end
-        if cpb_wc_code >= 9917 and cpb_wc_code <= 9918 then
-            give back yes
-        end
-        if cpb_wc_code >= 9924 and cpb_wc_code <= 9925 then
-            give back yes
-        end
-        if cpb_wc_code is 9934 or cpb_wc_code is 9940 then
-            give back yes
-        end
-        if cpb_wc_code is 9962 then
-            give back yes
-        end
-        if cpb_wc_code >= 9970 and cpb_wc_code <= 9971 then
-            give back yes
-        end
-        if cpb_wc_code is 9973 or cpb_wc_code is 9978 or cpb_wc_code is 9981 then
-            give back yes
-        end
-        if cpb_wc_code is 9989 then
-            give back yes
-        end
-        if cpb_wc_code >= 9994 and cpb_wc_code <= 9995 then
-            give back yes
-        end
-        if cpb_wc_code is 10024 or cpb_wc_code is 10060 or cpb_wc_code is 10062 then
-            give back yes
-        end
-        if cpb_wc_code >= 10067 and cpb_wc_code <= 10069 then
-            give back yes
-        end
-        if cpb_wc_code is 10071 then
-            give back yes
-        end
-        if cpb_wc_code >= 10133 and cpb_wc_code <= 10135 then
-            give back yes
-        end
-        if cpb_wc_code is 10160 or cpb_wc_code is 10175 then
-            give back yes
-        end
-        if cpb_wc_code >= 11035 and cpb_wc_code <= 11036 then
-            give back yes
-        end
-        if cpb_wc_code is 11088 or cpb_wc_code is 11093 then
-            give back yes
-        end
-        if cpb_wc_code >= 11904 and cpb_wc_code <= 42182 then
-            give back yes
-        end
-        if cpb_wc_code >= 43360 and cpb_wc_code <= 43388 then
-            give back yes
-        end
-        if cpb_wc_code >= 44032 and cpb_wc_code <= 55203 then
-            give back yes
-        end
-        if cpb_wc_code >= 63744 and cpb_wc_code <= 64255 then
-            give back yes
-        end
-        if cpb_wc_code >= 65040 and cpb_wc_code <= 65049 then
-            give back yes
-        end
-        if cpb_wc_code >= 65072 and cpb_wc_code <= 65131 then
-            give back yes
-        end
-        if cpb_wc_code >= 65281 and cpb_wc_code <= 65376 then
-            give back yes
-        end
-        if cpb_wc_code >= 65504 and cpb_wc_code <= 65510 then
-            give back yes
-        end
-        if cpb_wc_code >= 94176 and cpb_wc_code <= 94193 then
-            give back yes
-        end
-        if cpb_wc_code >= 94208 and cpb_wc_code <= 101589 then
-            give back yes
-        end
-        if cpb_wc_code >= 101631 and cpb_wc_code <= 101640 then
-            give back yes
-        end
-        if cpb_wc_code >= 110576 and cpb_wc_code <= 110951 then
-            give back yes
-        end
-        if cpb_wc_code >= 110960 and cpb_wc_code <= 111355 then
-            give back yes
-        end
-        if cpb_wc_code >= 119552 and cpb_wc_code <= 119670 then
-            give back yes
-        end
-        if cpb_wc_code >= 126980 and cpb_wc_code <= 129784 then
-            give back yes
-        end
-        if cpb_wc_code >= 131072 and cpb_wc_code <= 262141 then
-            give back yes
-        end
-        give back no
-    end
-
-    to _glyph_width(cpb_gw_glyph)
-        set cpb_gw_code to _char_code(cpb_gw_glyph)
-        if cpb_gw_code < 0 then
-            give back 1
-        end
-        if cpb_gw_code < 32 or cpb_gw_code >= 127 and cpb_gw_code < 160 then
-            _fail("glyph must not contain control characters")
-        end
-        if _is_zero_width_code(cpb_gw_code) then
-            give back 0
-        end
-        if _is_wide_code(cpb_gw_code) then
-            give back 2
-        end
-        give back 1
     end
 
     to render_bar(cpb_rb_progress, cpb_rb_options)
@@ -1120,28 +1147,22 @@ module cli_progress_bar
         if cpb_sp_pos < 0 then
             set cpb_sp_pos to 0
         end
-        set cpb_sp_frame to cpb_sp_frames[cpb_sp_pos]
-        if not is_text(cpb_sp_frame) then
-            _fail("spinner frame must be text")
-        end
-        if length(cpb_sp_frame) < 1 then
-            _fail("spinner frame must not be empty")
-        end
-        _reject_controls(cpb_sp_frame, "spinner frame")
-        if cpb_sp_total <= MAX_EAGER_SPINNER_FRAMES then
-            set cpb_sp_validate_index to 0
-            while cpb_sp_validate_index < cpb_sp_total
-                set cpb_sp_frame_value to cpb_sp_frames[cpb_sp_validate_index]
-                if not is_text(cpb_sp_frame_value) then
-                    _fail("spinner frame must be text")
-                end
-                if length(cpb_sp_frame_value) < 1 then
-                    _fail("spinner frame must not be empty")
-                end
-                _reject_controls(cpb_sp_frame_value, "spinner frame")
-                set cpb_sp_validate_index to cpb_sp_validate_index + 1
+        // Validate every frame so malformed custom lists are rejected
+        // independently of the selected index. Work is bounded by
+        // MAX_SPINNER_FRAMES entries and MAX_TEXT_LENGTH characters per call.
+        set cpb_sp_validate_index to 0
+        while cpb_sp_validate_index < cpb_sp_total
+            set cpb_sp_frame_value to cpb_sp_frames[cpb_sp_validate_index]
+            if not is_text(cpb_sp_frame_value) then
+                _fail("spinner frame must be text")
             end
+            if length(cpb_sp_frame_value) < 1 then
+                _fail("spinner frame must not be empty")
+            end
+            _reject_controls(cpb_sp_frame_value, "spinner frame")
+            set cpb_sp_validate_index to cpb_sp_validate_index + 1
         end
+        set cpb_sp_frame to cpb_sp_frames[cpb_sp_pos]
         give back cpb_sp_frame
     end
 

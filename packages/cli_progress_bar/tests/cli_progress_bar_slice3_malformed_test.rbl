@@ -107,4 +107,25 @@ test "ratio-mode percentages handle clamp and rounding boundaries"
     expect P.format_percent(1.23456, {ratio: yes, decimals: 3}) to be "123.456%"
     expect P.format_percent(0.5, {ratio: yes, decimals: 20, clamp: yes}) to be "50.00000000000000000000%"
     expect P.format_percent(0 - 0.0, {ratio: yes, decimals: 2, clamp: yes}) to be "0.00%"
+    expect P.format_percent(1e308, {ratio: yes, clamp: yes}) to be "100%"
+    expect P.format_percent(0 - 1e308, {ratio: yes, clamp: yes}) to be "0%"
+    expect P.format_percent(1e308, {ratio: yes, clamp: yes, decimals: 2}) to be "100.00%"
+    expect P.format_percent(0 - 1e308, {ratio: yes, clamp: yes, decimals: 2}) to be "0.00%"
+
+    set cpbh4_pow_caught to no
+    try
+        P._pow10(1e308)
+    catch cpbh4_pow_problem
+        set cpbh4_pow_caught to yes
+    end
+    expect cpbh4_pow_caught to be yes
+    set cpbh4_pow_caught to no
+    try
+        P._pow10(0 - 1)
+    catch cpbh4_pow_problem
+        set cpbh4_pow_caught to yes
+    end
+    expect cpbh4_pow_caught to be yes
+    expect P._pow10(0) to be 1
+    expect P._pow10(20) to be 100000000000000000000
 end

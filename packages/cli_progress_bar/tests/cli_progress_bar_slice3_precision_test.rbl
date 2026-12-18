@@ -203,7 +203,7 @@ test "ratio scaling rejects the same oversized magnitudes as percent mode"
     set cpbp_overflows to [
         [1e307, {ratio: yes}],
         [1e308, {ratio: yes}],
-        [1e308, {ratio: yes, clamp: yes}],
+        [1e308, {ratio: yes, decimals: 20}],
         [1e287, {ratio: yes, decimals: 20}],
         [1e300, {decimals: 20}]
     ]
@@ -219,4 +219,6 @@ test "ratio scaling rejects the same oversized magnitudes as percent mode"
         expect cpbp_caught to be yes
         expect contains(cpbp_message, "cli_progress_bar:") to be yes
     end
+    expect P.format_percent(1e308, {ratio: yes, clamp: yes}) to be "100%"
+    expect P.format_percent(0 - 1e308, {ratio: yes, clamp: yes}) to be "0%"
 end

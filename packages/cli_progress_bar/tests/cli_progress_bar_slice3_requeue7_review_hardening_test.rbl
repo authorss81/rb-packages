@@ -105,7 +105,7 @@ test "control validation rejects oversized text on every public path"
     expect length(P.format_progress(1, 2, {label: ""})) > 0 to be yes
 end
 
-test "large spinner frame lists validate only the selected frame"
+test "large spinner frame lists validate every frame independent of selected index"
     import cli_progress_bar as P
 
     set cpb7_frames to []
@@ -118,16 +118,18 @@ test "large spinner frame lists validate only the selected frame"
         end
         set cpb7_index to cpb7_index + 1
     end
-    expect P.spinner_frame(0, cpb7_frames) to be "ok"
-    expect P.spinner_frame(99, cpb7_frames) to be "ok"
-
-    set cpb7_caught to no
-    try
-        P.spinner_frame(1, cpb7_frames)
-    catch error of Runtime failure
-        set cpb7_caught to yes
+    for each probe in [0, 1, 99]
+        set cpb7_caught to no
+        set cpb7_message to ""
+        try
+            P.spinner_frame(probe, cpb7_frames)
+        catch error of Runtime failure
+            set cpb7_caught to yes
+            set cpb7_message to failure.message
+        end
+        expect cpb7_caught to be yes
+        expect contains(cpb7_message, "cli_progress_bar:") to be yes
     end
-    expect cpb7_caught to be yes
 
     set cpb7_bad_selected to []
     set cpb7_index to 0
@@ -139,13 +141,15 @@ test "large spinner frame lists validate only the selected frame"
         end
         set cpb7_index to cpb7_index + 1
     end
-    set cpb7_caught to no
-    try
-        P.spinner_frame(5, cpb7_bad_selected)
-    catch error of Runtime failure
-        set cpb7_caught to yes
+    for each probe in [0, 5, 99]
+        set cpb7_caught to no
+        try
+            P.spinner_frame(probe, cpb7_bad_selected)
+        catch error of Runtime failure
+            set cpb7_caught to yes
+        end
+        expect cpb7_caught to be yes
     end
-    expect cpb7_caught to be yes
 
     // Small lists retain eager validation of every frame.
     set cpb7_caught to no

@@ -409,7 +409,6 @@ test "oversized magnitudes fail with package-prefixed errors"
     set cpbh_overflow_cases to [
         [1e308, {ratio: yes}],
         [1e308, {decimals: 20}],
-        [1e308, {ratio: yes, clamp: yes}],
         [1e300, {decimals: 20}]
     ]
     for each item in cpbh_overflow_cases
@@ -424,6 +423,8 @@ test "oversized magnitudes fail with package-prefixed errors"
         expect cpbh_caught to be yes
         expect contains(cpbh_message, "cli_progress_bar:") to be yes
     end
+    expect P.format_percent(1e308, {ratio: yes, clamp: yes}) to be "100%"
+    expect P.format_percent(0 - 1e308, {ratio: yes, clamp: yes}) to be "0%"
 end
 
 test "negative values that round to zero omit the minus sign"
