@@ -14,7 +14,7 @@ source = "https://github.com/xiph/flac"
 original_project = "Xiph.Org libFLAC; RFC 9639"
 original_license = "BSD-3-Clause"
 original_authors = ["Xiph.Org Foundation", "The FLAC authors"]
-port_notes = "Parses the FLAC frame header sync code, reserved bit, blocking strategy, block-size code, sample-rate code, channel assignment, sample-size code, optional block-size and sample-rate bytes, and the 1-7 byte UTF-8-coded frame or sample number up to 36 bits. Verifies the header CRC-8 (polynomial 0x07, initial value 0, no reflection, no final XOR) and exposes CRC-16 verification (polynomial 0x8005, initial value 0, no reflection, no final XOR) for a complete frame. Reserved block-size, sample-rate, channel, and sample-size codes are rejected. Reimplemented from scratch in pure Redblue."
+port_notes = "Parses the FLAC frame header sync code, reserved bit, blocking strategy, block-size code, sample-rate code, channel assignment, sample-size code, optional block-size and sample-rate bytes, and the 1-7 byte UTF-8-coded frame or sample number (31-bit fixed frame numbers, up to 36-bit variable-blocking sample numbers). Verifies the header CRC-8 (polynomial 0x07, initial value 0, no reflection, no final XOR) and exposes CRC-16 verification (polynomial 0x8005, initial value 0, no reflection, no final XOR) for a complete frame. Reserved and zero extended block-size, sample-rate, channel, and sample-size codes are rejected. Inputs are capped at 1 MiB and CRC updates use constant-time table lookups without per-byte bit loops. Reimplemented from scratch in pure Redblue."
 
 [package.metadata]
 domain = "media"

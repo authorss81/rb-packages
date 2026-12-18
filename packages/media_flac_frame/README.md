@@ -19,7 +19,7 @@ import media_flac_frame to F
 ```
 
 Every function accepts either a text value (encoded as UTF-8 bytes) or a list
-of byte values from `0` to `255`. Inputs are limited to 16,777,216 bytes.
+of byte values from `0` to `255`. Inputs are limited to 1,048,576 bytes.
 
 ## API
 
@@ -62,10 +62,12 @@ The successful record includes `ok`, `valid`, `sync_code`, `blocking_strategy`,
 Structured failures contain `ok: no`, `valid: no`, `error_code`, `code`,
 `error`, `reason`, and `message`. Error codes include `bad_type`, `too_large`,
 `bad_offset`, `bad_sync`, `reserved_bit`, `reserved_block_size`,
-`reserved_sample_rate`, `reserved_channel`, `reserved_sample_size`,
-`truncated_header`, `truncated_number`, `truncated_block_size`,
-`truncated_sample_rate`, `truncated_frame`, `invalid_utf8`, `overlong_utf8`,
-`bad_crc8`, and `bad_crc16`.
+`reserved_sample_rate`, `bad_sample_rate`, `reserved_channel`,
+`reserved_sample_size`, `truncated_header`, `truncated_number`,
+`truncated_block_size`, `truncated_sample_rate`, `truncated_frame`,
+`invalid_utf8`, `overlong_utf8`, `bad_crc8`, and `bad_crc16`. Boolean options
+must be explicitly `yes` or `no`; passing `nothing` as an option value is
+rejected with `bad_options`.
 
 ### `try_parse_frame_header(value, offset, options)`
 
@@ -77,8 +79,10 @@ instead of raising.
 Decode the FLAC UTF-8-coded number. `decode_utf8_number` returns the integer.
 `decode_utf8_number_at` returns a record with `value`, `next`, `size`, `start`,
 and `end_offset`. One-byte through seven-byte encodings are supported, covering
-the full 36-bit FLAC range. Continuation bytes, truncation, overlong encodings,
-and `0xFF` starts are rejected.
+the full 36-bit FLAC range for variable-blocking sample numbers. Fixed-blocking
+frame numbers are capped at 31 bits (`2147483647`) by the frame parser.
+Continuation bytes, truncation, overlong encodings, and `0xFF` starts are
+rejected.
 
 ```redblue
 expect F.decode_utf8_number([254, 191, 191, 191, 191, 191, 191]) to be 68719476735
@@ -102,7 +106,10 @@ Returns the inter-channel sample count for a block-size code.
 
 A record such as `{code: 7, block_size_minus_one: 4095}` is also accepted.
 Codes `6` and `7` require the stored `extra` value; reserving code `0` is an
-error.
+error. Records that combine multiple code or extra aliases are rejected as
+ambiguous rather than resolved by precedence. A record with only
+`{block_size: 4096}` is treated as the direct sample count and validated
+against the `1` to `65536` range.
 
 ### `crc8(value, offset, count)` and `crc16(value, offset, count)`
 
@@ -119,11 +126,16 @@ expect F.crc16("123456789") to be 65256
 ### `verify_frame_crc16(value, frame_size, offset)` and `validate_frame_crc16(...)`
 
 Verify the big-endian CRC-16 stored in the last two bytes of a complete frame.
-`verify_frame_crc16` returns a record with `ok`, `crc16_ok`, `stored_crc16`,
-`computed_crc16`, `frame_size`, `frame_start`, and `frame_end`.
-`validate_frame_crc16` returns `yes` or `no`. A corrupted header byte or frame
-body fails the check. `compute_frame_crc16` returns the computed CRC-16 over
-the frame excluding its final two bytes.
+The frame must begin with a structurally valid FLAC header (including valid
+sync, reserved bits/codes, header CRC-8, and enough room for the header plus
+its CRC-16); non-FLAC or two-byte inputs are rejected instead of being treated
+as empty-body false accepts. `verify_frame_crc16` returns a structured result
+with `ok`, `crc16_ok`, `stored_crc16`, `computed_crc16`, `frame_size`,
+`frame_start`, and `frame_end`, or a structured error with the same error
+codes used by the parser. `validate_frame_crc16` returns `yes` or `no` without
+throwing. `compute_frame_crc16` returns the computed CRC-16 over the frame
+excluding its final two bytes and raises on the same structural validation
+errors. A corrupted header byte or frame body fails verification.
 
 ## Header layout
 
@@ -147,7 +159,8 @@ the frame excluding its final two bytes.
 Sample-rate codes `0001`-`1011` map to the standard FLAC rates, `0000` means
 the rate comes from STREAMINFO, `1100` is an 8-bit value in kHz, `1101` is a
 16-bit value in Hz, `1110` is a 16-bit value in tens of Hz, and `1111` is
-reserved. Channel assignments `0000`-`0111` are independent channels minus one,
+reserved. Extended sample-rate codes `1100`-`1110` must not encode a zero rate.
+Channel assignments `0000`-`0111` are independent channels minus one,
 `1000`, `1001`, and `1010` are left/side, right/side, and mid/side stereo, and
 `1011`-`1111` are reserved. Sample-size codes `001`, `010`, `100`, `101`, `110`,
 and `111` map to 8, 12, 16, 20, 24, and 32 bits, `000` comes from STREAMINFO,
