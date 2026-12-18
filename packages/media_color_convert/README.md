@@ -168,6 +168,7 @@ rb test tests/media_color_convert_slice3_hardening2_test.rbl
 rb test tests/media_color_convert_slice3_final_test.rbl
 rb test tests/media_color_convert_slice3_hardening3_test.rbl
 rb test tests/media_color_convert_slice3_hardening4_test.rbl
+rb test tests/media_color_convert_slice3_resumed_test.rbl
 ```
 
 The nominal suite covers conversions, shorthand and prefixed hex parsing, hue
@@ -209,4 +210,10 @@ The 9 hardening4 tests add NUL/control-code hex rejection at every digit
 position, whole-float RGB list equivalence, null short-component precedence
 failures, malformed-extra tolerance, complete short-RGB precedence over
 conflicting HSL fields, near-black contrast bounds, and partial short-field to
-long-alias fallback behavior for the validators.
+long-alias fallback behavior for the validators. The 9 resumed-hardening tests
+add vertical-tab/form-feed/no-break-space/line-separator hex rejection across
+every digit position, signed-zero RGB normalization with near-integer
+fractional rejection, mixed record/list plus positional HSL arity failures,
+the HSL-record-versus-list distinction across hex output, luminance, and
+contrast, precedence of long RGB keys over short HSL keys, extra-argument
+validator failures, and one-digit shorthand/prefix rejection.
