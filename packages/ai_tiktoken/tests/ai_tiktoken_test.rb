@@ -234,11 +234,16 @@ test "duplicate and empty tokens keep the last mapping"
     expect T.encode_bpe("abc", merge_vocab, duplicate_merges, {split: no}) to be [3, 2]
 end
 
-test "large vocabularies and merge tables build without quadratic maps"
+test "large vocabularies and merge tables encode and decode through real lookups"
     import ai_tiktoken to T
     set size to 10000
     set vocab to []
     set merges to []
+    set b to 0
+    while b < 256
+        append("vocab", T.decode_bpe([b], nothing, {byte_level: no}))
+        set b to b + 1
+    end
     set i to 0
     while i < size
         append("vocab", "token" + to_text(i))
@@ -247,9 +252,16 @@ test "large vocabularies and merge tables build without quadratic maps"
         end
         set i to i + 1
     end
+    append("vocab", "hi")
+    append("merges", ["h", "i"])
+    set hi_id to length(vocab) - 1
     expect T.encode_bpe("", vocab, merges) to be []
     expect T.count_tokens("", vocab, merges) to be 0
-    expect T.decode_bpe([size - 1], vocab) to be "token" + to_text(size - 1)
+    expect T.encode_bpe("hi", vocab, merges) to be [hi_id]
+    expect T.count_tokens("hi", vocab, merges) to be 1
+    expect T.decode_bpe([hi_id], vocab) to be "hi"
+    expect T.decode_bpe(T.encode_bpe("hi", vocab, merges), vocab) to be "hi"
+    expect T.decode_bpe([256 + size - 1], vocab) to be "token" + to_text(size - 1)
 end
 
 test "split_pattern handles empty whitespace unicode and contraction edges"
@@ -519,6 +531,67 @@ test "oversized inputs are refused with a catchable error"
         set caught to yes
     end
     expect caught to be yes
+    set bad_encode to no
+    try
+        T.encode_bpe(body)
+    catch problem
+        set bad_encode to yes
+    end
+    expect bad_encode to be yes
+    set bad_decode_text to no
+    try
+        T.decode_bpe(body, nothing, {byte_level: no})
+    catch problem
+        set bad_decode_text to yes
+    end
+    expect bad_decode_text to be yes
+    set huge_tokens to []
+    set j to 0
+    while j < 250001
+        append("huge_tokens", 0)
+        set j to j + 1
+    end
+    set bad_decode_list to no
+    try
+        T.decode_bpe(huge_tokens, nothing, {byte_level: no})
+    catch problem
+        set bad_decode_list to yes
+    end
+    expect bad_decode_list to be yes
+    set bad_count_list to no
+    try
+        T.count_tokens(huge_tokens, nothing, [])
+    catch problem
+        set bad_count_list to yes
+    end
+    expect bad_count_list to be yes
+    set long_pattern to ""
+    set k to 0
+    while k < 1025
+        set long_pattern to long_pattern + "a"
+        set k to k + 1
+    end
+    set bad_pattern to no
+    try
+        T.split_pattern("aaa", long_pattern)
+    catch problem
+        set bad_pattern to yes
+    end
+    expect bad_pattern to be yes
+    set bad_encode_pattern to no
+    try
+        T.encode_bpe("a", nothing, [], {pattern: long_pattern})
+    catch problem
+        set bad_encode_pattern to yes
+    end
+    expect bad_encode_pattern to be yes
+    set bad_count_pattern to no
+    try
+        T.count_tokens([1], nothing, [], {pattern: long_pattern})
+    catch problem
+        set bad_count_pattern to yes
+    end
+    expect bad_count_pattern to be yes
     expect T.encode_bpe("hello") to be [104, 101, 108, 108, 111]
 end
 
@@ -544,10 +617,16 @@ test "stress long text round trips preserve content and counts"
     end
     set body to join(parts, "")
     set ids to T.encode_bpe(body)
-    expect length(ids) > 0 to be yes
+    expect length(ids) to be 5400
+    expect ids[0] to be 84
+    expect ids[length(ids) - 1] to be 32
     expect T.decode_bpe(ids) to be body
-    expect T.count_tokens(body) to be length(ids)
-    expect length(T.split_pattern(body)) > 0 to be yes
+    expect T.count_tokens(body) to be 5400
+    set pieces to T.split_pattern(body)
+    expect pieces[0] to be "The"
+    expect pieces[length(pieces) - 1] to be " "
+    expect join(pieces, "") to be body
+    expect length(pieces) > 100 to be yes
 end
 
 test "stress long merge chains apply iteratively"

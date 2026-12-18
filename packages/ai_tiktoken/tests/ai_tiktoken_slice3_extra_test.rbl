@@ -27,13 +27,32 @@ test "split_pattern rejects non-text non-record options"
     expect T.split_pattern("a b") to be ["a", " b"]
 end
 
-test "pattern lists ignore empty entries and all-empty lists split chars"
+test "pattern lists reject mixed empty alternatives and keep all-empty char split"
     import ai_tiktoken to T
-    expect T.split_pattern("abc", ["", "b"], {mode: "split"}) to be ["a", "c"]
+    set mixed_split to no
+    set mixed_match to no
+    set mixed_encode to no
+    try
+        T.split_pattern("abc", ["", "b"], {mode: "split"})
+    catch problem
+        set mixed_split to yes
+    end
+    try
+        T.split_pattern("abc", ["", "[0-9]+"], {mode: "match"})
+    catch problem
+        set mixed_match to yes
+    end
+    try
+        T.encode_bpe("a1b2", nothing, [], {pattern: ["", "[0-9]+"]})
+    catch problem
+        set mixed_encode to yes
+    end
+    expect mixed_split to be yes
+    expect mixed_match to be yes
+    expect mixed_encode to be yes
     expect T.split_pattern("abc", ["", ""], {mode: "split"}) to be ["a", "b", "c"]
     expect T.split_pattern("abc", [""], {mode: "match"}) to be ["a", "b", "c"]
     expect T.encode_bpe("ab", nothing, [], {pattern: ["", ""]}) to be [97, 98]
-    expect T.encode_bpe("a1b2", nothing, [], {pattern: ["", "[0-9]+"]}) to be [49, 50]
 end
 
 test "encode_bpe rejects non-text input and invalid options"

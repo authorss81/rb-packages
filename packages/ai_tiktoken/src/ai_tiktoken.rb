@@ -2,6 +2,14 @@ module ai_tiktoken
     constant DEFAULT_PATTERN to "'s|'t|'re|'ve|'m|'ll|'d| ?\\pL+| ?\\pN+| ?[^\\s\\pL\\pN]+|\\s+(?!\\S)|\\s+"
     constant BASE_PATTERN to "'s|'t|'re|'ve|'m|'ll|'d| ?\\pL+| ?\\pN+| ?[^\\s\\pL\\pN]+|\\s+"
     constant MAX_INPUT_LENGTH to 1000000
+    constant MAX_INPUT_BYTES to 4000000
+    constant MAX_DECODE_BYTES to 4000000
+    constant MAX_PIECE_SYMBOLS to 4000000
+    constant MAX_TOKENS to 250000
+    constant MAX_PATTERN_LENGTH to 1024
+    constant MAX_QUANTIFIER to 10000
+    constant MAX_ZERO_WIDTH_SKIPS to 1024
+    constant MAX_SAFE_ID to 9007199254740991
     constant BYTE_UNICODE to "\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107\u0108\u0109\u010a\u010b\u010c\u010d\u010e\u010f\u0110\u0111\u0112\u0113\u0114\u0115\u0116\u0117\u0118\u0119\u011a\u011b\u011c\u011d\u011e\u011f\u0120!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u0121\u0122\u0123\u0124\u0125\u0126\u0127\u0128\u0129\u012a\u012b\u012c\u012d\u012e\u012f\u0130\u0131\u0132\u0133\u0134\u0135\u0136\u0137\u0138\u0139\u013a\u013b\u013c\u013d\u013e\u013f\u0140\u0141\u0142\u00a1\u00a2\u00a3\u00a4\u00a5\u00a6\u00a7\u00a8\u00a9\u00aa\u00ab\u00ac\u0143\u00ae\u00af\u00b0\u00b1\u00b2\u00b3\u00b4\u00b5\u00b6\u00b7\u00b8\u00b9\u00ba\u00bb\u00bc\u00bd\u00be\u00bf\u00c0\u00c1\u00c2\u00c3\u00c4\u00c5\u00c6\u00c7\u00c8\u00c9\u00ca\u00cb\u00cc\u00cd\u00ce\u00cf\u00d0\u00d1\u00d2\u00d3\u00d4\u00d5\u00d6\u00d7\u00d8\u00d9\u00da\u00db\u00dc\u00dd\u00de\u00df\u00e0\u00e1\u00e2\u00e3\u00e4\u00e5\u00e6\u00e7\u00e8\u00e9\u00ea\u00eb\u00ec\u00ed\u00ee\u00ef\u00f0\u00f1\u00f2\u00f3\u00f4\u00f5\u00f6\u00f7\u00f8\u00f9\u00fa\u00fb\u00fc\u00fd\u00fe\u00ff"
 
     to _tk_map_entry(key, value)
@@ -58,7 +66,9 @@ module ai_tiktoken
 
     to _tk_fail(reason)
         assert(no, "ai_tiktoken: " + reason)
-        give back nothing
+        // Defense in depth: still raise even if assertions are disabled.
+        set tk_fail_dead to []
+        give back tk_fail_dead[length(tk_fail_dead) + 1]
     end
 
     to _tk_text(value, label)
@@ -110,16 +120,38 @@ module ai_tiktoken
         if options is nothing then
             give back nothing
         end
-        if is_record(options) then
-            give back options
-        end
-        if allow_text then
-            if is_text(options) then
+        if is_text(options) then
+            if allow_text then
                 give back options
             end
+            _tk_fail(label + " must be a record of options or nothing")
         end
-        _tk_fail(label + " must be a record of options or nothing")
-        give back nothing
+        if not is_record(options) then
+            _tk_fail(label + " must be a record of options or nothing")
+        end
+        set tk_oc_allowed to ["pattern", "split_pattern", "token_pattern", "mode", "by", "split", "pre_tokenize", "byte_level", "bytes"]
+        for each tk_oc_key in keys(options)
+            if not is_text(tk_oc_key) then
+                _tk_fail(label + " keys must be text")
+            end
+            if not _tk_contains_value(tk_oc_allowed, tk_oc_key) then
+                _tk_fail("unknown option: " + tk_oc_key)
+            end
+        end
+        give back options
+    end
+
+    to _tk_id_value(value, label)
+        if is_text(value) then
+            if not _tk_is_numeric_text(value) then
+                _tk_fail(label + " must be a whole number")
+            end
+        end
+        set tk_iv to _tk_non_negative(value, label)
+        if tk_iv > MAX_SAFE_ID then
+            _tk_fail(label + " exceeds the safe integer range")
+        end
+        give back tk_iv
     end
 
     to _tk_check_input_size(value, label)
@@ -204,18 +236,18 @@ module ai_tiktoken
     to _tk_vocab_item_id(item, fallback)
         if is_list(item) then
             if length(item) >= 2 then
-                give back _tk_non_negative(item[1], "vocabulary entry id")
+                give back _tk_id_value(item[1], "vocabulary entry id")
             end
         end
         if is_record(item) then
             if "id" is in keys(item) then
-                give back _tk_non_negative(collections.field(item, "id"), "vocabulary entry id")
+                give back _tk_id_value(collections.field(item, "id"), "vocabulary entry id")
             end
             if "index" is in keys(item) then
-                give back _tk_non_negative(collections.field(item, "index"), "vocabulary entry id")
+                give back _tk_id_value(collections.field(item, "index"), "vocabulary entry id")
             end
         end
-        give back _tk_non_negative(fallback, "vocabulary entry id")
+        give back _tk_id_value(fallback, "vocabulary entry id")
     end
 
     to _tk_looks_byte_level(vocab)
@@ -286,9 +318,20 @@ module ai_tiktoken
         if not is_text(value) then
             give back no
         end
+        if length(value) is 0 then
+            give back no
+        end
+        set tk_int_i to 0
+        while tk_int_i < length(value)
+            set tk_int_ch to text.slice(value, tk_int_i, 1)
+            if text.index_of("0123456789", tk_int_ch) is nothing then
+                give back no
+            end
+            set tk_int_i to tk_int_i + 1
+        end
         try
             set tk_int_number to to_number(value)
-            if tk_int_number % 1 is 0 then
+            if tk_int_number % 1 is 0 and tk_int_number <= MAX_SAFE_ID then
                 give back yes
             end
         catch problem
@@ -340,7 +383,7 @@ module ai_tiktoken
         set tk_vf_values to values(vocab)
         if _tk_all_numbers(tk_vf_values) then
             for each tk_vf_key in tk_vf_keys
-                set tk_vf_id to _tk_non_negative(collections.field(vocab, tk_vf_key), "vocabulary id")
+                set tk_vf_id to _tk_id_value(collections.field(vocab, tk_vf_key), "vocabulary id")
                 append("tk_vf_parts", _tk_map_entry(tk_vf_key, tk_vf_id))
             end
             give back _tk_map_from_entries(tk_vf_parts)
@@ -348,21 +391,21 @@ module ai_tiktoken
         if _tk_all_text(tk_vf_values) then
             if _tk_all_ids(tk_vf_keys) then
                 for each tk_vf_key in tk_vf_keys
-                    set tk_vf_id to _tk_non_negative(tk_vf_key, "vocabulary id")
+                    set tk_vf_id to _tk_id_value(tk_vf_key, "vocabulary id")
                     set tk_vf_token to _tk_text(collections.field(vocab, tk_vf_key), "vocabulary token")
                     append("tk_vf_parts", _tk_map_entry(tk_vf_token, tk_vf_id))
                 end
                 give back _tk_map_from_entries(tk_vf_parts)
             end
             for each tk_vf_key in tk_vf_keys
-                set tk_vf_id to _tk_non_negative(collections.field(vocab, tk_vf_key), "vocabulary id")
+                set tk_vf_id to _tk_id_value(collections.field(vocab, tk_vf_key), "vocabulary id")
                 append("tk_vf_parts", _tk_map_entry(tk_vf_key, tk_vf_id))
             end
             give back _tk_map_from_entries(tk_vf_parts)
         end
         if _tk_all_ids(tk_vf_values) then
             for each tk_vf_key in tk_vf_keys
-                set tk_vf_id to _tk_non_negative(collections.field(vocab, tk_vf_key), "vocabulary id")
+                set tk_vf_id to _tk_id_value(collections.field(vocab, tk_vf_key), "vocabulary id")
                 append("tk_vf_parts", _tk_map_entry(tk_vf_key, tk_vf_id))
             end
             give back _tk_map_from_entries(tk_vf_parts)
@@ -397,7 +440,7 @@ module ai_tiktoken
         set tk_vr_values to values(vocab)
         if _tk_all_numbers(tk_vr_values) then
             for each tk_vr_key in tk_vr_keys
-                set tk_vr_id to _tk_non_negative(collections.field(vocab, tk_vr_key), "vocabulary id")
+                set tk_vr_id to _tk_id_value(collections.field(vocab, tk_vr_key), "vocabulary id")
                 append("tk_vr_parts", _tk_map_entry(to_text(tk_vr_id), tk_vr_key))
             end
             give back _tk_map_from_entries(tk_vr_parts)
@@ -405,21 +448,21 @@ module ai_tiktoken
         if _tk_all_text(tk_vr_values) then
             if _tk_all_ids(tk_vr_keys) then
                 for each tk_vr_key in tk_vr_keys
-                    set tk_vr_id to _tk_non_negative(tk_vr_key, "vocabulary id")
+                    set tk_vr_id to _tk_id_value(tk_vr_key, "vocabulary id")
                     set tk_vr_token to _tk_text(collections.field(vocab, tk_vr_key), "vocabulary token")
                     append("tk_vr_parts", _tk_map_entry(to_text(tk_vr_id), tk_vr_token))
                 end
                 give back _tk_map_from_entries(tk_vr_parts)
             end
             for each tk_vr_key in tk_vr_keys
-                set tk_vr_id to _tk_non_negative(collections.field(vocab, tk_vr_key), "vocabulary id")
+                set tk_vr_id to _tk_id_value(collections.field(vocab, tk_vr_key), "vocabulary id")
                 append("tk_vr_parts", _tk_map_entry(to_text(tk_vr_id), tk_vr_key))
             end
             give back _tk_map_from_entries(tk_vr_parts)
         end
         if _tk_all_ids(tk_vr_values) then
             for each tk_vr_key in tk_vr_keys
-                set tk_vr_id to _tk_non_negative(collections.field(vocab, tk_vr_key), "vocabulary id")
+                set tk_vr_id to _tk_id_value(collections.field(vocab, tk_vr_key), "vocabulary id")
                 append("tk_vr_parts", _tk_map_entry(to_text(tk_vr_id), tk_vr_key))
             end
             give back _tk_map_from_entries(tk_vr_parts)
@@ -464,7 +507,7 @@ module ai_tiktoken
         end
         if is_record(merges) then
             for each tk_mr_key in keys(merges)
-                set tk_mr_rank to _tk_non_negative(collections.field(merges, tk_mr_key), "merge rank")
+                set tk_mr_rank to _tk_id_value(collections.field(merges, tk_mr_key), "merge rank")
                 set tk_mr_key_parts to _tk_split_merge_text(tk_mr_key)
                 if length(tk_mr_key_parts) < 2 then
                     _tk_fail("merge pair key must contain two tokens")
@@ -622,7 +665,14 @@ module ai_tiktoken
         if tk_wp_hit is no then
             give back no
         end
-        set tk_wp_probes to ["a", "1", "_", "!", "中", "😀"]
+        set tk_wp_probes to ["a", "1", "_", "!", "中", "😀", "☃", "é", "ab", "a1", "abc123", "hello", "!?", "a_b", "x-y"]
+        set tk_wp_code to 0
+        while tk_wp_code <= 127
+            if tk_wp_code is not 9 and tk_wp_code is not 10 and tk_wp_code is not 11 and tk_wp_code is not 12 and tk_wp_code is not 13 and tk_wp_code is not 32 then
+                append("tk_wp_probes", bytes.text([tk_wp_code]))
+            end
+            set tk_wp_code to tk_wp_code + 1
+        end
         for each tk_wp_probe in tk_wp_probes
             set tk_wp_match to regex.match(tk_wp_probe, pattern)
             if tk_wp_match is not nothing then
@@ -706,56 +756,48 @@ module ai_tiktoken
         give back "match"
     end
 
-    to _tk_marker_for(value)
-        set tk_mf_ch to "\u0000"
-        set tk_mf_longest to 0
-        set tk_mf_run to 0
-        set tk_mf_i to 0
-        set tk_mf_len to length(value)
-        while tk_mf_i < tk_mf_len
-            if text.slice(value, tk_mf_i, 1) is tk_mf_ch then
-                set tk_mf_run to tk_mf_run + 1
-            else
-                if tk_mf_run > tk_mf_longest then
-                    set tk_mf_longest to tk_mf_run
-                end
-                set tk_mf_run to 0
-            end
-            set tk_mf_i to tk_mf_i + 1
+    to _tk_limit_tokens(items, label)
+        if length(items) > MAX_TOKENS then
+            _tk_fail(label + " exceeds the maximum token budget of " + to_text(MAX_TOKENS))
         end
-        if tk_mf_run > tk_mf_longest then
-            set tk_mf_longest to tk_mf_run
-        end
-        set tk_mf_n to tk_mf_longest + 1
-        set tk_mf_out to ""
-        while tk_mf_n > 0
-            set tk_mf_out to tk_mf_out + tk_mf_ch
-            set tk_mf_n to tk_mf_n - 1
-        end
-        give back tk_mf_out
+        give back items
     end
 
     to _tk_find_matches(value, pattern)
         if length(value) is 0 then
             give back []
         end
-        set tk_fm_marker to _tk_marker_for(value)
-        set tk_fm_start to tk_fm_marker + "\u0001"
-        set tk_fm_end to tk_fm_marker + "\u0002"
-        set tk_fm_replaced to regex.replace(value, pattern, tk_fm_start + "$0" + tk_fm_end)
-        set tk_fm_segments to text.split(tk_fm_replaced, tk_fm_start)
         set tk_fm_out to []
-        set tk_fm_i to 1
-        while tk_fm_i < length(tk_fm_segments)
-            set tk_fm_segment to tk_fm_segments[tk_fm_i]
-            set tk_fm_end_pos to text.index_of(tk_fm_segment, tk_fm_end)
-            if tk_fm_end_pos is not nothing then
-                set tk_fm_match to text.slice(tk_fm_segment, 0, tk_fm_end_pos)
-                if length(tk_fm_match) > 0 then
-                    append("tk_fm_out", tk_fm_match)
-                end
+        set tk_fm_pos to 0
+        set tk_fm_total to length(value)
+        set tk_fm_steps to 0
+        set tk_fm_zero_steps to 0
+        while tk_fm_pos < tk_fm_total
+            set tk_fm_steps to tk_fm_steps + 1
+            if tk_fm_steps > MAX_TOKENS then
+                _tk_fail("pattern exceeded the maximum match scan budget")
             end
-            set tk_fm_i to tk_fm_i + 1
+            set tk_fm_rest to text.slice(value, tk_fm_pos, tk_fm_total - tk_fm_pos)
+            set tk_fm_match to regex.match(tk_fm_rest, pattern)
+            if tk_fm_match is nothing then
+                break
+            end
+            set tk_fm_start to tk_fm_match.start
+            set tk_fm_len to length(tk_fm_match.text)
+            if tk_fm_len > 0 then
+                append("tk_fm_out", tk_fm_match.text)
+                if length(tk_fm_out) > MAX_TOKENS then
+                    _tk_fail("pattern exceeded the maximum token budget of " + to_text(MAX_TOKENS))
+                end
+                set tk_fm_pos to tk_fm_pos + tk_fm_start + tk_fm_len
+            else
+                // Skip zero-width matches deterministically without looping forever.
+                set tk_fm_zero_steps to tk_fm_zero_steps + 1
+                if tk_fm_zero_steps > MAX_ZERO_WIDTH_SKIPS then
+                    _tk_fail("pattern exceeded the maximum zero-width match budget")
+                end
+                set tk_fm_pos to tk_fm_pos + tk_fm_start + 1
+            end
         end
         give back tk_fm_out
     end
@@ -1042,12 +1084,135 @@ module ai_tiktoken
         give back tk_gm_out
     end
 
+    to _tk_pattern_is_nested(pattern)
+        set tk_pn_stack to nothing
+        set tk_pn_in_class to no
+        set tk_pn_escaped to no
+        set tk_pn_last_quant to no
+        set tk_pn_i to 0
+        set tk_pn_len to length(pattern)
+        while tk_pn_i < tk_pn_len
+            set tk_pn_ch to text.slice(pattern, tk_pn_i, 1)
+            set tk_pn_next_quant to no
+            if tk_pn_i + 1 < tk_pn_len then
+                set tk_pn_nxt to text.slice(pattern, tk_pn_i + 1, 1)
+                if tk_pn_nxt is "+" or tk_pn_nxt is "*" or tk_pn_nxt is "{" or tk_pn_nxt is "?" then
+                    set tk_pn_next_quant to yes
+                end
+            end
+            if tk_pn_escaped is yes then
+                set tk_pn_escaped to no
+                set tk_pn_last_quant to no
+            else if tk_pn_in_class is yes then
+                if tk_pn_ch is "]" then
+                    set tk_pn_in_class to no
+                end
+                set tk_pn_last_quant to no
+            else if tk_pn_ch is "\\" then
+                set tk_pn_escaped to yes
+                set tk_pn_last_quant to no
+            else if tk_pn_ch is "[" then
+                set tk_pn_in_class to yes
+                set tk_pn_last_quant to no
+            else if tk_pn_ch is "(" then
+                set tk_pn_stack to {value: no, next: tk_pn_stack}
+                set tk_pn_last_quant to no
+            else if tk_pn_ch is ")" then
+                set tk_pn_inner to no
+                if tk_pn_stack is not nothing then
+                    set tk_pn_inner to tk_pn_stack.value
+                    set tk_pn_stack to tk_pn_stack.next
+                end
+                if tk_pn_inner is yes and tk_pn_next_quant is yes then
+                    give back yes
+                end
+                if tk_pn_inner is yes and tk_pn_stack is not nothing then
+                    set tk_pn_stack to {value: yes, next: tk_pn_stack.next}
+                end
+                set tk_pn_last_quant to no
+            else if tk_pn_ch is "+" or tk_pn_ch is "*" then
+                if tk_pn_last_quant is yes then
+                    give back yes
+                end
+                if tk_pn_stack is not nothing then
+                    set tk_pn_stack to {value: yes, next: tk_pn_stack.next}
+                end
+                set tk_pn_last_quant to yes
+            else if tk_pn_ch is "{" then
+                set tk_pn_j to tk_pn_i + 1
+                set tk_pn_valid to no
+                set tk_pn_qdigits to ""
+                while tk_pn_j < tk_pn_len
+                    set tk_pn_cj to text.slice(pattern, tk_pn_j, 1)
+                    if tk_pn_cj is "}" then
+                        set tk_pn_valid to yes
+                        break
+                    end
+                    if text.index_of("0123456789", tk_pn_cj) is not nothing then
+                        set tk_pn_qdigits to tk_pn_qdigits + tk_pn_cj
+                    else if tk_pn_cj is not "," then
+                        break
+                    end
+                    set tk_pn_j to tk_pn_j + 1
+                end
+                if tk_pn_valid is yes then
+                    if length(tk_pn_qdigits) > 0 then
+                        if to_number(tk_pn_qdigits) > MAX_QUANTIFIER then
+                            give back yes
+                        end
+                    end
+                    if tk_pn_last_quant is yes then
+                        give back yes
+                    end
+                    if tk_pn_j + 1 < tk_pn_len then
+                        set tk_pn_after to text.slice(pattern, tk_pn_j + 1, 1)
+                        if tk_pn_after is "+" or tk_pn_after is "*" or tk_pn_after is "?" then
+                            give back yes
+                        end
+                    end
+                    if tk_pn_stack is not nothing then
+                        set tk_pn_stack to {value: yes, next: tk_pn_stack.next}
+                    end
+                    set tk_pn_last_quant to yes
+                    set tk_pn_i to tk_pn_j
+                else
+                    set tk_pn_last_quant to no
+                end
+            else if tk_pn_ch is "?" then
+                set tk_pn_prev to ""
+                if tk_pn_i > 0 then
+                    set tk_pn_prev to text.slice(pattern, tk_pn_i - 1, 1)
+                end
+                if tk_pn_prev is "(" then
+                    set tk_pn_last_quant to no
+                else if tk_pn_last_quant is yes then
+                    set tk_pn_last_quant to no
+                else
+                    if tk_pn_stack is not nothing then
+                        set tk_pn_stack to {value: yes, next: tk_pn_stack.next}
+                    end
+                    set tk_pn_last_quant to yes
+                end
+            else
+                set tk_pn_last_quant to no
+            end
+            set tk_pn_i to tk_pn_i + 1
+        end
+        give back no
+    end
+
     to _tk_validate_pattern(pattern)
         if pattern is "" then
             give back nothing
         end
+        if length(pattern) > MAX_PATTERN_LENGTH then
+            _tk_fail("split pattern exceeds the maximum length of " + to_text(MAX_PATTERN_LENGTH))
+        end
         if pattern is DEFAULT_PATTERN or pattern is BASE_PATTERN then
             give back nothing
+        end
+        if _tk_pattern_is_nested(pattern) is yes then
+            _tk_fail("split pattern is too complex (nested or excessive quantifiers)")
         end
         try
             regex.match("", pattern)
@@ -1055,6 +1220,26 @@ module ai_tiktoken
             _tk_fail("invalid split pattern")
         end
         give back nothing
+    end
+
+    to _tk_join_pattern_list(patterns, label)
+        set tk_jp_parts to []
+        set tk_jp_empty to 0
+        for each tk_jp_item in patterns
+            set tk_jp_text to _tk_text(tk_jp_item, label)
+            if length(tk_jp_text) is 0 then
+                set tk_jp_empty to tk_jp_empty + 1
+            else
+                append("tk_jp_parts", "(?:" + tk_jp_text + ")")
+            end
+        end
+        if tk_jp_empty is length(patterns) then
+            give back ""
+        end
+        if tk_jp_empty > 0 then
+            _tk_fail(label + " must not mix empty alternatives with non-empty patterns")
+        end
+        give back join(tk_jp_parts, "|")
     end
 
     to split_pattern(value, pattern, options)
@@ -1077,18 +1262,7 @@ module ai_tiktoken
             end
         end
         if is_list(tk_sp_pattern) then
-            set tk_sp_parts to []
-            for each tk_sp_part in tk_sp_pattern
-                set tk_sp_part_text to _tk_text(tk_sp_part, "split pattern")
-                if length(tk_sp_part_text) > 0 then
-                    append("tk_sp_parts", tk_sp_part_text)
-                end
-            end
-            if length(tk_sp_parts) is 0 then
-                set tk_sp_pattern to ""
-            else
-                set tk_sp_pattern to join(tk_sp_parts, "|")
-            end
+            set tk_sp_pattern to _tk_join_pattern_list(tk_sp_pattern, "split pattern")
         end
         if not is_text(tk_sp_pattern) then
             _tk_fail("split pattern must be text, a list of text, or nothing")
@@ -1097,23 +1271,27 @@ module ai_tiktoken
         if tk_sp_pattern is DEFAULT_PATTERN or tk_sp_pattern is BASE_PATTERN then
             set tk_sp_is_default to yes
         end
-        set tk_sp_mode to _tk_mode(options, tk_sp_pattern)
         if tk_sp_is_default is no and tk_sp_pattern is not "" then
             _tk_validate_pattern(tk_sp_pattern)
         end
+        set tk_sp_mode to _tk_mode(options, tk_sp_pattern)
         if tk_sp_pattern is "" then
-            give back _tk_chars(tk_sp_text)
+            give back _tk_limit_tokens(_tk_chars(tk_sp_text), "split_pattern result")
         end
         if tk_sp_is_default then
             if tk_sp_mode is "split" then
-                give back _tk_trim_edges(regex.split(tk_sp_text, BASE_PATTERN))
+                set tk_sp_split_result to regex.split(tk_sp_text, BASE_PATTERN)
+                _tk_limit_tokens(tk_sp_split_result, "split_pattern result")
+                give back _tk_trim_edges(tk_sp_split_result)
             end
-            give back _tk_gpt2_matches(tk_sp_text)
+            give back _tk_limit_tokens(_tk_gpt2_matches(tk_sp_text), "split_pattern result")
         end
         if tk_sp_mode is "split" then
-            give back _tk_trim_edges(regex.split(tk_sp_text, tk_sp_pattern))
+            set tk_sp_split_result to regex.split(tk_sp_text, tk_sp_pattern)
+            _tk_limit_tokens(tk_sp_split_result, "split_pattern result")
+            give back _tk_trim_edges(tk_sp_split_result)
         end
-        give back _tk_find_matches(tk_sp_text, tk_sp_pattern)
+        give back _tk_limit_tokens(_tk_find_matches(tk_sp_text, tk_sp_pattern), "split_pattern result")
     end
 
     to _tk_options_pattern(options)
@@ -1132,17 +1310,7 @@ module ai_tiktoken
                         give back tk_op_value
                     end
                     if is_list(tk_op_value) then
-                        set tk_op_parts to []
-                        for each tk_op_part in tk_op_value
-                            set tk_op_part_text to _tk_text(tk_op_part, tk_op_name + " entry")
-                            if length(tk_op_part_text) > 0 then
-                                append("tk_op_parts", tk_op_part_text)
-                            end
-                        end
-                        if length(tk_op_parts) is 0 then
-                            give back ""
-                        end
-                        give back join(tk_op_parts, "|")
+                        give back _tk_join_pattern_list(tk_op_value, tk_op_name)
                     end
                     _tk_fail(tk_op_name + " must be text, a list of text, or nothing")
                 end
@@ -1182,24 +1350,25 @@ module ai_tiktoken
     end
 
     to _tk_pieces(value, options)
-        if not _tk_should_split(options) then
+        set tk_pc_split to _tk_should_split(options)
+        set tk_pc_pattern to _tk_options_pattern(options)
+        _tk_validate_pattern(tk_pc_pattern)
+        if tk_pc_split is not yes then
             if value is "" then
                 give back []
             end
             give back [value]
         end
-        set tk_pc_pattern to _tk_options_pattern(options)
         if value is "" then
-            _tk_validate_pattern(tk_pc_pattern)
             give back []
         end
         if tk_pc_pattern is "" then
-            give back _tk_chars(value)
+            give back _tk_limit_tokens(_tk_chars(value), "token pieces")
         end
         if tk_pc_pattern is DEFAULT_PATTERN or tk_pc_pattern is BASE_PATTERN then
-            give back _tk_gpt2_matches(value)
+            give back _tk_limit_tokens(_tk_gpt2_matches(value), "token pieces")
         end
-        give back _tk_find_matches(value, tk_pc_pattern)
+        give back _tk_limit_tokens(_tk_find_matches(value, tk_pc_pattern), "token pieces")
     end
 
     to _tk_piece_symbols(piece, byte_level)
@@ -1403,7 +1572,7 @@ module ai_tiktoken
             if tk_ep_id is nothing then
                 _tk_fail("token not in vocabulary: " + tk_ep_symbol)
             end
-            append("tk_ep_ids", _tk_non_negative(tk_ep_id, "vocabulary id"))
+            append("tk_ep_ids", _tk_id_value(tk_ep_id, "vocabulary id"))
         end
         give back tk_ep_ids
     end
@@ -1419,6 +1588,9 @@ module ai_tiktoken
         for each tk_en_piece in tk_en_pieces
             for each tk_en_id in _tk_encode_piece(tk_en_piece, tk_en_forward, tk_en_ranks, tk_en_byte_level)
                 append("tk_en_ids", tk_en_id)
+                if length(tk_en_ids) > MAX_TOKENS then
+                    _tk_fail("encode_bpe exceeded the maximum token budget of " + to_text(MAX_TOKENS))
+                end
             end
         end
         give back tk_en_ids
@@ -1426,9 +1598,15 @@ module ai_tiktoken
 
     to _tk_token_list(tokens)
         if is_list(tokens) then
+            if length(tokens) > MAX_TOKENS then
+                _tk_fail("token list exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+            end
             give back tokens
         end
         if is_text(tokens) then
+            if length(tokens) > MAX_INPUT_LENGTH then
+                _tk_fail("token text exceeds the maximum length of " + to_text(MAX_INPUT_LENGTH))
+            end
             give back [tokens]
         end
         _tk_fail("tokens must be a list or text")
@@ -1537,7 +1715,7 @@ module ai_tiktoken
         for each tk_de_token in _tk_token_list(tokens)
             set tk_de_text to nothing
             if is_number(tk_de_token) then
-                set tk_de_id to _tk_non_negative(tk_de_token, "token id")
+                set tk_de_id to _tk_id_value(tk_de_token, "token id")
                 set tk_de_text to _tk_lookup(tk_de_reverse, to_text(tk_de_id))
                 if tk_de_text is nothing then
                     _tk_fail("unknown token id: " + to_text(tk_de_id))
@@ -1575,7 +1753,7 @@ module ai_tiktoken
         for each tk_cc_token in tokens
             set tk_cc_text to nothing
             if is_number(tk_cc_token) then
-                set tk_cc_id to _tk_non_negative(tk_cc_token, "token id")
+                set tk_cc_id to _tk_id_value(tk_cc_token, "token id")
                 set tk_cc_text to _tk_lookup(reverse, to_text(tk_cc_id))
                 if tk_cc_text is nothing then
                     _tk_fail("unknown token id: " + to_text(tk_cc_id))
@@ -1601,9 +1779,17 @@ module ai_tiktoken
     to count_tokens(value, vocab, merges, options)
         _tk_options_check(options, "count_tokens options", no)
         if is_list(value) then
+            if length(value) > MAX_TOKENS then
+                _tk_fail("token list exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+            end
             set tk_ct_reverse to _tk_vocab_reverse(vocab)
             _tk_merge_ranks(merges)
             set tk_ct_byte_level to _tk_byte_level(options, vocab)
+            _tk_should_split(options)
+            set tk_ct_pattern to _tk_options_pattern(options)
+            if tk_ct_pattern is not "" then
+                _tk_validate_pattern(tk_ct_pattern)
+            end
             _tk_count_check_tokens(value, tk_ct_reverse, tk_ct_byte_level)
             give back length(value)
         end
