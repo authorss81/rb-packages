@@ -80,12 +80,12 @@ Returns a fresh empty hasher. Use it to reuse a state variable after a digest.
 ### `blake3_zeroize(state)`
 
 Returns a zeroed marker record with an empty buffer, an empty chaining-value
-stack, zero counters, and zero key words. Redblue values do not have object
-destructors, so explicit zeroization is available through this function and
-`blake3_reset`; call one of them before discarding a state that processed
-sensitive material. A zeroized marker is deliberately rejected by
-`blake3_update`, `blake3_finalize`, `blake3_xof`, `blake3_reset`, and
-`blake3_zeroize` instead of being silently reused.
+stack, zero counters, and zero key words. Redblue values are immutable, so this
+function cannot mutate or invalidate the source record: callers must replace
+their state reference with the returned marker and discard the original (which
+remains readable/finalizable if retained). A zeroized marker is deliberately
+rejected by `blake3_update`, `blake3_finalize`, `blake3_xof`, `blake3_xof_result`,
+`blake3_reset`, and `blake3_zeroize` instead of being silently reused.
 
 ## Errors
 
@@ -103,7 +103,10 @@ instead of panicking or producing partial output:
 
 The non-throwing companion `blake3_xof_result(state_or_data, output_length,
 seek)` returns either `{ok: yes, kind: "ok", detail: "", bytes: [...]}` or
-`{ok: no, kind: "<error kind>", detail: "<message>", bytes: []}`.
+`{ok: no, kind: "<error kind>", detail: "<message>", bytes: []}`. It maps
+length/seek failures, malformed or missing-key states (`invalid_state`), and
+malformed data (`invalid_data` / `invalid_byte`) into typed failures instead of
+throwing.
 
 ## Bounds
 

@@ -17,7 +17,7 @@ module crypto_blake3
     set B3_IV to [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
     set B3_POW2 to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
     set B3_MSG_SCHEDULE to [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8], [3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1], [10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6], [12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4], [9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7], [11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13]]
-    set _b3_xor4_cache to []
+    set B3_XOR4_TABLE to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 5, 4, 7, 6, 1, 0, 3, 2, 13, 12, 15, 14, 9, 8, 11, 10, 6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2, 14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 
     to _b3_fail(kind, detail)
         assert(no, "crypto_blake3: " + kind + ": " + detail)
@@ -45,24 +45,32 @@ module crypto_blake3
         give back yes
     end
 
-    to _b3_to_bytes(value, label)
+    to _b3_to_bytes_result(value, label)
         if is_text(value) then
-            give back bytes.from_text(value)
+            give back _b3_ok(bytes.from_text(value))
         end
         if not is_list(value) then
-            _b3_fail("invalid_data", label + " must be text or a list of byte values")
+            give back _b3_err("invalid_data", label + " must be text or a list of byte values")
         end
-        set b3_tb_out to []
-        set b3_tb_index to 0
-        while b3_tb_index < length(value)
-            set b3_tb_item to value[b3_tb_index]
-            if not _b3_is_byte(b3_tb_item) then
-                _b3_fail("invalid_byte", label + " byte at index " + to_text(b3_tb_index) + " must be a whole number between 0 and 255")
+        set b3_tbr_out to []
+        set b3_tbr_index to 0
+        while b3_tbr_index < length(value)
+            set b3_tbr_item to value[b3_tbr_index]
+            if not _b3_is_byte(b3_tbr_item) then
+                give back _b3_err("invalid_byte", label + " byte at index " + to_text(b3_tbr_index) + " must be a whole number between 0 and 255")
             end
-            set b3_tb_out to push(b3_tb_out, b3_tb_item)
-            set b3_tb_index to b3_tb_index + 1
+            set b3_tbr_out to push(b3_tbr_out, b3_tbr_item)
+            set b3_tbr_index to b3_tbr_index + 1
         end
-        give back b3_tb_out
+        give back _b3_ok(b3_tbr_out)
+    end
+
+    to _b3_to_bytes(value, label)
+        set b3_tb_checked to _b3_to_bytes_result(value, label)
+        if b3_tb_checked.ok is no then
+            _b3_fail(b3_tb_checked.kind, b3_tb_checked.detail)
+        end
+        give back b3_tb_checked.bytes
     end
 
     to _b3_xor4(left, right)
@@ -83,27 +91,9 @@ module crypto_blake3
         give back b3_x4_result
     end
 
-    to _b3_xor_table()
-        if length(_b3_xor4_cache) is 0 then
-            set b3_xt_table to []
-            set b3_xt_left to 0
-            while b3_xt_left < 16
-                set b3_xt_right to 0
-                while b3_xt_right < 16
-                    set b3_xt_table to push(b3_xt_table, _b3_xor4(b3_xt_left, b3_xt_right))
-                    set b3_xt_right to b3_xt_right + 1
-                end
-                set b3_xt_left to b3_xt_left + 1
-            end
-            set _b3_xor4_cache to b3_xt_table
-        end
-        give back _b3_xor4_cache
-    end
-
     to _b3_xor8(left, right)
-        set b3_x8_table to _b3_xor_table()
-        set b3_x8_high to b3_x8_table[math.floor(left / 16) * 16 + math.floor(right / 16)]
-        set b3_x8_low to b3_x8_table[left % 16 * 16 + right % 16]
+        set b3_x8_high to B3_XOR4_TABLE[math.floor(left / 16) * 16 + math.floor(right / 16)]
+        set b3_x8_low to B3_XOR4_TABLE[left % 16 * 16 + right % 16]
         give back b3_x8_high * 16 + b3_x8_low
     end
 
@@ -335,35 +325,98 @@ module crypto_blake3
         give back {kind: "blake3_state", key: B3_IV, chunk_counter_low: 0, chunk_counter_high: 0, cv_stack: [], buffer: []}
     end
 
-    to _b3_state_guard(state)
+    to _b3_state_guard_result(state)
         if state is nothing then
-            give back _b3_make_state()
+            give back _b3_ok(_b3_make_state())
         end
         if not is_record(state) then
-            _b3_fail("invalid_state", "state must be a record returned by blake3_init or blake3_update")
+            give back _b3_err("invalid_state", "state must be a record returned by blake3_init or blake3_update")
         end
-        if not ("kind" is in keys(state)) or not ("buffer" is in keys(state)) or not ("cv_stack" is in keys(state)) or not ("chunk_counter_low" is in keys(state)) or not ("chunk_counter_high" is in keys(state)) then
-            _b3_fail("invalid_state", "state is missing required fields")
+        if not ("kind" is in keys(state)) or not ("buffer" is in keys(state)) or not ("cv_stack" is in keys(state)) or not ("chunk_counter_low" is in keys(state)) or not ("chunk_counter_high" is in keys(state)) or not ("key" is in keys(state)) then
+            give back _b3_err("invalid_state", "state is missing required fields")
         end
         if state.kind is not "blake3_state" then
-            _b3_fail("invalid_state", "state is not a live blake3 hasher")
+            give back _b3_err("invalid_state", "state is not a live blake3 hasher")
         end
         if not is_list(state.buffer) or not is_list(state.cv_stack) then
-            _b3_fail("invalid_state", "state buffers must be lists")
+            give back _b3_err("invalid_state", "state buffers must be lists")
         end
         if length(state.buffer) > B3_CHUNK_LEN then
-            _b3_fail("invalid_state", "state buffer exceeds one chunk")
+            give back _b3_err("invalid_state", "state buffer exceeds one chunk")
+        end
+        set b3_sg_index to 0
+        while b3_sg_index < length(state.buffer)
+            if not _b3_is_byte(state.buffer[b3_sg_index]) then
+                give back _b3_err("invalid_state", "state buffer contains a non-byte value")
+            end
+            set b3_sg_index to b3_sg_index + 1
+        end
+        if not is_list(state.key) or length(state.key) is not 8 then
+            give back _b3_err("invalid_state", "state key must contain eight words")
+        end
+        set b3_sg_index to 0
+        while b3_sg_index < 8
+            set b3_sg_word to state.key[b3_sg_index]
+            if not is_number(b3_sg_word) or b3_sg_word is not math.floor(b3_sg_word) or b3_sg_word < 0 or b3_sg_word > B3_U32_MAX then
+                give back _b3_err("invalid_state", "state key words must be 32-bit unsigned integers")
+            end
+            set b3_sg_index to b3_sg_index + 1
+        end
+        if length(state.cv_stack) > 64 then
+            give back _b3_err("invalid_state", "state chaining-value stack exceeds the maximum depth")
+        end
+        set b3_sg_index to 0
+        while b3_sg_index < length(state.cv_stack)
+            set b3_sg_cv to state.cv_stack[b3_sg_index]
+            if not is_list(b3_sg_cv) or length(b3_sg_cv) is not 8 then
+                give back _b3_err("invalid_state", "state chaining-value stack entries must contain eight words")
+            end
+            set b3_sg_word_index to 0
+            while b3_sg_word_index < 8
+                set b3_sg_word to b3_sg_cv[b3_sg_word_index]
+                if not is_number(b3_sg_word) or b3_sg_word is not math.floor(b3_sg_word) or b3_sg_word < 0 or b3_sg_word > B3_U32_MAX then
+                    give back _b3_err("invalid_state", "state chaining-value words must be 32-bit unsigned integers")
+                end
+                set b3_sg_word_index to b3_sg_word_index + 1
+            end
+            set b3_sg_index to b3_sg_index + 1
         end
         if not is_number(state.chunk_counter_low) or not is_number(state.chunk_counter_high) then
-            _b3_fail("invalid_state", "state counter must be numeric")
+            give back _b3_err("invalid_state", "state counter must be numeric")
         end
-        if state.chunk_counter_low < 0 or state.chunk_counter_low > B3_U32_MAX then
-            _b3_fail("invalid_state", "state counter low word is out of range")
+        if state.chunk_counter_low is not math.floor(state.chunk_counter_low) or state.chunk_counter_low < 0 or state.chunk_counter_low > B3_U32_MAX then
+            give back _b3_err("invalid_state", "state counter low word is out of range")
         end
-        if state.chunk_counter_high < 0 or state.chunk_counter_high > B3_U32_MAX then
-            _b3_fail("invalid_state", "state counter high word is out of range")
+        if state.chunk_counter_high is not math.floor(state.chunk_counter_high) or state.chunk_counter_high < 0 or state.chunk_counter_high > B3_U32_MAX then
+            give back _b3_err("invalid_state", "state counter high word is out of range")
         end
-        give back state
+        set b3_sg_popcount to 0
+        set b3_sg_low_bits to state.chunk_counter_low
+        set b3_sg_high_bits to state.chunk_counter_high
+        set b3_sg_bit to 0
+        while b3_sg_bit < 32
+            if b3_sg_low_bits % 2 is 1 then
+                set b3_sg_popcount to b3_sg_popcount + 1
+            end
+            if b3_sg_high_bits % 2 is 1 then
+                set b3_sg_popcount to b3_sg_popcount + 1
+            end
+            set b3_sg_low_bits to math.floor(b3_sg_low_bits / 2)
+            set b3_sg_high_bits to math.floor(b3_sg_high_bits / 2)
+            set b3_sg_bit to b3_sg_bit + 1
+        end
+        if length(state.cv_stack) is not b3_sg_popcount then
+            give back _b3_err("invalid_state", "state chaining-value stack does not match its chunk counter")
+        end
+        give back _b3_ok(state)
+    end
+
+    to _b3_state_guard(state)
+        set b3_sg_checked to _b3_state_guard_result(state)
+        if b3_sg_checked.ok is no then
+            _b3_fail(b3_sg_checked.kind, b3_sg_checked.detail)
+        end
+        give back b3_sg_checked.bytes
     end
 
     to blake3_init()
@@ -378,6 +431,9 @@ module crypto_blake3
     end
 
     to blake3_zeroize(state)
+        // Redblue values are immutable, so this returns a zeroed marker without
+        // mutating the source record. Callers must discard/replace the original
+        // state reference; the zeroized marker itself is rejected everywhere.
         if state is not nothing then
             _b3_state_guard(state)
         end
@@ -493,6 +549,20 @@ module crypto_blake3
         give back blake3_update(_b3_make_state(), state_or_data)
     end
 
+    to _b3_prepare_xof_result(state_or_data)
+        if state_or_data is nothing then
+            give back _b3_ok(_b3_make_state())
+        end
+        if is_record(state_or_data) then
+            give back _b3_state_guard_result(state_or_data)
+        end
+        set b3_pxr_bytes to _b3_to_bytes_result(state_or_data, "data")
+        if b3_pxr_bytes.ok is no then
+            give back b3_pxr_bytes
+        end
+        give back _b3_ok(blake3_update(_b3_make_state(), b3_pxr_bytes.bytes))
+    end
+
     to blake3_xof_result(state_or_data, output_length, seek)
         set b3_xr_seek to seek
         if seek is nothing then
@@ -502,8 +572,11 @@ module crypto_blake3
         if b3_xr_checked.ok is no then
             give back b3_xr_checked
         end
-        set b3_xr_state to _b3_prepare_xof(state_or_data)
-        set b3_xr_output to _b3_final_output(b3_xr_state)
+        set b3_xr_prepared to _b3_prepare_xof_result(state_or_data)
+        if b3_xr_prepared.ok is no then
+            give back b3_xr_prepared
+        end
+        set b3_xr_output to _b3_final_output(b3_xr_prepared.bytes)
         give back _b3_ok(_b3_root_bytes(b3_xr_output, output_length, b3_xr_seek))
     end
 
@@ -547,5 +620,6 @@ module crypto_blake3
         give back hex.encode(blake3_xof(state_or_data, output_length, seek))
     end
 
-    export all
+    export B3_CHUNK_LEN, B3_BLOCK_LEN, B3_OUT_LEN, B3_CHUNK_START, B3_CHUNK_END, B3_PARENT, B3_ROOT, B3_MAX_OUTPUT_BYTES, B3_U32_MAX, B3_U32_SPAN, B3_IV, B3_POW2, B3_MSG_SCHEDULE
+    export blake3_init, blake3_reset, blake3_zeroize, blake3_update, blake3_xof_result, blake3_xof, blake3_finalize, blake3_hash, blake3_digest, blake3_hex, blake3_xof_hex
 end
