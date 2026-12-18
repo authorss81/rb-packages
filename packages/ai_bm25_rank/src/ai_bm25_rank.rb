@@ -60,6 +60,19 @@ module ai_bm25_rank
         give back nothing
     end
 
+    to _bm25_is_finite(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
     to _bm25_yes_no(value, label)
         if value is yes then
             give back yes
@@ -81,7 +94,7 @@ module ai_bm25_rank
 
     to _bm25_min_length(options)
         set bm25_ml_value to _bm25_option(options, ["min_length", "min_len"], 1)
-        if not is_number(bm25_ml_value) then
+        if not _bm25_is_finite(bm25_ml_value) then
             _bm25_fail("min_length must be a whole number")
         end
         if bm25_ml_value % 1 is not 0 then
@@ -130,10 +143,20 @@ module ai_bm25_rank
         give back bm25_sw_out
     end
 
+    to _bm25_nonempty_tokens(parts)
+        set bm25_ne_out to []
+        for each bm25_ne_part in parts
+            if bm25_ne_part is not "" then
+                append("bm25_ne_out", bm25_ne_part)
+            end
+        end
+        give back bm25_ne_out
+    end
+
     to _bm25_raw_terms(value, label)
         if is_text(value) then
             _bm25_guard_chars(value, label)
-            set bm25_rt_split to regex.split(value, SPLIT_PATTERN)
+            set bm25_rt_split to _bm25_nonempty_tokens(regex.split(value, SPLIT_PATTERN))
             if length(bm25_rt_split) > BM25_MAX_TOKENS then
                 _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
             end
@@ -312,10 +335,11 @@ module ai_bm25_rank
     to _bm25_df_map(documents)
         set bm25_df_counts to collections.defaultdict(0)
         for each bm25_df_doc in documents
-            set bm25_df_seen to []
+            set bm25_df_seen to collections.defaultdict(0)
             for each bm25_df_term in bm25_df_doc
-                if not (bm25_df_term is in bm25_df_seen) then
-                    append("bm25_df_seen", bm25_df_term)
+                set bm25_df_flag to collections.get(bm25_df_seen, bm25_df_term)
+                if bm25_df_flag.value is 0 then
+                    set bm25_df_seen to collections.put(bm25_df_seen, bm25_df_term, 1)
                     set bm25_df_found to collections.get(bm25_df_counts, bm25_df_term)
                     set bm25_df_counts to collections.put(bm25_df_counts, bm25_df_term, bm25_df_found.value + 1)
                 end
@@ -343,7 +367,7 @@ module ai_bm25_rank
                 if bm25_d_chars > BM25_MAX_CORPUS_CHARS then
                     _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_CHARS) + " characters")
                 end
-                set bm25_d_raw to regex.split(bm25_d_item, SPLIT_PATTERN)
+                set bm25_d_raw to _bm25_nonempty_tokens(regex.split(bm25_d_item, SPLIT_PATTERN))
                 if length(bm25_d_raw) > BM25_MAX_TOKENS then
                     _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                 end
@@ -397,10 +421,13 @@ module ai_bm25_rank
         give back _bm25_unique(bm25_qu_terms)
     end
 
-    to _bm25_guard_work(unique_terms, documents)
+    to _bm25_guard_work(unique_terms, documents, extra_terms)
         set bm25_gw_total to 0
         for each bm25_gw_doc in documents
             set bm25_gw_total to bm25_gw_total + length(bm25_gw_doc)
+        end
+        if extra_terms is not nothing then
+            set bm25_gw_total to bm25_gw_total + length(extra_terms)
         end
         if length(unique_terms) * bm25_gw_total > BM25_MAX_WORK_CELLS then
             _bm25_fail("query and corpus require more than " + to_text(BM25_MAX_WORK_CELLS) + " term comparisons")
@@ -443,7 +470,7 @@ module ai_bm25_rank
     end
 
     to _bm25_int(value, label)
-        if not is_number(value) then
+        if not _bm25_is_finite(value) then
             _bm25_fail(label + " must be a whole number")
         end
         if value % 1 is not 0 then
@@ -473,6 +500,9 @@ module ai_bm25_rank
 
     to _bm25_k1(options)
         set bm25_k1_value to _bm25_option(options, ["k1"], DEFAULT_K1)
+        if not _bm25_is_finite(bm25_k1_value) then
+            _bm25_fail("k1 must be a finite number")
+        end
         if not is_number(bm25_k1_value) then
             _bm25_fail("k1 must be a number")
         end
@@ -487,6 +517,9 @@ module ai_bm25_rank
 
     to _bm25_b(options)
         set bm25_b_value to _bm25_option(options, ["b", "b_param"], DEFAULT_B)
+        if not _bm25_is_finite(bm25_b_value) then
+            _bm25_fail("b must be a finite number")
+        end
         if not is_number(bm25_b_value) then
             _bm25_fail("b must be a number")
         end
@@ -612,12 +645,14 @@ module ai_bm25_rank
         if not is_list(documents) then
             _bm25_fail("documents must be a list of documents")
         end
+        if length(bm25_i_terms) is not 0 then
+            if length(bm25_i_terms) is not 1 then
+                _bm25_fail("idf term must contain exactly one token")
+            end
+        end
         set bm25_i_docs to _bm25_documents(documents, bm25_i_prepared)
         if length(bm25_i_terms) is 0 then
             give back 0
-        end
-        if length(bm25_i_terms) is not 1 then
-            _bm25_fail("idf term must contain exactly one token")
         end
         set bm25_i_count to length(bm25_i_docs)
         if bm25_i_count is 0 then
@@ -640,7 +675,7 @@ module ai_bm25_rank
         if bm25_s_count is 0 then
             give back 0
         end
-        _bm25_guard_work(bm25_s_query, bm25_s_docs)
+        _bm25_guard_work(bm25_s_query, bm25_s_docs, bm25_s_document)
         set bm25_s_weights to _bm25_query_weights(bm25_s_query, bm25_s_docs, bm25_s_count, bm25_s_use_idf)
         set bm25_s_average to _bm25_average_length(bm25_s_docs)
         give back _bm25_score_terms(bm25_s_query, bm25_s_weights, bm25_s_document, bm25_s_average, bm25_s_k1, bm25_s_b)
@@ -662,7 +697,7 @@ module ai_bm25_rank
         if bm25_r_count is 0 then
             give back []
         end
-        _bm25_guard_work(bm25_r_query, bm25_r_docs)
+        _bm25_guard_work(bm25_r_query, bm25_r_docs, nothing)
         set bm25_r_weights to _bm25_query_weights(bm25_r_query, bm25_r_docs, bm25_r_count, bm25_r_use_idf)
         set bm25_r_average to _bm25_average_length(bm25_r_docs)
         set bm25_r_candidates to []
