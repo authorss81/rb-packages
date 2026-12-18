@@ -86,7 +86,7 @@ test "requeue: render_box rejects record content and keeps trailing lines"
 
     // OSC-8 hyperlink titles are measured by visible width but preserved.
     set link to "\u001b]8;;https://example.com\u0007hi\u001b]8;;\u0007"
-    expect B.render_box("", {title: link}) to be "┌ " + link + " ┐\n│    │\n└────┘"
+    expect B.render_box("", {title: link, allow_links: yes, allow_link_text_mismatch: yes}) to be "┌ " + link + " ┐\n│    │\n└────┘"
 end
 
 test "requeue: render_table rejects header-only records and record widths"

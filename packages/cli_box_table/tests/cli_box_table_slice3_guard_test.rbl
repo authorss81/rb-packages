@@ -24,7 +24,8 @@ test "guard: titled boxes fit exactly and bias odd centre padding"
         give back no
     end
 
-    expect guard_rejected(to() give back B.render_box("abc", {title: "abc"}) end) to be yes
+    expect B.render_box("abc", {title: "abc"}) to be "┌ abc ┐\n│abc  │\n└─────┘"
+    expect guard_rejected(to() give back B.render_box("abc", {width: 3, title: "abc"}) end) to be yes
     expect guard_rejected(to() give back B.render_box("x", {title_align: "sideways"}) end) to be yes
 end
 
@@ -64,7 +65,7 @@ test "guard: purely nonprinting content keeps a zero-width frame"
     import cli_box_table as B
 
     expect B.render_box("\u200b\u200b") to be "┌┐\n│\u200b\u200b│\n└┘"
-    expect B.render_box("\u001b[31m\u001b[0m") to be "┌┐\n│\u001b[31m\u001b[0m│\n└┘"
+    expect B.render_box("\u001b[31m\u001b[0m", {allow_ansi: yes}) to be "┌┐\n│\u001b[31m\u001b[0m│\n└┘"
     expect B.render_table([["\u200b"], ["\u200b"]], {has_header: no, padding: 0}) to be "┌┐\n│\u200b│\n│\u200b│\n└┘"
 end
 

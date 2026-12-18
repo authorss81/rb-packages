@@ -33,8 +33,8 @@ test "final: ANSI text stays aligned with right alignment and fixed widths"
     import cli_box_table as B
 
     set red to "\u001b[31mhi\u001b[0m"
-    expect B.render_box(red, {width: 5, align: "right"}) to be "┌─────┐\n│   " + red + "│\n└─────┘"
-    expect B.render_table({headers: ["H"], rows: [[red]]}, {align: "right", header_align: "right", column_widths: [4]}) to be "┌──────┐\n│    H │\n├──────┤\n│   " + red + " │\n└──────┘"
+    expect B.render_box(red, {width: 5, align: "right", allow_ansi: yes}) to be "┌─────┐\n│   " + red + "│\n└─────┘"
+    expect B.render_table({headers: ["H"], rows: [[red]]}, {align: "right", header_align: "right", column_widths: [4], allow_ansi: yes}) to be "┌──────┐\n│    H │\n├──────┤\n│   " + red + " │\n└──────┘"
 end
 
 test "final: C1 OSC-8 links are accepted while bidi payloads are rejected"
@@ -50,7 +50,7 @@ test "final: C1 OSC-8 links are accepted while bidi payloads are rejected"
     end
 
     set link to "\u009d8;;https://e.test\u009cLink\u009d8;;\u009c"
-    expect B.render_box(link) to be "┌────┐\n│" + link + "│\n└────┘"
+    expect B.render_box(link, {allow_links: yes, allow_link_text_mismatch: yes}) to be "┌────┐\n│" + link + "│\n└────┘"
     expect rejected(to() give back B.render_box("\u001b]8;id=\u202eevil;https://e\u0007x\u001b]8;;\u0007") end) to be yes
     expect rejected(to() give back B.render_box("\u001b]0;title\u0007x") end) to be yes
 end

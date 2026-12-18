@@ -176,9 +176,11 @@ test "more: render_box validates content, title, width and padding edges"
     end
     expect cbt_m_bad to be yes
 
+    expect B.render_box("hi", {title: "long title"}) to be "┌ long title ┐\n│hi          │\n└────────────┘"
+
     set cbt_m_bad to no
     try
-        B.render_box("hi", {title: "long title"})
+        B.render_box("hi", {width: 2, title: "long title"})
     catch problem
         set cbt_m_bad to yes
     end
@@ -335,5 +337,5 @@ test "more: control characters and malformed escapes are rejected across surface
     expect cbt_m_bad to be yes
 
     set cbt_m_sgr to "\u001b[32mok\u001b[0m"
-    expect B.render_box(cbt_m_sgr) to be "┌──┐\n│" + cbt_m_sgr + "│\n└──┘"
+    expect B.render_box(cbt_m_sgr, {allow_ansi: yes}) to be "┌──┐\n│" + cbt_m_sgr + "│\n└──┘"
 end
