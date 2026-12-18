@@ -111,8 +111,10 @@ expect S.lookup_var("MISSING", {}) to be nothing
 ## Environment maps
 
 Records use field names as variable names. Numeric values are converted to text.
-Lists use `NAME=value` entries; the last duplicate wins. Malformed entries and
-non-text list entries raise a catchable package-prefixed error.
+Lists use `NAME=value` entries; the last duplicate wins. Malformed entries,
+invalid names and non-text list entries raise a catchable package-prefixed
+error. Record and list environments are indexed once per call for constant-time
+lookups.
 
 ## Structured errors
 
@@ -135,22 +137,39 @@ Codes include `undefined_variable`, `cyclic_variable`, `user_not_found`,
 
 Outside quotes, a backslash escapes the next character. `\$HOME` expands to the
 literal text `$HOME` without resolving it. Single-quoted and double-quoted spans
-are preserved literally and their dollar signs are not expanded. `$$` and
-positional references such as `$1` are left untouched; this package expands
-named environment variables only.
+are preserved literally and their dollar signs are not expanded. Inside double
+quotes a backslash escapes `$`, `` ` ``, `"`, `\` and newline (the usual shell
+rules): `"\$HOME"` becomes `"$HOME"`, `"\`cmd\`"` becomes `` "`cmd`" ``,
+`"a\"b"` becomes `"a"b"`, `"a\\b"` becomes `"a\b"`, and a backslash before any
+other character is kept. `$$` and positional references such as `$1` are left
+untouched; this package expands named environment variables only.
 
 ## Limits
 
 - Input and expanded text are capped at 1,048,576 characters.
-- Environment maps and lists are capped at 100,000 entries.
-- Full expansion is capped at 8 passes by default; `max_depth` may be 1 through 8.
-- NUL input is rejected with a catchable error.
+- Environment maps and lists are capped at 100,000 entries and are indexed once
+  per call, so individual lookups are constant time even for large maps.
+- Unclosed `${` runs are scanned once, not rescanned per dollar sign.
+- Full expansion is capped at 8 passes by default; `max_depth` must be a whole
+  number from 1 through 8.
+- NUL input and the reserved private-use sentinel characters U+E000 through
+  U+E003 are rejected with a catchable error so escape sentinels can never
+  corrupt output.
+- Tilde user names are restricted to `[A-Za-z0-9_][A-Za-z0-9_.-]*` (at most 255
+  characters, never `.` or `..`) and list entry names must be valid environment
+  variable names, `~user` or `user:user` keys; malformed entries raise a
+  catchable error instead of becoming unreachable keys.
+- Strict errors produced during recursive passes report `position` and `input`
+  relative to the original call, not to an intermediate expansion value.
+- When a value starts with a tilde, parent traversal introduced by later
+  environment expansion is rejected with `path_traversal`.
 
 ## Tests
 
 ```bash
 rb test tests/sys_shellexpand_test.rbl
 rb test tests/sys_shellexpand_hardening_test.rbl
+rb test tests/sys_shellexpand_adversarial_test.rbl
 ```
 
 The original suite covers the nominal tilde and environment forms, structured

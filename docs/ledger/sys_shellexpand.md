@@ -33,9 +33,14 @@ two-argument calls remain supported.
   safe single path components, so `~nosuchuser` returns a structured
   `user_not_found` record without panicking.
 - Records and `NAME=value` lists are accepted as environments; the last
-  duplicate list entry wins.
-- Input, output and entry counts are bounded. NUL input raises a catchable
-  package-prefixed error.
+  duplicate list entry wins. Entry names are validated (environment names,
+  `~user` or `user:user`) and the environment is indexed once per call.
+- Input, output and entry counts are bounded. NUL input and reserved
+  private-use sentinel characters U+E000..U+E003 raise catchable errors.
+- Double-quoted spans follow shell escaping for `$`, backtick, `"` and `\`.
+- Recursive strict errors report `position` and `input` relative to the
+  original call. Environment expansion cannot introduce parent traversal into
+  a tilde-expanded path.
 
 ## Tests
 
@@ -43,7 +48,11 @@ two-argument calls remain supported.
 all tilde forms, record and list maps, single-pass versus full behavior,
 escaping and quoting, strict structured errors, unknown users, traversal and
 unsafe-home rejection, malformed inputs, lookup behavior, and supplied-map
-isolation from the real process environment.
+isolation from the real process environment. `tests/sys_shellexpand_adversarial_test.rbl`
+adds regression coverage for recursive error-origin mapping, malformed user and
+list names, double-quote escapes, traversal after environment expansion,
+unclosed-brace scale, large-environment lookup, whole-number `max_depth`, and
+sentinel rejection.
 
 ## Runtime notes
 

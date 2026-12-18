@@ -1,0 +1,220 @@
+// Adversarial regression coverage for sys_shellexpand: recursive error
+// metadata, username and list validation, quote/escape semantics, traversal
+// after environment expansion, unclosed-brace scale, large environments,
+// option validation, and sentinel round-trips.
+test "recursive strict errors map metadata back to the original source"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    set e1 to S.expand_full(d + "A", {A: "x" + d + "MISSING"}, "strict")
+    expect e1.ok to be no
+    expect e1.error_code to be "undefined_variable"
+    expect e1.name to be "MISSING"
+    expect e1.position to be 0
+    expect e1.input to be d + "A"
+    expect e1.details.input to be d + "A"
+    expect contains(e1.input, "x" + d + "MISSING") to be no
+    set e2 to S.expand_full("abc " + d + "A", {A: "x" + d + "MISSING"}, "strict")
+    expect e2.ok to be no
+    expect e2.input to be "abc " + d + "A"
+    expect e2.position to be 4
+    set e3 to S.expand_full("pre " + d + "A", {A: d + "B", B: "y" + d + "GONE"}, "strict")
+    expect e3.ok to be no
+    expect e3.name to be "GONE"
+    expect e3.input to be "pre " + d + "A"
+    expect e3.position to be 4
+    set e4 to S.expand_full("~/" + d + "A", {HOME: "/home/a", A: d + "MISSING"}, "strict")
+    expect e4.ok to be no
+    expect e4.error_code to be "undefined_variable"
+    expect e4.name to be "MISSING"
+    expect e4.input to be "~/" + d + "A"
+    expect e4.position to be 2
+    set e5 to S.expand_str("x" + d + o + "NOPE" + c, {A: "one"}, "strict")
+    expect e5.ok to be no
+    expect e5.input to be "x" + d + o + "NOPE" + c
+    expect e5.position to be 1
+end
+test "username validation rejects structured-injection and lookalike characters"
+    import sys_shellexpand to S
+    set env to {HOME: "/home/a", alice: "/home/alice", users: {}}
+    set bad to ["~bad\nuser", "~bad\tuser", "~bad\ruser", "~bad user", "~bad\"user", "~bad'user", "~bad:user", "~bad;user", "~bad|user", "~bad&user", "~bad$user", "~bad(user)", "~bad,user", "~bad=user", "~bad@user", "~bad#user", "~.alice", "~-alice", "~" + "\u0430" + "lice", "~" + "\u200b" + "alice", "~alice\u0007"]
+    for each bad_value in bad
+        set result to S.expand_tilde(bad_value, env)
+        expect result.ok to be no
+        expect result.error_code to be "invalid_user"
+    end
+    expect S.expand_tilde("~alice", env) to be "/home/alice"
+    expect S.expand_tilde("~alice_1", {alice_1: "/home/a1"}) to be "/home/a1"
+    set hyphen_users to collections.namedtuple(["alice-2"], ["/home/a2"])
+    expect S.expand_tilde("~alice-2", {users: hyphen_users}) to be "/home/a2"
+    expect S.expand_tilde("~alice.dev", ["user:alice.dev=/home/ad"]) to be "/home/ad"
+    set too_long to "~" + "a"
+    while length(too_long) < 260
+        set too_long to too_long + "a"
+    end
+    expect S.expand_tilde(too_long, env).error_code to be "invalid_user"
+end
+test "environment list entries validate names and keep last duplicate wins"
+    import sys_shellexpand to S
+    set d to "$"
+    to sse_list_message(environment)
+        try
+            S.expand_env("plain", environment)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    expect contains(sse_list_message(["BAD-NAME=x"]), "not a valid environment variable name") to be yes
+    expect contains(sse_list_message(["A B=x"]), "not a valid environment variable name") to be yes
+    expect contains(sse_list_message(["A" + "\n" + "B=x"]), "not a valid environment variable name") to be yes
+    expect contains(sse_list_message(["A" + "\t" + "B=x"]), "not a valid environment variable name") to be yes
+    expect contains(sse_list_message(["1ABC=x"]), "not a valid environment variable name") to be yes
+    expect contains(sse_list_message(["A:B=x"]), "not a valid environment variable name") to be yes
+    expect contains(sse_list_message(["A/B=x"]), "not a valid environment variable name") to be yes
+    expect contains(sse_list_message(["A\"B=x"]), "not a valid environment variable name") to be yes
+    expect contains(sse_list_message(["BAD-NAME=x", "OK=1"]), "not a valid environment variable name") to be yes
+    expect S.expand_env(d + "A", ["A=first", "A=last"]) to be "last"
+    expect S.expand_env(d + "HOME", ["HOME=/home/list"]) to be "/home/list"
+    expect S.expand_env(d + "HOME_alice", ["HOME_alice=/home/alice"]) to be "/home/alice"
+    expect S.expand_env(d + "user_alice", ["user_alice=/home/alice"]) to be "/home/alice"
+    expect S.expand_tilde("~alice", ["user:alice=/home/alice"]) to be "/home/alice"
+    expect S.expand_tilde("~bob/x", ["~bob=/home/bob"]) to be "/home/bob/x"
+end
+test "double-quote escape semantics follow shell rules"
+    import sys_shellexpand to S
+    set d to "$"
+    set env to {A: "one", B: "two"}
+    expect S.expand_env("\"\\" + d + "A\"", env) to be "\"" + d + "A\""
+    expect S.expand_full("\"\\" + d + "A\"", env) to be "\"" + d + "A\""
+    expect S.expand_full("\"\\" + d + "A\"", {A: d + "B", B: "bee"}) to be "\"" + d + "A\""
+    expect S.expand_env("\"\\`A\\`\"", env) to be "\"`A`\""
+    expect S.expand_full("\"\\`" + d + "A\\`\"", env) to be "\"`" + d + "A`\""
+    expect S.expand_env("\"say \\\"$A\\\"\"", env) to be "\"say \"" + d + "A\"\""
+    expect S.expand_env("\"a\\\\b\"", env) to be "\"a\\b\""
+    expect S.expand_env("\"a\\qb\"", env) to be "\"a\\qb\""
+    expect S.expand_env("\"abc\\", env) to be "\"abc\\"
+    expect S.expand_full("\"abc\\", env) to be "\"abc\\"
+    expect S.expand_env("\"\\" + d + "A\" " + d + "B", env) to be "\"" + d + "A\" two"
+    set holder to {X: "\"\\" + d + "A\""}
+    expect S.expand_full(d + "X", holder) to be "\"" + d + "A\""
+end
+test "environment expansion cannot reintroduce parent traversal into tilde paths"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    set traversal to S.expand_full("~/" + d + "A", {HOME: "/home/a", A: "../etc"})
+    expect traversal.ok to be no
+    expect traversal.error_code to be "path_traversal"
+    expect traversal.input to be "~/" + d + "A"
+    expect S.expand_str("~/" + d + "A", {HOME: "/home/a", A: "../etc"}).error_code to be "path_traversal"
+    expect S.expand_str("~/" + d + o + "A" + c, {HOME: "/home/a", A: "a/../../etc"}).error_code to be "path_traversal"
+    set nested to S.expand_full("~/" + d + "A", {HOME: "/home/a", A: d + "B", B: "../../etc"})
+    expect nested.ok to be no
+    expect nested.error_code to be "path_traversal"
+    expect nested.input to be "~/" + d + "A"
+    expect S.expand_tilde("~alice/../etc", {alice: "/home/alice"}).error_code to be "path_traversal"
+    expect S.expand_env(d + "A", {A: "../etc"}) to be "../etc"
+    expect S.expand_full(d + "A", {A: d + "B", B: "../etc"}) to be "../etc"
+    expect S.expand_full("~/safe/" + d + "A", {HOME: "/home/a", A: "docs"}) to be "/home/a/safe/docs"
+end
+test "unclosed brace runs stay linear and preserve trailing references"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    set unclosed to ""
+    set idx to 0
+    while idx < 4000
+        set unclosed to unclosed + d + o
+        set idx to idx + 1
+    end
+    set env to {A: "value"}
+    expect S.expand_env(unclosed + d + "A", env) to be unclosed + "value"
+    expect S.expand_env(unclosed, env) to be unclosed
+    set strict_missing to S.expand_env(unclosed + d + "MISSING", env, "strict")
+    expect strict_missing.ok to be no
+    expect strict_missing.name to be "MISSING"
+    expect strict_missing.position to be length(unclosed)
+    expect strict_missing.input to be unclosed + d + "MISSING"
+    expect S.expand_full(unclosed + d + "A", env) to be unclosed + "value"
+    set mix to d + o + "A" + c + unclosed + d + o + "B"
+    expect S.expand_env(mix, {A: "one", B: "two"}) to be "one" + unclosed + d + o + "B"
+    set e to S.expand_full(d + "A", {A: d + "B", B: "bee"}, {max_depth: 1})
+    expect e to be d + "B"
+end
+test "large record and list environments resolve in constant lookup time"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    set names to []
+    set values to []
+    set idx to 0
+    while idx < 3000
+        set names to push(names, "V" + to_text(idx))
+        set values to push(values, "v" + to_text(idx))
+        set idx to idx + 1
+    end
+    set record_env to collections.namedtuple(names, values)
+    expect S.expand_env(d + "V0/" + d + "V2999", record_env) to be "v0/v2999"
+    expect S.expand_env(d + o + "V1500" + c, record_env) to be "v1500"
+    expect S.lookup_var("V2500", record_env) to be "v2500"
+    set listed to []
+    set idx to 0
+    while idx < 3000
+        set listed to push(listed, "K" + to_text(idx) + "=w" + to_text(idx))
+        set idx to idx + 1
+    end
+    set listed to push(listed, "K0=last")
+    expect S.expand_env(d + "K0/" + d + "K2999", listed) to be "last/w2999"
+    expect S.lookup_var("K2999", listed) to be "w2999"
+    expect S.expand_env(d + "K3000", listed) to be d + "K3000"
+end
+test "max_depth must be a whole number in range"
+    import sys_shellexpand to S
+    set d to "$"
+    to sse_option_message(options)
+        try
+            S.expand_env("plain", {}, options)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    expect contains(sse_option_message({max_depth: 1.5}), "whole number") to be yes
+    expect contains(sse_option_message({max_depth: 0.5}), "whole number") to be yes
+    expect contains(sse_option_message({max_depth: 2.25}), "whole number") to be yes
+    expect contains(sse_option_message({max_depth: "2"}), "must be a number") to be yes
+    expect contains(sse_option_message({max_depth: 0}), "between 1 and 8") to be yes
+    expect contains(sse_option_message({max_depth: 9}), "between 1 and 8") to be yes
+    expect S.expand_full(d + "A", {A: d + "B", B: "bee"}, {max_depth: 2}) to be "bee"
+end
+test "reserved sentinel characters are rejected instead of corrupting output"
+    import sys_shellexpand to S
+    set d to "$"
+    to sse_sentinel_message(value, environment)
+        try
+            S.expand_env(value, environment)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set sent to "\uE000"
+    set sent2 to "\uE001"
+    set sent3 to "\uE002"
+    set sent4 to "\uE003"
+    expect contains(sse_sentinel_message("a" + sent + "b", {}), "reserved private-use sentinel") to be yes
+    expect contains(sse_sentinel_message("a" + sent2 + "b", {}), "reserved private-use sentinel") to be yes
+    expect contains(sse_sentinel_message("a" + sent3 + "b", {}), "reserved private-use sentinel") to be yes
+    expect contains(sse_sentinel_message("a" + sent4 + "b", {}), "reserved private-use sentinel") to be yes
+    expect contains(sse_sentinel_message(d + "A", {A: sent + "x"}), "reserved private-use sentinel") to be yes
+    expect contains(sse_sentinel_message(d + "A", ["A=" + sent]), "reserved private-use sentinel") to be yes
+    set other to "\uE010"
+    expect S.expand_env("x" + other + "y", {}) to be "x" + other + "y"
+    expect S.expand_full("\\" + d + "A", {A: "one"}) to be d + "A"
+    expect S.expand_full("\"" + d + "A\"", {A: "one"}) to be "\"" + d + "A\""
+end
