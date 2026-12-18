@@ -17,13 +17,13 @@ test "edge: independent reference vectors across length boundaries"
     expect C.encode_b32hex(d, no) to be ""
     expect C.decode_hex("", "bytes") to be d
     expect C.decode_b64("", "bytes") to be d
-    expect C.decode_b64("", "bytes") to be d
+    expect C.decode_base64("", "bytes") to be d
     expect C.decode_b64url("", "bytes") to be d
-    expect C.decode_b64url("", "bytes") to be d
+    expect C.decode_base64url("", "bytes") to be d
     expect C.decode_b32("", "bytes") to be d
-    expect C.decode_b32("", "bytes") to be d
+    expect C.decode_base32("", "bytes") to be d
     expect C.decode_b32hex("", "bytes") to be d
-    expect C.decode_b32hex("", "bytes") to be d
+    expect C.decode_base32hex("", "bytes") to be d
     set d to [200]
     expect C.encode_hex(d) to be "c8"
     expect C.encode_hex(d, "upper") to be "C8"
@@ -317,9 +317,11 @@ test "edge: independent reference vectors across length boundaries"
     expect C.encode_b32hex(d, no) to be "PSR4V9KBMMH555GEF6IFOR0Q8JORLPVQCS3T98SF683T17LHOM20"
     expect C.decode_hex("cf364fa68bb5a252960e79a4fc6c1a44f1bae7fa6707d4a38f3207d09eb1c584", "bytes") to be d
     expect C.decode_b64("zzZPpou1olKWDnmk/GwaRPG65/pnB9SjjzIH0J6xxYQ=", "bytes") to be d
-    expect C.decode_b64("zzZPpou1olKWDnmk/GwaRPG65/pnB9SjjzIH0J6xxYQ", "bytes") to be d
+    expect C.decode_b64_bytes("zzZPpou1olKWDnmk/GwaRPG65/pnB9SjjzIH0J6xxYQ") to be d
+    expect C.decode_base64("zzZPpou1olKWDnmk/GwaRPG65/pnB9SjjzIH0J6xxYQ", "bytes") to be d
     expect C.decode_b64url("zzZPpou1olKWDnmk_GwaRPG65_pnB9SjjzIH0J6xxYQ", "bytes") to be d
-    expect C.decode_b64url("zzZPpou1olKWDnmk_GwaRPG65_pnB9SjjzIH0J6xxYQ=", "bytes") to be d
+    expect C.decode_b64url_bytes("zzZPpou1olKWDnmk_GwaRPG65_pnB9SjjzIH0J6xxYQ=") to be d
+    expect C.decode_base64url("zzZPpou1olKWDnmk_GwaRPG65_pnB9SjjzIH0J6xxYQ=", "bytes") to be d
     expect C.decode_b32("Z43E7JULWWRFFFQOPGSPY3A2ITY3VZ72M4D5JI4PGID5BHVRYWCA====", "bytes") to be d
     expect C.decode_b32("Z43E7JULWWRFFFQOPGSPY3A2ITY3VZ72M4D5JI4PGID5BHVRYWCA", "bytes") to be d
     expect C.decode_b32hex("PSR4V9KBMMH555GEF6IFOR0Q8JORLPVQCS3T98SF683T17LHOM20====", "bytes") to be d
@@ -337,9 +339,9 @@ test "edge: independent reference vectors across length boundaries"
     expect C.encode_b32hex(d, no) to be "9MQ7NJEVM42B490KAGR82E78ABMGAAQ1IBTVUMEQ5D2GH9OHGCOII"
     expect C.decode_hex("4db47bcddfb104b2241454368138e852ed052b4192fbff59da2b4508a711833129", "bytes") to be d
     expect C.decode_b64("TbR7zd+xBLIkFFQ2gTjoUu0FK0GS+/9Z2itFCKcRgzEp", "bytes") to be d
-    expect C.decode_b64("TbR7zd+xBLIkFFQ2gTjoUu0FK0GS+/9Z2itFCKcRgzEp", "bytes") to be d
+    expect C.decode_base64("TbR7zd+xBLIkFFQ2gTjoUu0FK0GS+/9Z2itFCKcRgzEp", "bytes") to be d
     expect C.decode_b64url("TbR7zd-xBLIkFFQ2gTjoUu0FK0GS-_9Z2itFCKcRgzEp", "bytes") to be d
-    expect C.decode_b64url("TbR7zd-xBLIkFFQ2gTjoUu0FK0GS-_9Z2itFCKcRgzEp", "bytes") to be d
+    expect C.decode_base64url("TbR7zd-xBLIkFFQ2gTjoUu0FK0GS-_9Z2itFCKcRgzEp", "bytes") to be d
     expect C.decode_b32("JW2HXTO7WECLEJAUKQ3ICOHIKLWQKK2BSL576WO2FNCQRJYRQMYSS===", "bytes") to be d
     expect C.decode_b32("JW2HXTO7WECLEJAUKQ3ICOHIKLWQKK2BSL576WO2FNCQRJYRQMYSS", "bytes") to be d
     expect C.decode_b32hex("9MQ7NJEVM42B490KAGR82E78ABMGAAQ1IBTVUMEQ5D2GH9OHGCOII===", "bytes") to be d
@@ -457,9 +459,11 @@ test "edge: independent reference vectors across length boundaries"
     expect C.encode_b32hex(d, no) to be "ORJV29UK2LC7QPNI32DGCUPJ6EA20IOPMV9MGRP06F16TGQR8RRHLHJHM7QHGPUCA3N8IQM0V2M80JPBKMCGI6G6LHRG7ML7KRTSM7H8"
     expect C.decode_hex("c6e7f127d415587d66f2189b067b333394204b19b7d3686f2033c26ec35b46f71ac671b1f51867cc50ee896ac0f8ac804f2ba599091a06ac7703daa7a6fbcb1e28", "bytes") to be d
     expect C.decode_b64("xufxJ9QVWH1m8hibBnszM5QgSxm302hvIDPCbsNbRvcaxnGx9RhnzFDuiWrA+KyATyulmQkaBqx3A9qnpvvLHig=", "bytes") to be d
-    expect C.decode_b64("xufxJ9QVWH1m8hibBnszM5QgSxm302hvIDPCbsNbRvcaxnGx9RhnzFDuiWrA+KyATyulmQkaBqx3A9qnpvvLHig", "bytes") to be d
+    expect C.decode_b64_bytes("xufxJ9QVWH1m8hibBnszM5QgSxm302hvIDPCbsNbRvcaxnGx9RhnzFDuiWrA+KyATyulmQkaBqx3A9qnpvvLHig") to be d
     expect C.decode_b64url("xufxJ9QVWH1m8hibBnszM5QgSxm302hvIDPCbsNbRvcaxnGx9RhnzFDuiWrA-KyATyulmQkaBqx3A9qnpvvLHig", "bytes") to be d
-    expect C.decode_b64url("xufxJ9QVWH1m8hibBnszM5QgSxm302hvIDPCbsNbRvcaxnGx9RhnzFDuiWrA-KyATyulmQkaBqx3A9qnpvvLHig=", "bytes") to be d
+    expect C.decode_b64url_bytes("xufxJ9QVWH1m8hibBnszM5QgSxm302hvIDPCbsNbRvcaxnGx9RhnzFDuiWrA-KyATyulmQkaBqx3A9qnpvvLHig=") to be d
+    expect C.decode_base64("xufxJ9QVWH1m8hibBnszM5QgSxm302hvIDPCbsNbRvcaxnGx9RhnzFDuiWrA+KyATyulmQkaBqx3A9qnpvvLHig=", "bytes") to be d
+    expect C.decode_base64url("xufxJ9QVWH1m8hibBnszM5QgSxm302hvIDPCbsNbRvcaxnGx9RhnzFDuiWrA-KyATyulmQkaBqx3A9qnpvvLHig=", "bytes") to be d
     expect C.decode_b32("Y3T7CJ6UCVMH2ZXSDCNQM6ZTGOKCASYZW7JWQ3ZAGPBG5Q23I33RVRTRWH2RQZ6MKDXIS2WA7CWIATZLUWMQSGQGVR3QHWVHU354WHRI", "bytes") to be d
     expect C.decode_b32("Y3T7CJ6UCVMH2ZXSDCNQM6ZTGOKCASYZW7JWQ3ZAGPBG5Q23I33RVRTRWH2RQZ6MKDXIS2WA7CWIATZLUWMQSGQGVR3QHWVHU354WHRI", "bytes") to be d
     expect C.decode_b32hex("ORJV29UK2LC7QPNI32DGCUPJ6EA20IOPMV9MGRP06F16TGQR8RRHLHJHM7QHGPUCA3N8IQM0V2M80JPBKMCGI6G6LHRG7ML7KRTSM7H8", "bytes") to be d

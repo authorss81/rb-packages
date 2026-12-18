@@ -1,8 +1,8 @@
 // Slice 3 limit and canonical-stability tests for crypto_base_codec. These
 // complement the hardening, stress, edge, alignment, and alias suites with
-// explicit encoder/decoder size ceilings, decoder-side decoded-size rejection
-// for every codec, and a deterministic length sweep that checks canonical
-// re-encoding stability. No existing tests are removed or weakened.
+// explicit encoder/decoder size ceilings, exact cap-1/cap/cap+1 boundary
+// assertions for every codec, and a deterministic length sweep that checks
+// canonical re-encoding stability. No existing tests are removed or weakened.
 
 test "limits: encoders reject more than the maximum input bytes"
     import crypto_base_codec to C
@@ -18,8 +18,11 @@ test "limits: encoders reject more than the maximum input bytes"
     to cbc_lim_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -59,7 +62,58 @@ test "limits: encoders reject more than the maximum input bytes"
         C.encode_b32hex(big_list)
     end) to be yes
 end
-test "limits: hexadecimal decoders reject oversize decoded output"
+test "limits: hexadecimal validator enforces the exact 2,000,000 character cap"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("A", 1000)
+    set at_limit to cbc_lim_repeat(chunk, 2000)
+    expect length(at_limit) to be 2000000
+    expect C.is_valid_hex(at_limit) to be yes
+    expect C.is_valid_base16(at_limit) to be yes
+    // cap+1 and cap+2 are rejected; cap+2 is even, proving the cap itself.
+    set over_one to at_limit + "A"
+    expect length(over_one) to be 2000001
+    expect C.is_valid_hex(over_one) to be no
+    set over_even to at_limit + "AA"
+    expect length(over_even) to be 2000002
+    expect C.is_valid_hex(over_even) to be no
+    expect C.is_valid_base16(over_even) to be no
+end
+test "limits: hexadecimal validator rejects cap-1 parity and cap+2 decode overflow"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("A", 1000)
+    // cap-1 is odd, so it is invalid because of parity, not the cap.
+    set under_odd to cbc_lim_repeat(chunk, 1999) + cbc_lim_repeat("A", 999)
+    expect length(under_odd) to be 1999999
+    expect C.is_valid_hex(under_odd) to be no
+    // Largest even length below cap is valid.
+    set under_even to cbc_lim_repeat(chunk, 1999) + cbc_lim_repeat("A", 998)
+    expect length(under_even) to be 1999998
+    expect C.is_valid_hex(under_even) to be yes
+    // cap+2 is even and syntactically valid but decodes to 1,000,001 bytes.
+    set over_two to cbc_lim_repeat(chunk, 2000) + "AA"
+    expect length(over_two) to be 2000002
+    expect C.is_valid_hex(over_two) to be no
+    expect C.is_valid_base16(over_two) to be no
+end
+test "limits: hexadecimal decoders enforce the exact 2,000,000 character cap"
     import crypto_base_codec to C
     to cbc_lim_repeat(piece, count)
         set parts to []
@@ -79,22 +133,27 @@ test "limits: hexadecimal decoders reject oversize decoded output"
         give back no
     end
     set chunk to cbc_lim_repeat("A", 1000)
-    set over to cbc_lim_repeat(chunk, 2000) + "AA"
-    expect length(over) to be 2000002
-    expect length(over) <= 3000000 to be yes
-    expect C.is_valid_hex(over) to be no
-    expect C.is_valid_base16(over) to be no
+    set at_limit to cbc_lim_repeat(chunk, 2000)
+    expect length(at_limit) to be 2000000
+    expect length(C.decode_hex(at_limit, "bytes")) to be 1000000
+    set over_even to at_limit + "AA"
+    expect length(over_even) to be 2000002
     expect cbc_lim_raises(to
-        C.decode_hex(over, "bytes")
+        C.decode_hex(over_even, "bytes")
     end) to be yes
     expect cbc_lim_raises(to
-        C.decode_hex_bytes(over)
+        C.decode_hex_bytes(over_even)
     end) to be yes
     expect cbc_lim_raises(to
-        C.decode_b16(over, "bytes")
+        C.decode_b16(over_even, "bytes")
+    end) to be yes
+    set over_one to at_limit + "A"
+    expect length(over_one) to be 2000001
+    expect cbc_lim_raises(to
+        C.decode_hex(over_one, "bytes")
     end) to be yes
 end
-test "limits: Base64 validators reject oversize decoded output"
+test "limits: Base64 validator accepts the exact cap boundary"
     import crypto_base_codec to C
     to cbc_lim_repeat(piece, count)
         set parts to []
@@ -106,13 +165,126 @@ test "limits: Base64 validators reject oversize decoded output"
         give back text.join(parts, "")
     end
     set chunk to cbc_lim_repeat("A", 1000)
-    set over to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 336)
-    expect length(over) to be 1333336
-    expect length(over) <= 3000000 to be yes
-    expect C.is_valid_b64(over) to be no
-    expect C.is_valid_b64url(over) to be no
+    set at_limit to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 332) + "AA=="
+    expect length(at_limit) to be 1333336
+    expect C.is_valid_b64(at_limit) to be yes
+    set over_one to at_limit + "A"
+    expect length(over_one) to be 1333337
+    expect C.is_valid_b64(over_one) to be no
 end
-test "limits: Base64 decoders reject oversize decoded output"
+test "limits: Base64url validator accepts the exact cap boundary"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("A", 1000)
+    set at_limit to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 332) + "AA=="
+    expect length(at_limit) to be 1333336
+    expect C.is_valid_b64url(at_limit) to be yes
+    set over_one to at_limit + "A"
+    expect length(over_one) to be 1333337
+    expect C.is_valid_b64url(over_one) to be no
+end
+test "limits: Base64 validator accepts cap-2 unpadded boundary"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("A", 1000)
+    // cap-2 is the largest valid unpadded boundary (1,000,000 bytes).
+    set under_valid to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 334)
+    expect length(under_valid) to be 1333334
+    expect C.is_valid_b64(under_valid) to be yes
+end
+test "limits: Base64url validator accepts cap-2 unpadded boundary"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("A", 1000)
+    set under_valid to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 334)
+    expect length(under_valid) to be 1333334
+    expect C.is_valid_b64url(under_valid) to be yes
+end
+test "limits: Base64 validators reject cap-1, cap+1, and decoded overflow"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("A", 1000)
+    set at_limit to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 332) + "AA=="
+    // cap-1 cannot represent <= 1,000,000 decoded bytes and has invalid pad.
+    set under to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 335)
+    expect length(under) to be 1333335
+    expect C.is_valid_b64(under) to be no
+    expect C.is_valid_b64url(under) to be no
+    // Same character count as cap, but unpadded symbols decode over 1M.
+    set over_decoded to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 336)
+    expect length(over_decoded) to be 1333336
+    expect C.is_valid_b64(over_decoded) to be no
+    expect C.is_valid_b64url(over_decoded) to be no
+    set over_one to at_limit + "A"
+    expect length(over_one) to be 1333337
+    expect C.is_valid_b64(over_one) to be no
+    expect C.is_valid_b64url(over_one) to be no
+end
+test "limits: Base64 decoder accepts the exact 1,333,336 character cap"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("A", 1000)
+    set at_limit to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 332) + "AA=="
+    expect length(at_limit) to be 1333336
+    expect length(C.decode_b64(at_limit, "bytes")) to be 1000000
+end
+test "limits: Base64url decoder accepts the exact 1,333,336 character cap"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("A", 1000)
+    set at_limit to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 332) + "AA=="
+    expect length(at_limit) to be 1333336
+    expect length(C.decode_b64url(at_limit, "bytes")) to be 1000000
+end
+test "limits: Base64 decoders reject cap-1, cap+1, and decoded overflow"
     import crypto_base_codec to C
     to cbc_lim_repeat(piece, count)
         set parts to []
@@ -132,17 +304,33 @@ test "limits: Base64 decoders reject oversize decoded output"
         give back no
     end
     set chunk to cbc_lim_repeat("A", 1000)
-    set over to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 336)
-    expect length(over) to be 1333336
-    expect length(over) <= 3000000 to be yes
+    set at_limit to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 332) + "AA=="
+    set under to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 335)
+    expect length(under) to be 1333335
     expect cbc_lim_raises(to
-        C.decode_b64(over, "bytes")
+        C.decode_b64(under, "bytes")
     end) to be yes
     expect cbc_lim_raises(to
-        C.decode_b64url(over, "bytes")
+        C.decode_b64url(under, "bytes")
+    end) to be yes
+    set over_decoded to cbc_lim_repeat(chunk, 1333) + cbc_lim_repeat("A", 336)
+    expect length(over_decoded) to be 1333336
+    expect cbc_lim_raises(to
+        C.decode_b64(over_decoded, "bytes")
+    end) to be yes
+    expect cbc_lim_raises(to
+        C.decode_b64url(over_decoded, "bytes")
+    end) to be yes
+    set over_one to at_limit + "A"
+    expect length(over_one) to be 1333337
+    expect cbc_lim_raises(to
+        C.decode_b64(over_one, "bytes")
+    end) to be yes
+    expect cbc_lim_raises(to
+        C.decode_b64url(over_one, "bytes")
     end) to be yes
 end
-test "limits: Base32 validators reject oversize decoded output"
+test "limits: Base32 validator accepts cap-1 boundary"
     import crypto_base_codec to C
     to cbc_lim_repeat(piece, count)
         set parts to []
@@ -154,13 +342,80 @@ test "limits: Base32 validators reject oversize decoded output"
         give back text.join(parts, "")
     end
     set chunk to cbc_lim_repeat("A", 1000)
-    set over to cbc_lim_repeat(chunk, 1600) + cbc_lim_repeat("A", 8)
-    expect length(over) to be 1600008
-    expect length(over) <= 3000000 to be yes
-    expect C.is_valid_b32(over) to be no
-    expect C.is_valid_b32hex(over) to be no
+    set under to cbc_lim_repeat(chunk, 1599) + cbc_lim_repeat("A", 999)
+    expect length(under) to be 1599999
+    expect C.is_valid_b32(under) to be yes
 end
-test "limits: Base32 decoders reject oversize decoded output"
+test "limits: Base32 validator accepts exact cap boundary"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set at_limit to cbc_lim_repeat(cbc_lim_repeat("A", 1000), 1600)
+    expect length(at_limit) to be 1600000
+    expect C.is_valid_b32(at_limit) to be yes
+end
+test "limits: Base32hex validator accepts cap-1 boundary"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("0", 1000)
+    set under to cbc_lim_repeat(chunk, 1599) + cbc_lim_repeat("0", 999)
+    expect length(under) to be 1599999
+    expect C.is_valid_b32hex(under) to be yes
+end
+test "limits: Base32hex validator accepts exact cap boundary"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set at_limit to cbc_lim_repeat(cbc_lim_repeat("0", 1000), 1600)
+    expect length(at_limit) to be 1600000
+    expect C.is_valid_b32hex(at_limit) to be yes
+end
+test "limits: Base32 validators reject cap+1 and aligned overflow"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set chunk to cbc_lim_repeat("A", 1000)
+    set at_limit to cbc_lim_repeat(chunk, 1600)
+    set over_one to at_limit + "A"
+    expect length(over_one) to be 1600001
+    expect C.is_valid_b32(over_one) to be no
+    expect C.is_valid_b32hex(over_one) to be no
+    // cap+8 is length-aligned and syntactically valid, proving the cap itself.
+    set over_aligned to at_limit + "AAAAAAAA"
+    expect length(over_aligned) to be 1600008
+    expect C.is_valid_b32(over_aligned) to be no
+    expect C.is_valid_b32hex(over_aligned) to be no
+end
+test "limits: Base32 decoders accept cap-1 boundaries and reject cap+1 and overflow"
     import crypto_base_codec to C
     to cbc_lim_repeat(piece, count)
         set parts to []
@@ -180,17 +435,49 @@ test "limits: Base32 decoders reject oversize decoded output"
         give back no
     end
     set chunk to cbc_lim_repeat("A", 1000)
-    set over to cbc_lim_repeat(chunk, 1600) + cbc_lim_repeat("A", 8)
-    expect length(over) to be 1600008
-    expect length(over) <= 3000000 to be yes
+    set under to cbc_lim_repeat(chunk, 1599) + cbc_lim_repeat("A", 999)
+    expect length(under) to be 1599999
+    expect length(C.decode_b32(under, "bytes")) to be 999999
+    set chunk_hex to cbc_lim_repeat("0", 1000)
+    set under_hex to cbc_lim_repeat(chunk_hex, 1599) + cbc_lim_repeat("0", 999)
+    expect length(under_hex) to be 1599999
+    expect length(C.decode_b32hex(under_hex, "bytes")) to be 999999
+    set over_one to cbc_lim_repeat(chunk, 1600) + "A"
+    expect length(over_one) to be 1600001
     expect cbc_lim_raises(to
-        C.decode_b32(over, "bytes")
+        C.decode_b32(over_one, "bytes")
     end) to be yes
     expect cbc_lim_raises(to
-        C.decode_b32hex(over, "bytes")
+        C.decode_b32hex(over_one, "bytes")
+    end) to be yes
+    set over_aligned to cbc_lim_repeat(chunk, 1600) + "AAAAAAAA"
+    expect length(over_aligned) to be 1600008
+    expect cbc_lim_raises(to
+        C.decode_b32(over_aligned, "bytes")
+    end) to be yes
+    expect cbc_lim_raises(to
+        C.decode_b32hex(over_aligned, "bytes")
     end) to be yes
 end
-test "limits: every decoder rejects more than the maximum encoded characters"
+test "limits: Base32 decoders accept the exact 1,600,000 character cap"
+    import crypto_base_codec to C
+    to cbc_lim_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back text.join(parts, "")
+    end
+    set at_limit to cbc_lim_repeat(cbc_lim_repeat("A", 1000), 1600)
+    expect length(at_limit) to be 1600000
+    expect length(C.decode_b32(at_limit, "bytes")) to be 1000000
+    set at_limit_hex to cbc_lim_repeat(cbc_lim_repeat("0", 1000), 1600)
+    expect length(at_limit_hex) to be 1600000
+    expect length(C.decode_b32hex(at_limit_hex, "bytes")) to be 1000000
+end
+test "limits: every decoder rejects more than its maximum encoded characters"
     import crypto_base_codec to C
     to cbc_lim_repeat(piece, count)
         set parts to []

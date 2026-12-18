@@ -33,16 +33,202 @@ module crypto_base_codec
     set _cbc_b32_alphabet to "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
     set _cbc_b32hex_alphabet to "0123456789ABCDEFGHIJKLMNOPQRSTUV"
     set _cbc_pow2_table to [1, 2, 4, 8, 16, 32, 64, 128, 256]
-    set _cbc_max_encode_bytes to 1000000
-    set _cbc_max_encoded_b64 to 1333336
-    set _cbc_max_encoded_b32 to 1600000
-    set _cbc_max_encoded_hex to 2000000
-    set _cbc_max_encoded to 2000000
-    set _cbc_max_decoded to 1000000
-    set _cbc_chunk_size to 500000
-    set _cbc_preflight_chunk_size to 4096
-    set _cbc_max_option_length to 64
-    set _cbc_max_option_depth to 8
+
+    set _cbc_b64_valid_mask to [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    set _cbc_b64url_valid_mask to [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    set _cbc_b32_valid_mask to [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    set _cbc_b32hex_valid_mask to [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    set _cbc_hex_valid_mask to [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    set _cbc_pad_mask to [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    set _cbc_lower_mask to [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    set _cbc_upper_hex_mask to [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    set _cbc_no_case_mask to [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    set _cbc_default_max_encode_bytes to 1000000
+    set _cbc_default_max_encoded_b64 to 1333336
+    set _cbc_default_max_encoded_b32 to 1600000
+    set _cbc_default_max_encoded_hex to 2000000
+    set _cbc_default_max_encoded to 2000000
+    set _cbc_default_max_decoded to 1000000
+    set _cbc_default_chunk_size to 500000
+    set _cbc_default_preflight_chunk_size to 4096
+    set _cbc_default_max_option_length to 64
+    set _cbc_default_max_option_depth to 8
+    // Hard upper bounds keep configured limits within exact integer precision
+    // and prevent absurd resource ceilings or recursion-depth exhaustion.
+    set _cbc_max_safe_integer to 9007199254740991
+    set _cbc_hard_max_encode_bytes to 100000000
+    set _cbc_hard_max_encoded to 200000000
+    set _cbc_hard_max_decoded to 100000000
+    set _cbc_hard_max_chunk_size to 10000000
+    set _cbc_hard_max_preflight_chunk_size to 1000000
+    set _cbc_hard_max_option_length to 4096
+    set _cbc_hard_max_option_depth to 32
+    set _cbc_max_encode_bytes to _cbc_default_max_encode_bytes
+    set _cbc_max_encoded_b64 to _cbc_default_max_encoded_b64
+    set _cbc_max_encoded_b32 to _cbc_default_max_encoded_b32
+    set _cbc_max_encoded_hex to _cbc_default_max_encoded_hex
+    set _cbc_max_encoded to _cbc_default_max_encoded
+    set _cbc_max_decoded to _cbc_default_max_decoded
+    set _cbc_chunk_size to _cbc_default_chunk_size
+    set _cbc_preflight_chunk_size to _cbc_default_preflight_chunk_size
+    set _cbc_max_option_length to _cbc_default_max_option_length
+    // Explicit scope stack keeps nested scoped-limit calls intact even though
+    // Redblue module function locals are shared across call frames.
+    set _cbc_limit_scope_stack to collections.deque([])
+    set _cbc_max_option_depth to _cbc_default_max_option_depth
     to _cbc_fail(reason)
         // Keep the diagnostic in uncaught runtime logs through the assertion
         // path, then retain the language's own empty-list failure as a
@@ -50,6 +236,170 @@ module crypto_base_codec
         assert(no, "crypto_base_codec: " + reason)
         set cbc_fail_impossible to [][0]
         give back cbc_fail_impossible
+    end
+    to _cbc_is_positive_integer(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        if value is not math.floor(value) then
+            give back no
+        end
+        if value < 1 then
+            give back no
+        end
+        if value > _cbc_max_safe_integer then
+            give back no
+        end
+        give back yes
+    end
+    to _cbc_limit_key_ok(key)
+        if key is "max_encode_bytes" then give back yes end
+        if key is "max_encoded_b64" then give back yes end
+        if key is "max_encoded_b32" then give back yes end
+        if key is "max_encoded_hex" then give back yes end
+        if key is "max_encoded" then give back yes end
+        if key is "max_decoded" then give back yes end
+        if key is "chunk_size" then give back yes end
+        if key is "preflight_chunk_size" then give back yes end
+        if key is "max_option_length" then give back yes end
+        if key is "max_option_depth" then give back yes end
+        give back no
+    end
+    to _cbc_limit_upper_bound(key)
+        if key is "max_encode_bytes" then give back _cbc_hard_max_encode_bytes end
+        if key is "max_encoded_b64" then give back _cbc_hard_max_encoded end
+        if key is "max_encoded_b32" then give back _cbc_hard_max_encoded end
+        if key is "max_encoded_hex" then give back _cbc_hard_max_encoded end
+        if key is "max_encoded" then give back _cbc_hard_max_encoded end
+        if key is "max_decoded" then give back _cbc_hard_max_decoded end
+        if key is "chunk_size" then give back _cbc_hard_max_chunk_size end
+        if key is "preflight_chunk_size" then give back _cbc_hard_max_preflight_chunk_size end
+        if key is "max_option_length" then give back _cbc_hard_max_option_length end
+        if key is "max_option_depth" then give back _cbc_hard_max_option_depth end
+        give back 0
+    end
+    to _cbc_check_limits(options)
+        if not is_record(options) then
+            _cbc_fail("limits must be a record")
+        end
+        for each cbc_cl_key in keys(options)
+            if not is_text(cbc_cl_key) then
+                _cbc_fail("limit option names must be text")
+            end
+            if _cbc_limit_key_ok(cbc_cl_key) is no then
+                _cbc_fail("unknown limit option")
+            end
+            set cbc_cl_value to collections.field(options, cbc_cl_key)
+            if _cbc_is_positive_integer(cbc_cl_value) is no then
+                _cbc_fail("limit option values must be positive whole numbers")
+            end
+            if cbc_cl_value > _cbc_limit_upper_bound(cbc_cl_key) then
+                _cbc_fail("limit option values must be positive whole numbers within supported bounds")
+            end
+        end
+    end
+    to _cbc_effective_max_encoded(per_codec_limit)
+        if _cbc_max_encoded < per_codec_limit then
+            give back _cbc_max_encoded
+        end
+        give back per_codec_limit
+    end
+    to get_limits()
+        give back {max_encode_bytes: _cbc_max_encode_bytes, max_encoded_b64: _cbc_max_encoded_b64, max_encoded_b32: _cbc_max_encoded_b32, max_encoded_hex: _cbc_max_encoded_hex, max_encoded: _cbc_max_encoded, max_decoded: _cbc_max_decoded, chunk_size: _cbc_chunk_size, preflight_chunk_size: _cbc_preflight_chunk_size, max_option_length: _cbc_max_option_length, max_option_depth: _cbc_max_option_depth}
+    end
+    to set_limits(options)
+        _cbc_check_limits(options)
+        // Normalize the complete next policy into locals first, then commit it
+        // together. This makes validation failures side-effect free and makes
+        // combined keys such as max_encoded_b64 plus max_encoded deterministic
+        // regardless of record key iteration order.
+        set cbc_sl_max_encode_bytes to _cbc_max_encode_bytes
+        set cbc_sl_max_encoded_b64 to _cbc_max_encoded_b64
+        set cbc_sl_max_encoded_b32 to _cbc_max_encoded_b32
+        set cbc_sl_max_encoded_hex to _cbc_max_encoded_hex
+        set cbc_sl_max_encoded to _cbc_max_encoded
+        set cbc_sl_max_decoded to _cbc_max_decoded
+        set cbc_sl_chunk_size to _cbc_chunk_size
+        set cbc_sl_preflight_chunk_size to _cbc_preflight_chunk_size
+        set cbc_sl_max_option_length to _cbc_max_option_length
+        set cbc_sl_max_option_depth to _cbc_max_option_depth
+        for each cbc_sl_key in keys(options)
+            set cbc_sl_value to collections.field(options, cbc_sl_key)
+            if cbc_sl_key is "max_encode_bytes" then
+                set cbc_sl_max_encode_bytes to cbc_sl_value
+            else if cbc_sl_key is "max_encoded_b64" then
+                set cbc_sl_max_encoded_b64 to cbc_sl_value
+            else if cbc_sl_key is "max_encoded_b32" then
+                set cbc_sl_max_encoded_b32 to cbc_sl_value
+            else if cbc_sl_key is "max_encoded_hex" then
+                set cbc_sl_max_encoded_hex to cbc_sl_value
+            else if cbc_sl_key is "max_encoded" then
+                set cbc_sl_max_encoded to cbc_sl_value
+            else if cbc_sl_key is "max_decoded" then
+                set cbc_sl_max_decoded to cbc_sl_value
+            else if cbc_sl_key is "chunk_size" then
+                set cbc_sl_chunk_size to cbc_sl_value
+            else if cbc_sl_key is "preflight_chunk_size" then
+                set cbc_sl_preflight_chunk_size to cbc_sl_value
+            else if cbc_sl_key is "max_option_length" then
+                set cbc_sl_max_option_length to cbc_sl_value
+            else if cbc_sl_key is "max_option_depth" then
+                set cbc_sl_max_option_depth to cbc_sl_value
+            end
+        end
+        set _cbc_max_encode_bytes to cbc_sl_max_encode_bytes
+        set _cbc_max_encoded_b64 to cbc_sl_max_encoded_b64
+        set _cbc_max_encoded_b32 to cbc_sl_max_encoded_b32
+        set _cbc_max_encoded_hex to cbc_sl_max_encoded_hex
+        set _cbc_max_encoded to cbc_sl_max_encoded
+        set _cbc_max_decoded to cbc_sl_max_decoded
+        set _cbc_chunk_size to cbc_sl_chunk_size
+        set _cbc_preflight_chunk_size to cbc_sl_preflight_chunk_size
+        set _cbc_max_option_length to cbc_sl_max_option_length
+        set _cbc_max_option_depth to cbc_sl_max_option_depth
+        give back get_limits()
+    end
+    to reset_limits()
+        set _cbc_max_encode_bytes to _cbc_default_max_encode_bytes
+        set _cbc_max_encoded_b64 to _cbc_default_max_encoded_b64
+        set _cbc_max_encoded_b32 to _cbc_default_max_encoded_b32
+        set _cbc_max_encoded_hex to _cbc_default_max_encoded_hex
+        set _cbc_max_encoded to _cbc_default_max_encoded
+        set _cbc_max_decoded to _cbc_default_max_decoded
+        set _cbc_chunk_size to _cbc_default_chunk_size
+        set _cbc_preflight_chunk_size to _cbc_default_preflight_chunk_size
+        set _cbc_max_option_length to _cbc_default_max_option_length
+        set _cbc_max_option_depth to _cbc_default_max_option_depth
+        give back get_limits()
+    end
+    to with_limits(options, action)
+        // Scoped process policy: apply the requested limits for the duration of
+        // action and always restore the exact previous snapshot, including when
+        // action raises. Nested scopes restore inner-to-outer deterministically
+        // through an explicit stack. Validation happens in set_limits before any
+        // state changes, so a bad options record leaves the policy untouched and
+        // never pushes a stale snapshot.
+        set cbc_wl_previous to get_limits()
+        set cbc_wl_applied to set_limits(options)
+        set _cbc_limit_scope_stack to collections.push_right(_cbc_limit_scope_stack, cbc_wl_previous)
+        set cbc_wl_result to nothing
+        try
+            set cbc_wl_result to action()
+        finally
+            set cbc_wl_popped to collections.pop_right(_cbc_limit_scope_stack)
+            set _cbc_limit_scope_stack to cbc_wl_popped.deque
+            set cbc_wl_restored to set_limits(cbc_wl_popped.value)
+        end
+        give back cbc_wl_result
+    end
+    to scoped_limits(options, action)
+        give back with_limits(options, action)
     end
     to _cbc_utf8_bytes_within(value, limit)
         set cbc_uw_chars to length(value)
@@ -78,6 +428,32 @@ module crypto_base_codec
         end
         give back yes
     end
+    to _cbc_fixed_utf8_within(value, limit)
+        // Fixed-work UTF-8 byte budget check: scan every chunk without early
+        // exit so content position does not change the work pattern.
+        set cbc_fu_chars to length(value)
+        set cbc_fu_offset to 0
+        set cbc_fu_total to 0
+        set cbc_fu_ok to yes
+        while cbc_fu_offset < cbc_fu_chars
+            set cbc_fu_take to _cbc_preflight_chunk_size
+            if cbc_fu_offset + cbc_fu_take > cbc_fu_chars then
+                set cbc_fu_take to cbc_fu_chars - cbc_fu_offset
+            end
+            set cbc_fu_piece to text.slice(value, cbc_fu_offset, cbc_fu_take)
+            try
+                set cbc_fu_codes to bytes.from_text(cbc_fu_piece)
+                set cbc_fu_total to cbc_fu_total + length(cbc_fu_codes)
+            catch cbc_fu_problem
+                set cbc_fu_ok to no
+            end
+            set cbc_fu_offset to cbc_fu_offset + cbc_fu_take
+        end
+        if cbc_fu_total > limit then
+            set cbc_fu_ok to no
+        end
+        give back cbc_fu_ok
+    end
     to _cbc_check_utf8_bytes(value, limit, label)
         if _cbc_utf8_bytes_within(value, limit) is no then
             _cbc_fail(label + " must be at most " + to_text(limit) + " bytes")
@@ -102,6 +478,42 @@ module crypto_base_codec
     end
     to _cbc_pow2(exponent)
         give back _cbc_pow2_table[exponent]
+    end
+    to _cbc_flag_number(flag)
+        // Convert a public option/configuration flag to an arithmetic mask.
+        // This depends only on static codec policy, never on input content.
+        if flag is yes then
+            give back 1
+        end
+        give back 0
+    end
+    to _cbc_char_offset(codes, byte_index)
+        // Decode diagnostics report character (Unicode scalar) offsets, not
+        // raw UTF-8 byte offsets. Count leading bytes before byte_index so
+        // multibyte characters keep ASCII and non-ASCII positions aligned.
+        set cbc_co_count to 0
+        set cbc_co_limit to byte_index
+        if cbc_co_limit > length(codes) then
+            set cbc_co_limit to length(codes)
+        end
+        set cbc_co_index to 0
+        while cbc_co_index < cbc_co_limit
+            set cbc_co_byte to codes[cbc_co_index]
+            set cbc_co_cont to 0
+            if cbc_co_byte >= 128 and cbc_co_byte <= 191 then
+                set cbc_co_cont to 1
+            end
+            set cbc_co_count to cbc_co_count + 1 - cbc_co_cont
+            set cbc_co_index to cbc_co_index + 1
+        end
+        // A continuation byte belongs to the character that started before it.
+        if byte_index < length(codes) then
+            set cbc_co_target to codes[byte_index]
+            if cbc_co_target >= 128 and cbc_co_target <= 191 then
+                set cbc_co_count to cbc_co_count - 1
+            end
+        end
+        give back cbc_co_count
     end
     to _cbc_is_byte(value)
         if not is_number(value) then
@@ -147,6 +559,39 @@ module crypto_base_codec
         end
         give back cbc_b_copy
     end
+    to _cbc_constant_compare(left, right)
+        set cbc_cc_left_length to length(left)
+        set cbc_cc_right_length to length(right)
+        set cbc_cc_length_delta to cbc_cc_left_length - cbc_cc_right_length
+        set cbc_cc_difference to cbc_cc_length_delta * cbc_cc_length_delta
+        set cbc_cc_longest to cbc_cc_left_length
+        if cbc_cc_right_length > cbc_cc_longest then
+            set cbc_cc_longest to cbc_cc_right_length
+        end
+        set cbc_cc_index to 0
+        while cbc_cc_index < cbc_cc_longest
+            set cbc_cc_a to 0
+            set cbc_cc_b to 0
+            if cbc_cc_index < cbc_cc_left_length then
+                set cbc_cc_a to left[cbc_cc_index]
+            end
+            if cbc_cc_index < cbc_cc_right_length then
+                set cbc_cc_b to right[cbc_cc_index]
+            end
+            set cbc_cc_delta to cbc_cc_a - cbc_cc_b
+            set cbc_cc_difference to cbc_cc_difference + cbc_cc_delta * cbc_cc_delta
+            set cbc_cc_index to cbc_cc_index + 1
+        end
+        if cbc_cc_difference is 0 then
+            give back yes
+        end
+        give back no
+    end
+    to constant_time_eq(first, second)
+        set cbc_cte_first to _cbc_bytes(first, "comparison input")
+        set cbc_cte_second to _cbc_bytes(second, "comparison input")
+        give back _cbc_constant_compare(cbc_cte_first, cbc_cte_second)
+    end
     to _cbc_text(value, label, max_encoded)
         if not is_text(value) then
             _cbc_fail(label + " must be text")
@@ -159,6 +604,21 @@ module crypto_base_codec
     end
     to _cbc_strict_flag(value)
         give back _cbc_strict_flag_depth(value, 0)
+    end
+    to _cbc_options_present(value)
+        // An empty record means "no options supplied". Only a non-empty record
+        // (or any scalar flag) is treated as an explicit strict option. This
+        // keeps {} from colliding with a "strict" output mode.
+        if value is nothing then
+            give back no
+        end
+        if is_record(value) then
+            if length(keys(value)) is 0 then
+                give back no
+            end
+            give back yes
+        end
+        give back yes
     end
     to _cbc_strict_flag_depth(value, depth)
         if value is nothing then
@@ -189,7 +649,7 @@ module crypto_base_codec
                     set cbc_sf_seen_canonical to yes
                     set cbc_sf_canonical to _cbc_strict_flag_depth(collections.field(value, cbc_sf_key), depth + 1)
                 else
-                    _cbc_fail("unknown strict option '" + to_text(cbc_sf_key) + "'")
+                    _cbc_fail("unknown strict option")
                 end
             end
             if cbc_sf_seen_strict is yes and cbc_sf_seen_canonical is yes then
@@ -219,11 +679,12 @@ module crypto_base_codec
         if cbc_sf_text is "no" or cbc_sf_text is "false" or cbc_sf_text is "off" or cbc_sf_text is "lenient" or cbc_sf_text is "auto" or cbc_sf_text is "default" then
             give back no
         end
-        _cbc_fail("unknown strict option '" + value + "'")
+        _cbc_fail("unknown strict option")
         give back no
     end
     to _cbc_mode(mode, options)
         set cbc_m_strict to _cbc_strict_flag(options)
+        set cbc_m_options_present to _cbc_options_present(options)
         if mode is nothing then
             give back ["bytes", cbc_m_strict]
         end
@@ -284,7 +745,7 @@ module crypto_base_codec
             set cbc_m_kind to "bytes"
         end
         if cbc_m_seen_modifier is yes then
-            if options is not nothing and cbc_m_modifier is not cbc_m_strict then
+            if cbc_m_options_present is yes and cbc_m_modifier is not cbc_m_strict then
                 _cbc_fail("conflicting strict and output mode options")
             end
             set cbc_m_strict to cbc_m_modifier
@@ -340,7 +801,7 @@ module crypto_base_codec
         if cbc_pf_text is "no" or cbc_pf_text is "false" or cbc_pf_text is "off" or cbc_pf_text is "raw" or cbc_pf_text is "unpadded" or cbc_pf_text is "nopad" or cbc_pf_text is "none" or cbc_pf_text is "nopadding" or cbc_pf_text is "without" then
             give back no
         end
-        _cbc_fail("unknown padding option '" + pad + "'")
+        _cbc_fail("unknown padding option")
     end
     to _cbc_hex_char(value)
         set cbc_hc_high to math.floor(value / 16)
@@ -437,12 +898,26 @@ module crypto_base_codec
         -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
         -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
     ]
-    to _cbc_encode_bits(data, alphabet, bits_per_symbol, symbols_per_group, pad)
+    to _cbc_encode_bits(data, alphabet, bits_per_symbol, symbols_per_group, pad, max_encoded, label)
         set cbc_eb_data to _cbc_bytes(data, "data")
         set cbc_eb_parts to []
         set cbc_eb_chunk to ""
         set cbc_eb_total to length(cbc_eb_data)
         set cbc_eb_index to 0
+        set cbc_eb_input_bits to cbc_eb_total * 8
+        set cbc_eb_output_symbols to 0
+        if cbc_eb_input_bits > 0 then
+            set cbc_eb_output_symbols to math.floor((cbc_eb_input_bits + bits_per_symbol - 1) / bits_per_symbol)
+        end
+        if pad is yes and cbc_eb_output_symbols > 0 then
+            set cbc_eb_pad_rem to cbc_eb_output_symbols % symbols_per_group
+            if cbc_eb_pad_rem is not 0 then
+                set cbc_eb_output_symbols to cbc_eb_output_symbols + symbols_per_group - cbc_eb_pad_rem
+            end
+        end
+        if cbc_eb_output_symbols > max_encoded then
+            _cbc_fail(label + " exceeds maximum encoded length of " + to_text(max_encoded) + " characters")
+        end
         if bits_per_symbol is 6 then
             while cbc_eb_index + 3 <= cbc_eb_total
                 set cbc_eb_b0 to cbc_eb_data[cbc_eb_index]
@@ -602,19 +1077,19 @@ module crypto_base_codec
                 set cbc_db_c3 to cbc_db_codes[cbc_db_index + 3]
                 set cbc_db_d0 to table[cbc_db_c0]
                 if cbc_db_d0 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index)))
                 end
                 set cbc_db_d1 to table[cbc_db_c1]
                 if cbc_db_d1 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 1))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 1)))
                 end
                 set cbc_db_d2 to table[cbc_db_c2]
                 if cbc_db_d2 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 2))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 2)))
                 end
                 set cbc_db_d3 to table[cbc_db_c3]
                 if cbc_db_d3 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 3))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 3)))
                 end
                 set cbc_db_value to cbc_db_d0
                 set cbc_db_value to cbc_db_value * 64 + cbc_db_d1
@@ -642,35 +1117,35 @@ module crypto_base_codec
                 end
                 set cbc_db_d0 to table[cbc_db_c0]
                 if cbc_db_d0 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index)))
                 end
                 set cbc_db_d1 to table[cbc_db_c1]
                 if cbc_db_d1 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 1))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 1)))
                 end
                 set cbc_db_d2 to table[cbc_db_c2]
                 if cbc_db_d2 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 2))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 2)))
                 end
                 set cbc_db_d3 to table[cbc_db_c3]
                 if cbc_db_d3 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 3))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 3)))
                 end
                 set cbc_db_d4 to table[cbc_db_c4]
                 if cbc_db_d4 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 4))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 4)))
                 end
                 set cbc_db_d5 to table[cbc_db_c5]
                 if cbc_db_d5 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 5))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 5)))
                 end
                 set cbc_db_d6 to table[cbc_db_c6]
                 if cbc_db_d6 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 6))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 6)))
                 end
                 set cbc_db_d7 to table[cbc_db_c7]
                 if cbc_db_d7 < 0 then
-                    _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index + 7))
+                    _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index + 7)))
                 end
                 set cbc_db_value to cbc_db_d0
                 set cbc_db_value to cbc_db_value * 32 + cbc_db_d1
@@ -702,7 +1177,7 @@ module crypto_base_codec
             end
             set cbc_db_digit to table[cbc_db_code]
             if cbc_db_digit < 0 then
-                _cbc_fail(label + " has an invalid character at position " + to_text(cbc_db_index))
+                _cbc_fail(label + " has an invalid character at position " + to_text(_cbc_char_offset(cbc_db_codes, cbc_db_index)))
             end
             set cbc_db_buffer to cbc_db_buffer * _cbc_pow2(bits_per_symbol) + cbc_db_digit
             set cbc_db_bits to cbc_db_bits + bits_per_symbol
@@ -726,6 +1201,10 @@ module crypto_base_codec
     end
     to encode_hex(data, style)
         set cbc_eh_data to _cbc_bytes(data, "data")
+        set cbc_eh_limit to _cbc_effective_max_encoded(_cbc_max_encoded_hex)
+        if length(cbc_eh_data) * 2 > cbc_eh_limit then
+            _cbc_fail("hex output exceeds maximum encoded length of " + to_text(cbc_eh_limit) + " characters")
+        end
         set cbc_eh_upper to no
         if style is not nothing then
             if style is yes then
@@ -767,14 +1246,15 @@ module crypto_base_codec
     to decode_hex(value, mode, options)
         set cbc_dh_mode to _cbc_mode(mode, options)
         set cbc_dh_strict to cbc_dh_mode[1]
-        set cbc_dh_text to _cbc_text(value, "hex text", _cbc_max_encoded_hex)
+        set cbc_dh_limit to _cbc_effective_max_encoded(_cbc_max_encoded_hex)
+        set cbc_dh_text to _cbc_text(value, "hex text", cbc_dh_limit)
         if length(cbc_dh_text) % 2 is not 0 then
             _cbc_fail("hex text must have an even number of digits")
         end
         set cbc_dh_codes to bytes.from_text(cbc_dh_text)
         set cbc_dh_total to length(cbc_dh_codes)
-        if cbc_dh_total > _cbc_max_encoded_hex then
-            _cbc_fail("hex text must be at most " + to_text(_cbc_max_encoded_hex) + " characters")
+        if cbc_dh_total > cbc_dh_limit then
+            _cbc_fail("hex text must be at most " + to_text(cbc_dh_limit) + " characters")
         end
         if cbc_dh_total % 2 is not 0 then
             _cbc_fail("hex text has an invalid character")
@@ -795,7 +1275,7 @@ module crypto_base_codec
             set cbc_dh_high to _cbc_hex_table[cbc_dh_raw_high]
             set cbc_dh_low to _cbc_hex_table[cbc_dh_raw_low]
             if cbc_dh_high < 0 or cbc_dh_low < 0 then
-                _cbc_fail("hex text has an invalid digit at position " + to_text(cbc_dh_index))
+                _cbc_fail("hex text has an invalid digit at position " + to_text(_cbc_char_offset(cbc_dh_codes, cbc_dh_index)))
             end
             append("cbc_dh_output", cbc_dh_high * 16 + cbc_dh_low)
             set cbc_dh_index to cbc_dh_index + 2
@@ -818,13 +1298,14 @@ module crypto_base_codec
     end
     to is_valid_hex(value, strict)
         set cbc_ivh_strict to _cbc_strict_flag(strict)
+        set cbc_ivh_limit to _cbc_effective_max_encoded(_cbc_max_encoded_hex)
         if not is_text(value) then
             give back no
         end
-        if length(value) > _cbc_max_encoded_hex then
+        if length(value) > cbc_ivh_limit then
             give back no
         end
-        if _cbc_utf8_bytes_within(value, _cbc_max_encoded_hex) is no then
+        if _cbc_utf8_bytes_within(value, cbc_ivh_limit) is no then
             give back no
         end
         if length(value) % 2 is not 0 then
@@ -845,7 +1326,7 @@ module crypto_base_codec
             set cbc_ivh_codes to bytes.from_text(text.slice(value, cbc_ivh_offset, cbc_ivh_take))
             set cbc_ivh_offset to cbc_ivh_offset + cbc_ivh_take
             set cbc_ivh_total to cbc_ivh_total + length(cbc_ivh_codes)
-            if cbc_ivh_total > _cbc_max_encoded_hex then
+            if cbc_ivh_total > cbc_ivh_limit then
                 give back no
             end
             set cbc_ivh_index to 0
@@ -881,52 +1362,52 @@ module crypto_base_codec
         give back yes
     end
     to encode_b64url(data, pad)
-        give back _cbc_encode_bits(data, _cbc_b64url_alphabet, 6, 4, _cbc_pad_flag(pad, no))
+        give back _cbc_encode_bits(data, _cbc_b64url_alphabet, 6, 4, _cbc_pad_flag(pad, no), _cbc_effective_max_encoded(_cbc_max_encoded_b64), "base64url output")
     end
     to decode_b64url(value, mode, options)
-        give back _cbc_decode_bits(value, _cbc_b64url_table, 6, 4, mode, options, "base64url text", no, 0, _cbc_max_encoded_b64)
+        give back _cbc_decode_bits(value, _cbc_b64url_table, 6, 4, mode, options, "base64url text", no, 0, _cbc_effective_max_encoded(_cbc_max_encoded_b64))
     end
     to encode_b64url_padded(data)
-        give back _cbc_encode_bits(data, _cbc_b64url_alphabet, 6, 4, yes)
+        give back _cbc_encode_bits(data, _cbc_b64url_alphabet, 6, 4, yes, _cbc_effective_max_encoded(_cbc_max_encoded_b64), "base64url output")
     end
     to decode_b64url_bytes(value, strict)
-        give back _cbc_decode_bits(value, _cbc_b64url_table, 6, 4, "bytes", strict, "base64url text", no, 0, _cbc_max_encoded_b64)
+        give back _cbc_decode_bits(value, _cbc_b64url_table, 6, 4, "bytes", strict, "base64url text", no, 0, _cbc_effective_max_encoded(_cbc_max_encoded_b64))
     end
     to encode_b64(data, pad)
-        give back _cbc_encode_bits(data, _cbc_b64_alphabet, 6, 4, _cbc_pad_flag(pad, yes))
+        give back _cbc_encode_bits(data, _cbc_b64_alphabet, 6, 4, _cbc_pad_flag(pad, yes), _cbc_effective_max_encoded(_cbc_max_encoded_b64), "base64 output")
     end
     to encode_b64_padded(data)
-        give back _cbc_encode_bits(data, _cbc_b64_alphabet, 6, 4, yes)
+        give back _cbc_encode_bits(data, _cbc_b64_alphabet, 6, 4, yes, _cbc_effective_max_encoded(_cbc_max_encoded_b64), "base64 output")
     end
     to decode_b64(value, mode, options)
-        give back _cbc_decode_bits(value, _cbc_b64_table, 6, 4, mode, options, "base64 text", yes, 0, _cbc_max_encoded_b64)
+        give back _cbc_decode_bits(value, _cbc_b64_table, 6, 4, mode, options, "base64 text", yes, 0, _cbc_effective_max_encoded(_cbc_max_encoded_b64))
     end
     to decode_b64_bytes(value, strict)
-        give back _cbc_decode_bits(value, _cbc_b64_table, 6, 4, "bytes", strict, "base64 text", yes, 0, _cbc_max_encoded_b64)
+        give back _cbc_decode_bits(value, _cbc_b64_table, 6, 4, "bytes", strict, "base64 text", yes, 0, _cbc_effective_max_encoded(_cbc_max_encoded_b64))
     end
     to encode_b32(data, pad)
-        give back _cbc_encode_bits(data, _cbc_b32_alphabet, 5, 8, _cbc_pad_flag(pad, yes))
+        give back _cbc_encode_bits(data, _cbc_b32_alphabet, 5, 8, _cbc_pad_flag(pad, yes), _cbc_effective_max_encoded(_cbc_max_encoded_b32), "base32 output")
     end
     to encode_b32_padded(data)
-        give back _cbc_encode_bits(data, _cbc_b32_alphabet, 5, 8, yes)
+        give back _cbc_encode_bits(data, _cbc_b32_alphabet, 5, 8, yes, _cbc_effective_max_encoded(_cbc_max_encoded_b32), "base32 output")
     end
     to decode_b32(value, mode, options)
-        give back _cbc_decode_bits(value, _cbc_b32_table, 5, 8, mode, options, "base32 text", yes, 1, _cbc_max_encoded_b32)
+        give back _cbc_decode_bits(value, _cbc_b32_table, 5, 8, mode, options, "base32 text", yes, 1, _cbc_effective_max_encoded(_cbc_max_encoded_b32))
     end
     to decode_b32_bytes(value, strict)
-        give back _cbc_decode_bits(value, _cbc_b32_table, 5, 8, "bytes", strict, "base32 text", yes, 1, _cbc_max_encoded_b32)
+        give back _cbc_decode_bits(value, _cbc_b32_table, 5, 8, "bytes", strict, "base32 text", yes, 1, _cbc_effective_max_encoded(_cbc_max_encoded_b32))
     end
     to encode_b32hex(data, pad)
-        give back _cbc_encode_bits(data, _cbc_b32hex_alphabet, 5, 8, _cbc_pad_flag(pad, yes))
+        give back _cbc_encode_bits(data, _cbc_b32hex_alphabet, 5, 8, _cbc_pad_flag(pad, yes), _cbc_effective_max_encoded(_cbc_max_encoded_b32), "base32hex output")
     end
     to encode_b32hex_padded(data)
-        give back _cbc_encode_bits(data, _cbc_b32hex_alphabet, 5, 8, yes)
+        give back _cbc_encode_bits(data, _cbc_b32hex_alphabet, 5, 8, yes, _cbc_effective_max_encoded(_cbc_max_encoded_b32), "base32hex output")
     end
     to decode_b32hex(value, mode, options)
-        give back _cbc_decode_bits(value, _cbc_b32hex_table, 5, 8, mode, options, "base32hex text", yes, 1, _cbc_max_encoded_b32)
+        give back _cbc_decode_bits(value, _cbc_b32hex_table, 5, 8, mode, options, "base32hex text", yes, 1, _cbc_effective_max_encoded(_cbc_max_encoded_b32))
     end
     to decode_b32hex_bytes(value, strict)
-        give back _cbc_decode_bits(value, _cbc_b32hex_table, 5, 8, "bytes", strict, "base32hex text", yes, 1, _cbc_max_encoded_b32)
+        give back _cbc_decode_bits(value, _cbc_b32hex_table, 5, 8, "bytes", strict, "base32hex text", yes, 1, _cbc_effective_max_encoded(_cbc_max_encoded_b32))
     end
     to _cbc_validate_bits(value, table, bits_per_symbol, symbols_per_group, default_pad, case_mode, strict, max_encoded)
         if not is_text(value) then
@@ -1042,16 +1523,16 @@ module crypto_base_codec
         give back _cbc_validate_bits(value, table, bits_per_symbol, symbols_per_group, default_pad, case_mode, _cbc_strict_flag(strict), max_encoded)
     end
     to is_valid_b64url(value, strict)
-        give back _cbc_valid_bits(value, _cbc_b64url_table, 6, 4, no, 0, strict, _cbc_max_encoded_b64)
+        give back _cbc_valid_bits(value, _cbc_b64url_table, 6, 4, no, 0, strict, _cbc_effective_max_encoded(_cbc_max_encoded_b64))
     end
     to is_valid_b64(value, strict)
-        give back _cbc_valid_bits(value, _cbc_b64_table, 6, 4, yes, 0, strict, _cbc_max_encoded_b64)
+        give back _cbc_valid_bits(value, _cbc_b64_table, 6, 4, yes, 0, strict, _cbc_effective_max_encoded(_cbc_max_encoded_b64))
     end
     to is_valid_b32(value, strict)
-        give back _cbc_valid_bits(value, _cbc_b32_table, 5, 8, yes, 1, strict, _cbc_max_encoded_b32)
+        give back _cbc_valid_bits(value, _cbc_b32_table, 5, 8, yes, 1, strict, _cbc_effective_max_encoded(_cbc_max_encoded_b32))
     end
     to is_valid_b32hex(value, strict)
-        give back _cbc_valid_bits(value, _cbc_b32hex_table, 5, 8, yes, 1, strict, _cbc_max_encoded_b32)
+        give back _cbc_valid_bits(value, _cbc_b32hex_table, 5, 8, yes, 1, strict, _cbc_effective_max_encoded(_cbc_max_encoded_b32))
     end
     to is_valid_base64url(value, strict)
         give back is_valid_b64url(value, strict)
@@ -1137,6 +1618,225 @@ module crypto_base_codec
     to is_valid_base16(value, strict)
         give back is_valid_hex(value, strict)
     end
+    to _cbc_constant_valid_bits(value, table, valid_mask, case_mask, bits_per_symbol, symbols_per_group, default_pad_num, strict_num, max_encoded)
+        // Content-independent validation scan: every byte is accumulated with
+        // table masks and arithmetic so validity does not branch on content.
+        // Inputs are scanned in bounded chunks; no full byte list is built and
+        // over-cap inputs are rejected before costly work can accumulate.
+        if not is_text(value) then
+            give back no
+        end
+        set cbc_cv_chars to length(value)
+        if cbc_cv_chars > max_encoded then
+            give back no
+        end
+        set cbc_cv_scan to 0
+        set cbc_cv_bytes_total to 0
+        set cbc_cv_bad to 0
+        set cbc_cv_length to 0
+        set cbc_cv_pad to 0
+        set cbc_cv_seen_pad to 0
+        set cbc_cv_last_digit to 0
+        while cbc_cv_scan < cbc_cv_chars
+            set cbc_cv_take to _cbc_preflight_chunk_size
+            if cbc_cv_scan + cbc_cv_take > cbc_cv_chars then
+                set cbc_cv_take to cbc_cv_chars - cbc_cv_scan
+            end
+            set cbc_cv_piece to text.slice(value, cbc_cv_scan, cbc_cv_take)
+            set cbc_cv_codes to []
+            set cbc_cv_text_ok to yes
+            try
+                set cbc_cv_codes to bytes.from_text(cbc_cv_piece)
+            catch cbc_cv_text_problem of Runtime failure
+                set cbc_cv_text_ok to no
+            end
+            if cbc_cv_text_ok is no then
+                give back no
+            end
+            set cbc_cv_scan to cbc_cv_scan + cbc_cv_take
+            set cbc_cv_total to length(cbc_cv_codes)
+            set cbc_cv_bytes_total to cbc_cv_bytes_total + cbc_cv_total
+            if cbc_cv_bytes_total > max_encoded then
+                give back no
+            end
+            set cbc_cv_index to 0
+            while cbc_cv_index < cbc_cv_total
+                set cbc_cv_code to cbc_cv_codes[cbc_cv_index]
+                set cbc_cv_padbit to _cbc_pad_mask[cbc_cv_code]
+                set cbc_cv_validbit to valid_mask[cbc_cv_code]
+                set cbc_cv_nonpad to 1 - cbc_cv_padbit
+                set cbc_cv_sym to cbc_cv_nonpad * cbc_cv_validbit
+                set cbc_cv_bad to cbc_cv_bad + cbc_cv_nonpad - cbc_cv_sym
+                set cbc_cv_bad to cbc_cv_bad + cbc_cv_nonpad * cbc_cv_seen_pad
+                set cbc_cv_bad to cbc_cv_bad + strict_num * case_mask[cbc_cv_code]
+                set cbc_cv_digit to table[cbc_cv_code] + 1 - cbc_cv_validbit
+                set cbc_cv_length to cbc_cv_length + cbc_cv_sym
+                set cbc_cv_last_digit to cbc_cv_last_digit + cbc_cv_sym * (cbc_cv_digit - cbc_cv_last_digit)
+                set cbc_cv_pad to cbc_cv_pad + cbc_cv_padbit
+                set cbc_cv_seen_pad to cbc_cv_seen_pad + cbc_cv_padbit - cbc_cv_seen_pad * cbc_cv_padbit
+                set cbc_cv_index to cbc_cv_index + 1
+            end
+        end
+        set cbc_cv_remainder to cbc_cv_length % symbols_per_group
+        set cbc_cv_required to (symbols_per_group - cbc_cv_remainder) % symbols_per_group
+        set cbc_cv_bad to cbc_cv_bad + cbc_cv_seen_pad * math.abs(cbc_cv_pad - cbc_cv_required)
+        set cbc_cv_bad to cbc_cv_bad + math.floor(cbc_cv_pad / symbols_per_group)
+        set cbc_cv_bad to cbc_cv_bad + cbc_cv_seen_pad * ((cbc_cv_length + cbc_cv_pad) % symbols_per_group)
+        set cbc_cv_pad_target to default_pad_num * cbc_cv_required
+        set cbc_cv_bad to cbc_cv_bad + strict_num * math.abs(cbc_cv_pad - cbc_cv_pad_target)
+        set cbc_cv_leftover to cbc_cv_length * bits_per_symbol % 8
+        set cbc_cv_bad to cbc_cv_bad + math.floor(cbc_cv_leftover / bits_per_symbol)
+        set cbc_cv_decoded to math.floor(cbc_cv_length * bits_per_symbol / 8)
+        set cbc_cv_delta to cbc_cv_decoded - _cbc_max_decoded
+        set cbc_cv_bad to cbc_cv_bad + (cbc_cv_delta + math.abs(cbc_cv_delta)) / 2
+        set cbc_cv_bad to cbc_cv_bad + cbc_cv_last_digit % _cbc_pow2(cbc_cv_leftover)
+        give back cbc_cv_bad is 0
+    end
+    to constant_time_is_valid_b64url(value, strict)
+        give back _cbc_constant_valid_bits(value, _cbc_b64url_table, _cbc_b64url_valid_mask, _cbc_no_case_mask, 6, 4, 0, _cbc_flag_number(_cbc_strict_flag(strict)), _cbc_effective_max_encoded(_cbc_max_encoded_b64))
+    end
+    to constant_time_is_valid_b64(value, strict)
+        give back _cbc_constant_valid_bits(value, _cbc_b64_table, _cbc_b64_valid_mask, _cbc_no_case_mask, 6, 4, 1, _cbc_flag_number(_cbc_strict_flag(strict)), _cbc_effective_max_encoded(_cbc_max_encoded_b64))
+    end
+    to constant_time_is_valid_b32(value, strict)
+        give back _cbc_constant_valid_bits(value, _cbc_b32_table, _cbc_b32_valid_mask, _cbc_lower_mask, 5, 8, 1, _cbc_flag_number(_cbc_strict_flag(strict)), _cbc_effective_max_encoded(_cbc_max_encoded_b32))
+    end
+    to constant_time_is_valid_b32hex(value, strict)
+        give back _cbc_constant_valid_bits(value, _cbc_b32hex_table, _cbc_b32hex_valid_mask, _cbc_lower_mask, 5, 8, 1, _cbc_flag_number(_cbc_strict_flag(strict)), _cbc_effective_max_encoded(_cbc_max_encoded_b32))
+    end
+    to _cbc_constant_valid_hex(value, strict_num, max_encoded)
+        // Content-independent hex validator: bounded chunk conversion with
+        // branchless mask accumulation and character-offset-free diagnostics.
+        if not is_text(value) then
+            give back no
+        end
+        set cbc_cvh_chars to length(value)
+        if cbc_cvh_chars > max_encoded then
+            give back no
+        end
+        set cbc_cvh_scan to 0
+        set cbc_cvh_total to 0
+        set cbc_cvh_bad to 0
+        while cbc_cvh_scan < cbc_cvh_chars
+            set cbc_cvh_take to _cbc_preflight_chunk_size
+            if cbc_cvh_scan + cbc_cvh_take > cbc_cvh_chars then
+                set cbc_cvh_take to cbc_cvh_chars - cbc_cvh_scan
+            end
+            set cbc_cvh_piece to text.slice(value, cbc_cvh_scan, cbc_cvh_take)
+            set cbc_cvh_codes to []
+            set cbc_cvh_text_ok to yes
+            try
+                set cbc_cvh_codes to bytes.from_text(cbc_cvh_piece)
+            catch cbc_cvh_text_problem of Runtime failure
+                set cbc_cvh_text_ok to no
+            end
+            if cbc_cvh_text_ok is no then
+                give back no
+            end
+            set cbc_cvh_scan to cbc_cvh_scan + cbc_cvh_take
+            set cbc_cvh_chunk_len to length(cbc_cvh_codes)
+            set cbc_cvh_total to cbc_cvh_total + cbc_cvh_chunk_len
+            if cbc_cvh_total > max_encoded then
+                give back no
+            end
+            set cbc_cvh_index to 0
+            while cbc_cvh_index < cbc_cvh_chunk_len
+                set cbc_cvh_code to cbc_cvh_codes[cbc_cvh_index]
+                set cbc_cvh_valid to _cbc_hex_valid_mask[cbc_cvh_code]
+                set cbc_cvh_bad to cbc_cvh_bad + 1 - cbc_cvh_valid
+                set cbc_cvh_bad to cbc_cvh_bad + strict_num * _cbc_upper_hex_mask[cbc_cvh_code]
+                set cbc_cvh_index to cbc_cvh_index + 1
+            end
+        end
+        set cbc_cvh_bad to cbc_cvh_bad + cbc_cvh_total % 2
+        set cbc_cvh_decoded to math.floor(cbc_cvh_total / 2)
+        set cbc_cvh_delta to cbc_cvh_decoded - _cbc_max_decoded
+        set cbc_cvh_bad to cbc_cvh_bad + (cbc_cvh_delta + math.abs(cbc_cvh_delta)) / 2
+        give back cbc_cvh_bad is 0
+    end
+    to constant_time_is_valid_hex(value, strict)
+        give back _cbc_constant_valid_hex(value, _cbc_flag_number(_cbc_strict_flag(strict)), _cbc_effective_max_encoded(_cbc_max_encoded_hex))
+    end
+    to constant_time_is_valid_base64url(value, strict)
+        give back constant_time_is_valid_b64url(value, strict)
+    end
+    to constant_time_is_valid_base64(value, strict)
+        give back constant_time_is_valid_b64(value, strict)
+    end
+    to constant_time_is_valid_base32(value, strict)
+        give back constant_time_is_valid_b32(value, strict)
+    end
+    to constant_time_is_valid_base32hex(value, strict)
+        give back constant_time_is_valid_b32hex(value, strict)
+    end
+    to constant_time_is_valid_base16(value, strict)
+        give back constant_time_is_valid_hex(value, strict)
+    end
+    to decode_hex_generic(value, mode, options)
+        set cbc_dg_ok to yes
+        set cbc_dg_result to nothing
+        try
+            set cbc_dg_result to decode_hex(value, mode, options)
+        catch cbc_dg_problem
+            set cbc_dg_ok to no
+        end
+        if cbc_dg_ok is no then
+            _cbc_fail("invalid encoded input")
+        end
+        give back cbc_dg_result
+    end
+    to decode_b64_generic(value, mode, options)
+        set cbc_dg_ok to yes
+        set cbc_dg_result to nothing
+        try
+            set cbc_dg_result to decode_b64(value, mode, options)
+        catch cbc_dg_problem
+            set cbc_dg_ok to no
+        end
+        if cbc_dg_ok is no then
+            _cbc_fail("invalid encoded input")
+        end
+        give back cbc_dg_result
+    end
+    to decode_b64url_generic(value, mode, options)
+        set cbc_dg_ok to yes
+        set cbc_dg_result to nothing
+        try
+            set cbc_dg_result to decode_b64url(value, mode, options)
+        catch cbc_dg_problem
+            set cbc_dg_ok to no
+        end
+        if cbc_dg_ok is no then
+            _cbc_fail("invalid encoded input")
+        end
+        give back cbc_dg_result
+    end
+    to decode_b32_generic(value, mode, options)
+        set cbc_dg_ok to yes
+        set cbc_dg_result to nothing
+        try
+            set cbc_dg_result to decode_b32(value, mode, options)
+        catch cbc_dg_problem
+            set cbc_dg_ok to no
+        end
+        if cbc_dg_ok is no then
+            _cbc_fail("invalid encoded input")
+        end
+        give back cbc_dg_result
+    end
+    to decode_b32hex_generic(value, mode, options)
+        set cbc_dg_ok to yes
+        set cbc_dg_result to nothing
+        try
+            set cbc_dg_result to decode_b32hex(value, mode, options)
+        catch cbc_dg_problem
+            set cbc_dg_ok to no
+        end
+        if cbc_dg_ok is no then
+            _cbc_fail("invalid encoded input")
+        end
+        give back cbc_dg_result
+    end
     export encode_hex, decode_hex, decode_hex_bytes, is_valid_hex
     export encode_b64url, decode_b64url, encode_b64url_padded, decode_b64url_bytes
     export encode_b64, encode_b64_padded, decode_b64, decode_b64_bytes
@@ -1150,4 +1850,12 @@ module crypto_base_codec
     export encode_base32hex, encode_base32hex_padded, decode_base32hex, decode_base32hex_bytes
     export encode_b16, decode_b16, decode_b16_bytes, is_valid_b16
     export encode_base16, decode_base16, decode_base16_bytes, is_valid_base16
+    export set_limits, reset_limits, get_limits, with_limits, scoped_limits
+    export constant_time_eq
+    export constant_time_is_valid_hex, constant_time_is_valid_b64url, constant_time_is_valid_b64
+    export constant_time_is_valid_b32, constant_time_is_valid_b32hex
+    export constant_time_is_valid_base16, constant_time_is_valid_base64url, constant_time_is_valid_base64
+    export constant_time_is_valid_base32, constant_time_is_valid_base32hex
+    export decode_hex_generic, decode_b64_generic, decode_b64url_generic
+    export decode_b32_generic, decode_b32hex_generic
 end

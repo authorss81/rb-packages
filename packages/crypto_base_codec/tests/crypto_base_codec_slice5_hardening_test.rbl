@@ -134,8 +134,9 @@ test "slice5: multibyte encode and decode byte limits are preflighted"
     expect cbc_s5_raises(to
         C.encode_b32(over_text)
     end) to be yes
-    // 1,500,001 two-byte characters exceed the 3,000,000 encoded-byte cap
-    // even though their character count is below the cap.
+    // 1,500,001 two-byte characters are 3,000,002 UTF-8 bytes, which exceeds
+    // every per-codec encoded-byte cap (hex 2,000,000; Base32 1,600,000;
+    // Base64 1,333,336) even though the character count is below each cap.
     set over_encoded to cbc_s5_fill("é", 1500001)
     expect length(over_encoded) to be 1500001
     expect cbc_s5_raises(to

@@ -181,8 +181,11 @@ helpers also accept the optional strict flag.
   ASCII letters, so non-ASCII lookalikes such as U+212A KELVIN SIGN or
   fullwidth letters are rejected instead of being folded to an ASCII symbol.
   Strict mode additionally rejects non-canonical letter case and padding.
-- Encoders accept at most 1,000,000 input bytes. Decoders accept at most
-  3,000,000 encoded characters and produce at most 1,000,000 decoded bytes.
+- Encoders accept at most 1,000,000 input bytes (text is also capped at
+  1,000,000 characters and 1,000,000 UTF-8 bytes). Decoders and validators
+  accept at most 2,000,000 characters for hexadecimal, 1,333,336 for
+  Base64/Base64url, and 1,600,000 for Base32/Base32hex (each also capped at
+  that many UTF-8 bytes), and produce at most 1,000,000 decoded bytes.
   Oversized input is rejected: validators answer `no`, decoders raise.
 - Padded and unpadded input is accepted, but padding must sit at the end and
   must be exactly the amount the final group needs.
