@@ -49,7 +49,10 @@ family}`.
 
 Returns `yes` when the address, or the whole CIDR block, lies inside `block`.
 The families must match. `contains_addr` is an alias. The optional third
-argument supplies a prefix for the outer block. Membership uses the parsed
+argument supplies a prefix for the outer block; a prefix that conflicts with a
+parsed block record's own prefix is rejected. Block records are re-canonicalized
+from their address/CIDR metadata and verified against every stored byte, mask,
+and text field before membership or overlap checks. Membership uses the parsed
 network/broadcast byte bounds and does not rebuild masks or text.
 
 ```redblue
@@ -100,7 +103,10 @@ Returns `yes` when two blocks of the same family share at least one address.
 - Truncated, leading-zero, out-of-range, and overlong octets/hextets are
   rejected with structured catchable errors.
 - Prefixes above the family limit produce `prefix_out_of_range`; non-decimal
-  prefixes produce `prefix_invalid`.
+  or fractional prefixes produce `prefix_invalid`. Decimal prefixes are checked
+  from their exact decimal text rather than through a lossy float conversion.
+- Record metadata is validated across all supplied address, network, CIDR, and
+  prefix aliases; malformed or conflicting metadata is rejected.
 
 ## License
 

@@ -253,3 +253,162 @@ test "result helpers never raise and expose machine-readable failure codes"
     expect IP.try_parse_cidr("bogus") is nothing to be yes
     expect IP.parse_cidr_result("2001:db8::/129").error_code to be "prefix_out_of_range"
 end
+
+test "parse_ip edge cases: explicit prefix boundaries, records, and failures"
+    import sys_ipnet to IP
+    set zero to IP.parse_ip("0.0.0.0", 0)
+    expect zero.prefix to be 0
+    expect zero.network to be "0.0.0.0"
+    expect zero.broadcast to be "255.255.255.255"
+    set host6 to IP.parse_ip("::1", 128)
+    expect host6.prefix to be 128
+    expect host6.network to be "::1"
+    expect IP.parse_ip(["10.1.2.3", 24]).network to be "10.1.2.0"
+    expect IP.parse_ip({address: "172.16.9.9", prefix: 16}).network to be "172.16.0.0"
+    expect IP.try_parse_ip("10.0.0.1/33") is nothing to be yes
+    expect IP.try_parse_ip({prefix: 8}) is nothing to be yes
+    expect IP.try_parse_ip("10.0.0.1/24").network to be "10.0.0.0"
+    set caught to no
+    try
+        IP.parse_ip("10.0.0.1", 33)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    expect IP.parse_ip_result("10.0.0.1", 1.5).code to be "prefix_invalid"
+    expect IP.parse_ip_result("10.0.0.1", -1).code to be "prefix_out_of_range"
+    expect IP.parse_ip_result(42).code to be "invalid_type"
+end
+
+test "parse_cidr edge cases: zero prefix, invalid prefixes, and conflicts"
+    import sys_ipnet to IP
+    expect IP.parse_cidr("10.0.0.1/0").network to be "0.0.0.0"
+    expect IP.parse_cidr("10.0.0.1/0").broadcast to be "255.255.255.255"
+    expect IP.parse_cidr("2001:db8::1/0").network to be "::"
+    expect IP.parse_cidr("10.0.0.1", 24).network to be "10.0.0.0"
+    expect IP.parse_cidr_result("10.0.0.1/+8").code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1/ 8").code to be "invalid_character"
+    expect IP.parse_cidr_result("10.0.0.1/-1").code to be "prefix_invalid"
+    expect IP.parse_cidr_result(123).ok to be no
+    expect IP.parse_cidr_result(123).code to be "invalid_type"
+    expect IP.parse_cidr_result(["10.0.0.1"]).code to be "invalid_list"
+    expect IP.parse_cidr_result("10.0.0.1/24", 16).code to be "prefix_conflict"
+    expect IP.try_parse_cidr(["10.0.0.1", 33]) is nothing to be yes
+    expect IP.try_parse_cidr(["10.0.0.1"]) is nothing to be yes
+    expect IP.try_parse_cidr({cidr: "10.0.0.0/8", prefix: 16}) is nothing to be yes
+    expect IP.try_parse_cidr("10.0.0.1/24").network to be "10.0.0.0"
+    set caught to no
+    try
+        IP.parse_cidr_strict("10.0.0.1/33")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set strict_block to IP.parse_cidr_strict("10.0.0.0/24")
+    expect strict_block.network to be "10.0.0.0"
+    expect strict_block.canonical to be yes
+    set caught to no
+    try
+        IP.parse_cidr_strict("10.0.0.1/24")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        IP.parse_cidr_strict("10.0.0.1")
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "contains edge cases: malformed blocks, forged records, boundaries, and alias"
+    import sys_ipnet to IP
+    expect IP.contains("10.0.0.0/8", "not-an-ip") to be no
+    expect IP.contains("not-a-block", "10.0.0.1") to be no
+    expect IP.contains({kind: "sys_ipnet.cidr", family: "ipv4"}, "10.0.0.1") to be no
+    expect IP.contains({kind: "sys_ipnet.cidr", family: "ipv6"}, "::1") to be no
+    set forged to {kind: "sys_ipnet.cidr", family: "ipv4", network_bytes: [10, 0, 0, 5], broadcast_bytes: [10, 0, 0, 1]}
+    expect IP.contains(forged, "10.0.0.2") to be no
+    expect IP.contains("10.0.0.0/31", "10.0.0.1") to be yes
+    expect IP.contains("10.0.0.0/31", "10.0.0.2") to be no
+    expect IP.contains("::/127", "::1") to be yes
+    expect IP.contains("::/127", "::2") to be no
+    expect IP.contains_addr("10.0.0.0/8", "10.200.1.1") to be yes
+    expect IP.contains_addr("10.0.0.0/8", "2001:db8::1") to be no
+    expect IP.contains("10.0.0.0", "10.0.2.3", 16) to be yes
+    expect IP.contains("10.0.0.0", "10.1.2.3", 16) to be no
+end
+
+test "overlaps edge cases: malformed inputs, explicit prefixes, and IPv6 default route"
+    import sys_ipnet to IP
+    expect IP.overlaps("not-a-block", "10.0.0.0/8") to be no
+    expect IP.overlaps("10.0.0.0/8", "not-an-ip") to be no
+    expect IP.overlaps({kind: "sys_ipnet.cidr", family: "ipv4"}, "10.0.0.0/8") to be no
+    expect IP.overlaps("::/0", "2001:db8::/32") to be yes
+    expect IP.overlaps("0.0.0.0/0", "10.0.0.0/8") to be yes
+    expect IP.overlaps("10.0.0.0", "10.0.0.128", 24, 25) to be yes
+    expect IP.overlaps("10.0.0.0", "10.0.1.0", 24, 25) to be no
+    expect IP.overlaps("10.0.0.0/33", "10.0.0.0/8") to be no
+end
+
+test "network_addr and broadcast_addr edge cases: default routes, boundaries, failures"
+    import sys_ipnet to IP
+    expect IP.network_addr("0.0.0.0/0") to be "0.0.0.0"
+    expect IP.network_addr("255.255.255.255/0") to be "0.0.0.0"
+    expect IP.network_addr("::/0") to be "::"
+    expect IP.network_addr("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/0") to be "::"
+    expect IP.network_addr("10.0.0.1/24", 16) is nothing to be yes
+    expect IP.network_addr("10.0.0.1/-1") is nothing to be yes
+    expect IP.broadcast_addr("0.0.0.0/0") to be "255.255.255.255"
+    expect IP.broadcast_addr("::/0") to be "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+    expect IP.broadcast_addr("255.255.255.255/32") to be "255.255.255.255"
+    expect IP.broadcast_addr("2001:db8::/127") to be "2001:db8::1"
+    expect IP.broadcast_addr("2001:db8::/128") to be "2001:db8::"
+    expect IP.broadcast_addr("2001:db8::1/129") is nothing to be yes
+end
+
+test "prefix_mask edge cases: invalid families, fractional prefixes, and aliases"
+    import sys_ipnet to IP
+    expect IP.prefix_mask(8, "bogus") is nothing to be yes
+    expect IP.prefix_mask(8, "ipv4") to be "255.0.0.0"
+    expect IP.prefix_mask(8, 4) to be "255.0.0.0"
+    expect IP.prefix_mask(64, 6) to be "ffff:ffff:ffff:ffff::"
+    expect IP.prefix_mask(" 8 ") to be "255.0.0.0"
+    expect IP.prefix_mask("08") is nothing to be yes
+    expect IP.prefix_mask(-1) is nothing to be yes
+    expect IP.prefix_mask(8.5) is nothing to be yes
+    expect IP.prefix_mask("") is nothing to be yes
+    expect IP.prefix_mask(["10.0.0.1", 12]) to be "255.240.0.0"
+    expect IP.prefix_mask({prefix: 20}) to be "255.255.240.0"
+    expect IP.prefix_to_mask(24) to be "255.255.255.0"
+    expect IP.prefix_to_mask(129, "ipv6") is nothing to be yes
+    expect IP.host_mask("10.0.0.0/8") to be "0.255.255.255"
+    expect IP.host_mask("0.0.0.0/0") to be "255.255.255.255"
+    expect IP.host_mask("2001:db8::/64") to be "::ffff:ffff:ffff:ffff"
+    expect IP.host_mask("2001:db8::/0") to be "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+    expect IP.host_mask("10.0.0.0/33") is nothing to be yes
+end
+
+test "formatting, normalization, and helper edge cases"
+    import sys_ipnet to IP
+    expect IP.format_ip("192.168.1.42/24") to be "192.168.1.42"
+    expect IP.format_ip("2001:0DB8::0001/64") to be "2001:db8::1"
+    expect IP.format_ip("not-an-ip") is nothing to be yes
+    expect IP.normalize("10.1.2.3/8") to be "10.0.0.0/8"
+    expect IP.normalize("2001:db8::1/64") to be "2001:db8::/64"
+    expect IP.normalize("10.0.0.0/33") is nothing to be yes
+    expect IP.cidr_to_text("192.168.1.42", 24) to be "192.168.1.0/24"
+    expect IP.cidr_to_text("192.168.1.42/24", 16) is nothing to be yes
+    expect IP.cidr_to_text("bogus/24") is nothing to be yes
+    expect IP.is_valid_cidr("0.0.0.0/0") to be yes
+    expect IP.is_valid_cidr(42) to be no
+    expect IP.family_of("::ffff:192.168.1.1") to be "ipv6"
+    expect IP.family_of("bogus") is nothing to be yes
+    expect IP.host_count("0.0.0.0/0") to be "4294967296"
+    expect IP.host_count("2001:db8::/128") to be "1"
+    expect IP.host_count("10.0.0.0/33") is nothing to be yes
+    expect IP.host_count_text("10.0.0.0/32") to be "1"
+    expect IP.host_count_text("bogus") is nothing to be yes
+end
