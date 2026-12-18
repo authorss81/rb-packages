@@ -211,14 +211,18 @@ test "slice3 spec text guard accepts longest form and rejects over-long input"
     expect U.uuid_parse(specs_longest) to be specs_bytes
     expect U.uuid_parse(specs_longest + "0") to be nothing
     expect U.uuid_parse(specs_longest + "-") to be nothing
-    expect U.uuid_parse(specs_repeat(" ", 47) + specs_longest) to be specs_bytes
-    expect U.uuid_parse(specs_base + specs_repeat(" ", 64)) to be specs_bytes
+    expect U.uuid_parse(specs_repeat(" ", 8) + specs_longest + specs_repeat(" ", 9)) to be specs_bytes
+    expect U.uuid_parse(specs_repeat(" ", 8) + specs_longest + specs_repeat(" ", 10)) to be nothing
+    expect U.uuid_parse(specs_repeat(" ", 47) + specs_longest) to be nothing
+    expect U.uuid_parse(specs_base + specs_repeat(" ", 28)) to be specs_bytes
+    expect U.uuid_parse(specs_base + specs_repeat(" ", 29)) to be nothing
+    expect U.uuid_parse(specs_base + specs_repeat(" ", 64)) to be nothing
     expect U.uuid_parse(specs_repeat("0", 64)) to be nothing
     expect U.uuid_parse(specs_repeat("0", 65)) to be nothing
     expect U.uuid_parse(specs_repeat("a", 64)) to be nothing
     expect U.uuid_parse(specs_repeat("a", 65)) to be nothing
-    expect U.uuid_parse(specs_repeat(" ", 4096) + specs_longest + specs_repeat("\n", 4096)) to be specs_bytes
-    expect U.uuid_format(specs_repeat(" ", 4096) + specs_compact_for_guard(specs_base) + specs_repeat(" ", 4096)) to be specs_base
+    expect U.uuid_parse(specs_repeat(" ", 4096) + specs_longest + specs_repeat("\n", 4096)) to be nothing
+    expect U.uuid_format(specs_repeat(" ", 4096) + specs_compact_for_guard(specs_base) + specs_repeat(" ", 4096)) to be nothing
 end
 
 test "slice3 spec deterministic stress across all renderings and predicates"

@@ -1,6 +1,26 @@
 // Slice 4 hardening: extra malformed-input, sentinel, and spec-compliance
 // coverage. Additive only; preserves all existing APIs and tests.
 
+test "slice4 whitespace-only and padded-whitespace rejections exercise the trim gate"
+    import data_uuid_parse to U
+    set base to "00112233-4455-6677-8899-aabbccddeeff"
+    set expected to [0, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 187, 204, 221, 238, 255]
+    set ws_only to [" ", "\t", "\n", "\r", "  \t\n\r  ", " \t\n\r \t\n\r ", "                         "]
+    for each ws in ws_only
+        expect U.uuid_parse(ws) to be nothing
+        expect U.uuid_format(ws) to be nothing
+        expect U.uuid_is_valid(ws) to be no
+    end
+    for each ws in [" ", "\t", "\n", "\r"]
+        expect U.uuid_parse(ws + base + ws) to be expected
+        expect U.uuid_format(ws + uppercase(base) + ws) to be base
+        set inner to text.slice(base, 0, 8) + ws + text.slice(base, 9, 27)
+        expect length(inner) to be 36
+        expect U.uuid_parse(inner) to be nothing
+        expect U.uuid_is_valid(inner) to be no
+    end
+end
+
 test "slice4 invalid text forms are rejected with nothing"
     import data_uuid_parse to U
     set open to "{"

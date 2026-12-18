@@ -140,8 +140,12 @@ test "over-long text is rejected without reaching a panic"
 
     set dus_expected to [0, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 187, 204, 221, 238, 255]
     set dus_padded to "00112233-4455-6677-8899-aabbccddeeff" + dus_repeat(" ", 20000)
-    expect U.uuid_parse(dus_padded) to be dus_expected
-    expect U.uuid_format(dus_padded) to be "00112233-4455-6677-8899-aabbccddeeff"
+    expect U.uuid_parse(dus_padded) to be nothing
+    expect U.uuid_format(dus_padded) to be nothing
+    set dus_small_pad to "00112233-4455-6677-8899-aabbccddeeff" + dus_repeat(" ", 28)
+    expect length(dus_small_pad) to be 64
+    expect U.uuid_parse(dus_small_pad) to be dus_expected
+    expect U.uuid_format(dus_small_pad) to be "00112233-4455-6677-8899-aabbccddeeff"
 end
 
 test "all special UUID values remain stable across repeated conversions"

@@ -57,7 +57,7 @@ test "slice3 adversarial trims whitespace only at the outer edge"
     import data_uuid_parse to U
     set dux_base to "00112233-4455-6677-8899-aabbccddeeff"
     set dux_expected to [0, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 187, 204, 221, 238, 255]
-    set dux_whitespace to [" ", "\t", "\n", "\r", bytes.text([11]), bytes.text([12]), bytes.text([194, 160]), bytes.text([226, 128, 131]), bytes.text([227, 128, 128])]
+    set dux_whitespace to [" ", "\t", "\n", "\r", bytes.text([11]), bytes.text([12])]
     for each dux_space in dux_whitespace
         expect U.uuid_parse(dux_space + dux_base) to be dux_expected
         expect U.uuid_parse(dux_base + dux_space) to be dux_expected
@@ -67,6 +67,13 @@ test "slice3 adversarial trims whitespace only at the outer edge"
         expect U.uuid_parse(dux_candidate) to be nothing
         expect U.uuid_is_valid(dux_candidate) to be no
         expect U.uuid_format(dux_candidate) to be nothing
+    end
+    set dux_unicode_ws to [bytes.text([194, 160]), bytes.text([226, 128, 131]), bytes.text([227, 128, 128])]
+    for each dux_space in dux_unicode_ws
+        expect U.uuid_parse(dux_space + dux_base) to be nothing
+        expect U.uuid_parse(dux_base + dux_space) to be nothing
+        expect U.uuid_parse(dux_space + dux_base + dux_space) to be nothing
+        expect U.uuid_is_valid(dux_space + dux_base) to be no
     end
 end
 
@@ -255,6 +262,12 @@ test "slice3 adversarial length guard boundaries are exact"
     expect U.uuid_parse(dux_longest) to be dux_expected
     set dux_padded to dux_repeat(" ", 60) + dux_longest + dux_repeat(" ", 60)
     expect length(dux_padded) to be 167
-    expect U.uuid_parse(dux_padded) to be dux_expected
-    expect U.uuid_format(dux_padded) to be dux_base
+    expect U.uuid_parse(dux_padded) to be nothing
+    expect U.uuid_format(dux_padded) to be nothing
+    set dux_at_limit to dux_repeat(" ", 8) + dux_longest + dux_repeat(" ", 9)
+    expect length(dux_at_limit) to be 64
+    expect U.uuid_parse(dux_at_limit) to be dux_expected
+    set dux_over_limit to dux_repeat(" ", 8) + dux_longest + dux_repeat(" ", 10)
+    expect length(dux_over_limit) to be 65
+    expect U.uuid_parse(dux_over_limit) to be nothing
 end
