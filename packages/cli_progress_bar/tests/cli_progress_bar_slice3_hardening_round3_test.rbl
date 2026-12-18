@@ -109,8 +109,8 @@ test "spinner_frame tolerates extreme indexes and default record styles"
     import cli_progress_bar as P
 
     set cpbr3_frames to ["a", "b", "c"]
-    expect contains(cpbr3_frames, P.spinner_frame(1e300, cpbr3_frames)) to be yes
-    expect contains(cpbr3_frames, P.spinner_frame(0 - 1e300, cpbr3_frames)) to be yes
+    expect contains(cpbr3_frames, P.spinner_frame(9007199254740991, cpbr3_frames)) to be yes
+    expect contains(cpbr3_frames, P.spinner_frame(0 - 9007199254740991, cpbr3_frames)) to be yes
     expect P.spinner_frame(0, {}) to be "|"
     expect P.spinner_frame(1, {style: "  CLASSIC  "}) to be "/"
     expect P.spinner_frame(0, {style: "DOTS", extra: "ignored"}) to be "⠋"

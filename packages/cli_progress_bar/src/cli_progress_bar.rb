@@ -10,7 +10,10 @@ module cli_progress_bar
     constant MAX_WIDTH to 10000
     constant MAX_DECIMALS to 20
     constant MAX_SPINNER_FRAMES to 10000
+    constant MAX_EAGER_SPINNER_FRAMES to 32
     constant MAX_FORMAT_VALUE to 1.0e308
+    constant MAX_SAFE_INTEGER to 9007199254740991
+    constant MAX_TEXT_LENGTH to 10000
     constant DEFAULT_FILL to "#"
     constant DEFAULT_EMPTY to "-"
     constant DEFAULT_HEAD to ""
@@ -88,7 +91,11 @@ module cli_progress_bar
         if cpb_ri_n is not math.floor(cpb_ri_n) then
             _fail(cpb_ri_label + " must be a whole number")
         end
-        give back math.floor(cpb_ri_n)
+        set cpb_ri_i to math.floor(cpb_ri_n)
+        if cpb_ri_i > MAX_SAFE_INTEGER or cpb_ri_i < 0 - MAX_SAFE_INTEGER then
+            _fail(cpb_ri_label + " is outside the safe integer range")
+        end
+        give back cpb_ri_i
     end
 
     to _require_options(cpb_ro_value)
@@ -162,6 +169,12 @@ module cli_progress_bar
         if length(cpb_pl_pad_char) is not 1 then
             _fail("pad_char must be a single character")
         end
+        if cpb_pl_target < 0 then
+            _fail("width must not be negative")
+        end
+        if cpb_pl_target > MAX_TEXT_LENGTH or length(cpb_pl_out) > MAX_TEXT_LENGTH then
+            _fail("width is too large")
+        end
         while length(cpb_pl_out) < cpb_pl_target
             set cpb_pl_out to cpb_pl_pad_char + cpb_pl_out
         end
@@ -173,6 +186,12 @@ module cli_progress_bar
         set cpb_rep_total to _require_int(cpb_rep_count, "count")
         if cpb_rep_total < 0 then
             _fail("count must not be negative")
+        end
+        if length(cpb_rep_chunk) > MAX_TEXT_LENGTH or cpb_rep_total > MAX_TEXT_LENGTH then
+            _fail("count is too large")
+        end
+        if length(cpb_rep_chunk) * cpb_rep_total > MAX_TEXT_LENGTH then
+            _fail("count is too large")
         end
         set cpb_rep_out to ""
         set cpb_rep_index to 0
@@ -201,18 +220,62 @@ module cli_progress_bar
 
     to _char_code(cpb_cc_character)
         set cpb_cc_bytes to bytes_from_text(cpb_cc_character)
-        if length(cpb_cc_bytes) is 1 then
-            give back cpb_cc_bytes[0]
+        set cpb_cc_len to length(cpb_cc_bytes)
+        if cpb_cc_len is 1 then
+            if cpb_cc_bytes[0] < 128 then
+                give back cpb_cc_bytes[0]
+            end
+            _fail("text contains malformed UTF-8")
         end
-        if length(cpb_cc_bytes) is 2 then
+        if cpb_cc_len is 2 then
+            if cpb_cc_bytes[0] < 194 or cpb_cc_bytes[0] > 223 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[1] < 128 or cpb_cc_bytes[1] > 191 then
+                _fail("text contains malformed UTF-8")
+            end
             give back (cpb_cc_bytes[0] - 192) * 64 + (cpb_cc_bytes[1] - 128)
         end
-        if length(cpb_cc_bytes) is 3 then
+        if cpb_cc_len is 3 then
+            if cpb_cc_bytes[0] < 224 or cpb_cc_bytes[0] > 239 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[1] < 128 or cpb_cc_bytes[1] > 191 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[2] < 128 or cpb_cc_bytes[2] > 191 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[0] is 224 and cpb_cc_bytes[1] < 160 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[0] is 237 and cpb_cc_bytes[1] > 159 then
+                _fail("text contains malformed UTF-8")
+            end
             give back (cpb_cc_bytes[0] - 224) * 4096 + (cpb_cc_bytes[1] - 128) * 64 + (cpb_cc_bytes[2] - 128)
         end
-        if length(cpb_cc_bytes) is 4 then
+        if cpb_cc_len is 4 then
+            if cpb_cc_bytes[0] < 240 or cpb_cc_bytes[0] > 244 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[1] < 128 or cpb_cc_bytes[1] > 191 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[2] < 128 or cpb_cc_bytes[2] > 191 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[3] < 128 or cpb_cc_bytes[3] > 191 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[0] is 240 and cpb_cc_bytes[1] < 144 then
+                _fail("text contains malformed UTF-8")
+            end
+            if cpb_cc_bytes[0] is 244 and cpb_cc_bytes[1] > 143 then
+                _fail("text contains malformed UTF-8")
+            end
             give back (cpb_cc_bytes[0] - 240) * 262144 + (cpb_cc_bytes[1] - 128) * 4096 + (cpb_cc_bytes[2] - 128) * 64 + (cpb_cc_bytes[3] - 128)
         end
+        _fail("text contains malformed UTF-8")
         give back -1
     end
 
@@ -227,6 +290,9 @@ module cli_progress_bar
             give back yes
         end
         if cpb_fc_code >= 1536 and cpb_fc_code <= 1541 then
+            give back yes
+        end
+        if cpb_fc_code is 6068 or cpb_fc_code is 6069 then
             give back yes
         end
         if cpb_fc_code is 1757 or cpb_fc_code is 1807 or cpb_fc_code is 6158 then
@@ -308,6 +374,9 @@ module cli_progress_bar
 
     to _reject_controls(cpb_rc_value, cpb_rc_label)
         set cpb_rc_text to _require_text(cpb_rc_value, cpb_rc_label)
+        if length(cpb_rc_text) > MAX_TEXT_LENGTH then
+            _fail(cpb_rc_label + " is too large")
+        end
         if _has_forbidden_control(cpb_rc_text, no) then
             _fail(cpb_rc_label + " must not contain line breaks or control characters")
         end
@@ -316,8 +385,45 @@ module cli_progress_bar
 
     to _reject_decoration(cpb_rdc_value, cpb_rdc_label)
         set cpb_rdc_text to _require_text(cpb_rdc_value, cpb_rdc_label)
+        if length(cpb_rdc_text) > MAX_TEXT_LENGTH then
+            _fail(cpb_rdc_label + " is too large")
+        end
         if _has_forbidden_control(cpb_rdc_text, yes) then
             _fail(cpb_rdc_label + " must not contain line breaks or control characters")
+        end
+        set cpb_rdc_index to 0
+        while cpb_rdc_index < length(cpb_rdc_text)
+            if text.slice(cpb_rdc_text, cpb_rdc_index, 1) is "\u001b" then
+                set cpb_rdc_next to cpb_rdc_index + 1
+                if cpb_rdc_next >= length(cpb_rdc_text) then
+                    _fail(cpb_rdc_label + " contains an unsupported escape sequence")
+                end
+                if text.slice(cpb_rdc_text, cpb_rdc_next, 1) is not "[" then
+                    _fail(cpb_rdc_label + " only supports SGR escape sequences")
+                end
+                set cpb_rdc_scan to cpb_rdc_next + 1
+                set cpb_rdc_closed to no
+                while cpb_rdc_scan < length(cpb_rdc_text) and not cpb_rdc_closed
+                    set cpb_rdc_token to text.slice(cpb_rdc_text, cpb_rdc_scan, 1)
+                    if cpb_rdc_token is "m" then
+                        set cpb_rdc_closed to yes
+                    else if cpb_rdc_token is ";" or cpb_rdc_token is ":" then
+                        set cpb_rdc_scan to cpb_rdc_scan + 1
+                    else
+                        set cpb_rdc_code to _char_code(cpb_rdc_token)
+                        if cpb_rdc_code < 48 or cpb_rdc_code > 57 then
+                            _fail(cpb_rdc_label + " only supports SGR escape sequences")
+                        end
+                        set cpb_rdc_scan to cpb_rdc_scan + 1
+                    end
+                end
+                if not cpb_rdc_closed then
+                    _fail(cpb_rdc_label + " contains an incomplete escape sequence")
+                end
+                set cpb_rdc_index to cpb_rdc_scan + 1
+            else
+                set cpb_rdc_index to cpb_rdc_index + 1
+            end
         end
         give back cpb_rdc_text
     end
@@ -343,20 +449,65 @@ module cli_progress_bar
         give back cpb_id_out
     end
 
-    to _digits_are_zero(cpb_dz_text)
-        set cpb_dz_index to 0
-        while cpb_dz_index < length(cpb_dz_text)
-            if text.slice(cpb_dz_text, cpb_dz_index, 1) is not "0" then
-                give back no
-            end
-            set cpb_dz_index to cpb_dz_index + 1
-        end
-        give back yes
-    end
-
     to _round_half(cpb_rh_value)
         set cpb_rh_n to _require_number(cpb_rh_value, "value")
-        give back to_number(_format_fixed(cpb_rh_n, 0))
+        set cpb_rh_sign to 1
+        set cpb_rh_abs to cpb_rh_n
+        if cpb_rh_n < 0 then
+            set cpb_rh_sign to 0 - 1
+            set cpb_rh_abs to 0 - cpb_rh_n
+        end
+        if cpb_rh_abs > MAX_FORMAT_VALUE then
+            _fail("value is too large to format")
+        end
+        set cpb_rh_whole to math.floor(cpb_rh_abs)
+        set cpb_rh_frac to cpb_rh_abs - cpb_rh_whole
+        if cpb_rh_frac >= 0.5 then
+            set cpb_rh_whole to cpb_rh_whole + 1
+        end
+        if cpb_rh_sign < 0 then
+            give back 0 - cpb_rh_whole
+        end
+        give back cpb_rh_whole
+    end
+
+    to _validate_decimal_text(cpb_vdt_text, cpb_vdt_label)
+        set cpb_vdt_safe to _require_text(cpb_vdt_text, cpb_vdt_label)
+        if length(cpb_vdt_safe) < 1 then
+            _fail(cpb_vdt_label + " must be a decimal number")
+        end
+        if length(cpb_vdt_safe) > MAX_TEXT_LENGTH then
+            _fail(cpb_vdt_label + " is too large")
+        end
+        set cpb_vdt_dots to 0
+        set cpb_vdt_digits to 0
+        set cpb_vdt_index to 0
+        while cpb_vdt_index < length(cpb_vdt_safe)
+            set cpb_vdt_char to text.slice(cpb_vdt_safe, cpb_vdt_index, 1)
+            if cpb_vdt_char is "e" or cpb_vdt_char is "E" then
+                _fail(cpb_vdt_label + " must not use exponent notation")
+            end
+            if cpb_vdt_char is "." then
+                set cpb_vdt_dots to cpb_vdt_dots + 1
+                if cpb_vdt_dots > 1 then
+                    _fail(cpb_vdt_label + " must be a decimal number")
+                end
+                if cpb_vdt_index is 0 or cpb_vdt_index is length(cpb_vdt_safe) - 1 then
+                    _fail(cpb_vdt_label + " must be a decimal number")
+                end
+            else
+                set cpb_vdt_code to _char_code(cpb_vdt_char)
+                if cpb_vdt_code < 48 or cpb_vdt_code > 57 then
+                    _fail(cpb_vdt_label + " must contain only digits and a decimal point")
+                end
+                set cpb_vdt_digits to cpb_vdt_digits + 1
+            end
+            set cpb_vdt_index to cpb_vdt_index + 1
+        end
+        if cpb_vdt_digits < 1 then
+            _fail(cpb_vdt_label + " must be a decimal number")
+        end
+        give back cpb_vdt_safe
     end
 
     to _strip_leading_zeros(cpb_slz_text)
@@ -372,10 +523,13 @@ module cli_progress_bar
     end
 
     to _scale_decimal_text(cpb_sdt_text, cpb_sdt_places)
-        set cpb_sdt_safe to _require_text(cpb_sdt_text, "text")
+        set cpb_sdt_safe to _validate_decimal_text(cpb_sdt_text, "decimal text")
         set cpb_sdt_shift to _require_int(cpb_sdt_places, "places")
         if cpb_sdt_shift < 0 then
             _fail("places must not be negative")
+        end
+        if cpb_sdt_shift > MAX_TEXT_LENGTH then
+            _fail("places is too large")
         end
         if cpb_sdt_shift is 0 then
             give back cpb_sdt_safe
@@ -393,10 +547,7 @@ module cli_progress_bar
         set cpb_sdt_pos to length(cpb_sdt_int) + cpb_sdt_shift
         set cpb_sdt_out_int to cpb_sdt_combined
         set cpb_sdt_out_frac to ""
-        if cpb_sdt_pos <= 0 then
-            set cpb_sdt_out_frac to _repeat_text("0", 0 - cpb_sdt_pos) + cpb_sdt_combined
-            set cpb_sdt_out_int to "0"
-        else if cpb_sdt_pos >= length(cpb_sdt_combined) then
+        if cpb_sdt_pos >= length(cpb_sdt_combined) then
             set cpb_sdt_out_int to cpb_sdt_combined + _repeat_text("0", cpb_sdt_pos - length(cpb_sdt_combined))
         else
             set cpb_sdt_out_int to text.slice(cpb_sdt_combined, 0, cpb_sdt_pos)
@@ -405,7 +556,13 @@ module cli_progress_bar
 
         set cpb_sdt_out_int to _strip_leading_zeros(cpb_sdt_out_int)
         if cpb_sdt_out_frac is "" then
+            if length(cpb_sdt_out_int) > MAX_TEXT_LENGTH then
+                _fail("scaled decimal text is too large")
+            end
             give back cpb_sdt_out_int
+        end
+        if length(cpb_sdt_out_int) + 1 + length(cpb_sdt_out_frac) > MAX_TEXT_LENGTH then
+            _fail("scaled decimal text is too large")
         end
         give back cpb_sdt_out_int + "." + cpb_sdt_out_frac
     end
@@ -424,10 +581,13 @@ module cli_progress_bar
     end
 
     to _format_decimal_text(cpb_fdt_text, cpb_fdt_decimals)
-        set cpb_fdt_safe to _require_text(cpb_fdt_text, "text")
+        set cpb_fdt_safe to _validate_decimal_text(cpb_fdt_text, "decimal text")
         set cpb_fdt_places to _require_int(cpb_fdt_decimals, "decimals")
         if cpb_fdt_places < 0 then
             _fail("decimals must not be negative")
+        end
+        if cpb_fdt_places > MAX_DECIMALS then
+            _fail("decimals must be at most " + to_text(MAX_DECIMALS))
         end
 
         set cpb_fdt_dot to text.index_of(cpb_fdt_safe, ".")
@@ -472,7 +632,13 @@ module cli_progress_bar
         end
 
         if cpb_fdt_places is 0 then
+            if length(cpb_fdt_out_int) > MAX_TEXT_LENGTH then
+                _fail("formatted decimal text is too large")
+            end
             give back cpb_fdt_out_int
+        end
+        if length(cpb_fdt_out_int) + 1 + length(cpb_fdt_out_frac) > MAX_TEXT_LENGTH then
+            _fail("formatted decimal text is too large")
         end
         give back cpb_fdt_out_int + "." + cpb_fdt_out_frac
     end
@@ -769,7 +935,7 @@ module cli_progress_bar
             give back 1
         end
         if cpb_gw_code < 32 or cpb_gw_code >= 127 and cpb_gw_code < 160 then
-            give back 0
+            _fail("glyph must not contain control characters")
         end
         if _is_zero_width_code(cpb_gw_code) then
             give back 0
@@ -824,6 +990,8 @@ module cli_progress_bar
         if cpb_rb_fill_width > cpb_rb_width then
             _fail("fill must fit within width")
         end
+        // An empty glyph wider than width cannot fit any cell; the final
+        // space-padding loop below clamps the remaining columns to spaces.
         if cpb_rb_head is not "" and cpb_rb_head_width > cpb_rb_width then
             set cpb_rb_head to ""
             set cpb_rb_head_width to 0
@@ -945,19 +1113,6 @@ module cli_progress_bar
         if cpb_sp_total > MAX_SPINNER_FRAMES then
             _fail("frames must contain at most " + to_text(MAX_SPINNER_FRAMES) + " entries")
         end
-        set cpb_sp_validate_index to 0
-        while cpb_sp_validate_index < cpb_sp_total
-            set cpb_sp_frame_value to cpb_sp_frames[cpb_sp_validate_index]
-            if not is_text(cpb_sp_frame_value) then
-                _fail("spinner frame must be text")
-            end
-            if length(cpb_sp_frame_value) < 1 then
-                _fail("spinner frame must not be empty")
-            end
-            _reject_controls(cpb_sp_frame_value, "spinner frame")
-            set cpb_sp_validate_index to cpb_sp_validate_index + 1
-        end
-
         set cpb_sp_pos to math.floor(cpb_sp_i % cpb_sp_total)
         if cpb_sp_pos < 0 then
             set cpb_sp_pos to cpb_sp_pos + cpb_sp_total
@@ -966,6 +1121,27 @@ module cli_progress_bar
             set cpb_sp_pos to 0
         end
         set cpb_sp_frame to cpb_sp_frames[cpb_sp_pos]
+        if not is_text(cpb_sp_frame) then
+            _fail("spinner frame must be text")
+        end
+        if length(cpb_sp_frame) < 1 then
+            _fail("spinner frame must not be empty")
+        end
+        _reject_controls(cpb_sp_frame, "spinner frame")
+        if cpb_sp_total <= MAX_EAGER_SPINNER_FRAMES then
+            set cpb_sp_validate_index to 0
+            while cpb_sp_validate_index < cpb_sp_total
+                set cpb_sp_frame_value to cpb_sp_frames[cpb_sp_validate_index]
+                if not is_text(cpb_sp_frame_value) then
+                    _fail("spinner frame must be text")
+                end
+                if length(cpb_sp_frame_value) < 1 then
+                    _fail("spinner frame must not be empty")
+                end
+                _reject_controls(cpb_sp_frame_value, "spinner frame")
+                set cpb_sp_validate_index to cpb_sp_validate_index + 1
+            end
+        end
         give back cpb_sp_frame
     end
 
@@ -983,10 +1159,25 @@ module cli_progress_bar
         end
 
         set cpb_eta_total to _round_half(cpb_eta_value)
-        set cpb_eta_hours to math.floor(cpb_eta_total / 3600)
-        set cpb_eta_rem to cpb_eta_total - (cpb_eta_hours * 3600)
-        set cpb_eta_minutes to math.floor(cpb_eta_rem / 60)
-        set cpb_eta_secs to cpb_eta_rem - (cpb_eta_minutes * 60)
+        set cpb_eta_sec_rem to math.floor(cpb_eta_total % 3600)
+        if cpb_eta_sec_rem < 0 then
+            set cpb_eta_sec_rem to 0
+        end
+        if cpb_eta_sec_rem >= 3600 then
+            set cpb_eta_sec_rem to 3599
+        end
+        set cpb_eta_hours to math.floor((cpb_eta_total - cpb_eta_sec_rem) / 3600)
+        if cpb_eta_hours < 0 then
+            set cpb_eta_hours to 0
+        end
+        set cpb_eta_minutes to math.floor(cpb_eta_sec_rem / 60)
+        set cpb_eta_secs to cpb_eta_sec_rem - (cpb_eta_minutes * 60)
+        if cpb_eta_minutes < 0 then
+            set cpb_eta_minutes to 0
+        end
+        if cpb_eta_secs < 0 then
+            set cpb_eta_secs to 0
+        end
 
         if cpb_eta_compact then
             if cpb_eta_hours > 0 then

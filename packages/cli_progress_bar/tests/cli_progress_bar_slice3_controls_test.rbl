@@ -152,9 +152,9 @@ test "extreme spinner indexes stay in range and never mutate frames"
     set cpb_s3_frames to ["a", "b", "c", "d"]
     set cpb_s3_indexes to [
         0, 1, 3, 4, 1000000,
-        9007199254740993,
+        9007199254740991,
         0 - 1, 0 - 4, 0 - 1000000,
-        0 - 9007199254740993
+        0 - 9007199254740991
     ]
     for each index in cpb_s3_indexes
         set cpb_s3_frame to P.spinner_frame(index, cpb_s3_frames)

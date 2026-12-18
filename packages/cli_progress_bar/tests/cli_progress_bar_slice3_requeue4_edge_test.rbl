@@ -60,7 +60,7 @@ test "spinner_frame wraps huge power-of-two indexes and accepts combining frames
     import cli_progress_bar as P
 
     set cpbr4_frames to ["a", "b", "c", "d", "e", "f", "g", "h"]
-    set cpbr4_far to 1152921504606846976
+    set cpbr4_far to 4503599627370496
     expect P.spinner_frame(cpbr4_far, cpbr4_frames) to be "a"
     expect P.spinner_frame(0 - cpbr4_far, cpbr4_frames) to be "a"
 
@@ -96,8 +96,8 @@ end
 test "format_progress composes large exact counts and maximum decimals"
     import cli_progress_bar as P
 
-    expect P.format_progress(1e18, 1e18, {width: 2, show_percent: no}) to be "[##] 1000000000000000000/1000000000000000000"
-    expect P.format_progress(0 - 1e18, 1e18, {width: 2, show_percent: no}) to be "[--] -1000000000000000000/1000000000000000000"
+    expect P.format_progress(9007199254740991, 9007199254740991, {width: 2, show_percent: no}) to be "[##] 9007199254740991/9007199254740991"
+    expect P.format_progress(0 - 9007199254740991, 9007199254740991, {width: 2, show_percent: no}) to be "[--] -9007199254740991/9007199254740991"
     expect P.format_progress(1, 2, {width: 4, decimals: 20}) to be "[##--] 50.00000000000000000000% 1/2"
 
     set cpbr4_caught to no
