@@ -90,16 +90,20 @@ costs, short salts, and short or oversized tags with catchable package errors.
 
 - Memory cost must be at least 8 KiB, provide at least 8 KiB per lane, and
   partition into at least two blocks per segment.
-- Time cost must be at least 1; parallelism must be between 1 and 16777215;
-  hash output must be between 4 and 4096 bytes.
+- Time cost must be between 1 and 64; parallelism must be between 1 and
+  16777215; hash output must be between 4 and 4096 bytes. Salts must be between
+  8 and 1024 bytes, and encoded PHC inputs are limited to 16384 characters.
 - The pure-Redblue implementation caps memory at 4096 KiB. Larger requests are
   rejected with `memory_limit` before any memory is allocated. Values beyond
   2^32-1 and side lengths that would overflow block indices are rejected with
   typed errors before hashing.
+- PHC base64 fields use canonical unpadded encoding with zero discarded trailing
+  bits, so each byte sequence has exactly one accepted representation.
 - Salts are required and must be at least 8 bytes. Empty passwords are accepted.
-- Parameter validation rejects missing or undersized memory, zero iterations,
-  invalid lanes, missing or short salts, short or oversized outputs, non-byte
-  data, and memory sizes beyond the implementation budget before allocation.
+- Parameter validation rejects missing or undersized memory, excessive time or
+  memory costs, zero iterations, invalid lanes, missing or overlong salts, short
+  or oversized outputs, non-byte data, and memory sizes beyond the implementation
+  budget before allocation.
 - Verification uses a constant-time byte comparison and returns `no` instead of
   raising an error for malformed PHC strings, wrong versions, bad base64, or
   missing fields.

@@ -23,11 +23,73 @@ module crypto_argon2
     set _a2_version to 19
     set _a2_max_memory_kib to 4096
     set _a2_max_hash_length to 4096
+    set _a2_max_time_cost to 64
+    set _a2_max_salt_length to 1024
+    set _a2_max_input_length to 65536
+    set _a2_max_b64_length to 8192
+    set _a2_max_encoded_length to 16384
+    set _a2_max_blake_input to 1048576
     set _a2_xor4_table_cache to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 5, 4, 7, 6, 1, 0, 3, 2, 13, 12, 15, 14, 9, 8, 11, 10, 6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2, 14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 
     to _a2_fail(kind, detail)
         assert(no, "crypto_argon2: " + kind + ": " + detail)
-        give back nothing
+        // Defense in depth: if a host disables assertion checks, still raise a
+        // catchable runtime failure instead of returning from a rejected path.
+        set a2_fail_guard to text.slice("", 1, 1)
+        give back a2_fail_guard
+    end
+
+    to _a2_max_bytes_for_label(label)
+        if label is "salt" then
+            give back _a2_max_salt_length
+        end
+        if label is "tag" then
+            give back _a2_max_hash_length
+        end
+        give back _a2_max_input_length
+    end
+
+    to _a2_check_byte_sequence(value, label, maximum)
+        if is_text(value) then
+            if length(value) > maximum then
+                _a2_fail("bad_parameter", label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
+            end
+            set a2_cbs_text_bytes to bytes.from_text(value)
+            if length(a2_cbs_text_bytes) > maximum then
+                _a2_fail("bad_parameter", label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
+            end
+            give back a2_cbs_text_bytes
+        end
+        if not is_list(value) then
+            _a2_fail("bad_type", label + " must be text or a list of byte values")
+        end
+        if length(value) > maximum then
+            _a2_fail("bad_parameter", label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
+        end
+        set a2_cbs_out to []
+        set a2_cbs_i to 0
+        while a2_cbs_i < length(value)
+            set a2_cbs_item to value[a2_cbs_i]
+            if not is_number(a2_cbs_item) or a2_cbs_item is not math.floor(a2_cbs_item) or a2_cbs_item < 0 or a2_cbs_item > 255 then
+                _a2_fail("bad_type", label + " byte at index " + to_text(a2_cbs_i) + " must be a whole number from 0 to 255")
+            end
+            set a2_cbs_out to push(a2_cbs_out, a2_cbs_item)
+            set a2_cbs_i to a2_cbs_i + 1
+        end
+        give back a2_cbs_out
+    end
+
+    to _a2_sequence_exceeds(value, maximum)
+        if is_text(value) then
+            if length(value) > maximum then
+                give back yes
+            end
+            if length(bytes.from_text(value)) > maximum then
+                give back yes
+            end
+            give back no
+        end
+        give back length(value) > maximum
     end
 
     to _a2_pow2(exponent)
@@ -152,6 +214,12 @@ module crypto_argon2
     end
 
     to _a2_read64le(data, offset)
+        if not is_list(data) then
+            _a2_fail("bad_type", "block data must be a list of byte values")
+        end
+        if not is_number(offset) or offset is not math.floor(offset) or offset < 0 or offset + 8 > length(data) then
+            _a2_fail("bad_parameter", "read offset is out of range")
+        end
         set a2_rd_lo to data[offset] + data[offset + 1] * 256 + data[offset + 2] * 65536 + data[offset + 3] * 16777216
         set a2_rd_hi to data[offset + 4] + data[offset + 5] * 256 + data[offset + 6] * 65536 + data[offset + 7] * 16777216
         give back [a2_rd_lo, a2_rd_hi]
@@ -373,6 +441,9 @@ module crypto_argon2
     end
 
     to _a2_xor_blocks(left, right)
+        if not is_list(left) or not is_list(right) or length(left) is not 256 or length(right) is not 256 then
+            _a2_fail("bad_parameter", "blocks must contain exactly 256 32-bit limbs")
+        end
         set a2_xb_out to []
         set a2_xb_i to 0
         while a2_xb_i < 256
@@ -395,6 +466,9 @@ module crypto_argon2
     end
 
     to _a2_block_to_bytes(block)
+        if not is_list(block) or length(block) is not 256 then
+            _a2_fail("bad_parameter", "block must contain exactly 256 32-bit limbs")
+        end
         set a2_btb_out to []
         set a2_btb_i to 0
         while a2_btb_i < 128
@@ -452,6 +526,12 @@ module crypto_argon2
     end
 
     to _a2_fill_block(prev, ref, next, with_xor)
+        if not is_list(prev) or not is_list(ref) or not is_list(next) or length(prev) is not 256 or length(ref) is not 256 or length(next) is not 256 then
+            _a2_fail("bad_parameter", "blocks must contain exactly 256 32-bit limbs")
+        end
+        if with_xor is not yes and with_xor is not no then
+            _a2_fail("bad_parameter", "with_xor must be yes or no")
+        end
         set a2_fb_r to _a2_xor_blocks(ref, prev)
         set a2_fb_tmp to a2_fb_r
         if with_xor then
@@ -495,6 +575,21 @@ module crypto_argon2
     end
 
     to _a2_b2_compress(hash, data, tlo, thi, last)
+        if not is_list(hash) or length(hash) is not 16 then
+            _a2_fail("bad_parameter", "BLAKE2b state must contain exactly 16 32-bit limbs")
+        end
+        if not is_list(data) or length(data) is not 128 then
+            _a2_fail("bad_parameter", "BLAKE2b block must contain exactly 128 bytes")
+        end
+        if not is_number(tlo) or tlo is not math.floor(tlo) or tlo < 0 or tlo > 4294967295 then
+            _a2_fail("bad_parameter", "BLAKE2b low counter must be a 32-bit unsigned integer")
+        end
+        if not is_number(thi) or thi is not math.floor(thi) or thi < 0 or thi > 4294967295 then
+            _a2_fail("bad_parameter", "BLAKE2b high counter must be a 32-bit unsigned integer")
+        end
+        if last is not yes and last is not no then
+            _a2_fail("bad_parameter", "BLAKE2b last flag must be yes or no")
+        end
         set a2_bc_m to []
         set a2_bc_i to 0
         while a2_bc_i < 16
@@ -1438,6 +1533,12 @@ module crypto_argon2
     end
 
     to _a2_b2_bytes(hash, count)
+        if not is_list(hash) or length(hash) is not 16 then
+            _a2_fail("bad_parameter", "BLAKE2b state must contain exactly 16 32-bit limbs")
+        end
+        if not is_number(count) or count is not math.floor(count) or count < 0 or count > 64 then
+            _a2_fail("bad_parameter", "BLAKE2b output length must be a whole number from 0 to 64 bytes")
+        end
         set a2_bb_out to []
         set a2_bb_i to 0
         while a2_bb_i < 8 and length(a2_bb_out) < count
@@ -1464,6 +1565,10 @@ module crypto_argon2
     end
 
     to _a2_b2_hash(data, outlen)
+        if not is_number(outlen) or outlen is not math.floor(outlen) or outlen < 1 or outlen > 64 then
+            _a2_fail("bad_parameter", "BLAKE2b output length must be a whole number from 1 to 64 bytes")
+        end
+        set data to _a2_check_byte_sequence(data, "BLAKE2b input", _a2_max_blake_input)
         set a2_bh_h to _a2_b2_init(outlen)
         set a2_bh_total to length(data)
         if a2_bh_total is 0 then
@@ -1508,6 +1613,10 @@ module crypto_argon2
     end
 
     to _a2_b2_long(data, outlen)
+        if not is_number(outlen) or outlen is not math.floor(outlen) or outlen < 1 or outlen > _a2_max_hash_length then
+            _a2_fail("bad_parameter", "long hash output length must be a whole number from 1 to " + to_text(_a2_max_hash_length) + " bytes")
+        end
+        set data to _a2_check_byte_sequence(data, "long hash input", _a2_max_blake_input)
         if outlen <= 64 then
             give back _a2_b2_hash(chain(_a2_le32(outlen), data), outlen)
         end
@@ -1555,15 +1664,9 @@ module crypto_argon2
     end
 
     to _a2_b64_value(character)
-        set a2_bv_pos to -1
-        set a2_bv_i to 0
-        while a2_bv_i < 64
-            if text.slice(_a2_b64_alphabet, a2_bv_i, 1) is character then
-                set a2_bv_pos to a2_bv_i
-                set a2_bv_i to 64
-            else
-                set a2_bv_i to a2_bv_i + 1
-            end
+        set a2_bv_pos to text.index_of(_a2_b64_alphabet, character)
+        if a2_bv_pos is nothing then
+            give back -1
         end
         give back a2_bv_pos
     end
@@ -1573,45 +1676,56 @@ module crypto_argon2
             _a2_fail("bad_encoding", "base64 value must be text")
         end
         set a2_bd_text to value
-        while length(a2_bd_text) > 0 and text.slice(a2_bd_text, length(a2_bd_text) - 1, 1) is "="
-            set a2_bd_text to text.slice(a2_bd_text, 0, length(a2_bd_text) - 1)
+        if length(a2_bd_text) is 0 then
+            give back []
         end
-        if length(a2_bd_text) % 4 is 1 then
+        if length(a2_bd_text) > _a2_max_b64_length then
+            _a2_fail("bad_encoding", "base64 value exceeds the maximum length")
+        end
+        if text.index_of(a2_bd_text, "=") is not nothing then
+            _a2_fail("bad_encoding", "base64 must use canonical unpadded encoding")
+        end
+        set a2_bd_rem to length(a2_bd_text) % 4
+        if a2_bd_rem is 1 then
             _a2_fail("bad_encoding", "base64 length is impossible")
         end
         set a2_bd_out to []
         set a2_bd_i to 0
         while a2_bd_i < length(a2_bd_text)
+            set a2_bd_left to length(a2_bd_text) - a2_bd_i
             set a2_bd_c0 to _a2_b64_value(text.slice(a2_bd_text, a2_bd_i, 1))
             set a2_bd_c1 to _a2_b64_value(text.slice(a2_bd_text, a2_bd_i + 1, 1))
             if a2_bd_c0 < 0 or a2_bd_c1 < 0 then
                 _a2_fail("bad_encoding", "base64 contains an invalid character")
             end
-            set a2_bd_n to a2_bd_c0 * 262144 + a2_bd_c1 * 4096
-            set a2_bd_have2 to a2_bd_i + 2 < length(a2_bd_text)
-            set a2_bd_have3 to a2_bd_i + 3 < length(a2_bd_text)
-            set a2_bd_c2 to 0
-            set a2_bd_c3 to 0
-            if a2_bd_have2 then
+            if a2_bd_left is 2 then
+                if a2_bd_c1 % 16 is not 0 then
+                    _a2_fail("bad_encoding", "base64 has non-zero discarded trailing bits")
+                end
+                set a2_bd_pair to a2_bd_c0 * 64 + a2_bd_c1
+                set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_pair / 16))
+            else
                 set a2_bd_c2 to _a2_b64_value(text.slice(a2_bd_text, a2_bd_i + 2, 1))
                 if a2_bd_c2 < 0 then
                     _a2_fail("bad_encoding", "base64 contains an invalid character")
                 end
-                set a2_bd_n to a2_bd_n + a2_bd_c2 * 64
-            end
-            if a2_bd_have3 then
-                set a2_bd_c3 to _a2_b64_value(text.slice(a2_bd_text, a2_bd_i + 3, 1))
-                if a2_bd_c3 < 0 then
-                    _a2_fail("bad_encoding", "base64 contains an invalid character")
+                if a2_bd_left is 3 then
+                    if a2_bd_c2 % 4 is not 0 then
+                        _a2_fail("bad_encoding", "base64 has non-zero discarded trailing bits")
+                    end
+                    set a2_bd_triple to (a2_bd_c0 * 64 + a2_bd_c1) * 64 + a2_bd_c2
+                    set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_triple / 1024))
+                    set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_triple / 4) % 256)
+                else
+                    set a2_bd_c3 to _a2_b64_value(text.slice(a2_bd_text, a2_bd_i + 3, 1))
+                    if a2_bd_c3 < 0 then
+                        _a2_fail("bad_encoding", "base64 contains an invalid character")
+                    end
+                    set a2_bd_quad to ((a2_bd_c0 * 64 + a2_bd_c1) * 64 + a2_bd_c2) * 64 + a2_bd_c3
+                    set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_quad / 65536) % 256)
+                    set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_quad / 256) % 256)
+                    set a2_bd_out to push(a2_bd_out, a2_bd_quad % 256)
                 end
-                set a2_bd_n to a2_bd_n + a2_bd_c3
-            end
-            set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_n / 65536) % 256)
-            if a2_bd_have2 then
-                set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_n / 256) % 256)
-            end
-            if a2_bd_have3 then
-                set a2_bd_out to push(a2_bd_out, a2_bd_n % 256)
             end
             set a2_bd_i to a2_bd_i + 4
         end
@@ -1632,22 +1746,7 @@ module crypto_argon2
     end
 
     to _a2_bytes(value, label)
-        if is_text(value) then
-            give back bytes.from_text(value)
-        end
-        if not is_list(value) then
-            _a2_fail("bad_type", label + " must be text or a list of byte values")
-        end
-        set a2_by_out to []
-        set a2_by_i to 0
-        while a2_by_i < length(value)
-            if not _a2_is_byte(value[a2_by_i]) then
-                _a2_fail("bad_type", label + " byte at index " + to_text(a2_by_i) + " must be a whole number from 0 to 255")
-            end
-            set a2_by_out to push(a2_by_out, value[a2_by_i])
-            set a2_by_i to a2_by_i + 1
-        end
-        give back a2_by_out
+        give back _a2_check_byte_sequence(value, label, _a2_max_bytes_for_label(label))
     end
 
     to _a2_uint(value, label, maximum)
@@ -1724,6 +1823,28 @@ module crypto_argon2
         give back yes
     end
 
+    to _a2_decimal_parse(text_value, label, maximum)
+        if not is_text(text_value) then
+            _a2_fail("bad_encoding", label + " must be a decimal number")
+        end
+        if length(text_value) is 0 then
+            _a2_fail("bad_encoding", label + " must not be empty")
+        end
+        set a2_dp_i to 0
+        while a2_dp_i < length(text_value)
+            set a2_dp_digit to text.index_of("0123456789", text.slice(text_value, a2_dp_i, 1))
+            if a2_dp_digit is nothing then
+                _a2_fail("bad_encoding", label + " must be a decimal number")
+            end
+            set a2_dp_i to a2_dp_i + 1
+        end
+        set a2_dp_value to to_number(text_value)
+        if not _a2_is_uint_value(a2_dp_value, maximum) then
+            _a2_fail("bad_encoding", label + " must be a whole number from 0 to " + to_text(maximum))
+        end
+        give back a2_dp_value
+    end
+
     to _a2_is_byte_sequence(value)
         if is_text(value) then
             give back yes
@@ -1779,6 +1900,9 @@ module crypto_argon2
         if t_cost < 1 then
             give back ["time_too_small", "time cost must be at least 1"]
         end
+        if t_cost > _a2_max_time_cost then
+            give back ["time_limit", "time cost exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_time_cost) + " iterations"]
+        end
         if hash_length < 4 then
             give back ["output_too_short", "hash length must be at least 4 bytes"]
         end
@@ -1807,6 +1931,9 @@ module crypto_argon2
         if not _a2_is_byte_sequence(salt) then
             give back ["bad_type", "salt must be text or a list of byte values"]
         end
+        if _a2_sequence_exceeds(salt, _a2_max_salt_length) then
+            give back ["salt_too_long", "salt exceeds the maximum length of " + to_text(_a2_max_salt_length) + " bytes"]
+        end
         if _a2_sequence_length(salt) < 8 then
             give back ["salt_too_short", "salt must be at least 8 bytes"]
         end
@@ -1814,10 +1941,16 @@ module crypto_argon2
             if not _a2_is_byte_sequence(secret) then
                 give back ["bad_type", "secret must be text or a list of byte values"]
             end
+            if _a2_sequence_exceeds(secret, _a2_max_input_length) then
+                give back ["bad_parameter", "secret exceeds the maximum length of " + to_text(_a2_max_input_length) + " bytes"]
+            end
         end
         if associated_data is not nothing then
             if not _a2_is_byte_sequence(associated_data) then
                 give back ["bad_type", "associated data must be text or a list of byte values"]
+            end
+            if _a2_sequence_exceeds(associated_data, _a2_max_input_length) then
+                give back ["bad_parameter", "associated data exceeds the maximum length of " + to_text(_a2_max_input_length) + " bytes"]
             end
         end
         give back ["", ""]
@@ -1846,6 +1979,9 @@ module crypto_argon2
         if a2_vr_t < 1 then
             _a2_fail("time_too_small", "time cost must be at least 1")
         end
+        if a2_vr_t > _a2_max_time_cost then
+            _a2_fail("time_limit", "time cost exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_time_cost) + " iterations")
+        end
         if a2_vr_len < 4 then
             _a2_fail("output_too_short", "hash length must be at least 4 bytes")
         end
@@ -1873,6 +2009,9 @@ module crypto_argon2
             _a2_fail("salt_required", "salt is required")
         end
         set a2_vr_salt to _a2_bytes(salt, "salt")
+        if length(a2_vr_salt) > _a2_max_salt_length then
+            _a2_fail("salt_too_long", "salt exceeds the maximum length of " + to_text(_a2_max_salt_length) + " bytes")
+        end
         if length(a2_vr_salt) < 8 then
             _a2_fail("salt_too_short", "salt must be at least 8 bytes")
         end
@@ -1883,6 +2022,24 @@ module crypto_argon2
             set a2_vr_ad to _a2_bytes(associated_data, "associated data")
         end
         give back {ok: yes, valid: yes, m_cost: a2_vr_m, t_cost: a2_vr_t, parallelism: a2_vr_p, hash_length: a2_vr_len, memory_blocks: a2_vr_blocks, lane_length: a2_vr_lane, segment_length: a2_vr_segment, salt: a2_vr_salt, error_code: "", error: ""}
+    end
+
+    to _a2_context_validate(context)
+        if not is_record(context) then
+            _a2_fail("bad_type", "context must be a record")
+        end
+        if context.type is not 0 and context.type is not 1 and context.type is not 2 then
+            _a2_fail("bad_type", "context type must be 0, 1, or 2")
+        end
+        set a2_cv_pw to _a2_bytes(context.password, "password")
+        set a2_cv_salt to _a2_bytes(context.salt, "salt")
+        set a2_cv_secret to _a2_bytes(context.secret, "secret")
+        set a2_cv_ad to _a2_bytes(context.associated_data, "associated data")
+        set a2_cv_params to _a2_validate_result(context.m_cost, context.t_cost, context.parallelism, a2_cv_salt, context.hash_length, a2_cv_secret, a2_cv_ad)
+        if context.memory_blocks is not a2_cv_params.memory_blocks or context.lane_length is not a2_cv_params.lane_length or context.segment_length is not a2_cv_params.segment_length then
+            _a2_fail("bad_parameter", "context derived parameters are inconsistent")
+        end
+        give back {password: a2_cv_pw, salt: a2_cv_salt, type: context.type, m_cost: a2_cv_params.m_cost, t_cost: a2_cv_params.t_cost, parallelism: a2_cv_params.parallelism, hash_length: a2_cv_params.hash_length, memory_blocks: a2_cv_params.memory_blocks, lane_length: a2_cv_params.lane_length, segment_length: a2_cv_params.segment_length, secret: a2_cv_secret, associated_data: a2_cv_ad}
     end
 
     to argon2_params_validate(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
@@ -1935,6 +2092,7 @@ module crypto_argon2
     end
 
     to _a2_h0(context)
+        set context to _a2_context_validate(context)
         set a2_h0_in to []
         set a2_h0_in to chain(a2_h0_in, _a2_le32(context.parallelism))
         set a2_h0_in to chain(a2_h0_in, _a2_le32(context.hash_length))
@@ -2065,6 +2223,12 @@ module crypto_argon2
     end
 
     to _a2_fill_memory(context, debug_pass)
+        set context to _a2_context_validate(context)
+        if debug_pass is not nothing then
+            if not is_number(debug_pass) or debug_pass is not math.floor(debug_pass) then
+                _a2_fail("bad_parameter", "debug pass must be a whole number")
+            end
+        end
         set a2_fm_memory to []
         set a2_fm_i to 0
         while a2_fm_i < context.memory_blocks
@@ -2186,7 +2350,13 @@ module crypto_argon2
         if not is_text(encoded) then
             _a2_fail("bad_encoding", "encoded hash must be text")
         end
-        set a2_pe_text to trim(encoded)
+        if length(encoded) > _a2_max_encoded_length then
+            _a2_fail("bad_encoding", "encoded hash exceeds the maximum length of " + to_text(_a2_max_encoded_length) + " characters")
+        end
+        if trim(encoded) is not encoded then
+            _a2_fail("bad_encoding", "encoded hash must not contain surrounding whitespace")
+        end
+        set a2_pe_text to encoded
         set a2_pe_parts to split(a2_pe_text, "$")
         if length(a2_pe_parts) is not 6 then
             _a2_fail("bad_encoding", "encoded hash must have six dollar-separated fields")
@@ -2194,12 +2364,15 @@ module crypto_argon2
         if a2_pe_parts[0] is not "" then
             _a2_fail("bad_encoding", "encoded hash must start with a dollar sign")
         end
+        if a2_pe_parts[1] is not "argon2d" and a2_pe_parts[1] is not "argon2i" and a2_pe_parts[1] is not "argon2id" then
+            _a2_fail("bad_type", "encoded hash type must be argon2d, argon2i, or argon2id")
+        end
         set a2_pe_type to _a2_type_value(a2_pe_parts[1])
         set a2_pe_version_part to a2_pe_parts[2]
         if length(a2_pe_version_part) < 3 or text.slice(a2_pe_version_part, 0, 2) is not "v=" then
             _a2_fail("bad_encoding", "version field must be v=19")
         end
-        set a2_pe_version to _a2_uint(to_number(text.slice(a2_pe_version_part, 2, length(a2_pe_version_part) - 2)), "version", 4294967295)
+        set a2_pe_version to _a2_decimal_parse(text.slice(a2_pe_version_part, 2, length(a2_pe_version_part) - 2), "version", 4294967295)
         if a2_pe_version is not 19 then
             _a2_fail("bad_version", "only Argon2 version 19 is supported")
         end
@@ -2207,40 +2380,56 @@ module crypto_argon2
         set a2_pe_m to nothing
         set a2_pe_t to nothing
         set a2_pe_p to nothing
+        set a2_pe_seen_m to no
+        set a2_pe_seen_t to no
+        set a2_pe_seen_p to no
         set a2_pe_i to 0
         while a2_pe_i < length(a2_pe_params)
             set a2_pe_item to a2_pe_params[a2_pe_i]
+            if length(a2_pe_item) is 0 then
+                _a2_fail("bad_encoding", "parameter field must not be empty")
+            end
             set a2_pe_eq to text.index_of(a2_pe_item, "=")
             if a2_pe_eq is nothing or a2_pe_eq <= 0 then
                 _a2_fail("bad_encoding", "parameter must use name=value")
             end
             set a2_pe_key to text.slice(a2_pe_item, 0, a2_pe_eq)
-            set a2_pe_val to to_number(text.slice(a2_pe_item, a2_pe_eq + 1, length(a2_pe_item) - a2_pe_eq - 1))
+            set a2_pe_val_text to text.slice(a2_pe_item, a2_pe_eq + 1, length(a2_pe_item) - a2_pe_eq - 1)
             if a2_pe_key is "m" then
-                set a2_pe_m to a2_pe_val
-            end
-            if a2_pe_key is "t" then
-                set a2_pe_t to a2_pe_val
-            end
-            if a2_pe_key is "p" then
-                set a2_pe_p to a2_pe_val
+                if a2_pe_seen_m then
+                    _a2_fail("bad_encoding", "duplicate m parameter")
+                end
+                set a2_pe_seen_m to yes
+                set a2_pe_m to _a2_decimal_parse(a2_pe_val_text, "memory cost", 4294967295)
+            else
+                if a2_pe_key is "t" then
+                    if a2_pe_seen_t then
+                        _a2_fail("bad_encoding", "duplicate t parameter")
+                    end
+                    set a2_pe_seen_t to yes
+                    set a2_pe_t to _a2_decimal_parse(a2_pe_val_text, "time cost", 4294967295)
+                else
+                    if a2_pe_key is "p" then
+                        if a2_pe_seen_p then
+                            _a2_fail("bad_encoding", "duplicate p parameter")
+                        end
+                        set a2_pe_seen_p to yes
+                        set a2_pe_p to _a2_decimal_parse(a2_pe_val_text, "parallelism", 16777215)
+                    else
+                        _a2_fail("bad_encoding", "unknown parameter " + a2_pe_key)
+                    end
+                end
             end
             set a2_pe_i to a2_pe_i + 1
         end
         if a2_pe_m is nothing or a2_pe_t is nothing or a2_pe_p is nothing then
             _a2_fail("bad_encoding", "encoded hash is missing m, t, or p")
         end
-        if not _a2_is_uint_value(a2_pe_m, 4294967295) then
-            _a2_fail("bad_encoding", "memory cost must be a whole number from 0 to 4294967295")
-        end
-        if not _a2_is_uint_value(a2_pe_t, 4294967295) then
-            _a2_fail("bad_encoding", "time cost must be a whole number from 0 to 4294967295")
-        end
-        if not _a2_is_uint_value(a2_pe_p, 16777215) then
-            _a2_fail("bad_encoding", "parallelism must be a whole number from 0 to 16777215")
-        end
         if a2_pe_t < 1 then
             _a2_fail("time_too_small", "encoded time cost must be at least 1")
+        end
+        if a2_pe_t > _a2_max_time_cost then
+            _a2_fail("time_limit", "encoded time cost exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_time_cost) + " iterations")
         end
         if a2_pe_p < 1 then
             _a2_fail("lanes_too_few", "encoded parallelism must be at least 1")
@@ -2248,13 +2437,26 @@ module crypto_argon2
         if a2_pe_m < 8 then
             _a2_fail("memory_too_little", "encoded memory cost must be at least 8 KiB")
         end
+        if a2_pe_m > _a2_max_memory_kib then
+            _a2_fail("memory_limit", "encoded memory cost exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_memory_kib) + " KiB")
+        end
         if a2_pe_m < 8 * a2_pe_p then
             _a2_fail("memory_too_little", "encoded memory cost must be at least 8 KiB per lane")
+        end
+        set a2_pe_group to 4 * a2_pe_p
+        set a2_pe_blocks to math.floor(a2_pe_m / a2_pe_group) * a2_pe_group
+        set a2_pe_lane to math.floor(a2_pe_blocks / a2_pe_p)
+        set a2_pe_segment to math.floor(a2_pe_lane / 4)
+        if a2_pe_blocks < 8 * a2_pe_p or a2_pe_lane < 8 or a2_pe_segment < 2 then
+            _a2_fail("memory_too_little", "encoded memory cost does not provide enough blocks")
         end
         set a2_pe_salt to _a2_b64_decode(a2_pe_parts[4])
         set a2_pe_tag to _a2_b64_decode(a2_pe_parts[5])
         if length(a2_pe_salt) < 8 then
             _a2_fail("salt_too_short", "encoded salt must be at least 8 bytes")
+        end
+        if length(a2_pe_salt) > _a2_max_salt_length then
+            _a2_fail("salt_too_long", "encoded salt exceeds the maximum length of " + to_text(_a2_max_salt_length) + " bytes")
         end
         if length(a2_pe_tag) < 4 then
             _a2_fail("output_too_short", "encoded tag must be at least 4 bytes")
@@ -2307,8 +2509,13 @@ module crypto_argon2
         set a2_en_type to _a2_type_value(type)
         set a2_en_salt to _a2_bytes(salt, "salt")
         set a2_en_tag to _a2_bytes(tag, "tag")
-        give back _a2_encode(a2_en_type, m_cost, t_cost, parallelism, a2_en_salt, a2_en_tag)
+        set a2_en_m to _a2_uint(m_cost, "memory cost", 4294967295)
+        set a2_en_t to _a2_uint(t_cost, "time cost", 4294967295)
+        set a2_en_p to _a2_uint(parallelism, "parallelism", 16777215)
+        set a2_en_valid to _a2_validate_result(a2_en_m, a2_en_t, a2_en_p, a2_en_salt, length(a2_en_tag), nothing, nothing)
+        give back _a2_encode(a2_en_type, a2_en_m, a2_en_t, a2_en_p, a2_en_salt, a2_en_tag)
     end
 
-    export all
+    export argon2_hash, argon2_hash_raw, argon2_hash_record, argon2id_hash, argon2id_hash_raw, argon2i_hash, argon2i_hash_raw, argon2d_hash, argon2d_hash_raw, argon2_verify, argon2_decode, argon2_encode, argon2_params_validate
+    export _a2_add3, _a2_add64, _a2_mul32, _a2_blamka, _a2_xor32, _a2_xor64, _a2_rotr64, _a2_g, _a2_read64le, _a2_xor_blocks, _a2_block_to_bytes, _a2_b2_hash, _a2_b2_long, _a2_fill_block, _a2_cost_params, _a2_h0, _a2_fill_memory
 end
