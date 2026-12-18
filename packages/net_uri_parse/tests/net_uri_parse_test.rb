@@ -1634,7 +1634,7 @@ end
 test "net_uri_parse: format_uri gives component fields precedence over raw authority"
     import net_uri_parse as U
     set rec to {scheme: "HTTP", authority: "raw:9999", userinfo: "u:p", username: "u", password: "p", host: "EXAMPLE.COM", port: 8080, path: "/x", query: "q=1", fragment: "f"}
-    expect U.format_uri(rec) to be "http://u:p@EXAMPLE.COM:8080/x?q=1#f"
+    expect U.format_uri(rec) to be "http://u:p@example.com:8080/x?q=1#f"
 
     set raw to {scheme: "http", authority: "u:p@EXAMPLE.COM:9999", userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "", query: nothing, fragment: nothing}
     expect U.format_uri(raw) to be "http://u:p@EXAMPLE.COM:9999"
