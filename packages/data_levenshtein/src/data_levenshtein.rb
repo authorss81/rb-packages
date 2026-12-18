@@ -17,6 +17,19 @@ module data_levenshtein
         give back value
     end
 
+    to _dl_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
     to _dl_codepoints(value)
         set dl_cp_bytes to bytes.from_text(value)
         set dl_cp_result to []
@@ -27,15 +40,53 @@ module data_levenshtein
             if dl_cp_b0 < 128 then
                 append("dl_cp_result", dl_cp_b0)
                 set dl_cp_index to dl_cp_index + 1
-            else if dl_cp_b0 < 224 then
-                append("dl_cp_result", (dl_cp_b0 - 192) * 64 + (dl_cp_bytes[dl_cp_index + 1] - 128))
+            else if dl_cp_b0 >= 194 and dl_cp_b0 <= 223 then
+                if dl_cp_index + 1 >= dl_cp_total then
+                    _dl_fail("input contains a truncated UTF-8 sequence")
+                end
+                set dl_cp_b1 to dl_cp_bytes[dl_cp_index + 1]
+                if dl_cp_b1 < 128 or dl_cp_b1 > 191 then
+                    _dl_fail("input contains an invalid UTF-8 continuation byte")
+                end
+                append("dl_cp_result", (dl_cp_b0 - 192) * 64 + (dl_cp_b1 - 128))
                 set dl_cp_index to dl_cp_index + 2
-            else if dl_cp_b0 < 240 then
-                append("dl_cp_result", (dl_cp_b0 - 224) * 4096 + (dl_cp_bytes[dl_cp_index + 1] - 128) * 64 + (dl_cp_bytes[dl_cp_index + 2] - 128))
+            else if dl_cp_b0 >= 224 and dl_cp_b0 <= 239 then
+                if dl_cp_index + 2 >= dl_cp_total then
+                    _dl_fail("input contains a truncated UTF-8 sequence")
+                end
+                set dl_cp_b1 to dl_cp_bytes[dl_cp_index + 1]
+                set dl_cp_b2 to dl_cp_bytes[dl_cp_index + 2]
+                if dl_cp_b1 < 128 or dl_cp_b1 > 191 or dl_cp_b2 < 128 or dl_cp_b2 > 191 then
+                    _dl_fail("input contains an invalid UTF-8 continuation byte")
+                end
+                if dl_cp_b0 is 224 and dl_cp_b1 < 160 then
+                    _dl_fail("input contains an overlong UTF-8 encoding")
+                end
+                if dl_cp_b0 is 237 and dl_cp_b1 > 159 then
+                    _dl_fail("input contains a UTF-8 encoded surrogate")
+                end
+                append("dl_cp_result", (dl_cp_b0 - 224) * 4096 + (dl_cp_b1 - 128) * 64 + (dl_cp_b2 - 128))
                 set dl_cp_index to dl_cp_index + 3
-            else
-                append("dl_cp_result", (dl_cp_b0 - 240) * 262144 + (dl_cp_bytes[dl_cp_index + 1] - 128) * 4096 + (dl_cp_bytes[dl_cp_index + 2] - 128) * 64 + (dl_cp_bytes[dl_cp_index + 3] - 128))
+            else if dl_cp_b0 >= 240 and dl_cp_b0 <= 244 then
+                if dl_cp_index + 3 >= dl_cp_total then
+                    _dl_fail("input contains a truncated UTF-8 sequence")
+                end
+                set dl_cp_b1 to dl_cp_bytes[dl_cp_index + 1]
+                set dl_cp_b2 to dl_cp_bytes[dl_cp_index + 2]
+                set dl_cp_b3 to dl_cp_bytes[dl_cp_index + 3]
+                if dl_cp_b1 < 128 or dl_cp_b1 > 191 or dl_cp_b2 < 128 or dl_cp_b2 > 191 or dl_cp_b3 < 128 or dl_cp_b3 > 191 then
+                    _dl_fail("input contains an invalid UTF-8 continuation byte")
+                end
+                if dl_cp_b0 is 240 and dl_cp_b1 < 144 then
+                    _dl_fail("input contains an overlong UTF-8 encoding")
+                end
+                if dl_cp_b0 is 244 and dl_cp_b1 > 143 then
+                    _dl_fail("input contains a UTF-8 code point above U+10FFFF")
+                end
+                append("dl_cp_result", (dl_cp_b0 - 240) * 262144 + (dl_cp_b1 - 128) * 4096 + (dl_cp_b2 - 128) * 64 + (dl_cp_b3 - 128))
                 set dl_cp_index to dl_cp_index + 4
+            else
+                _dl_fail("input contains an invalid UTF-8 leading byte")
             end
         end
         give back dl_cp_result
@@ -77,6 +128,30 @@ module data_levenshtein
             set dl_dc_index to dl_dc_index + 1
         end
         give back dl_dc_total
+    end
+
+    to _dl_union_distinct_count(first, second)
+        set dl_ud_seen to collections.defaultdict(0)
+        set dl_ud_total to 0
+        set dl_ud_index to 0
+        while dl_ud_index < length(first)
+            set dl_ud_value to first[dl_ud_index]
+            if collections.get(dl_ud_seen, dl_ud_value).value is 0 then
+                set dl_ud_total to dl_ud_total + 1
+                set dl_ud_seen to collections.put(dl_ud_seen, dl_ud_value, 1)
+            end
+            set dl_ud_index to dl_ud_index + 1
+        end
+        set dl_ud_index to 0
+        while dl_ud_index < length(second)
+            set dl_ud_value to second[dl_ud_index]
+            if collections.get(dl_ud_seen, dl_ud_value).value is 0 then
+                set dl_ud_total to dl_ud_total + 1
+                set dl_ud_seen to collections.put(dl_ud_seen, dl_ud_value, 1)
+            end
+            set dl_ud_index to dl_ud_index + 1
+        end
+        give back dl_ud_total
     end
 
     to _dl_dense_codes(first, second)
@@ -212,13 +287,10 @@ module data_levenshtein
             set dam_lb to dam_swap_length
         end
 
-        if dam_la * (dam_lb + 2) > DL_MAX_DAMERAU_CACHE_CELLS then
-            set dam_distinct to _dl_distinct_count(dam_cp_a)
-            set dam_distinct_b to _dl_distinct_count(dam_cp_b)
-            if dam_distinct_b > dam_distinct then
-                set dam_distinct to dam_distinct_b
-            end
-            if dam_distinct * (dam_lb + 2) > DL_MAX_DAMERAU_CACHE_CELLS then
+        set dam_row_cells to (dam_la + 2) * (dam_lb + 2)
+        if dam_row_cells > DL_MAX_DAMERAU_CACHE_CELLS or dam_lb * (dam_lb + 2) > DL_MAX_DAMERAU_CACHE_CELLS then
+            set dam_union to _dl_union_distinct_count(dam_cp_a, dam_cp_b)
+            if dam_union * (dam_lb + 2) > DL_MAX_DAMERAU_CACHE_CELLS then
                 _dl_fail("damerau_levenshtein input needs more than " + to_text(DL_MAX_DAMERAU_CACHE_CELLS) + " cached comparison cells")
             end
         end
@@ -348,8 +420,8 @@ module data_levenshtein
     to levenshtein_within(first, second, limit)
         set wth_a to _dl_text(first, "first")
         set wth_b to _dl_text(second, "second")
-        if not is_number(limit) then
-            _dl_fail("limit must be a number")
+        if not _dl_is_finite_number(limit) then
+            _dl_fail("limit must be a finite number")
         end
         set wth_limit to math.floor(limit)
         if wth_limit < 0 then

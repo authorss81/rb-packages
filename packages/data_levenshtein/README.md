@@ -98,24 +98,31 @@ expect D.hamming("日本語", "日本人") to be 1
 The following conditions raise a catchable Redblue runtime error:
 
 - a non-text argument to any public function
+- malformed UTF-8 bytes inside an input text, rejected during code-point
+  decoding before any indexing
 - `hamming` with unequal lengths, or with non-identical text longer than 4096
   code points
-- a non-numeric `limit` passed to `levenshtein_within`
+- a non-numeric or non-finite `limit` (such as `NaN` or either infinity) passed
+  to `levenshtein_within`; finite fractional limits are floored
 - a non-identical input longer than 4096 code points passed to
   `levenshtein`, `damerau_levenshtein`, `levenshtein_normalized`, or
   `levenshtein_within`
 - a `levenshtein` or `levenshtein_normalized` pair whose code-point product
   exceeds 1000000 comparison cells
 - a `damerau_levenshtein` pair whose code-point product exceeds 1000000
-  comparison cells, or whose symmetric distinct-character cache estimate (the
-  larger distinct code-point count across the inputs times the longer length
-  plus two) would exceed 1000000 cells. The retained full row matrix may exceed
-  1000000 stored cells by fewer than 9000 cells.
+  comparison cells, or whose retained row cache
+  `(shorter + 2) * (longer + 2)` or longer-length estimate
+  `longer * (longer + 2)` exceeds 1000000 cells while the union alphabet
+  estimate `distinct(first ∪ second) * (longer + 2)` also exceeds 1000000
+  cells. Because the union alphabet is small, the retained full row matrix may
+  still exceed 1000000 stored cells by fewer than 9000 cells.
 - a `levenshtein_within` band whose estimated comparison-cell count exceeds
   1000000
 
-Identical inputs and `levenshtein_within` cases that are decided by the length
-difference or by `limit >= max(length)` are handled before those size checks.
+Identical inputs, `hamming` equality, and `levenshtein_within` cases that are
+decided by the length difference or by `limit >= max(length)` are handled
+before those size checks. These exemptions only inspect length or identity, so
+they stay linear and cannot trigger quadratic work.
 
 ```redblue
 set caught to no
