@@ -35,19 +35,25 @@ set box to M.parse_box_header(data, offset, parent_end)
 list-valued `payload`/`data` fields for compatibility; larger payloads are
 never copied and instead expose a lazy `payload_view` record plus a bounded
 64-byte `payload_preview`. Use `payload_view(box)`, `payload_slice(box, start,
-stop)` (or `slice_payload`), and `iter_boxes_page` for bounded streaming over
-large files. Parsed records also retain `source_data` (the original validated
-buffer), so reusing a parsed record as input always reparses the original
-buffer rather than a payload slice.
+stop)` (or `slice_payload`), and `payload_page(box, start, page_size)` for
+bounded streaming over large files. An implicit `payload_slice` without an
+explicit `stop` is capped at 4096 bytes and raises for larger payloads, so a
+lazy `mdat` cannot be materialised by accident; `payload_page` streams at most
+65536 bytes per page (4096 by default). Parsed records also retain
+`source_data` (the original validated buffer), so reusing a parsed record as
+input always reparses the original buffer rather than a payload slice.
 
 The four-character `type` is decoded as text only when it is valid UTF-8 and
-contains no terminal/log control characters (C0, DEL, C1, or Unicode line
-separators); otherwise it falls back to a stable `0x`-prefixed hex spelling
-(for example non-UTF-8 QuickTime types or control-character FourCCs). The raw
-bytes remain available as `type_bytes` and `type_hex`. Invalid input raises a
-`Runtime` error prefixed with `media_mp4_box:`, and type text interpolated in
-errors is always the sanitized form. `try_parse_box_header` returns
-`{ok: no, ...}` instead.
+contains no Unicode Cc/Cf/Zl/Zp control or format characters (C0, DEL, C1,
+bidi overrides and isolates, zero-width/soft-hyphen/BOM characters, line and
+paragraph separators, tags, and variation selectors); otherwise it falls back
+to a stable `0x`-prefixed hex spelling (for example non-UTF-8 QuickTime types
+or control-character FourCCs). The raw bytes remain available as `type_bytes`
+and `type_hex`. Invalid input raises a `Runtime` error prefixed with
+`media_mp4_box:`; malformed numeric text never propagates runtime parse errors
+that echo the caller's text, and type text interpolated in errors is always
+the sanitized form. `try_parse_box_header` returns `{ok: no, ...}` instead
+with sanitized `error`/`reason`/`message` text.
 
 `read_full_box(data, offset, parent_end)` parses the envelope and then reads
 the full-box header. Its record adds `version`, `flags`, `full_box`,
@@ -67,7 +73,11 @@ raises instead of partially returning. `iter_boxes_page(value, offset, finish,
 cursor, page_size)` streams fixed-size batches (at most 4096 per page) with
 `boxes`, `count`, `next_offset`/`cursor`, `done`, and `has_more`, allowing
 arbitrarily large containers to be traversed without materializing every box.
-It also accepts a parsed parent record as the second argument, in which case
+For repeated pages, build a validated handle once with
+`create_iter_context(value, offset, finish)` (or `iter_context`) and pass it
+to `iter_boxes` or `iter_boxes_page` in place of `value`; this validates the
+source buffer once instead of rescanning the whole file on every page. It
+also accepts a parsed parent record as the second argument, in which case
 iteration is constrained to that parent's payload and end offset. When the
 parent came from `read_full_box`, iteration begins at `body_offset`, after the
 version/flags word:
