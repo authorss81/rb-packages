@@ -13,7 +13,7 @@ attribution = "Registry and extension semantics are informed by the mime_guess a
 domain = "sys"
 category = "mime"
 entrypoint = "src/sys_mime_guess.rbl"
-specification = "Built-in ordered extension table; case-insensitive; longest compound suffix wins for paths; first table row wins for duplicate extensions; explicit application/octet-stream unknown; hidden files and trailing dots are unknown; percent escapes are never decoded; path lookups use the final path component; extension input is bounded."
+specification = "Built-in ordered extension table; case-insensitive; longest compound suffix wins for paths; first table row wins for duplicate extensions; explicit application/octet-stream unknown; hidden files and trailing dots are unknown; percent escapes are never decoded; path lookups use the final path component; extension input is bounded; only ASCII spaces are trimmed so Unicode whitespace and C1 controls never become a match; extension_of reports only ASCII alphanumeric tokens."
 
 [package.metadata.upstream]
 source = "https://github.com/abonander/mime_guess"
