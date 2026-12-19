@@ -15,48 +15,48 @@ test "more: pad_cell and align_right handle overflow, zero width and scalar type
     set cbt_m_bad to no
     try
         B.pad_cell("x", -1)
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.pad_cell("x", 1.2)
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.pad_cell("x", "2")
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.align_right("x", -1)
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.pad_cell([1], 3)
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.pad_cell({a: 1}, 3)
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 end
@@ -72,72 +72,72 @@ test "more: divider validates widths, positions and option shapes"
     set cbt_m_bad to no
     try
         B.divider(-1)
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.divider(1.5)
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.divider("3")
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.divider([1, -2])
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.divider([1.5])
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.divider([1], {position: "side"})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.divider([1], {style: "nope"})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.divider(2, {fill: ""})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.divider(2, {fill: "ab"})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 end
@@ -155,24 +155,24 @@ test "more: render_box validates content, title, width and padding edges"
     set cbt_m_bad to no
     try
         B.render_box({a: 1})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_box(["ok", [1]])
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_box("hi", {width: 1})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
@@ -181,8 +181,8 @@ test "more: render_box validates content, title, width and padding edges"
     set cbt_m_bad to no
     try
         B.render_box("hi", {width: 2, title: "long title"})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
@@ -190,32 +190,32 @@ test "more: render_box validates content, title, width and padding edges"
     try
         B.render_box("hi", {title: "a
 b"})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_box("hi", {padding: [1, -1]})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_box("hi", {padding: [1, 2, 3, -4]})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_box("hi", {fill: "xx"})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 end
@@ -231,56 +231,56 @@ test "more: render_table validates structure, strict width and option precedence
     set cbt_m_bad to no
     try
         B.render_table([["A"], ["x", "y"]], {strict_width: yes})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_table([["A"]], {column_widths: [0]})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_table([["A"]], {column_widths: "1"})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_table([["A"]], {padding: {left: -1}})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_table([["A"]], {style: 1})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_table({rows: "nope"})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_table([{a: 1}])
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 end
@@ -291,48 +291,48 @@ test "more: control characters and malformed escapes are rejected across surface
     set cbt_m_bad to no
     try
         B.render_box("ok", {title: "a" + bytes.text([0]) + "b"})
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_table([["A\u001b"]])
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_table([["A"], ["\u001b[2J"]])
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.render_box(bytes.text([194, 155]) + "2J")
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.pad_cell("a\u2029b", 4)
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 
     set cbt_m_bad to no
     try
         B.align_right("a" + bytes.text([194, 133]) + "b", 4)
-    catch problem
-        set cbt_m_bad to yes
+    catch error of Runtime failure
+        set cbt_m_bad to contains(failure.message, "cli_box_table:")
     end
     expect cbt_m_bad to be yes
 

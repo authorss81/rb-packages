@@ -11,8 +11,8 @@ test "requeue: pad_cell rejects grapheme, fullwidth and non-text arguments"
     to cbt_rq_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -34,8 +34,8 @@ test "requeue: align_right rejects grapheme and fullwidth fills"
     to cbt_rq_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -51,8 +51,8 @@ test "requeue: divider rejects non-numeric column widths and unused bad style gl
     to cbt_rq_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -72,8 +72,8 @@ test "requeue: render_box rejects record content and keeps trailing lines"
     to cbt_rq_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -95,8 +95,8 @@ test "requeue: render_table rejects header-only records and record widths"
     to cbt_rq_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end

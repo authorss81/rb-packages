@@ -157,3 +157,74 @@ test "stress: repeated renders of wide content stay deterministic"
         set cbt_s_index to cbt_s_index + 1
     end
 end
+
+test "stress: pathological header-column by row-count products fail fast"
+    import cli_box_table as B
+    set cbt_s_header to []
+    set cbt_s_index to 0
+    while cbt_s_index < 1024
+        set cbt_s_header to push(cbt_s_header, "")
+        set cbt_s_index to cbt_s_index + 1
+    end
+    set cbt_s_rows to []
+    set cbt_s_index to 0
+    while cbt_s_index < 1500
+        set cbt_s_rows to push(cbt_s_rows, [])
+        set cbt_s_index to cbt_s_index + 1
+    end
+    set cbt_s_message to ""
+    try
+        B.render_table({headers: cbt_s_header, rows: cbt_s_rows})
+    catch error of Runtime failure
+        set cbt_s_message to failure.message
+    end
+    expect contains(cbt_s_message, "cli_box_table: rendered output must not exceed 4000000 characters") to be yes
+end
+
+test "stress: a 1024-column table applies explicit widths linearly"
+    import cli_box_table as B
+    set cbt_s_header to []
+    set cbt_s_row to []
+    set cbt_s_widths to []
+    set cbt_s_index to 0
+    while cbt_s_index < 1024
+        set cbt_s_header to push(cbt_s_header, "C" + to_text(cbt_s_index))
+        set cbt_s_row to push(cbt_s_row, to_text(cbt_s_index % 10))
+        set cbt_s_widths to push(cbt_s_widths, 5)
+        set cbt_s_index to cbt_s_index + 1
+    end
+    set cbt_s_out to B.render_table({headers: cbt_s_header, rows: [cbt_s_row]}, {column_widths: cbt_s_widths})
+    set cbt_s_lines to text.split(cbt_s_out, "\n")
+    expect length(cbt_s_lines) to be 5
+    expect length(cbt_s_lines[0]) to be 8193
+    set cbt_s_line_index to 0
+    while cbt_s_line_index < 5
+        expect length(cbt_s_lines[cbt_s_line_index]) to be 8193
+        set cbt_s_line_index to cbt_s_line_index + 1
+    end
+    expect contains(cbt_s_out, "C0") to be yes
+    expect contains(cbt_s_out, "C1023") to be yes
+    expect text.slice(cbt_s_lines[0], 0, 1) to be "┌"
+    expect text.slice(cbt_s_lines[4], 0, 1) to be "└"
+end
+
+test "stress: a 2000-row narrow table remains linear and aligned"
+    import cli_box_table as B
+    set cbt_s_rows to []
+    set cbt_s_index to 0
+    while cbt_s_index < 2000
+        set cbt_s_rows to push(cbt_s_rows, [to_text(cbt_s_index), "x", "y"])
+        set cbt_s_index to cbt_s_index + 1
+    end
+    set cbt_s_out to B.render_table(cbt_s_rows, {has_header: no, padding: 0})
+    set cbt_s_lines to text.split(cbt_s_out, "\n")
+    expect length(cbt_s_lines) to be 2002
+    expect contains(cbt_s_out, "1999") to be yes
+    set cbt_s_width to length(cbt_s_lines[0])
+    for each cbt_s_line in cbt_s_lines
+        expect length(cbt_s_line) to be cbt_s_width
+    end
+    expect text.slice(cbt_s_lines[0], 0, 1) to be "┌"
+    expect text.slice(cbt_s_lines[1], 0, 1) to be "│"
+    expect text.slice(cbt_s_lines[2001], 0, 1) to be "└"
+end

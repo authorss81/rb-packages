@@ -18,8 +18,8 @@ test "guard: titled boxes fit exactly and bias odd centre padding"
     to guard_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -41,8 +41,8 @@ test "guard: numeric dividers validate position and expose fill precedence"
     to guard_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -75,8 +75,8 @@ test "guard: box content rejects tab, vertical tab and DEL controls"
     to guard_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -96,8 +96,8 @@ test "guard: column widths shorter than the table fall back to natural width"
     to guard_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -118,8 +118,8 @@ test "guard: malformed container shapes fail catchably"
     to guard_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end

@@ -29,22 +29,22 @@ test "divider validates position for numeric and list forms"
     set caught to no
     try
         B.divider(4, {position: "sideways"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.divider(4, {position: 1})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.divider([2, 2], {position: 1})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -54,43 +54,43 @@ test "padding rejects malformed shapes and values"
     set caught to no
     try
         B.render_box("x", {padding: -1})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_box("x", {padding: 1.2})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_box("x", {padding: [1, 2, 3]})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_box("x", {padding: "big"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_table([["A"]], {padding: {left: -1}})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_table([["A"]], {padding: {top: 1.5}})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -102,15 +102,15 @@ test "render_box handles 4-value padding, width 0 and title alignment validation
     set caught to no
     try
         B.render_box("hi", {title_align: "diagonal"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_box("hi", {title: "T", title_align: "diagonal"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -120,22 +120,22 @@ test "render_box rejects non-string/non-record options and bad style types"
     set caught to no
     try
         B.render_box("x", 42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_box("x", {style: 1})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_box("x", {align: 1})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -148,8 +148,8 @@ test "render_table handles empty rows, ragged rows and strict width without head
     set caught to no
     try
         B.render_table([["a", "b"], ["x"]], {has_header: no, strict_width: yes})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -159,36 +159,36 @@ test "render_table validates options and column width types"
     set caught to no
     try
         B.render_table([["A"]], {column_widths: [1.5]})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_table([["A"]], {column_widths: ["2"]})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_table([["A"]], {align: [1]})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_table([["A"]], {header_align: [1]})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_table([["A"]], {style: 1})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -215,8 +215,8 @@ test "pad_cell and align_right reject control chars and malformed escapes"
     to rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -245,8 +245,8 @@ test "fills and custom style glyphs reject control characters and bad widths"
     to rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -272,29 +272,29 @@ test "render_table rejects malformed table records and non-list rows"
     set caught to no
     try
         B.render_table({foo: 1})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_table({rows: "nope"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_table([["A"]], {headers: "nope"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.render_table([["A"]], {header: "nope"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -307,8 +307,8 @@ test "render_box and table allow SGR and OSC-8 hyperlinks but reject bidi contro
     to rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end

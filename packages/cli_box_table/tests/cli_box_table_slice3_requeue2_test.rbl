@@ -12,8 +12,8 @@ test "requeue2: pad_cell rejects zero-width, combining and non-text arguments"
     to cbt_rq2_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -35,8 +35,8 @@ test "requeue2: align_right rejects zero-width fills and non-numeric widths"
     to cbt_rq2_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -54,8 +54,8 @@ test "requeue2: divider rejects boolean columns and zero-width fills"
     to cbt_rq2_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -76,8 +76,8 @@ test "requeue2: render_box rejects title/options containers and zero-width fills
     to cbt_rq2_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -97,8 +97,8 @@ test "requeue2: render_table rejects bad containers/headers and honours rows pre
     to cbt_rq2_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -107,8 +107,8 @@ test "requeue2: render_table rejects bad containers/headers and honours rows pre
     expect cbt_rq2_rejected(to() give back B.render_table([["A"], {x: 1}]) end) to be yes
     expect cbt_rq2_rejected(to() give back B.render_table({headers: [{a: 1}], rows: [["x"]]}) end) to be yes
 
-    // A record with both rows and data uses rows, matching the documented shape.
-    expect B.render_table({rows: [["a"]], data: [["b"]]}, {has_header: no}) to be "┌───┐\n│ a │\n└───┘"
+    // A record combining rows and data is ambiguous and must be rejected.
+    expect cbt_rq2_rejected(to() give back B.render_table({rows: [["a"]], data: [["b"]]}, {has_header: no}) end) to be yes
     // Scalar header cells are converted, not rejected.
     expect B.render_table([["A"]], {headers: [yes]}) to be "┌──────┐\n│ true │\n├──────┤\n│ A    │\n└──────┘"
 end

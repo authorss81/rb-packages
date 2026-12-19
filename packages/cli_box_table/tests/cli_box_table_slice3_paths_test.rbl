@@ -11,8 +11,8 @@ test "paths: zero-width format marks stay aligned and bidi marks fail closed"
     to cbt_p2_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -59,8 +59,8 @@ test "paths: divider position aliases accept case and surrounding space"
     to cbt_p_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -76,8 +76,8 @@ test "paths: alignment lists fall back per column and honour precedence"
     to cbt_p_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -91,7 +91,13 @@ test "paths: style names, charset aliases and partial style records resolve"
     expect B.render_box("x", {style: "ascii", charset: "double"}) to be "+-+\n|x|\n+-+"
     expect B.render_box("x", {style: {}}) to be "┌─┐\n│x│\n└─┘"
     expect B.render_box("x", {style: {h: "="}}) to be "┌=┐\n│x│\n└=┘"
-    expect B.render_box("x", {style: {h: "=", unknown: "!"}}) to be "┌=┐\n│x│\n└=┘"
+    set style_unknown to ""
+    try
+        B.render_box("x", {style: {h: "=", unknown: "!"}})
+    catch error of Runtime failure
+        set style_unknown to failure.message
+    end
+    expect contains(style_unknown, "cli_box_table: unknown style field 'unknown'") to be yes
     expect B.render_table([["A"]], {charset: "heavy", has_header: no}) to be "┏━━━┓\n┃ A ┃\n┗━━━┛"
     expect B.divider(2, {charset: "double"}) to be "══"
 end
@@ -105,8 +111,8 @@ test "paths: hidden headers do not constrain strict row widths"
     to cbt_p_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end

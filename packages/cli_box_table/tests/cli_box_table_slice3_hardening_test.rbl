@@ -10,8 +10,8 @@ test "slice3: fills reject separators, controls and multi-column glyphs"
     to cbt_s3_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -36,8 +36,8 @@ test "slice3: custom style glyphs reject separators and controls"
     to cbt_s3_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end

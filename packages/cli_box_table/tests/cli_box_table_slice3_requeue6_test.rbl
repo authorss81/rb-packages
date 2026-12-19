@@ -7,8 +7,8 @@ test "requeue6: unknown option keys and aliases fail closed on every public API"
     to rq6_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -48,8 +48,8 @@ test "requeue6: title_align is validated even when the title is absent or empty"
     to rq6_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end

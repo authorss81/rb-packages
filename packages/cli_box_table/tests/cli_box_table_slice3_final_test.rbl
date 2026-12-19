@@ -43,8 +43,8 @@ test "final: C1 OSC-8 links are accepted while bidi payloads are rejected"
     to rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -74,13 +74,13 @@ test "final: malformed option shapes fail catchably"
     to rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
 
-    expect rejected(to() give back B.render_table([["a"]], {column_widths: [true]}) end) to be yes
+    expect rejected(to() give back B.render_table([["a"]], {column_widths: [yes]}) end) to be yes
     expect rejected(to() give back B.render_box("x", {padding: {left: "1"}}) end) to be yes
     expect rejected(to() give back B.render_box("x", {style: 5}) end) to be yes
     expect rejected(to() give back B.divider([1], {position: []}) end) to be yes

@@ -4,8 +4,8 @@ test "requeue4: pad_cell rejects soft-hyphen fills and vertical-tab cells"
     to cbt_rq4_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -23,8 +23,8 @@ test "requeue4: align_right rejects negative and fractional widths"
     to cbt_rq4_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -43,8 +43,8 @@ test "requeue4: divider validates zero-width fills and ignores where when positi
     to cbt_rq4_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -53,7 +53,8 @@ test "requeue4: divider validates zero-width fills and ignores where when positi
     expect cbt_rq4_rejected(to() give back B.divider(0, {fill: "\u00AD"}) end) to be yes
     expect cbt_rq4_rejected(to() give back B.divider([], {fill: "\u200B"}) end) to be yes
 
-    expect B.divider([1], {position: "top", where: "sideways"}) to be "┌─┐"
+    expect cbt_rq4_rejected(to() give back B.divider([1], {position: "top", where: "sideways"}) end) to be yes
+    expect B.divider([1], {position: "top", where: "top"}) to be "┌─┐"
     expect B.divider(0, {fill: "."}) to be ""
 end
 
@@ -63,8 +64,8 @@ test "requeue4: render_box rejects nested list lines and keeps spaced titles"
     to cbt_rq4_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -82,8 +83,8 @@ test "requeue4: render_table rejects record cells and empty explicit headers sho
     to cbt_rq4_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end

@@ -252,6 +252,8 @@ rb test tests/cli_box_table_slice3_adversarial_test.rbl
 rb test tests/cli_box_table_slice3_requeue_test.rbl
 rb test tests/cli_box_table_slice3_requeue2_test.rbl
 rb test tests/cli_box_table_slice3_requeue5_test.rbl
+rb test tests/cli_box_table_slice3_requeue7_test.rbl
+rb test tests/cli_box_table_slice3_requeue8_test.rbl
 rb test tests/cli_box_table_final_hardening_test.rbl
 ```
 
@@ -271,4 +273,4 @@ fallbacks, C1 OSC-8 links, ANSI right alignment, 50-row ragged tables and
 rejection, non-numeric divider column widths, unused custom-style glyph
 validation, record box content, trailing empty box lines, OSC-8 title
 measurement, header-only table records, record column widths, textual
-strict-width booleans and hidden-header aliases.
+strict-width booleans, hidden-header aliases, fifth/fourth-argument policy options, charset style records, strip-mode title/width/fill combinations, ragged wider headers and malformed OSC-8 closing parameters.

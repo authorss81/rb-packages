@@ -27,6 +27,11 @@ module cli_box_table
     constant CBT_CSI_FINAL to "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     constant CBT_INTERMEDIATES to " !\"#$%&'()*+,-./"
     constant CBT_DIGITS to "0123456789"
+    constant CBT_DIGIT_CHARS to ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    constant CBT_SGR_CHARS_PATTERN to "\\A[0-9;:]*\\z"
+    constant CBT_ASCII_VISIBLE_PATTERN to "\\A[!-~]*\\z"
+    constant CBT_ASCII_PRINTABLE_PATTERN to "\\A[ -~]*\\z"
+    constant CBT_SGR_LONG_DIGITS_PATTERN to "[0-9]{10}"
     constant CBT_ASCII_CONTROLS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f"
     constant CBT_MAX_WIDTH to 1000000
     constant CBT_MAX_PADDING to 10000
@@ -44,6 +49,12 @@ module cli_box_table
     constant CBT_BOX_KEYS to ["allow_sgr", "allow_ansi", "allow_escape", "allow_escapes", "sgr", "ansi", "allow_links", "allow_hyperlinks", "allow_osc8", "hyperlinks", "links", "osc8", "strip_ansi", "strip_escapes", "sanitize", "sanitize_ansi", "strip_controls", "allow_link_text_mismatch", "allow_mismatched_links", "link_text_mismatch", "style", "charset", "padding", "align", "fill", "title", "width", "title_align"]
     constant CBT_TABLE_KEYS to ["allow_sgr", "allow_ansi", "allow_escape", "allow_escapes", "sgr", "ansi", "allow_links", "allow_hyperlinks", "allow_osc8", "hyperlinks", "links", "osc8", "strip_ansi", "strip_escapes", "sanitize", "sanitize_ansi", "strip_controls", "allow_link_text_mismatch", "allow_mismatched_links", "link_text_mismatch", "style", "charset", "padding", "headers", "header", "has_header", "show_header", "include_header", "strict_width", "row_separators", "row_lines", "separators", "column_widths", "widths", "aligns", "align", "column_aligns", "header_align"]
     constant CBT_DIVIDER_KEYS to ["style", "charset", "fill", "position", "where"]
+    constant CBT_PADDING_KEYS to ["x", "horizontal", "y", "vertical", "left", "right", "top", "bottom"]
+    constant CBT_STYLE_KEYS to ["h", "v", "tl", "tr", "bl", "br", "ml", "mr", "tm", "bm", "mm"]
+    constant CBT_TABLE_RECORD_KEYS to ["rows", "data", "headers", "header"]
+    constant CBT_EMOJI_MODIFIER_BASE to [[9757, 9757], [9977, 9977], [9994, 9997], [127877, 127877], [127938, 127940], [127943, 127943], [127946, 127948], [128066, 128067], [128070, 128080], [128102, 128120], [128124, 128124], [128129, 128131], [128133, 128135], [128143, 128143], [128145, 128145], [128170, 128170], [128372, 128373], [128378, 128378], [128400, 128400], [128405, 128406], [128581, 128583], [128587, 128591], [128675, 128675], [128692, 128694], [128704, 128704], [128716, 128716], [129292, 129292], [129295, 129295], [129304, 129311], [129318, 129318], [129328, 129337], [129340, 129342], [129399, 129399], [129461, 129462], [129464, 129465], [129467, 129467], [129485, 129487], [129489, 129501], [129731, 129733], [129776, 129784]]
+    constant CBT_EMOJI_CHARS to [[35, 35], [42, 42], [48, 57], [169, 169], [174, 174], [8252, 8252], [8265, 8265], [8482, 8482], [8505, 8505], [8596, 8601], [8617, 8618], [8986, 8987], [9000, 9000], [9167, 9167], [9193, 9203], [9208, 9210], [9410, 9410], [9642, 9643], [9654, 9654], [9664, 9664], [9723, 9726], [9728, 9732], [9742, 9742], [9745, 9745], [9748, 9749], [9752, 9752], [9757, 9757], [9760, 9760], [9762, 9763], [9766, 9766], [9770, 9770], [9774, 9775], [9784, 9786], [9792, 9792], [9794, 9794], [9800, 9811], [9823, 9824], [9827, 9827], [9829, 9830], [9832, 9832], [9851, 9851], [9854, 9855], [9874, 9879], [9881, 9881], [9883, 9884], [9888, 9889], [9895, 9895], [9898, 9899], [9904, 9905], [9917, 9918], [9924, 9925], [9928, 9928], [9934, 9935], [9937, 9937], [9939, 9940], [9961, 9962], [9968, 9973], [9975, 9978], [9981, 9981], [9986, 9986], [9989, 9989], [9992, 9997], [9999, 9999], [10002, 10002], [10004, 10004], [10006, 10006], [10013, 10013], [10017, 10017], [10024, 10024], [10035, 10036], [10052, 10052], [10055, 10055], [10060, 10060], [10062, 10062], [10067, 10069], [10071, 10071], [10083, 10084], [10133, 10135], [10145, 10145], [10160, 10160], [10175, 10175], [10548, 10549], [11013, 11015], [11035, 11036], [11088, 11088], [11093, 11093], [12336, 12336], [12349, 12349], [12951, 12951], [12953, 12953], [126980, 126980], [127183, 127183], [127344, 127345], [127358, 127359], [127374, 127374], [127377, 127386], [127462, 127487], [127489, 127490], [127514, 127514], [127535, 127535], [127538, 127546], [127568, 127569], [127744, 127777], [127780, 127891], [127894, 127895], [127897, 127899], [127902, 127984], [127987, 127989], [127991, 128253], [128255, 128317], [128329, 128334], [128336, 128359], [128367, 128368], [128371, 128378], [128391, 128391], [128394, 128397], [128400, 128400], [128405, 128406], [128420, 128421], [128424, 128424], [128433, 128434], [128444, 128444], [128450, 128452], [128465, 128467], [128476, 128478], [128481, 128481], [128483, 128483], [128488, 128488], [128495, 128495], [128499, 128499], [128506, 128591], [128640, 128709], [128715, 128722], [128725, 128727], [128732, 128741], [128745, 128745], [128747, 128748], [128752, 128752], [128755, 128764], [128992, 129003], [129008, 129008], [129292, 129338], [129340, 129349], [129351, 129535], [129648, 129660], [129664, 129673], [129679, 129734], [129742, 129756], [129759, 129769], [129776, 129784]]
+    constant CBT_EMOJI_ZWJ_BASES to [[8596, 8597], [9760, 9760], [9792, 9792], [9794, 9794], [9877, 9878], [9895, 9895], [9939, 9939], [9977, 9977], [9992, 9992], [10052, 10052], [10084, 10084], [10145, 10145], [11035, 11035], [127752, 127752], [127787, 127787], [127806, 127806], [127812, 127812], [127819, 127819], [127859, 127859], [127868, 127868], [127876, 127876], [127891, 127891], [127908, 127908], [127912, 127912], [127939, 127940], [127946, 127948], [127979, 127979], [127981, 127981], [127987, 127988], [127995, 127999], [128008, 128008], [128021, 128021], [128038, 128038], [128059, 128059], [128065, 128065], [128102, 128105], [128110, 128113], [128115, 128115], [128119, 128119], [128129, 128130], [128134, 128135], [128139, 128139], [128165, 128165], [128168, 128168], [128171, 128171], [128187, 128188], [128293, 128293], [128295, 128295], [128300, 128300], [128373, 128373], [128488, 128488], [128558, 128558], [128565, 128566], [128578, 128578], [128581, 128583], [128587, 128587], [128589, 128590], [128640, 128640], [128658, 128658], [128675, 128675], [128692, 128694], [129001, 129001], [129003, 129003], [129309, 129309], [129318, 129318], [129333, 129333], [129335, 129337], [129340, 129342], [129455, 129459], [129464, 129466], [129468, 129469], [129485, 129487], [129489, 129490], [129492, 129492], [129494, 129503], [129657, 129657], [129777, 129778]]
     constant CBT_ZERO_RANGES to [[173, 173], [768, 879], [1155, 1161], [1425, 1469], [1471, 1471], [1473, 1474], [1476, 1477], [1479, 1479], [1536, 1541], [1552, 1562], [1564, 1564], [1611, 1631], [1648, 1648], [1750, 1757], [1759, 1764], [1767, 1768], [1770, 1773], [1807, 1807], [1809, 1809], [1840, 1866], [1958, 1968], [2027, 2035], [2045, 2045], [2070, 2073], [2075, 2083], [2085, 2087], [2089, 2093], [2137, 2139], [2192, 2193], [2199, 2207], [2250, 2306], [2362, 2362], [2364, 2364], [2369, 2376], [2381, 2381], [2385, 2391], [2402, 2403], [2433, 2433], [2492, 2492], [2497, 2500], [2509, 2509], [2530, 2531], [2558, 2558], [2561, 2562], [2620, 2620], [2625, 2626], [2631, 2632], [2635, 2637], [2641, 2641], [2672, 2673], [2677, 2677], [2689, 2690], [2748, 2748], [2753, 2757], [2759, 2760], [2765, 2765], [2786, 2787], [2810, 2815], [2817, 2817], [2876, 2876], [2879, 2879], [2881, 2884], [2893, 2893], [2901, 2902], [2914, 2915], [2946, 2946], [3008, 3008], [3021, 3021], [3072, 3072], [3076, 3076], [3132, 3132], [3134, 3136], [3142, 3144], [3146, 3149], [3157, 3158], [3170, 3171], [3201, 3201], [3260, 3260], [3263, 3263], [3270, 3270], [3276, 3277], [3298, 3299], [3328, 3329], [3387, 3388], [3393, 3396], [3405, 3405], [3426, 3427], [3457, 3457], [3530, 3530], [3538, 3540], [3542, 3542], [3633, 3633], [3636, 3642], [3655, 3662], [3761, 3761], [3764, 3772], [3784, 3790], [3864, 3865], [3893, 3893], [3895, 3895], [3897, 3897], [3953, 3966], [3968, 3972], [3974, 3975], [3981, 3991], [3993, 4028], [4038, 4038], [4141, 4144], [4146, 4151], [4153, 4154], [4157, 4158], [4184, 4185], [4190, 4192], [4209, 4212], [4226, 4226], [4229, 4230], [4237, 4237], [4253, 4253], [4448, 4607], [4957, 4959], [5906, 5908], [5938, 5939], [5970, 5971], [6002, 6003], [6068, 6069], [6071, 6077], [6086, 6086], [6089, 6099], [6109, 6109], [6155, 6159], [6277, 6278], [6313, 6313], [6432, 6434], [6439, 6440], [6450, 6450], [6457, 6459], [6679, 6680], [6683, 6683], [6742, 6742], [6744, 6750], [6752, 6752], [6754, 6754], [6757, 6764], [6771, 6780], [6783, 6783], [6832, 6862], [6912, 6915], [6964, 6964], [6966, 6970], [6972, 6972], [6978, 6978], [7019, 7027], [7040, 7041], [7074, 7077], [7080, 7081], [7083, 7085], [7142, 7142], [7144, 7145], [7149, 7149], [7151, 7153], [7212, 7219], [7222, 7223], [7376, 7378], [7380, 7392], [7394, 7400], [7405, 7405], [7412, 7412], [7416, 7417], [7616, 7679], [8203, 8207], [8234, 8238], [8288, 8292], [8294, 8303], [8400, 8432], [11503, 11505], [11647, 11647], [11744, 11775], [12330, 12333], [12441, 12442], [42607, 42610], [42612, 42621], [42654, 42655], [42736, 42737], [43010, 43010], [43014, 43014], [43019, 43019], [43045, 43046], [43052, 43052], [43204, 43205], [43232, 43249], [43263, 43263], [43302, 43309], [43335, 43345], [43392, 43394], [43443, 43443], [43446, 43449], [43452, 43453], [43493, 43493], [43561, 43566], [43569, 43570], [43573, 43574], [43587, 43587], [43596, 43596], [43644, 43644], [43696, 43696], [43698, 43700], [43703, 43704], [43710, 43711], [43713, 43713], [43756, 43757], [43766, 43766], [44005, 44005], [44008, 44008], [44013, 44013], [64286, 64286], [65024, 65039], [65056, 65071], [65279, 65279], [65529, 65531], [66045, 66045], [66272, 66272], [66422, 66426], [68097, 68099], [68101, 68102], [68108, 68111], [68152, 68154], [68159, 68159], [68325, 68326], [68900, 68903], [68969, 68973], [69291, 69292], [69372, 69375], [69446, 69456], [69506, 69509], [69633, 69633], [69688, 69702], [69744, 69744], [69747, 69748], [69759, 69761], [69811, 69814], [69817, 69818], [69821, 69821], [69826, 69826], [69837, 69837], [69888, 69890], [69927, 69931], [69933, 69940], [70003, 70003], [70016, 70017], [70070, 70078], [70089, 70092], [70095, 70095], [70191, 70193], [70196, 70196], [70198, 70199], [70206, 70206], [70209, 70209], [70367, 70367], [70371, 70378], [70400, 70401], [70459, 70460], [70464, 70464], [70502, 70508], [70512, 70516], [70587, 70592], [70606, 70606], [70608, 70608], [70610, 70610], [70625, 70626], [70712, 70719], [70722, 70724], [70726, 70726], [70750, 70750], [70835, 70840], [70842, 70842], [70847, 70848], [70850, 70851], [71090, 71093], [71100, 71101], [71103, 71104], [71132, 71133], [71219, 71226], [71229, 71229], [71231, 71232], [71339, 71339], [71341, 71341], [71344, 71349], [71351, 71351], [71453, 71453], [71455, 71455], [71458, 71461], [71463, 71467], [71727, 71735], [71737, 71738], [71995, 71996], [71998, 71998], [72003, 72003], [72148, 72151], [72154, 72155], [72160, 72160], [72193, 72202], [72243, 72248], [72251, 72254], [72263, 72263], [72273, 72278], [72281, 72283], [72330, 72342], [72344, 72345], [72752, 72758], [72760, 72765], [72767, 72767], [72850, 72871], [72874, 72880], [72882, 72883], [72885, 72886], [73009, 73014], [73018, 73018], [73020, 73021], [73023, 73029], [73031, 73031], [73104, 73105], [73109, 73109], [73111, 73111], [73459, 73460], [73472, 73473], [73526, 73530], [73536, 73536], [73538, 73538], [73562, 73562], [78896, 78912], [78919, 78933], [90398, 90409], [90413, 90415], [92912, 92916], [92976, 92982], [94031, 94031], [94095, 94098], [94180, 94180], [113821, 113822], [113824, 113827], [118528, 118573], [118576, 118598], [119143, 119145], [119155, 119170], [119173, 119179], [119210, 119213], [119362, 119364], [121344, 121398], [121403, 121452], [121461, 121461], [121476, 121476], [121499, 121503], [121505, 121519], [122880, 122886], [122888, 122904], [122907, 122913], [122915, 122916], [122918, 122922], [123023, 123023], [123184, 123190], [123566, 123566], [123628, 123631], [124140, 124143], [124398, 124399], [125136, 125142], [125252, 125258], [127995, 127999], [917505, 917505], [917536, 917631], [917760, 917999]]
     to _is_bidi_control(code)
         if code is 1564 or code is 8206 or code is 8207 or code is 65279 then
@@ -183,6 +194,9 @@ module cli_box_table
             give back "false"
         end
         if is_number(value) then
+            if not _is_finite_number(value) then
+                _fail(label + " must be a finite number")
+            end
             give back to_text(value)
         end
         _fail(label + " must be text, a number, yes/no, or nothing")
@@ -810,84 +824,67 @@ module cli_box_table
         end
         give back 1
     end
-    to _is_emoji_base(code)
-        if code >= 126976 and code <= 129791 then
-            give back yes
-        end
-        if code >= 9728 and code <= 10175 then
-            give back yes
-        end
-        if code >= 8960 and code <= 9215 then
-            give back yes
-        end
-        if code >= 11008 and code <= 11263 then
-            give back yes
-        end
-        if code is 169 or code is 174 or code is 8252 or code is 8265 or code is 8482 or code is 8505 then
-            give back yes
-        end
-        if code >= 8592 and code <= 8687 then
-            give back yes
-        end
-        if code is 8986 or code is 8987 or code is 9193 or code is 9194 or code is 9195 or code is 9196 then
-            give back yes
-        end
-        if code is 9203 or code is 9208 or code is 9209 or code is 9410 then
-            give back yes
-        end
-        if code is 9642 or code is 9643 or code is 9654 or code is 9664 then
-            give back yes
-        end
-        if code >= 9723 and code <= 9726 then
-            give back yes
-        end
-        if code >= 10548 and code <= 10549 then
-            give back yes
-        end
-        if code is 11013 or code is 11014 or code is 11015 or code is 11035 or code is 11036 or code is 11088 or code is 11093 then
-            give back yes
-        end
-        if code is 12336 or code is 12349 or code is 12951 or code is 12953 then
-            give back yes
+    to _in_code_ranges(code, ranges)
+        set cbt_icr_low to 0
+        set cbt_icr_high to length(ranges) - 1
+        while cbt_icr_low <= cbt_icr_high
+            set cbt_icr_mid to math.floor((cbt_icr_low + cbt_icr_high) / 2)
+            if code < ranges[cbt_icr_mid][0] then
+                set cbt_icr_high to cbt_icr_mid - 1
+            else if code > ranges[cbt_icr_mid][1] then
+                set cbt_icr_low to cbt_icr_mid + 1
+            else
+                give back yes
+            end
         end
         give back no
     end
+    to _is_emoji_modifier_base(code)
+        give back _in_code_ranges(code, CBT_EMOJI_MODIFIER_BASE)
+    end
+    to _is_emoji_presentation(code)
+        give back _in_code_ranges(code, CBT_EMOJI_CHARS)
+    end
+    to _is_emoji_zwj_base(code)
+        give back _in_code_ranges(code, CBT_EMOJI_ZWJ_BASES)
+    end
     to _ansi_skip_csi(value, start)
-        set cbt_ac_index to start
-        set cbt_ac_scanned to 0
-        while cbt_ac_index < length(value)
-            if cbt_ac_scanned > CBT_MAX_PARAMS then
-                give back length(value)
-            end
-            set cbt_ac_char to text.slice(value, cbt_ac_index, 1)
-            if contains(CBT_CSI_FINAL, cbt_ac_char) then
-                give back cbt_ac_index + 1
-            end
-            set cbt_ac_index to cbt_ac_index + 1
-            set cbt_ac_scanned to cbt_ac_scanned + 1
+        // Use the same strict SGR grammar as the validator so unvalidated
+        // input cannot be silently skipped by a looser stripper.
+        set cbt_ac_end to _ansi_valid_sgr(value, start)
+        if cbt_ac_end >= 0 then
+            give back cbt_ac_end
         end
-        give back length(value)
+        // Fail closed: do not skip an unrecognised CSI sequence.
+        give back start
     end
     to _ansi_skip_string(value, start)
+        set cbt_as_total to length(value)
+        if start >= cbt_as_total then
+            give back cbt_as_total
+        end
+        // Single linear scan bounded by CBT_MAX_OSC. No reslicing or repeated
+        // index_of calls, so malformed repeated introducers stay O(n).
+        set cbt_as_last to start + CBT_MAX_OSC
+        if cbt_as_last >= cbt_as_total then
+            set cbt_as_last to cbt_as_total - 1
+        end
         set cbt_as_index to start
-        set cbt_as_scanned to 0
-        while cbt_as_index < length(value)
-            if cbt_as_scanned > CBT_MAX_OSC then
-                give back length(value)
-            end
+        while cbt_as_index <= cbt_as_last
             set cbt_as_char to text.slice(value, cbt_as_index, 1)
             if cbt_as_char is CBT_BEL or cbt_as_char is CBT_C1_ST then
                 give back cbt_as_index + 1
             end
-            if cbt_as_char is CBT_ESC and cbt_as_index + 1 < length(value) then
-                if text.slice(value, cbt_as_index + 1, 1) is "\\" then
-                    give back cbt_as_index + 2
+            if cbt_as_char is CBT_ESC then
+                if cbt_as_index + 1 < cbt_as_total then
+                    if text.slice(value, cbt_as_index + 1, 1) is "\\" then
+                        give back cbt_as_index + 2
+                    end
                 end
             end
             set cbt_as_index to cbt_as_index + 1
-            set cbt_as_scanned to cbt_as_scanned + 1
         end
-        give back length(value)
+        give back cbt_as_total
     end
     to _ansi_skip_escape(value, start)
         set cbt_ae_index to start + 1
@@ -902,9 +899,10 @@ module cli_box_table
             give back _ansi_skip_string(value, cbt_ae_index + 1)
         end
         set cbt_ae_scanned to 0
-        while cbt_ae_index < length(value)
+        set cbt_ae_total to length(value)
+        while cbt_ae_index < cbt_ae_total
             if cbt_ae_scanned > CBT_MAX_PARAMS then
-                give back length(value)
+                give back cbt_ae_total
             end
             set cbt_ae_char to text.slice(value, cbt_ae_index, 1)
             if not contains(CBT_INTERMEDIATES, cbt_ae_char) then
@@ -913,12 +911,13 @@ module cli_box_table
             set cbt_ae_index to cbt_ae_index + 1
             set cbt_ae_scanned to cbt_ae_scanned + 1
         end
-        give back length(value)
+        give back cbt_ae_total
     end
     to _strip_ansi(value)
         set cbt_sa_parts to []
+        set cbt_sa_len to length(value)
         set cbt_sa_index to 0
-        while cbt_sa_index < length(value)
+        while cbt_sa_index < cbt_sa_len
             set cbt_sa_char to text.slice(value, cbt_sa_index, 1)
             if cbt_sa_char is CBT_ESC then
                 set cbt_sa_index to _ansi_skip_escape(value, cbt_sa_index)
@@ -957,41 +956,69 @@ module cli_box_table
         if length(params_text) is 0 then
             give back no
         end
+        if not contains(params_text, ":") then
+            if not contains(params_text, "7") and not contains(params_text, "8") then
+                if regex.is_match(params_text, CBT_SGR_LONG_DIGITS_PATTERN) then
+                    give back yes
+                end
+                give back no
+            end
+        end
         set cbt_sd_parts to text.split(params_text, ";")
+        set cbt_sd_count to length(cbt_sd_parts)
         set cbt_sd_index to 0
-        while cbt_sd_index < length(cbt_sd_parts)
+        while cbt_sd_index < cbt_sd_count
             set cbt_sd_token to cbt_sd_parts[cbt_sd_index]
             set cbt_sd_colon to text.index_of(cbt_sd_token, ":")
             if cbt_sd_colon is not nothing then
                 set cbt_sd_head to text.slice(cbt_sd_token, 0, cbt_sd_colon)
-                set cbt_sd_code to _sgr_number(cbt_sd_head)
-                if cbt_sd_code < 0 then
+                if length(cbt_sd_head) > 9 then
                     give back yes
+                end
+                if length(cbt_sd_head) is 0 then
+                    set cbt_sd_code to 0
+                else
+                    set cbt_sd_code to to_number(cbt_sd_head)
                 end
                 if cbt_sd_code is 7 or cbt_sd_code is 8 then
                     give back yes
                 end
                 set cbt_sd_index to cbt_sd_index + 1
             else
-                set cbt_sd_code to _sgr_number(cbt_sd_token)
-                if cbt_sd_code < 0 then
+                if length(cbt_sd_token) > 9 then
                     give back yes
+                end
+                if length(cbt_sd_token) is 0 then
+                    set cbt_sd_code to 0
+                else
+                    set cbt_sd_code to to_number(cbt_sd_token)
                 end
                 if cbt_sd_code is 7 or cbt_sd_code is 8 then
                     give back yes
                 end
                 if cbt_sd_code is 38 or cbt_sd_code is 48 or cbt_sd_code is 58 then
-                    if cbt_sd_index + 1 >= length(cbt_sd_parts) then
+                    if cbt_sd_index + 1 >= cbt_sd_count then
                         give back yes
                     end
-                    set cbt_sd_mode to _sgr_number(cbt_sd_parts[cbt_sd_index + 1])
+                    set cbt_sd_next to cbt_sd_parts[cbt_sd_index + 1]
+                    if length(cbt_sd_next) > 9 then
+                        give back yes
+                    end
+                    if text.index_of(cbt_sd_next, ":") is not nothing then
+                        give back yes
+                    end
+                    if length(cbt_sd_next) is 0 then
+                        set cbt_sd_mode to 0
+                    else
+                        set cbt_sd_mode to to_number(cbt_sd_next)
+                    end
                     if cbt_sd_mode is 5 then
-                        if cbt_sd_index + 2 >= length(cbt_sd_parts) then
+                        if cbt_sd_index + 2 >= cbt_sd_count then
                             give back yes
                         end
                         set cbt_sd_index to cbt_sd_index + 3
                     else if cbt_sd_mode is 2 then
-                        if cbt_sd_index + 4 >= length(cbt_sd_parts) then
+                        if cbt_sd_index + 4 >= cbt_sd_count then
                             give back yes
                         end
                         set cbt_sd_index to cbt_sd_index + 5
@@ -1005,35 +1032,37 @@ module cli_box_table
         end
         give back no
     end
+    to _sgr_chars_ok(value)
+        give back regex.is_match(value, CBT_SGR_CHARS_PATTERN)
+    end
+    to _ascii_visible_text(value)
+        give back regex.is_match(value, CBT_ASCII_VISIBLE_PATTERN)
+    end
     to _ansi_valid_sgr(value, start)
-        set cbt_vs_index to start
-        set cbt_vs_params to ""
-        while cbt_vs_index < length(value)
-            set cbt_vs_char to text.slice(value, cbt_vs_index, 1)
-            set cbt_vs_code to _char_code(cbt_vs_char)
-            if _is_control_code(cbt_vs_code) then
-                give back -1
-            end
-            if cbt_vs_char is "m" then
-                if length(cbt_vs_params) > CBT_MAX_PARAMS then
-                    give back -1
-                end
-                if _sgr_is_deceptive(cbt_vs_params) then
-                    give back -1
-                end
-                give back cbt_vs_index + 1
-            end
-            if cbt_vs_char is ";" or cbt_vs_char is ":" or contains(CBT_DIGITS, cbt_vs_char) then
-                if length(cbt_vs_params) >= CBT_MAX_PARAMS then
-                    give back -1
-                end
-                set cbt_vs_params to cbt_vs_params + cbt_vs_char
-                set cbt_vs_index to cbt_vs_index + 1
-            else
-                give back -1
-            end
+        set cbt_vs_total to length(value)
+        if start >= cbt_vs_total then
+            give back -1
         end
-        give back -1
+        set cbt_vs_window_len to cbt_vs_total - start
+        if cbt_vs_window_len > CBT_MAX_PARAMS + 1 then
+            set cbt_vs_window_len to CBT_MAX_PARAMS + 1
+        end
+        set cbt_vs_window to text.slice(value, start, cbt_vs_window_len)
+        set cbt_vs_mpos to text.index_of(cbt_vs_window, "m")
+        if cbt_vs_mpos is nothing then
+            give back -1
+        end
+        if cbt_vs_mpos > CBT_MAX_PARAMS then
+            give back -1
+        end
+        set cbt_vs_params to text.slice(cbt_vs_window, 0, cbt_vs_mpos)
+        if _sgr_chars_ok(cbt_vs_params) is no then
+            give back -1
+        end
+        if _sgr_is_deceptive(cbt_vs_params) then
+            give back -1
+        end
+        give back start + cbt_vs_mpos + 1
     end
     to _valid_uri(uri)
         if length(uri) > CBT_MAX_URI then
@@ -1047,82 +1076,165 @@ module cli_box_table
             give back no
         end
         set cbt_vu_scheme to text.lowercase(text.slice(uri, 0, cbt_vu_colon))
-        if cbt_vu_scheme is "https" or cbt_vu_scheme is "http" or cbt_vu_scheme is "mailto" then
+        set cbt_vu_rest to text.slice(uri, cbt_vu_colon + 1, length(uri) - cbt_vu_colon - 1)
+        if cbt_vu_scheme is "https" or cbt_vu_scheme is "http" then
+            if length(cbt_vu_rest) < 2 then
+                give back no
+            end
+            if text.slice(cbt_vu_rest, 0, 2) is not "//" then
+                give back no
+            end
+            set cbt_vu_authority to text.slice(cbt_vu_rest, 2, length(cbt_vu_rest) - 2)
+            if length(cbt_vu_authority) is 0 then
+                give back no
+            end
+            // Require a non-empty host between optional userinfo and port/path.
+            set cbt_vu_host to cbt_vu_authority
+            set cbt_vu_at to text.index_of(cbt_vu_host, "@")
+            if cbt_vu_at is not nothing then
+                set cbt_vu_host to text.slice(cbt_vu_host, cbt_vu_at + 1, length(cbt_vu_host) - cbt_vu_at - 1)
+            end
+            set cbt_vu_host_end to length(cbt_vu_host)
+            for each cbt_vu_delim in ["/", "?", "#"]
+                set cbt_vu_dpos to text.index_of(cbt_vu_host, cbt_vu_delim)
+                if cbt_vu_dpos is not nothing then
+                    if cbt_vu_dpos < cbt_vu_host_end then
+                        set cbt_vu_host_end to cbt_vu_dpos
+                    end
+                end
+            end
+            set cbt_vu_host to text.slice(cbt_vu_host, 0, cbt_vu_host_end)
+            if length(cbt_vu_host) is 0 then
+                give back no
+            end
+            if text.slice(cbt_vu_host, 0, 1) is ":" then
+                give back no
+            end
+            set cbt_vu_port_sep to text.index_of(cbt_vu_host, ":")
+            if cbt_vu_port_sep is not nothing then
+                if cbt_vu_port_sep is 0 then
+                    give back no
+                end
+                if cbt_vu_port_sep + 1 >= length(cbt_vu_host) then
+                    give back no
+                end
+            end
+            give back yes
+        end
+        if cbt_vu_scheme is "mailto" then
+            if length(cbt_vu_rest) is 0 then
+                give back no
+            end
+            set cbt_vu_at to text.index_of(cbt_vu_rest, "@")
+            if cbt_vu_at is nothing or cbt_vu_at <= 0 then
+                give back no
+            end
+            if cbt_vu_at + 1 >= length(cbt_vu_rest) then
+                give back no
+            end
             give back yes
         end
         give back no
     end
     to _parse_osc8(value, start)
-        if start + 2 > length(value) then
+        set cbt_po_total to length(value)
+        if start + 2 > cbt_po_total then
             give back nothing
         end
         if text.slice(value, start, 2) is not "8;" then
             give back nothing
         end
-        set cbt_po_index to start + 2
-        set cbt_po_params to ""
-        set cbt_po_sep to no
-        while cbt_po_index < length(value)
-            if cbt_po_index - start > CBT_MAX_OSC then
-                give back nothing
-            end
-            set cbt_po_char to text.slice(value, cbt_po_index, 1)
-            set cbt_po_code to _char_code(cbt_po_char)
-            if cbt_po_char is ";" then
-                set cbt_po_sep to yes
-                set cbt_po_index to cbt_po_index + 1
-                break
-            end
-            if cbt_po_code < 33 or cbt_po_code > 126 then
-                give back nothing
-            end
-            if length(cbt_po_params) >= CBT_MAX_PARAMS then
-                give back nothing
-            end
-            set cbt_po_params to cbt_po_params + cbt_po_char
-            set cbt_po_index to cbt_po_index + 1
+        set cbt_po_params_start to start + 2
+        set cbt_po_window_len to cbt_po_total - cbt_po_params_start
+        if cbt_po_window_len > CBT_MAX_PARAMS + 1 then
+            set cbt_po_window_len to CBT_MAX_PARAMS + 1
         end
-        if cbt_po_sep is no then
+        if cbt_po_window_len < 0 then
             give back nothing
         end
-        set cbt_po_uri to ""
-        set cbt_po_end to -1
-        while cbt_po_index < length(value)
-            if cbt_po_index - start > CBT_MAX_OSC then
-                give back nothing
-            end
-            set cbt_po_char to text.slice(value, cbt_po_index, 1)
-            set cbt_po_code to _char_code(cbt_po_char)
-            if cbt_po_char is CBT_BEL or cbt_po_char is CBT_C1_ST then
-                set cbt_po_end to cbt_po_index + 1
-                break
-            end
-            if cbt_po_char is CBT_ESC then
-                if cbt_po_index + 1 < length(value) then
-                    if text.slice(value, cbt_po_index + 1, 1) is "\\" then
-                        set cbt_po_end to cbt_po_index + 2
-                        break
-                    end
-                end
-                give back nothing
-            end
-            if _is_control_code(cbt_po_code) then
-                give back nothing
-            end
-            if cbt_po_code < 33 or cbt_po_code > 126 then
-                give back nothing
-            end
-            if length(cbt_po_uri) >= CBT_MAX_URI then
-                give back nothing
-            end
-            set cbt_po_uri to cbt_po_uri + cbt_po_char
-            set cbt_po_index to cbt_po_index + 1
+        set cbt_po_params_window to text.slice(value, cbt_po_params_start, cbt_po_window_len)
+        set cbt_po_semi to text.index_of(cbt_po_params_window, ";")
+        if cbt_po_semi is nothing then
+            give back nothing
         end
-        if cbt_po_end < 0 then
+        if cbt_po_semi > CBT_MAX_PARAMS then
+            give back nothing
+        end
+        set cbt_po_params to text.slice(value, cbt_po_params_start, cbt_po_semi)
+        if _ascii_visible_text(cbt_po_params) is no then
+            give back nothing
+        end
+        set cbt_po_uri_start to cbt_po_params_start + cbt_po_semi + 1
+        if cbt_po_uri_start - start > CBT_MAX_OSC then
+            give back nothing
+        end
+        if cbt_po_uri_start > cbt_po_total then
+            give back nothing
+        end
+        set cbt_po_uri_max to cbt_po_total - cbt_po_uri_start
+        if cbt_po_uri_max > CBT_MAX_URI + 3 then
+            set cbt_po_uri_max to CBT_MAX_URI + 3
+        end
+        set cbt_po_uri_window to text.slice(value, cbt_po_uri_start, cbt_po_uri_max)
+        set cbt_po_bel to text.index_of(cbt_po_uri_window, CBT_BEL)
+        set cbt_po_st to text.index_of(cbt_po_uri_window, CBT_C1_ST)
+        set cbt_po_esc to text.index_of(cbt_po_uri_window, CBT_ESC)
+        set cbt_po_term to nothing
+        set cbt_po_term_kind to ""
+        if cbt_po_bel is not nothing then
+            set cbt_po_term to cbt_po_bel
+            set cbt_po_term_kind to "bel"
+        end
+        if cbt_po_st is not nothing then
+            if cbt_po_term is nothing then
+                set cbt_po_term to cbt_po_st
+                set cbt_po_term_kind to "st"
+            else if cbt_po_st < cbt_po_term then
+                set cbt_po_term to cbt_po_st
+                set cbt_po_term_kind to "st"
+            end
+        end
+        if cbt_po_esc is not nothing then
+            if cbt_po_term is nothing then
+                set cbt_po_term to cbt_po_esc
+                set cbt_po_term_kind to "esc"
+            else if cbt_po_esc < cbt_po_term then
+                set cbt_po_term to cbt_po_esc
+                set cbt_po_term_kind to "esc"
+            end
+        end
+        if cbt_po_term is nothing then
+            give back nothing
+        end
+        set cbt_po_term_abs to cbt_po_uri_start + cbt_po_term
+        if cbt_po_term_abs - start > CBT_MAX_OSC then
+            give back nothing
+        end
+        if cbt_po_term_abs - cbt_po_uri_start > CBT_MAX_URI then
+            give back nothing
+        end
+        set cbt_po_end to -1
+        if cbt_po_term_kind is "esc" then
+            if cbt_po_term_abs + 1 >= cbt_po_total then
+                give back nothing
+            end
+            if text.slice(value, cbt_po_term_abs + 1, 1) is not "\\" then
+                give back nothing
+            end
+            set cbt_po_end to cbt_po_term_abs + 2
+        else
+            set cbt_po_end to cbt_po_term_abs + 1
+        end
+        set cbt_po_uri to text.slice(value, cbt_po_uri_start, cbt_po_term_abs - cbt_po_uri_start)
+        if _ascii_visible_text(cbt_po_uri) is no then
             give back nothing
         end
         set cbt_po_close to no
         if length(cbt_po_uri) is 0 then
+            // OSC-8 closing sequences must be exactly "8;;" with no params.
+            if length(cbt_po_params) > 0 then
+                give back nothing
+            end
             set cbt_po_close to yes
         else
             if _valid_uri(cbt_po_uri) is no then
@@ -1135,12 +1247,18 @@ module cli_box_table
         give back {sgr: no, links: no, strip: no, mismatch: no}
     end
     to _first_option(options, names, fallback)
+        set cbt_fo_selected to fallback
+        set cbt_fo_have to no
         for each cbt_fo_name in names
             if _has(options, cbt_fo_name) then
-                give back _switch(_field(options, cbt_fo_name, fallback), fallback)
+                set cbt_fo_value to _switch(_field(options, cbt_fo_name, fallback), fallback)
+                if not cbt_fo_have then
+                    set cbt_fo_selected to cbt_fo_value
+                    set cbt_fo_have to yes
+                end
             end
         end
-        give back fallback
+        give back cbt_fo_selected
     end
     to _policy(options)
         set cbt_pol_sgr to _first_option(options, ["allow_sgr", "allow_ansi", "allow_escape", "allow_escapes", "sgr", "ansi"], no)
@@ -1173,17 +1291,30 @@ module cli_box_table
         give back {active: yes, uri: record.uri, text: ""}
     end
     to _ascii_printable(value)
-        if length(bytes_from_text(value)) is not length(value) then
+        give back regex.is_match(value, CBT_ASCII_PRINTABLE_PATTERN)
+    end
+    to _sgr_state_after(params_text, was_open)
+        // Track SGR state conservatively: only a full reset (empty or 0 code)
+        // closes styling; partial resets such as 39/49 leave other attributes open.
+        if length(params_text) is 0 then
             give back no
         end
-        set cbt_ap_clean to value
-        set cbt_ap_index to 0
-        while cbt_ap_index < length(CBT_ASCII_CONTROLS)
-            set cbt_ap_char to text.slice(CBT_ASCII_CONTROLS, cbt_ap_index, 1)
-            set cbt_ap_clean to text.replace(cbt_ap_clean, cbt_ap_char, "")
-            set cbt_ap_index to cbt_ap_index + 1
+        // Each token overwrites the previous state, so only the final
+        // semicolon-separated token decides whether styling is reset.
+        set cbt_ss_last to text.last_index_of(params_text, ";")
+        set cbt_ss_code to params_text
+        if cbt_ss_last is not nothing then
+            set cbt_ss_code to text.slice(params_text, cbt_ss_last + 1, length(params_text) - cbt_ss_last - 1)
         end
-        give back length(cbt_ap_clean) is length(value)
+        set cbt_ss_colon to text.index_of(cbt_ss_code, ":")
+        if cbt_ss_colon is not nothing then
+            set cbt_ss_code to text.slice(cbt_ss_code, 0, cbt_ss_colon)
+        end
+        set cbt_ss_number to _sgr_number(cbt_ss_code)
+        if cbt_ss_number is 0 then
+            give back no
+        end
+        give back yes
     end
     to _validate_text(value, label, policy)
         if length(value) > CBT_MAX_TEXT then
@@ -1194,13 +1325,15 @@ module cli_box_table
         end
         set cbt_vt_parts to []
         set cbt_vt_state_parts to []
+        set cbt_vt_len to length(value)
         set cbt_vt_index to 0
         set cbt_vt_state to {active: no, uri: "", text: ""}
-        while cbt_vt_index < length(value)
+        set cbt_vt_sgr_open to no
+        while cbt_vt_index < cbt_vt_len
             set cbt_vt_char to text.slice(value, cbt_vt_index, 1)
             set cbt_vt_code to _char_code(cbt_vt_char)
             if cbt_vt_char is CBT_ESC then
-                if cbt_vt_index + 1 >= length(value) then
+                if cbt_vt_index + 1 >= cbt_vt_len then
                     _fail(label + " contains a truncated escape sequence")
                 end
                 set cbt_vt_next to text.slice(value, cbt_vt_index + 1, 1)
@@ -1212,6 +1345,8 @@ module cli_box_table
                     if policy.strip is no and policy.sgr is no then
                         _fail(label + " contains escape sequences; enable allow_ansi to preserve SGR")
                     end
+                    set cbt_vt_sgr_params to text.slice(value, cbt_vt_index + 2, cbt_vt_end - cbt_vt_index - 3)
+                    set cbt_vt_sgr_open to _sgr_state_after(cbt_vt_sgr_params, cbt_vt_sgr_open)
                     set cbt_vt_index to cbt_vt_end
                 else if cbt_vt_next is "]" then
                     set cbt_vt_rec to _parse_osc8(value, cbt_vt_index + 2)
@@ -1235,6 +1370,8 @@ module cli_box_table
                 if policy.strip is no and policy.sgr is no then
                     _fail(label + " contains escape sequences; enable allow_ansi to preserve SGR")
                 end
+                set cbt_vt_sgr_params to text.slice(value, cbt_vt_index + 1, cbt_vt_end - cbt_vt_index - 2)
+                set cbt_vt_sgr_open to _sgr_state_after(cbt_vt_sgr_params, cbt_vt_sgr_open)
                 set cbt_vt_index to cbt_vt_end
             else if cbt_vt_char is CBT_C1_OSC then
                 set cbt_vt_rec to _parse_osc8(value, cbt_vt_index + 1)
@@ -1266,13 +1403,17 @@ module cli_box_table
         if policy.strip then
             give back text.join(cbt_vt_parts, "")
         end
+        if cbt_vt_sgr_open then
+            // Contain stateful SGR inside the cell so styling cannot bleed.
+            give back value + CBT_ESC + "[0m"
+        end
         give back value
     end
     to _reject_controls(value, label)
         give back _validate_text(value, label, _default_policy())
     end
     to _display_width(value)
-        if length(bytes_from_text(value)) is length(value) and text.index_of(value, CBT_ESC) is nothing then
+        if _ascii_printable(value) then
             give back length(value)
         end
         set cbt_dw_text to _strip_ansi(value)
@@ -1281,13 +1422,18 @@ module cli_box_table
         set cbt_dw_prev_width to 0
         set cbt_dw_prev_code to 0
         set cbt_dw_join_next to no
-        while cbt_dw_index < length(cbt_dw_text)
+        set cbt_dw_len to length(cbt_dw_text)
+        while cbt_dw_index < cbt_dw_len
             set cbt_dw_char to text.slice(cbt_dw_text, cbt_dw_index, 1)
             set cbt_dw_code to _char_code(cbt_dw_char)
             if cbt_dw_code is 8205 then
                 set cbt_dw_join_next to yes
                 set cbt_dw_index to cbt_dw_index + 1
-            else if cbt_dw_code >= 127995 and cbt_dw_code <= 127999 and _is_emoji_base(cbt_dw_prev_code) then
+            else if cbt_dw_code >= 127995 and cbt_dw_code <= 127999 and _is_emoji_modifier_base(cbt_dw_prev_code) then
+                if cbt_dw_total > 0 and cbt_dw_prev_width < 2 then
+                    set cbt_dw_total to cbt_dw_total + (2 - cbt_dw_prev_width)
+                    set cbt_dw_prev_width to 2
+                end
                 set cbt_dw_join_next to no
                 set cbt_dw_index to cbt_dw_index + 1
             else if cbt_dw_code is 65039 or cbt_dw_code is 8419 then
@@ -1296,7 +1442,7 @@ module cli_box_table
                         set cbt_dw_total to cbt_dw_total + (2 - cbt_dw_prev_width)
                         set cbt_dw_prev_width to 2
                     end
-                else if _is_emoji_base(cbt_dw_prev_code) then
+                else if _is_emoji_presentation(cbt_dw_prev_code) then
                     if cbt_dw_total > 0 and cbt_dw_prev_width < 2 then
                         set cbt_dw_total to cbt_dw_total + (2 - cbt_dw_prev_width)
                         set cbt_dw_prev_width to 2
@@ -1308,7 +1454,7 @@ module cli_box_table
                 set cbt_dw_width to _char_width(cbt_dw_code)
                 if cbt_dw_width is 0 then
                     set cbt_dw_index to cbt_dw_index + 1
-                else if cbt_dw_join_next and _is_emoji_base(cbt_dw_prev_code) and _is_emoji_base(cbt_dw_code) then
+                else if cbt_dw_join_next and _is_emoji_zwj_base(cbt_dw_prev_code) and _is_emoji_zwj_base(cbt_dw_code) then
                     if cbt_dw_width > cbt_dw_prev_width then
                         set cbt_dw_total to cbt_dw_total + (cbt_dw_width - cbt_dw_prev_width)
                         set cbt_dw_prev_width to cbt_dw_width
@@ -1337,23 +1483,30 @@ module cli_box_table
         end
         give back cbt_long_max
     end
-    to _list_replace(items, index, value)
-        set cbt_lr_out to []
-        set cbt_lr_pos to 0
-        while cbt_lr_pos < length(items)
-            if cbt_lr_pos is index then
-                set cbt_lr_out to push(cbt_lr_out, value)
-            else
-                set cbt_lr_out to push(cbt_lr_out, items[cbt_lr_pos])
-            end
-            set cbt_lr_pos to cbt_lr_pos + 1
+    to _coarse_cell_width(value)
+        if _ascii_printable(value) then
+            give back length(value)
         end
-        give back cbt_lr_out
+        give back _display_width(value)
+    end
+    to _check_record_keys(value, allowed, api)
+        for each cbt_crk_key in keys(value)
+            if not is_text(cbt_crk_key) then
+                _fail(api + " field names must be text")
+            end
+            if not contains(allowed, cbt_crk_key) then
+                _fail("unknown " + api + " field '" + cbt_crk_key + "'")
+            end
+        end
+        give back value
     end
     to _copy_record(value)
         set cbt_cr_names to []
         set cbt_cr_values to []
         for each cbt_cr_key in keys(value)
+            if not is_text(cbt_cr_key) then
+                _fail("option field names must be text")
+            end
             set cbt_cr_names to push(cbt_cr_names, cbt_cr_key)
             set cbt_cr_values to push(cbt_cr_values, collections.field(value, cbt_cr_key))
         end
@@ -1427,6 +1580,7 @@ module cli_box_table
             give back CBT_SINGLE
         end
         if is_record(value) then
+            _check_record_keys(value, CBT_STYLE_KEYS, "style")
             give back {h: _style_char(value, "h", CBT_SINGLE.h), v: _style_char(value, "v", CBT_SINGLE.v), tl: _style_char(value, "tl", CBT_SINGLE.tl), tr: _style_char(value, "tr", CBT_SINGLE.tr), bl: _style_char(value, "bl", CBT_SINGLE.bl), br: _style_char(value, "br", CBT_SINGLE.br), ml: _style_char(value, "ml", CBT_SINGLE.ml), mr: _style_char(value, "mr", CBT_SINGLE.mr), tm: _style_char(value, "tm", CBT_SINGLE.tm), bm: _style_char(value, "bm", CBT_SINGLE.bm), mm: _style_char(value, "mm", CBT_SINGLE.mm)}
         end
         if not is_text(value) then
@@ -1488,6 +1642,7 @@ module cli_box_table
         if not is_record(value) then
             _fail("padding must be a number, list, or record")
         end
+        _check_record_keys(value, CBT_PADDING_KEYS, "padding")
         set cbt_pad_left to base.left
         set cbt_pad_right to base.right
         set cbt_pad_top to base.top
@@ -1595,6 +1750,59 @@ module cli_box_table
         end
         give back cbt_aligns_out
     end
+    to _table_normalize_widths(value)
+        if value is nothing then
+            give back nothing
+        end
+        if not is_list(value) then
+            _fail("column widths must be a list")
+        end
+        if length(value) > CBT_MAX_COLUMNS then
+            _fail("column widths must not exceed " + to_text(CBT_MAX_COLUMNS) + " entries")
+        end
+        set cbt_tnw_out to []
+        for each cbt_tnw_item in value
+            set cbt_tnw_out to push(cbt_tnw_out, _index(cbt_tnw_item, "column width"))
+        end
+        give back cbt_tnw_out
+    end
+    to _table_requested_widths(options)
+        set cbt_trw_selected to nothing
+        set cbt_trw_have to no
+        if _has(options, "column_widths") then
+            set cbt_trw_selected to _table_normalize_widths(_field(options, "column_widths", nothing))
+            set cbt_trw_have to yes
+        end
+        if _has(options, "widths") then
+            set cbt_trw_alt to _table_normalize_widths(_field(options, "widths", nothing))
+            if not cbt_trw_have then
+                set cbt_trw_selected to cbt_trw_alt
+                set cbt_trw_have to yes
+            end
+        end
+        if cbt_trw_selected is nothing then
+            give back []
+        end
+        give back cbt_trw_selected
+    end
+    to _aligns_option(options, count, fallback)
+        set cbt_ao_names to ["aligns", "align", "column_aligns"]
+        set cbt_ao_selected to nothing
+        set cbt_ao_have to no
+        for each cbt_ao_name in cbt_ao_names
+            if _has(options, cbt_ao_name) then
+                set cbt_ao_value to _aligns(_field(options, cbt_ao_name, nothing), count, fallback)
+                if not cbt_ao_have then
+                    set cbt_ao_selected to cbt_ao_value
+                    set cbt_ao_have to yes
+                end
+            end
+        end
+        if not cbt_ao_have then
+            give back _aligns(nothing, count, fallback)
+        end
+        give back cbt_ao_selected
+    end
     to _newlines(value)
         set cbt_nl_text to text.replace(value, "\r\n", "\n")
         set cbt_nl_text to text.replace(cbt_nl_text, "\r", "\n")
@@ -1607,11 +1815,12 @@ module cli_box_table
             give back {lines: [value], count: 1}
         end
         set cbt_sbl_count to 1
+        set cbt_sbl_len to length(value)
         set cbt_sbl_index to 0
-        while cbt_sbl_index < length(value)
+        while cbt_sbl_index < cbt_sbl_len
             set cbt_sbl_char to text.slice(value, cbt_sbl_index, 1)
             if cbt_sbl_char is "\r" then
-                if cbt_sbl_index + 1 < length(value) then
+                if cbt_sbl_index + 1 < cbt_sbl_len then
                     if text.slice(value, cbt_sbl_index + 1, 1) is "\n" then
                         set cbt_sbl_index to cbt_sbl_index + 1
                     end
@@ -1696,6 +1905,41 @@ module cli_box_table
         _fail("unknown divider position '" + position + "'")
         give back "middle"
     end
+    to _style_option(options)
+        set cbt_so_selected to nothing
+        set cbt_so_have to no
+        if _has(options, "style") then
+            set cbt_so_selected to _style(_field(options, "style", nothing))
+            set cbt_so_have to yes
+        end
+        if _has(options, "charset") then
+            set cbt_so_charset to _style(_field(options, "charset", nothing))
+            if not cbt_so_have then
+                set cbt_so_selected to cbt_so_charset
+                set cbt_so_have to yes
+            end
+        end
+        if not cbt_so_have then
+            give back _style(nothing)
+        end
+        give back cbt_so_selected
+    end
+    to _divider_position_option(options)
+        set cbt_dpo_selected to "middle"
+        set cbt_dpo_have to no
+        if _has(options, "position") then
+            set cbt_dpo_selected to _rule_position(_field(options, "position", nothing))
+            set cbt_dpo_have to yes
+        end
+        if _has(options, "where") then
+            set cbt_dpo_where to _rule_position(_field(options, "where", nothing))
+            if not cbt_dpo_have then
+                set cbt_dpo_selected to cbt_dpo_where
+                set cbt_dpo_have to yes
+            end
+        end
+        give back cbt_dpo_selected
+    end
     to _rule(widths, style, position)
         give back _rule_with_fill(widths, style, position, style.h)
     end
@@ -1721,16 +1965,18 @@ module cli_box_table
             set cbt_rule_total to cbt_rule_total + cbt_rule_width
         end
         _check_output_budget(cbt_rule_total, 1)
-        set cbt_rule_text to cbt_rule_left
+        set cbt_rule_parts to []
+        set cbt_rule_parts to push(cbt_rule_parts, cbt_rule_left)
         set cbt_rule_index to 0
         while cbt_rule_index < length(widths)
             if cbt_rule_index > 0 then
-                set cbt_rule_text to cbt_rule_text + cbt_rule_mid
+                set cbt_rule_parts to push(cbt_rule_parts, cbt_rule_mid)
             end
-            set cbt_rule_text to cbt_rule_text + _repeat(fill, widths[cbt_rule_index])
+            set cbt_rule_parts to push(cbt_rule_parts, _repeat(fill, widths[cbt_rule_index]))
             set cbt_rule_index to cbt_rule_index + 1
         end
-        give back cbt_rule_text + cbt_rule_right
+        set cbt_rule_parts to push(cbt_rule_parts, cbt_rule_right)
+        give back text.join(cbt_rule_parts, "")
     end
     to _check_option_keys(value, allowed, api)
         for each cbt_ck_key in keys(value)
@@ -1748,6 +1994,9 @@ module cli_box_table
             set cbt_po_names to []
             set cbt_po_values to []
             for each cbt_po_key in keys(value)
+                if not is_text(cbt_po_key) then
+                    _fail("pad_cell option names must be text")
+                end
                 if not contains(CBT_POLICY_KEYS, cbt_po_key) then
                     _fail("unknown pad_cell option '" + cbt_po_key + "'")
                 end
@@ -1775,7 +2024,9 @@ module cli_box_table
         set cbt_pc_width to _index(width, "width")
         set cbt_pc_align to _align_name(cbt_pc_align_value)
         set cbt_pc_fill to _fill(fill)
-        give back _pad(cbt_pc_text, cbt_pc_width, cbt_pc_align, cbt_pc_fill)
+        set cbt_pc_result to _pad(cbt_pc_text, cbt_pc_width, cbt_pc_align, cbt_pc_fill)
+        _check_output_budget(length(cbt_pc_result), 1)
+        give back cbt_pc_result
     end
     to align_right(value, width, fill, options)
         if is_record(fill) and options is nothing then
@@ -1785,7 +2036,7 @@ module cli_box_table
     end
     to divider(width, options)
         set cbt_div_options to _check_option_keys(_options(options), CBT_DIVIDER_KEYS, "divider")
-        set cbt_div_style to _style(_field(cbt_div_options, "style", _field(cbt_div_options, "charset", "single")))
+        set cbt_div_style to _style_option(cbt_div_options)
         if is_number(width) then
             set cbt_div_width to _index(width, "divider width")
             set cbt_div_fill_value to _field(cbt_div_options, "fill", cbt_div_style.h)
@@ -1793,9 +2044,10 @@ module cli_box_table
                 set cbt_div_fill_value to cbt_div_style.h
             end
             set cbt_div_fill to _fill(cbt_div_fill_value)
-            set cbt_div_position to _field(cbt_div_options, "position", _field(cbt_div_options, "where", "middle"))
-            set cbt_div_position to _rule_position(cbt_div_position)
-            give back _repeat(cbt_div_fill, cbt_div_width)
+            set cbt_div_position to _divider_position_option(cbt_div_options)
+            set cbt_div_result to _repeat(cbt_div_fill, cbt_div_width)
+            _check_output_budget(length(cbt_div_result), 1)
+            give back cbt_div_result
         end
         if is_list(width) then
             if length(width) > CBT_MAX_COLUMNS then
@@ -1812,7 +2064,7 @@ module cli_box_table
                     set cbt_div_list_fill to _fill(cbt_div_fill_value)
                 end
             end
-            set cbt_div_position to _field(cbt_div_options, "position", _field(cbt_div_options, "where", "middle"))
+            set cbt_div_position to _divider_position_option(cbt_div_options)
             give back _rule_with_fill(cbt_div_widths, cbt_div_style, cbt_div_position, cbt_div_list_fill)
         end
         _fail("divider width must be a number or a list of column widths")
@@ -1821,7 +2073,7 @@ module cli_box_table
     to render_box(content, options)
         set cbt_box_options to _check_option_keys(_options(options), CBT_BOX_KEYS, "render_box")
         set cbt_box_policy to _policy(cbt_box_options)
-        set cbt_box_style to _style(_field(cbt_box_options, "style", _field(cbt_box_options, "charset", "single")))
+        set cbt_box_style to _style_option(cbt_box_options)
         set cbt_box_padding to _padding(_field(cbt_box_options, "padding", 0))
         set cbt_box_align to _align_name(_field(cbt_box_options, "align", "left"))
         set cbt_box_fill to _fill(_field(cbt_box_options, "fill", " "))
@@ -1890,37 +2142,200 @@ module cli_box_table
         _check_output_budget(length(cbt_box_result), length(cbt_box_all))
         give back cbt_box_result
     end
-    to _table_parts(table, options, policy)
+    to _validate_table_header(header_raw, policy)
+        set cbt_vth_out to []
+        for each cbt_vth_text in header_raw
+            set cbt_vth_out to push(cbt_vth_out, _validate_text(cbt_vth_text, "header cell", policy))
+        end
+        give back cbt_vth_out
+    end
+    to _validate_table_rows(rows_raw, policy)
+        set cbt_vtr_out to []
+        for each cbt_vtr_row in rows_raw
+            set cbt_vtr_cells to []
+            for each cbt_vtr_text in cbt_vtr_row
+                set cbt_vtr_cells to push(cbt_vtr_cells, _validate_text(cbt_vtr_text, "cell", policy))
+            end
+            set cbt_vtr_out to push(cbt_vtr_out, cbt_vtr_cells)
+        end
+        give back cbt_vtr_out
+    end
+    to _table_text_limit(max_chars)
+        if max_chars < CBT_MAX_TABLE_TEXT and max_chars >= 0 then
+            give back max_chars
+        end
+        give back CBT_MAX_TABLE_TEXT
+    end
+    to _table_normalize_header(value, max_chars)
+        if value is nothing then
+            give back nothing
+        end
+        if not is_list(value) then
+            _fail("table header must be a list")
+        end
+        if length(value) > CBT_MAX_COLUMNS then
+            _fail("table header must not exceed " + to_text(CBT_MAX_COLUMNS) + " columns")
+        end
+        set cbt_tnh_cells to []
+        set cbt_tnh_total to 0
+        for each cbt_tnh_head in value
+            set cbt_tnh_text to _cell_text(cbt_tnh_head, "header cell")
+            set cbt_tnh_total to cbt_tnh_total + length(cbt_tnh_text)
+            if cbt_tnh_total > max_chars then
+                _fail("table text must not exceed " + to_text(_table_text_limit(max_chars)) + " characters")
+            end
+            set cbt_tnh_cells to push(cbt_tnh_cells, cbt_tnh_text)
+        end
+        give back {cells: cbt_tnh_cells, chars: cbt_tnh_total}
+    end
+    to _table_normalize_rows(value, max_chars, max_cells)
+        if not is_list(value) then
+            _fail("table rows must be a list")
+        end
+        if length(value) > CBT_MAX_ROWS then
+            _fail("table rows must not exceed " + to_text(CBT_MAX_ROWS) + " entries")
+        end
+        set cbt_tnr_rows to []
+        set cbt_tnr_cells to 0
+        set cbt_tnr_total to 0
+        for each cbt_tnr_row in value
+            if not is_list(cbt_tnr_row) then
+                _fail("each table row must be a list of cells")
+            end
+            if length(cbt_tnr_row) > CBT_MAX_COLUMNS then
+                _fail("table row must not exceed " + to_text(CBT_MAX_COLUMNS) + " columns")
+            end
+            set cbt_tnr_out_row to []
+            for each cbt_tnr_cell in cbt_tnr_row
+                set cbt_tnr_cells to cbt_tnr_cells + 1
+                if cbt_tnr_cells > max_cells then
+                    _fail("table must not exceed " + to_text(CBT_MAX_CELLS) + " cells")
+                end
+                set cbt_tnr_text to _cell_text(cbt_tnr_cell, "cell")
+                set cbt_tnr_total to cbt_tnr_total + length(cbt_tnr_text)
+                if cbt_tnr_total > max_chars then
+                    _fail("table text must not exceed " + to_text(_table_text_limit(max_chars)) + " characters")
+                end
+                set cbt_tnr_out_row to push(cbt_tnr_out_row, cbt_tnr_text)
+            end
+            set cbt_tnr_rows to push(cbt_tnr_rows, cbt_tnr_out_row)
+        end
+        give back {rows: cbt_tnr_rows, cells: cbt_tnr_cells, chars: cbt_tnr_total}
+    end
+    to _table_parts(table, options)
         set cbt_tp_header to nothing
+        set cbt_tp_header_from_field to no
+        set cbt_tp_all_headers to []
         set cbt_tp_rows to nothing
+        set cbt_tp_extra_rows to []
+        set cbt_tp_chars_left to CBT_MAX_TABLE_TEXT
+        set cbt_tp_cells_left to CBT_MAX_CELLS
         if is_record(table) then
+            _check_record_keys(table, CBT_TABLE_RECORD_KEYS, "table record")
+            if _has(table, "rows") and _has(table, "data") then
+                _fail("table record must not combine rows and data")
+            end
+            set cbt_tp_have_rows to no
             if _has(table, "rows") then
-                set cbt_tp_rows to _field(table, "rows", [])
-            else if _has(table, "data") then
-                set cbt_tp_rows to _field(table, "data", [])
-            else
+                set cbt_tp_norm to _table_normalize_rows(_field(table, "rows", []), cbt_tp_chars_left, cbt_tp_cells_left)
+                set cbt_tp_rows to cbt_tp_norm.rows
+                set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm.chars
+                set cbt_tp_cells_left to cbt_tp_cells_left - cbt_tp_norm.cells
+                set cbt_tp_have_rows to yes
+            end
+            if _has(table, "data") then
+                set cbt_tp_norm_data to _table_normalize_rows(_field(table, "data", []), cbt_tp_chars_left, cbt_tp_cells_left)
+                set cbt_tp_data_rows to cbt_tp_norm_data.rows
+                set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_data.chars
+                set cbt_tp_cells_left to cbt_tp_cells_left - cbt_tp_norm_data.cells
+                if cbt_tp_have_rows then
+                    set cbt_tp_extra_rows to push(cbt_tp_extra_rows, cbt_tp_data_rows)
+                else
+                    set cbt_tp_rows to cbt_tp_data_rows
+                    set cbt_tp_have_rows to yes
+                end
+            end
+            if cbt_tp_have_rows is no then
                 _fail("table record needs a rows or data field")
             end
+            set cbt_tp_table_header_set to no
             if _has(table, "headers") then
-                set cbt_tp_header to _field(table, "headers", nothing)
-            else if _has(table, "header") then
-                set cbt_tp_header to _field(table, "header", nothing)
+                set cbt_tp_norm_header to _table_normalize_header(_field(table, "headers", nothing), cbt_tp_chars_left)
+                if cbt_tp_norm_header is not nothing then
+                    set cbt_tp_header to cbt_tp_norm_header.cells
+                    set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_header.chars
+                    set cbt_tp_header_from_field to yes
+                    set cbt_tp_all_headers to push(cbt_tp_all_headers, cbt_tp_header)
+                else
+                    set cbt_tp_header to nothing
+                    set cbt_tp_header_from_field to no
+                end
+                set cbt_tp_table_header_set to yes
+            end
+            if _has(table, "header") then
+                set cbt_tp_norm_table_alt to _table_normalize_header(_field(table, "header", nothing), cbt_tp_chars_left)
+                set cbt_tp_table_alt to nothing
+                if cbt_tp_norm_table_alt is not nothing then
+                    set cbt_tp_table_alt to cbt_tp_norm_table_alt.cells
+                    set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_table_alt.chars
+                end
+                if cbt_tp_table_header_set is no then
+                    set cbt_tp_header to cbt_tp_table_alt
+                    if cbt_tp_table_alt is not nothing then
+                        set cbt_tp_header_from_field to yes
+                    else
+                        set cbt_tp_header_from_field to no
+                    end
+                    set cbt_tp_table_header_set to yes
+                end
+                if cbt_tp_table_alt is not nothing then
+                    set cbt_tp_all_headers to push(cbt_tp_all_headers, cbt_tp_table_alt)
+                end
             end
         else if is_list(table) then
-            set cbt_tp_rows to table
+            set cbt_tp_norm_table to _table_normalize_rows(table, cbt_tp_chars_left, cbt_tp_cells_left)
+            set cbt_tp_rows to cbt_tp_norm_table.rows
+            set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_table.chars
+            set cbt_tp_cells_left to cbt_tp_cells_left - cbt_tp_norm_table.cells
         else
             _fail("table must be a list of rows or a record with rows")
         end
-        if not is_list(cbt_tp_rows) then
-            _fail("table rows must be a list")
-        end
-        if length(cbt_tp_rows) > CBT_MAX_ROWS then
-            _fail("table rows must not exceed " + to_text(CBT_MAX_ROWS) + " entries")
-        end
+        set cbt_tp_option_header_set to no
         if _has(options, "headers") then
-            set cbt_tp_header to _field(options, "headers", nothing)
-        else if _has(options, "header") then
-            set cbt_tp_header to _field(options, "header", nothing)
+            set cbt_tp_norm_opt_header to _table_normalize_header(_field(options, "headers", nothing), cbt_tp_chars_left)
+            set cbt_tp_option_header to nothing
+            if cbt_tp_norm_opt_header is not nothing then
+                set cbt_tp_option_header to cbt_tp_norm_opt_header.cells
+                set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_opt_header.chars
+            end
+            set cbt_tp_header to cbt_tp_option_header
+            if cbt_tp_option_header is not nothing then
+                set cbt_tp_header_from_field to yes
+                set cbt_tp_all_headers to push(cbt_tp_all_headers, cbt_tp_option_header)
+            else
+                set cbt_tp_header_from_field to no
+            end
+            set cbt_tp_option_header_set to yes
+        end
+        if _has(options, "header") then
+            set cbt_tp_norm_opt_alt to _table_normalize_header(_field(options, "header", nothing), cbt_tp_chars_left)
+            set cbt_tp_option_alt to nothing
+            if cbt_tp_norm_opt_alt is not nothing then
+                set cbt_tp_option_alt to cbt_tp_norm_opt_alt.cells
+                set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_opt_alt.chars
+            end
+            if cbt_tp_option_header_set is no then
+                set cbt_tp_header to cbt_tp_option_alt
+                if cbt_tp_option_alt is not nothing then
+                    set cbt_tp_header_from_field to yes
+                else
+                    set cbt_tp_header_from_field to no
+                end
+                set cbt_tp_option_header_set to yes
+            end
+            if cbt_tp_option_alt is not nothing then
+                set cbt_tp_all_headers to push(cbt_tp_all_headers, cbt_tp_option_alt)
+            end
         end
         set cbt_tp_has_header to no
         if is_record(table) then
@@ -1932,6 +2347,7 @@ module cli_box_table
         if cbt_tp_header is nothing and cbt_tp_has_header then
             if length(cbt_tp_rows) > 0 then
                 set cbt_tp_header to cbt_tp_rows[0]
+                set cbt_tp_header_from_field to no
                 set cbt_tp_source to []
                 set cbt_tp_index to 1
                 while cbt_tp_index < length(cbt_tp_rows)
@@ -1940,80 +2356,32 @@ module cli_box_table
                 end
             end
         end
-        set cbt_tp_header_raw to []
-        set cbt_tp_text_total to 0
-        if cbt_tp_header is not nothing then
-            if not is_list(cbt_tp_header) then
-                _fail("table header must be a list")
-            end
-            if length(cbt_tp_header) > CBT_MAX_COLUMNS then
-                _fail("table header must not exceed " + to_text(CBT_MAX_COLUMNS) + " columns")
-            end
-            for each cbt_tp_head in cbt_tp_header
-                set cbt_tp_head_text to _cell_text(cbt_tp_head, "header cell")
-                set cbt_tp_text_total to cbt_tp_text_total + length(cbt_tp_head_text)
-                if cbt_tp_text_total > CBT_MAX_TABLE_TEXT then
-                    _fail("table text must not exceed " + to_text(CBT_MAX_TABLE_TEXT) + " characters")
-                end
-                set cbt_tp_header_raw to push(cbt_tp_header_raw, cbt_tp_head_text)
-            end
+        if cbt_tp_header is nothing then
+            give back {header: [], header_from_field: no, all_headers: cbt_tp_all_headers, rows: cbt_tp_source, extra_rows: cbt_tp_extra_rows}
         end
-        set cbt_tp_rows_raw to []
-        set cbt_tp_cell_count to 0
-        for each cbt_tp_row in cbt_tp_source
-            if not is_list(cbt_tp_row) then
-                _fail("each table row must be a list of cells")
-            end
-            if length(cbt_tp_row) > CBT_MAX_COLUMNS then
-                _fail("table row must not exceed " + to_text(CBT_MAX_COLUMNS) + " columns")
-            end
-            set cbt_tp_cells to []
-            for each cbt_tp_cell in cbt_tp_row
-                set cbt_tp_cell_count to cbt_tp_cell_count + 1
-                if cbt_tp_cell_count > CBT_MAX_CELLS then
-                    _fail("table must not exceed " + to_text(CBT_MAX_CELLS) + " cells")
-                end
-                set cbt_tp_cell_text to _cell_text(cbt_tp_cell, "cell")
-                set cbt_tp_text_total to cbt_tp_text_total + length(cbt_tp_cell_text)
-                if cbt_tp_text_total > CBT_MAX_TABLE_TEXT then
-                    _fail("table text must not exceed " + to_text(CBT_MAX_TABLE_TEXT) + " characters")
-                end
-                set cbt_tp_cells to push(cbt_tp_cells, cbt_tp_cell_text)
-            end
-            set cbt_tp_rows_raw to push(cbt_tp_rows_raw, cbt_tp_cells)
-        end
-        set cbt_tp_header_cells to []
-        for each cbt_tp_head_text in cbt_tp_header_raw
-            set cbt_tp_header_cells to push(cbt_tp_header_cells, _validate_text(cbt_tp_head_text, "header cell", policy))
-        end
-        set cbt_tp_rows_cells to []
-        for each cbt_tp_row_raw in cbt_tp_rows_raw
-            set cbt_tp_cells to []
-            for each cbt_tp_cell_text in cbt_tp_row_raw
-                set cbt_tp_cells to push(cbt_tp_cells, _validate_text(cbt_tp_cell_text, "cell", policy))
-            end
-            set cbt_tp_rows_cells to push(cbt_tp_rows_cells, cbt_tp_cells)
-        end
-        give back {header: cbt_tp_header_cells, rows: cbt_tp_rows_cells}
+        give back {header: cbt_tp_header, header_from_field: cbt_tp_header_from_field, all_headers: cbt_tp_all_headers, rows: cbt_tp_source, extra_rows: cbt_tp_extra_rows}
     end
     to _blank_row(widths, style)
-        set cbt_blank_text to style.v
+        set cbt_blank_parts to []
+        set cbt_blank_parts to push(cbt_blank_parts, style.v)
         set cbt_blank_index to 0
         while cbt_blank_index < length(widths)
             if cbt_blank_index > 0 then
-                set cbt_blank_text to cbt_blank_text + style.v
+                set cbt_blank_parts to push(cbt_blank_parts, style.v)
             end
-            set cbt_blank_text to cbt_blank_text + _repeat(" ", widths[cbt_blank_index])
+            set cbt_blank_parts to push(cbt_blank_parts, _repeat(" ", widths[cbt_blank_index]))
             set cbt_blank_index to cbt_blank_index + 1
         end
-        give back cbt_blank_text + style.v
+        set cbt_blank_parts to push(cbt_blank_parts, style.v)
+        give back text.join(cbt_blank_parts, "")
     end
     to _render_row(cells, cell_widths, widths, aligns, padding, style)
-        set cbt_rr_text to style.v
+        set cbt_rr_parts to []
+        set cbt_rr_parts to push(cbt_rr_parts, style.v)
         set cbt_rr_index to 0
         while cbt_rr_index < length(widths)
             if cbt_rr_index > 0 then
-                set cbt_rr_text to cbt_rr_text + style.v
+                set cbt_rr_parts to push(cbt_rr_parts, style.v)
             end
             set cbt_rr_cell to ""
             set cbt_rr_cell_width to 0
@@ -2024,51 +2392,114 @@ module cli_box_table
                 end
             end
             set cbt_rr_padded to _pad_measured(cbt_rr_cell, cbt_rr_cell_width, widths[cbt_rr_index], aligns[cbt_rr_index], " ")
-            set cbt_rr_text to cbt_rr_text + _repeat(" ", padding.left) + cbt_rr_padded + _repeat(" ", padding.right)
+            set cbt_rr_parts to push(cbt_rr_parts, _repeat(" ", padding.left))
+            set cbt_rr_parts to push(cbt_rr_parts, cbt_rr_padded)
+            set cbt_rr_parts to push(cbt_rr_parts, _repeat(" ", padding.right))
             set cbt_rr_index to cbt_rr_index + 1
         end
-        give back cbt_rr_text + style.v
+        set cbt_rr_parts to push(cbt_rr_parts, style.v)
+        give back text.join(cbt_rr_parts, "")
     end
     to render_table(table, options)
         set cbt_tbl_options to _check_option_keys(_options(options), CBT_TABLE_KEYS, "render_table")
         set cbt_tbl_policy to _policy(cbt_tbl_options)
-        set cbt_tbl_style to _style(_field(cbt_tbl_options, "style", _field(cbt_tbl_options, "charset", "single")))
+        set cbt_tbl_style to _style_option(cbt_tbl_options)
         set cbt_tbl_padding to _padding_with(_field(cbt_tbl_options, "padding", nothing), {left: 1, right: 1, top: 0, bottom: 0})
-        set cbt_tbl_parts to _table_parts(table, cbt_tbl_options, cbt_tbl_policy)
-        set cbt_tbl_header to cbt_tbl_parts.header
-        set cbt_tbl_rows to cbt_tbl_parts.rows
-        set cbt_tbl_show_header to _switch(_field(cbt_tbl_options, "show_header", _field(cbt_tbl_options, "include_header", yes)), yes)
-        set cbt_tbl_strict to _switch(_field(cbt_tbl_options, "strict_width", no), no)
-        set cbt_tbl_row_lines to _switch(_field(cbt_tbl_options, "row_separators", _field(cbt_tbl_options, "row_lines", _field(cbt_tbl_options, "separators", no))), no)
-        set cbt_tbl_requested to _field(cbt_tbl_options, "column_widths", _field(cbt_tbl_options, "widths", nothing))
-        set cbt_tbl_requested_widths to []
-        if cbt_tbl_requested is not nothing then
-            if not is_list(cbt_tbl_requested) then
-                _fail("column widths must be a list")
-            end
-            if length(cbt_tbl_requested) > CBT_MAX_COLUMNS then
-                _fail("column widths must not exceed " + to_text(CBT_MAX_COLUMNS) + " entries")
-            end
-            for each cbt_tbl_request in cbt_tbl_requested
-                set cbt_tbl_requested_widths to push(cbt_tbl_requested_widths, _index(cbt_tbl_request, "column width"))
+        set cbt_tbl_parts to _table_parts(table, cbt_tbl_options)
+        set cbt_tbl_header_raw to cbt_tbl_parts.header
+        set cbt_tbl_rows_raw to cbt_tbl_parts.rows
+        // Validate every cell before any width computation so adversarial
+        // escape sequences are rejected in linear time before ANSI stripping.
+        set cbt_tbl_header to []
+        if length(cbt_tbl_header_raw) > 0 then
+            set cbt_tbl_header to _validate_table_header(cbt_tbl_header_raw, cbt_tbl_policy)
+        end
+        for each cbt_tbl_alt_header in cbt_tbl_parts.all_headers
+            if cbt_tbl_alt_header is not cbt_tbl_header_raw then
+                set cbt_tbl_dummy_header to _validate_table_header(cbt_tbl_alt_header, cbt_tbl_policy)
             end
         end
+        set cbt_tbl_rows to _validate_table_rows(cbt_tbl_rows_raw, cbt_tbl_policy)
+        for each cbt_tbl_extra_rows in cbt_tbl_parts.extra_rows
+            set cbt_tbl_dummy_rows to _validate_table_rows(cbt_tbl_extra_rows, cbt_tbl_policy)
+        end
+        set cbt_tbl_show_header to _first_option(cbt_tbl_options, ["show_header", "include_header"], yes)
+        set cbt_tbl_strict to _switch(_field(cbt_tbl_options, "strict_width", no), no)
+        set cbt_tbl_row_lines to _first_option(cbt_tbl_options, ["row_separators", "row_lines", "separators"], no)
+        set cbt_tbl_requested_widths to _table_requested_widths(cbt_tbl_options)
         set cbt_tbl_header_shown to no
-        if cbt_tbl_show_header and length(cbt_tbl_header) > 0 then
+        if cbt_tbl_show_header and length(cbt_tbl_header_raw) > 0 then
             set cbt_tbl_header_shown to yes
         end
         set cbt_tbl_columns to 0
         if cbt_tbl_header_shown then
-            set cbt_tbl_columns to length(cbt_tbl_header)
+            set cbt_tbl_columns to length(cbt_tbl_header_raw)
         end
-        for each cbt_tbl_scan in cbt_tbl_rows
+        for each cbt_tbl_scan in cbt_tbl_rows_raw
             if length(cbt_tbl_scan) > cbt_tbl_columns then
                 set cbt_tbl_columns to length(cbt_tbl_scan)
             end
         end
-        set cbt_tbl_aligns to _aligns(_field(cbt_tbl_options, "aligns", _field(cbt_tbl_options, "align", _field(cbt_tbl_options, "column_aligns", nothing))), cbt_tbl_columns, "left")
+        set cbt_tbl_aligns to _aligns_option(cbt_tbl_options, cbt_tbl_columns, "left")
         set cbt_tbl_header_aligns to _aligns(_field(cbt_tbl_options, "header_align", nothing), cbt_tbl_columns, "left")
+        set cbt_tbl_line_count to 2 + length(cbt_tbl_rows_raw) * (cbt_tbl_padding.top + cbt_tbl_padding.bottom + 1)
+        if cbt_tbl_header_shown then
+            set cbt_tbl_line_count to cbt_tbl_line_count + cbt_tbl_padding.top + cbt_tbl_padding.bottom + 1
+            if length(cbt_tbl_rows_raw) > 0 then
+                set cbt_tbl_line_count to cbt_tbl_line_count + 1
+            end
+        end
+        if cbt_tbl_row_lines and length(cbt_tbl_rows_raw) > 1 then
+            set cbt_tbl_line_count to cbt_tbl_line_count + length(cbt_tbl_rows_raw) - 1
+        end
+        set cbt_tbl_header_widths to []
+        if cbt_tbl_header_shown then
+            for each cbt_tbl_head_cell in cbt_tbl_header
+                set cbt_tbl_header_widths to push(cbt_tbl_header_widths, _display_width(cbt_tbl_head_cell))
+            end
+        end
+        set cbt_tbl_row_widths to []
+        for each cbt_tbl_width_row in cbt_tbl_rows
+            set cbt_tbl_width_row_values to []
+            for each cbt_tbl_width_cell in cbt_tbl_width_row
+                set cbt_tbl_width_row_values to push(cbt_tbl_width_row_values, _display_width(cbt_tbl_width_cell))
+            end
+            set cbt_tbl_row_widths to push(cbt_tbl_row_widths, cbt_tbl_width_row_values)
+        end
+        set cbt_tbl_floor_width to 1
+        set cbt_tbl_floor_col to 0
+        set cbt_tbl_widths to []
+        while cbt_tbl_floor_col < cbt_tbl_columns
+            set cbt_tbl_natural to 0
+            if cbt_tbl_header_shown and cbt_tbl_floor_col < length(cbt_tbl_header_widths) then
+                set cbt_tbl_natural to cbt_tbl_header_widths[cbt_tbl_floor_col]
+            end
+            for each cbt_tbl_scan_widths in cbt_tbl_row_widths
+                if cbt_tbl_floor_col < length(cbt_tbl_scan_widths) then
+                    if cbt_tbl_scan_widths[cbt_tbl_floor_col] > cbt_tbl_natural then
+                        set cbt_tbl_natural to cbt_tbl_scan_widths[cbt_tbl_floor_col]
+                    end
+                end
+            end
+            set cbt_tbl_widths to push(cbt_tbl_widths, cbt_tbl_natural)
+            set cbt_tbl_floor_inner to cbt_tbl_natural
+            if cbt_tbl_floor_col < length(cbt_tbl_requested_widths) then
+                set cbt_tbl_floor_inner to cbt_tbl_requested_widths[cbt_tbl_floor_col]
+            end
+            set cbt_tbl_floor_width to cbt_tbl_floor_width + cbt_tbl_floor_inner + cbt_tbl_padding.left + cbt_tbl_padding.right + 1
+            set cbt_tbl_floor_col to cbt_tbl_floor_col + 1
+        end
+        _check_output_budget(cbt_tbl_line_count * cbt_tbl_floor_width, cbt_tbl_line_count)
         if cbt_tbl_columns is 0 then
+            if length(cbt_tbl_header_raw) > 0 then
+                set cbt_tbl_dummy_zero_header to _validate_table_header(cbt_tbl_header_raw, cbt_tbl_policy)
+            end
+            for each cbt_tbl_zero_header in cbt_tbl_parts.all_headers
+                set cbt_tbl_dummy_header to _validate_table_header(cbt_tbl_zero_header, cbt_tbl_policy)
+            end
+            for each cbt_tbl_zero_rows in cbt_tbl_parts.extra_rows
+                set cbt_tbl_dummy_rows to _validate_table_rows(cbt_tbl_zero_rows, cbt_tbl_policy)
+            end
             give back ""
         end
         if cbt_tbl_strict then
@@ -2089,71 +2520,26 @@ module cli_box_table
         if cbt_tbl_header_shown is no and length(cbt_tbl_rows) is 0 then
             give back ""
         end
-        set cbt_tbl_header_widths to []
-        if cbt_tbl_header_shown then
-            for each cbt_tbl_head_cell in cbt_tbl_header
-                set cbt_tbl_header_widths to push(cbt_tbl_header_widths, _display_width(cbt_tbl_head_cell))
-            end
-        end
-        set cbt_tbl_row_widths to []
-        for each cbt_tbl_width_row in cbt_tbl_rows
-            set cbt_tbl_width_row_values to []
-            for each cbt_tbl_width_cell in cbt_tbl_width_row
-                set cbt_tbl_width_row_values to push(cbt_tbl_width_row_values, _display_width(cbt_tbl_width_cell))
-            end
-            set cbt_tbl_row_widths to push(cbt_tbl_row_widths, cbt_tbl_width_row_values)
-        end
-        set cbt_tbl_widths to []
+        set cbt_tbl_final_widths to []
+        set cbt_tbl_inner_widths to []
+        set cbt_tbl_line_width to 1
         set cbt_tbl_col to 0
         while cbt_tbl_col < cbt_tbl_columns
-            set cbt_tbl_natural to 0
-            if cbt_tbl_header_shown and cbt_tbl_col < length(cbt_tbl_header_widths) then
-                set cbt_tbl_natural to cbt_tbl_header_widths[cbt_tbl_col]
-            end
-            set cbt_tbl_row_cursor to 0
-            while cbt_tbl_row_cursor < length(cbt_tbl_rows)
-                set cbt_tbl_scan_widths to cbt_tbl_row_widths[cbt_tbl_row_cursor]
-                if cbt_tbl_col < length(cbt_tbl_scan_widths) then
-                    if cbt_tbl_scan_widths[cbt_tbl_col] > cbt_tbl_natural then
-                        set cbt_tbl_natural to cbt_tbl_scan_widths[cbt_tbl_col]
-                    end
-                end
-                set cbt_tbl_row_cursor to cbt_tbl_row_cursor + 1
-            end
-            set cbt_tbl_widths to push(cbt_tbl_widths, cbt_tbl_natural)
-            set cbt_tbl_col to cbt_tbl_col + 1
-        end
-        set cbt_tbl_col to 0
-        while cbt_tbl_col < cbt_tbl_columns
+            set cbt_tbl_final_width to cbt_tbl_widths[cbt_tbl_col]
             if cbt_tbl_col < length(cbt_tbl_requested_widths) then
                 set cbt_tbl_width to cbt_tbl_requested_widths[cbt_tbl_col]
                 if cbt_tbl_width < cbt_tbl_widths[cbt_tbl_col] then
                     _fail("column width " + to_text(cbt_tbl_width) + " is smaller than the content width " + to_text(cbt_tbl_widths[cbt_tbl_col]))
                 end
-                set cbt_tbl_widths to _list_replace(cbt_tbl_widths, cbt_tbl_col, cbt_tbl_width)
+                set cbt_tbl_final_width to cbt_tbl_width
             end
-            set cbt_tbl_col to cbt_tbl_col + 1
-        end
-        set cbt_tbl_inner_widths to []
-        set cbt_tbl_line_width to 1
-        set cbt_tbl_col to 0
-        while cbt_tbl_col < cbt_tbl_columns
-            set cbt_tbl_inner_col to cbt_tbl_widths[cbt_tbl_col] + cbt_tbl_padding.left + cbt_tbl_padding.right
+            set cbt_tbl_final_widths to push(cbt_tbl_final_widths, cbt_tbl_final_width)
+            set cbt_tbl_inner_col to cbt_tbl_final_width + cbt_tbl_padding.left + cbt_tbl_padding.right
             set cbt_tbl_inner_widths to push(cbt_tbl_inner_widths, cbt_tbl_inner_col)
             set cbt_tbl_line_width to cbt_tbl_line_width + cbt_tbl_inner_col + 1
             set cbt_tbl_col to cbt_tbl_col + 1
         end
-        set cbt_tbl_line_count to 2 + length(cbt_tbl_rows) * (cbt_tbl_padding.top + cbt_tbl_padding.bottom + 1)
-        if cbt_tbl_header_shown then
-            set cbt_tbl_line_count to cbt_tbl_line_count + cbt_tbl_padding.top + cbt_tbl_padding.bottom + 1
-            if length(cbt_tbl_rows) > 0 then
-                set cbt_tbl_line_count to cbt_tbl_line_count + 1
-            end
-        end
-        if cbt_tbl_row_lines and length(cbt_tbl_rows) > 1 then
-            set cbt_tbl_line_count to cbt_tbl_line_count + length(cbt_tbl_rows) - 1
-        end
-        _check_output_budget(cbt_tbl_line_count * cbt_tbl_line_width, cbt_tbl_line_count)
+        set cbt_tbl_widths to cbt_tbl_final_widths
         set cbt_tbl_out to []
         set cbt_tbl_out to push(cbt_tbl_out, _rule(cbt_tbl_inner_widths, cbt_tbl_style, "top"))
         if cbt_tbl_header_shown then

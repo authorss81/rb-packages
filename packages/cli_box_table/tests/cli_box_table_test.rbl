@@ -179,250 +179,90 @@ end
 
 test "render_table rejects invalid table shapes and cells"
     import cli_box_table as B
-    set caught to no
-    try
-        B.render_table("not a table")
-    catch problem
-        set caught to yes
+    to cbt_rt_message(action)
+        set cbt_rt_text to ""
+        try
+            action()
+        catch error of Runtime failure
+            set cbt_rt_text to failure.message
+        end
+        give back cbt_rt_text
     end
-    expect caught to be yes
 
-    set caught to no
-    try
-        B.render_table({headers: ["A"]})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_table([["A"], "not a row"])
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_table([["A"], [["nested"]]])
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_table([["A"]], {headers: "nope"})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_table([["A"], ["b"]], {strict_width: yes, headers: ["A", "B"]})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table("not a table") end), "cli_box_table: table must be a list of rows or a record with rows") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table({headers: ["A"]}) end), "cli_box_table: table record needs a rows or data field") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"], "not a row"]) end), "cli_box_table: each table row must be a list of cells") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"], [["nested"]]]) end), "cli_box_table: cell must be text, a number, yes/no, or nothing") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"]], {headers: "nope"}) end), "cli_box_table: table header must be a list") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"], ["b"]], {strict_width: yes, headers: ["A", "B"]}) end), "cli_box_table: row width 1 does not match header width 2") to be yes
 end
 
 test "render_table rejects invalid options"
     import cli_box_table as B
-    set caught to no
-    try
-        B.render_table([["A"]], {padding: -1})
-    catch problem
-        set caught to yes
+    to cbt_rt_message(action)
+        set cbt_rt_text to ""
+        try
+            action()
+        catch error of Runtime failure
+            set cbt_rt_text to failure.message
+        end
+        give back cbt_rt_text
     end
-    expect caught to be yes
 
-    set caught to no
-    try
-        B.render_table([["A"]], {padding: 1.5})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_table([["A"]], {align: "sideways"})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_table([["A"]], {style: "fancy"})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_table([["A"]], {column_widths: [-1]})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_table([["long"]], {has_header: no, column_widths: [2]})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_table([["A"]], {column_widths: 3})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"]], {padding: -1}) end), "cli_box_table: padding must not be negative") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"]], {padding: 1.5}) end), "cli_box_table: padding must be a whole number") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"]], {align: "sideways"}) end), "cli_box_table: unknown alignment 'sideways'") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"]], {style: "fancy"}) end), "cli_box_table: unknown style 'fancy'") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"]], {column_widths: [-1]}) end), "cli_box_table: column width must not be negative") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["long"]], {has_header: no, column_widths: [2]}) end), "cli_box_table: column width 2 is smaller than the content width 4") to be yes
+    expect contains(cbt_rt_message(to() give back B.render_table([["A"]], {column_widths: 3}) end), "cli_box_table: column widths must be a list") to be yes
 end
 
 test "render_box rejects invalid content and options"
     import cli_box_table as B
+    to cbt_rb_message(action)
+        set cbt_rb_text to ""
+        try
+            action()
+        catch error of Runtime failure
+            set cbt_rb_text to failure.message
+        end
+        give back cbt_rb_text
+    end
+
     expect B.render_box(42) to be "┌──┐\n│42│\n└──┘"
-
-    set caught to no
-    try
-        B.render_box([["nested"]])
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_box("x", {width: 0})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_box("x", {width: 1.5})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_box("x", {align: "sideways"})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_box("x", {fill: ".."})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
+    expect contains(cbt_rb_message(to() give back B.render_box([["nested"]]) end), "cli_box_table: box line must be text, a number, yes/no, or nothing") to be yes
+    expect contains(cbt_rb_message(to() give back B.render_box("x", {width: 0}) end), "cli_box_table: box width 0 is smaller than the content width 1") to be yes
+    expect contains(cbt_rb_message(to() give back B.render_box("x", {width: 1.5}) end), "cli_box_table: box width must be a whole number") to be yes
+    expect contains(cbt_rb_message(to() give back B.render_box("x", {align: "sideways"}) end), "cli_box_table: unknown alignment 'sideways'") to be yes
+    expect contains(cbt_rb_message(to() give back B.render_box("x", {fill: ".."}) end), "cli_box_table: fill must be exactly one character") to be yes
     expect B.render_box("x", {title: "too wide"}) to be "┌ too wide ┐\n│x         │\n└──────────┘"
-
-    set caught to no
-    try
-        B.render_box("x", {width: 1, title: "too wide"})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.render_box("x", {title: "bad\nline"})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
+    expect contains(cbt_rb_message(to() give back B.render_box("x", {width: 1, title: "too wide"}) end), "cli_box_table: title is wider than the box") to be yes
+    expect contains(cbt_rb_message(to() give back B.render_box("x", {title: "bad\nline"}) end), "cli_box_table: title must not contain line breaks or control characters") to be yes
 end
 
 test "pad_cell, align_right and divider reject invalid arguments"
     import cli_box_table as B
-    set caught to no
-    try
-        B.pad_cell("x", -1)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
 
-    set caught to no
-    try
-        B.pad_cell("x", 2, "middle-ish")
-    catch problem
-        set caught to yes
+    to cbt_rb_bad(action)
+        set cbt_rb_text to ""
+        try
+            action()
+        catch error of Runtime failure
+            set cbt_rb_text to failure.message
+        end
+        give back cbt_rb_text
     end
-    expect caught to be yes
 
-    set caught to no
-    try
-        B.pad_cell([], 2)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.align_right("x", 2, "ab")
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.divider(-1)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.divider(1.5)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.divider([2, -1])
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.divider([1], {position: "diagonal"})
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
-
-    set caught to no
-    try
-        B.divider("x")
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
+    expect contains(cbt_rb_bad(to() give back B.pad_cell("x", -1) end), "cli_box_table: width must not be negative") to be yes
+    expect contains(cbt_rb_bad(to() give back B.pad_cell("x", 2, "middle-ish") end), "cli_box_table: unknown alignment 'middle-ish'") to be yes
+    expect contains(cbt_rb_bad(to() give back B.pad_cell([], 2) end), "cli_box_table: cell must be text, a number, yes/no, or nothing") to be yes
+    expect contains(cbt_rb_bad(to() give back B.align_right("x", 2, "ab") end), "cli_box_table: fill must be exactly one character") to be yes
+    expect contains(cbt_rb_bad(to() give back B.divider(-1) end), "cli_box_table: divider width must not be negative") to be yes
+    expect contains(cbt_rb_bad(to() give back B.divider(1.5) end), "cli_box_table: divider width must be a whole number") to be yes
+    expect contains(cbt_rb_bad(to() give back B.divider([2, -1]) end), "cli_box_table: divider column width must not be negative") to be yes
+    expect contains(cbt_rb_bad(to() give back B.divider([1], {position: "diagonal"}) end), "cli_box_table: unknown divider position 'diagonal'") to be yes
+    expect contains(cbt_rb_bad(to() give back B.divider("x") end), "cli_box_table: divider width must be a number or a list of column widths") to be yes
 end
 
 test "pad_cell measures ANSI, emoji and zero-width sequences by visible columns"
@@ -438,15 +278,15 @@ test "pad_cell measures ANSI, emoji and zero-width sequences by visible columns"
     set caught to no
     try
         B.pad_cell("a\u200eb", 3)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
     set caught to no
     try
         B.pad_cell("a\ufeffb", 3)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -462,40 +302,40 @@ test "render_table rejects control characters and line breaks in cells"
     set caught to no
     try
         B.render_table([["A\nB"]])
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_table([["A\rB"]])
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_table([["A"], ["x\ty"]])
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_table([["A"], ["x\u0008y"]])
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_table([["A\tB"]])
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -506,24 +346,24 @@ test "render_box rejects control characters but still allows line breaks"
     set caught to no
     try
         B.render_box("a\tb")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_box("a\u0008b")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_box("x", {title: "a\tb"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -533,56 +373,56 @@ test "empty tables and dividers still validate their options"
     set caught to no
     try
         B.render_table([], {align: "sideways"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_table([], {header_align: ["sideways"]})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_table([], {strict_width: "maybe"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_table([], {row_separators: "maybe"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_table([], {column_widths: [-1]})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_table([], {column_widths: 3})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.divider([], {position: "diagonal"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
@@ -613,21 +453,19 @@ test "render_table supports data records, charset aliases and rejects record cel
     expect B.render_table({headers: ["A", "B"], data: [["x", "y"]]}) to be "┌───┬───┐\n│ A │ B │\n├───┼───┤\n│ x │ y │\n└───┴───┘"
     expect B.render_box("hi", {charset: "double"}) to be "╔══╗\n║hi║\n╚══╝"
     expect B.render_table([["A"], ["x"]], {has_header: no, charset: "ascii"}) to be "+---+\n| A |\n| x |\n+---+"
-    set caught to no
-    try
-        B.render_table([["A"], [{x: 1}]])
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
 
-    set caught to no
-    try
-        B.render_box([{x: 1}])
-    catch problem
-        set caught to yes
+    to cbt_rb_bad(action)
+        set cbt_rb_text to ""
+        try
+            action()
+        catch error of Runtime failure
+            set cbt_rb_text to failure.message
+        end
+        give back cbt_rb_text
     end
-    expect caught to be yes
+
+    expect contains(cbt_rb_bad(to() give back B.render_table([["A"], [{x: 1}]]) end), "cli_box_table: cell must be text, a number, yes/no, or nothing") to be yes
+    expect contains(cbt_rb_bad(to() give back B.render_box([{x: 1}]) end), "cli_box_table: box line must be text, a number, yes/no, or nothing") to be yes
 end
 
 test "custom styles reject characters that are not one visible column"
@@ -635,110 +473,78 @@ test "custom styles reject characters that are not one visible column"
     set caught to no
     try
         B.render_box("x", {style: {h: "ab"}})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_box("x", {style: {h: "世界"}})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 
     set caught to no
     try
         B.render_box("x", {style: {h: 1}})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to contains(failure.message, "cli_box_table:")
     end
     expect caught to be yes
 end
 
 test "render_table rejects escape sequences that carry control characters"
     import cli_box_table as B
-    to cbt_test_rejected(action)
+    to cbt_test_message(action)
+        set cbt_test_text to ""
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            set cbt_test_text to failure.message
         end
-        give back no
+        give back cbt_test_text
     end
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["a\u001b\nb"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["a\u001b\tb"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["a\u001b\u0007b"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["\u001b]0;x\ny\u0007"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["\u001b]0;x\ty\u0007"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["\u001b]8;;https://x\ny\u0007"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["\u001b[2Jx"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["\u001b[10Ax"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["\u001b[?25lx"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["a\u001bb"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["a\u001b[31"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["\u009b2Jx"]])
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_table([["A"], ["\u001bPdata\u001b\\"]])
-    end) to be yes
+    for each bad in ["a\u001b\nb", "a\u001b\tb", "a\u001b\u0007b", "a\u001bb", "\u001bPdata\u001b\\"]
+        set message to cbt_test_message(to() give back B.render_table([["A"], [bad]]) end)
+        expect contains(message, "cli_box_table: cell contains an unsupported escape sequence") to be yes
+    end
+    for each bad in ["\u001b]0;x\ny\u0007", "\u001b]0;x\ty\u0007", "\u001b]8;;https://x\ny\u0007"]
+        set message to cbt_test_message(to() give back B.render_table([["A"], [bad]]) end)
+        expect contains(message, "cli_box_table: cell contains a malformed or unsafe OSC-8 sequence") to be yes
+    end
+    for each bad in ["\u001b[2Jx", "\u001b[10Ax", "\u001b[?25lx", "a\u001b[31"]
+        set message to cbt_test_message(to() give back B.render_table([["A"], [bad]]) end)
+        expect contains(message, "cli_box_table: cell contains a malformed or deceptive SGR sequence") to be yes
+    end
+    set c1_message to cbt_test_message(to() give back B.render_table([["A"], ["\u009b2Jx"]]) end)
+    expect contains(c1_message, "cli_box_table: cell contains a malformed or deceptive C1 SGR sequence") to be yes
 end
 
 test "render_box rejects escape sequences that carry control characters"
     import cli_box_table as B
-    to cbt_test_rejected(action)
+    to cbt_test_message(action)
+        set cbt_test_text to ""
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            set cbt_test_text to failure.message
         end
-        give back no
+        give back cbt_test_text
     end
-    expect cbt_test_rejected(to()
-        give back B.render_box("x", {width: 8, title: "a\u001b\nb"})
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_box("x", {title: "a\u001b\tb"})
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_box("x", {title: "\u001b]0;x\ny\u0007"})
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_box("x", {title: "\u001b[2Jt"})
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_box("x", {title: "a\u001bb"})
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_box("x", {title: "a\u001b[31"})
-    end) to be yes
-    expect cbt_test_rejected(to()
-        give back B.render_box("\u001b]0;x\ny\u0007")
-    end) to be yes
+    for each bad in ["a\u001b\nb", "a\u001b\tb", "a\u001bb"]
+        set message to cbt_test_message(to() give back B.render_box("x", {width: 8, title: bad}) end)
+        expect contains(message, "cli_box_table: title contains an unsupported escape sequence") to be yes
+    end
+    set osc_message to cbt_test_message(to() give back B.render_box("x", {title: "\u001b]0;x\ny\u0007"}) end)
+    expect contains(osc_message, "cli_box_table: title contains a malformed or unsafe OSC-8 sequence") to be yes
+    for each bad in ["\u001b[2Jt", "a\u001b[31"]
+        set message to cbt_test_message(to() give back B.render_box("x", {title: bad}) end)
+        expect contains(message, "cli_box_table: title contains a malformed or deceptive SGR sequence") to be yes
+    end
+    set body_message to cbt_test_message(to() give back B.render_box("\u001b]0;x\ny\u0007") end)
+    expect contains(body_message, "cli_box_table: box line contains a malformed or unsafe OSC-8 sequence") to be yes
 end
 
 test "pad_cell recognises complete East Asian wide and emoji ranges"
@@ -756,8 +562,8 @@ test "line and paragraph separators are rejected in cells and titles"
     to cbt_test_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end

@@ -36,8 +36,8 @@ test "slice3 edge: row separator aliases and divider position precedence"
     set rejected to no
     try
         B.divider([2], {where: "sideways"})
-    catch problem
-        set rejected to yes
+    catch error of Runtime failure
+        set rejected to contains(failure.message, "cli_box_table:")
     end
     expect rejected to be yes
 end

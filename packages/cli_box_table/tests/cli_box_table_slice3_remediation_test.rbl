@@ -20,8 +20,8 @@ test "remediation: malformed ansi and control payloads are rejected"
     to rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -40,8 +40,8 @@ test "remediation: divider and width edge cases are validated"
     to rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -63,8 +63,8 @@ test "remediation: table option shapes and defaults remain deterministic"
     to rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -87,8 +87,8 @@ test "remediation: box option shapes and title/width constraints"
     to rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end

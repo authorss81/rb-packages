@@ -12,8 +12,8 @@ test "edge: pad_cell rejects raw controls and malformed escape sequences"
     to cbt_e_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -43,8 +43,8 @@ test "edge: numeric dividers validate the position option"
     to cbt_e_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -66,8 +66,8 @@ test "edge: option containers accept style names and nothing but reject other sh
     to cbt_e_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -91,13 +91,23 @@ test "edge: table record fields resolve with documented precedence"
     to cbt_e_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
 
-    expect B.render_table({rows: [["x"]], data: [["y"]]}) to be "┌───┐\n│ x │\n└───┘"
+    to cbt_e_message(action)
+        set cbt_e_text to ""
+        try
+            action()
+        catch error of Runtime failure
+            set cbt_e_text to failure.message
+        end
+        give back cbt_e_text
+    end
+
+    expect contains(cbt_e_message(to() give back B.render_table({rows: [["x"]], data: [["y"]]}) end), "cli_box_table: table record must not combine rows and data") to be yes
     expect B.render_table({headers: ["A"], header: ["B"], rows: [["x"]]}) to be "┌───┐\n│ A │\n├───┤\n│ x │\n└───┘"
     expect B.render_table({headers: ["A"], rows: [["x"]]}, {headers: ["Z"], header: ["Y"]}) to be "┌───┐\n│ Z │\n├───┤\n│ x │\n└───┘"
     expect B.render_table({headers: ["A"], rows: [["x"]]}, {header: ["Y"]}) to be "┌───┐\n│ Y │\n├───┤\n│ x │\n└───┘"
@@ -136,9 +146,21 @@ test "edge: padding shorthand precedence is x, horizontal, then explicit sides"
     expect B.render_box("x", {padding: {x: 1, horizontal: 3}}) to be "┌───────┐\n│   x   │\n└───────┘"
     expect B.render_box("x", {padding: {horizontal: 3, left: 0}}) to be "┌────┐\n│x   │\n└────┘"
     expect B.render_box("x", {padding: {y: 1, vertical: 2, top: 0}}) to be "┌─┐\n│x│\n│ │\n│ │\n└─┘"
-    expect B.render_box("x", {padding: {unknown: 5}}) to be "┌─┐\n│x│\n└─┘"
+    set pad_unknown to ""
+    try
+        B.render_box("x", {padding: {unknown: 5}})
+    catch error of Runtime failure
+        set pad_unknown to failure.message
+    end
+    expect contains(pad_unknown, "cli_box_table: unknown padding field 'unknown'") to be yes
     expect B.render_box("x", {padding: [0]}) to be "┌─┐\n│x│\n└─┘"
-    expect B.render_table([["A"]], {has_header: no, padding: {unknown: 5}}) to be "┌───┐\n│ A │\n└───┘"
+    set table_pad_unknown to ""
+    try
+        B.render_table([["A"]], {has_header: no, padding: {unknown: 5}})
+    catch error of Runtime failure
+        set table_pad_unknown to failure.message
+    end
+    expect contains(table_pad_unknown, "cli_box_table: unknown padding field 'unknown'") to be yes
     expect B.render_table([["A"]], {has_header: no, padding: []}) to be "┌─┐\n│A│\n└─┘"
     expect B.render_table([["A"]], {has_header: no, padding: {x: 0}}) to be "┌─┐\n│A│\n└─┘"
 end
@@ -149,8 +171,8 @@ test "edge: extra column widths and alignments are validated, unused entries ign
     to cbt_e_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -181,8 +203,8 @@ test "edge: ANSI and OSC-8 text is measured by visible width on every surface"
     to cbt_e_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -204,8 +226,8 @@ test "edge: scalar titles, headers and cells convert deterministically"
     to cbt_e_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
@@ -237,8 +259,8 @@ test "edge: boolean option aliases reject numbers, lists and records"
     to cbt_e_rejected(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
         end
         give back no
     end
