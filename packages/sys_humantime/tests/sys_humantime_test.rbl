@@ -729,7 +729,47 @@ test "near-maximum nanosecond values round-trip through every exported API"
     expect text.contains(message, "sys_humantime:") to be yes
     expect text.contains(message, "numeric seconds") to be yes
     set message to ht_error_message(to ()
+        H.format_secs(max_minus_one_formatted)
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "sys_humantime:") to be yes
+    expect text.contains(message, "numeric seconds") to be yes
+    set message to ht_error_message(to ()
+        H.format_secs("9007199.25474099")
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "sys_humantime:") to be yes
+    expect text.contains(message, "numeric seconds") to be yes
+    set message to ht_error_message(to ()
+        H.format_secs("14w 6d 5h 59m 59s 254ms 740us 990ns")
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "sys_humantime:") to be yes
+    expect text.contains(message, "numeric seconds") to be yes
+    set message to ht_error_message(to ()
+        H.format_secs(9007199.254740992)
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "sys_humantime:") to be yes
+    set message to ht_error_message(to ()
+        H.parse_secs(9007199.254740992)
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "sys_humantime:") to be yes
+    set message to ht_error_message(to ()
         H.parse_secs("9007199.254740991")
+    end)
+    expect message is nothing to be yes
+    set message to ht_error_message(to ()
+        H.parse_secs(9007199.254740991)
+    end)
+    expect message is nothing to be yes
+    set message to ht_error_message(to ()
+        H.format_secs(9007199.254740991)
+    end)
+    expect message is nothing to be yes
+    set message to ht_error_message(to ()
+        H.format_secs("14w 6d 5h 59m 59s 254ms 740us 991ns")
     end)
     expect message is nothing to be yes
 end
@@ -1044,7 +1084,13 @@ test "deterministic full-range round-trip and valid/mixed grammar fuzz"
         expect H.parse_duration(formatted) to be nanos
         expect H.duration_nanos(formatted) to be nanos
         expect H.format_duration(H.parse_duration(formatted)) to be formatted
-        expect H.format_secs(formatted) to be formatted
+        try
+            expect H.format_secs(formatted) to be formatted
+        catch error of Runtime
+            set format_secs_message to to_text(error.message)
+            expect text.contains(format_secs_message, "sys_humantime:") to be yes
+            expect text.contains(format_secs_message, "numeric seconds") to be yes
+        end
         // Seconds-form conversion must either preserve the exact nanosecond
         // count or reject with a typed representability error (never drift).
         try
@@ -1182,7 +1228,8 @@ test "deterministic full-range round-trip and valid/mixed grammar fuzz"
     for each valid_text in explicit_valid
         expect H.parse_duration(valid_text) >= 0 to be yes
     end
-    expect parsed_ok_count >= 0 to be yes
+    expect parsed_ok_count >= 1 to be yes
+    expect parsed_ok_count < 160 to be yes
     // Explicit malformed samples still reject with only typed errors.
     set malformed to ["", " ", "+", "1x", ".", "..", "1..2s", "1.s", ".s", "1e3s", "1h-2m", "1h--2m", "1_000s", "1 x", "1s!"]
     for each bad in malformed
@@ -1337,6 +1384,38 @@ test "hyphenated units are normalized and malformed hyphen units keep unknown-un
         expect text.contains(message, "unknown duration unit") to be yes
         expect text.contains(message, "negative durations") to be no
     end
+    // Leading, repeated, trailing and symbol-merging hyphens must never be
+    // absorbed into a unit token or reinterpreted as a different unit.
+    for each adversarial in ["1-s", "1--s", "1--days", "1---seconds", "1n--sec", "1-seconds", "1d-ays", "1m-s", "1s-ms", "1sec-s", "1h-rs", "1micro--seconds"]
+        for each function_call in [
+            to ()
+                H.parse_duration(adversarial)
+            end,
+            to ()
+                H.parse_secs(adversarial)
+            end,
+            to ()
+                H.format_secs(adversarial)
+            end,
+            to ()
+                H.duration_nanos(adversarial)
+            end
+        ]
+            set message to ht_error_message(function_call)
+            expect message is not nothing to be yes
+            expect text.contains(message, "sys_humantime:") to be yes
+            expect length(message) < 160 to be yes
+            expect text.contains(message, "negative durations") to be no
+        end
+    end
+    set merged_message to ht_error_message(to ()
+        H.parse_duration("1m-s")
+    end)
+    expect text.contains(merged_message, "unknown duration unit") to be yes
+    expect ht_error_message(to ()
+        H.parse_duration("1n-sec")
+    end) is nothing to be yes
+    expect H.parse_duration("1n-sec") to be 1
     for each negative in ["-1s", "1h -30m", "1h-30m", "1h--30m", "--1s", "-", "- 1s"]
         set message to ht_error_message(to ()
             H.parse_duration(negative)

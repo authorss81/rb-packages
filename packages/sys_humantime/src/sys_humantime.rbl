@@ -397,6 +397,72 @@ module sys_humantime
         set ht_pls_nanos to _ht_plain_seconds_to_nanos(source)
         give back _ht_nanos_to_seconds_exact(ht_pls_nanos)
     end
+    to _ht_unit_base(name)
+        if name is "ns" or name is "nsec" or name is "nsecs" or name is "nanosecond" or name is "nanoseconds" then
+            give back {base: 1, exp: 0}
+        end
+        if name is "us" or name is "µs" or name is "μs" or name is "usec" or name is "usecs" or name is "microsecond" or name is "microseconds" then
+            give back {base: 1, exp: 3}
+        end
+        if name is "ms" or name is "msec" or name is "msecs" or name is "millisecond" or name is "milliseconds" then
+            give back {base: 1, exp: 6}
+        end
+        if name is "s" or name is "sec" or name is "secs" or name is "second" or name is "seconds" then
+            give back {base: 1, exp: 9}
+        end
+        if name is "m" or name is "min" or name is "mins" or name is "minute" or name is "minutes" then
+            give back {base: 60, exp: 9}
+        end
+        if name is "h" or name is "hr" or name is "hrs" or name is "hour" or name is "hours" then
+            give back {base: 3600, exp: 9}
+        end
+        if name is "d" or name is "day" or name is "days" then
+            give back {base: 86400, exp: 9}
+        end
+        if name is "w" or name is "wk" or name is "wks" or name is "week" or name is "weeks" then
+            give back {base: 604800, exp: 9}
+        end
+        give back nothing
+    end
+    to _ht_unit_hyphen_alias(name)
+        if not is_text(name) then
+            give back nothing
+        end
+        if name is "n-s" then
+            give back "ns"
+        end
+        if name is "n-sec" then
+            give back "nsec"
+        end
+        if name is "n-secs" then
+            give back "nsecs"
+        end
+        if name is "m-sec" then
+            give back "msec"
+        end
+        if name is "m-secs" then
+            give back "msecs"
+        end
+        if name is "micro-second" then
+            give back "microsecond"
+        end
+        if name is "micro-seconds" then
+            give back "microseconds"
+        end
+        if name is "milli-second" then
+            give back "millisecond"
+        end
+        if name is "milli-seconds" then
+            give back "milliseconds"
+        end
+        if name is "nano-second" then
+            give back "nanosecond"
+        end
+        if name is "nano-seconds" then
+            give back "nanoseconds"
+        end
+        give back nothing
+    end
     to _ht_unit_parts(unit)
         if not is_text(unit) then
             _ht_fail("duration unit must be text")
@@ -409,34 +475,25 @@ module sys_humantime
         set ht_up_name to _ht_ascii_lower(_ht_ascii_trim(unit))
         set ht_up_name to text.replace(ht_up_name, " ", "")
         set ht_up_name to text.replace(ht_up_name, "_", "")
-        set ht_up_name to text.replace(ht_up_name, "-", "")
         if ht_up_name is "" then
             _ht_fail("duration component must have a unit")
             give back nothing
         end
-        if ht_up_name is "ns" or ht_up_name is "nsec" or ht_up_name is "nsecs" or ht_up_name is "nanosecond" or ht_up_name is "nanoseconds" then
-            give back {base: 1, exp: 0}
+        // Hyphens are only normalized inside explicit, recognized hyphenated
+        // aliases such as "n-sec" or "micro-seconds". Leading, trailing and
+        // repeated hyphens are rejected, and a hyphen may not merge two
+        // standalone unit symbols ("m-s" must not silently become "ms").
+        if text.index_of(ht_up_name, "-") is not nothing then
+            set ht_up_alias to _ht_unit_hyphen_alias(ht_up_name)
+            if not is_text(ht_up_alias) then
+                _ht_fail("unknown duration unit '" + _ht_safe_echo(_ht_ascii_trim(unit), 32) + "'")
+                give back nothing
+            end
+            set ht_up_name to ht_up_alias
         end
-        if ht_up_name is "us" or ht_up_name is "µs" or ht_up_name is "μs" or ht_up_name is "usec" or ht_up_name is "usecs" or ht_up_name is "microsecond" or ht_up_name is "microseconds" then
-            give back {base: 1, exp: 3}
-        end
-        if ht_up_name is "ms" or ht_up_name is "msec" or ht_up_name is "msecs" or ht_up_name is "millisecond" or ht_up_name is "milliseconds" then
-            give back {base: 1, exp: 6}
-        end
-        if ht_up_name is "s" or ht_up_name is "sec" or ht_up_name is "secs" or ht_up_name is "second" or ht_up_name is "seconds" then
-            give back {base: 1, exp: 9}
-        end
-        if ht_up_name is "m" or ht_up_name is "min" or ht_up_name is "mins" or ht_up_name is "minute" or ht_up_name is "minutes" then
-            give back {base: 60, exp: 9}
-        end
-        if ht_up_name is "h" or ht_up_name is "hr" or ht_up_name is "hrs" or ht_up_name is "hour" or ht_up_name is "hours" then
-            give back {base: 3600, exp: 9}
-        end
-        if ht_up_name is "d" or ht_up_name is "day" or ht_up_name is "days" then
-            give back {base: 86400, exp: 9}
-        end
-        if ht_up_name is "w" or ht_up_name is "wk" or ht_up_name is "wks" or ht_up_name is "week" or ht_up_name is "weeks" then
-            give back {base: 604800, exp: 9}
+        set ht_up_parts to _ht_unit_base(ht_up_name)
+        if is_record(ht_up_parts) then
+            give back ht_up_parts
         end
         _ht_fail("unknown duration unit '" + _ht_safe_echo(_ht_ascii_trim(unit), 32) + "'")
         give back nothing
@@ -519,10 +576,12 @@ module sys_humantime
             set ht_pc_unit_char to text.slice(source, ht_pc_index, 1)
             if _ht_is_unit_character(ht_pc_unit_char) then
                 set ht_pc_index to ht_pc_index + 1
-            else if ht_pc_unit_char is "-" then
-                // A hyphen belongs to the unit token only when a run of
-                // hyphens is followed by another unit character (for aliases
-                // such as "n-sec"). A hyphen before a digit remains a sign.
+            else if ht_pc_unit_char is "-" and ht_pc_index > ht_pc_unit_start then
+                // A hyphen belongs to the unit token only after at least one
+                // unit character and when followed by another unit character
+                // (for aliases such as "n-sec"). Leading hyphens ("1-s",
+                // "1--days") and hyphens before a digit remain separators or
+                // signs and are never absorbed into the unit token.
                 set ht_pc_hyphen_end to ht_pc_index
                 while ht_pc_hyphen_end < ht_pc_total
                     if text.slice(source, ht_pc_hyphen_end, 1) is "-" then
@@ -776,9 +835,13 @@ module sys_humantime
     to format_secs(seconds)
         if is_text(seconds) then
             if _ht_is_plain_number(seconds) then
-                give back format_duration(_ht_plain_seconds_to_nanos(seconds))
+                set ht_fs_nanos to _ht_plain_seconds_to_nanos(seconds)
+                _ht_nanos_to_seconds_exact(ht_fs_nanos)
+                give back format_duration(ht_fs_nanos)
             end
-            give back format_duration(parse_duration(seconds))
+            set ht_fs_nanos to parse_duration(seconds)
+            _ht_nanos_to_seconds_exact(ht_fs_nanos)
+            give back format_duration(ht_fs_nanos)
         end
         give back format_duration(duration_nanos(seconds))
     end
