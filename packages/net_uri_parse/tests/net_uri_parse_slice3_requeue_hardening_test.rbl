@@ -27,11 +27,18 @@ test "net_uri_parse slice3 requeue hardening: parse keeps encoded reserved data 
     expect caught to be yes
 end
 
-test "net_uri_parse slice3 requeue hardening: normalize folds encoded dot segments and trailing parents"
+test "net_uri_parse slice3 requeue hardening: normalize rejects encoded dot segments and folds trailing parents"
     import net_uri_parse as U
 
-    expect U.normalize_uri("HTTP://h/%2E%2e/x") to be "http://h/x"
-    expect U.normalize_uri("http://h/a/%2E%2E/b") to be "http://h/b"
+    for each bad_encoded_dot in ["HTTP://h/%2E%2e/x", "http://h/a/%2E%2E/b"]
+        set caught to no
+        try
+            U.normalize_uri(bad_encoded_dot)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
     expect U.normalize_uri("http://h/a/..") to be "http://h/"
     expect U.normalize_uri("http://h/%2f") to be "http://h/%2F"
     expect U.normalize_uri({scheme: "HTTP", authority: nothing, userinfo: nothing, username: "u", password: nothing, host: "h", port: nothing, path: "/", query: nothing, fragment: nothing}) to be "http://u@h/"
@@ -86,7 +93,13 @@ test "net_uri_parse slice3 requeue hardening: format_uri honors component-only a
     import net_uri_parse as U
 
     expect U.format_uri({}) to be ""
-    expect U.format_uri({scheme: "HTTP", path: "x"}) to be "http:x"
+    set scheme_path_caught to no
+    try
+        U.format_uri({scheme: "HTTP", path: "x"})
+    catch error of Runtime
+        set scheme_path_caught to yes
+    end
+    expect scheme_path_caught to be yes
     expect U.format_uri({username: "u", host: "h", path: "/"}) to be "//u@h/"
     expect U.format_uri({userinfo: "u:p", host: "h", port: 0, path: ""}) to be "//u:p@h:0"
     expect U.format_uri({scheme: nothing, authority: nothing, username: nothing, userinfo: nothing, host: "h", port: nothing, path: "/x", query: nothing, fragment: nothing}) to be "//h/x"

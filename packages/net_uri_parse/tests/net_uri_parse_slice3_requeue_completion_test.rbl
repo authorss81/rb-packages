@@ -1,11 +1,11 @@
 test "net_uri_parse requeue completion: parse handles scheme-only and rejects zoned embedded IPv4"
     import net_uri_parse as U
-    set scheme_only to U.parse_uri("http:")
-    expect scheme_only.scheme to be "http"
+    set scheme_only to U.parse_uri("mailto:")
+    expect scheme_only.scheme to be "mailto"
     expect scheme_only.authority is nothing to be yes
     expect scheme_only.host is nothing to be yes
     expect scheme_only.path to be ""
-    expect scheme_only.href to be "http:"
+    expect scheme_only.href to be "mailto:"
 
     set urn_only to U.parse_uri("urn:")
     expect urn_only.scheme to be "urn"
@@ -54,7 +54,7 @@ end
 
 test "net_uri_parse requeue completion: join handles scheme-only bases and empty slash references"
     import net_uri_parse as U
-    expect U.join_uri("http:", "x") to be "http:x"
+    expect U.join_uri("urn:", "x") to be "urn:x"
     expect U.join_uri("http://a", "b") to be "http://a/b"
     expect U.join_uri("urn:a/b", "../../c") to be "urn:/c"
     expect U.join_uri("http://a/b?old", "?new") to be "http://a/b?new"

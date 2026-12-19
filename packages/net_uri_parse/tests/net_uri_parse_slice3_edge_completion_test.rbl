@@ -40,8 +40,14 @@ end
 test "net_uri_parse slice3 completion: normalize decodes unreserved userinfo and uppercase escapes everywhere"
     import net_uri_parse as U
 
-    expect U.normalize_uri("HTTP://%75ser:%70w@Ex%41mple.COM:80/%2e/A?q=%7e#%2f") to be "http://user:pw@example.com/A?q=~#%2F"
-    expect U.normalize_uri("http://h/%2e%2e%2f") to be "http://h/..%2F"
+    expect U.normalize_uri("HTTP://%75ser:%70w@Ex%41mple.COM:80/%2e/A?q=%7e#%2f") to be "http://user:pw@example.com/%2E/A?q=~#%2F"
+    set encoded_trav_caught to no
+    try
+        U.normalize_uri("http://h/%2e%2e%2f")
+    catch error of Runtime
+        set encoded_trav_caught to yes
+    end
+    expect encoded_trav_caught to be yes
     expect U.normalize_uri("http://h/a//../b") to be "http://h/a/b"
     expect U.normalize_uri("http://h/a//b/../c") to be "http://h/a//c"
 
@@ -63,7 +69,7 @@ test "net_uri_parse slice3 completion: join clears inherited query and normalize
     expect U.join_uri("//h/a", "/x/../y") to be "//h/y"
     expect U.join_uri("a/b", "g?x=/../y") to be "a/g?x=/../y"
     expect U.join_uri("a//b/c", "../d") to be "a/d"
-    expect U.join_uri("", "g") to be "/g"
+    expect U.join_uri("", "g") to be "g"
     expect U.join_uri("a/b/c", "../../g") to be "g"
     expect U.join_uri("/a", "../d") to be "/d"
 

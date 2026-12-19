@@ -67,17 +67,26 @@ test "net_uri_parse slice3 edge completion: normalize_uri honors scheme defaults
     expect U.normalize_uri("ftp://h:21/") to be "ftp://h/"
     expect U.normalize_uri("foo://h:80/") to be "foo://h:80/"
     expect U.normalize_uri("http://h/%7e/%41?q=%2b%3d#%2f") to be "http://h/~/A?q=%2B%3D#%2F"
-    expect U.normalize_uri("a/%2e%2e/http://evil") to be "./http://evil"
-    expect U.normalize_uri("http://h/a/%2e%2e/b") to be "http://h/b"
-    expect U.normalize_uri("urn:/a/%2e%2e//evil") to be "urn:/.//evil"
+    expect U.normalize_uri("a/../http://evil") to be "./http://evil"
+    expect U.normalize_uri("http://h/a/../b") to be "http://h/b"
+    expect U.normalize_uri("urn:/a/..//evil") to be "urn:/.//evil"
+    for each bad_encoded in ["a/%2e%2e/http://evil", "http://h/a/%2e%2e/b", "urn:/a/%2e%2e//evil"]
+        set enc_caught to no
+        try
+            U.normalize_uri(bad_encoded)
+        catch error of Runtime
+            set enc_caught to yes
+        end
+        expect enc_caught to be yes
+    end
     expect U.normalize_uri("http://h/?#") to be "http://h/?#"
-    expect U.normalize_uri("http:g") to be "http:g"
+    expect U.normalize_uri("urn:g") to be "urn:g"
     expect U.normalize_uri("a:#f") to be "a:#f"
 
     set parsed to U.parse_uri("HTTP://EXAMPLE.COM:080/%7e?x=%41#f")
     expect U.normalize_uri(parsed) to be "http://example.com/~?x=A#f"
 
-    set cases to ["ws://h:80/", "a/%2e%2e/http://evil", "http://h/a/%2e%2e/b", "http://h/?#"]
+    set cases to ["ws://h:80/", "a/../http://evil", "http://h/a/../b", "http://h/?#"]
     for each case in cases
         set once to U.normalize_uri(case)
         expect U.normalize_uri(once) to be once
@@ -113,7 +122,13 @@ test "net_uri_parse slice3 edge completion: join_uri resolves query and fragment
     expect U.join_uri("http://h/a?q#old", "#new") to be "http://h/a?q#new"
     expect U.join_uri("http://h/a?q", "?z") to be "http://h/a?z"
     expect U.join_uri("http://h/a?q", "?z#n") to be "http://h/a?z#n"
-    expect U.join_uri("http://h/a?q", "//") to be "http://"
+    set join_empty_auth_caught to no
+    try
+        U.join_uri("http://h/a?q", "//")
+    catch error of Runtime
+        set join_empty_auth_caught to yes
+    end
+    expect join_empty_auth_caught to be yes
     expect U.join_uri("urn:a", "#f") to be "urn:a#f"
     expect U.join_uri("/a/b", "../c") to be "/c"
     expect U.join_uri("a/b", "../c") to be "c"

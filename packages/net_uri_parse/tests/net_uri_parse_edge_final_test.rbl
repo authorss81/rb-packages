@@ -36,16 +36,16 @@ end
 test "net_uri_parse final edge: normalize opaque relative and root clamp paths"
     import net_uri_parse as U
 
-    expect U.normalize_uri("http:g") to be "http:g"
+    expect U.normalize_uri("urn:g") to be "urn:g"
     expect U.normalize_uri("a/./b/../c") to be "a/c"
     expect U.normalize_uri("../a/./b/../c") to be "../a/c"
     expect U.normalize_uri("/a/b/../../../c") to be "/c"
     expect U.normalize_uri("HTTP://[::]:80/") to be "http://[::]/"
-    expect U.normalize_uri("http://h/a/%2e/b") to be "http://h/a/b"
+    expect U.normalize_uri("http://h/a/%2e/b") to be "http://h/a/%2E/b"
     expect U.normalize_uri("http://h/?b=%7e%2f&a=+") to be "http://h/?b=~%2F&a=+"
 
     set cases to [
-        "http:g",
+        "urn:g",
         "a/./b/../c",
         "../a/./b/../c",
         "/a/b/../../../c",

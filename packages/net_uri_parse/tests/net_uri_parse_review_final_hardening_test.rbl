@@ -183,10 +183,17 @@ test "net_uri_parse review final: query record keys are escaped injectively"
     expect collections.field(tab_record, "a%09b") to be "y"
 
     // A literal raw key containing a percent escape-like spelling must not
-    // collide with the sanitized control-character key.
-    set literal_percent to U.parse_uri("/?a%2500b=literal")
-    expect keys(literal_percent.query_params) to be ["a%2500b"]
-    expect keys(literal_percent.query_params) is not keys(nul_record) to be yes
+    // collide with the sanitized escaped form.
+    set literal_percent to U.parse_uri("/?a%2541b=literal")
+    expect keys(literal_percent.query_params) to be ["a%2541b"]
+    expect keys(literal_percent.query_params) is not keys(tab_record) to be yes
+    set double_control_caught to no
+    try
+        U.parse_uri("/?a%2500b=literal")
+    catch error of Runtime
+        set double_control_caught to yes
+    end
+    expect double_control_caught to be yes
 
     set empty_uri to U.parse_uri("/?=empty&%25=percent")
     expect keys(empty_uri.query_params) to be ["%", "%25"]

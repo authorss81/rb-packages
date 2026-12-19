@@ -62,12 +62,26 @@ test "net_uri_parse hardening final: normalize canonicalizes host escapes and gu
     expect caught to be yes
 end
 
-test "net_uri_parse hardening final: join replaces authority and keeps encoded dot segments literal"
+test "net_uri_parse hardening final: join replaces authority and rejects encoded dot segments"
     import net_uri_parse as U
 
-    expect U.join_uri("http://h/a/b?q#f", "//") to be "http://"
-    expect U.join_uri("http://h/a/b?q#f", "///x") to be "http:///x"
-    expect U.join_uri("http://h/a/b", "%2e%2e/g?x=%2e#%2f") to be "http://h/a/%2e%2e/g?x=%2e#%2f"
+    for each bad_ref in ["//", "///x"]
+        set join_bad_caught to no
+        try
+            U.join_uri("http://h/a/b?q#f", bad_ref)
+        catch error of Runtime
+            set join_bad_caught to yes
+        end
+        expect join_bad_caught to be yes
+    end
+    set join_trav_caught to no
+    try
+        U.join_uri("http://h/a/b", "%2e%2e/g?x=%2e#%2f")
+    catch error of Runtime
+        set join_trav_caught to yes
+    end
+    expect join_trav_caught to be yes
+    expect U.join_uri("http://h/a/b", "../g?x=%2e#%2f") to be "http://h/g?x=%2e#%2f"
     expect U.join_uri("http://[fe80::1]:8080/a/b", "../c") to be "http://[fe80::1]:8080/c"
 
     set caught to no
@@ -107,6 +121,6 @@ test "net_uri_parse hardening final: format_uri component precedence and empty s
     expect U.format_uri(empty_scheme) to be "./b:c"
     expect U.parse_uri(U.format_uri(empty_scheme)).scheme is nothing to be yes
 
-    set empty_tails to {scheme: "HTTP", authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "/a", query: "", fragment: ""}
-    expect U.format_uri(empty_tails) to be "http:/a?#"
+    set empty_tails to {scheme: "urn", authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "a", query: "", fragment: ""}
+    expect U.format_uri(empty_tails) to be "urn:a?#"
 end

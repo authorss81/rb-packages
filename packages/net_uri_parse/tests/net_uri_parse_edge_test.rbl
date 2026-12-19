@@ -256,7 +256,16 @@ end
 test "net_uri_parse edge: normalize canonicalizes and stays idempotent"
     import net_uri_parse as U
     expect U.normalize_uri("HTTP://Ex%41mple.COM:80/a/./b/../c?q=%7e#%2f") to be "http://example.com/a/c?q=~#%2F"
-    expect U.normalize_uri("https://example.com:443/%2E%2E/a/%2e/b") to be "https://example.com/a/b"
+    // Encoded dot-segments are rejected fail-closed (decoded traversal boundary).
+    for each bad_norm in ["https://example.com:443/%2E%2E/a/%2e/b", "http://h/%2E%2E/a", "http://h/a/%2e%2E/b"]
+        set bn_caught to no
+        try
+            U.normalize_uri(bad_norm)
+        catch error of Runtime
+            set bn_caught to yes
+        end
+        expect bn_caught to be yes
+    end
     expect U.normalize_uri("ftp://example.com:21/./a//b/") to be "ftp://example.com/a//b/"
     expect U.normalize_uri("ws://example.com:80/x") to be "ws://example.com/x"
     expect U.normalize_uri("wss://example.com:443/x") to be "wss://example.com/x"
@@ -267,7 +276,6 @@ test "net_uri_parse edge: normalize canonicalizes and stays idempotent"
 
     set cases to [
         "HTTP://Ex%41mple.COM:80/a/./b/../c?q=%7e#%2f",
-        "https://example.com:443/%2E%2E/a/%2e/b",
         "ftp://example.com:21/./a//b/",
         "ws://example.com:80/x",
         "wss://example.com:443/x",
@@ -329,7 +337,7 @@ test "net_uri_parse edge: join handles spec matrix and authority guards"
     expect U.join_uri("a/b/c", "../..") to be "/"
     expect U.join_uri("a/b/c", "../../g") to be "g"
     expect U.join_uri("a/b/c", "/../g") to be "/g"
-    expect U.join_uri("", "a/../b") to be "/b"
+    expect U.join_uri("", "a/../b") to be "b"
     expect U.join_uri("urn:a", "//evil") to be "urn://evil"
     expect U.parse_uri(U.join_uri("urn:a", "//evil")).host to be "evil"
     expect U.join_uri("urn:a", "/..//evil") to be "urn:/.//evil"
@@ -360,7 +368,6 @@ test "net_uri_parse edge: format_uri round trips parsed edge references"
     set raws to [
         "//",
         "///",
-        "////",
         "//[::1]:8080/x",
         "http://example.com:",
         "http://example.com?#",

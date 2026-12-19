@@ -65,8 +65,8 @@ end
 test "net_uri_parse slice4: empty base root policy and absolute references preserve leading slash"
     import net_uri_parse as U
 
-    expect U.join_uri("", "g") to be "/g"
-    expect U.join_uri("", "a/../b") to be "/b"
+    expect U.join_uri("", "g") to be "g"
+    expect U.join_uri("", "a/../b") to be "b"
     expect U.join_uri("", "/g") to be "/g"
     expect U.join_uri("a/b", "/../x") to be "/x"
     expect U.join_uri("a/b", "/../../x") to be "/x"

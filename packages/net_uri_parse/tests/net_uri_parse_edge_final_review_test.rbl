@@ -276,4 +276,24 @@ test "net_uri_parse final edge: reserved record key namespace is broad and injec
     expect keys(normal.query_params) to be ["tag", "q", "k0"]
     expect normal.query_params.tag to be "red"
     expect normal.query_params.q to be "blue"
+
+    // Non-circular builtin probes: these are live/runtime-relevant names not
+    // sourced from the deny-list constant, including reviewer-cited cases.
+    set probe_extra to ["starts_with", "lowercase", "uppercase", "contains", "split", "join", "replace", "trim", "length", "type_of", "to_text", "to_number", "keys", "values", "append", "sort", "reverse", "map", "filter", "reduce", "abs", "floor", "ceil", "round", "sqrt", "pow", "log", "sin", "cos", "tan", "print", "say", "set", "give", "import", "assert", "expect", "push", "pop", "shift"]
+    for each pn in probe_extra
+        set p_uri to U.parse_uri("/?" + pn + "=ok")
+        set p_names to keys(p_uri.query_params)
+        expect length(p_names) to be 1
+        set p_field to p_names[0]
+        // Must be retrievable and must not collide; structural escaping covers
+        // underscore names, and reserved-list covers bare lowercase names.
+        expect collections.field(p_uri.query_params, p_field) to be "ok"
+        // starts_with/lowercase specifically must be escaped (underscore / reserved).
+        if pn is "starts_with" then
+            expect p_field is not "starts_with" to be yes
+        end
+        if pn is "lowercase" then
+            expect p_field is not "lowercase" to be yes
+        end
+    end
 end

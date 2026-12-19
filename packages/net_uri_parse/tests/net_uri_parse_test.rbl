@@ -32,8 +32,13 @@ test "net_uri_parse canonical: empty components authority ports and opaque schem
     expect U.parse_uri("//example.com").href to be "//example.com"
     expect U.parse_uri("//").href to be "//"
     expect U.parse_uri("///").path to be "/"
-    expect U.parse_uri("http:///x").authority to be ""
-    expect U.parse_uri("http:///x").path to be "/x"
+    set caught_empty_host to no
+    try
+        U.parse_uri("http:///x")
+    catch error of Runtime
+        set caught_empty_host to yes
+    end
+    expect caught_empty_host to be yes
     expect U.parse_uri("http://example.com").path to be ""
     expect U.parse_uri("http://example.com:").href to be "http://example.com"
     expect U.parse_uri("http://example.com:0/").port to be 0

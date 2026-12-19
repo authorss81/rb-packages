@@ -31,9 +31,15 @@ test "net_uri_parse requeue: normalize handles partial records and encoded opaqu
 
     set partial to {scheme: "HTTP", authority: "h:80", userinfo: nothing, username: nothing, password: nothing, host: "h", port: 80, path: nothing, query: nothing, fragment: nothing}
     expect U.normalize_uri(partial) to be "http://h"
-    expect U.normalize_uri("HTTP://[VABC.DeF]:080/%2e/a") to be "http://[vabc.def]/a"
-    expect U.normalize_uri("urn:a/%2e/b") to be "urn:a/b"
-    expect U.normalize_uri("urn:a/b/%2e%2e/c") to be "urn:a/c"
+    expect U.normalize_uri("HTTP://[VABC.DeF]:080/%2e/a") to be "http://[vabc.def]/%2E/a"
+    expect U.normalize_uri("urn:a/%2e/b") to be "urn:a/%2E/b"
+    set opaque_dot_caught to no
+    try
+        U.normalize_uri("urn:a/b/%2e%2e/c")
+    catch error of Runtime
+        set opaque_dot_caught to yes
+    end
+    expect opaque_dot_caught to be yes
 
     set bad_record to {scheme: "http", authority: "h", userinfo: nothing, username: "u%", password: nothing, host: "h", port: nothing, path: "/", query: nothing, fragment: nothing}
     set caught to no
@@ -49,7 +55,7 @@ test "net_uri_parse requeue: join handles absolute scheme references and empty b
     import net_uri_parse as U
 
     expect U.join_uri("http://a/b/c/d;p?q", "x:a/../b") to be "x:/b"
-    expect U.join_uri("http://a/b", "https:") to be "https:"
+    expect U.join_uri("http://a/b", "urn:") to be "urn:"
     expect U.join_uri("http://a/b", "x:#f") to be "x:#f"
     expect U.join_uri("http://h", "../g") to be "http://h/g"
     expect U.join_uri("http://h", "./g") to be "http://h/g"
@@ -86,7 +92,7 @@ test "net_uri_parse requeue: format_uri serializes query-only and fragment-only 
     expect U.format_uri({query: "q", fragment: "f"}) to be "?q#f"
     expect U.format_uri({fragment: "f"}) to be "#f"
     expect U.format_uri({query: "q"}) to be "?q"
-    expect U.format_uri({scheme: "http", query: "q", fragment: "f"}) to be "http:?q#f"
+    expect U.format_uri({scheme: "urn", query: "q", fragment: "f"}) to be "urn:?q#f"
     expect U.format_uri({scheme: nothing, authority: nothing, path: "//x"}) to be "/.//x"
     expect U.format_uri({scheme: "urn", authority: nothing, path: "//x"}) to be "urn:/.//x"
 end

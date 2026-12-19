@@ -56,11 +56,24 @@ test "net_uri_parse review2: strict decoded path query and fragment boundaries"
         expect caught to be yes
     end
 
-    // Encoded dot traversal remains observable before normalization and is
-    // removed/clamped safely during normalization.
-    expect U.parse_uri("http://h/%2E%2E/a").path to be "/%2E%2E/a"
-    expect U.normalize_uri("http://h/%2E%2E/a") to be "http://h/a"
-    expect U.normalize_uri("http://h/a/%2E%2E/%2E%2E/b") to be "http://h/b"
+    // Encoded dot traversal is rejected at decoded boundary validation
+    // (fail-closed) to prevent path traversal smuggling across decode layers.
+    for each bad_path in ["http://h/%2E%2E/a", "http://h/a/%2E%2E/%2E%2E/b", "http://h/%2e%2e/a"]
+        set trav_caught to no
+        try
+            U.parse_uri(bad_path)
+        catch error of Runtime
+            set trav_caught to yes
+        end
+        expect trav_caught to be yes
+        set trav_norm_caught to no
+        try
+            U.normalize_uri(bad_path)
+        catch error of Runtime
+            set trav_norm_caught to yes
+        end
+        expect trav_norm_caught to be yes
+    end
 end
 
 test "net_uri_parse review2: empty-host authority and DNS length policy"

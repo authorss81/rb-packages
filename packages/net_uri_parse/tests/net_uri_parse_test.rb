@@ -503,7 +503,7 @@ test "net_uri_parse: join resolves RFC 3986 abnormal reference examples"
     expect U.join_uri(base, "g?y/../x") to be "http://a/b/c/g?y/../x"
     expect U.join_uri(base, "g#s/./x") to be "http://a/b/c/g#s/./x"
     expect U.join_uri(base, "g#s/../x") to be "http://a/b/c/g#s/../x"
-    expect U.join_uri(base, "http:g") to be "http:g"
+    expect U.join_uri(base, "urn:g") to be "urn:g"
 end
 
 test "net_uri_parse: join clamps excess parent segments for relative bases"
@@ -530,7 +530,7 @@ test "net_uri_parse: join resolves relative bases with absolute references"
     expect U.join_uri("a//b/c", "../d") to be "a/d"
     expect U.join_uri("a/b/c", "../../g?x=1#f") to be "g?x=1#f"
     expect U.join_uri("", "..") to be "/"
-    expect U.join_uri("", "a/../b") to be "/b"
+    expect U.join_uri("", "a/../b") to be "b"
     set caught to no
     try
         U.join_uri("", "http://x/a b")
@@ -906,8 +906,15 @@ test "net_uri_parse: normalize handles additional syntax boundaries"
     expect U.normalize_uri("http://example.com/a%20b") to be "http://example.com/a%20b"
     expect U.normalize_uri("http://example.com/a%2Db") to be "http://example.com/a-b"
     expect U.normalize_uri("http://example.com/%41%42%43") to be "http://example.com/ABC"
-    expect U.normalize_uri("http://example.com/%2E%2E/a") to be "http://example.com/a"
-    expect U.normalize_uri("http://example.com/a/%2E%2E/b") to be "http://example.com/b"
+    for each bad_encoded_dot in ["http://example.com/%2E%2E/a", "http://example.com/a/%2E%2E/b"]
+        set caught to no
+        try
+            U.normalize_uri(bad_encoded_dot)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
     expect U.normalize_uri("http://example.com/?q=a+b") to be "http://example.com/?q=a+b"
     expect U.normalize_uri("http://example.com/?q=%C3%A9") to be "http://example.com/?q=%C3%A9"
     expect U.normalize_uri("http://example.com/café") to be "http://example.com/café"
@@ -930,7 +937,7 @@ test "net_uri_parse: normalize stays idempotent on extended corpus"
     set cases to [
         "http://example.com/a%20b",
         "http://example.com/%41%42%43",
-        "http://example.com/%2E%2E/a",
+        "http://example.com/a/./b/../c",
         "http://example.com/?q=a+b",
         "http://example.com/?q=%C3%A9",
         "http://example.com/café",
@@ -1233,8 +1240,13 @@ test "net_uri_parse: parse honors the RFC 3986 scheme grammar and case folding"
     expect U.parse_uri("x:y").path to be "y"
     expect U.parse_uri("a+b-c.d:opaque").scheme to be "a+b-c.d"
     expect U.parse_uri("A1+-.:x").scheme to be "a1+-."
-    expect U.parse_uri("http:").scheme to be "http"
-    expect U.parse_uri("http:").path to be ""
+    set scheme_caught to no
+    try
+        U.parse_uri("http:")
+    catch error of Runtime
+        set scheme_caught to yes
+    end
+    expect scheme_caught to be yes
     expect U.parse_uri("1http://example.com/x").scheme is nothing to be yes
     expect U.parse_uri("1http://example.com/x").path to be "1http://example.com/x"
     expect U.parse_uri("ht_tp:x").scheme is nothing to be yes
@@ -1282,10 +1294,13 @@ test "net_uri_parse: parse handles empty authorities ports and IPv6 network refe
     expect root.path to be "/"
     expect root.href to be "///"
 
-    set double_root to U.parse_uri("////")
-    expect double_root.authority to be ""
-    expect double_root.path to be "//"
-    expect double_root.href to be "////"
+    set double_root_caught to no
+    try
+        U.parse_uri("////")
+    catch error of Runtime
+        set double_root_caught to yes
+    end
+    expect double_root_caught to be yes
 
     set ipv6 to U.parse_uri("//[::1]:8080/x")
     expect ipv6.scheme is nothing to be yes
@@ -1529,7 +1544,7 @@ end
 
 test "net_uri_parse: normalize canonicalizes every percent escape class"
     import net_uri_parse as U
-    expect U.normalize_uri("http://example.com/%7E%2D%2E%5F%41%2f%3a%25") to be "http://example.com/~-._A%2F%3A%25"
+    expect U.normalize_uri("http://example.com/%7E%2D%2E%5F%41%2f%3a%25") to be "http://example.com/~-%2E_A%2F%3A%25"
     expect U.normalize_uri("http://example.com/?q=%7E%2D%2E%5F%41%2f%3a%25") to be "http://example.com/?q=~-._A%2F%3A%25"
     expect U.normalize_uri("http://example.com/#%7E%2D%2E%5F%41%2f%3a%25") to be "http://example.com/#~-._A%2F%3A%25"
     expect U.normalize_uri("http://us%65r:pa%3Ass@example.com/") to be "http://user:pa%3Ass@example.com/"
@@ -1626,7 +1641,7 @@ test "net_uri_parse: normalize applies RFC 3986 dot-segment removal corpus"
         ["http://example.com/a/b/..", "http://example.com/a/"],
         ["http://example.com/a/b/.", "http://example.com/a/b/"],
         ["http://example.com/./..", "http://example.com/"],
-        ["http://example.com/%2E%2E/%2E/a", "http://example.com/a"],
+        ["http://example.com/a/./b/../c", "http://example.com/a/c"],
         ["http://example.com/a//../b", "http://example.com/a/b"],
         ["http://example.com/a//..", "http://example.com/a/"],
         ["http://example.com/a///..", "http://example.com/a//"]
@@ -1634,6 +1649,15 @@ test "net_uri_parse: normalize applies RFC 3986 dot-segment removal corpus"
     for each c in cases
         expect U.normalize_uri(c[0]) to be c[1]
         expect U.normalize_uri(U.normalize_uri(c[0])) to be c[1]
+    end
+    for each bad_encoded_dot in ["http://example.com/%2E%2E/%2E/a", "http://example.com/a/%2E%2E/b"]
+        set caught to no
+        try
+            U.normalize_uri(bad_encoded_dot)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
     end
 end
 
@@ -1658,7 +1682,13 @@ test "net_uri_parse: join handles authorities queries and fragments precisely"
     expect U.join_uri(base, "HTTPS://EXAMPLE.COM:443/x") to be "https://example.com:443/x"
     expect U.join_uri(base, "http://u:p@x:80/y?z#f") to be "http://u:p@x:80/y?z#f"
     expect U.join_uri(base, "//u:p@x:8080") to be "http://u:p@x:8080"
-    expect U.join_uri(base, "//") to be "http://"
+    set join_root_caught to no
+    try
+        U.join_uri(base, "//")
+    catch error of Runtime
+        set join_root_caught to yes
+    end
+    expect join_root_caught to be yes
     set join_at_caught to no
     try
         U.join_uri(base, "//@")
