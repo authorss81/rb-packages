@@ -912,6 +912,16 @@ module ai_kmeans
             end
         end
         set akm_i_mode to _akm_option(akm_i_options, ["init", "initialization"], "farthest")
+        // Reject explicit `nothing` in any mode alias before explicit centroids
+        // short-circuit, so `init: nothing` cannot be silently ignored when
+        // centroids are supplied.
+        for each akm_i_mode_name in ["init", "initialization"]
+            if akm_i_mode_name is in keys(akm_i_options) then
+                if collections.field(akm_i_options, akm_i_mode_name) is nothing then
+                    _akm_fail("init must be text, a centroid list, or omitted")
+                end
+            end
+        end
         if akm_i_explicit is nothing and is_list(akm_i_mode) then
             set akm_i_explicit to akm_i_mode
             set akm_i_mode to "explicit"
