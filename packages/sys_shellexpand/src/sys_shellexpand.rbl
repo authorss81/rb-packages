@@ -42,6 +42,8 @@ module sys_shellexpand
     constant SSE_SENT_DOUBLE to "\uE003"
     constant SSE_SENT_BACKTICK to "\uE004"
     constant SSE_SENT_TILDE to "\uE005"
+    constant SSE_SANITIZE_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000A\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F\u007F\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008A\u008B\u008C\u008D\u008E\u008F\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009A\u009B\u009C\u009D\u009E\u009F\u00AD\u061C\u180E\u200B\u200C\u200D\u200E\u200F\u2028\u2029\u202A\u202B\u202C\u202D\u202E\u2060\u2061\u2062\u2063\u2064\u2065\u2066\u2067\u2068\u2069\uFEFF"
+    constant SSE_SANITIZE_ESCAPES to "\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u0009\\u000A\\u000B\\u000C\\u000D\\u000E\\u000F\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001A\\u001B\\u001C\\u001D\\u001E\\u001F\\u007F\\u0080\\u0081\\u0082\\u0083\\u0084\\u0085\\u0086\\u0087\\u0088\\u0089\\u008A\\u008B\\u008C\\u008D\\u008E\\u008F\\u0090\\u0091\\u0092\\u0093\\u0094\\u0095\\u0096\\u0097\\u0098\\u0099\\u009A\\u009B\\u009C\\u009D\\u009E\\u009F\\u00AD\\u061C\\u180E\\u200B\\u200C\\u200D\\u200E\\u200F\\u2028\\u2029\\u202A\\u202B\\u202C\\u202D\\u202E\\u2060\\u2061\\u2062\\u2063\\u2064\\u2065\\u2066\\u2067\\u2068\\u2069\\uFEFF"
 
     to _sse_fail(reason)
         set sse_fail_record to _sse_error("invalid_argument", reason, {})
@@ -77,6 +79,50 @@ module sys_shellexpand
             give back value
         end
         give back text.slice(value, 0, SSE_MAX_ERROR_DETAIL_CHARS)
+    end
+
+    to _sse_sanitize_text(value)
+        if not is_text(value) then
+            give back value
+        end
+        set sse_sn_result to text.replace(value, "\n", "\\n")
+        set sse_sn_result to text.replace(sse_sn_result, "\r", "\\r")
+        set sse_sn_result to text.replace(sse_sn_result, "\t", "\\t")
+        set sse_sn_index to 0
+        while sse_sn_index < length(SSE_SANITIZE_CHARS)
+            set sse_sn_char to text.slice(SSE_SANITIZE_CHARS, sse_sn_index, 1)
+            if text.index_of(sse_sn_result, sse_sn_char) is not nothing then
+                set sse_sn_escape to text.slice(SSE_SANITIZE_ESCAPES, sse_sn_index * 6, 6)
+                set sse_sn_result to text.replace(sse_sn_result, sse_sn_char, sse_sn_escape)
+            end
+            set sse_sn_index to sse_sn_index + 1
+        end
+        give back sse_sn_result
+    end
+
+    to _sse_clean_detail(value)
+        if not is_text(value) then
+            give back value
+        end
+        set sse_cd_value to _sse_truncate_detail(value)
+        set sse_cd_result to _sse_sanitize_text(sse_cd_value)
+        if length(sse_cd_result) > SSE_MAX_ERROR_DETAIL_CHARS then
+            give back text.slice(sse_cd_result, 0, SSE_MAX_ERROR_DETAIL_CHARS)
+        end
+        give back sse_cd_result
+    end
+
+    to _sse_clean_list(items)
+        set sse_cl_result to []
+        if not is_list(items) then
+            give back sse_cl_result
+        end
+        for each sse_cl_item in items
+            if is_text(sse_cl_item) then
+                append("sse_cl_result", _sse_clean_detail(sse_cl_item))
+            end
+        end
+        give back sse_cl_result
     end
 
     to _sse_bounded_unresolved(value)
@@ -149,8 +195,8 @@ module sys_shellexpand
     end
 
     to _sse_error(code, message, extra)
-        set sse_err_name to _sse_truncate_detail(_sse_field_or(extra, "name", ""))
-        set sse_err_user to _sse_truncate_detail(_sse_field_or(extra, "user", ""))
+        set sse_err_name to _sse_clean_detail(_sse_field_or(extra, "name", ""))
+        set sse_err_user to _sse_clean_detail(_sse_field_or(extra, "user", ""))
         // Errors that are not tied to a source offset report an explicitly
         // unknown position rather than inventing offset 0, so consumers can
         // distinguish "the first character" from "no meaningful location".
@@ -166,12 +212,12 @@ module sys_shellexpand
                 set sse_err_position_unknown to collections.field(extra, "position_unknown")
             end
         end
-        set sse_err_input to _sse_truncate_detail(_sse_field_or(extra, "input", ""))
-        set sse_err_value to _sse_truncate_detail(_sse_field_or(extra, "value", ""))
-        set sse_err_provenance to _sse_truncate_detail(_sse_field_or(extra, "provenance", ""))
+        set sse_err_input to _sse_clean_detail(_sse_field_or(extra, "input", ""))
+        set sse_err_value to _sse_clean_detail(_sse_field_or(extra, "value", ""))
+        set sse_err_provenance to _sse_clean_detail(_sse_field_or(extra, "provenance", ""))
         set sse_err_partial to _sse_field_or(extra, "partial", no)
-        set sse_err_unresolved to _sse_bounded_unresolved(_sse_field_or(extra, "unresolved", []))
-        set sse_err_message to _sse_truncate_detail(message)
+        set sse_err_unresolved to _sse_clean_list(_sse_bounded_unresolved(_sse_field_or(extra, "unresolved", [])))
+        set sse_err_message to _sse_clean_detail(message)
         give back {ok: no, found: no, kind: code, code: code, error_code: code,
             message: sse_err_message, error: sse_err_message, detail: sse_err_message,
             name: sse_err_name, variable: sse_err_name, user: sse_err_user,
@@ -1804,7 +1850,7 @@ module sys_shellexpand
             give back error
         end
         set sse_rt_error_input to _sse_field_or(error, "input", "")
-        if not is_text(sse_rt_error_input) or sse_rt_error_input is not _sse_truncate_detail(expanded_text) then
+        if not is_text(sse_rt_error_input) or sse_rt_error_input is not _sse_clean_detail(expanded_text) then
             give back error
         end
         set sse_rt_slash to text.index_of(source, "/")
@@ -2366,8 +2412,8 @@ module sys_shellexpand
             end
         end
         set sse_ewo_protected_source to _sse_protect(source)
-        set sse_ewo_protected_input to _sse_truncate_detail(sse_ewo_protected_source)
-        set sse_ewo_raw_input to _sse_truncate_detail(source)
+        set sse_ewo_protected_input to _sse_clean_detail(sse_ewo_protected_source)
+        set sse_ewo_raw_input to _sse_clean_detail(source)
         set sse_ewo_error_input to _sse_field_or(error, "input", "")
         set sse_ewo_first_pass to no
         if is_text(sse_ewo_error_input) then
