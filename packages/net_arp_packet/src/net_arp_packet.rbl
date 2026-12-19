@@ -1799,11 +1799,165 @@ module net_arp_packet
         give back _npa_drc_check_c(record, _npa_capped_keys(record), canonical, require_zero_padding)
     end
 
+    to _npa_ra_controls_ok_c(record, cached_names)
+        if not is_record(record) or cached_names is nothing then
+            give back no
+        end
+        set npa_rac_min_names to ["min_length", "minimum_length", "pad_to", "frame_length"]
+        set npa_rac_min to nothing
+        set npa_rac_min_present to no
+        set npa_rac_index to 0
+        while npa_rac_index < length(npa_rac_min_names)
+            set npa_rac_name to npa_rac_min_names[npa_rac_index]
+            if _npa_has_field_c(record, cached_names, npa_rac_name) then
+                set npa_rac_value to _npa_field_c(record, cached_names, npa_rac_name, nothing)
+                if not is_number(npa_rac_value) or not _npa_whole(npa_rac_value) then
+                    give back no
+                end
+                if npa_rac_value < 0 or npa_rac_value > NPA_MAX_FRAME_LENGTH then
+                    give back no
+                end
+                if npa_rac_min_present then
+                    if math.floor(npa_rac_min) is not math.floor(npa_rac_value) then
+                        give back no
+                    end
+                else
+                    set npa_rac_min to math.floor(npa_rac_value)
+                    set npa_rac_min_present to yes
+                end
+            end
+            set npa_rac_index to npa_rac_index + 1
+        end
+        set npa_rac_pad_names to ["pad", "pad_frame"]
+        set npa_rac_pad to nothing
+        set npa_rac_pad_present to no
+        set npa_rac_index to 0
+        while npa_rac_index < length(npa_rac_pad_names)
+            set npa_rac_name to npa_rac_pad_names[npa_rac_index]
+            if _npa_has_field_c(record, cached_names, npa_rac_name) then
+                set npa_rac_value to _npa_field_c(record, cached_names, npa_rac_name, nothing)
+                if not _npa_pad_flag_ok(npa_rac_value) then
+                    give back no
+                end
+                if npa_rac_pad_present then
+                    if not _npa_same_value(npa_rac_pad, npa_rac_value) then
+                        give back no
+                    end
+                else
+                    set npa_rac_pad to npa_rac_value
+                    set npa_rac_pad_present to yes
+                end
+            end
+            set npa_rac_index to npa_rac_index + 1
+        end
+        if npa_rac_pad_present then
+            if npa_rac_pad is no then
+                if _npa_has_any_c(record, cached_names, npa_rac_min_names) then
+                    give back no
+                end
+            end
+        end
+        give back yes
+    end
+
+    to _npa_wrapper_alias_values_ok_c(record, cached_names)
+        // Validate Ethernet wrapper-only MAC aliases even when the record is
+        // classified as a flat ARP record. ARP-overlapping aliases are
+        // validated by ARP metadata against the declared hardware length, but
+        // pure wrapper aliases (`dst`/`src`/...) would otherwise be ignored.
+        if not is_record(record) or cached_names is nothing then
+            give back no
+        end
+        set npa_wav_dst to _npa_strict_field_any_c(record, cached_names, ["dst", "dest", "dest_mac", "to"], nothing)
+        if not (npa_wav_dst is nothing) then
+            set npa_wav_dst_bytes to _npa_try_mac(npa_wav_dst)
+            if npa_wav_dst_bytes is nothing or length(npa_wav_dst_bytes) is not 6 then
+                give back no
+            end
+        end
+        set npa_wav_src to _npa_strict_field_any_c(record, cached_names, ["src", "from"], nothing)
+        if not (npa_wav_src is nothing) then
+            set npa_wav_src_bytes to _npa_try_mac(npa_wav_src)
+            if npa_wav_src_bytes is nothing or length(npa_wav_src_bytes) is not 6 then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _npa_alias_ok_c(record, cached_names)
+        if not is_record(record) or cached_names is nothing then
+            give back no
+        end
+        if not _npa_wrapper_alias_values_ok_c(record, cached_names) then
+            give back no
+        end
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_sender_mac_names(), nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_sender_ip_names(), nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_target_mac_names(), nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_target_ip_names(), nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["hardware_type", "htype", "hwtype", "hardware"], nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["protocol_type", "ptype", "protocol"], nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["hardware_length", "hlen", "hwlen", "hardware_len"], nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["protocol_length", "plen", "protocol_len"], nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["opcode", "oper", "operation", "op"], nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["ethertype", "ether_type", "eth_type", "type"], nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_dst_mac_names(), nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_src_mac_names(), nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_type_names(), nothing)
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_payload_names(), nothing)
+        set npa_agc_checked to _npa_reject_nothing_c(record, cached_names, ["bytes", "raw", "wire", "data", "payload"])
+        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["padding", "pad_bytes", "trailing"], nothing)
+        if not _npa_ra_controls_ok_c(record, cached_names) then
+            give back no
+        end
+        give back yes
+    end
+
+    to _npa_alias_ok(record)
+        if not is_record(record) then
+            give back no
+        end
+        give back _npa_alias_ok_c(record, _npa_capped_keys(record))
+    end
+
+    to _npa_is_eth_rec_c(record, cached_names)
+        if not is_record(record) or cached_names is nothing then
+            give back no
+        end
+        if not _npa_has_any_c(record, cached_names, _npa_eth_dst_mac_names()) then
+            give back no
+        end
+        if not _npa_has_any_c(record, cached_names, _npa_eth_src_mac_names()) then
+            give back no
+        end
+        if _npa_has_any_c(record, cached_names, ["ethertype", "ether_type", "eth_type", "type"]) then
+            give back yes
+        end
+        // `protocol` is a valid Ethernet EtherType alias, but ARP records also
+        // expose `protocol` as their protocol_type. Only treat it as framing
+        // when the record is not an ARP record with IP address fields.
+        if _npa_has_any_c(record, cached_names, ["protocol"]) and not _npa_looks_arp_record_c(record, cached_names) then
+            give back yes
+        end
+        give back no
+    end
+
+    to _npa_is_eth_rec(record)
+        if not is_record(record) then
+            give back no
+        end
+        give back _npa_is_eth_rec_c(record, _npa_capped_keys(record))
+    end
+
     to _npa_arp_record_valid_c(record, cached_names)
         if not is_record(record) or cached_names is nothing then
             give back no
         end
         if not _npa_looks_arp_record_c(record, cached_names) then
+            give back no
+        end
+        if _npa_is_eth_rec_c(record, cached_names) then
             give back no
         end
         // An Ethernet EtherType alias on an ARP-like record must agree with
@@ -1833,6 +1987,9 @@ module net_arp_packet
         end
         set npa_arv_caught to no
         try
+            if not _npa_alias_ok_c(record, cached_names) then
+                give back no
+            end
             set npa_arv_sender_mac to _npa_req_field_any_c(record, cached_names, _npa_sender_mac_names(), "sender MAC")
             set npa_arv_sender_ip to _npa_req_field_any_c(record, cached_names, _npa_sender_ip_names(), "sender IP")
             set npa_arv_target_mac to _npa_req_field_any_c(record, cached_names, _npa_target_mac_names(), "target MAC")
@@ -1957,6 +2114,9 @@ module net_arp_packet
         set npa_amo_padlen to 0
         set npa_amo_pad_declared to no
         set npa_amo_pad_bytes to nothing
+        if _npa_reject_nothing_c(record, cached_names, _npa_bc_names()) is not yes then
+            give back no
+        end
         set npa_amo_has_raw to _npa_has_any_c(record, cached_names, _npa_bc_names())
         // Both padding aliases are validated and must agree.
         set npa_amo_pad_names to ["padding", "trailing"]
@@ -2218,6 +2378,14 @@ module net_arp_packet
         if npa_ba_cache is nothing then
             give back _npa_fail("ARP record exceeds the field count limit")
         end
+        if is_record(htype) then
+            if _npa_looks_arp_record_c(htype, npa_ba_cache) and _npa_is_eth_rec_c(htype, npa_ba_cache) then
+                give back _npa_fail("ambiguous record mixes ARP and Ethernet framing fields")
+            end
+            if not _npa_alias_ok_c(htype, npa_ba_cache) then
+                give back _npa_fail("ARP record has invalid aliases or control fields")
+            end
+        end
         set npa_ba_htype to _npa_int_value(_npa_req_field_any_c(npa_ba_spec, npa_ba_cache, ["hardware_type", "htype", "hwtype", "hardware"], "hardware_type"), "hardware_type", NPA_HTYPE_ETHERNET)
         set npa_ba_ptype to _npa_int_value(_npa_req_field_any_c(npa_ba_spec, npa_ba_cache, ["protocol_type", "ptype", "protocol"], "protocol_type"), "protocol_type", NPA_ETHERTYPE_IPV4)
         set npa_ba_hlen to _npa_int_value(_npa_req_field_any_c(npa_ba_spec, npa_ba_cache, ["hardware_length", "hlen", "hwlen", "hardware_len"], "hardware_length"), "hardware_length", 6)
@@ -2277,10 +2445,8 @@ module net_arp_packet
             if not _npa_arp_meta_ok_c(htype, npa_ba_cache, npa_ba_out, npa_ba_opcode) then
                 give back _npa_fail("declared ARP metadata does not match the ARP fields")
             end
-            if _npa_has_any_c(htype, npa_ba_cache, _npa_bc_names()) then
-                if not _npa_drc_check_c(htype, npa_ba_cache, npa_ba_out, yes) then
-                    give back _npa_fail("declared raw bytes do not match the ARP fields")
-                end
+            if not _npa_drc_check_c(htype, npa_ba_cache, npa_ba_out, yes) then
+                give back _npa_fail("declared raw bytes do not match the ARP fields")
             end
             // Preserve validated zero padding declared by parsed ARP records
             // (or zero padding_length with matching raw bytes) instead of
@@ -2605,35 +2771,6 @@ module net_arp_packet
             end
         end
         give back _npa_strict_field_any_c(record, cached_names, ["arp", "arp_packet", "decoded_arp", "decoded_payload"], nothing)
-    end
-
-    to _npa_is_eth_rec_c(record, cached_names)
-        if not is_record(record) or cached_names is nothing then
-            give back no
-        end
-        if not _npa_has_any_c(record, cached_names, _npa_eth_dst_mac_names()) then
-            give back no
-        end
-        if not _npa_has_any_c(record, cached_names, _npa_eth_src_mac_names()) then
-            give back no
-        end
-        if _npa_has_any_c(record, cached_names, ["ethertype", "ether_type", "eth_type", "type"]) then
-            give back yes
-        end
-        // `protocol` is a valid Ethernet EtherType alias, but ARP records also
-        // expose `protocol` as their protocol_type. Only treat it as framing
-        // when the record is not an ARP record with IP address fields.
-        if _npa_has_any_c(record, cached_names, ["protocol"]) and not _npa_looks_arp_record_c(record, cached_names) then
-            give back yes
-        end
-        give back no
-    end
-
-    to _npa_is_eth_rec(record)
-        if not is_record(record) then
-            give back no
-        end
-        give back _npa_is_eth_rec_c(record, _npa_capped_keys(record))
     end
 
     to _npa_bytes_to_arp(data)
@@ -3561,6 +3698,9 @@ module net_arp_packet
             if npa_be_cache is nothing then
                 give back _npa_fail("Ethernet record exceeds the field count limit")
             end
+            if _npa_looks_arp_record_c(npa_be_record, npa_be_cache) and _npa_is_eth_rec_c(npa_be_record, npa_be_cache) then
+                give back _npa_fail("ambiguous record mixes ARP and Ethernet framing fields")
+            end
             if not _npa_eth_alias_values_ok_c(npa_be_record, npa_be_cache) then
                 give back _npa_fail("conflicting or incompatible Ethernet record aliases")
             end
@@ -3815,67 +3955,6 @@ module net_arp_packet
         give back npa_be_out
     end
 
-    to _npa_ra_controls_ok_c(record, cached_names)
-        if not is_record(record) or cached_names is nothing then
-            give back no
-        end
-        set npa_rac_min_names to ["min_length", "minimum_length", "pad_to", "frame_length"]
-        set npa_rac_min to nothing
-        set npa_rac_min_present to no
-        set npa_rac_index to 0
-        while npa_rac_index < length(npa_rac_min_names)
-            set npa_rac_name to npa_rac_min_names[npa_rac_index]
-            if _npa_has_field_c(record, cached_names, npa_rac_name) then
-                set npa_rac_value to _npa_field_c(record, cached_names, npa_rac_name, nothing)
-                if not is_number(npa_rac_value) or not _npa_whole(npa_rac_value) then
-                    give back no
-                end
-                if npa_rac_value < 0 or npa_rac_value > NPA_MAX_FRAME_LENGTH then
-                    give back no
-                end
-                if npa_rac_min_present then
-                    if math.floor(npa_rac_min) is not math.floor(npa_rac_value) then
-                        give back no
-                    end
-                else
-                    set npa_rac_min to math.floor(npa_rac_value)
-                    set npa_rac_min_present to yes
-                end
-            end
-            set npa_rac_index to npa_rac_index + 1
-        end
-        set npa_rac_pad_names to ["pad", "pad_frame"]
-        set npa_rac_pad to nothing
-        set npa_rac_pad_present to no
-        set npa_rac_index to 0
-        while npa_rac_index < length(npa_rac_pad_names)
-            set npa_rac_name to npa_rac_pad_names[npa_rac_index]
-            if _npa_has_field_c(record, cached_names, npa_rac_name) then
-                set npa_rac_value to _npa_field_c(record, cached_names, npa_rac_name, nothing)
-                if not _npa_pad_flag_ok(npa_rac_value) then
-                    give back no
-                end
-                if npa_rac_pad_present then
-                    if not _npa_same_value(npa_rac_pad, npa_rac_value) then
-                        give back no
-                    end
-                else
-                    set npa_rac_pad to npa_rac_value
-                    set npa_rac_pad_present to yes
-                end
-            end
-            set npa_rac_index to npa_rac_index + 1
-        end
-        if npa_rac_pad_present then
-            if npa_rac_pad is no then
-                if _npa_has_any_c(record, cached_names, npa_rac_min_names) then
-                    give back no
-                end
-            end
-        end
-        give back yes
-    end
-
     to _npa_resolve_arp(value)
         if not is_record(value) then
             if not is_list(value) and not is_text(value) then
@@ -3889,13 +3968,19 @@ module net_arp_packet
         end
         set npa_ra_current to value
         set npa_ra_depth to 0
-        set npa_ra_nested_names to ["arp", "arp_packet", "decoded_arp", "decoded_payload", "payload", "body"]
+        set npa_ra_nested_names to ["arp", "arp_packet", "decoded_arp", "decoded_payload", "payload", "data", "body"]
         while npa_ra_depth <= NPA_MAX_UNWRAP_DEPTH
             set npa_ra_cache to _npa_capped_keys(npa_ra_current)
             if npa_ra_cache is nothing then
                 give back nothing
             end
+            if _npa_looks_arp_record_c(npa_ra_current, npa_ra_cache) and _npa_is_eth_rec_c(npa_ra_current, npa_ra_cache) then
+                give back nothing
+            end
             if _npa_looks_arp_record_c(npa_ra_current, npa_ra_cache) then
+                if not _npa_wrapper_alias_values_ok_c(npa_ra_current, npa_ra_cache) then
+                    give back nothing
+                end
                 give back npa_ra_current
             end
             if _npa_is_eth_rec_c(npa_ra_current, npa_ra_cache) then
@@ -3955,8 +4040,8 @@ module net_arp_packet
                 if is_record(npa_ra_nested) then
                     set npa_ra_nested_cache to _npa_capped_keys(npa_ra_nested)
                     if not (npa_ra_nested_cache is nothing) and _npa_looks_arp_record_c(npa_ra_nested, npa_ra_nested_cache) then
-                        if _npa_has_any_c(npa_ra_current, npa_ra_cache, ["destination", "dst", "destination_mac", "dst_mac", "dest", "dest_mac", "source", "src", "source_mac", "src_mac", "sender_mac", "ethertype", "ether_type", "eth_type", "type"]) then
-                            set npa_ra_etype to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, ["ethertype", "ether_type", "eth_type", "type"], nothing)
+                        if _npa_has_any_c(npa_ra_current, npa_ra_cache, ["destination", "dst", "destination_mac", "dst_mac", "dest", "dest_mac", "to", "receiver_mac", "source", "src", "source_mac", "src_mac", "from", "sender_mac", "ethertype", "ether_type", "eth_type", "type", "protocol"]) then
+                            set npa_ra_etype to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, _npa_eth_type_names(), nothing)
                             if npa_ra_etype is nothing or (npa_ra_etype is not NPA_ETHERTYPE_ARP and npa_ra_etype is not NPA_ETHERTYPE_RARP) then
                                 give back nothing
                             end
@@ -4142,39 +4227,6 @@ module net_arp_packet
         give back npa_wg_out
     end
 
-    to _npa_alias_ok_c(record, cached_names)
-        if not is_record(record) or cached_names is nothing then
-            give back no
-        end
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_sender_mac_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_sender_ip_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_target_mac_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_target_ip_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["hardware_type", "htype", "hwtype", "hardware"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["protocol_type", "ptype", "protocol"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["hardware_length", "hlen", "hwlen", "hardware_len"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["protocol_length", "plen", "protocol_len"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["opcode", "oper", "operation", "op"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["ethertype", "ether_type", "eth_type", "type"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_dst_mac_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_src_mac_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_type_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_payload_names(), nothing)
-        set npa_agc_checked to _npa_reject_nothing_c(record, cached_names, ["bytes", "raw", "wire", "data", "payload"])
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["padding", "pad_bytes", "trailing"], nothing)
-        if not _npa_ra_controls_ok_c(record, cached_names) then
-            give back no
-        end
-        give back yes
-    end
-
-    to _npa_alias_ok(record)
-        if not is_record(record) then
-            give back no
-        end
-        give back _npa_alias_ok_c(record, _npa_capped_keys(record))
-    end
-
     to _npa_rec_bytes(record_bytes, is_ethernet)
         if is_list(record_bytes) or is_text(record_bytes) then
             // Always return a validated defensive copy rather than aliasing
@@ -4228,8 +4280,16 @@ module net_arp_packet
                     end
                     give back nothing
                 end
-                if length(data) >= NPA_ETH_ARP_MIN_LENGTH and npa_cveif_type > 1500 then
-                    give back nothing
+                if length(data) >= NPA_ETH_ARP_MIN_LENGTH then
+                    if npa_cveif_type > 1500 then
+                        give back nothing
+                    end
+                    if npa_cveif_type is 0 then
+                        give back nothing
+                    end
+                    if npa_cveif_type <= length(data) - NPA_ETH_HEADER_SIZE then
+                        give back nothing
+                    end
                 end
             end
             if _npa_is_bare_arp_packet(data) then
@@ -4517,11 +4577,20 @@ module net_arp_packet
                 end
                 give back no
             end
-            // Complete unknown/reserved EtherType frames fail closed in auto
-            // mode: a checksum-valid bare IPv4 header shape must not let an
-            // unknown-EtherType frame be reinterpreted as IPv4.
-            if length(npa_cv_data) >= NPA_ETH_ARP_MIN_LENGTH and npa_cv_ethertype > 1500 then
-                give back no
+            // Complete unknown/reserved EtherType frames and complete
+            // IEEE 802.3 length-framed buffers fail closed in auto mode: a
+            // checksum-valid bare IPv4 header shape must not let them be
+            // reinterpreted as bare IPv4.
+            if length(npa_cv_data) >= NPA_ETH_ARP_MIN_LENGTH then
+                if npa_cv_ethertype > 1500 then
+                    give back no
+                end
+                if npa_cv_ethertype is 0 then
+                    give back no
+                end
+                if npa_cv_ethertype <= length(npa_cv_data) - NPA_ETH_HEADER_SIZE then
+                    give back no
+                end
             end
             // Bare IPv4 packets with options remain valid in auto mode when
             // bytes 12-13 do not form a real/unknown EtherType.

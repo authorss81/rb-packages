@@ -222,3 +222,28 @@ test "slice5 IPv4 checksum validation enforces header total length"
     set zero_total_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, zero_total)
     expect net_arp_packet.checksum_valid(zero_total_frame) to be no
 end
+
+test "slice5 ARP raw alias explicit nothing is rejected everywhere"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set bad_records to [
+        {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, bytes: nothing},
+        {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, raw: nothing},
+        {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, wire: nothing},
+        {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, data: nothing},
+        {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, payload: nothing}
+    ]
+    for each bad in bad_records
+        expect net_arp_packet.checksum_valid(bad) to be no
+        expect net_arp_packet.is_gratuitous_arp(bad) to be no
+        set caught to no
+        try
+            net_arp_packet.build_arp(bad)
+        catch raw_alias_error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end

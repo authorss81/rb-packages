@@ -321,3 +321,56 @@ test "slice30 ARP and RARP reject checksum_valid yes metadata"
     expect parsed.checksum_valid to be no
     expect net_arp_packet.checksum_valid(parsed) to be yes
 end
+
+test "slice30 auto checksum rejects complete 802.3 length-framed ambiguity"
+    import net_arp_packet
+    // Checksum-valid 42-byte bare IPv4 shape (IHL 5, total length 42) whose
+    // bytes 12-13 declare an IEEE 802.3 payload length of 20 bytes, which
+    // fits inside the 28-byte available payload.
+    set header to [69, 0, 0, 42, 0, 0, 0, 0, 64, 6, 122, 187, 0, 20, 0, 0, 0, 0, 0, 0]
+    set frame to []
+    for each b in header
+        set frame to push(frame, b)
+    end
+    set index to 0
+    while index < 22
+        set frame to push(frame, 0)
+        set index to index + 1
+    end
+    expect length(frame) to be 42
+    expect net_arp_packet.checksum_valid(frame) to be no
+    set stored to frame[10] * 256 + frame[11]
+    expect net_arp_packet.checksum_valid(frame, stored) to be no
+    expect net_arp_packet.checksum_valid(frame, 0) to be no
+    expect net_arp_packet.checksum_valid(frame, nothing, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(frame, stored, "bare_ipv4") to be yes
+end
+
+test "slice30 ARP record controls are validated uniformly across entry points"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set bad_controls to [
+        {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, pad: "garbage"},
+        {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, min_length: -1},
+        {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, pad: yes, min_length: 60, frame_length: 32},
+        {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, pad: no, frame_length: 60}
+    ]
+    for each bad in bad_controls
+        expect net_arp_packet.checksum_valid(bad) to be no
+        expect net_arp_packet.is_gratuitous_arp(bad) to be no
+        set caught to no
+        try
+            net_arp_packet.build_arp(bad)
+        catch control_error
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    set good_control to {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip, pad: yes, min_length: 60, frame_length: 60}
+    expect net_arp_packet.checksum_valid(good_control) to be yes
+    expect net_arp_packet.is_gratuitous_arp(good_control) to be yes
+    expect length(net_arp_packet.build_arp(good_control)) to be 28
+end
