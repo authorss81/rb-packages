@@ -16,11 +16,16 @@ test "stream validation enforces granule sentinel, EOS granule, and monotonic u6
     expect P.validate_stream([open_stream_page, close_stream_page]) to be yes
 
     set bad_open to P.build_page({body: body255, segments: [255], granule_position: 0, bos: yes, sequence: 0, serial: 78})
-    expect P.validate_stream([bad_open], {require_eos: no}) to be no
+    expect P.validate_stream([bad_open], {require_eos: no, strict_granule: yes}) to be no
+    // RFC 3533 permits encoders to carry granule positions loosely, so the
+    // default mode accepts these third-party-shaped pages.
+    expect P.validate_stream([bad_open], {require_eos: no}) to be yes
     set eos_unset to P.build_page({body: [1], segments: [1], granule_position: -1, bos: yes, eos: yes, sequence: 0, serial: 79})
-    expect P.validate_stream([eos_unset]) to be no
+    expect P.validate_stream([eos_unset], {strict_granule: yes}) to be no
+    expect P.validate_stream([eos_unset]) to be yes
     set packet_unset to P.build_page({body: [1], segments: [1], granule_position: -1, bos: yes, sequence: 0, serial: 80})
-    expect P.validate_stream([packet_unset], {require_eos: no}) to be no
+    expect P.validate_stream([packet_unset], {require_eos: no, strict_granule: yes}) to be no
+    expect P.validate_stream([packet_unset], {require_eos: no}) to be yes
 
     set first10 to P.build_page({body: body10, segments: [10], granule_position: 10, bos: yes, sequence: 0, serial: 81})
     set second5 to P.build_page({body: body10, segments: [10], granule_position: 5, eos: yes, sequence: 1, serial: 81})

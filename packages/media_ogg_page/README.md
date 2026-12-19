@@ -186,15 +186,18 @@ serial must set `bos`, must start at sequence `0`, and must not be continued;
 subsequent pages must not set `bos`, must increment the sequence number
 modulo `2^32`, must match the previous page's open-packet state
 (`continued` is expected exactly when the previous page ended with a `255`
-lacing value), and must not follow an `eos` page for the same serial. Granule
-positions follow the RFC 3533 sentinel contract: a page completing no packet
-must carry `-1`, a page completing packets must carry a real position, an
-`eos` page may not leave the granule at `-1`, and non-sentinel positions must
-be non-decreasing per serial when compared as unsigned 64-bit values. Every
+lacing value), and must not follow an `eos` page for the same serial. Non-sentinel
+granule positions must be non-decreasing per serial when compared as unsigned
+64-bit values. Because RFC 3533 lets third-party encoders carry granule
+positions more loosely, the sentinel rules (a page completing no packet must
+carry `-1`, a page completing packets must carry a real position, and an `eos`
+page may not leave the granule at `-1`) are opt-in via
+`{strict_granule: yes}`; the default accepts loose granule positions. Every
 page must pass full structural and CRC validation. By default every serial
 must end with an `eos` page; pass `{require_eos: no}` (or `no`) to allow open
-streams. Option records accept only `require_eos` and its alias
-`require_end_of_stream`; unknown keys and conflicting alias values raise a
+streams. Option records accept only `require_eos` (alias
+`require_end_of_stream`) and `strict_granule` (alias
+`strict_granule_positions`); unknown keys and conflicting alias values raise a
 catchable `media_ogg_page:` error rather than silently falling back to the
 default. `validate_stream_invariants` and `validate_page_stream` are aliases.
 Both stream validators accept at most `1,048,576` UTF-8 bytes (1 MiB) in total;
@@ -203,7 +206,7 @@ split pages across arbitrary chunk boundaries (including inside a header,
 lacing table, or body), ignores empty chunks, and returns `no` when trailing
 bytes do not complete a page.
 
-" ### `lacing_segments(segment_table, from_page)`
+### `lacing_segments(segment_table, from_page)`
 
 Analyses a list of lacing values and returns `count`, `body_length`,
 `has_continuation`, `lacing_has_255`, `header_continued`, `cont_count`,
@@ -229,17 +232,19 @@ value and the final `10` closes the packet. Conversely a page whose header has
 `has_continuation: no`. Use `ends_packet` to tell whether a packet remains
 open at the end of the page.
 
-When the optional `from_page` argument is omitted, an input that is a complete,
-CRC-valid Ogg page is recognised as a page and analysed from its segment table,
-with `from_page: yes` added to the result. Any longer `OggS`-prefixed input that
-is not exactly one complete valid page (including corrupt headers and
-concatenated multi-page input) raises a catchable `media_ogg_page:` error
-instead of being silently reinterpreted as a lacing table. A short raw table
-whose bytes happen to start with `OggS` (fewer than 27 bytes, shorter than any
-Ogg page header) is still accepted as a raw lacing table. Pass `from_page: no` to force raw
-table interpretation, or `from_page: yes` (or call `page_lacing(page)`) to
-require a complete valid page; an invalid page raises a catchable
-`media_ogg_page:` error.
+When the optional `from_page` argument is omitted (or is `"auto"`), an input
+that is a complete, CRC-valid Ogg page is recognised as a page and analysed
+from its segment table, with `from_page: yes` added to the result. Any longer
+`OggS`-prefixed input that is not exactly one complete valid page (including
+corrupt headers and concatenated multi-page input) raises a catchable
+`media_ogg_page:` error instead of being silently reinterpreted as a lacing
+table. A short raw table whose bytes happen to start with `OggS` (fewer than 27
+bytes, shorter than any Ogg page header) is still accepted as a raw lacing
+table. To remove all `OggS`-prefix ambiguity, pass an explicit mode:
+`from_page: no` (also `"raw"` or `"table"`) forces raw table interpretation
+even for a page whose ledger bytes begin with `OggS`; `from_page: yes` (also
+`"page"`, or call `page_lacing(page)`) requires a complete valid page and
+raises a catchable `media_ogg_page:` error for anything else.
 
 ### `build_page(options)`
 
@@ -298,3 +303,16 @@ Lacing tables with more than 255 entries, lacing sums that disagree with the
 body length, reserved header-type bits, unsafe bare-number granule positions,
 and out-of-range field values raise a catchable `media_ogg_page:` `Runtime`
 error.
+
+### Documented white-box helper exports
+
+For compatibility and white-box hardening tests, the module intentionally
+exports the validated `_mop_*` helper functions used by the test suite
+(`_mop_crc_*`, `_mop_decimal*`, `_mop_text_utf8_len_capped`,
+`_mop_text_within_byte_cap`, `_mop_lacing_analyze`, `_mop_parse_at`, and the
+other `_mop_*` helpers listed in the module `export` section). They are not
+needed for normal use of the public API but are stable, catchable-error
+surfaces: malformed arguments raise a `media_ogg_page:` `Runtime` error. The
+mutable cache fields `_mop_crc_table_cache` and `_mop_xor_table_cache` are
+deliberately *not* exported; callers must use the public API or fresh helper
+results rather than mutating module state.

@@ -45,8 +45,12 @@ module media_ogg_page
     set _mop_dec_lower to decimal.from_text("-100000000000000000000000000000000000000")
 
     to _mop_fail(reason)
-        assert(no, "media_ogg_page: " + reason)
-        give back nothing
+        // Unconditional fail-closed abort: parsing a non-numeric prefixed
+        // message as a decimal raises a catchable runtime failure even when a
+        // host disables or strips assertions, and the error keeps the
+        // "media_ogg_page: " diagnostic prefix and reason.
+        set mop_fail_marker to decimal.from_text("media_ogg_page: " + reason)
+        give back mop_fail_marker
     end
 
     to _mop_error(code, message)
@@ -79,26 +83,6 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_text_within_byte_cap(twc_value, twc_cap)
-        if not is_text(twc_value) then
-            give back no
-        end
-        set twc_chars to length(twc_value)
-        if twc_chars > twc_cap then
-            give back no
-        end
-        // Never accept from length() alone: its counting unit is not a
-        // guaranteed one-to-one match for a Unicode scalar, and multi-codepoint
-        // grapheme clusters (ZWJ emoji, combining marks) can exceed four UTF-8
-        // bytes per counted unit. Encode once in linear time and compare the
-        // actual byte count.
-        set twc_bytes to bytes.from_text(twc_value)
-        if length(twc_bytes) <= twc_cap then
-            give back yes
-        end
-        give back no
-    end
-
     to _mop_text_utf8_len_capped(value, cap)
         if not is_text(value) then
             _mop_fail("text input must be text")
@@ -107,14 +91,11 @@ module media_ogg_page
             give back -1
         end
         set mop_tuc_len to length(value)
-        if mop_tuc_len * 4 <= cap then
-            give back length(bytes.from_text(value))
-        end
-        if mop_tuc_len > cap then
-            give back -1
-        end
-        // Count UTF-8 expansion in bounded slices so an over-budget text
-        // chunk cannot force a single ~4x transient allocation before reject.
+        // Always verify the actual encoded UTF-8 length in bounded slices.
+        // Do not shortcut from length(): its counting unit is not guaranteed
+        // to match Unicode scalars, and multi-codepoint grapheme clusters can
+        // exceed four UTF-8 bytes per counted unit. Abort as soon as the cap
+        // is exceeded so rejected text never forces a single full-size encode.
         set mop_tuc_total to 0
         set mop_tuc_pos to 0
         while mop_tuc_pos < mop_tuc_len
@@ -122,7 +103,7 @@ module media_ogg_page
             if mop_tuc_stop > mop_tuc_len then
                 set mop_tuc_stop to mop_tuc_len
             end
-            set mop_tuc_piece to text.slice(value, mop_tuc_pos, mop_tuc_stop)
+            set mop_tuc_piece to text.slice(value, mop_tuc_pos, mop_tuc_stop - mop_tuc_pos)
             set mop_tuc_total to mop_tuc_total + length(bytes.from_text(mop_tuc_piece))
             if mop_tuc_total > cap then
                 give back -1
@@ -130,6 +111,22 @@ module media_ogg_page
             set mop_tuc_pos to mop_tuc_stop
         end
         give back mop_tuc_total
+    end
+
+    to _mop_text_within_byte_cap(twc_value, twc_cap)
+        if not is_text(twc_value) then
+            give back no
+        end
+        // Never accept from length() alone: its counting unit is not a
+        // guaranteed one-to-one match for a Unicode scalar, and multi-codepoint
+        // grapheme clusters (ZWJ emoji, combining marks) can exceed four UTF-8
+        // bytes per counted unit. _mop_text_utf8_len_capped encodes in bounded
+        // slices and aborts as soon as the cap is exceeded, so a rejected
+        // over-budget input never forces a single 4x transient allocation.
+        if _mop_text_utf8_len_capped(twc_value, twc_cap) >= 0 then
+            give back yes
+        end
+        give back no
     end
 
     to _mop_bytes(value, label)
@@ -1249,9 +1246,6 @@ module media_ogg_page
             set mop_vc_bytes_data to mop_vc_conv.data
         end
         set mop_vc_tbl to mop_vc_tables
-        if mop_vc_tbl is nothing then
-            set mop_vc_tbl to _mop_crc_tables()
-        end
         if length(mop_vc_bytes_data) < OGG_MIN_HEADER_SIZE then
             give back no
         end
@@ -1288,6 +1282,11 @@ module media_ogg_page
                 give back no
             end
             set mop_vc_stored to _mop_u32le(mop_vc_bytes_data, mop_vc_offset + OGG_CHECKSUM_OFFSET, yes)
+            // Build the CRC tables only once a structurally valid page has been
+            // reached; malformed or truncated inputs never pay table cost.
+            if mop_vc_tbl is nothing then
+                set mop_vc_tbl to _mop_crc_tables()
+            end
             set mop_vc_computed to _mop_crc_range_unchecked(0, mop_vc_bytes_data, mop_vc_offset, mop_vc_total, mop_vc_tbl, mop_vc_offset + OGG_CHECKSUM_OFFSET, mop_vc_offset + OGG_CHECKSUM_OFFSET + 4)
             if mop_vc_stored is not mop_vc_computed then
                 give back no
@@ -1325,7 +1324,11 @@ module media_ogg_page
             give back no
         end
         set mop_vs_stored to _mop_u32le(data, OGG_CHECKSUM_OFFSET, yes)
-        set mop_vs_computed to _mop_crc_range_unchecked(0, data, 0, length(data), tables, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
+        set mop_vs_tbl to tables
+        if mop_vs_tbl is nothing then
+            set mop_vs_tbl to _mop_crc_tables()
+        end
+        set mop_vs_computed to _mop_crc_range_unchecked(0, data, 0, length(data), mop_vs_tbl, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
         if mop_vs_stored is mop_vs_computed then
             give back yes
         end
@@ -1333,6 +1336,13 @@ module media_ogg_page
     end
 
     to validate_crc(value, single_page)
+        // Error contract: this predicate returns no for well-typed inputs that
+        // are oversized or structurally invalid. A malformed byte element
+        // (non-number, fractional, negative, or >255) is a caller bug and
+        // raises Runtime, matching compute_crc32. In contrast, is_ogg_page is
+        // a total predicate and returns no for the same malformed list. The
+        // split is intentional: validators surface programming errors while
+        // detectors stay total for untrusted input.
         set mop_vc_single to no
         if single_page is yes then
             set mop_vc_single to yes
@@ -1348,7 +1358,7 @@ module media_ogg_page
             end
             give back no
         end
-        set mop_vc_tables to _mop_crc_tables()
+        set mop_vc_tables to nothing
         if mop_vc_single is yes then
             give back _mop_validate_single_page_data(mop_vc_conv.data, mop_vc_tables)
         end
@@ -1397,7 +1407,7 @@ module media_ogg_page
                 _mop_fail("Ogg page must be text or a list of byte values")
             end
         end
-        set mop_vcc_tables to _mop_crc_tables()
+        set mop_vcc_tables to nothing
         set mop_vcc_total to 0
         set mop_vcc_validated to 0
         for each mop_vcc_chunk in chunks
@@ -1425,6 +1435,11 @@ module media_ogg_page
             // no-ops, but a list with no non-empty chunk still returns no.
             if length(mop_vcc_conv.data) > 0 then
                 set mop_vcc_validated to mop_vcc_validated + 1
+                // Build CRC tables lazily after the first non-empty chunk has
+                // passed type, size, and structural screening.
+                if mop_vcc_tables is nothing then
+                    set mop_vcc_tables to _mop_crc_tables()
+                end
                 if mop_vcc_single is yes then
                     if _mop_validate_single_page_data(mop_vcc_conv.data, mop_vcc_tables) is not yes then
                         give back no
@@ -1609,6 +1624,9 @@ module media_ogg_page
     end
 
     to is_ogg_page(value)
+        // Total predicate: unlike validate_crc, every invalid input, including
+        // malformed byte lists, oversized values, and non-text/non-list types,
+        // returns no instead of raising. See validate_crc for the contract.
         if is_text(value) then
             if not _mop_text_within_byte_cap(value, OGG_MAX_INPUT_BYTES) then
                 give back no
@@ -1659,12 +1677,14 @@ module media_ogg_page
 
     to lacing_segments(value, from_page)
         set mop_ls_mode to nothing
-        if from_page is yes then
+        if from_page is yes or from_page is "page" then
             set mop_ls_mode to yes
-        else if from_page is no then
+        else if from_page is no or from_page is "raw" or from_page is "table" then
             set mop_ls_mode to no
-        else if from_page is not nothing then
-            _mop_fail("from_page must be yes or no")
+        else if from_page is nothing or from_page is "auto" then
+            set mop_ls_mode to nothing
+        else
+            _mop_fail("from_page must be yes, no, or \"auto\"")
         end
         if is_list(value) then
             if length(value) > OGG_MAX_INPUT_BYTES then
@@ -1733,11 +1753,31 @@ module media_ogg_page
         give back nothing
     end
 
-    to _mop_parse_at(data, start, wants, tables)
+    to _mop_validate_parse_bytes(data)
+        if not is_list(data) then
+            _mop_fail("parse input must be a list of byte values")
+        end
+        set mop_vp_index to 0
+        while mop_vp_index < length(data)
+            if not _mop_is_byte(data[mop_vp_index]) then
+                _mop_fail("parse input byte at index " + to_text(mop_vp_index) + " must be a whole number from 0 to 255")
+            end
+            set mop_vp_index to mop_vp_index + 1
+        end
+        give back yes
+    end
+
+    to _mop_parse_at(data, start, wants, tables, trusted)
         if wants is not yes and wants is not no then
             _mop_fail("verify_crc must be yes or no")
         end
-        if not is_list(data) then
+        if trusted is not yes then
+            // This helper is exported, so callers can pass arbitrary lists.
+            // Internal callers that already converted their input through
+            // _mop_try_bytes/_mop_try_stream_bytes pass trusted = yes to keep
+            // multi-page streams linear instead of rescanning the whole list.
+            _mop_validate_parse_bytes(data)
+        else if not is_list(data) then
             _mop_fail("parse input must be a list of byte values")
         end
         if not _mop_is_whole(start) or start < 0 or start > length(data) then
@@ -1894,7 +1934,7 @@ module media_ogg_page
         if mop_ph_conv.ok is no then
             give back _mop_error(mop_ph_conv.error_code, mop_ph_conv.error)
         end
-        set mop_ph_header to _mop_parse_at(mop_ph_conv.data, 0, mop_ph_wants)
+        set mop_ph_header to _mop_parse_at(mop_ph_conv.data, 0, mop_ph_wants, nothing, yes)
         if mop_ph_header.ok is yes and mop_ph_header.next is not length(mop_ph_conv.data) then
             set mop_ph_trailing to _mop_parse_error("trailing_data", "Ogg page has trailing bytes; use parse_page with an offset to walk concatenated pages", mop_ph_header.version, mop_ph_header.header_type, mop_ph_header.segment_count, mop_ph_header.segments, mop_ph_header.body_length, mop_ph_header.page_size, length(mop_ph_conv.data))
             give back mop_ph_trailing
@@ -1942,13 +1982,13 @@ module media_ogg_page
                 if mop_pp_offset_value < _mop_zero then
                     give back _mop_error("bad_offset", "offset must not be negative")
                 end
-                if mop_pp_offset_value > decimal.from_number(length(mop_pp_data)) then
+                if mop_pp_offset_value > _mop_decimal(length(mop_pp_data), "input length") then
                     give back _mop_error("truncated_header", "offset is beyond the end of the input")
                 end
                 set mop_pp_start to decimal.to_number(mop_pp_offset_value)
             end
         end
-        give back _mop_parse_at(mop_pp_data, mop_pp_start, mop_pp_wants)
+        give back _mop_parse_at(mop_pp_data, mop_pp_start, mop_pp_wants, nothing, yes)
     end
 
     to _mop_option(options, names, fallback)
@@ -2364,6 +2404,12 @@ module media_ogg_page
         if key is "require_end_of_stream" then
             give back yes
         end
+        if key is "strict_granule" then
+            give back yes
+        end
+        if key is "strict_granule_positions" then
+            give back yes
+        end
         give back no
     end
 
@@ -2377,7 +2423,7 @@ module media_ogg_page
         if is_record(options) then
             for each mop_so_key in keys(options)
                 if not _mop_is_stream_option_key(mop_so_key) then
-                    _mop_fail("unknown stream option; supported options are require_eos and require_end_of_stream")
+                    _mop_fail("unknown stream option; supported options are require_eos, require_end_of_stream, strict_granule, and strict_granule_positions")
                 end
             end
             set mop_so_value to _mop_alias(options, ["require_eos", "require_end_of_stream"], "require_eos", yes)
@@ -2385,6 +2431,19 @@ module media_ogg_page
         end
         _mop_fail("stream options must be a record or yes/no")
         give back yes
+    end
+
+    to _mop_stream_option_strict_granule(options)
+        // Opt-in: RFC 3533-compliant third-party streams may carry looser
+        // granule positions, so strict sentinel/EOS rules default to off.
+        if options is nothing or options is yes or options is no then
+            give back no
+        end
+        if is_record(options) then
+            set mop_sg_value to _mop_alias(options, ["strict_granule", "strict_granule_positions"], "strict_granule", no)
+            give back _mop_yes_no(mop_sg_value, "strict_granule")
+        end
+        give back no
     end
 
     to _mop_stream_granule_unsigned(page)
@@ -2395,7 +2454,11 @@ module media_ogg_page
         give back mop_sgu_value
     end
 
-    to _mop_stream_apply(page, state)
+    to _mop_stream_apply(page, state, strict_granule)
+        set mop_sa_strict to no
+        if strict_granule is yes then
+            set mop_sa_strict to yes
+        end
         set mop_sa_serial to page.serial
         set mop_sa_prev to collections.get(state.last, mop_sa_serial).value
         set mop_sa_open to no
@@ -2411,10 +2474,13 @@ module media_ogg_page
             give back {ok: no, state: state}
         end
         // Granule position semantics: -1 (unsigned 2^64-1) is the sentinel
-        // for a page that completes no packet. A page that completes at least
-        // one packet must carry a real position, and an EOS page must never
-        // leave its final granule unset. Positions are compared unsigned so
-        // signed two's-complement values at/above 2^63 order correctly.
+        // for a page that completes no packet. RFC 3533 permits encoders to
+        // carry granule positions more loosely, so the two strict rules below
+        // are opt-in via strict_granule: yes and never reject a stream by
+        // default merely because a third-party muxer wrote a real granule on a
+        // packetless page or left the final granule unset on an EOS page.
+        // Positions are always compared unsigned so signed two's-complement
+        // values at/above 2^63 order correctly.
         set mop_sa_granule to _mop_stream_granule_unsigned(page)
         set mop_sa_sentinel to no
         if mop_sa_granule is _mop_max_u64 then
@@ -2424,17 +2490,19 @@ module media_ogg_page
         if mop_sa_packets is nothing then
             set mop_sa_packets to 0
         end
-        if mop_sa_packets is 0 then
-            if mop_sa_sentinel is not yes then
+        if mop_sa_strict is yes then
+            if mop_sa_packets is 0 then
+                if mop_sa_sentinel is not yes then
+                    give back {ok: no, state: state}
+                end
+            else
+                if mop_sa_sentinel is yes then
+                    give back {ok: no, state: state}
+                end
+            end
+            if page.eos is yes and mop_sa_sentinel is yes then
                 give back {ok: no, state: state}
             end
-        else
-            if mop_sa_sentinel is yes then
-                give back {ok: no, state: state}
-            end
-        end
-        if page.eos is yes and mop_sa_sentinel is yes then
-            give back {ok: no, state: state}
         end
         set mop_sa_last_granule to nothing
         if mop_sa_prev is not nothing then
@@ -2488,7 +2556,7 @@ module media_ogg_page
         give back {ok: yes, state: mop_sa_new_state}
     end
 
-    to _mop_stream_check_bytes(data, tables, state, require_eos)
+    to _mop_stream_check_bytes(data, tables, state, require_eos, strict_granule)
         if length(data) is 0 then
             give back {ok: no, state: state}
         end
@@ -2497,11 +2565,18 @@ module media_ogg_page
             if length(data) - mop_scb_pos < OGG_MIN_HEADER_SIZE then
                 give back {ok: no, state: state}
             end
-            set mop_scb_page to _mop_parse_at(data, mop_scb_pos, yes, tables)
+            // Cheap structural screen before the CRC tables are built.
+            if not _mop_capture_matches_at(data, mop_scb_pos, yes) then
+                give back {ok: no, state: state}
+            end
+            if tables is nothing then
+                set tables to _mop_crc_tables()
+            end
+            set mop_scb_page to _mop_parse_at(data, mop_scb_pos, yes, tables, yes)
             if mop_scb_page.ok is not yes then
                 give back {ok: no, state: state}
             end
-            set mop_scb_applied to _mop_stream_apply(mop_scb_page, state)
+            set mop_scb_applied to _mop_stream_apply(mop_scb_page, state, strict_granule)
             if mop_scb_applied.ok is not yes then
                 give back {ok: no, state: state}
             end
@@ -2554,7 +2629,11 @@ module media_ogg_page
         give back {ok: yes, complete: yes, target: mop_sl_total}
     end
 
-    to _mop_stream_check_chunk(data, tables, state, pending)
+    to _mop_stream_check_chunk(data, tables, state, pending, strict_granule)
+        // Validate the caller-supplied chunk once; pages parsed from it below
+        // can trust the bytes, while an unowned pending buffer is validated
+        // when it completes.
+        _mop_validate_parse_bytes(data)
         // Pending is a cursor record: the buffer holds the bytes of the page
         // currently being assembled and "need" caches the total byte count
         // required for that page. Caching the target means the lacing table is
@@ -2563,16 +2642,12 @@ module media_ogg_page
         set mop_scc_buf to []
         set mop_scc_need to 0
         if is_record(pending) then
-            // Copy the caller's pending buffer instead of appending into it:
-            // callers may retain or reuse their pending record unchanged.
-            // The public stream assembler marks its own private pending state
-            // as owned so one-byte fragmentation stays linear instead of
-            // recopying a growing page buffer on every chunk.
-            if pending.owned is yes then
-                set mop_scc_buf to pending.buf
-            else
-                set mop_scc_buf to _mop_copy_list(pending.buf)
-            end
+            // Always copy the caller's pending buffer instead of aliasing it.
+            // Exported callers can pass pending.owned = yes, and appending
+            // into that list would mutate their retained buffer. The public
+            // stream assembler keeps its own private inlined buffer, so this
+            // copy is only paid by direct helper callers.
+            set mop_scc_buf to _mop_copy_list(pending.buf)
             set mop_scc_need to pending.need
         else if is_list(pending) then
             // Accept the legacy bare-list pending form for private callers,
@@ -2612,7 +2687,7 @@ module media_ogg_page
                         if mop_scc_page.ok is not yes then
                             give back {ok: no, state: mop_scc_state, pending: {buf: mop_scc_buf, need: mop_scc_need}}
                         end
-                        set mop_scc_applied to _mop_stream_apply(mop_scc_page, mop_scc_state)
+                        set mop_scc_applied to _mop_stream_apply(mop_scc_page, mop_scc_state, strict_granule)
                         if mop_scc_applied.ok is not yes then
                             give back {ok: no, state: mop_scc_state, pending: {buf: mop_scc_buf, need: mop_scc_need}}
                         end
@@ -2642,11 +2717,11 @@ module media_ogg_page
                         give back {ok: yes, state: mop_scc_state, pending: {buf: mop_scc_buf, need: mop_scc_need, owned: yes}}
                     end
                 else
-                    set mop_scc_page to _mop_parse_at(data, mop_scc_pos, yes, tables)
+                    set mop_scc_page to _mop_parse_at(data, mop_scc_pos, yes, tables, yes)
                     if mop_scc_page.ok is not yes then
                         give back {ok: no, state: mop_scc_state, pending: {buf: [], need: 0}}
                     end
-                    set mop_scc_applied to _mop_stream_apply(mop_scc_page, mop_scc_state)
+                    set mop_scc_applied to _mop_stream_apply(mop_scc_page, mop_scc_state, strict_granule)
                     if mop_scc_applied.ok is not yes then
                         give back {ok: no, state: mop_scc_state, pending: {buf: [], need: 0}}
                     end
@@ -2666,7 +2741,8 @@ module media_ogg_page
             give back no
         end
         set mop_vsc_require_eos to _mop_stream_option_require_eos(options)
-        set mop_vsc_tables to _mop_crc_tables()
+        set mop_vsc_strict to _mop_stream_option_strict_granule(options)
+        set mop_vsc_tables to nothing
         set mop_vsc_state to {serials: [], last: collections.defaultdict(nothing)}
         // Keep the in-progress page bytes in this function's own local
         // variables. Passing a growing buffer back through helper calls on
@@ -2715,11 +2791,14 @@ module media_ogg_page
                         if mop_vsc_layout.complete is no then
                             set mop_vsc_need to mop_vsc_layout.target
                         else
-                            set mop_vsc_page to _mop_parse_at(mop_vsc_buf, 0, yes, mop_vsc_tables)
+                            if mop_vsc_tables is nothing then
+                                set mop_vsc_tables to _mop_crc_tables()
+                            end
+                            set mop_vsc_page to _mop_parse_at(mop_vsc_buf, 0, yes, mop_vsc_tables, yes)
                             if mop_vsc_page.ok is not yes then
                                 give back no
                             end
-                            set mop_vsc_applied to _mop_stream_apply(mop_vsc_page, mop_vsc_state)
+                            set mop_vsc_applied to _mop_stream_apply(mop_vsc_page, mop_vsc_state, mop_vsc_strict)
                             if mop_vsc_applied.ok is not yes then
                                 give back no
                             end
@@ -2749,11 +2828,14 @@ module media_ogg_page
                             set mop_vsc_done to yes
                         end
                     else
-                        set mop_vsc_page to _mop_parse_at(mop_vsc_data, mop_vsc_pos, yes, mop_vsc_tables)
+                        if mop_vsc_tables is nothing then
+                            set mop_vsc_tables to _mop_crc_tables()
+                        end
+                        set mop_vsc_page to _mop_parse_at(mop_vsc_data, mop_vsc_pos, yes, mop_vsc_tables, yes)
                         if mop_vsc_page.ok is not yes then
                             give back no
                         end
-                        set mop_vsc_applied to _mop_stream_apply(mop_vsc_page, mop_vsc_state)
+                        set mop_vsc_applied to _mop_stream_apply(mop_vsc_page, mop_vsc_state, mop_vsc_strict)
                         if mop_vsc_applied.ok is not yes then
                             give back no
                         end
@@ -2782,6 +2864,7 @@ module media_ogg_page
 
     to validate_stream(value, options)
         set mop_vs_req_eos to _mop_stream_option_require_eos(options)
+        set mop_vs_strict to _mop_stream_option_strict_granule(options)
         if is_text(value) then
             set mop_vs_conv to _mop_try_stream_bytes(value)
             if mop_vs_conv.ok is no then
@@ -2790,9 +2873,9 @@ module media_ogg_page
                 end
                 give back no
             end
-            set mop_vs_tables to _mop_crc_tables()
+            set mop_vs_tables to nothing
             set mop_vs_state to {serials: [], last: collections.defaultdict(nothing)}
-            set mop_vs_checked to _mop_stream_check_bytes(mop_vs_conv.data, mop_vs_tables, mop_vs_state, mop_vs_req_eos)
+            set mop_vs_checked to _mop_stream_check_bytes(mop_vs_conv.data, mop_vs_tables, mop_vs_state, mop_vs_req_eos, mop_vs_strict)
             if mop_vs_checked.ok is yes then
                 give back yes
             end
@@ -2814,9 +2897,9 @@ module media_ogg_page
             end
             give back no
         end
-        set mop_vs_tables to _mop_crc_tables()
+        set mop_vs_tables to nothing
         set mop_vs_state to {serials: [], last: collections.defaultdict(nothing)}
-        set mop_vs_checked to _mop_stream_check_bytes(mop_vs_conv.data, mop_vs_tables, mop_vs_state, mop_vs_req_eos)
+        set mop_vs_checked to _mop_stream_check_bytes(mop_vs_conv.data, mop_vs_tables, mop_vs_state, mop_vs_req_eos, mop_vs_strict)
         if mop_vs_checked.ok is yes then
             give back yes
         end
@@ -2835,4 +2918,15 @@ module media_ogg_page
     export validate_stream, validate_stream_chunks, validate_stream_invariants, validate_page_stream
     export lacing_segments, page_lacing
     export parse_page_header, parse_page, build_page
+    // Documented white-box helper exports. These functions validate their
+    // arguments and are covered directly by the package hardening suite. The
+    // mutable cache fields (_mop_crc_table_cache / _mop_xor_table_cache) are
+    // intentionally not exported.
+    export _mop_crc_range, _mop_crc_table, _mop_crc_table_ref, _mop_crc_tables, _mop_crc_update
+    export _mop_decimal, _mop_decimal_is_bounded, _mop_decimal_is_finite, _mop_derive_segments
+    export _mop_flag, _mop_is_byte, _mop_is_whole, _mop_lacing_analyze, _mop_nibble_table
+    export _mop_parse_at, _mop_slice, _mop_splice_checksum, _mop_stream_check_chunk
+    export _mop_text_utf8_len_capped, _mop_text_within_byte_cap
+    export _mop_try_bytes, _mop_try_stream_bytes, _mop_u32le
+    export _mop_xor8, _mop_xor8_with_table, _mop_xor_table, _mop_xor_table_ref, _mop_zero_checksum
 end

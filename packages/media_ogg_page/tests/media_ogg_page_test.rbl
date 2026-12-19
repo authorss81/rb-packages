@@ -47,7 +47,9 @@ test "compute_crc32 matches the Ogg catalogue check value and a built page"
     expect P.compute_crc32(page, yes) to be 3839222973
     set built to P.build_page({body: [1, 2, 3], segments: [3], serial: 12345, sequence: 7})
     expect P.compute_crc32(built) to be 3839222973
-    expect P.compute_crc32(built, no) is P.compute_crc32(built, yes) to be no
+    expect P.compute_crc32(built, no) to be 497704213
+    expect P.compute_crc32(built, yes) to be 3839222973
+    expect P.compute_crc32(built) to be 3839222973
 end
 test "validate_crc accepts the fixture and rejects a flipped body byte"
     import media_ogg_page to P
