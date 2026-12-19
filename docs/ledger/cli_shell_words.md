@@ -416,3 +416,25 @@ TODO was introduced.
 - `bash ops-core/verify.sh cli_shell_words target-repo`: exit 0,
   `[PASS] Package 'cli_shell_words' passed delta verification (19 test file(s))`.
 - No new `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Review round fixes: strict CR/LF and bounded plain splitter (pkg-cli-173)
+
+- `split_command_strict` now rejects raw LF (`0x0A`) and CR (`0x0D`) bytes in
+  every parser state, including single-quoted, double-quoted, and
+  backslash-continuation branches, instead of only plain unquoted scanning.
+  Non-strict parsing keeps its existing literal/continuation behavior.
+- Replaced the unbounded `text.split` full-list traversal in
+  `_csw_split_plain_whitespace` with the same chunked byte scanner used by the
+  slow path, including UTF-8 boundary-safe buffer flushes and the 100,000-word
+  cap enforced as words are produced. Cap-size all-whitespace and
+  high-space-density commands now return `[]` or the expected words in bounded
+  time.
+- Added canonical regression tests
+  `tests/cli_shell_words_slice3_strict_crlf_test.rbl`,
+  `tests/cli_shell_words_slice3_plain_whitespace_bounds_test.rbl`, and
+  `tests/cli_shell_words_slice3_plain_whitespace_mixed_test.rbl`.
+
+### Verification
+
+- New tests pass independently; `bash ops-core/verify.sh cli_shell_words
+  target-repo` exits 0.

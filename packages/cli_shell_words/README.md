@@ -76,7 +76,10 @@ expect shell.split_command("") to be []
 ### `quote_arg(argument)`
 
 Returns one argument quoted for a POSIX-style shell. Arguments made entirely of
-safe characters (`A-Z`, `a-z`, `0-9`, `_@%+=:,./-`) are returned unchanged.
+safe characters (`A-Z`, `a-z`, `0-9`, `_@%+=:,./-`) are returned unchanged,
+except shell reserved words (`if`, `for`, `time`, `exec`, and other POSIX/Bash
+reserved names), leading `=` words, and leading `NAME=value` assignment words,
+which are always single-quoted so they render faithfully as literal arguments.
 Empty arguments and arguments containing whitespace or shell metacharacters are
 wrapped in single quotes. Embedded single quotes use the portable `'\''`
 sequence. The quoted result is capped at 1,048,576 bytes, so arguments whose
@@ -161,8 +164,17 @@ per-argument byte cap before quoting, so a malformed entry fails before any
 large output fragments are built. Additional hardening covers exhaustive short
 special-character combinations, scan-chunk boundaries for quote counting and
 escape state, deterministic fuzzing, real-world command corpora, and the exact
-quoted-empty-word split cap. All previously accepted inputs and outputs are
-unchanged.
+quoted-empty-word split cap.
+
+Strict tokenization (`split_command_strict`) and `unquote_word` reject unquoted
+command separators, comments, shell expansion metacharacters (`$`, backtick,
+brace forms), and glob characters; double-quoted `$` and backtick expansions
+are rejected in strict mode as well, while single-quoted or backslash-escaped
+literals remain accepted. `unquote_word` requires one produced word, so a
+continuation-only input such as `"\
+"` raises the same error as an empty
+string. Large safe inputs are classified without repeated full-string scans,
+and scanner output is buffered in bounded chunks at UTF-8 boundaries.
 
 `tests/cli_shell_words_slice3_reference_test.rbl` adds an independent
 character-level reference model of the documented tokenizer. Every raw string
