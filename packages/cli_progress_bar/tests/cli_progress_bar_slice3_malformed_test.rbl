@@ -87,7 +87,7 @@ test "narrow bars with wide glyphs never collapse or overflow"
         for each ratio in cpbh4_ratios
             set cpbh4_bar to P.render_bar(ratio, {width: width, fill: "界", empty: "界", left: "", right: ""})
             expect length(cpbh4_bar) >= 1 to be yes
-            expect length(cpbh4_bar) <= width to be yes
+            expect P._display_width(cpbh4_bar) to be width
         end
     end
 

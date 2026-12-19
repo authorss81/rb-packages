@@ -127,23 +127,54 @@ test "format-control errors stay package-prefixed without echoing the control"
     end
 end
 
-test "combining marks and variation selectors remain legal in untrusted text"
+test "combining marks require a visible base in labels, frames and decorations"
     import cli_progress_bar as P
 
-    set cpb_s3_combining to "e\u0301"
-    set cpb_s3_label_line to P.format_progress(1, 2, {width: 4, label: cpb_s3_combining})
-    expect contains(cpb_s3_label_line, cpb_s3_combining) to be yes
-    expect contains(cpb_s3_label_line, "[##--]") to be yes
+    expect P.format_progress(1, 2, {width: 4, label: "Job"}) to be "Job [##--] 50% 1/2"
 
-    set cpb_s3_thai to "x\u0e31"
-    expect P.spinner_frame(0, {frames: [cpb_s3_thai]}) to be cpb_s3_thai
+    set cpb_s3_good_labels to ["e\u0301", "a\ufe0f", "a\u0301b"]
+    for each mark_label in cpb_s3_good_labels
+        expect P.format_progress(1, 2, {width: 4, label: mark_label}) to be mark_label + " [##--] 50% 1/2"
+    end
 
-    set cpb_s3_vs to "a\ufe0f"
-    set cpb_s3_vs_line to P.format_progress(0, 1, {width: 1, label: cpb_s3_vs})
-    expect contains(cpb_s3_vs_line, cpb_s3_vs) to be yes
+    set cpb_s3_bad_labels to ["\u0301", "\ufe0f", "\u200b", "x\u115f"]
+    for each mark_label in cpb_s3_bad_labels
+        set cpb_s3_label_caught to no
+        try
+            P.format_progress(1, 2, {width: 4, label: mark_label})
+        catch error of Runtime failure
+            set cpb_s3_label_caught to yes
+        end
+        expect cpb_s3_label_caught to be yes
+    end
 
-    expect P.spinner_frame(0, {frames: ["\u2764\ufe0f"]}) to be "\u2764\ufe0f"
-    expect P.render_bar(0.5, {width: 2, left: "\u0301", right: "", fill: "#", empty: "-"}) to be "\u0301#-"
+    set cpb_s3_good_frames to ["x\u0e31", "\u2764\ufe0f"]
+    for each frame in cpb_s3_good_frames
+        expect P.spinner_frame(0, {frames: [frame]}) to be frame
+    end
+
+    set cpb_s3_bad_frames to ["\u0301", "\u0e31", "\ufe0f", "\u200b"]
+    for each frame in cpb_s3_bad_frames
+        set cpb_s3_frame_caught to no
+        try
+            P.spinner_frame(0, {frames: [frame]})
+        catch cpb_s3_frame_problem
+            set cpb_s3_frame_caught to yes
+        end
+        expect cpb_s3_frame_caught to be yes
+    end
+    expect P.render_bar(0.5, {width: 2, left: "e\u0301", right: "", fill: "#", empty: "-"}) to be "e\u0301#-"
+
+    set cpb_s3_decoration_caught to no
+    set cpb_s3_decoration_message to ""
+    try
+        P.render_bar(0.5, {width: 2, left: "\u0301", right: "", fill: "#", empty: "-"})
+    catch error of Runtime failure
+        set cpb_s3_decoration_caught to yes
+        set cpb_s3_decoration_message to failure.message
+    end
+    expect cpb_s3_decoration_caught to be yes
+    expect contains(cpb_s3_decoration_message, "zero-width") to be yes
 end
 
 test "extreme spinner indexes stay in range and never mutate frames"

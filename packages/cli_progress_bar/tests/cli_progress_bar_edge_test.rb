@@ -55,12 +55,18 @@ test "format_progress keeps ANSI only in explicit bar decorations"
     expect cpb_edge_label_ansi_caught to be yes
 end
 
-test "format_progress accepts nothing options and preserves raw counts"
+test "format_progress accepts nothing options, rejects negatives and clamps overrun counts"
     import cli_progress_bar as P
 
     expect P.format_progress(1, 2, nothing) to be "[##########----------] 50% 1/2"
-    expect P.format_progress(0 - 5, 10, {width: 4}) to be "[----] 0% -5/10"
-    expect P.format_progress(20, 10, {width: 4}) to be "[####] 100% 20/10"
+    set cpb_edge_neg_caught to no
+    try
+        P.format_progress(0 - 5, 10, {width: 4})
+    catch cpb_edge_neg_problem
+        set cpb_edge_neg_caught to yes
+    end
+    expect cpb_edge_neg_caught to be yes
+    expect P.format_progress(20, 10, {width: 4}) to be "[####] 100% 10/10"
 end
 
 test "spinner_frame rejects malformed option containers"

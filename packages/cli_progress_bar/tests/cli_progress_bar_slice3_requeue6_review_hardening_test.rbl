@@ -9,7 +9,13 @@ test "integer arguments reject values beyond the safe integer range"
     expect P._require_int(9007199254740991, "value") to be 9007199254740991
     expect P._require_int(0 - 9007199254740991, "value") to be 0 - 9007199254740991
     expect P.format_progress(9007199254740991, 9007199254740991, {width: 2, show_percent: no}) to be "[##] 9007199254740991/9007199254740991"
-    expect P.format_progress(0 - 9007199254740991, 9007199254740991, {width: 2, show_percent: no}) to be "[--] -9007199254740991/9007199254740991"
+    set cpbr6_neg_caught to no
+    try
+        P.format_progress(0 - 9007199254740991, 9007199254740991, {width: 2, show_percent: no})
+    catch cpbr6_neg_problem
+        set cpbr6_neg_caught to yes
+    end
+    expect cpbr6_neg_caught to be yes
     expect contains("abc", P.spinner_frame(9007199254740991, ["a", "b", "c"])) to be yes
 
     set cpbr6_bad_ints to [
@@ -129,26 +135,26 @@ test "large percent and ETA values format as full decimal text"
     expect P.eta_label(1e16, {}) to be "2777777777777h 46m 40s"
     expect P.eta_label(1e16, {compact: yes}) to be "2777777777777:46:40"
     expect P.eta_label(1e16, {unit_style: "long"}) to be "2777777777777 hours 46 minutes 40 seconds"
-    expect P.eta_label(1e20, {}) to be "27777777777777776h 46m 40s"
+    expect P.eta_label(1e20, {}) to be "27777777777777777h 46m 40s"
 
     set cpbr6_eta_huge to P.eta_label(1e308, {})
     expect length(cpbr6_eta_huge) > 300 to be yes
-    expect text.slice(cpbr6_eta_huge, 0, 16) to be "2777777777777778"
+    expect text.slice(cpbr6_eta_huge, 0, 16) to be "2777777777777777"
     expect contains(cpbr6_eta_huge, "e") to be no
     expect contains(cpbr6_eta_huge, "E") to be no
     expect contains(cpbr6_eta_huge, "-") to be no
-    expect text.slice(cpbr6_eta_huge, length(cpbr6_eta_huge) - 9, 9) to be "h 58m 56s"
+    expect text.slice(cpbr6_eta_huge, length(cpbr6_eta_huge) - 9, 9) to be "h 46m 40s"
 
     set cpbr6_eta_huge_compact to P.eta_label(1e308, {compact: yes})
     expect contains(cpbr6_eta_huge_compact, ":") to be yes
     expect contains(cpbr6_eta_huge_compact, "e") to be no
-    expect text.slice(cpbr6_eta_huge_compact, length(cpbr6_eta_huge_compact) - 6, 6) to be ":58:56"
+    expect text.slice(cpbr6_eta_huge_compact, length(cpbr6_eta_huge_compact) - 6, 6) to be ":46:40"
 
     set cpbr6_eta_huge_long to P.eta_label(1e308, {unit_style: "long"})
     expect contains(cpbr6_eta_huge_long, "hours") to be yes
     expect contains(cpbr6_eta_huge_long, "e+") to be no
     expect contains(cpbr6_eta_huge_long, "E") to be no
-    expect text.slice(cpbr6_eta_huge_long, length(cpbr6_eta_huge_long) - 28, 28) to be " hours 58 minutes 56 seconds"
+    expect text.slice(cpbr6_eta_huge_long, length(cpbr6_eta_huge_long) - 28, 28) to be " hours 46 minutes 40 seconds"
 
     expect P.format_percent(1e16, {decimals: 0}) to be "10000000000000000%"
     expect P.format_percent(1e16, {decimals: 2}) to be "10000000000000000.00%"

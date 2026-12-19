@@ -247,7 +247,7 @@ test "format_progress handles width one, clamped overshoot counts and max total"
 
     expect P.format_progress(0, 1, {width: 1, show_percent: no, show_counts: no}) to be "[-]"
     expect P.format_progress(1, 1, {width: 1, show_percent: no, show_counts: no}) to be "[#]"
-    expect P.format_progress(5, 4, {width: 2, show_percent: yes, show_counts: yes, left: "", right: ""}) to be "## 100% 5/4"
+    expect P.format_progress(5, 4, {width: 2, show_percent: yes, show_counts: yes, left: "", right: ""}) to be "## 100% 4/4"
     expect P.format_progress(0, 9007199254740991, {width: 2, show_percent: no}) to be "[--] 0/9007199254740991"
     expect P.format_progress(0, 2, {width: 1, label: "x", show_percent: no, show_counts: no}) to be "x [-]"
     expect P.format_progress(1, 2, nothing) to be "[##########----------] 50% 1/2"

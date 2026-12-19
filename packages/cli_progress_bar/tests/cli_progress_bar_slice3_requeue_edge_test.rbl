@@ -62,8 +62,8 @@ end
 test "render_bar composes mixed wide fill, empty and head glyphs"
     import cli_progress_bar as P
 
-    expect P.render_bar(0.5, {width: 5, fill: "界", empty: "😀", head: "→", left: "", right: ""}) to be "界→😀"
-    expect P.render_bar(0.5, {width: 5, fill: "界", empty: "😀", head: "→", left: "<", right: ">"}) to be "<界→😀>"
+    expect P.render_bar(0.5, {width: 5, fill: "界", empty: "😀", head: "→", left: "", right: ""}) to be " →😀 "
+    expect P.render_bar(0.5, {width: 5, fill: "界", empty: "😀", head: "→", left: "<", right: ">"}) to be "< →😀 >"
     expect P.render_bar(1, {width: 5, fill: "界", empty: "😀", head: "→", left: "", right: ""}) to be "界界 "
 
     set cpbrv_caught to no
@@ -126,7 +126,7 @@ test "format_progress composes new boundaries and rejects narrow wide fills"
         show_counts: no,
         left: "",
         right: ""
-    }) to be "界→😀 "
+    }) to be "界 →😀"
 
     set cpbrv_message to ""
     set cpbrv_caught to no

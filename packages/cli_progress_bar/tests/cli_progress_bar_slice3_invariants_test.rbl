@@ -91,15 +91,22 @@ test "mixed wide glyphs keep the inner bar at the requested columns"
     end
 end
 
-test "underflow and overrun composition clamp the bar but keep raw counts"
+test "underflow is rejected and overrun counts normalize to total"
     import cli_progress_bar as P
 
-    expect P.format_progress(0 - 5, 10, {width: 4}) to be "[----] 0% -5/10"
-    expect P.format_progress(0 - 500, 10, {width: 4}) to be "[----] 0% -500/10"
+    for each bad_current in [0 - 5, 0 - 500]
+        set cpbi_neg_caught to no
+        try
+            P.format_progress(bad_current, 10, {width: 4})
+        catch cpbi_neg_problem
+            set cpbi_neg_caught to yes
+        end
+        expect cpbi_neg_caught to be yes
+    end
     expect P.format_progress(0, 10, {width: 4}) to be "[----] 0% 0/10"
     expect P.format_progress(10, 10, {width: 4}) to be "[####] 100% 10/10"
-    expect P.format_progress(15, 10, {width: 4}) to be "[####] 100% 15/10"
-    expect P.format_progress(150, 100, {width: 5, decimals: 1}) to be "[#####] 100.0% 150/100"
+    expect P.format_progress(15, 10, {width: 4}) to be "[####] 100% 10/10"
+    expect P.format_progress(150, 100, {width: 5, decimals: 1}) to be "[#####] 100.0% 100/100"
     expect P.format_progress(25, 100, {width: 4, decimals: 0}) to be "[#---] 25% 25/100"
 end
 

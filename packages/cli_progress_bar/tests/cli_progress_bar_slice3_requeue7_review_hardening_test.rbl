@@ -164,9 +164,9 @@ end
 test "character decoding validates scalar boundaries and rejects non-single characters"
     import cli_progress_bar as P
 
-    // Redblue text values are always valid UTF-8; the malformed-byte guards
-    // in _char_code are unreachable from pure Redblue values, so exercise all
-    // scalar byte-width boundaries plus empty and multi-character inputs.
+    // Redblue text values are always valid UTF-8; bytes.text rejects malformed
+    // byte sequences before they can become text, so exercise all scalar
+    // byte-width boundaries plus empty and multi-character inputs.
     expect P._char_code("\u0000") to be 0
     expect P._char_code("A") to be 65
     expect P._char_code("\u007f") to be 127
@@ -217,6 +217,35 @@ test "character decoding validates scalar boundaries and rejects non-single char
         set cpb7_too_many to yes
     end
     expect cpb7_too_many to be yes
+
+    // Malformed UTF-8 cannot be materialized as Redblue text: bytes.text fails
+    // closed for overlong forms, surrogates, out-of-range scalars, truncated
+    // sequences and stray continuation bytes.
+    set cpb7_malformed_bytes to [
+        [192, 128],
+        [237, 160, 128],
+        [244, 144, 128, 128],
+        [226, 130],
+        [226, 40, 172],
+        [128],
+        [191],
+        [194],
+        [240, 159, 152],
+        [224, 159, 191],
+        [240, 143, 191, 191]
+    ]
+    for each bad in cpb7_malformed_bytes
+        set cpb7_malformed_caught to no
+        set cpb7_malformed_message to ""
+        try
+            set cpb7_bad_text to bytes.text(bad)
+        catch error of Runtime failure
+            set cpb7_malformed_caught to yes
+            set cpb7_malformed_message to failure.message
+        end
+        expect cpb7_malformed_caught to be yes
+        expect contains(text.lowercase(cpb7_malformed_message), "utf-8") to be yes
+    end
 end
 
 test "format controls in ZERO_WIDTH_RANGES are rejected on every public path"

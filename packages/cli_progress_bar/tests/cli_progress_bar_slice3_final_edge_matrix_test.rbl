@@ -63,6 +63,8 @@ test "render_bar keeps wide glyphs and wide heads inside narrow widths"
     expect P.render_bar(0.5, {width: 1, head: "界", left: "", right: ""}) to be "#"
     expect P.render_bar(0, {width: 3, fill: "界", empty: "界", left: "", right: ""}) to be "界 "
     expect P.render_bar(1, {width: 4, fill: "界", left: "", right: ""}) to be "界界"
+    expect P.render_bar(0.5, {width: 4, fill: "界", empty: ".", head: "界", left: "", right: ""}) to be "界.."
+    expect P.render_bar(0.5, {width: 5, fill: "界", empty: ".", head: "界", left: "", right: ""}) to be "界..."
 
     set cpbf3_ratios to [0, 0.001, 0.5, 0.999, 1]
     set cpbf3_width to 2
@@ -70,7 +72,19 @@ test "render_bar keeps wide glyphs and wide heads inside narrow widths"
         for each ratio in cpbf3_ratios
             set cpbf3_bar to P.render_bar(ratio, {width: cpbf3_width, fill: "界", empty: "·", head: "界", left: "", right: ""})
             expect length(cpbf3_bar) >= 1 to be yes
-            expect length(cpbf3_bar) <= cpbf3_width to be yes
+            set cpbf3_cols to 0
+            set cpbf3_pos to 0
+            while cpbf3_pos < length(cpbf3_bar)
+                if text.slice(cpbf3_bar, cpbf3_pos, 1) is "界" then
+                    set cpbf3_cols to cpbf3_cols + 2
+                else
+                    set cpbf3_cols to cpbf3_cols + 1
+                end
+                set cpbf3_pos to cpbf3_pos + 1
+            end
+            expect cpbf3_cols >= 1 to be yes
+            expect cpbf3_cols <= cpbf3_width to be yes
+            expect cpbf3_cols to be cpbf3_width
             expect P.render_bar(ratio, {width: cpbf3_width, fill: "界", empty: "·", head: "界", left: "", right: ""}) to be cpbf3_bar
         end
         set cpbf3_width to cpbf3_width + 1

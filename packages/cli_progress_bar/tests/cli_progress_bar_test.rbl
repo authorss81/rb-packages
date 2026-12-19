@@ -85,7 +85,7 @@ test "format_progress composes labels, toggles and custom bars"
     expect P.format_progress(2, 4, {width: 4, show_counts: no}) to be "[##--] 50%"
     expect P.format_progress(2, 4, {width: 4, show_percent: no, show_counts: no}) to be "[##--]"
     expect P.format_progress(5, 10, {width: 10, fill: "=", empty: ".", left: "<", right: ">"}) to be "<=====.....> 50% 5/10"
-    expect P.format_progress(20, 10, {width: 4}) to be "[####] 100% 20/10"
+    expect P.format_progress(20, 10, {width: 4}) to be "[####] 100% 10/10"
 end
 
 test "public formatters reject malformed option containers and fields"

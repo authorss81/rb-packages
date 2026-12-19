@@ -64,7 +64,7 @@ end
 test "mixed wide fill and empty keep bounded output"
     import cli_progress_bar as P
 
-    expect P.render_bar(0.5, {width: 3, fill: "界", empty: "界", head: "", left: "", right: ""}) to be "界 "
+    expect P.render_bar(0.5, {width: 3, fill: "界", empty: "界", head: "", left: "", right: ""}) to be " 界"
     expect P.render_bar(1.0, {width: 3, fill: "界", empty: "界", head: "", left: "", right: ""}) to be "界 "
     expect P.render_bar(0.0, {width: 3, fill: "界", empty: "界", head: "", left: "", right: ""}) to be "界 "
 end

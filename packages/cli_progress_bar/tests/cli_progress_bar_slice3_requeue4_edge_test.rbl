@@ -53,10 +53,10 @@ test "render_bar keeps sub-epsilon partials visible and near-complete bars short
     expect P.render_bar(5e-324, {width: 10}) to be "[#---------]"
     expect P.render_bar(0.9999999999999999, {width: 10}) to be "[#########-]"
     expect P.render_bar(0.9999999999999999, {width: 1}) to be "[#]"
-    expect P.render_bar(5e-324, {width: 3, fill: "界", empty: ".", left: "", right: ""}) to be "界."
+    expect P.render_bar(5e-324, {width: 3, fill: "界", empty: ".", left: "", right: ""}) to be " .."
 end
 
-test "spinner_frame wraps huge power-of-two indexes and accepts combining frames"
+test "spinner_frame wraps huge power-of-two indexes and validates marks"
     import cli_progress_bar as P
 
     set cpbr4_frames to ["a", "b", "c", "d", "e", "f", "g", "h"]
@@ -65,10 +65,20 @@ test "spinner_frame wraps huge power-of-two indexes and accepts combining frames
     expect P.spinner_frame(0 - cpbr4_far, cpbr4_frames) to be "a"
 
     set cpbr4_marks to ["e\u0301", "x\uFE0F"]
-    expect P.spinner_frame(1, cpbr4_marks) to be "x\uFE0F"
-    expect P.spinner_frame(3, cpbr4_marks) to be "x\uFE0F"
+    for each mark in cpbr4_marks
+        expect P.spinner_frame(0, {frames: [mark], extra: "ignored"}) to be mark
+    end
     expect length(cpbr4_marks) to be 2
-    expect P.spinner_frame(1, {frames: cpbr4_marks, extra: "ignored"}) to be "x\uFE0F"
+
+    for each mark in ["\u0301", "\uFE0F"]
+        set cpbr4_mark_caught to no
+        try
+            P.spinner_frame(0, {frames: [mark], extra: "ignored"})
+        catch cpbr4_mark_problem
+            set cpbr4_mark_caught to yes
+        end
+        expect cpbr4_mark_caught to be yes
+    end
 end
 
 test "eta_label rounds epsilon-adjacent halves and rejects unformattable seconds"
@@ -97,7 +107,13 @@ test "format_progress composes large exact counts and maximum decimals"
     import cli_progress_bar as P
 
     expect P.format_progress(9007199254740991, 9007199254740991, {width: 2, show_percent: no}) to be "[##] 9007199254740991/9007199254740991"
-    expect P.format_progress(0 - 9007199254740991, 9007199254740991, {width: 2, show_percent: no}) to be "[--] -9007199254740991/9007199254740991"
+    set cpbr4_neg_caught to no
+    try
+        P.format_progress(0 - 9007199254740991, 9007199254740991, {width: 2, show_percent: no})
+    catch cpbr4_neg_problem
+        set cpbr4_neg_caught to yes
+    end
+    expect cpbr4_neg_caught to be yes
     expect P.format_progress(1, 2, {width: 4, decimals: 20}) to be "[##--] 50.00000000000000000000% 1/2"
 
     set cpbr4_caught to no

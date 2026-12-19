@@ -460,10 +460,16 @@ test "format_progress rejects fractional totals and current values"
     expect cpb_current_caught to be yes
 end
 
-test "format_progress clamps overrun and rejects invalid totals"
+test "format_progress clamps overrun counts and rejects negative currents and invalid totals"
     import cli_progress_bar as P
-    expect P.format_progress(-1, 4, {width: 4}) to be "[----] 0% -1/4"
-    expect P.format_progress(9, 4, {width: 4}) to be "[####] 100% 9/4"
+    set cpb_neg_caught to no
+    try
+        P.format_progress(-1, 4, {width: 4})
+    catch cpb_neg_problem
+        set cpb_neg_caught to yes
+    end
+    expect cpb_neg_caught to be yes
+    expect P.format_progress(9, 4, {width: 4}) to be "[####] 100% 4/4"
 
     set caught to no
     try

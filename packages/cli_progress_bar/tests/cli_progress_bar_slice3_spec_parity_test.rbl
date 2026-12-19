@@ -65,8 +65,8 @@ test "narrow bars with wide heads and wide fills stay within the column budget"
     expect P.render_bar(0.5, {width: 3, head: "界", left: "", right: ""}) to be "界-"
     expect P.render_bar(0.5, {width: 1, head: "界", left: "", right: ""}) to be "#"
     expect P.render_bar(1, {width: 2, head: "界", left: "", right: ""}) to be "##"
-    expect P.render_bar(0.5, {width: 2, fill: "界", empty: ".", left: "", right: ""}) to be "界"
-    expect P.render_bar(0.25, {width: 4, fill: "界", empty: ".", left: "", right: ""}) to be "界.."
+    expect P.render_bar(0.5, {width: 2, fill: "界", empty: ".", left: "", right: ""}) to be " ."
+    expect P.render_bar(0.25, {width: 4, fill: "界", empty: ".", left: "", right: ""}) to be " ..."
     expect P.render_bar(0.75, {width: 3, fill: "界", empty: ".", left: "", right: ""}) to be "界."
 
     set cpbr_fill_caught to no

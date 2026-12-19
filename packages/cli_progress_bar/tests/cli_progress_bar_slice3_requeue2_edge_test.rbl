@@ -52,7 +52,7 @@ test "render_bar handles percent heads and equal fill-width bounds"
     import cli_progress_bar as P
 
     expect P.render_bar(12.5, {width: 8, ratio: no, head: ">", left: "", right: ""}) to be ">-------"
-    expect P.render_bar(0.5, {width: 2, fill: "界", empty: ".", left: "", right: ""}) to be "界"
+    expect P.render_bar(0.5, {width: 2, fill: "界", empty: ".", left: "", right: ""}) to be " ."
     expect P.render_bar(0, {width: 2, fill: "界", empty: ".", left: "", right: ""}) to be ".."
 
     set cpbr2_caught to no
@@ -98,10 +98,16 @@ test "eta_label rounds minute boundaries and rejects blank unit styles"
     expect cpbr2_caught to be yes
 end
 
-test "format_progress underruns negatives and composes equal-width wide fills"
+test "format_progress rejects negative currents and composes equal-width wide fills"
     import cli_progress_bar as P
 
-    expect P.format_progress(0 - 3, 4, {width: 4, show_percent: no, show_counts: no}) to be "[----]"
+    set cpbr2_neg_caught to no
+    try
+        P.format_progress(0 - 3, 4, {width: 4, show_percent: no, show_counts: no})
+    catch cpbr2_neg_problem
+        set cpbr2_neg_caught to yes
+    end
+    expect cpbr2_neg_caught to be yes
     expect P.format_progress(1, 2, {
         width: 2,
         fill: "界",
@@ -110,7 +116,7 @@ test "format_progress underruns negatives and composes equal-width wide fills"
         show_counts: no,
         left: "",
         right: ""
-    }) to be "界"
+    }) to be " ."
     expect P.format_progress(0, 2, {
         width: 2,
         fill: "界",

@@ -166,7 +166,7 @@ test "format_progress composes custom heads and clamps overrun counts"
         head: ">",
         show_counts: no
     }) to be "Job [==>   ] 50.00%"
-    expect P.format_progress(250, 100, {width: 4, decimals: 1}) to be "[####] 100.0% 250/100"
+    expect P.format_progress(250, 100, {width: 4, decimals: 1}) to be "[####] 100.0% 100/100"
     expect P.format_progress(0, 1, {width: 1, label: "", show_percent: no, show_counts: no}) to be "[-]"
     expect P.format_progress(1, 1, {width: 1, label: "", show_percent: no, show_counts: no}) to be "[#]"
 end

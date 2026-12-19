@@ -36,7 +36,7 @@ test "script combining marks and modifiers are rejected as bar glyphs"
     end
 end
 
-test "zero-width marks stay legal in labels, frames and decorations"
+test "zero-width marks stay legal after visible bases but never standalone"
     import cli_progress_bar as P
 
     set cpbh3_label to "a\u0301"
@@ -47,7 +47,22 @@ test "zero-width marks stay legal in labels, frames and decorations"
     set cpbh3_frame to "x\u0e31"
     expect P.spinner_frame(0, {frames: [cpbh3_frame]}) to be cpbh3_frame
 
-    expect P.render_bar(0.5, {width: 2, left: "\u0301", right: "", fill: "#", empty: "-"}) to be "\u0301#-"
+    set cpbh3_standalone_frame_caught to no
+    try
+        P.spinner_frame(0, {frames: ["\u0e31"]})
+    catch cpbh3_standalone_frame_problem
+        set cpbh3_standalone_frame_caught to yes
+    end
+    expect cpbh3_standalone_frame_caught to be yes
+
+    set cpbh3_decoration_caught to no
+    try
+        P.render_bar(0.5, {width: 2, left: "\u0301", right: "", fill: "#", empty: "-"})
+    catch cpbh3_decoration_problem
+        set cpbh3_decoration_caught to yes
+    end
+    expect cpbh3_decoration_caught to be yes
+    expect P.render_bar(0.5, {width: 2, left: "x\u0301", right: "", fill: "#", empty: "-"}) to be "x\u0301#-"
     expect P.render_bar(1, {width: 6, fill: "界", left: "", right: ""}) to be "界界界"
 end
 

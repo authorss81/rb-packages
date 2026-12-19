@@ -179,12 +179,31 @@ test "wide-glyph bars and custom progress lines stay within their column budget"
                 right: ""
             })
             expect length(cpbp_bar) >= 1 to be yes
-            expect length(cpbp_bar) <= cpbp_width to be yes
+            set cpbp_cols to 0
+            set cpbp_pos to 0
+            while cpbp_pos < length(cpbp_bar)
+                if text.slice(cpbp_bar, cpbp_pos, 1) is "界" then
+                    set cpbp_cols to cpbp_cols + 2
+                else
+                    set cpbp_cols to cpbp_cols + 1
+                end
+                set cpbp_pos to cpbp_pos + 1
+            end
+            expect cpbp_cols >= 1 to be yes
+            expect cpbp_cols <= cpbp_width to be yes
+            expect cpbp_cols to be cpbp_width
             set cpbp_renders to cpbp_renders + 1
         end
         set cpbp_width to cpbp_width + 1
     end
     expect cpbp_renders to be 423
+
+    expect P.render_bar(0.5, {width: 4, fill: "界", empty: ".", head: "界", left: "", right: ""}) to be "界.."
+    expect P.render_bar(0.5, {width: 5, fill: "界", empty: ".", head: "界", left: "", right: ""}) to be "界..."
+    expect P.render_bar(0.5, {width: 6, fill: "界", empty: ".", head: "界", left: "", right: ""}) to be " 界..."
+    expect P._display_width("界..") to be 4
+    expect P._display_width("界...") to be 5
+    expect P._display_width("界界..") to be 6
 
     set cpbp_line to P.format_progress(7, 10, {
         width: 10,

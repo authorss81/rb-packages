@@ -104,7 +104,7 @@ test "private text growth helpers reject control, wide-pad and zero-width glyphs
         expect contains(cpb9_message, "pad_char") to be yes
     end
 
-    set cpb9_bad_texts to ["x\n", "\u001b[31mx", "a\u200bb", "a\u0301"]
+    set cpb9_bad_texts to ["x\n", "\u001b[31mx", "a\u200bb", "\u0301"]
     for each value in cpb9_bad_texts
         set cpb9_caught to no
         try
@@ -114,6 +114,7 @@ test "private text growth helpers reject control, wide-pad and zero-width glyphs
         end
         expect cpb9_caught to be yes
     end
+    expect P._pad_left("a\u0301", 8, "0") to be "0000000a\u0301"
 
     set cpb9_bad_repeats to ["\n", "\u001b", "\u001b[31m", "\u200b", "\u0301", "a\u200bb", "a\u202eb"]
     for each chunk in cpb9_bad_repeats
@@ -135,26 +136,28 @@ test "private text growth helpers reject control, wide-pad and zero-width glyphs
     expect contains(cpb9_safe, "\u001b") to be no
 end
 
-test "huge number formatting obeys structural invariants"
+test "huge number formatting produces exact decimal output"
     import cli_progress_bar as P
 
-    set cpb9_huge_values to [1e16, 1e20, 1e100, 1e308]
-    for each value in cpb9_huge_values
-        set cpb9_short to P.eta_label(value, {})
-        set cpb9_compact to P.eta_label(value, {compact: yes})
-        set cpb9_long to P.eta_label(value, {unit_style: "long"})
-        expect cpb9_short to be P.eta_label(value, {unit_style: "short"})
-        expect cpb9_short to be P.eta_label(value, {})
-        expect length(cpb9_short) > 0 to be yes
-        expect length(cpb9_compact) > 0 to be yes
-        expect length(cpb9_long) > 0 to be yes
-        expect contains(cpb9_short, "h ") to be yes
-        expect contains(cpb9_compact, ":") to be yes
-        expect contains(cpb9_long, " hours ") to be yes
-        expect contains(cpb9_long, " seconds") to be yes
-        expect contains(cpb9_short, "e") to be no
-        expect contains(cpb9_compact, "e") to be no
-        for each rendered in [cpb9_short, cpb9_compact, cpb9_long]
+    set cpb9_cases to [
+        [1e16, "2777777777777h 46m 40s", "2777777777777:46:40", "2777777777777 hours 46 minutes 40 seconds", "10000000000000000%", "10000000000000000.00%"],
+        [1e20, "27777777777777777h 46m 40s", "27777777777777777:46:40", "27777777777777777 hours 46 minutes 40 seconds", "100000000000000000000%", "100000000000000000000.00%"],
+        [1e100, "2777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777h 46m 40s", "2777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777:46:40", "2777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777 hours 46 minutes 40 seconds", "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000%", "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.00%"],
+        [1e308, "27777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777h 46m 40s", "27777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777:46:40", "27777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777 hours 46 minutes 40 seconds", "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000%"],
+    ]
+    for each item in cpb9_cases
+        expect P.eta_label(item[0], {}) to be item[1]
+        expect P.eta_label(item[0], {unit_style: "short"}) to be item[1]
+        expect P.eta_label(item[0], {compact: yes}) to be item[2]
+        expect P.eta_label(item[0], {unit_style: "long"}) to be item[3]
+        expect P.format_percent(item[0], {decimals: 0}) to be item[4]
+        if length(item) > 5 then
+            expect P.format_percent(item[0], {decimals: 2}) to be item[5]
+        end
+        for each rendered in [item[1], item[2], item[4]]
+            expect contains(rendered, "e") to be no
+        end
+        for each rendered in [item[1], item[2], item[3], item[4]]
             expect contains(rendered, "e+") to be no
             expect contains(rendered, "E") to be no
             expect contains(rendered, "+") to be no
@@ -162,23 +165,16 @@ test "huge number formatting obeys structural invariants"
             expect contains(rendered, "\n") to be no
             expect contains(rendered, "\u001b") to be no
         end
-
-        set cpb9_pct0 to P.format_percent(value, {decimals: 0})
-        expect text.slice(cpb9_pct0, length(cpb9_pct0) - 1, 1) to be "%"
-        expect contains(cpb9_pct0, ".") to be no
-        expect contains(cpb9_pct0, "e") to be no
-        expect text.slice(cpb9_pct0, 0, 1) is not "0" to be yes
     end
 
-    set cpb9_pct2 to P.format_percent(1e100, {decimals: 2})
-    expect text.slice(cpb9_pct2, length(cpb9_pct2) - 4, 4) to be ".00%"
-    expect contains(cpb9_pct2, "e") to be no
-    expect contains(cpb9_pct2, "E") to be no
-    expect length(cpb9_pct2) to be length(P.format_percent(1e100, {decimals: 0})) + 3
-
-    set cpb9_smaller to P.format_percent(1e20, {decimals: 0})
-    set cpb9_larger to P.format_percent(1e100, {decimals: 0})
-    expect length(cpb9_larger) > length(cpb9_smaller) to be yes
+    expect P._round_half(1e20) to be 1e20
+    expect P._round_half(9007199254740991) to be 9007199254740991
+    expect P._decimal_div_small("10000000000000000", 3600) to be "2777777777777"
+    expect P._decimal_mod_small("10000000000000000", 3600) to be 2800
+    expect P._decimal_div_small("77777777777777777777", 3600) to be "21604938271604938"
+    expect P._decimal_mod_small("77777777777777777777", 3600) to be 977
+    expect P._decimal_div_small("77777777777777777777", 10) to be "7777777777777777777"
+    expect P._decimal_mod_small("77777777777777777777", 10) to be 7
 end
 
 test "unicode glyph widths and render_bar edge invariants"
@@ -223,6 +219,6 @@ test "unicode glyph widths and render_bar edge invariants"
         set cpb9_caught to yes
     end
     expect cpb9_caught to be yes
-    expect P.render_bar(0.5, {width: 2, fill: "界", empty: "-", left: "", right: ""}) to be "界"
+    expect P.render_bar(0.5, {width: 2, fill: "界", empty: "-", left: "", right: ""}) to be " -"
     expect P.render_bar(0.5, {width: 2, fill: "😀", empty: "-", left: "", right: "", head: "😀"}) to be "😀"
 end

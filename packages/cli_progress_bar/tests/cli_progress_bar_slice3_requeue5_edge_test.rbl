@@ -133,7 +133,7 @@ end
 test "render_bar handles ANSI in head and empty and wide glyph boundaries"
     import cli_progress_bar as P
 
-    expect P.render_bar(0.5, {width: 3, fill: "世", empty: ".", head: "", left: "", right: ""}) to be "世."
+    expect P.render_bar(0.5, {width: 3, fill: "世", empty: ".", head: "", left: "", right: ""}) to be " .."
     expect P.render_bar(0.5, {width: 1, head: ">", left: "", right: ""}) to be ">"
     expect P.render_bar(0, {width: 4, fill: " ", empty: " ", left: "", right: ""}) to be "    "
     expect P.render_bar(1, {width: 4, fill: " ", empty: " ", left: "", right: ""}) to be "    "
@@ -202,10 +202,10 @@ test "eta_label keeps large duration components non-negative and pluralises boun
     expect P.eta_label(60.4, {unit_style: "long"}) to be "1 minute 0 seconds"
     expect P.eta_label(3600.4, {unit_style: "long"}) to be "1 hour 0 minutes 0 seconds"
     expect P.eta_label(59.4, {compact: yes}) to be "0:59"
-    expect P.eta_label(1e20, {}) to be "27777777777777776h 46m 40s"
-    expect P.eta_label(1114234300000000000000000000000, {}) to be "309509527777777800000000000h 10m 56s"
-    expect P.eta_label(1114234300000000000000000000000, {compact: yes}) to be "309509527777777800000000000:10:56"
-    expect P.eta_label(1114234300000000000000000000000, {unit_style: "long"}) to be "309509527777777800000000000 hours 10 minutes 56 seconds"
+    expect P.eta_label(1e20, {}) to be "27777777777777777h 46m 40s"
+    expect P.eta_label(1114234300000000000000000000000, {}) to be "309509527777777777777777777h 46m 40s"
+    expect P.eta_label(1114234300000000000000000000000, {compact: yes}) to be "309509527777777777777777777:46:40"
+    expect P.eta_label(1114234300000000000000000000000, {unit_style: "long"}) to be "309509527777777777777777777 hours 46 minutes 40 seconds"
 
     set cpbq5_large_durations to [1e18, 1e20, 1e25, 1e30, 1e100, 1e300]
     for each seconds in cpbq5_large_durations

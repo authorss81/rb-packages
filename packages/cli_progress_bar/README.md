@@ -10,6 +10,8 @@ Deterministic, pure-Redblue helpers for rendering terminal progress indicators.
 - `spinner_frame(index, options)` returns a deterministic spinner frame by index/style.
 - `eta_label(seconds, options)` formats remaining time (`short`, `long`, `compact`).
 - `format_progress(current, total, options)` composes bar + percent + counts.
+  `total` must be positive, `current` must not be negative, and displayed
+  overrun counts clamp to `total` so bar, percentage and counts agree.
 
 ## Usage
 
@@ -47,8 +49,13 @@ set line to P.format_progress(42, 100, {width: 20, label: "Build"})
 - Bar glyphs must occupy at least one terminal column and the fill glyph must
   fit within the requested width. Combining marks, Hangul medial/final jamo,
   variation selectors and emoji skin-tone modifiers are treated as zero width
-  and rejected as bar glyphs; they remain legal inside labels, spinner frames
-  and edge decorations.
+  and rejected as bar glyphs and spinner frames; they remain legal inside
+  labels that also contain a visible glyph and inside edge decorations.
+- Labels containing only zero-width glyphs are rejected so rendered output
+  always includes a visible label glyph when a label is supplied.
+- Spinner frame validation enforces both a 10,000-entry cap and a cumulative
+  100,000-character budget across all frames; built-in frame tables are copied
+  on resolution so callers cannot alias or mutate them.
 - A head glyph wider than the bar is ignored so partial progress still renders
   a fill glyph instead of blanking the bar.
 - Custom spinner frame lists are capped at 10,000 entries.
