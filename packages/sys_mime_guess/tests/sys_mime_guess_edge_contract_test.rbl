@@ -3,18 +3,22 @@
 // case-fold rejection, exact bounds via the public max accessors and
 // registry/helper isolation.
 
-test "edge: dotfile compound suffix resolves and ASCII-only folding rejects lookalikes"
+test "edge: dotfile compound suffix fails closed while direct extension lookup works"
     import sys_mime_guess as M
-    // A hidden file with a compound extension uses the longest registered
-    // compound row, not just the final short label.
-    expect M.mime_by_path(".tar.br") to be "application/x-brotli"
-    expect M.mime_by_path(".TAR.BR") to be "application/x-brotli"
-    expect M.mime_by_path_info(".tar.br") to be {known: yes, mime: "application/x-brotli", extension: "tar.br"}
-    expect M.guess_mime(".tar.br") to be "application/x-brotli"
-    expect M.guess_mime_info(".tar.br") to be {known: yes, mime: "application/x-brotli", extension: "tar.br"}
-    expect M.from_extension(".tar.br") to be "application/x-brotli"
-    expect M.from_extension_info(".TAR.BR") to be {known: yes, mime: "application/x-brotli", extension: "tar.br"}
-    expect M.is_known_extension(".tar.br") to be yes
+    // Every leading-dot basename is hidden and fails closed in path/guess
+    // mode, including compound suffixes such as ".tar.br".
+    expect M.mime_by_path(".tar.br") to be M.unknown_mime()
+    expect M.mime_by_path(".TAR.BR") to be M.unknown_mime()
+    expect M.mime_by_path_info(".tar.br") to be {known: no, mime: M.unknown_mime(), extension: ""}
+    expect M.guess_mime(".tar.br") to be M.unknown_mime()
+    expect M.guess_mime_info(".tar.br") to be {known: no, mime: M.unknown_mime(), extension: ""}
+    // Direct extension input treats leading dots as hidden filenames too.
+    expect M.from_extension("tar.br") to be "application/x-brotli"
+    expect M.from_extension("TAR.BR") to be "application/x-brotli"
+    expect M.from_extension_info("TAR.BR") to be {known: yes, mime: "application/x-brotli", extension: "tar.br"}
+    expect M.from_extension(".tar.br") to be M.unknown_mime()
+    expect M.from_extension_info(".TAR.BR") to be {known: no, mime: M.unknown_mime(), extension: ""}
+    expect M.is_known_extension(".tar.br") to be no
     // U+212A KELVIN SIGN lowercases to ASCII "k"; it must never become an
     // extension token or match a table row.
     expect M.extension_of("file.\u212a") to be ""
@@ -38,7 +42,8 @@ test "edge: empty, space-only and query/fragment-only inputs are unknown"
     expect M.guess_mime_info("#") to be {known: no, mime: M.unknown_mime(), extension: ""}
     expect M.from_extension("   ") to be M.unknown_mime()
     expect M.from_extension_info("   ") to be {known: no, mime: M.unknown_mime(), extension: ""}
-    expect M.from_extension_info("  .HTML  ") to be {known: yes, mime: "text/html", extension: "html"}
+    expect M.from_extension_info("  HTML  ") to be {known: yes, mime: "text/html", extension: "html"}
+    expect M.from_extension_info("  .HTML  ") to be {known: no, mime: M.unknown_mime(), extension: ""}
     expect M.mime_by_path("?file.html") to be M.unknown_mime()
     expect M.mime_by_path("#file.html") to be M.unknown_mime()
     expect M.mime_by_path("?only-query#frag") to be M.unknown_mime()

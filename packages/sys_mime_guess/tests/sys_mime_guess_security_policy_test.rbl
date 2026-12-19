@@ -88,3 +88,14 @@ test "security: drive-root parent traversal fails closed for paths and guesses"
     expect M.guess_mime("C:/a/../secret.html") to be "text/html"
     expect M.mime_by_path("C:/docs/notes.MD") to be "text/markdown"
 end
+
+test "security: Win32 trailing space/dot segments cannot alias traversal"
+    import sys_mime_guess as M
+    expect M.mime_by_path(".. /file.html") to be M.unknown_mime()
+    expect M.mime_by_path("dir/.../file.html") to be M.unknown_mime()
+    expect M.mime_by_path(".. .\\file.html") to be M.unknown_mime()
+    expect M.mime_by_path("dir/.. /file.html") to be M.unknown_mime()
+    expect M.mime_by_path("C:\\Temp\\.. \\file.html") to be M.unknown_mime()
+    expect M.guess_mime(".. /file.html") to be M.unknown_mime()
+    expect M.extension_of("dir/.../file.html") to be ""
+end

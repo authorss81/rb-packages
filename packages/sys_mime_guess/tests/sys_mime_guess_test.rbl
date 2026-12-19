@@ -1,12 +1,15 @@
 // Nominal and edge coverage for sys_mime_guess.
 
-test "extension lookup is case-insensitive and accepts a leading dot"
+test "extension lookup is case-insensitive and hidden leading dots fail closed"
     import sys_mime_guess as M
     expect M.from_extension("html") to be "text/html"
-    expect M.from_extension(".HTML") to be "text/html"
+    expect M.from_extension("HTML") to be "text/html"
     expect M.from_extension("CSS") to be "text/css"
-    expect M.from_extension(".PdF") to be "application/pdf"
-    expect M.from_extension("  .TXT  ") to be "text/plain"
+    expect M.from_extension("PdF") to be "application/pdf"
+    expect M.from_extension("  TXT  ") to be "text/plain"
+    expect M.from_extension(".HTML") to be M.unknown_mime()
+    expect M.from_extension(".PdF") to be M.unknown_mime()
+    expect M.from_extension("  .TXT  ") to be M.unknown_mime()
     expect M.from_extension("json") to be "application/json"
     expect M.from_extension("webp") to be "image/webp"
     expect M.version() to be "0.1.0"
@@ -19,7 +22,7 @@ test "dotted names use the final registered suffix"
     expect M.from_extension("bundle.min.js") to be "text/javascript"
     expect M.from_extension("data.backup.json") to be "application/json"
     expect M.from_extension("tar.gz") to be "application/gzip"
-    expect M.from_extension(".tar.gz") to be "application/gzip"
+    expect M.from_extension(".tar.gz") to be M.unknown_mime()
 end
 
 test "compound path extensions beat their shorter suffix"
@@ -64,11 +67,11 @@ test "hidden files, trailing dots and extensionless names are explicitly unknown
     expect M.extension_of("README") to be ""
 end
 
-test "a dotfile with a real extension still has that extension"
+test "compound dotfile names fail closed as hidden files"
     import sys_mime_guess as M
-    expect M.mime_by_path(".config.json") to be "application/json"
-    expect M.mime_by_path(".eslintrc.yaml") to be "application/yaml"
-    expect M.extension_of(".config.json") to be "json"
+    expect M.mime_by_path(".config.json") to be M.unknown_mime()
+    expect M.mime_by_path(".eslintrc.yaml") to be M.unknown_mime()
+    expect M.extension_of(".config.json") to be ""
 end
 
 test "unknown extensions never become guesses"
@@ -103,6 +106,8 @@ test "guess_mime accepts bare extensions, names and paths without sniffing"
     import sys_mime_guess as M
     expect M.guess_mime("html") to be "text/html"
     expect M.guess_mime("tar.gz") to be "application/gzip"
+    expect M.guess_mime_info("tar.gz") to be {known: yes, mime: "application/gzip", extension: "tar.gz"}
+    expect M.guess_mime_info("photo.WEBP") to be {known: yes, mime: "image/webp", extension: "webp"}
     expect M.guess_mime("photo.WEBP") to be "image/webp"
     expect M.guess_mime("/srv/index.html") to be "text/html"
     expect M.guess_mime(".bashrc") to be M.unknown_mime()
@@ -152,10 +157,10 @@ end
 
 test "hardening: compound, hidden and encoded edge cases"
     import sys_mime_guess as M
-    expect M.mime_by_path(".config.tar.gz") to be "application/gzip"
+    expect M.mime_by_path(".config.tar.gz") to be M.unknown_mime()
     expect M.mime_by_path("archive.TAR.GZ") to be "application/gzip"
     expect M.mime_by_path("archive.tar.gz.bak") to be M.unknown_mime()
-    expect M.mime_by_path("C:\\Temp\\.profile.json") to be "application/json"
+    expect M.mime_by_path("C:\\Temp\\.profile.json") to be M.unknown_mime()
     expect M.mime_by_path("..%2F..%2Fetc%2Fpasswd") to be M.unknown_mime()
     expect M.from_extension("...HTML") to be M.unknown_mime()
     expect M.from_extension("..html") to be M.unknown_mime()

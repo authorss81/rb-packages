@@ -16,24 +16,28 @@ import sys_mime_guess as M
 
 ### `from_extension(value)`
 
-Returns the MIME type for an extension token. One optional leading dot is
-accepted, matching is case-insensitive, and dotted names are accepted so the
-final registered suffix is used.
+Returns the MIME type for an extension token. Matching is case-insensitive,
+and dotted names are accepted so the final registered suffix is used. A
+leading dot denotes a hidden filename and fails closed, matching the path
+helpers, so `.env`, `.secret.txt` and `.config.json` never resolve here.
 
 ```redblue
 expect M.from_extension("html") to be "text/html"
-expect M.from_extension(".HTML") to be "text/html"
+expect M.from_extension("HTML") to be "text/html"
 expect M.from_extension("report.final.PDF") to be "application/pdf"
 expect M.from_extension("tar.gz") to be "application/gzip"
+expect M.from_extension(".HTML") to be M.UNKNOWN_MIME
+expect M.from_extension(".secret.txt") to be M.UNKNOWN_MIME
 expect M.from_extension("not-a-real-extension") to be M.UNKNOWN_MIME
 ```
 
-`from_extension` rejects path separators, query/fragment markers, control
-bytes, trailing dots, and input longer than `MAX_EXTENSION_INPUT` (256
-UTF-8 bytes). Only ASCII spaces (U+0020) at the two ends are ignored; Unicode
-whitespace and C1 control characters such as U+0085 NEL, U+00A0 NBSP, U+2028
-and U+3000 are rejected outright. Malformed dot runs (`..html`, `file..html`,
-`file...tar.gz`) also fail closed. Use `mime_by_path` for file names and paths.
+`from_extension` rejects leading-dot hidden names, path separators,
+query/fragment markers, control bytes, trailing dots, and input longer than
+`MAX_EXTENSION_INPUT` (256 UTF-8 bytes). Only ASCII spaces (U+0020) at the two
+ends are ignored; Unicode whitespace and C1 control characters such as U+0085
+NEL, U+00A0 NBSP, U+2028 and U+3000 are rejected outright. Malformed dot runs
+(`..html`, `file..html`, `file...tar.gz`) also fail closed. Use
+`mime_by_path` for file names and paths.
 
 ### `mime_by_path(value)`
 
@@ -46,8 +50,11 @@ forms fail closed rather than being stripped or trimmed. Absolute Windows
 drive paths such as `C:\docs\notes.MD` work, while drive-relative forms such
 as `C:.bashrc`, `C:.json`, `C:.\x.html`, `C:..\x.html` and `C:secret.html`
 fail closed. URL syntax (`scheme://...`) is rejected here; use `mime_by_url`.
-Hidden files whose name starts with a dot and has no further dot are unknown,
-as are trailing-dot names and names without an extension.
+Hidden files whose name starts with a dot are unknown, including compound
+dotfiles such as `.config.json` and `.secret.txt`, as are trailing-dot names,
+names without an extension, and any path component that ends in an ASCII space
+or dot (Win32/NTFS strips those, so such components fail closed instead of
+aliasing traversal).
 
 ```redblue
 expect M.mime_by_path("archive.tar.gz") to be "application/gzip"
@@ -210,8 +217,11 @@ expect M.max_extension_length() to be 64
   component. Non-escaping `.`/`..` segments are canonicalized; escape attempts
   such as `../x.html` fail closed.
 - Filesystem-path lookups never strip `?` or `#`, never trim edge ASCII
-  spaces, and reject `://` URL syntax; URL helpers parse absolute URLs
-  explicitly and strip query/fragment there only.
+  spaces, reject `://` URL syntax and reject path segments with trailing ASCII
+  spaces or dots; URL helpers parse absolute URLs explicitly, strip
+  query/fragment there only, validate bracketed IPv6 with embedded IPv4 only as
+  the final 32 bits, and enforce strict DNS host labels (no leading/trailing
+  hyphens or underscores, and numeric hosts must be full IPv4 literals).
 - Filesystem paths never decode percent escapes: `file%2Ehtml` has no literal
   dot and is unknown, and `%2F` is not a separator. URL paths are
   percent-decoded strictly before canonicalization, so encoded traversal is

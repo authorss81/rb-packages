@@ -15,10 +15,15 @@ test "adversarial: hidden dotfiles cannot bypass the extension guard"
         expect M.is_active_extension("dir/" + smg_adv_name) to be yes
         expect M.is_known_extension(smg_adv_name) to be no
     end
-    // A dotfile with a further dot still exposes its real extension.
-    expect M.extension_classification(".config.json") to be "passive"
-    expect M.is_active_extension(".config.json") to be no
-    expect M.is_known_extension(".config.json") to be yes
+    // Compound dotfiles are hidden as well and fail closed; even a dotted
+    // hidden name with an active suffix can never pass the guard.
+    expect M.extension_classification(".config.json") to be "unknown"
+    expect M.is_active_extension(".config.json") to be yes
+    expect M.is_known_extension(".config.json") to be no
+    expect M.extension_classification(".secret.html") to be "unknown"
+    expect M.is_active_extension(".secret.html") to be yes
+    expect M.mime_by_path(".secret.txt") to be M.unknown_mime()
+    expect M.is_active_extension(".htpasswd.txt") to be yes
 end
 
 test "adversarial: both guards fail closed for unknown, octet-stream and executable MIME"

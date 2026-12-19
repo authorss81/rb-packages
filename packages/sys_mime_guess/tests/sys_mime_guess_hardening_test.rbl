@@ -12,9 +12,11 @@ test "from_extension: Unicode whitespace and C1 controls are not trimmed into a 
     expect M.from_extension("html" + "\u3000") to be M.unknown_mime()
     expect M.from_extension("html" + "\u200b") to be M.unknown_mime()
     expect M.from_extension("\u00a0html") to be M.unknown_mime()
-    expect M.from_extension("  .TXT  ") to be "text/plain"
+    expect M.from_extension("  TXT  ") to be "text/plain"
+    expect M.from_extension("  .TXT  ") to be M.unknown_mime()
     expect M.from_extension("tar.br") to be "application/x-brotli"
-    expect M.from_extension(".TAR.BR") to be "application/x-brotli"
+    expect M.from_extension("TAR.BR") to be "application/x-brotli"
+    expect M.from_extension(".TAR.BR") to be M.unknown_mime()
 end
 
 test "from_extension: input bound is enforced at the exact 256 character boundary"
@@ -217,9 +219,10 @@ test "malformed dot runs fail closed instead of resolving a suffix"
     expect M.extension_of("..html") to be ""
     expect M.guess_mime("file..html") to be M.unknown_mime()
     expect M.guess_mime("..html") to be M.unknown_mime()
-    // The documented single leading dot still works.
-    expect M.from_extension(".html") to be "text/html"
-    expect M.mime_by_path(".config.json") to be "application/json"
+    // Leading-dot hidden names fail closed in every lookup path.
+    expect M.from_extension(".html") to be M.unknown_mime()
+    expect M.from_extension_info(".env") to be {known: no, mime: M.unknown_mime(), extension: ""}
+    expect M.mime_by_path(".config.json") to be M.unknown_mime()
 end
 
 test "guess_mime shares the 256 character extension bound with from_extension"
@@ -267,7 +270,8 @@ end
 test "Apple Keynote uses the key extension"
     import sys_mime_guess as M
     expect M.from_extension("key") to be "application/vnd.apple.keynote"
-    expect M.from_extension(".KEY") to be "application/vnd.apple.keynote"
+    expect M.from_extension("KEY") to be "application/vnd.apple.keynote"
+    expect M.from_extension(".KEY") to be M.unknown_mime()
     expect M.mime_by_path("deck.KEY") to be "application/vnd.apple.keynote"
     expect M.guess_mime("deck.key") to be "application/vnd.apple.keynote"
     expect M.extension_of("deck.key") to be "key"
