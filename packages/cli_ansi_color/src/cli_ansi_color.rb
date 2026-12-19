@@ -1173,10 +1173,23 @@ module cli_ansi_color
             give back no
         end
         set cfc_ps_bytes to bytes.from_text(cfc_ps_path)
-        for each cfc_ps_byte in cfc_ps_bytes
+        set cfc_ps_index to 0
+        set cfc_ps_count to length(cfc_ps_bytes)
+        while cfc_ps_index < cfc_ps_count
+            set cfc_ps_byte to cfc_ps_bytes[cfc_ps_index]
             if cfc_ps_byte < 32 or cfc_ps_byte is 127 then
                 give back no
             end
+            // Reject Unicode C1 controls (U+0080..U+009F, encoded as C2
+            // followed by 80..9F) as well as ASCII C0/DEL so attacker-supplied
+            // env_file paths cannot smuggle terminal controls into logs.
+            if cfc_ps_byte is 194 and cfc_ps_index + 1 < cfc_ps_count then
+                set cfc_ps_next to cfc_ps_bytes[cfc_ps_index + 1]
+                if cfc_ps_next >= 128 and cfc_ps_next <= 159 then
+                    give back no
+                end
+            end
+            set cfc_ps_index to cfc_ps_index + 1
         end
         give back yes
     end
