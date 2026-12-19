@@ -95,7 +95,13 @@ test "slice6 fix330 direct tagged roots and intermediate lookup nodes reject cle
         expect text_rejected to be yes
     end
     expect T.toml_get(table, "keep") to be 9
-    expect T.toml_get(table, ["a", "missing"], "fb") to be "fb"
+    set missing_through_nil_rejected to no
+    try
+        T.toml_get(table, ["a", "missing"], "fb")
+    catch error of Runtime failure
+        set missing_through_nil_rejected to yes
+    end
+    expect missing_through_nil_rejected to be yes
     expect T.toml_stringify({ok: 1}) to be "ok = 1"
     set forged_old_builder to {__dtp_builder__: "__dtp_builder_tag__", head: 1, map: 2}
     expect T.toml_get(forged_old_builder, "head") to be 1
@@ -124,13 +130,24 @@ test "slice6 fix330 leading-zero based integers and wrappers are bounded and fas
     expect elapsed is less than 4 to be yes
 
     set wrapper_keys to ["__dtp_wrapper__", "kind", "value", "raw"]
-    set long_wrapper to collections.namedtuple(wrapper_keys, [nothing, "integer", 1, "0x" + zeros + "1"])
+    // Real parser-produced wrapper records carry private signed tags.
+    set long_wrapper to collections.field(parsed, "x")
     set started to time.now()
     expect T.toml_get({a: long_wrapper}, "a") to be 1
     expect T.toml_stringify({a: long_wrapper}) to be "a = 1"
     set finished to time.now()
     set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
     expect elapsed is less than 4 to be yes
+
+    // Null-tagged legacy records are never accepted as wrappers.
+    set legacy_nil_wrapper to collections.namedtuple(wrapper_keys, [nothing, "integer", 1, "0x" + zeros + "1"])
+    set rejected_legacy to no
+    try
+        T.toml_get({a: legacy_nil_wrapper}, "a")
+    catch error of Runtime failure
+        set rejected_legacy to yes
+    end
+    expect rejected_legacy to be yes
 
     set oversized_wrapper to collections.namedtuple(wrapper_keys, [nothing, "integer", 1, "0x" + slice6_repeat("0", 70000) + "1"])
     set rejected_long to no
@@ -148,7 +165,7 @@ test "slice6 fix330 leading-zero based integers and wrappers are bounded and fas
     end
     expect rejected_stringify_long to be yes
 
-    set shared_long to collections.namedtuple(wrapper_keys, [nothing, "integer", 1, "0x" + slice6_repeat("0", 35000) + "1"])
+    set shared_long to long_wrapper
     set dag to [shared_long]
     set level to 0
     while level < 7

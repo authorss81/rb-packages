@@ -55,6 +55,72 @@ test "slice3 fix330 internal builder and wrapper marker tables from TOML stay or
     expect T.toml_get(forged_old_builder, "head") to be 1
 end
 
+test "slice3 fix330 reserved wrapper-like TOML keys stay ordinary roundtrippable data"
+    import data_toml_parse as T
+    set source to text.join([
+        "__dtp_wrapper__ = \"w1:x\"",
+        "__dtp_builder__ = \"b1:user\"",
+        "nested = { __dtp_wrapper__ = \"w1:1:2\", kind = \"integer\", value = 5, raw = \"5\" }",
+        ""
+    ], "\n")
+    set doc to T.parse_toml(source)
+    expect T.toml_get(doc, "__dtp_wrapper__") to be "w1:x"
+    expect T.toml_get(doc, "__dtp_builder__") to be "b1:user"
+    expect T.toml_get(doc, "nested.__dtp_wrapper__") to be "w1:1:2"
+    expect T.toml_get(doc, "nested.kind") to be "integer"
+    expect T.toml_get(doc, "nested.value") to be 5
+    expect T.toml_get(doc, "nested.raw") to be "5"
+    expect contains(T.toml_table_keys(doc), "__dtp_wrapper__") to be yes
+    expect contains(T.toml_table_keys(doc), "__dtp_builder__") to be yes
+    expect contains(T.toml_table_keys(doc, "nested"), "__dtp_wrapper__") to be yes
+    set rendered to T.toml_stringify(doc)
+    expect contains(rendered, "__dtp_wrapper__ = \"w1:x\"") to be yes
+    expect contains(rendered, "__dtp_builder__ = \"b1:user\"") to be yes
+    expect contains(rendered, "__dtp_wrapper__ = \"w1:1:2\"") to be yes
+    set again to T.parse_toml(rendered)
+    expect T.toml_get(again, "__dtp_wrapper__") to be "w1:x"
+    expect T.toml_get(again, "nested.value") to be 5
+    set table_doc to T.parse_toml("[__dtp_wrapper__]\nvalue = 7\n")
+    expect T.toml_get(table_doc, "__dtp_wrapper__.value") to be 7
+    expect T.toml_stringify(table_doc) to be "[__dtp_wrapper__]\nvalue = 7"
+    // The table itself is not reinterpreted as a wrapper by get or stringify.
+    set plain to {box: {__dtp_wrapper__: "w1:x", kind: "integer", value: 5, raw: "5"}}
+    expect T.toml_stringify(plain) to be "[box]\n__dtp_wrapper__ = \"w1:x\"\nkind = \"integer\"\nvalue = 5\nraw = \"5\""
+    expect T.toml_get(plain, "box.value") to be 5
+end
+
+test "slice3 fix330 nested null-tagged wrapper forgery is rejected instead of scalarized"
+    import data_toml_parse as T
+    set forged to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 123, "123"])
+    set nested_cases to [{x: forged}, {outer: {inner: forged}}, {arr: [1, forged]}, {deep: [[[forged]]]}]
+    for each case in nested_cases
+        set stringify_rejected to no
+        try
+            T.toml_stringify(case)
+        catch error of Runtime failure
+            set stringify_rejected to yes
+        end
+        expect stringify_rejected to be yes
+        set table_keys_rejected to no
+        try
+            T.toml_table_keys(case, "x")
+        catch error of Runtime failure
+            set table_keys_rejected to yes
+        end
+        if contains(keys(case), "x") then
+            expect table_keys_rejected to be yes
+        end
+        expect T.toml_stringify({ok: 1}) to be "ok = 1"
+    end
+    set get_rejected to no
+    try
+        set got to T.toml_get({x: forged}, "x")
+        expect got is 123 to be no
+    catch error of Runtime failure
+        set get_rejected to yes
+    end
+end
+
 test "slice3 fix330 forged wrappers reject out-of-range leading-zero and noncanonical raw forms"
     import data_toml_parse as T
     set forged_bad to [
@@ -92,11 +158,20 @@ test "slice3 fix330 forged wrappers reject out-of-range leading-zero and noncano
         expect T.toml_get({ok: 2}, "ok") to be 2
     end
     set valid_int to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 0 - 9223372036854775808, "-9223372036854775808"])
-    expect T.toml_stringify({a: valid_int}) to be "a = -9223372036854775808"
     set valid_based to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 255, "0x00FF"])
-    expect T.toml_stringify({a: valid_based}) to be "a = 255"
+    for each null_wrapper in [valid_int, valid_based]
+        set rejected_null to no
+        try
+            T.toml_stringify({a: null_wrapper})
+        catch problem
+            set rejected_null to yes
+        end
+        expect rejected_null to be yes
+    end
     set parsed to T.parse_toml("h = 0xdead_beef\nf = 1_000.5\ns = +inf\n")
     expect T.toml_stringify(parsed) to be "h = 3735928559\nf = 1000.5\ns = +inf"
+    set parsed_bounds to T.parse_toml("mn = -9223372036854775808\nb = 0x00FF\n")
+    expect T.toml_stringify(parsed_bounds) to be "mn = -9223372036854775808\nb = 255"
 end
 
 test "slice3 fix330 randomized map hashing resists old-hash collision keys"

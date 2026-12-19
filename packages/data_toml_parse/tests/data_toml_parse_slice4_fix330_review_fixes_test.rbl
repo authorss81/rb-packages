@@ -18,29 +18,34 @@ test "slice4 fix330 int64 values above 2^53 keep exact decimal and based roundtr
     expect T.toml_stringify(based) to be "h = 0x20000000000001\no = 0o400000000000000001\nb = 0b100000000000000000000000000000000000000000000000000001\nmx = 0x7fffffffffffffff"
 end
 
-test "slice4 fix330 forged int wrappers validate by exact value not host float text"
+test "slice4 fix330 int64 wrappers preserve exact raw values and reject null-tag forgery"
     import data_toml_parse as T
+    set parsed to T.parse_toml(text.join([
+        "dec = 9007199254740993",
+        "based = 0x20000000000001",
+        "binary = 0b100000000000000000000000000000000000000000000000000001",
+        "max = 9223372036854775807",
+        "min = -9223372036854775808",
+        ""
+    ], "\n"))
+    expect T.toml_stringify(parsed) to be text.join([
+        "dec = 9007199254740993",
+        "based = 0x20000000000001",
+        "binary = 0b100000000000000000000000000000000000000000000000000001",
+        "max = 9223372036854775807",
+        "min = -9223372036854775808"
+    ], "\n")
     set keys to ["__dtp_wrapper__", "kind", "value", "raw"]
-    set ok_decimal to collections.namedtuple(keys, [nothing, "integer", 9007199254740992, "9007199254740993"])
-    set ok_based to collections.namedtuple(keys, [nothing, "integer", 9007199254740992, "0x20000000000001"])
-    set ok_binary to collections.namedtuple(keys, [nothing, "integer", 9007199254740992, "0b100000000000000000000000000000000000000000000000000001"])
-    set ok_max to collections.namedtuple(keys, [nothing, "integer", 9223372036854775808, "9223372036854775807"])
-    set ok_min to collections.namedtuple(keys, [nothing, "integer", 0 - 9223372036854775808, "-9223372036854775808"])
-    expect T.toml_stringify({a: ok_decimal}) to be "a = 9007199254740993"
-    expect T.toml_stringify({a: ok_based}) to be "a = 0x20000000000001"
-    expect T.toml_stringify({a: ok_binary}) to be "a = 0b100000000000000000000000000000000000000000000000000001"
-    expect T.toml_stringify({a: ok_max}) to be "a = 9223372036854775807"
-    expect T.toml_stringify({a: ok_min}) to be "a = -9223372036854775808"
-
-    set bad_decimal to collections.namedtuple(keys, [nothing, "integer", 9007199254740991, "9007199254740993"])
-    set bad_based to collections.namedtuple(keys, [nothing, "integer", 9007199254740991, "0x20000000000001"])
-    set bad_based_text to collections.namedtuple(keys, [nothing, "integer", 9007199254740992, "0x2000000000000z"])
-    set bad_overflow to collections.namedtuple(keys, [nothing, "integer", 9223372036854775808, "9223372036854775808"])
-    set bad_based_overflow to collections.namedtuple(keys, [nothing, "integer", 9223372036854775808, "0x8000000000000000"])
-    for each bad in [bad_decimal, bad_based, bad_based_text, bad_overflow, bad_based_overflow]
+    set forged_ok_shapes to [
+        collections.namedtuple(keys, [nothing, "integer", 9007199254740992, "9007199254740993"]),
+        collections.namedtuple(keys, [nothing, "integer", 9007199254740992, "0x20000000000001"]),
+        collections.namedtuple(keys, [nothing, "integer", 9223372036854775808, "9223372036854775807"]),
+        collections.namedtuple(keys, [nothing, "integer", 0 - 9223372036854775808, "-9223372036854775808"])
+    ]
+    for each forged in forged_ok_shapes
         set rejected to no
         try
-            T.toml_stringify({a: bad})
+            T.toml_stringify({a: forged})
         catch problem
             set rejected to yes
         end

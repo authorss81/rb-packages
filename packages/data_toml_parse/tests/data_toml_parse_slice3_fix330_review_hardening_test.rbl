@@ -28,16 +28,39 @@ test "slice3 fix330 forged wrappers are validated and state recovers"
         expect rejected to be yes
         expect T.toml_stringify({ok: 1}) to be "ok = 1"
     end
-    set valid_dt to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "datetime", "1979-05-27T07:32:00Z", "1979-05-27T07:32:00Z"])
-    set valid_int to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 123, "123"])
-    set valid_based to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 16, "0x10"])
-    set valid_float to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "float", 1.5, "1.5"])
-    set valid_special to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "special_float", "inf", "inf"])
-    expect T.toml_stringify({a: valid_dt}) to be "a = 1979-05-27T07:32:00Z"
-    expect T.toml_stringify({a: valid_int}) to be "a = 123"
-    expect T.toml_stringify({a: valid_based}) to be "a = 16"
-    expect T.toml_stringify({a: valid_float}) to be "a = 1.5"
-    expect T.toml_stringify({a: valid_special}) to be "a = inf"
+    // Null-tagged records are unsigned legacy forgeries: they are rejected at
+    // every nesting level instead of acting as scalar wrappers.
+    set null_tagged to [
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "datetime", "1979-05-27T07:32:00Z", "1979-05-27T07:32:00Z"]),
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 123, "123"]),
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 16, "0x10"]),
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "float", 1.5, "1.5"]),
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "special_float", "inf", "inf"])
+    ]
+    for each null_wrapper in null_tagged
+        set top_rejected to no
+        try
+            T.toml_stringify({a: null_wrapper})
+        catch problem
+            set top_rejected to yes
+        end
+        expect top_rejected to be yes
+        set nested_rejected to no
+        try
+            T.toml_stringify({x: {deep: [null_wrapper]}})
+        catch problem
+            set nested_rejected to yes
+        end
+        expect nested_rejected to be yes
+        set get_rejected to no
+        try
+            T.toml_get({x: null_wrapper}, "x")
+        catch problem
+            set get_rejected to yes
+        end
+        expect get_rejected to be yes
+        expect T.toml_stringify({ok: 1}) to be "ok = 1"
+    end
     set parsed to T.parse_toml("d = 1979-05-27T07:32:00Z\nn = 0x10\nf = 1.5\ns = -inf\n")
     expect T.toml_stringify(parsed) to be "d = 1979-05-27T07:32:00Z\nn = 16\nf = 1.5\ns = -inf"
 end
