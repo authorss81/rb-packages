@@ -16,12 +16,15 @@ test "net_uri_parse guard: parse keeps embedded question marks and password colo
     set bads to ["http://h/a?x=%", "http://h/a#x%2"]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -80,12 +83,15 @@ test "net_uri_parse guard: query_pairs keeps empty runs and rejects stray keys"
     set bads to ["%=x", "a=1&%2=z", "&&a=1&&b=%"]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.query_pairs(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 

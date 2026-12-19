@@ -108,7 +108,7 @@ test "net_uri_parse: parse user information and empty port"
     expect uri.href to be "http://user:pw@example.com/x"
 end
 
-test "net_uri_parse: parse rejects raw at signs in user information and accepts escaped ones"
+test "net_uri_parse: parse rejects raw and percent-encoded at signs in user information"
     import net_uri_parse as U
     set caught to no
     try
@@ -118,12 +118,20 @@ test "net_uri_parse: parse rejects raw at signs in user information and accepts 
     end
     expect caught to be yes
 
-    set uri to U.parse_uri("http://a%40b:pw@example.com/x")
-    expect uri.userinfo to be "a%40b:pw"
-    expect uri.username to be "a%40b"
+    set encoded_caught to no
+    try
+        set uri to U.parse_uri("http://a%40b:pw@example.com/x")
+    catch error of Runtime
+        set encoded_caught to yes
+    end
+    expect encoded_caught to be yes
+
+    set uri to U.parse_uri("http://a:pw@example.com/x")
+    expect uri.userinfo to be "a:pw"
+    expect uri.username to be "a"
     expect uri.password to be "pw"
     expect uri.host to be "example.com"
-    expect uri.href to be "http://a%40b:pw@example.com/x"
+    expect uri.href to be "http://a:pw@example.com/x"
 end
 
 test "net_uri_parse: parse decodes query parameters"
@@ -758,7 +766,7 @@ test "net_uri_parse: parse round trips edge-case references and components"
         "urn:example:a%2Fb?q=%7e#%2f",
         "http://user:@example.com/",
         "http://:pw@example.com/",
-        "http://a%40b:pw@example.com/",
+        "http://a:pw@example.com/",
         "http://example.com/?#",
         "http://[::1]:8080/x",
         "http://[fe80::1]:80/x",
@@ -896,7 +904,7 @@ test "net_uri_parse: parse records decoded query names that are not identifiers"
     import net_uri_parse as U
     set uri to U.parse_uri("https://example.com/?1=one&%20=space&a-b=dash&a.b=dot&caf%C3%A9=ok")
     expect length(uri.query_pairs) to be 5
-    expect keys(uri.query_params) to be ["1", " ", "a-b", "a.b", "café"]
+    expect keys(uri.query_params) to be ["1", "%20", "a%2Db", "a%2Eb", "caf%C3%A9"]
     expect uri.query_pairs[0] to be ["1", "one"]
     expect uri.query_pairs[4] to be ["café", "ok"]
 end
@@ -945,7 +953,7 @@ test "net_uri_parse: normalize stays idempotent on extended corpus"
         "HTTP://[FE80::1]:80/x",
         "HTTP://[vF.Foo:Bar]/x",
         "http://user:@example.com/",
-        "http://a%40b:pw@example.com/",
+        "http://a:pw@example.com/",
         "urn:example:a%2Fb?q=%7e#%2f",
         "file:///tmp/a%20b"
     ]
@@ -1129,7 +1137,13 @@ test "net_uri_parse: parse rejects raw URI delimiters in wrong components"
         end
         expect caught to be yes
     end
-    expect U.parse_uri("http://a%40b:pw@example.com/x").host to be "example.com"
+    set encoded_at_caught to no
+    try
+        U.parse_uri("http://a%40b:pw@example.com/x")
+    catch error of Runtime
+        set encoded_at_caught to yes
+    end
+    expect encoded_at_caught to be yes
 end
 
 test "net_uri_parse: query decoding rejects malformed UTF-8 fail-closed"
@@ -1943,6 +1957,137 @@ test "net_uri_parse: normalize keeps authority-less paths starting with double s
     end
 end
 
+test "net_uri_parse: nested invalid UTF-8 and traversal fail closed across decode layers"
+    import net_uri_parse as U
+
+    set payloads to ["%25FF", "%25C0%25AF", "%252E%252E", "%25%30%30", "%2525FF", "%25252E%25252E"]
+
+    for each payload in payloads
+        set uri_cases to [
+            "http://x/a/" + payload,
+            "http://x/a/" + payload + "/b",
+            "http://x/?a=" + payload,
+            "http://x/?a=" + payload + "&b=1",
+            "http://u" + payload + "@x/",
+            "http://u:p" + payload + "@x/"
+        ]
+        for each bad in uri_cases
+            set parse_caught to no
+            try
+                U.parse_uri(bad)
+            catch error of Runtime
+                set parse_caught to yes
+            end
+            expect parse_caught to be yes
+
+            set normalize_caught to no
+            try
+                U.normalize_uri(bad)
+            catch error of Runtime
+                set normalize_caught to yes
+            end
+            expect normalize_caught to be yes
+        end
+
+        set record_cases to [
+            {scheme: "http", host: "x", path: "/a/" + payload},
+            {scheme: "http", host: "x", path: "/", query: "a=" + payload},
+            {scheme: "http", username: "u" + payload, host: "x", path: "/"},
+            {scheme: "http", username: "u", password: "p" + payload, host: "x", path: "/"}
+        ]
+        for each rec in record_cases
+            set format_caught to no
+            try
+                U.format_uri(rec)
+            catch error of Runtime
+                set format_caught to yes
+            end
+            expect format_caught to be yes
+        end
+    end
+
+    // Percent-encoded traversal hidden behind extra encoding layers also fails
+    // closed at structural path/userinfo boundaries.
+    set traversal_payloads to ["%252E%252E", "%252e%252e%252f", "%25252E%25252E%25252F"]
+    for each payload in traversal_payloads
+        set traversal_cases to [
+            "http://x/" + payload + "/secret",
+            "http://x/" + payload,
+            "http://u" + payload + "@x/"
+        ]
+        for each bad in traversal_cases
+            set caught to no
+            try
+                U.parse_uri(bad)
+            catch error of Runtime
+                set caught to yes
+            end
+            expect caught to be yes
+        end
+        set format_caught to no
+        try
+            U.format_uri({scheme: "http", host: "x", path: "/" + payload + "/secret"})
+        catch error of Runtime
+            set format_caught to yes
+        end
+        expect format_caught to be yes
+    end
+end
+
+test "net_uri_parse: strict query validation fails closed on nested invalid UTF-8"
+    import net_uri_parse as U
+
+    set nested_invalid to ["%25FF", "%25FE", "%25C0%25AF", "%25ED%25A0%2580", "%25%30%30", "%2525FF", "%252525C0%252525AF"]
+    for each payload in nested_invalid
+        set strict_caught to no
+        try
+            U.query_pairs_strict("a=" + payload)
+        catch error of Runtime
+            set strict_caught to yes
+        end
+        expect strict_caught to be yes
+
+        set key_caught to no
+        try
+            U.query_pairs_strict(payload + "=a")
+        catch error of Runtime
+            set key_caught to yes
+        end
+        expect key_caught to be yes
+
+        set parse_caught to no
+        try
+            U.parse_uri("/?a=" + payload)
+        catch error of Runtime
+            set parse_caught to yes
+        end
+        expect parse_caught to be yes
+
+        set format_caught to no
+        try
+            U.format_uri({scheme: "http", host: "x", path: "/", query: "a=" + payload})
+        catch error of Runtime
+            set format_caught to yes
+        end
+        expect format_caught to be yes
+    end
+
+    set decoded_bads to ["%FF", "%C0%AF", "%25FF", "%25C0%25AF", "%25%30%30", "%2525FF"]
+    for each bad in decoded_bads
+        set caught to no
+        try
+            U.validate_decoded_query_component(bad, "query value")
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    expect U.validate_decoded_query_component("safe % value", "query value") to be "safe % value"
+    expect U.validate_decoded_query_component("café €", "query value") to be "café €"
+    expect U.query_pairs_strict("a=%2541&b=%2525") to be [["a", "%41"], ["b", "%25"]]
+end
+
 test "net_uri_parse: join guards authority-free paths that would look like an authority"
     import net_uri_parse as U
     expect U.join_uri("a/b", "/.//evil") to be "/.//evil"
@@ -1951,8 +2096,8 @@ test "net_uri_parse: join guards authority-free paths that would look like an au
     expect U.join_uri("/a", "/.//evil") to be "/.//evil"
     expect U.join_uri("urn:a", "/.//evil") to be "urn:/.//evil"
     expect U.join_uri("urn:a", "/..//evil") to be "urn:/.//evil"
-    expect U.join_uri("urn:a", "x/../../..//evil") to be "urn:/.//evil"
-    expect U.join_uri("urn:a/b", "../../..//evil") to be "urn:/.//evil"
+    expect U.join_uri("urn:a", "x/../../..//evil") to be "urn:/evil"
+    expect U.join_uri("urn:a/b", "../../..//evil") to be "urn:/evil"
     expect U.join_uri("mailto:x@y", "/..//evil") to be "mailto:/.//evil"
     expect U.join_uri("javascript:alert(1)", "/..//evil") to be "javascript:/.//evil"
     expect U.join_uri("http://a/b", "/.//evil") to be "http://a//evil"

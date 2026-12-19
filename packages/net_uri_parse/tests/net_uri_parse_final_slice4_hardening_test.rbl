@@ -17,20 +17,26 @@ test "net_uri_parse slice4: decoded userinfo, username, and password boundaries 
     ]
     for each bad in bad_userinfo
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
         set normalized_caught to no
+        set normalized_caught_message to ""
         try
             U.normalize_uri(bad)
         catch error of Runtime
             set normalized_caught to yes
+            set normalized_caught_message to error.message
         end
         expect normalized_caught to be yes
+        expect text.contains(normalized_caught_message, "net_uri_parse: ") to be yes
     end
 
     set bad_records to [
@@ -53,12 +59,15 @@ test "net_uri_parse slice4: decoded userinfo, username, and password boundaries 
     ]
     for each record in bad_records
         set caught to no
+        set caught_message to ""
         try
             U.format_uri(record)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -91,28 +100,37 @@ test "net_uri_parse slice4: bracketed IP literal hosts obey host length limit"
     set long_ipv6 to "[::" + join(parts, "") + "]"
 
     set future_caught to no
+    set future_caught_message to ""
     try
         U.parse_uri("http://" + long_future + "/")
     catch error of Runtime
         set future_caught to yes
+        set future_caught_message to error.message
     end
     expect future_caught to be yes
+    expect text.contains(future_caught_message, "net_uri_parse: ") to be yes
 
     set ipv6_caught to no
+    set ipv6_caught_message to ""
     try
         U.parse_uri("http://" + long_ipv6 + "/")
     catch error of Runtime
         set ipv6_caught to yes
+        set ipv6_caught_message to error.message
     end
     expect ipv6_caught to be yes
+    expect text.contains(ipv6_caught_message, "net_uri_parse: ") to be yes
 
     set format_caught to no
+    set format_caught_message to ""
     try
         U.format_uri({scheme: "http", host: long_future, path: "/"})
     catch error of Runtime
         set format_caught to yes
+        set format_caught_message to error.message
     end
     expect format_caught to be yes
+    expect text.contains(format_caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse slice4: exported decoded query validator escapes hostile diagnostic labels"
@@ -121,33 +139,131 @@ test "net_uri_parse slice4: exported decoded query validator escapes hostile dia
     set label to "bad" + bytes.text([13, 10]) + "INJECT" + bytes.text([27]) + "[31m"
     set caught to no
     set message to ""
+    set caught_message to ""
     try
         U.validate_decoded_query_component(bytes.text([13]), label)
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
         set message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
     expect text.contains(message, bytes.text([13])) to be no
     expect text.contains(message, bytes.text([10])) to be no
     expect text.contains(message, bytes.text([27])) to be no
     expect text.contains(message, "bad" + bytes.text([92, 92, 120, 48, 68, 92, 92, 120, 48, 65]) + "INJECT") to be yes
 
     set non_text_caught to no
+    set non_text_caught_message to ""
     try
         U.validate_decoded_query_component("ok", 42)
     catch error of Runtime
         set non_text_caught to yes
+        set non_text_caught_message to error.message
     end
     expect non_text_caught to be yes
+    expect text.contains(non_text_caught_message, "net_uri_parse: ") to be yes
 
     set value_caught to no
+    set value_caught_message to ""
     try
         U.validate_decoded_query_component(42, "safe")
     catch error of Runtime
         set value_caught to yes
+        set value_caught_message to error.message
     end
     expect value_caught to be yes
+    expect text.contains(value_caught_message, "net_uri_parse: ") to be yes
 
     expect U.validate_decoded_query_component("ok", "query") to be "ok"
+end
+
+test "net_uri_parse slice4: nested invalid UTF-8 and double-decode traversal fail closed"
+    import net_uri_parse as U
+
+    set payloads to ["%25FF", "%25FE", "%25C0%25AF", "%25ED%25A0%2580", "%25%30%30", "%2525FF", "%252E%252E", "%252e%252e%252f", "%25252E%25252E"]
+    for each payload in payloads
+        set uri_cases to [
+            "http://h/a/" + payload + "/b",
+            "http://h/?a=" + payload,
+            "http://u" + payload + "@h/",
+            "http://u:p" + payload + "@h/"
+        ]
+        for each bad in uri_cases
+            set parse_caught to no
+            set parse_caught_message to ""
+            try
+                U.parse_uri(bad)
+            catch error of Runtime
+                set parse_caught to yes
+                set parse_caught_message to error.message
+            end
+            expect parse_caught to be yes
+            expect text.contains(parse_caught_message, "net_uri_parse: ") to be yes
+
+            set normalize_caught to no
+            set normalize_caught_message to ""
+            try
+                U.normalize_uri(bad)
+            catch error of Runtime
+                set normalize_caught to yes
+                set normalize_caught_message to error.message
+            end
+            expect normalize_caught to be yes
+            expect text.contains(normalize_caught_message, "net_uri_parse: ") to be yes
+        end
+    end
+
+    set format_bads to [
+        {scheme: "http", host: "h", path: "/a%25C0%25AF"},
+        {scheme: "http", host: "h", path: "/a%25FF"},
+        {scheme: "http", host: "h", path: "/%252E%252E/secret"},
+        {scheme: "http", host: "h", path: "/", query: "a=%25C0%25AF"},
+        {scheme: "http", host: "h", path: "/", query: "a=%25FF"},
+        {scheme: "http", username: "u%25C0%25AF", host: "h", path: "/"},
+        {scheme: "http", username: "u", password: "p%25FF", host: "h", path: "/"}
+    ]
+    for each rec in format_bads
+        set caught to no
+        set caught_message to ""
+        try
+            U.format_uri(rec)
+        catch error of Runtime
+            set caught to yes
+            set caught_message to error.message
+        end
+        expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
+    end
+
+    set strict_bads to ["a=%25FF", "a=%25C0%25AF", "a=%25%30%30", "%25FF=a", "%25C0%25AF=a", "a=%2525FF"]
+    for each bad in strict_bads
+        set caught to no
+        set caught_message to ""
+        try
+            U.query_pairs_strict(bad)
+        catch error of Runtime
+            set caught to yes
+            set caught_message to error.message
+        end
+        expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
+    end
+
+    set decoded_bads to ["%FF", "%C0%AF", "%25FF", "%25C0%25AF", "%2525C0%2525AF", "%25%30%30"]
+    for each bad in decoded_bads
+        set caught to no
+        set caught_message to ""
+        try
+            U.validate_decoded_query_component(bad, "query value")
+        catch error of Runtime
+            set caught to yes
+            set caught_message to error.message
+        end
+        expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
+    end
+
+    expect U.validate_decoded_query_component("plain % text", "query value") to be "plain % text"
 end

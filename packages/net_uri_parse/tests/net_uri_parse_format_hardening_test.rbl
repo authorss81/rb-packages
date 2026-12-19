@@ -24,23 +24,29 @@ test "net_uri_parse format hardening: rejects malformed hosts after IPv6 literal
     set bad_hosts to ["[::1]@evil.com", "[::1]:99999", "[::1]evil", "[::1]:80", "[::1", "[]", "[::1]]", "[v1.]", "[FE80::1%25ETH0]", "[::1%eth0]", "h:80", "h/x", "h?x", "h#x", "a b"]
     for each host in bad_hosts
         set caught to no
+        set caught_message to ""
         try
             U.format_uri({scheme: "http", host: host, path: "/"})
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     set bad_ports to ["", "99999", "65536", "-1", "+80", " 80", "80 ", "80/x", "8a", 70000, -1]
     for each port in bad_ports
         set caught to no
+        set caught_message to ""
         try
             U.format_uri({scheme: "http", host: "h", port: port, path: "/"})
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -50,12 +56,15 @@ test "net_uri_parse format hardening: validates schemes and refuses orphan passw
     set bad_schemes to ["1http", "ht tp", "http/x", "http?", "http#", "http@", ":x", "http:", "h" + bytes.text([195, 169]), 123]
     for each scheme in bad_schemes
         set caught to no
+        set caught_message to ""
         try
             U.format_uri({scheme: scheme, host: "h", path: "/"})
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     expect U.format_uri({scheme: "A+b-C.d", host: "h", path: "/"}) to be "a+b-c.d://h/"
@@ -69,12 +78,15 @@ test "net_uri_parse format hardening: validates schemes and refuses orphan passw
     ]
     for each bad in bad_credentials
         set caught to no
+        set caught_message to ""
         try
             U.format_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     expect U.format_uri({scheme: "http", username: "", password: "", host: "h", path: "/"}) to be "http://:@h/"
@@ -85,7 +97,7 @@ test "net_uri_parse format hardening: query records preserve first-seen order in
 
     set euro to bytes.text([226, 130, 172])
     set parsed to U.parse_uri("/?b=1&a=2&b=3&%E2%82%AC=first&c=4&a=5&%E2%82%AC=last")
-    expect keys(parsed.query_params) to be ["b", "a", euro, "c"]
+    expect keys(parsed.query_params) to be ["b", "a", "%E2%82%AC", "c"]
     expect parsed.query_params.b to be "3"
     expect parsed.query_params.a to be "5"
     expect parsed.query_params.c to be "4"
@@ -108,12 +120,15 @@ test "net_uri_parse format hardening: trim behavior is limited to documented sur
     expect U.parse_uri("\t\r\nhttp://x/\t").path to be "/"
 
     set caught to no
+    set caught_message to ""
     try
         U.parse_uri("http://x/a\nb")
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse format hardening: canonicalizes raw authorities and rejects component conflicts"
@@ -142,12 +157,15 @@ test "net_uri_parse format hardening: canonicalizes raw authorities and rejects 
     ]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.format_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -173,20 +191,26 @@ test "net_uri_parse format hardening: rejects percent-encoded host controls and 
     ]
     for each host in bad_hosts
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri("http://" + host + "/")
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
         set caught to no
+        set caught_message to ""
         try
             U.format_uri({scheme: "http", host: host, path: "/"})
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     expect U.parse_uri("http://ex%41mple.com/").host to be "example.com"
@@ -214,35 +238,44 @@ test "net_uri_parse format hardening: rejects non-text optional fields and non-i
     ]
     for each bad in bad_records
         set caught to no
+        set caught_message to ""
         try
             U.format_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     set bad_ports to [80.5, 0.5, -1, yes, no, {v: 80}, [80]]
     for each port in bad_ports
         set caught to no
+        set caught_message to ""
         try
             U.format_uri({scheme: "http", host: "h", port: port, path: "/"})
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     expect U.format_uri({scheme: "http", host: "h", port: 80, path: "/"}) to be "http://h:80/"
     expect U.format_uri({scheme: "http", host: "h", port: 80.0, path: "/"}) to be "http://h:80/"
     expect U.format_uri({scheme: "http", host: "h", path: "/", fragment: "f%23g"}) to be "http://h/#f%23g"
     set fragment_caught to no
+    set fragment_caught_message to ""
     try
         U.format_uri({scheme: "http", host: "h", path: "/", fragment: "f#g"})
     catch error of Runtime
         set fragment_caught to yes
+        set fragment_caught_message to error.message
     end
     expect fragment_caught to be yes
+    expect text.contains(fragment_caught_message, "net_uri_parse: ") to be yes
     expect U.format_uri({scheme: "http", host: "h", path: "/[x]"}) to be "http://h/[x]"
     expect U.format_uri({scheme: "http", host: "h", path: "/", query: "x=[y]"}) to be "http://h/?x=[y]"
 end

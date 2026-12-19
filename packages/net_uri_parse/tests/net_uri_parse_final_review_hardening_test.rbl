@@ -9,36 +9,48 @@ test "net_uri_parse final review: percent-encoded host bytes obey the raw reg-na
         set host to "ex" + escape + "ample.com"
         set bad to "http://" + host + "/"
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
         set caught to no
+        set caught_message to ""
         try
             U.normalize_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
         set caught to no
+        set caught_message to ""
         try
             U.join_uri("http://h/a", "//" + host + "/")
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
         set caught to no
+        set caught_message to ""
         try
             U.format_uri({scheme: "http", host: host, path: "/"})
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -68,28 +80,37 @@ test "net_uri_parse final review: noncanonical numeric and trailing-dot hosts ar
     ]
     for each host in bad_hosts
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri("http://" + host + "/")
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
         set caught to no
+        set caught_message to ""
         try
             U.format_uri({scheme: "http", host: host, path: "/"})
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
         set caught to no
+        set caught_message to ""
         try
             U.join_uri("http://h/a", "//" + host + "/")
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -99,38 +120,60 @@ test "net_uri_parse final review: invalid UTF-8 escapes fail closed and cannot a
     set bads to ["a=%FF", "a=%FE", "a=%E2%82", "a=%C0%80", "a=%ED%A0%80", "a=%F4%90%80%80", "?%FF=one&%25FF=two"]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.query_pairs(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
         set caught to no
+        set caught_message to ""
         try
             U.query_pairs_strict(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     set parse_bads to ["/?%FF=one", "/?%FF=one&%25FF=two", "/?k=%FF", "/?k=%FE"]
     for each bad in parse_bads
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     expect U.query_pairs("a=%25FF") to be [["a", "%FF"]]
     expect U.query_pairs("a=%25FE") to be [["a", "%FE"]]
     expect U.query_pairs("a=%25FF") is not U.query_pairs("a=%25FE") to be yes
-    set parsed to U.parse_uri("/?%25FF=one&%25FE=two")
-    expect parsed.query_pairs to be [["%FF", "one"], ["%FE", "two"]]
+    // Nested invalid UTF-8 that would only appear after a downstream second
+    // decode must also fail closed at the strict parse_uri boundary.
+    set nested_bads to ["/?%25FF=one&%25FE=two", "/?k=%25FF", "/?a=%25C0%25AF"]
+    for each bad in nested_bads
+        set caught to no
+        set caught_message to ""
+        try
+            U.parse_uri(bad)
+        catch error of Runtime
+            set caught to yes
+            set caught_message to error.message
+        end
+        expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
+    end
 end
 
 test "net_uri_parse final review: strict decoded query validation blocks control injection"
@@ -158,13 +201,16 @@ test "net_uri_parse final review: strict decoded query validation blocks control
     ]
     for each bad in bad_queries
         set caught to no
+        set caught_message to ""
         try
             U.query_pairs_strict(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
             set message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         expect text.contains(message, "net_uri_parse: control character in decoded query") to be yes
     end
 
@@ -178,12 +224,15 @@ test "net_uri_parse final review: strict decoded query validation blocks control
     ]
     for each value in bad_values
         set caught to no
+        set caught_message to ""
         try
             U.validate_decoded_query_component(value, "query value")
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     // The legacy decoder remains permissive for compatibility, while the

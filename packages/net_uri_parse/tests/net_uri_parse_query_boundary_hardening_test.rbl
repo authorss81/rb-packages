@@ -13,28 +13,37 @@ test "net_uri_parse query boundary: double/triple-encoded controls rejected in p
     ]
     for each q in bad_queries
         set p_err to no
+        set p_err_message to ""
         try
             U.parse_uri("http://h/?" + q)
         catch error of Runtime
             set p_err to yes
+            set p_err_message to error.message
         end
         expect p_err to be yes
+        expect text.contains(p_err_message, "net_uri_parse: ") to be yes
 
         set f_err to no
+        set f_err_message to ""
         try
             U.format_uri({scheme: "http", host: "h", path: "/", query: q})
         catch error of Runtime
             set f_err to yes
+            set f_err_message to error.message
         end
         expect f_err to be yes
+        expect text.contains(f_err_message, "net_uri_parse: ") to be yes
 
         set s_err to no
+        set s_err_message to ""
         try
             U.query_pairs_strict(q)
         catch error of Runtime
             set s_err to yes
+            set s_err_message to error.message
         end
         expect s_err to be yes
+        expect text.contains(s_err_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -59,47 +68,62 @@ test "net_uri_parse query boundary: decoded delimiter/traversal rejected by safe
     ]
     for each q in bad_values
         set safe_err to no
+        set safe_err_message to ""
         try
             U.query_pairs_safe(q)
         catch error of Runtime
             set safe_err to yes
+            set safe_err_message to error.message
         end
         expect safe_err to be yes
+        expect text.contains(safe_err_message, "net_uri_parse: ") to be yes
 
         set p_err to no
+        set p_err_message to ""
         try
             U.parse_uri("http://h/?" + q)
         catch error of Runtime
             set p_err to yes
+            set p_err_message to error.message
         end
         expect p_err to be yes
+        expect text.contains(p_err_message, "net_uri_parse: ") to be yes
 
         set f_err to no
+        set f_err_message to ""
         try
             U.format_uri({scheme: "http", host: "h", path: "/", query: q})
         catch error of Runtime
             set f_err to yes
+            set f_err_message to error.message
         end
         expect f_err to be yes
+        expect text.contains(f_err_message, "net_uri_parse: ") to be yes
     end
 
     // Path/fragment also reject decoded delimiters/traversal.
     set bad_paths to ["/%5C%5Cevil", "/%3Cscript%3E", "/..%2F..%2Fetc", "/%7Cpipe", "/%60tick"]
     for each bp in bad_paths
         set pe to no
+        set pe_message to ""
         try
             U.parse_uri("http://h" + bp)
         catch error of Runtime
             set pe to yes
+            set pe_message to error.message
         end
         expect pe to be yes
+        expect text.contains(pe_message, "net_uri_parse: ") to be yes
         set fe to no
+        set fe_message to ""
         try
             U.format_uri({scheme: "http", host: "h", path: bp})
         catch error of Runtime
             set fe to yes
+            set fe_message to error.message
         end
         expect fe to be yes
+        expect text.contains(fe_message, "net_uri_parse: ") to be yes
     end
 end
 

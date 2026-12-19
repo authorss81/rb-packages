@@ -27,12 +27,15 @@ test "net_uri_parse requeue completion: parse handles scheme-only and rejects zo
     ]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -44,19 +47,22 @@ test "net_uri_parse requeue completion: normalize folds IPv6 ports and validates
     expect U.normalize_uri({scheme: "HTTP", host: "Example.COM", port: "00080", path: "/a/./b"}) to be "http://example.com/a/b"
 
     set caught to no
+    set caught_message to ""
     try
         U.normalize_uri({scheme: "http", host: "h", path: "/a b"})
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse requeue completion: join handles scheme-only bases and empty slash references"
     import net_uri_parse as U
     expect U.join_uri("urn:", "x") to be "urn:x"
     expect U.join_uri("http://a", "b") to be "http://a/b"
-    expect U.join_uri("urn:a/b", "../../c") to be "urn:/c"
+    expect U.join_uri("urn:a/b", "../../c") to be "urn:c"
     expect U.join_uri("http://a/b?old", "?new") to be "http://a/b?new"
     expect U.join_uri("http://a/b?old", "?") to be "http://a/b?"
 
@@ -67,12 +73,15 @@ test "net_uri_parse requeue completion: join handles scheme-only bases and empty
     ]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.join_uri(bad[0], bad[1])
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -86,21 +95,27 @@ test "net_uri_parse requeue completion: query_pairs handles tagless values and r
     set bads to ["a=1&b=%41%G0", "a=%2F%2", "a=%00%"]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.query_pairs(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     set caught to no
+    set caught_message to ""
     try
         U.query_pairs([])
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse requeue completion: format_uri canonicalizes IP literals and validates queries"
@@ -117,11 +132,14 @@ test "net_uri_parse requeue completion: format_uri canonicalizes IP literals and
     ]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.format_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end

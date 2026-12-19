@@ -33,12 +33,15 @@ test "net_uri_parse canonical: empty components authority ports and opaque schem
     expect U.parse_uri("//").href to be "//"
     expect U.parse_uri("///").path to be "/"
     set caught_empty_host to no
+    set caught_empty_host_message to ""
     try
         U.parse_uri("http:///x")
     catch error of Runtime
         set caught_empty_host to yes
+        set caught_empty_host_message to error.message
     end
     expect caught_empty_host to be yes
+    expect text.contains(caught_empty_host_message, "net_uri_parse: ") to be yes
     expect U.parse_uri("http://example.com").path to be ""
     expect U.parse_uri("http://example.com:").href to be "http://example.com"
     expect U.parse_uri("http://example.com:0/").port to be 0
@@ -86,22 +89,28 @@ test "net_uri_parse canonical: malformed inputs fail closed"
     for each bad in bads
         set caught to no
         set message to ""
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
             set message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         expect text.contains(message, "net_uri_parse: ") to be yes
     end
     set fragment_caught to no
+    set fragment_caught_message to ""
     try
         U.parse_uri("http://example.com/#a#b")
     catch error of Runtime
         set fragment_caught to yes
+        set fragment_caught_message to error.message
     end
     expect fragment_caught to be yes
+    expect text.contains(fragment_caught_message, "net_uri_parse: ") to be yes
     expect U.parse_uri("http://example.com/#a%23b").fragment to be "a%23b"
     expect U.parse_uri("http://example.com/[x]").path to be "/[x]"
     expect U.parse_uri("http://example.com/?x=[y]").query to be "x=[y]"
@@ -109,49 +118,67 @@ test "net_uri_parse canonical: malformed inputs fail closed"
     set non_texts to [42, yes, no, []]
     for each value in non_texts
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(value)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         set caught to no
+        set caught_message to ""
         try
             U.normalize_uri(value)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         set caught to no
+        set caught_message to ""
         try
             U.join_uri(value, "a")
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         set caught to no
+        set caught_message to ""
         try
             U.join_uri("a", value)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         set caught to no
+        set caught_message to ""
         try
             U.format_uri(value)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     set caught to no
+    set caught_message to ""
     try
         U.query_pairs(42)
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse canonical: unicode whitespace and format controls are rejected"
@@ -168,26 +195,35 @@ test "net_uri_parse canonical: unicode whitespace and format controls are reject
     ]
     for each control in controls
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri("http://example.com/a" + control + "b")
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(control + "http://example.com/")
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri("http://example.com/" + control)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
     expect U.parse_uri("http://example.com/caf" + bytes.text([195, 169])).path to be "/café"
 end

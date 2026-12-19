@@ -13,14 +13,14 @@ test "net_uri_parse slice3: query records accept percent-decoded non-identifier 
     ]
     expect length(keys(uri.query_params)) to be 8
     set names to keys(uri.query_params)
-    expect names[0] to be "a b"
+    expect names[0] to be "a%20b"
     expect names[1] to be "1"
-    expect names[2] to be "a-b"
-    expect names[3] to be "a.b"
-    expect names[4] to be "a:b"
-    expect names[5] to be "a+b"
-    expect names[6] to be "a/b"
-    expect names[7] to be "é"
+    expect names[2] to be "a%2Db"
+    expect names[3] to be "a%2Eb"
+    expect names[4] to be "a%3Ab"
+    expect names[5] to be "a%2Bb"
+    expect names[6] to be "a%2Fb"
+    expect names[7] to be "%C3%A9"
     expect uri.href to be "/?a%20b=1&%31=one&a%2Db=2&a%2Eb=3&a%3Ab=4&a%2Bb=5&a%2Fb=6&%C3%A9=7"
     expect U.normalize_uri(uri.href) to be "/?a%20b=1&1=one&a-b=2&a.b=3&a%3Ab=4&a%2Bb=5&a%2Fb=6&%C3%A9=7"
 end
@@ -38,22 +38,28 @@ test "net_uri_parse slice3: decoded query bytes preserve controls and reject mal
     set bads to ["a=%C3", "a=%FF", "a=%80", "a=%ED%A0%80"]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.query_pairs(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     for each bad_query in ["/?%00=x", "/?a=%09", "/?k=%7F"]
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad_query)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
     // Legacy query decoding remains permissive for explicit compatibility APIs.
     set record to U.query_record("%00=x&a=%25FF&a%09b=%00")
@@ -76,12 +82,15 @@ test "net_uri_parse slice3: scheme boundaries and reserved query normalization"
     expect U.parse_uri("-a:x").scheme is nothing to be yes
     expect U.parse_uri("-a:x").path to be "-a:x"
     set caught_empty_host to no
+    set caught_empty_host_message to ""
     try
         U.parse_uri("http:///x")
     catch error of Runtime
         set caught_empty_host to yes
+        set caught_empty_host_message to error.message
     end
     expect caught_empty_host to be yes
+    expect text.contains(caught_empty_host_message, "net_uri_parse: ") to be yes
 
     expect U.normalize_uri("/?a%20b=%2F%7e%2D") to be "/?a%20b=%2F~-"
     expect U.normalize_uri("/?%C3%A9=%2f") to be "/?%C3%A9=%2F"
@@ -103,7 +112,7 @@ test "net_uri_parse slice3: duplicate non-identifier query keys stay grouped und
     expect length(uri.query_pairs) to be 1202
     expect length(keys(uri.query_params)) to be 2
     set names to keys(uri.query_params)
-    expect names[0] to be "a b"
+    expect names[0] to be "a%20b"
     expect names[1] to be "z"
     expect U.normalize_uri(uri.href) to be uri.href
     expect U.parse_uri(uri.href).href to be uri.href

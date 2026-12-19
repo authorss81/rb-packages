@@ -15,28 +15,37 @@ test "net_uri_parse review3: query layers reject double and triple encoded contr
     ]
     for each bad_query in bad_queries
         set parse_caught to no
+        set parse_caught_message to ""
         try
             U.parse_uri("http://h/?" + bad_query)
         catch error of Runtime
             set parse_caught to yes
+            set parse_caught_message to error.message
         end
         expect parse_caught to be yes
+        expect text.contains(parse_caught_message, "net_uri_parse: ") to be yes
 
         set strict_caught to no
+        set strict_caught_message to ""
         try
             U.query_pairs_strict(bad_query)
         catch error of Runtime
             set strict_caught to yes
+            set strict_caught_message to error.message
         end
         expect strict_caught to be yes
+        expect text.contains(strict_caught_message, "net_uri_parse: ") to be yes
 
         set format_caught to no
+        set format_caught_message to ""
         try
             U.format_uri({scheme: "http", host: "h", query: bad_query})
         catch error of Runtime
             set format_caught to yes
+            set format_caught_message to error.message
         end
         expect format_caught to be yes
+        expect text.contains(format_caught_message, "net_uri_parse: ") to be yes
     end
 
     // Double/triple encoded printable payloads still settle safely.
@@ -44,7 +53,20 @@ test "net_uri_parse review3: query layers reject double and triple encoded contr
     expect U.query_pairs_strict("k=%2541") to be [["k", "%41"]]
     expect U.query_pairs_strict("k=%2525") to be [["k", "%25"]]
     expect U.query_pairs_strict("k=%25") to be [["k", "%"]]
-    expect U.query_pairs_strict("k=%25FF") to be [["k", "%FF"]]
+    // Nested invalid UTF-8 is refused rather than skipped on inner layers.
+    set nested_invalid to ["k=%25FF", "k=%25C0%25AF", "k=%25%30%30"]
+    for each bad_query in nested_invalid
+        set strict_caught to no
+        set strict_caught_message to ""
+        try
+            U.query_pairs_strict(bad_query)
+        catch error of Runtime
+            set strict_caught to yes
+            set strict_caught_message to error.message
+        end
+        expect strict_caught to be yes
+        expect text.contains(strict_caught_message, "net_uri_parse: ") to be yes
+    end
     expect U.format_uri({scheme: "http", host: "h", query: "k=%2541"}) to be "http://h?k=%2541"
 end
 
@@ -78,20 +100,26 @@ test "net_uri_parse review3: safe decoded boundary rejects delimiters and traver
         "%252e%252e%252f"
     ]
         set caught to no
+        set caught_message to ""
         try
             U.validate_decoded_boundary_component(bad, "filename")
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
         set safe_caught to no
+        set safe_caught_message to ""
         try
             U.query_pairs_safe("p=" + bad)
         catch error of Runtime
             set safe_caught to yes
+            set safe_caught_message to error.message
         end
         expect safe_caught to be yes
+        expect text.contains(safe_caught_message, "net_uri_parse: ") to be yes
     end
 
     expect U.validate_decoded_boundary_component("report-2026_final.txt", "filename") to be "report-2026_final.txt"

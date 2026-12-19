@@ -22,19 +22,25 @@ test "net_uri_parse final review fixes: encoded userinfo delimiters are rejected
     ]
     for each bad in parse_bads
         set caught to no
+        set caught_message to ""
         try
             U.format_uri({scheme: "http", authority: text.slice(bad, 7, length(bad) - 8), path: "/"})
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         set norm_caught to no
+        set norm_caught_message to ""
         try
             U.normalize_uri(bad)
         catch error of Runtime
             set norm_caught to yes
+            set norm_caught_message to error.message
         end
         expect norm_caught to be yes
+        expect text.contains(norm_caught_message, "net_uri_parse: ") to be yes
     end
 
     set record_bads to [
@@ -48,17 +54,47 @@ test "net_uri_parse final review fixes: encoded userinfo delimiters are rejected
     ]
     for each record in record_bads
         set caught to no
+        set caught_message to ""
         try
             U.format_uri(record)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
-    // Encoded '@' in username and ':' in password stay permitted.
-    expect U.parse_uri("http://u%40h:p%3Aq@example.com/").href to be "http://u%40h:p%3Aq@example.com/"
-    expect U.format_uri({scheme: "http", username: "u%40h", password: "p%3Aq", host: "h", path: "/"}) to be "http://u%40h:p%3Aq@h/"
+    // Encoded '@' and '#' are now rejected in every credential layer; ':' in
+    // a password remains permitted.
+    set at_hash_bads to [
+        "http://u%40h:p%3Aq@example.com/",
+        "http://u%23h:p%3Aq@example.com/"
+    ]
+    for each bad in at_hash_bads
+        set parse_caught to no
+        try
+            U.parse_uri(bad)
+        catch error of Runtime
+            set parse_caught to yes
+        end
+        expect parse_caught to be yes
+    end
+    set format_at_hash_bads to [
+        {scheme: "http", username: "u%40h", password: "p%3Aq", host: "h", path: "/"},
+        {scheme: "http", username: "u%23h", password: "p%3Aq", host: "h", path: "/"}
+    ]
+    for each record in format_at_hash_bads
+        set format_caught to no
+        try
+            U.format_uri(record)
+        catch error of Runtime
+            set format_caught to yes
+        end
+        expect format_caught to be yes
+    end
+    expect U.parse_uri("http://u:p%3Aq@example.com/").href to be "http://u:p%3Aq@example.com/"
+    expect U.format_uri({scheme: "http", username: "u", password: "p%3Aq", host: "h", path: "/"}) to be "http://u:p%3Aq@h/"
 end
 
 test "net_uri_parse final review fixes: double-encoded controls fail closed in path fragment and userinfo"
@@ -74,19 +110,25 @@ test "net_uri_parse final review fixes: double-encoded controls fail closed in p
     ]
     for each bad in parse_bads
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         set norm_caught to no
+        set norm_caught_message to ""
         try
             U.normalize_uri(bad)
         catch error of Runtime
             set norm_caught to yes
+            set norm_caught_message to error.message
         end
         expect norm_caught to be yes
+        expect text.contains(norm_caught_message, "net_uri_parse: ") to be yes
     end
 
     set record_bads to [
@@ -97,12 +139,15 @@ test "net_uri_parse final review fixes: double-encoded controls fail closed in p
     ]
     for each record in record_bads
         set caught to no
+        set caught_message to ""
         try
             U.format_uri(record)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     // Double-encoded printable data still settles to a safe value.
@@ -145,25 +190,31 @@ test "net_uri_parse final review fixes: diagnostic messages are length-capped"
 
     set port_caught to no
     set port_message to ""
+    set port_caught_message to ""
     try
         U.parse_uri("http://h:" + huge + "/")
     catch error of Runtime
         set port_caught to yes
+        set port_caught_message to error.message
         set port_message to error.message
     end
     expect port_caught to be yes
+    expect text.contains(port_caught_message, "net_uri_parse: ") to be yes
     expect length(port_message) is less than or equal to 512 to be yes
     expect text.contains(port_message, "net_uri_parse: invalid port") to be yes
 
     set label_caught to no
     set label_message to ""
+    set label_caught_message to ""
     try
         U.validate_decoded_query_component(bytes.text([0]), huge)
     catch error of Runtime
         set label_caught to yes
+        set label_caught_message to error.message
         set label_message to error.message
     end
     expect label_caught to be yes
+    expect text.contains(label_caught_message, "net_uri_parse: ") to be yes
     expect length(label_message) is less than or equal to 512 to be yes
     expect text.contains(label_message, "net_uri_parse: control character in decoded") to be yes
 end

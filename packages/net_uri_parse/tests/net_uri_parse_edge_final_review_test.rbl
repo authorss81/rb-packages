@@ -4,23 +4,29 @@ test "net_uri_parse final edge: fragment raw hash is rejected in parse and forma
     for each bad in ["http://h/#a#b", "http://h/a#b#c", "http://h/#safe#evil"]
         set caught to no
         set message to ""
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
             set message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
         expect text.contains(message, "invalid character in fragment") to be yes
     end
 
     set format_caught to no
+    set format_caught_message to ""
     try
         U.format_uri({scheme: "http", host: "h", path: "/", fragment: "safe#evil"})
     catch error of Runtime
         set format_caught to yes
+        set format_caught_message to error.message
     end
     expect format_caught to be yes
+    expect text.contains(format_caught_message, "net_uri_parse: ") to be yes
 
     expect U.parse_uri("http://h/#a%23b").fragment to be "a%23b"
     expect U.format_uri({scheme: "http", host: "h", path: "/", fragment: "a%23b"}) to be "http://h/#a%23b"
@@ -55,12 +61,15 @@ test "net_uri_parse final edge: strict decoded Unicode rejects bidi format tags 
     ]
     for each bad in bad_escapes
         set caught to no
+        set caught_message to ""
         try
             U.query_pairs_strict(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 
     expect U.query_pairs_strict("?a=hello+world&b=%E2%82%AC&c=%C2%A0&d=%F0%9F%98%80") to be [["a", "hello world"], ["b", "€"], ["c", bytes.text([194, 160])], ["d", "😀"]]
@@ -82,30 +91,39 @@ test "net_uri_parse final edge: all-separator queries fail closed before splitti
 
     set caught to no
     set message to ""
+    set caught_message to ""
     try
         U.query_pairs(excessive)
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
         set message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
     expect text.contains(message, "too many separators") to be yes
 
     set parse_caught to no
+    set parse_caught_message to ""
     try
         U.parse_uri("/?" + excessive)
     catch error of Runtime
         set parse_caught to yes
+        set parse_caught_message to error.message
     end
     expect parse_caught to be yes
+    expect text.contains(parse_caught_message, "net_uri_parse: ") to be yes
 
     set format_caught to no
+    set format_caught_message to ""
     try
         U.format_uri({scheme: "http", host: "h", query: excessive})
     catch error of Runtime
         set format_caught to yes
+        set format_caught_message to error.message
     end
     expect format_caught to be yes
+    expect text.contains(format_caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse final edge: format_uri enforces query pair and validation limits"
@@ -121,25 +139,31 @@ test "net_uri_parse final edge: format_uri enforces query pair and validation li
 
     set caught to no
     set message to ""
+    set caught_message to ""
     try
         U.format_uri({scheme: "http", host: "h", query: excessive_pairs})
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
         set message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
     expect text.contains(message, "too many pairs") to be yes
 
     expect U.format_uri({scheme: "http", host: "h", query: "a=1&b=2"}) to be "http://h?a=1&b=2"
     expect U.format_uri({scheme: "http", host: "h", query: ""}) to be "http://h?"
 
     set bad_escape to no
+    set bad_escape_message to ""
     try
         U.format_uri({scheme: "http", host: "h", query: "a=%ZZ"})
     catch error of Runtime
         set bad_escape to yes
+        set bad_escape_message to error.message
     end
     expect bad_escape to be yes
+    expect text.contains(bad_escape_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse final edge: hostile colon and slash runs are bounded before splitting"
@@ -153,12 +177,15 @@ test "net_uri_parse final edge: hostile colon and slash runs are bounded before 
     end
     set colon_run to join(colons, "")
     set ipv6_caught to no
+    set ipv6_caught_message to ""
     try
         U.parse_uri("http://[" + colon_run + "]")
     catch error of Runtime
         set ipv6_caught to yes
+        set ipv6_caught_message to error.message
     end
     expect ipv6_caught to be yes
+    expect text.contains(ipv6_caught_message, "net_uri_parse: ") to be yes
     expect U.parse_uri("http://[1:2:3:4:5:6:7:8]/").host to be "[1:2:3:4:5:6:7:8]"
 
     set slashes to []
@@ -170,20 +197,26 @@ test "net_uri_parse final edge: hostile colon and slash runs are bounded before 
     set slash_run to join(slashes, "")
 
     set normalize_caught to no
+    set normalize_caught_message to ""
     try
         U.normalize_uri("http://h" + slash_run + "a")
     catch error of Runtime
         set normalize_caught to yes
+        set normalize_caught_message to error.message
     end
     expect normalize_caught to be yes
+    expect text.contains(normalize_caught_message, "net_uri_parse: ") to be yes
 
     set join_caught to no
+    set join_caught_message to ""
     try
         U.join_uri("http://h/a", "x" + slash_run + "b")
     catch error of Runtime
         set join_caught to yes
+        set join_caught_message to error.message
     end
     expect join_caught to be yes
+    expect text.contains(join_caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse final edge: reserved record key namespace is broad and injective"
@@ -238,7 +271,12 @@ test "net_uri_parse final edge: reserved record key namespace is broad and injec
         "add", "subtract", "multiply", "divide", "modulo",
         "abs", "floor", "round", "pow", "sin",
         "cos", "tan", "exp", "log", "sqrt",
-        "median", "percentile", "correlation"
+        "median", "percentile", "correlation",
+        "super", "yield", "await", "static", "public", "private", "protected",
+        "implements", "interface", "package", "enum", "abstract", "final",
+        "native", "goto", "synchronized", "throws", "transient", "volatile",
+        "strictfp", "sealed", "switch", "case", "default", "do", "with",
+        "debugger", "async", "eval"
     ]
 
     // Confirm the runtime namedtuple contract accepts these names as fields

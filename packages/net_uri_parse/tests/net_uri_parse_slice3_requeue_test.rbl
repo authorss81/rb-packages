@@ -17,12 +17,15 @@ test "net_uri_parse requeue: parse accepts uppercase IPvFuture markers with long
     ]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -34,27 +37,33 @@ test "net_uri_parse requeue: normalize handles partial records and encoded opaqu
     expect U.normalize_uri("HTTP://[VABC.DeF]:080/%2e/a") to be "http://[vabc.def]/%2E/a"
     expect U.normalize_uri("urn:a/%2e/b") to be "urn:a/%2E/b"
     set opaque_dot_caught to no
+    set opaque_dot_caught_message to ""
     try
         U.normalize_uri("urn:a/b/%2e%2e/c")
     catch error of Runtime
         set opaque_dot_caught to yes
+        set opaque_dot_caught_message to error.message
     end
     expect opaque_dot_caught to be yes
+    expect text.contains(opaque_dot_caught_message, "net_uri_parse: ") to be yes
 
     set bad_record to {scheme: "http", authority: "h", userinfo: nothing, username: "u%", password: nothing, host: "h", port: nothing, path: "/", query: nothing, fragment: nothing}
     set caught to no
+    set caught_message to ""
     try
         U.normalize_uri(bad_record)
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse requeue: join handles absolute scheme references and empty base paths"
     import net_uri_parse as U
 
-    expect U.join_uri("http://a/b/c/d;p?q", "x:a/../b") to be "x:/b"
+    expect U.join_uri("http://a/b/c/d;p?q", "x:a/../b") to be "x:b"
     expect U.join_uri("http://a/b", "urn:") to be "urn:"
     expect U.join_uri("http://a/b", "x:#f") to be "x:#f"
     expect U.join_uri("http://h", "../g") to be "http://h/g"
@@ -62,12 +71,15 @@ test "net_uri_parse requeue: join handles absolute scheme references and empty b
     expect U.join_uri("http://h", "//[V1.A]:0/x") to be "http://[v1.a]:0/x"
 
     set caught to no
+    set caught_message to ""
     try
         U.join_uri("http://h/a", "http://[V1.]/x")
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse requeue: query_pairs decodes reserved separators without splitting"
@@ -78,12 +90,15 @@ test "net_uri_parse requeue: query_pairs decodes reserved separators without spl
     expect U.query_pairs("?%3D=%26") to be [["=", "&"]]
 
     set caught to no
+    set caught_message to ""
     try
         U.query_pairs("a=%26%3D&b=%2")
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse requeue: format_uri serializes query-only and fragment-only records"

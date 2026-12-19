@@ -24,12 +24,15 @@ test "net_uri_parse final edge: parse minimal IPv6 literals and empty ports"
     ]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -59,21 +62,27 @@ test "net_uri_parse final edge: normalize opaque relative and root clamp paths"
 
     set unclosed_host to {scheme: "http", authority: "", userinfo: nothing, username: nothing, password: nothing, host: "[::1", port: nothing, path: "/", query: nothing, fragment: nothing}
     set caught to no
+    set caught_message to ""
     try
         U.normalize_uri(unclosed_host)
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
 
     set bad_port to {scheme: "http", authority: "", userinfo: nothing, username: nothing, password: nothing, host: "h", port: 70000, path: "/", query: nothing, fragment: nothing}
     set caught to no
+    set caught_message to ""
     try
         U.normalize_uri(bad_port)
     catch error of Runtime
         set caught to yes
+        set caught_message to error.message
     end
     expect caught to be yes
+    expect text.contains(caught_message, "net_uri_parse: ") to be yes
 end
 
 test "net_uri_parse final edge: join inherits and replaces query fragment precisely"
@@ -96,12 +105,15 @@ test "net_uri_parse final edge: join inherits and replaces query fragment precis
     ]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.join_uri("http://h/a", bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -120,12 +132,15 @@ test "net_uri_parse final edge: query decoding rejects malformed UTF-8 bytes dis
     set bads to ["a=%", "%3D=%zz", "a=%E2%82%", "a=1#frag", "a=%E2%82", "a=%FF", "a=%FE", "?%FF=one&%25FF=two"]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.query_pairs(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -153,11 +168,14 @@ test "net_uri_parse final edge: format_uri serializes partial component authorit
     set bads to [nothing, 3.5, "//h/x"]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.format_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end

@@ -66,12 +66,15 @@ test "net_uri_parse additional: IPv6 embedded IPv4 rejects zones and IPvFuture c
     ]
     for each bad in bads
         set caught to no
+        set caught_message to ""
         try
             U.parse_uri(bad)
         catch error of Runtime
             set caught to yes
+            set caught_message to error.message
         end
         expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
 end
 
@@ -144,19 +147,29 @@ test "net_uri_parse additional: deterministic parse and normalize fuzz stays sta
 
         set parsed to nothing
         set ok to no
+        set ok_message to ""
         try
             set parsed to U.parse_uri(raw)
             set ok to yes
         catch error of Runtime
+        set ok_message to error.message
+        end
+        if ok is no then
+            expect text.contains(ok_message, "net_uri_parse: ") to be yes
         end
         if ok is yes then
             set accepted to accepted + 1
             set reparsed to nothing
             set rok to no
+            set rok_message to ""
             try
                 set reparsed to U.parse_uri(parsed.href)
                 set rok to yes
             catch error of Runtime
+            set rok_message to error.message
+            end
+            if rok is no then
+                expect text.contains(rok_message, "net_uri_parse: ") to be yes
             end
             if rok is no then
                 set reports to reports + 1
@@ -169,10 +182,15 @@ test "net_uri_parse additional: deterministic parse and normalize fuzz stays sta
 
             set once to nothing
             set nok to no
+            set nok_message to ""
             try
                 set once to U.normalize_uri(raw)
                 set nok to yes
             catch error of Runtime
+            set nok_message to error.message
+            end
+            if nok is no then
+                expect text.contains(nok_message, "net_uri_parse: ") to be yes
             end
             if nok is no then
                 set reports to reports + 1
@@ -180,10 +198,15 @@ test "net_uri_parse additional: deterministic parse and normalize fuzz stays sta
             if nok is yes then
                 set twice to nothing
                 set tok to no
+                set tok_message to ""
                 try
                     set twice to U.normalize_uri(once)
                     set tok to yes
                 catch error of Runtime
+                set tok_message to error.message
+                end
+                if tok is no then
+                    expect text.contains(tok_message, "net_uri_parse: ") to be yes
                 end
                 if tok is no then
                     set reports to reports + 1
@@ -228,19 +251,29 @@ test "net_uri_parse additional: deterministic join fuzz is reparsable and idempo
 
         set joined to nothing
         set ok to no
+        set ok_message to ""
         try
             set joined to U.join_uri(base, raw)
             set ok to yes
         catch error of Runtime
+        set ok_message to error.message
+        end
+        if ok is no then
+            expect text.contains(ok_message, "net_uri_parse: ") to be yes
         end
         if ok is yes then
             set joined_count to joined_count + 1
             set reparsed to nothing
             set rok to no
+            set rok_message to ""
             try
                 set reparsed to U.parse_uri(joined)
                 set rok to yes
             catch error of Runtime
+            set rok_message to error.message
+            end
+            if rok is no then
+                expect text.contains(rok_message, "net_uri_parse: ") to be yes
             end
             if rok is no then
                 set reports to reports + 1
@@ -251,18 +284,28 @@ test "net_uri_parse additional: deterministic join fuzz is reparsable and idempo
                 end
                 set once to nothing
                 set nok to no
+                set nok_message to ""
                 try
                     set once to U.normalize_uri(joined)
                     set nok to yes
                 catch error of Runtime
+                set nok_message to error.message
+                end
+                if nok is no then
+                    expect text.contains(nok_message, "net_uri_parse: ") to be yes
                 end
                 if nok is yes then
                     set twice to nothing
                     set tok to no
+                    set tok_message to ""
                     try
                         set twice to U.normalize_uri(once)
                         set tok to yes
                     catch error of Runtime
+                    set tok_message to error.message
+                    end
+                    if tok is no then
+                        expect text.contains(tok_message, "net_uri_parse: ") to be yes
                     end
                     if tok is no then
                         set reports to reports + 1
