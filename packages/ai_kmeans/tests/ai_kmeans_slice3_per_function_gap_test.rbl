@@ -186,7 +186,14 @@ test "kmeans_fit rejects nothing explicit-centroid option values"
     expect centroids_caught to be yes
     expect initial_caught to be yes
     expect first_key_caught to be yes
-    set model to K.kmeans_fit([[0, 0]], 1, {centroids: [[0, 0]], initial_centroids: nothing})
+    set reverse_caught to no
+    try
+        K.kmeans_fit([[0, 0]], 1, {centroids: [[0, 0]], initial_centroids: nothing})
+    catch problem
+        set reverse_caught to yes
+    end
+    expect reverse_caught to be yes
+    set model to K.kmeans_fit([[0, 0]], 1, {centroids: [[0, 0]]})
     expect model.centroids to be [[0, 0]]
 end
 

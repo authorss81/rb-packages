@@ -22,20 +22,37 @@ points.
 `max_iter`/`iterations`, default `100`), `tolerance` (alias `tol`, default
 `0.0001`), `init` (`"farthest"`, `"farthest-first"`, `"first"`, `"sample"`,
 `"kmeans++"`, `"k-means++"`, `"kmeanspp"`, `"random"`, `"auto"`, or a centroid
-list), and `centroids`/`initial_centroids` to seed explicitly. Text init modes
-are case-insensitive and surrounding whitespace is ignored. `"kmeans++"` uses
-deterministic seeded D² sampling, `"random"` uses deterministic seeded uniform
-sampling, and `"auto"` is an alias for the default `"farthest"` seeding. The
-default seeding is deterministic farthest-first, so repeated runs on the same
-input produce the same model.
+list), `centroids`/`initial_centroids` to seed explicitly, and `seed` (aliases
+`random_state`/`random_seed`, an integer in `1..2147483646`) to control the
+k-means++ and random samplers. Text init modes are case-insensitive and
+surrounding whitespace is ignored. `"kmeans++"` uses deterministic seeded D²
+sampling with default seed `42`, `"random"` uses deterministic seeded uniform
+sampling with default seed `987654321`, and `"auto"` is an alias for the
+default `"farthest"` seeding. The default seeding is deterministic
+farthest-first, so repeated runs on the same input produce the same model, and
+callers can pass independent explicit seeds for detached runs. Supplying two
+aliases for the same option with conflicting values (for example
+`max_iterations` with `max_iter`, or `seed` with `random_state`) fails
+catchably instead of silently picking one; equal duplicate aliases are
+accepted.
 
 Explicit `centroids`/`initial_centroids` take precedence over `init`. Unknown
 option keys fail catchably with a sanitized key name instead of being ignored
 silently.
-`centroids` and `initial_centroids` keys holding `nothing` are malformed and
-fail catchably instead of silently falling back to `init`.
+Explicit `nothing` values are rejected for every option alias regardless of
+key order (for example `centroids`/`initial_centroids`, `init`/`initialization`,
+iteration/tolerance aliases, and seed aliases) instead of silently falling back
+to another alias or `init`.
 `predict` reads `centroids`, `cluster_centers`, or `cluster_centers_` from a
-model record, checking them in that order.
+model record, checking them in that order, and rejects an explicit `nothing` in
+any alias even when a later alias is also present. All public entry points,
+including `euclidean_dist`, `assign_cluster`, `predict`, and
+`silhouette_nearest`, validate inputs and enforce the package work ceiling;
+exported helpers also charge validation, distance, copy, and allocation work
+against the same ceiling. Internal helpers such as
+`_akm_update_mean` strictly reject `count >= 9007199254740991` (the error
+message states "count must be less than 9007199254740991") so `count + 1`
+stays a safe integer.
 
 ## Resource bounds
 

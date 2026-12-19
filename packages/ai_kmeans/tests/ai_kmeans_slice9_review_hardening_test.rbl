@@ -55,13 +55,15 @@ test "kmeans_fit enforces one cumulative fit and initialization budget"
     end
     set modes to ["first", "sample", "random", "farthest", "farthest-first", "auto", "kmeans++", "k-means++"]
     for each mode in modes
-        set ok to K.kmeans_fit(points, 4, {init: mode, max_iterations: 593822, tolerance: 1000000})
+        set ok to K.kmeans_fit(points, 4, {init: mode, max_iterations: 425168, tolerance: 1000000})
         expect length(ok.centroids) to be 4
         expect ok.iterations to be 1
+    end
+    for each mode in ["farthest", "farthest-first", "auto", "kmeans++", "k-means++"]
         set caught to no
         set message to ""
         try
-            K.kmeans_fit(points, 4, {init: mode, max_iterations: 593823, tolerance: 1000000})
+            K.kmeans_fit(points, 4, {init: mode, max_iterations: 425169, tolerance: 1000000})
         catch error of Runtime failure
             set caught to yes
             set message to failure.message
@@ -71,10 +73,14 @@ test "kmeans_fit enforces one cumulative fit and initialization budget"
         expect contains(message, "initialization exceeds the maximum work budget") to be yes
         expect contains(message, "kmeans_fit exceeds") to be no
     end
+    for each mode in ["first", "sample", "random"]
+        set within to K.kmeans_fit(points, 4, {init: mode, max_iterations: 425169, tolerance: 1000000})
+        expect length(within.centroids) to be 4
+    end
     set fit_caught to no
     set fit_message to ""
     try
-        K.kmeans_fit(points, 4, {init: "first", max_iterations: 593824, tolerance: 1000000})
+        K.kmeans_fit(points, 4, {init: "first", max_iterations: 425170, tolerance: 1000000})
     catch error of Runtime failure
         set fit_caught to yes
         set fit_message to failure.message

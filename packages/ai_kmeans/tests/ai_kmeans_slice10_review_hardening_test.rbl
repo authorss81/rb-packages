@@ -93,7 +93,7 @@ test "incremental mean keeps subnormal contributions and rejects the unsafe coun
         set boundary_message to failure.message
     end
     expect boundary_caught to be yes
-    expect contains(boundary_message, "ai_kmeans: count must not exceed 9007199254740991") to be yes
+    expect contains(boundary_message, "ai_kmeans: count must be less than 9007199254740991") to be yes
     set allowed to K._akm_update_mean([0], 9007199254740990, [1])
     expect K._akm_is_finite_number(allowed[0]) to be yes
     expect allowed[0] > 0 to be yes
