@@ -154,17 +154,18 @@ end
 
 test "prefix masks cover IPv4 and IPv6 boundaries"
     import sys_ipnet to IP
-    expect IP.prefix_mask(0) to be "0.0.0.0"
-    expect IP.prefix_mask(8) to be "255.0.0.0"
-    expect IP.prefix_mask(24) to be "255.255.255.0"
-    expect IP.prefix_mask(32) to be "255.255.255.255"
+    expect IP.prefix_mask(0, "ipv4") to be "0.0.0.0"
+    expect IP.prefix_mask(8, "ipv4") to be "255.0.0.0"
+    expect IP.prefix_mask(24, "ipv4") to be "255.255.255.0"
+    expect IP.prefix_mask(32, "ipv4") to be "255.255.255.255"
     expect IP.prefix_mask(0, "ipv6") to be "::"
     expect IP.prefix_mask(32, "ipv6") to be "ffff:ffff::"
     expect IP.prefix_mask(64, "ipv6") to be "ffff:ffff:ffff:ffff::"
     expect IP.prefix_mask(128, "ipv6") to be "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
     expect IP.prefix_mask("2001:db8::/64") to be "ffff:ffff:ffff:ffff::"
     expect IP.prefix_mask(IP.parse_cidr("10.0.0.0/12")) to be "255.240.0.0"
-    expect IP.prefix_mask(33) to be "ffff:ffff:8000::"
+    expect IP.prefix_mask(33, "ipv6") to be "ffff:ffff:8000::"
+    expect IP.prefix_mask(33) is nothing to be yes
     expect IP.prefix_mask("33", "ipv4") is nothing to be yes
     expect IP.prefix_mask(129, "ipv6") is nothing to be yes
 end
@@ -256,18 +257,24 @@ end
 
 test "parse_ip edge cases: explicit prefix boundaries, records, and failures"
     import sys_ipnet to IP
-    set zero to IP.parse_ip("0.0.0.0", 0)
-    expect zero.prefix to be 0
+    set zero to IP.parse_ip("0.0.0.0")
+    expect zero.prefix to be 32
     expect zero.network to be "0.0.0.0"
-    expect zero.broadcast to be "255.255.255.255"
-    set host6 to IP.parse_ip("::1", 128)
+    expect zero.broadcast to be "0.0.0.0"
+    set host6 to IP.parse_ip("::1")
     expect host6.prefix to be 128
     expect host6.network to be "::1"
-    expect IP.parse_ip(["10.1.2.3", 24]).network to be "10.1.2.0"
-    expect IP.parse_ip({address: "172.16.9.9", prefix: 16}).network to be "172.16.0.0"
+    expect IP.try_parse_ip(["10.1.2.3", 24]) is nothing to be yes
+    expect IP.try_parse_ip({address: "172.16.9.9", prefix: 16}) is nothing to be yes
     expect IP.try_parse_ip("10.0.0.1/33") is nothing to be yes
     expect IP.try_parse_ip({prefix: 8}) is nothing to be yes
-    expect IP.try_parse_ip("10.0.0.1/24").network to be "10.0.0.0"
+    expect IP.try_parse_ip("10.0.0.1/24") is nothing to be yes
+    expect IP.parse_ip_result("10.0.0.1/24").code to be "prefix_not_allowed"
+    expect IP.parse_ip_result("10.0.0.1", 24).code to be "prefix_not_allowed"
+    expect IP.parse_ip_result(["10.0.0.1", 24]).code to be "prefix_not_allowed"
+    expect IP.parse_ip_result({address: "10.0.0.1", prefix: 16}).code to be "prefix_not_allowed"
+    expect IP.parse_cidr_result("10.0.0.1", 1.5).code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1", -1).code to be "prefix_out_of_range"
     set caught to no
     try
         IP.parse_ip("10.0.0.1", 33)
@@ -275,8 +282,6 @@ test "parse_ip edge cases: explicit prefix boundaries, records, and failures"
         set caught to yes
     end
     expect caught to be yes
-    expect IP.parse_ip_result("10.0.0.1", 1.5).code to be "prefix_invalid"
-    expect IP.parse_ip_result("10.0.0.1", -1).code to be "prefix_out_of_range"
     expect IP.parse_ip_result(42).code to be "invalid_type"
 end
 
@@ -286,9 +291,10 @@ test "parse_cidr edge cases: zero prefix, invalid prefixes, and conflicts"
     expect IP.parse_cidr("10.0.0.1/0").broadcast to be "255.255.255.255"
     expect IP.parse_cidr("2001:db8::1/0").network to be "::"
     expect IP.parse_cidr("10.0.0.1", 24).network to be "10.0.0.0"
-    expect IP.parse_cidr_result("10.0.0.1/+8").code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1/+8").block.prefix to be 8
+    expect IP.parse_cidr_result("10.0.0.1/-0").code to be "prefix_invalid"
     expect IP.parse_cidr_result("10.0.0.1/ 8").code to be "invalid_character"
-    expect IP.parse_cidr_result("10.0.0.1/-1").code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1/-1").code to be "prefix_out_of_range"
     expect IP.parse_cidr_result(123).ok to be no
     expect IP.parse_cidr_result(123).code to be "invalid_type"
     expect IP.parse_cidr_result(["10.0.0.1"]).code to be "invalid_list"
@@ -375,14 +381,17 @@ test "prefix_mask edge cases: invalid families, fractional prefixes, and aliases
     expect IP.prefix_mask(8, "ipv4") to be "255.0.0.0"
     expect IP.prefix_mask(8, 4) to be "255.0.0.0"
     expect IP.prefix_mask(64, 6) to be "ffff:ffff:ffff:ffff::"
-    expect IP.prefix_mask(" 8 ") to be "255.0.0.0"
+    expect IP.prefix_mask(" 8 ") is nothing to be yes
+    expect IP.prefix_mask(" 8 ", "ipv4") to be "255.0.0.0"
     expect IP.prefix_mask("08") is nothing to be yes
-    expect IP.prefix_mask(-1) is nothing to be yes
-    expect IP.prefix_mask(8.5) is nothing to be yes
-    expect IP.prefix_mask("") is nothing to be yes
+    expect IP.prefix_mask(-1, "ipv4") is nothing to be yes
+    expect IP.prefix_mask(8.5, "ipv4") is nothing to be yes
+    expect IP.prefix_mask("", "ipv4") is nothing to be yes
     expect IP.prefix_mask(["10.0.0.1", 12]) to be "255.240.0.0"
-    expect IP.prefix_mask({prefix: 20}) to be "255.255.240.0"
-    expect IP.prefix_to_mask(24) to be "255.255.255.0"
+    expect IP.prefix_mask({prefix: 20}) is nothing to be yes
+    expect IP.prefix_mask({prefix: 20, family: "ipv4"}) to be "255.255.240.0"
+    expect IP.prefix_to_mask(24) is nothing to be yes
+    expect IP.prefix_to_mask(24, "ipv4") to be "255.255.255.0"
     expect IP.prefix_to_mask(129, "ipv6") is nothing to be yes
     expect IP.host_mask("10.0.0.0/8") to be "0.255.255.255"
     expect IP.host_mask("0.0.0.0/0") to be "255.255.255.255"
@@ -406,8 +415,11 @@ test "formatting, normalization, and helper edge cases"
     expect IP.is_valid_cidr(42) to be no
     expect IP.family_of("::ffff:192.168.1.1") to be "ipv6"
     expect IP.family_of("bogus") is nothing to be yes
-    expect IP.host_count("0.0.0.0/0") to be "4294967296"
+    expect IP.host_count("0.0.0.0/0") to be "4294967294"
+    expect IP.host_count("10.0.0.0/24") to be "254"
+    expect IP.host_count("10.0.0.0/31") to be "2"
     expect IP.host_count("2001:db8::/128") to be "1"
+    expect IP.host_count("2001:db8::/64") to be "18446744073709551616"
     expect IP.host_count("10.0.0.0/33") is nothing to be yes
     expect IP.host_count_text("10.0.0.0/32") to be "1"
     expect IP.host_count_text("bogus") is nothing to be yes

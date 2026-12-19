@@ -18,12 +18,14 @@ import sys_ipnet to IP
 
 ### `parse_ip(value, prefix)` and `parse_cidr(value, prefix)`
 
-Parse an address or CIDR block and return a block record. `parse_ip` and
-`parse_cidr` both accept a bare address, `address/prefix` text, a two-element
-`[address, prefix]` list, or a previously returned block. A bare address gets
-the host prefix (`/32` for IPv4, `/128` for IPv6). Invalid input raises a
-catchable `Runtime` error whose message begins with a stable code such as
-`sys_ipnet[prefix_out_of_range]:`.
+Parse an address or CIDR block and return a block record. `parse_ip` is
+strictly host-only: it accepts a bare address text or a host wrapper without
+an explicit prefix and rejects CIDR text, prefix arguments, prefixed lists,
+and prefixed records with `prefix_not_allowed`. `parse_cidr` accepts a bare
+address, `address/prefix` text, a two-element `[address, prefix]` list, or a
+previously returned block. A bare address gets the host prefix (`/32` for
+IPv4, `/128` for IPv6). Invalid input raises a catchable `Runtime` error whose
+message begins with a stable code such as `sys_ipnet[prefix_out_of_range]:`.
 
 ```redblue
 set net to IP.parse_cidr("10.0.0.0/8")
@@ -36,10 +38,15 @@ The record exposes `family`, `version`, `width`, `address`, `prefix`,
 `prefix_len`, `prefix_length`, `bits`, `network`, `network_addr`, `first`,
 `broadcast`, `broadcast_addr`, `last`, `mask`, `netmask`, `host_mask`,
 `hostmask`, `cidr`, `canonical`, `size`, `host_count`, `host_count_text`,
-`octets`, `groups`, `bytes`, `network_bytes`, `broadcast_bytes`, and
-`mask_bytes`. IPv4 `octets` are the four decimal octets; IPv6 `octets` and
-`groups` are the eight hextets. `octets` is an independent list copy, so
-changing it in place cannot rewrite `bytes`, `groups`, or any other field.
+`num_addresses`, `octets`, `groups`, `bytes`, `network_bytes`,
+`broadcast_bytes`, `mask_bytes`, and `host_mask_bytes`. `size` and
+`num_addresses` count all addresses in the block. `host_count` and
+`host_count_text` follow Python `ipaddress` `hosts()` semantics: IPv4 blocks
+shorter than `/31` exclude the network and broadcast addresses (`/24` has 254
+usable hosts, `/0` has 4294967294), while `/31`, `/32`, and all IPv6 blocks
+count every address. `octets` is always an independent copy of the 4-byte IPv4
+or 16-byte IPv6 address bytes; IPv6 hextets live only in `groups`. Changing
+`octets` in place cannot rewrite `bytes`, `groups`, or any other field.
 
 Non-throwing variants are available as `try_parse_cidr`, `try_parse_ip`,
 `parse_cidr_result`, and `parse_ip_result`. A result record is
@@ -79,14 +86,15 @@ expect IP.broadcast_addr("192.168.1.7/32") to be "192.168.1.7"
 
 ### `prefix_mask(value, family)`
 
-Return the contiguous netmask text for a prefix or block. With no family the
-function defaults to IPv4 for prefixes `0..32` and IPv6 above `/32`. Pass
-`"ipv4"`, `"ipv6"`, `4`, or `6` (or the widths `32`/`128`) to choose
-explicitly. It also accepts CIDR text and block records.
+Return the contiguous netmask text for a prefix or block. A bare prefix
+number or prefix-only record requires an explicit family (`"ipv4"`, `"ipv6"`,
+`4`, `6`, `32`, or `128`) or a `family` field; CIDR text and address-bearing
+lists or records supply their family directly. Ambiguous bare prefixes return
+`nothing`.
 
 ```redblue
-expect IP.prefix_mask(8) to be "255.0.0.0"
-expect IP.prefix_mask(24) to be "255.255.255.0"
+expect IP.prefix_mask(8, "ipv4") to be "255.0.0.0"
+expect IP.prefix_mask(24, "ipv4") to be "255.255.255.0"
 expect IP.prefix_mask(64, "ipv6") to be "ffff:ffff:ffff:ffff::"
 expect IP.prefix_mask("2001:db8::/64") to be "ffff:ffff:ffff:ffff::"
 ```
@@ -100,8 +108,9 @@ Returns `yes` when two blocks of the same family share at least one address.
 Tri-state versions of `contains` and `overlaps`. They return
 `{ok: yes, value: yes}` or `{ok: yes, value: no}` for valid inputs (including
 differing families, which is a definite `no`), and
-`{ok: no, value: no, code, error_code, detail}` for malformed, oversized, or
-conflicting input such as a conflicting outer prefix. The boolean helpers
+`{ok: no, value: no, code, error_code, error, detail, family}` for malformed,
+oversized, or conflicting input such as a conflicting outer prefix. The
+boolean helpers
 remain fail-closed and return `no` in that case, while callers that must
 distinguish a negative answer from an invalid query can inspect `code`.
 
@@ -120,11 +129,19 @@ expect IP.overlaps_result(block, "10.0.0.0/16", 16, nothing).code to be "prefix_
 - IPv4-mapped IPv6 literals such as `::ffff:192.168.1.1` remain IPv6.
 - Truncated, leading-zero, out-of-range, and overlong octets/hextets are
   rejected with structured catchable errors.
-- Prefixes above the family limit produce `prefix_out_of_range`; non-decimal
-  or fractional prefixes produce `prefix_invalid`. Decimal prefixes are checked
-  from their exact decimal text rather than through a lossy float conversion.
+- Negative prefixes and prefixes above the family limit produce
+  `prefix_out_of_range`; non-decimal or fractional prefixes produce
+  `prefix_invalid`. Whole numeric prefixes are normalized to integers before
+  building record text and fields. Decimal prefixes are checked from their
+  exact decimal text rather than through a lossy float conversion, with
+  oversized decimal work capped before scanning.
+- Text prefixes accept an optional leading `+` sign, reject leading zeros and
+  signed negative zero (`-0`), and reject internal whitespace including `\r`,
+  `\t`, and `\n`; leading and trailing whitespace is trimmed.
 - Record metadata is validated across all supplied address, network, CIDR, and
   prefix aliases; malformed or conflicting metadata is rejected.
+- The `_si_*` helpers are formally published for diagnostics and adversarial
+  tests; they validate their direct inputs and bounds before looping.
 
 ## License
 
