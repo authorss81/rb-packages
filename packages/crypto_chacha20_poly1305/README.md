@@ -110,7 +110,7 @@ contract: whole non-negative lengths up to `chacha20_poly1305_max_work_bytes()`
 `ok: no` with `error_code: "work_limit"`; lengths above `65536` (or malformed
 values) return `length_limit`. It never allocates or processes `n` bytes. The
 internal Poly1305 message validation limit covers the maximum padded AEAD MAC
-input (`2 * CP_MAX_PLAINTEXT + 32` bytes), while the same `4096`-byte work
+input (`2 * CP_MAX_PLAINTEXT + 16` = `131088` bytes), while the same `4096`-byte work
 budget is also enforced on standalone `poly1305_mac` and `chacha20_xor`/`_result`
 inputs.
 
@@ -123,10 +123,11 @@ inputs.
 tooling. These make the non-production boundary machine-checkable rather than
 documentation-only.
 
-Text inputs are UTF-8 measured in bounded code-point chunks against these byte
-limits before any full-size byte list is constructed, so multibyte text that
-would exceed a limit fails closed with `length_limit` without triggering an
-unbounded conversion. Invalid text conversions are caught and returned as typed
+Text inputs are measured in UTF-8 bytes with native regex width-class counting
+against these byte limits before any byte list is constructed, so oversized
+ASCII or multibyte text fails closed with `length_limit`/`work_limit` without
+triggering an unbounded UTF-8 byte-list conversion. Invalid text conversions
+are caught and returned as typed
 `invalid_data`/`invalid_key`/`invalid_nonce`/`invalid_tag` errors rather than raw
 runtime failures.
 
@@ -144,8 +145,8 @@ then byte values. The same
 ceiling but above that per-call budget fail closed with `work_limit` before
 stream encryption or MAC reduction begins. For AEAD text inputs (AAD,
 plaintext, ciphertext, and sealed data), the individual and combined padded
-block budget is enforced after chunked byte measurement and before any
-full-size UTF-8 byte-list conversion. The ChaCha20 block counter itself still
+block budget is enforced after exact regex-based byte measurement and before
+any UTF-8 byte-list conversion. The ChaCha20 block counter itself still
 accepts the full 32-bit range.
 
 ## Behaviour and edge cases

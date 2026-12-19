@@ -55,6 +55,11 @@ preserved. Remediation changes are backwards compatible:
   constant-time execution or memory zeroization, so the package MUST NOT be
   used with production secret keys; production secret use requires a hardened
   constant-time backend/binding with documented wiping.
+- Latent convenience conversion helpers `_cp_aad`, `_cp_plaintext`, and
+  `_cp_ciphertext` now fail closed with `work_limit` when measurement reports
+  `over_work` or a byte count above the 4096-byte operational budget, BEFORE any
+  UTF-8 text conversion occurs. They are exported for direct unit coverage so
+  the bounded-conversion invariant cannot regress through dead code.
 
 ## Tests
 
@@ -85,6 +90,11 @@ and regression coverage proving >4096-but-<=64KiB text inputs fail with
 `work_limit` for plaintext, AAD, ciphertext, and sealed data, plus combined
 AAD/plaintext, AAD/ciphertext, and AAD/sealed text block-budget boundaries
 (4096/4112/65552 accepted work gate vs 4097/4113/65553 rejected).
+
+`tests/crypto_chacha20_poly1305_conversion_gate_test.rbl` directly exercises
+`_cp_aad`, `_cp_plaintext`, and `_cp_ciphertext` for the 4097-byte work-limit
+boundary, the 65537-byte framing boundary, over-budget byte lists, malformed
+types, and accepted boundary conversions.
 
 ## Verification
 

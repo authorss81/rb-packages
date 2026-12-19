@@ -147,12 +147,13 @@ test "maximum validation lengths reject before unbounded work with typed budgets
     set over_aad to C.chacha20_poly1305_encrypt_result(key, nonce, "x", over_plain)
     expect over_aad.ok to be no
     expect over_aad.error_code to be "length_limit"
-    // Poly1305 message validation ceiling and practical work budget.
-    set exact_mac to C.poly1305_mac_result(key, text.slice(big, 0, 131104))
+    // Poly1305 message validation ceiling and practical work budget:
+    // 64 KiB AAD padded framing + 64 KiB ciphertext + 16 length bytes.
+    set exact_mac to C.poly1305_mac_result(key, text.slice(big, 0, 131088))
     expect exact_mac.ok to be no
     expect exact_mac.error_code to be "work_limit"
     expect exact_mac.tag to be []
-    set over_mac to C.poly1305_mac_result(key, text.slice(big, 0, 131105))
+    set over_mac to C.poly1305_mac_result(key, text.slice(big, 0, 131089))
     expect over_mac.ok to be no
     expect over_mac.error_code to be "length_limit"
     // Combined sealed framing: 65552 is the maximum framed length (+16 tag),
@@ -210,7 +211,7 @@ test "multibyte expansion boundaries account for bytes not code points"
     set wide_aad to C.chacha20_poly1305_encrypt_result(key, nonce, "x", wide)
     expect wide_aad.ok to be no
     expect wide_aad.error_code to be "length_limit"
-    // Poly1305 message expansion past its 131104-byte ceiling.
+    // Poly1305 message expansion past its 131088-byte ceiling.
     set mac_half to "é"
     set mac_wide to ""
     set remaining to 65553

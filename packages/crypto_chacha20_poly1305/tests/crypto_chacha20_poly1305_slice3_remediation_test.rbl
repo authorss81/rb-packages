@@ -127,6 +127,16 @@ test "internal indicator and arithmetic helpers fail closed on invalid inputs"
         set index to index + 1
     end
     expect C._cp_bn_low_bytes([1], 2) to be [1, 0]
+    // Unnormalized limbs must be normalized before bit extraction:
+    // limb 8192 == 1 * 8192 encodes normalized digits [0, 1], i.e. value 8192
+    // whose low 16 little-endian bytes are [0, 32].
+    expect C._cp_bn_low_bytes([8192], 2) to be [0, 32]
+    expect C._cp_bn_low_bytes([8192], 4) to be [0, 32, 0, 0]
+    expect C._cp_bn_low_bytes([0, 1], 3) to be [0, 32, 0]
+    expect C._cp_bn_low_bytes([16383, 16383], 4) to be [255, 31, 0, 8]
+    expect C._cp_bn_low_bytes([32768], 4) to be [0, 128, 0, 0]
+    // Normalized and unnormalized representations agree.
+    expect C._cp_bn_low_bytes([8192], 8) to be C._cp_bn_low_bytes([0, 1], 8)
 end
 
 test "list inputs enforce work and framing budgets before byte conversion"
@@ -187,10 +197,10 @@ test "combined invalid inputs follow unified error precedence"
     expect C.chacha20_poly1305_encrypt_result(key, "short", 5, 7).error_code to be "invalid_nonce"
     expect C.chacha20_poly1305_decrypt_result(key, "short", 5, 7, 8).error_code to be "invalid_nonce"
     expect C.chacha20_poly1305_open_result(key, "short", [0, 1, 2], 7).error_code to be "invalid_nonce"
-    // AAD framing precedes plaintext framing for encryption.
+    // Primary payload framing precedes AAD framing for encryption.
     set enc_both_bad to C.chacha20_poly1305_encrypt_result(key, nonce, 5, 7)
     expect enc_both_bad.error_code to be "invalid_data"
-    expect contains(enc_both_bad.error, "additional authenticated data") to be yes
+    expect contains(enc_both_bad.error, "plaintext") to be yes
     // Decrypt order: ciphertext framing, tag framing, AAD framing, work.
     set dec_cipher_bad to C.chacha20_poly1305_decrypt_result(key, nonce, 5, "bad", 7)
     expect dec_cipher_bad.error_code to be "invalid_data"

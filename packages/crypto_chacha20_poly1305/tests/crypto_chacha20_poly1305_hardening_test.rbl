@@ -840,7 +840,7 @@ test "multibyte UTF-8 byte-length accounting fails closed across variable-length
     expect aad_fail.ok to be no
     expect aad_fail.error_code to be "length_limit"
     expect aad_fail.ciphertext to be []
-    // Message text: 65553 code points stay under 131104 characters but encode
+    // Message text: 65553 code points stay under 131088 characters but encode
     // to 131106 bytes, exceeding the Poly1305 message byte limit.
     set chunk to "é"
     set wide_message to ""

@@ -1,8 +1,12 @@
 // crypto_chacha20_poly1305 — RFC 8439 ChaCha20-Poly1305 AEAD in pure Redblue.
 //
 // ChaCha20 is a 20-round ARX stream cipher. Poly1305 is evaluated with exact
-// integer arithmetic on base-2^13 limbs so every intermediate product stays far
-// below Redblue's IEEE-754 safe-integer ceiling. The AEAD construction follows
+// integer arithmetic on normalized base-2^13 limbs so every intermediate
+// product stays far below Redblue's IEEE-754 safe-integer ceiling. Limb
+// arithmetic helpers enforce normalized digits (< 8192) before multiplying;
+// the wider CP_MAX_LIMB_INPUT bound is only accepted by the exported
+// normalization/low-byte helpers, which normalize before any product is formed.
+// The AEAD construction follows
 // RFC 8439 section 2.8: the first ChaCha20 block (counter 0) supplies the
 // one-time Poly1305 key, payload encryption starts at counter 1, and the tag
 // covers AAD, ciphertext, and their little-endian 64-bit lengths.
@@ -39,9 +43,10 @@
 // UTF-8 bytes. Every text input is therefore checked against the byte limit
 // twice: a cheap code-point pre-check before conversion, then an authoritative
 // byte-length check on the converted byte list before any cipher or MAC work.
-// Between those steps, a chunked UTF-8 byte-accounting pass measures text in
-// bounded chunks so oversized multibyte inputs fail closed with `length_limit`
-// before any full-size byte list is allocated or converted. Invalid text
+// Between those steps, a native-regex UTF-8 byte-accounting pass measures text
+// exactly by code-point width so oversized ASCII or multibyte inputs fail
+// closed with `length_limit`/`work_limit` before any byte list is allocated or
+// converted. Invalid text
 // conversions are caught and returned as typed errors rather than raw runtime
 // failures. Multibyte text that passes the character pre-check but expands past
 // the byte limit fails closed with `length_limit`.
@@ -74,7 +79,7 @@ module crypto_chacha20_poly1305
     // (The ChaCha20 counter itself remains a full 32-bit value.)
     constant CP_MAX_PLAINTEXT to 65536
     // Poly1305 must cover both padded AAD and ciphertext plus 16 length bytes.
-    constant CP_MAX_POLY1305 to 131104
+    constant CP_MAX_POLY1305 to 131088
     // Practical per-call work budget for the pure-Redblue Poly1305/ChaCha20
     // path. The budget counts 256 padded 16-byte data blocks across AAD plus
     // ciphertext (or standalone Poly1305 message blocks); the RFC 8439 AEAD
@@ -101,12 +106,15 @@ module crypto_chacha20_poly1305
     // Number of fixed fold/normalize rounds that provably drives all limbs
     // >= 10 to zero for clamped Poly1305 operands.
     constant CP_REDUCE_ROUNDS to 4
-    // Text is UTF-8 measured in bounded code-point chunks before full byte-list
-    // construction so multibyte DoS inputs cannot force an unbounded allocation.
-    constant CP_TEXT_CHUNK to 4096
 
     set CP_SIGMA to [1634760805, 857760878, 2036477234, 1797285236]
     set _cp_pow2 to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
+    // UTF-8 byte-width class patterns used by native regex counting during
+    // text measurement. These avoid converting text into byte lists before
+    // framing/work limits are enforced.
+    set _cp_utf8_2byte_pattern to "[" + bytes.text([194, 128]) + "-" + bytes.text([223, 191]) + "]"
+    set _cp_utf8_3byte_pattern to "[" + bytes.text([224, 160, 128]) + "-" + bytes.text([239, 191, 191]) + "]"
+    set _cp_utf8_4byte_pattern to "[" + bytes.text([240, 144, 128, 128]) + "-" + bytes.text([244, 143, 191, 191]) + "]"
 
     to _cp_error(kind, detail)
         give back {ok: no, error_code: kind, error: detail}
@@ -197,6 +205,20 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_check_aead_work(aad_bytes, ciphertext_bytes)
+        // Exported helper: validate inputs fail-closed instead of coercing
+        // malformed/negative lengths to zero via _cp_poly_blocks.
+        if not _cp_is_whole(aad_bytes) then
+            give back _cp_error("invalid_data", "AAD byte length must be a non-negative whole number")
+        end
+        if aad_bytes < 0 then
+            give back _cp_error("invalid_data", "AAD byte length must be a non-negative whole number")
+        end
+        if not _cp_is_whole(ciphertext_bytes) then
+            give back _cp_error("invalid_data", "ciphertext byte length must be a non-negative whole number")
+        end
+        if ciphertext_bytes < 0 then
+            give back _cp_error("invalid_data", "ciphertext byte length must be a non-negative whole number")
+        end
         // Budget the padded AAD+ciphertext data blocks (max 256); the fixed
         // 16-byte AEAD length block absorbed later is outside this counter.
         set cp_cw_blocks to _cp_poly_blocks(aad_bytes) + _cp_poly_blocks(ciphertext_bytes)
@@ -207,6 +229,12 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_check_message_work(message_bytes)
+        if not _cp_is_whole(message_bytes) then
+            give back _cp_error("invalid_data", "message byte length must be a non-negative whole number")
+        end
+        if message_bytes < 0 then
+            give back _cp_error("invalid_data", "message byte length must be a non-negative whole number")
+        end
         if not _cp_work_ok(_cp_poly_blocks(message_bytes)) then
             give back _cp_error("work_limit", "Poly1305 message exceeds the bounded per-call work budget")
         end
@@ -228,6 +256,13 @@ module crypto_chacha20_poly1305
         end
         set cp_cn_abs to math.abs(value)
         give back 1 - math.floor((value + cp_cn_abs + 1) / (2 * cp_cn_abs + 1))
+    end
+
+    to _cp_ct_negative_unchecked(value)
+        // Internal fixed-arithmetic sign indicator for already-range-checked
+        // secret limbs/differences. No validation branches on secret values.
+        set cp_cnu_abs to math.abs(value)
+        give back 1 - math.floor((value + cp_cnu_abs + 1) / (2 * cp_cnu_abs + 1))
     end
 
     to _cp_slice(values, start, count)
@@ -304,72 +339,84 @@ module crypto_chacha20_poly1305
         give back cp_sft_bytes
     end
 
-    // Byte-length-only UTF-8 accounting over bounded text chunks. Stops as soon
-    // as the measured byte count exceeds max_bytes, so oversized multibyte text
-    // is rejected without allocating or converting its full byte list.
-    to _cp_check_text_bytes(value, label, kind, max_bytes, length_message)
-        set cp_ctb_total to 0
-        set cp_ctb_len to length(value)
-        set cp_ctb_offset to 0
-        while cp_ctb_offset < cp_ctb_len
-            set cp_ctb_count to CP_TEXT_CHUNK
-            if cp_ctb_len - cp_ctb_offset < cp_ctb_count then
-                set cp_ctb_count to cp_ctb_len - cp_ctb_offset
-            end
-            set cp_ctb_chunk to value
-            if cp_ctb_count < cp_ctb_len then
-                set cp_ctb_chunk to text.slice(value, cp_ctb_offset, cp_ctb_count)
-            end
-            set cp_ctb_chunk_bytes to _cp_safe_from_text(cp_ctb_chunk, label, kind)
-            if _cp_is_error(cp_ctb_chunk_bytes) then
-                give back cp_ctb_chunk_bytes
-            end
-            set cp_ctb_total to cp_ctb_total + length(cp_ctb_chunk_bytes)
-            if cp_ctb_total > max_bytes then
-                give back _cp_error("length_limit", length_message)
-            end
-            if cp_ctb_count is cp_ctb_len then
-                set cp_ctb_offset to cp_ctb_len
-            else
-                set cp_ctb_offset to cp_ctb_offset + cp_ctb_count
-            end
+    // Exact UTF-8 byte-width accounting using native regex class counts over
+    // the whole string (there is no text chunking). No text input is converted
+    // to a byte list before framing/work limits are enforced, so huge /
+    // multibyte attacker-controlled text cannot force an unbounded UTF-8
+    // conversion allocation.
+    to _cp_utf8_byte_length(value)
+        // Exported helper: guard type and size before measuring so direct
+        // callers cannot trigger raw runtime errors or unbounded regex work.
+        if not is_text(value) then
+            give back _cp_error("invalid_data", "UTF-8 byte length requires text input")
         end
-        give back {ok: yes, bytes: cp_ctb_total, error_code: "", error: ""}
+        set cp_ubl_len to length(value)
+        if cp_ubl_len > CP_MAX_POLY1305 then
+            give back _cp_error("length_limit", "text exceeds the supported length limit")
+        end
+        if not regex_is_match(value, "[^\\x00-\\x7F]") then
+            give back cp_ubl_len
+        end
+        set cp_ubl_n2 to cp_ubl_len - length(regex_replace(value, _cp_utf8_2byte_pattern, ""))
+        set cp_ubl_n3 to cp_ubl_len - length(regex_replace(value, _cp_utf8_3byte_pattern, ""))
+        set cp_ubl_n4 to cp_ubl_len - length(regex_replace(value, _cp_utf8_4byte_pattern, ""))
+        // Every code point is at least 1 byte; 2-byte code points add 1,
+        // 3-byte add 2, and 4-byte add 3 over the code-point count.
+        give back cp_ubl_len + cp_ubl_n2 + 2 * cp_ubl_n3 + 3 * cp_ubl_n4
+    end
+
+    to _cp_check_text_bytes(value, label, kind, max_bytes, length_message, work_cap, work_message)
+        set cp_ctb_bytes to _cp_utf8_byte_length(value)
+        if _cp_is_error(cp_ctb_bytes) then
+            give back cp_ctb_bytes
+        end
+        if cp_ctb_bytes > max_bytes then
+            give back _cp_error("length_limit", length_message)
+        end
+        if work_cap >= 0 and cp_ctb_bytes > work_cap then
+            give back {ok: yes, bytes: work_cap + 1, over_work: yes, error_code: "", error: ""}
+        end
+        give back {ok: yes, bytes: cp_ctb_bytes, over_work: no, error_code: "", error: ""}
     end
 
     // Validate type and framing and return the measured byte length without
     // converting text to a full byte list. AEAD callers measure every text
     // input first and enforce the combined padded block budget before any
     // full-size UTF-8 conversion occurs.
-    to _cp_measure_input(value, label, kind, max_bytes, length_message)
+    to _cp_measure_input(value, label, kind, max_bytes, length_message, work_cap, work_message)
         if is_text(value) then
             if length(value) > max_bytes then
                 give back _cp_error("length_limit", length_message)
             end
-            set cp_mi_measure to _cp_check_text_bytes(value, label, kind, max_bytes, length_message)
+            set cp_mi_measure to _cp_check_text_bytes(value, label, kind, max_bytes, length_message, work_cap, work_message)
             if _cp_is_error(cp_mi_measure) then
                 give back cp_mi_measure
             end
-            give back {ok: yes, bytes: cp_mi_measure.bytes, error_code: "", error: ""}
+            give back {ok: yes, bytes: cp_mi_measure.bytes, over_work: cp_mi_measure.over_work, error_code: "", error: ""}
         end
         if is_list(value) then
             if length(value) > max_bytes then
                 give back _cp_error("length_limit", length_message)
             end
-            give back {ok: yes, bytes: length(value), error_code: "", error: ""}
+            // Byte lists are measured exactly, so the same work cap applied to
+            // text must apply here. Without this a list could report
+            // over_work: no and let a caller skip the AEAD work gate.
+            if work_cap >= 0 and length(value) > work_cap then
+                give back {ok: yes, bytes: work_cap + 1, over_work: yes, error_code: "", error: ""}
+            end
+            give back {ok: yes, bytes: length(value), over_work: no, error_code: "", error: ""}
         end
         give back _cp_error(kind, label + " must be text or a list of byte values")
     end
 
-    to _cp_convert_measured(value, label, kind, max_bytes, length_message)
-        set cp_cm_bytes to _cp_to_bytes(value, label, kind)
-        if _cp_is_error(cp_cm_bytes) then
-            give back cp_cm_bytes
+    // Post-conversion work re-check. The converted lists are the exact bytes
+    // that reach ChaCha20/Poly1305, so re-budgeting them guarantees the work
+    // cap holds even if a future caller wires conversion in before the gate.
+    to _cp_recheck_aead_work(aad_bytes, ciphertext_bytes)
+        if not is_list(aad_bytes) or not is_list(ciphertext_bytes) then
+            give back _cp_error("invalid_data", "AEAD MAC inputs must be byte lists")
         end
-        if length(cp_cm_bytes) > max_bytes then
-            give back _cp_error("length_limit", length_message)
-        end
-        give back cp_cm_bytes
+        give back _cp_check_aead_work(length(aad_bytes), length(ciphertext_bytes))
     end
 
     to _cp_to_bytes(value, label, kind)
@@ -394,6 +441,43 @@ module crypto_chacha20_poly1305
         give back cp_tb_out
     end
 
+    // Conversion variant that also enforces the per-call work budget on the
+    // converted byte length. `work_cap` is the raw-byte cap for this field
+    // (sealed data includes the 16-byte tag in its cap).
+    to _cp_convert_measured(value, label, kind, max_bytes, length_message)
+        set cp_cm_bytes to _cp_to_bytes(value, label, kind)
+        if _cp_is_error(cp_cm_bytes) then
+            give back cp_cm_bytes
+        end
+        if length(cp_cm_bytes) > max_bytes then
+            give back _cp_error("length_limit", length_message)
+        end
+        give back cp_cm_bytes
+    end
+
+    to _cp_convert_measured_work(value, label, kind, max_bytes, length_message, work_cap, work_message)
+        // Enforce framing and work caps on the measured input BEFORE any
+        // full-size text-to-byte conversion or byte-list walk.
+        set cp_cmw_measure to _cp_measure_input(value, label, kind, max_bytes, length_message, work_cap, work_message)
+        if _cp_is_error(cp_cmw_measure) then
+            give back cp_cmw_measure
+        end
+        if cp_cmw_measure.over_work is yes or (work_cap >= 0 and cp_cmw_measure.bytes > work_cap) then
+            give back _cp_error("work_limit", work_message)
+        end
+        set cp_cmw_bytes to _cp_to_bytes(value, label, kind)
+        if _cp_is_error(cp_cmw_bytes) then
+            give back cp_cmw_bytes
+        end
+        if length(cp_cmw_bytes) > max_bytes then
+            give back _cp_error("length_limit", length_message)
+        end
+        if work_cap >= 0 and length(cp_cmw_bytes) > work_cap then
+            give back _cp_error("work_limit", work_message)
+        end
+        give back cp_cmw_bytes
+    end
+
     to _cp_key(value)
         if is_text(value) then
             if length(value) > CP_KEY_BYTES then
@@ -412,6 +496,39 @@ module crypto_chacha20_poly1305
             give back _cp_error("invalid_key", "key must be exactly 32 bytes")
         end
         give back cp_k_bytes
+    end
+
+    // Internal exact-shape guards. Public callers normalize through
+    // _cp_key/_cp_nonce, but these primitives are exported for direct unit
+    // coverage and may be reused by future internal paths. They must fail
+    // closed with a typed error instead of silently using only the first
+    // 32/12 bytes of an oversized key or nonce.
+    to _cp_internal_key(key)
+        if not is_list(key) or length(key) is not CP_KEY_BYTES then
+            give back _cp_error("invalid_key", "key must be exactly 32 bytes")
+        end
+        set cp_ik_i to 0
+        while cp_ik_i < CP_KEY_BYTES
+            if not _cp_is_byte(key[cp_ik_i]) then
+                give back _cp_error("invalid_key", "key bytes must be whole numbers between 0 and 255")
+            end
+            set cp_ik_i to cp_ik_i + 1
+        end
+        give back key
+    end
+
+    to _cp_internal_nonce(nonce)
+        if not is_list(nonce) or length(nonce) is not CP_NONCE_BYTES then
+            give back _cp_error("invalid_nonce", "nonce must be exactly 12 bytes")
+        end
+        set cp_in_i to 0
+        while cp_in_i < CP_NONCE_BYTES
+            if not _cp_is_byte(nonce[cp_in_i]) then
+                give back _cp_error("invalid_nonce", "nonce bytes must be whole numbers between 0 and 255")
+            end
+            set cp_in_i to cp_in_i + 1
+        end
+        give back nonce
     end
 
     to _cp_nonce(value)
@@ -438,7 +555,7 @@ module crypto_chacha20_poly1305
         if value is nothing then
             give back {ok: yes, bytes: 0, error_code: "", error: ""}
         end
-        give back _cp_measure_input(value, "additional authenticated data", "invalid_data", CP_MAX_PLAINTEXT, "additional authenticated data exceeds the AEAD length limit")
+        give back _cp_measure_input(value, "additional authenticated data", "invalid_data", CP_MAX_PLAINTEXT, "additional authenticated data exceeds the AEAD length limit", CP_MAX_WORK_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
     end
 
     to _cp_convert_aad(value)
@@ -448,26 +565,40 @@ module crypto_chacha20_poly1305
         give back _cp_convert_measured(value, "additional authenticated data", "invalid_data", CP_MAX_PLAINTEXT, "additional authenticated data exceeds the AEAD length limit")
     end
 
+    // These convenience wrappers enforce the same bounded-conversion invariant
+    // as the public AEAD paths: an over-work input fails closed BEFORE any
+    // UTF-8 text is converted into a byte list. They are kept as fail-closed
+    // helpers (and exported for direct unit coverage) so a future caller cannot
+    // accidentally bypass the work gate by wiring them into a new path.
     to _cp_aad(value)
         set cp_a_measure to _cp_measure_aad(value)
         if _cp_is_error(cp_a_measure) then
             give back cp_a_measure
         end
+        if cp_a_measure.over_work is yes or cp_a_measure.bytes > CP_MAX_WORK_BYTES then
+            give back _cp_error("work_limit", "AEAD input exceeds the bounded per-call Poly1305 work budget")
+        end
         give back _cp_convert_aad(value)
     end
 
     to _cp_plaintext(value)
-        set cp_p_measure to _cp_measure_input(value, "plaintext", "invalid_data", CP_MAX_PLAINTEXT, "plaintext exceeds the supported 64 KiB limit")
+        set cp_p_measure to _cp_measure_input(value, "plaintext", "invalid_data", CP_MAX_PLAINTEXT, "plaintext exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
         if _cp_is_error(cp_p_measure) then
             give back cp_p_measure
+        end
+        if cp_p_measure.over_work is yes or cp_p_measure.bytes > CP_MAX_WORK_BYTES then
+            give back _cp_error("work_limit", "AEAD input exceeds the bounded per-call Poly1305 work budget")
         end
         give back _cp_convert_measured(value, "plaintext", "invalid_data", CP_MAX_PLAINTEXT, "plaintext exceeds the supported 64 KiB limit")
     end
 
     to _cp_ciphertext(value)
-        set cp_c_measure to _cp_measure_input(value, "ciphertext", "invalid_data", CP_MAX_PLAINTEXT, "ciphertext exceeds the supported 64 KiB limit")
+        set cp_c_measure to _cp_measure_input(value, "ciphertext", "invalid_data", CP_MAX_PLAINTEXT, "ciphertext exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
         if _cp_is_error(cp_c_measure) then
             give back cp_c_measure
+        end
+        if cp_c_measure.over_work is yes or cp_c_measure.bytes > CP_MAX_WORK_BYTES then
+            give back _cp_error("work_limit", "AEAD input exceeds the bounded per-call Poly1305 work budget")
         end
         give back _cp_convert_measured(value, "ciphertext", "invalid_data", CP_MAX_PLAINTEXT, "ciphertext exceeds the supported 64 KiB limit")
     end
@@ -477,7 +608,7 @@ module crypto_chacha20_poly1305
             if length(value) > CP_MAX_PLAINTEXT then
                 give back _cp_error("length_limit", "data exceeds the supported 64 KiB limit")
             end
-            set cp_sd_measure to _cp_check_text_bytes(value, "data", "invalid_data", CP_MAX_PLAINTEXT, "data exceeds the supported 64 KiB limit")
+            set cp_sd_measure to _cp_check_text_bytes(value, "data", "invalid_data", CP_MAX_PLAINTEXT, "data exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES, "ChaCha20 XOR data exceeds the bounded per-call work budget")
             if _cp_is_error(cp_sd_measure) then
                 give back cp_sd_measure
             end
@@ -862,23 +993,45 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_counter_xor(key, start_counter, nonce, data)
+        set cp_cx_key to _cp_internal_key(key)
+        if _cp_is_error(cp_cx_key) then
+            give back cp_cx_key
+        end
+        set cp_cx_nonce to _cp_internal_nonce(nonce)
+        if _cp_is_error(cp_cx_nonce) then
+            give back cp_cx_nonce
+        end
+        set cp_cx_start to _cp_counter(start_counter)
+        if _cp_is_error(cp_cx_start) then
+            give back cp_cx_start
+        end
+        if not is_list(data) then
+            give back _cp_error("invalid_data", "data must be a list of byte values")
+        end
         if length(data) > CP_MAX_PLAINTEXT then
             give back _cp_error("length_limit", "data exceeds the supported 64 KiB limit")
         end
-        set cp_cx_blocks to math.floor((length(data) + CP_BLOCK_BYTES - 1) / CP_BLOCK_BYTES)
+        if length(data) > CP_MAX_WORK_BYTES or not _cp_work_ok(_cp_poly_blocks(length(data))) then
+            give back _cp_error("work_limit", "ChaCha20 XOR data exceeds the bounded per-call work budget")
+        end
+        set cp_cx_data to _cp_to_bytes(data, "data", "invalid_data")
+        if _cp_is_error(cp_cx_data) then
+            give back cp_cx_data
+        end
+        set cp_cx_blocks to math.floor((length(cp_cx_data) + CP_BLOCK_BYTES - 1) / CP_BLOCK_BYTES)
         if cp_cx_blocks > 0 then
-            if start_counter + cp_cx_blocks - 1 > CP_U32_MAX then
+            if cp_cx_start + cp_cx_blocks - 1 > CP_U32_MAX then
                 give back _cp_error("counter_overflow", "message length exceeds the remaining ChaCha20 counter space")
             end
         end
         set cp_cx_out to []
         set cp_cx_offset to 0
-        set cp_cx_counter to start_counter
-        while cp_cx_offset < length(data)
-            set cp_cx_stream to _cp_block_bytes(key, cp_cx_counter, nonce)
+        set cp_cx_counter to cp_cx_start
+        while cp_cx_offset < length(cp_cx_data)
+            set cp_cx_stream to _cp_block_bytes(cp_cx_key, cp_cx_counter, cp_cx_nonce)
             set cp_cx_j to 0
-            while cp_cx_j < CP_BLOCK_BYTES and cp_cx_offset + cp_cx_j < length(data)
-                set cp_cx_out to push(cp_cx_out, _cp_xor8(data[cp_cx_offset + cp_cx_j], cp_cx_stream[cp_cx_j]))
+            while cp_cx_j < CP_BLOCK_BYTES and cp_cx_offset + cp_cx_j < length(cp_cx_data)
+                set cp_cx_out to push(cp_cx_out, _cp_xor8(cp_cx_data[cp_cx_offset + cp_cx_j], cp_cx_stream[cp_cx_j]))
                 set cp_cx_j to cp_cx_j + 1
             end
             set cp_cx_offset to cp_cx_offset + CP_BLOCK_BYTES
@@ -938,33 +1091,104 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_bn_pad(value)
-        // Internal normalized-limb padding to the fixed 11-limb width. Limb
-        // values are validated as bounded non-negative whole numbers; the
-        // fixed loop copies without secret-value branch checks.
+        // Validating wrapper used by public/exported limb helpers. Keeps
+        // products in _cp_bn_mul below 2^30 and exactly representable.
         if not is_list(value) then
             _cp_fail("invalid_input", "limb value must be a list")
         end
         if length(value) > CP_LIMBS then
             _cp_fail("invalid_input", "limb value exceeds " + to_text(CP_LIMBS) + " limbs")
         end
+        set cp_bp_i to 0
+        while cp_bp_i < length(value)
+            set cp_bp_limb to value[cp_bp_i]
+            if not _cp_is_whole(cp_bp_limb) then
+                _cp_fail("invalid_input", "limb value must be a normalized non-negative whole number")
+            end
+            if cp_bp_limb < 0 or cp_bp_limb >= CP_BASE then
+                _cp_fail("invalid_input", "limb value must be a normalized base-" + to_text(CP_BASE) + " digit")
+            end
+            set cp_bp_i to cp_bp_i + 1
+        end
         set cp_bp_out to []
         set cp_bp_i to 0
         while cp_bp_i < CP_LIMBS
             if cp_bp_i < length(value) then
-                set cp_bp_limb to value[cp_bp_i]
-                if not _cp_is_whole(cp_bp_limb) then
-                    _cp_fail("invalid_input", "limb value must be a bounded non-negative whole number")
-                end
-                if cp_bp_limb < 0 or cp_bp_limb > CP_MAX_LIMB_INPUT then
-                    _cp_fail("invalid_input", "limb value must be a bounded non-negative whole number")
-                end
-                set cp_bp_out to push(cp_bp_out, cp_bp_limb + 0)
+                set cp_bp_out to push(cp_bp_out, value[cp_bp_i] + 0)
             else
                 set cp_bp_out to push(cp_bp_out, 0)
             end
             set cp_bp_i to cp_bp_i + 1
         end
         give back cp_bp_out
+    end
+
+    to _cp_bn_pad_ct(value)
+        // Branch-free fixed-width padding for internal already-normalized
+        // limbs. Only public list lengths control indexing branches.
+        set cp_bpc_out to []
+        set cp_bpc_i to 0
+        set cp_bpc_len to length(value)
+        while cp_bpc_i < CP_LIMBS
+            set cp_bpc_limb to 0
+            if cp_bpc_i < cp_bpc_len then
+                set cp_bpc_limb to value[cp_bpc_i]
+            end
+            set cp_bpc_out to push(cp_bpc_out, cp_bpc_limb + 0)
+            set cp_bpc_i to cp_bpc_i + 1
+        end
+        give back cp_bpc_out
+    end
+
+    to _cp_bn_from_bytes_le_ct(data)
+        // Internal trusted little-endian conversion: byte range validation is
+        // performed by the public input gate before this hot-path helper.
+        set cp_fbc_out to []
+        set cp_fbc_limb to 0
+        while cp_fbc_limb < CP_LIMBS
+            set cp_fbc_value to 0
+            set cp_fbc_bit to 0
+            while cp_fbc_bit < 13
+                set cp_fbc_pos to cp_fbc_limb * 13 + cp_fbc_bit
+                set cp_fbc_byte_index to math.floor(cp_fbc_pos / 8)
+                set cp_fbc_byte_bit to cp_fbc_pos % 8
+                set cp_fbc_byte to 0
+                if cp_fbc_byte_index < length(data) then
+                    set cp_fbc_byte to data[cp_fbc_byte_index]
+                end
+                set cp_fbc_value to cp_fbc_value + (math.floor(cp_fbc_byte / _cp_pow2[cp_fbc_byte_bit]) % 2) * _cp_pow2[cp_fbc_bit]
+                set cp_fbc_bit to cp_fbc_bit + 1
+            end
+            set cp_fbc_out to push(cp_fbc_out, cp_fbc_value)
+            set cp_fbc_limb to cp_fbc_limb + 1
+        end
+        give back cp_fbc_out
+    end
+
+    to _cp_bn_from_block_ct(data, offset, count, one_at)
+        // Internal trusted block builder for already-validated byte lists.
+        set cp_bct_out to []
+        set cp_bct_limb to 0
+        while cp_bct_limb < CP_LIMBS
+            set cp_bct_value to 0
+            set cp_bct_bit to 0
+            while cp_bct_bit < 13
+                set cp_bct_pos to cp_bct_limb * 13 + cp_bct_bit
+                set cp_bct_byte_index to math.floor(cp_bct_pos / 8)
+                set cp_bct_byte_bit to cp_bct_pos % 8
+                set cp_bct_byte to 0
+                if cp_bct_byte_index < count then
+                    set cp_bct_byte to data[offset + cp_bct_byte_index]
+                else if cp_bct_byte_index is one_at then
+                    set cp_bct_byte to 1
+                end
+                set cp_bct_value to cp_bct_value + (math.floor(cp_bct_byte / _cp_pow2[cp_bct_byte_bit]) % 2) * _cp_pow2[cp_bct_bit]
+                set cp_bct_bit to cp_bct_bit + 1
+            end
+            set cp_bct_out to push(cp_bct_out, cp_bct_value)
+            set cp_bct_limb to cp_bct_limb + 1
+        end
+        give back cp_bct_out
     end
 
     to _cp_bn_from_bytes_le(data)
@@ -1042,6 +1266,63 @@ module crypto_chacha20_poly1305
             set cp_blk_limb to cp_blk_limb + 1
         end
         give back cp_blk_out
+    end
+
+    to _cp_bn_normalize_ct(values, width)
+        // Internal fixed-width normalization with no secret-value branches or
+        // validation. Callers guarantee bounded whole limb inputs and enough
+        // width headroom; carries past width are impossible for those inputs.
+        set cp_bnc_out to []
+        set cp_bnc_carry to 0
+        set cp_bnc_i to 0
+        set cp_bnc_len to length(values)
+        while cp_bnc_i < width
+            set cp_bnc_limb to 0
+            if cp_bnc_i < cp_bnc_len then
+                set cp_bnc_limb to values[cp_bnc_i]
+            end
+            set cp_bnc_value to cp_bnc_limb + cp_bnc_carry
+            set cp_bnc_out to push(cp_bnc_out, cp_bnc_value % CP_BASE)
+            set cp_bnc_carry to math.floor(cp_bnc_value / CP_BASE)
+            set cp_bnc_i to cp_bnc_i + 1
+        end
+        give back cp_bnc_out
+    end
+
+    to _cp_bn_add_ct(first, second)
+        set cp_bac_a to _cp_bn_pad_ct(first)
+        set cp_bac_b to _cp_bn_pad_ct(second)
+        set cp_bac_out to []
+        set cp_bac_carry to 0
+        set cp_bac_i to 0
+        while cp_bac_i < CP_LIMBS
+            set cp_bac_value to cp_bac_a[cp_bac_i] + cp_bac_b[cp_bac_i] + cp_bac_carry
+            set cp_bac_out to push(cp_bac_out, cp_bac_value % CP_BASE)
+            set cp_bac_carry to math.floor(cp_bac_value / CP_BASE)
+            set cp_bac_i to cp_bac_i + 1
+        end
+        give back cp_bac_out
+    end
+
+    to _cp_bn_mul_ct(first, second)
+        set cp_bmc_a to _cp_bn_pad_ct(first)
+        set cp_bmc_b to _cp_bn_pad_ct(second)
+        set cp_bmc_raw to []
+        set cp_bmc_k to 0
+        while cp_bmc_k < CP_LIMBS * 2 - 1
+            set cp_bmc_value to 0
+            set cp_bmc_i to 0
+            while cp_bmc_i < CP_LIMBS
+                set cp_bmc_j to cp_bmc_k - cp_bmc_i
+                if cp_bmc_j >= 0 and cp_bmc_j < CP_LIMBS then
+                    set cp_bmc_value to cp_bmc_value + cp_bmc_a[cp_bmc_i] * cp_bmc_b[cp_bmc_j]
+                end
+                set cp_bmc_i to cp_bmc_i + 1
+            end
+            set cp_bmc_raw to push(cp_bmc_raw, cp_bmc_value)
+            set cp_bmc_k to cp_bmc_k + 1
+        end
+        give back _cp_bn_normalize_ct(cp_bmc_raw, CP_WIDE_LIMBS)
     end
 
     to _cp_bn_normalize(values, width)
@@ -1134,13 +1415,12 @@ module crypto_chacha20_poly1305
         give back _cp_bn_normalize(cp_bm_raw, CP_WIDE_LIMBS)
     end
 
-    to _cp_bn_reduce_p(values)
-        set cp_rp_limbs to _cp_bn_normalize(values, CP_WIDE_LIMBS)
+    to _cp_bn_reduce_p_ct(values)
+        // Fixed-step reduction modulo 2^130-5 for internal already-normalized
+        // fixed-width limbs. No secret-dependent branches or early exits.
+        set cp_rp_limbs to _cp_bn_normalize_ct(values, CP_WIDE_LIMBS)
         set cp_rp_round to 0
         while cp_rp_round < CP_REDUCE_ROUNDS
-            // Fold every limb at index >= 10 into the low 10 limbs using
-            // B^10 == 5 (mod p): B^(i+10) == 5*B^i and B^(i+20) == 25*B^i.
-            // Loop counts and indices depend only on public constants.
             set cp_rp_folded to []
             set cp_rp_i to 0
             while cp_rp_i < 10
@@ -1148,13 +1428,11 @@ module crypto_chacha20_poly1305
                 set cp_rp_folded to push(cp_rp_folded, cp_rp_value)
                 set cp_rp_i to cp_rp_i + 1
             end
-            set cp_rp_limbs to _cp_bn_normalize(cp_rp_folded, CP_WIDE_LIMBS)
+            set cp_rp_limbs to _cp_bn_normalize_ct(cp_rp_folded, CP_WIDE_LIMBS)
             set cp_rp_round to cp_rp_round + 1
         end
-        // After the fixed rounds all limbs >= 10 are zero and limbs 0..9 are
-        // normalized base-2^13 digits. Perform a branch-free reduction modulo
-        // p = B^10 - 5 by computing low - p, tracking the borrow with an
-        // arithmetic indicator, and selecting candidate/input with a mask.
+        // Fixed-round width arithmetic guarantees limbs >= 10 normalize to 0;
+        // no secret-value validation branch is needed in the hot path.
         set cp_rp_low to []
         set cp_rp_candidate to []
         set cp_rp_borrow to 0
@@ -1166,7 +1444,7 @@ module crypto_chacha20_poly1305
                 set cp_rp_prime to CP_BASE - 5
             end
             set cp_rp_diff to cp_rp_low[cp_rp_i] - cp_rp_prime - cp_rp_borrow
-            set cp_rp_negative to _cp_ct_negative(cp_rp_diff)
+            set cp_rp_negative to _cp_ct_negative_unchecked(cp_rp_diff)
             set cp_rp_candidate to push(cp_rp_candidate, cp_rp_diff + cp_rp_negative * CP_BASE)
             set cp_rp_borrow to cp_rp_negative
             set cp_rp_i to cp_rp_i + 1
@@ -1180,11 +1458,43 @@ module crypto_chacha20_poly1305
             set cp_rp_i to cp_rp_i + 1
         end
         set cp_rp_out to push(cp_rp_out, 0)
-        give back _cp_bn_pad(cp_rp_out)
+        give back _cp_bn_pad_ct(cp_rp_out)
+    end
+
+    to _cp_bn_reduce_p(values)
+        // Exported validating wrapper: keeps malformed direct inputs failing
+        // closed with typed errors before entering the fixed-arithmetic path.
+        set cp_rvp_limbs to _cp_bn_normalize(values, CP_WIDE_LIMBS)
+        give back _cp_bn_reduce_p_ct(cp_rvp_limbs)
     end
 
     to _cp_bn_mulmod(first, second)
-        give back _cp_bn_reduce_p(_cp_bn_mul(first, second))
+        give back _cp_bn_reduce_p_ct(_cp_bn_mul_ct(first, second))
+    end
+
+    to _cp_bn_low_bytes_ct(values, count)
+        // Branch-free low-byte extraction for already-normalized limbs.
+        set cp_lbc_out to []
+        set cp_lbc_byte to 0
+        set cp_lbc_len to length(values)
+        while cp_lbc_byte < count
+            set cp_lbc_value to 0
+            set cp_lbc_bit to 0
+            while cp_lbc_bit < 8
+                set cp_lbc_pos to cp_lbc_byte * 8 + cp_lbc_bit
+                set cp_lbc_limb to math.floor(cp_lbc_pos / 13)
+                set cp_lbc_off to cp_lbc_pos % 13
+                set cp_lbc_bits to 0
+                if cp_lbc_limb < cp_lbc_len then
+                    set cp_lbc_bits to math.floor(values[cp_lbc_limb] / _cp_pow2[cp_lbc_off]) % 2
+                end
+                set cp_lbc_value to cp_lbc_value + cp_lbc_bits * _cp_pow2[cp_lbc_bit]
+                set cp_lbc_bit to cp_lbc_bit + 1
+            end
+            set cp_lbc_out to push(cp_lbc_out, cp_lbc_value)
+            set cp_lbc_byte to cp_lbc_byte + 1
+        end
+        give back cp_lbc_out
     end
 
     to _cp_bn_low_bytes(values, count)
@@ -1200,17 +1510,10 @@ module crypto_chacha20_poly1305
         if length(values) > CP_WIDE_LIMBS then
             _cp_fail("invalid_input", "limb input exceeds " + to_text(CP_WIDE_LIMBS) + " limbs")
         end
-        set cp_lb_validate_i to 0
-        while cp_lb_validate_i < length(values)
-            set cp_lb_validate_limb to values[cp_lb_validate_i]
-            if not _cp_is_whole(cp_lb_validate_limb) then
-                _cp_fail("invalid_input", "limb values must be bounded non-negative whole numbers")
-            end
-            if cp_lb_validate_limb < 0 or cp_lb_validate_limb > CP_MAX_LIMB_INPUT then
-                _cp_fail("invalid_input", "limb values must be bounded non-negative whole numbers")
-            end
-            set cp_lb_validate_i to cp_lb_validate_i + 1
-        end
+        // Normalize accepts unnormalized limbs up to CP_MAX_LIMB_INPUT and
+        // returns canonical base-2^13 digits so extraction never truncates
+        // carry bits from a limb >= CP_BASE.
+        set cp_lb_normalized to _cp_bn_normalize(values, CP_WIDE_LIMBS)
         set cp_lb_out to []
         set cp_lb_byte to 0
         while cp_lb_byte < count
@@ -1221,8 +1524,8 @@ module crypto_chacha20_poly1305
                 set cp_lb_limb to math.floor(cp_lb_pos / 13)
                 set cp_lb_off to cp_lb_pos % 13
                 set cp_lb_bits to 0
-                if cp_lb_limb < length(values) then
-                    set cp_lb_bits to math.floor(values[cp_lb_limb] / _cp_pow2[cp_lb_off]) % 2
+                if cp_lb_limb < length(cp_lb_normalized) then
+                    set cp_lb_bits to math.floor(cp_lb_normalized[cp_lb_limb] / _cp_pow2[cp_lb_off]) % 2
                 end
                 set cp_lb_value to cp_lb_value + cp_lb_bits * _cp_pow2[cp_lb_bit]
                 set cp_lb_bit to cp_lb_bit + 1
@@ -1247,11 +1550,11 @@ module crypto_chacha20_poly1305
             set cp_pr_rbytes to push(cp_pr_rbytes, cp_pr_byte)
             set cp_pr_i to cp_pr_i + 1
         end
-        give back _cp_bn_from_bytes_le(cp_pr_rbytes)
+        give back _cp_bn_from_bytes_le_ct(cp_pr_rbytes)
     end
 
     to _cp_poly1305_absorb(acc, r, block)
-        set cp_ab_acc to _cp_bn_add(acc, block)
+        set cp_ab_acc to _cp_bn_add_ct(acc, block)
         give back _cp_bn_mulmod(cp_ab_acc, r)
     end
 
@@ -1263,7 +1566,7 @@ module crypto_chacha20_poly1305
             if cp_ad_offset + CP_POLY_BYTES > length(data) then
                 set cp_ad_len to length(data) - cp_ad_offset
             end
-            set cp_ad_block to _cp_bn_from_block(data, cp_ad_offset, cp_ad_len, cp_ad_len)
+            set cp_ad_block to _cp_bn_from_block_ct(data, cp_ad_offset, cp_ad_len, cp_ad_len)
             set cp_ad_acc to _cp_poly1305_absorb(cp_ad_acc, r, cp_ad_block)
             set cp_ad_offset to cp_ad_offset + CP_POLY_BYTES
         end
@@ -1278,7 +1581,7 @@ module crypto_chacha20_poly1305
             if cp_pd_offset + CP_POLY_BYTES > length(data) then
                 set cp_pd_len to length(data) - cp_pd_offset
             end
-            set cp_pd_block to _cp_bn_from_block(data, cp_pd_offset, cp_pd_len, CP_POLY_BYTES)
+            set cp_pd_block to _cp_bn_from_block_ct(data, cp_pd_offset, cp_pd_len, CP_POLY_BYTES)
             set cp_pd_acc to _cp_poly1305_absorb(cp_pd_acc, r, cp_pd_block)
             set cp_pd_offset to cp_pd_offset + CP_POLY_BYTES
         end
@@ -1287,7 +1590,7 @@ module crypto_chacha20_poly1305
 
     to _cp_poly1305_aead_mac(key_bytes, aad, ciphertext)
         set cp_ae_r to _cp_poly1305_r(key_bytes)
-        set cp_ae_s to _cp_bn_from_bytes_le(_cp_slice(key_bytes, 16, 16))
+        set cp_ae_s to _cp_bn_from_bytes_le_ct(_cp_slice(key_bytes, 16, 16))
         set cp_ae_acc to _cp_bn_zero()
         set cp_ae_acc to _cp_poly1305_absorb_padded_data(cp_ae_acc, cp_ae_r, aad)
         set cp_ae_acc to _cp_poly1305_absorb_padded_data(cp_ae_acc, cp_ae_r, ciphertext)
@@ -1298,9 +1601,9 @@ module crypto_chacha20_poly1305
             set cp_ae_len_block to push(cp_ae_len_block, cp_ae_ct_len[cp_ae_i])
             set cp_ae_i to cp_ae_i + 1
         end
-        set cp_ae_acc to _cp_poly1305_absorb(cp_ae_acc, cp_ae_r, _cp_bn_from_block(cp_ae_len_block, 0, 16, 16))
-        set cp_ae_total to _cp_bn_add(cp_ae_acc, cp_ae_s)
-        set cp_ae_tag to _cp_bn_low_bytes(cp_ae_total, CP_POLY_BYTES)
+        set cp_ae_acc to _cp_poly1305_absorb(cp_ae_acc, cp_ae_r, _cp_bn_from_block_ct(cp_ae_len_block, 0, 16, 16))
+        set cp_ae_total to _cp_bn_add_ct(cp_ae_acc, cp_ae_s)
+        set cp_ae_tag to _cp_bn_low_bytes_ct(cp_ae_total, CP_POLY_BYTES)
         // Non-erasure reference dropping only; originals are not overwritten.
         set cp_ae_r to _cp_wipe(cp_ae_r)
         set cp_ae_s to _cp_wipe(cp_ae_s)
@@ -1330,7 +1633,7 @@ module crypto_chacha20_poly1305
             if length(message) > CP_MAX_POLY1305 then
                 give back _cp_error("length_limit", "Poly1305 message exceeds the supported length limit")
             end
-            set cp_pm_measure to _cp_check_text_bytes(message, "message", "invalid_data", CP_MAX_POLY1305, "Poly1305 message exceeds the supported length limit")
+            set cp_pm_measure to _cp_check_text_bytes(message, "message", "invalid_data", CP_MAX_POLY1305, "Poly1305 message exceeds the supported length limit", CP_MAX_WORK_BYTES, "Poly1305 message exceeds the bounded per-call work budget")
             if _cp_is_error(cp_pm_measure) then
                 give back cp_pm_measure
             end
@@ -1358,11 +1661,11 @@ module crypto_chacha20_poly1305
             give back cp_pm_work
         end
         set cp_pm_r to _cp_poly1305_r(cp_pm_key)
-        set cp_pm_s to _cp_bn_from_bytes_le(_cp_slice(cp_pm_key, 16, 16))
+        set cp_pm_s to _cp_bn_from_bytes_le_ct(_cp_slice(cp_pm_key, 16, 16))
         set cp_pm_acc to _cp_bn_zero()
         set cp_pm_acc to _cp_poly1305_absorb_data(cp_pm_acc, cp_pm_r, cp_pm_message)
-        set cp_pm_total to _cp_bn_add(cp_pm_acc, cp_pm_s)
-        set cp_pm_tag to _cp_bn_low_bytes(cp_pm_total, CP_POLY_BYTES)
+        set cp_pm_total to _cp_bn_add_ct(cp_pm_acc, cp_pm_s)
+        set cp_pm_tag to _cp_bn_low_bytes_ct(cp_pm_total, CP_POLY_BYTES)
         // Non-erasure reference dropping only; originals are not overwritten.
         set cp_pm_key to _cp_wipe(cp_pm_key)
         set cp_pm_message to _cp_wipe(cp_pm_message)
@@ -1403,7 +1706,15 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_one_time_key(key, nonce)
-        give back _cp_slice(_cp_block_bytes(key, 0, nonce), 0, 32)
+        set cp_otk_key to _cp_internal_key(key)
+        if _cp_is_error(cp_otk_key) then
+            give back cp_otk_key
+        end
+        set cp_otk_nonce to _cp_internal_nonce(nonce)
+        if _cp_is_error(cp_otk_nonce) then
+            give back cp_otk_nonce
+        end
+        give back _cp_slice(_cp_block_bytes(cp_otk_key, 0, cp_otk_nonce), 0, 32)
     end
 
     to _cp_tag(key, nonce, aad, ciphertext)
@@ -1417,8 +1728,23 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_t_work) then
             give back cp_t_work
         end
+        set cp_t_aad to _cp_to_bytes(aad, "additional authenticated data", "invalid_data")
+        if _cp_is_error(cp_t_aad) then
+            give back cp_t_aad
+        end
+        set cp_t_ciphertext to _cp_to_bytes(ciphertext, "ciphertext", "invalid_data")
+        if _cp_is_error(cp_t_ciphertext) then
+            give back cp_t_ciphertext
+        end
+        set cp_t_work_again to _cp_check_aead_work(length(cp_t_aad), length(cp_t_ciphertext))
+        if _cp_is_error(cp_t_work_again) then
+            give back cp_t_work_again
+        end
         set cp_t_one_time to _cp_one_time_key(key, nonce)
-        set cp_t_tag to _cp_poly1305_aead_mac(cp_t_one_time, aad, ciphertext)
+        if _cp_is_error(cp_t_one_time) then
+            give back cp_t_one_time
+        end
+        set cp_t_tag to _cp_poly1305_aead_mac(cp_t_one_time, cp_t_aad, cp_t_ciphertext)
         set cp_t_one_time to _cp_wipe(cp_t_one_time)
         if _cp_is_error(cp_t_tag) then
             give back cp_t_tag
@@ -1438,25 +1764,32 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_ec_nonce) then
             give back cp_ec_nonce
         end
+        set cp_ec_plain_measure to _cp_measure_input(plaintext, "plaintext", "invalid_data", CP_MAX_PLAINTEXT, "plaintext exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
+        if _cp_is_error(cp_ec_plain_measure) then
+            give back cp_ec_plain_measure
+        end
         set cp_ec_aad_measure to _cp_measure_aad(aad)
         if _cp_is_error(cp_ec_aad_measure) then
             give back cp_ec_aad_measure
-        end
-        set cp_ec_plain_measure to _cp_measure_input(plaintext, "plaintext", "invalid_data", CP_MAX_PLAINTEXT, "plaintext exceeds the supported 64 KiB limit")
-        if _cp_is_error(cp_ec_plain_measure) then
-            give back cp_ec_plain_measure
         end
         set cp_ec_work to _cp_check_aead_work(cp_ec_aad_measure.bytes, cp_ec_plain_measure.bytes)
         if _cp_is_error(cp_ec_work) then
             give back cp_ec_work
         end
+        set cp_ec_plaintext to _cp_convert_measured_work(plaintext, "plaintext", "invalid_data", CP_MAX_PLAINTEXT, "plaintext exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
+        if _cp_is_error(cp_ec_plaintext) then
+            give back cp_ec_plaintext
+        end
         set cp_ec_aad to _cp_convert_aad(aad)
         if _cp_is_error(cp_ec_aad) then
             give back cp_ec_aad
         end
-        set cp_ec_plaintext to _cp_convert_measured(plaintext, "plaintext", "invalid_data", CP_MAX_PLAINTEXT, "plaintext exceeds the supported 64 KiB limit")
-        if _cp_is_error(cp_ec_plaintext) then
-            give back cp_ec_plaintext
+        // Re-budget the exact converted bytes before ChaCha20 runs, so an
+        // undercounted measurement can never spend keystream work ahead of a
+        // later Poly1305 failure.
+        set cp_ec_recheck to _cp_recheck_aead_work(cp_ec_aad, cp_ec_plaintext)
+        if _cp_is_error(cp_ec_recheck) then
+            give back cp_ec_recheck
         end
         set cp_ec_ciphertext to _cp_counter_xor(cp_ec_key, 1, cp_ec_nonce, cp_ec_plaintext)
         if _cp_is_error(cp_ec_ciphertext) then
@@ -1481,6 +1814,11 @@ module crypto_chacha20_poly1305
     // and convert key, nonce, ciphertext, tag, and AAD exactly once; this avoids
     // duplicate validation and copies in the combined open path.
     to _cp_decrypt_prepared(key_bytes, nonce_bytes, ciphertext_bytes, tag_bytes, aad_bytes)
+        // Re-budget the exact converted inputs before any ChaCha20 work.
+        set cp_dp_recheck to _cp_recheck_aead_work(aad_bytes, ciphertext_bytes)
+        if _cp_is_error(cp_dp_recheck) then
+            give back cp_dp_recheck
+        end
         set cp_dp_expected to _cp_tag(key_bytes, nonce_bytes, aad_bytes, ciphertext_bytes)
         if _cp_is_error(cp_dp_expected) then
             give back cp_dp_expected
@@ -1507,7 +1845,7 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_dc_nonce) then
             give back cp_dc_nonce
         end
-        set cp_dc_cipher_measure to _cp_measure_input(ciphertext, "ciphertext", "invalid_data", CP_MAX_PLAINTEXT, "ciphertext exceeds the supported 64 KiB limit")
+        set cp_dc_cipher_measure to _cp_measure_input(ciphertext, "ciphertext", "invalid_data", CP_MAX_PLAINTEXT, "ciphertext exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
         if _cp_is_error(cp_dc_cipher_measure) then
             give back cp_dc_cipher_measure
         end
@@ -1519,7 +1857,7 @@ module crypto_chacha20_poly1305
             if length(tag) > CP_TAG_BYTES then
                 give back _cp_error("invalid_tag", "authentication tag must be exactly 16 bytes")
             end
-            set cp_dc_tag_measure to _cp_check_text_bytes(tag, "tag", "invalid_tag", CP_TAG_BYTES, "authentication tag must be exactly 16 bytes")
+            set cp_dc_tag_measure to _cp_check_text_bytes(tag, "tag", "invalid_tag", CP_TAG_BYTES, "authentication tag must be exactly 16 bytes", CP_TAG_BYTES, "authentication tag must be exactly 16 bytes")
             if _cp_is_error(cp_dc_tag_measure) then
                 give back _cp_error("invalid_tag", "authentication tag must be exactly 16 bytes")
             end
@@ -1541,16 +1879,16 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_dc_work) then
             give back cp_dc_work
         end
+        set cp_dc_ciphertext to _cp_convert_measured_work(ciphertext, "ciphertext", "invalid_data", CP_MAX_PLAINTEXT, "ciphertext exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
+        if _cp_is_error(cp_dc_ciphertext) then
+            give back cp_dc_ciphertext
+        end
         set cp_dc_tag to _cp_to_bytes(tag, "tag", "invalid_tag")
         if _cp_is_error(cp_dc_tag) then
             give back cp_dc_tag
         end
         if length(cp_dc_tag) is not CP_TAG_BYTES then
             give back _cp_error("invalid_tag", "authentication tag must be exactly 16 bytes")
-        end
-        set cp_dc_ciphertext to _cp_convert_measured(ciphertext, "ciphertext", "invalid_data", CP_MAX_PLAINTEXT, "ciphertext exceeds the supported 64 KiB limit")
-        if _cp_is_error(cp_dc_ciphertext) then
-            give back cp_dc_ciphertext
         end
         set cp_dc_aad to _cp_convert_aad(aad)
         if _cp_is_error(cp_dc_aad) then
@@ -1592,7 +1930,7 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_oc_nonce) then
             give back cp_oc_nonce
         end
-        set cp_oc_measure to _cp_measure_input(sealed, "sealed data", "invalid_data", CP_MAX_PLAINTEXT + CP_TAG_BYTES, "sealed data exceeds the supported 64 KiB limit")
+        set cp_oc_measure to _cp_measure_input(sealed, "sealed data", "invalid_data", CP_MAX_PLAINTEXT + CP_TAG_BYTES, "sealed data exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES + CP_TAG_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
         if _cp_is_error(cp_oc_measure) then
             give back cp_oc_measure
         end
@@ -1612,7 +1950,7 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_oc_work) then
             give back cp_oc_work
         end
-        set cp_oc_sealed to _cp_convert_measured(sealed, "sealed data", "invalid_data", CP_MAX_PLAINTEXT + CP_TAG_BYTES, "sealed data exceeds the supported 64 KiB limit")
+        set cp_oc_sealed to _cp_convert_measured_work(sealed, "sealed data", "invalid_data", CP_MAX_PLAINTEXT + CP_TAG_BYTES, "sealed data exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES + CP_TAG_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
         if _cp_is_error(cp_oc_sealed) then
             give back cp_oc_sealed
         end
@@ -1624,6 +1962,10 @@ module crypto_chacha20_poly1305
         set cp_oc_aad to _cp_convert_aad(aad)
         if _cp_is_error(cp_oc_aad) then
             give back cp_oc_aad
+        end
+        set cp_oc_recheck to _cp_recheck_aead_work(cp_oc_aad, cp_oc_ciphertext)
+        if _cp_is_error(cp_oc_recheck) then
+            give back cp_oc_recheck
         end
         give back _cp_decrypt_prepared(cp_oc_key, cp_oc_nonce, cp_oc_ciphertext, cp_oc_tag, cp_oc_aad)
     end
@@ -1747,11 +2089,16 @@ module crypto_chacha20_poly1305
     end
 
     to chacha20_poly1305_seal_result(key, nonce, plaintext, aad)
-        set cp_sr_result to chacha20_poly1305_encrypt_result(key, nonce, plaintext, aad)
-        if cp_sr_result.ok is not yes then
-            give back {ok: no, sealed: [], ciphertext: [], tag: [], error_code: cp_sr_result.error_code, error: cp_sr_result.error}
+        try
+            set cp_sr_result to chacha20_poly1305_encrypt_result(key, nonce, plaintext, aad)
+            if cp_sr_result.ok is not yes then
+                give back {ok: no, sealed: [], ciphertext: [], tag: [], error_code: cp_sr_result.error_code, error: cp_sr_result.error}
+            end
+            give back {ok: yes, sealed: chain(cp_sr_result.ciphertext, cp_sr_result.tag), ciphertext: _cp_copy_list(cp_sr_result.ciphertext), tag: _cp_copy_list(cp_sr_result.tag), error_code: "", error: ""}
+        catch cp_sr_problem
+            give back {ok: no, sealed: [], ciphertext: [], tag: [], error_code: "internal_error", error: "seal failed with an internal error"}
         end
-        give back {ok: yes, sealed: chain(cp_sr_result.ciphertext, cp_sr_result.tag), ciphertext: _cp_copy_list(cp_sr_result.ciphertext), tag: _cp_copy_list(cp_sr_result.tag), error_code: "", error: ""}
+        give back {ok: no, sealed: [], ciphertext: [], tag: [], error_code: "internal_error", error: "seal failed with an internal error"}
     end
 
     to chacha20_poly1305_open_result(key, nonce, sealed, aad)
@@ -1775,13 +2122,38 @@ module crypto_chacha20_poly1305
     end
 
     to chacha20_poly1305_max_accepted_plaintext()
-        // Largest plaintext/AAD length actually accepted by encryption,
-        // decryption, and Poly1305 MAC calls under the per-call work budget.
+        // Largest plaintext actually accepted by encryption, decryption, and
+        // Poly1305 MAC calls under the per-call work budget when AAD is empty.
+        // With non-empty AAD the shared padded block budget is split between
+        // AAD and plaintext; use chacha20_poly1305_check_aead_length for the
+        // combined boundary.
         give back CP_MAX_WORK_BYTES
     end
 
     to chacha20_poly1305_max_work_bytes()
         give back CP_MAX_WORK_BYTES
+    end
+
+    to chacha20_poly1305_check_aead_length(plaintext_length, aad_length)
+        // Combined framing and per-call work-budget check for an AEAD call.
+        // Padded AAD and plaintext blocks share the 256-block (4096-byte)
+        // budget, so a 4096-byte plaintext is only accepted with empty AAD.
+        if not _cp_is_whole(plaintext_length) or not _cp_is_whole(aad_length) then
+            give back {ok: no, plaintext_length: plaintext_length, aad_length: aad_length, max_work_bytes: CP_MAX_WORK_BYTES, error_code: "length_limit", error: "lengths must be whole numbers"}
+        end
+        set cp_cal_plain to plaintext_length + 0
+        set cp_cal_aad to aad_length + 0
+        if cp_cal_plain < 0 or cp_cal_aad < 0 then
+            give back {ok: no, plaintext_length: cp_cal_plain, aad_length: cp_cal_aad, max_work_bytes: CP_MAX_WORK_BYTES, error_code: "length_limit", error: "lengths must not be negative"}
+        end
+        if cp_cal_plain > CP_MAX_PLAINTEXT or cp_cal_aad > CP_MAX_PLAINTEXT then
+            give back {ok: no, plaintext_length: cp_cal_plain, aad_length: cp_cal_aad, max_work_bytes: CP_MAX_WORK_BYTES, error_code: "length_limit", error: "length exceeds the supported 64 KiB limit"}
+        end
+        set cp_cal_work to _cp_check_aead_work(cp_cal_aad, cp_cal_plain)
+        if _cp_is_error(cp_cal_work) then
+            give back {ok: no, plaintext_length: cp_cal_plain, aad_length: cp_cal_aad, max_work_bytes: CP_MAX_WORK_BYTES, error_code: cp_cal_work.error_code, error: cp_cal_work.error}
+        end
+        give back {ok: yes, plaintext_length: cp_cal_plain, aad_length: cp_cal_aad, max_work_bytes: CP_MAX_WORK_BYTES, error_code: "", error: ""}
     end
 
     to chacha20_poly1305_check_length(byte_length)
@@ -1834,9 +2206,13 @@ module crypto_chacha20_poly1305
     export chacha20_poly1305_encrypt_result, chacha20_poly1305_decrypt_result
     export chacha20_poly1305_open_detached_result, chacha20_poly1305_seal_detached_result
     export chacha20_poly1305_seal_result, chacha20_poly1305_open_result
-    export chacha20_poly1305_max_plaintext, chacha20_poly1305_max_accepted_plaintext, chacha20_poly1305_max_work_bytes, chacha20_poly1305_check_length
+    export chacha20_poly1305_max_plaintext, chacha20_poly1305_max_accepted_plaintext, chacha20_poly1305_max_work_bytes, chacha20_poly1305_check_length, chacha20_poly1305_check_aead_length
     export chacha20_poly1305_production_secret_use_allowed, chacha20_poly1305_security_profile
     // Internal validation/limb helpers exported for direct unit coverage of
     // their defensive failure paths; not part of the public crypto API.
-    export _cp_ct_negative, _cp_bn_from_block, _cp_bn_normalize, _cp_bn_low_bytes, _cp_abort
+    export _cp_ct_negative, _cp_bn_from_block, _cp_bn_normalize, _cp_bn_low_bytes, _cp_bn_mul, _cp_bn_reduce_p, _cp_abort
+    export _cp_aad, _cp_plaintext, _cp_ciphertext
+    export _cp_internal_key, _cp_internal_nonce, _cp_one_time_key, _cp_tag, _cp_counter_xor
+    export _cp_measure_input, _cp_convert_measured, _cp_convert_measured_work, _cp_recheck_aead_work
+    export _cp_utf8_byte_length, _cp_check_aead_work
 end

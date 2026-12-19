@@ -118,9 +118,9 @@ test "Poly1305 astral work/framing bounds and fixed reduction vectors"
     expect hex.encode(C.poly1305_mac(ff_key, "😀")) to be "854c739d3d0aa715390aa715390aa715"
     expect hex.encode(C.poly1305_mac(ff_key, block16)) to be "ba76481d92806ef9ea9e6c2be991f599"
     expect hex.encode(C.poly1305_mac(ff_key, block16 + "😀")) to be "e75549a7d58fe864c4cf697a2c884cbb"
-    // 32777 astral characters = 131108 bytes -> length_limit; 32776 = 131104
+    // 32777 astral characters = 131108 bytes -> length_limit; 32772 = 131088
     // exact framing bytes -> work_limit. Both exceed the codepoint pre-check
-    // headroom only after chunked UTF-8 byte accounting.
+    // headroom only after exact UTF-8 byte accounting.
     set half to "😀"
     set wide to ""
     set remaining to 32777
@@ -137,8 +137,8 @@ test "Poly1305 astral work/framing bounds and fixed reduction vectors"
     expect over_mac.ok to be no
     expect over_mac.error_code to be "length_limit"
     expect over_mac.tag to be []
-    set exact_framing to text.slice(wide, 0, 32776)
-    expect length(bytes.from_text(exact_framing)) to be 131104
+    set exact_framing to text.slice(wide, 0, 32772)
+    expect length(bytes.from_text(exact_framing)) to be 131088
     set framing_mac to C.poly1305_mac_result(key, exact_framing)
     expect framing_mac.ok to be no
     expect framing_mac.error_code to be "work_limit"
@@ -369,7 +369,7 @@ test "combining, control, NUL, ZWJ, and malformed UTF-8 byte-list inputs"
     expect over_framing_bad.error_code to be "length_limit"
 end
 
-test "UTF-8 chunk-boundary matrix mixes 1/2/3/4-byte code points"
+test "UTF-8 4096-code-point boundary matrix mixes 1/2/3/4-byte code points"
     import crypto_chacha20_poly1305 to C
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
@@ -389,10 +389,11 @@ test "UTF-8 chunk-boundary matrix mixes 1/2/3/4-byte code points"
     end
     set prefix to text.slice(prefix, 0, 4095)
     expect length(prefix) to be 4095
-    // Place 4-byte, 3-byte, 2-byte, and 1-byte code points directly on both
-    // sides of the CP_TEXT_CHUNK = 4096 code-point boundary. Combining marks
-    // sit at the chunk edge so slicing cannot corrupt UTF-8 or split marks
-    // across chunks into invalid conversions.
+    // Place 4-byte, 3-byte, 2-byte, and 1-byte code points around the 4096
+    // code-point length pre-check boundary. The implementation measures the
+    // whole string with regex class counts (no text chunking); these cases
+    // verify mixed-width accounting stays exact at and across that boundary
+    // and that combining marks are counted as their own code points.
     set boundary_texts to [
         prefix + "😀" + "\u0301" + "e",
         prefix + "e" + "\u0301" + "😀",
@@ -425,15 +426,15 @@ test "UTF-8 chunk-boundary matrix mixes 1/2/3/4-byte code points"
     end
 end
 
-test "UTF-8 chunked measurement rejects oversized mixed text before conversion"
+test "UTF-8 whole-string byte measurement rejects oversized mixed text before conversion"
     import crypto_chacha20_poly1305 to C
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
     set unit to "aé€😀"
     // 28000 code points (under the 65536 code-point pre-check) expand to
-    // 70000 UTF-8 bytes, so chunked byte accounting must stop early with
-    // length_limit instead of allocating the full byte list or returning
-    // work_limit.
+    // 70000 UTF-8 bytes, so whole-string regex byte accounting reports
+    // length_limit before any full UTF-8 byte-list allocation or work_limit
+    // check.
     set mixed to ""
     set half to unit
     set remaining to 7000
@@ -454,7 +455,7 @@ test "UTF-8 chunked measurement rejects oversized mixed text before conversion"
     expect C.chacha20_poly1305_open_result(key, nonce, mixed, []).error_code to be "length_limit"
     expect C.poly1305_mac_result(key, mixed).error_code to be "work_limit"
     // A mixed multibyte text within the work budget still round-trips exactly
-    // after the chunked measurement path accepts it.
+    // after the byte measurement path accepts it.
     set accepted to text.slice(mixed, 0, 160)
     expect length(bytes.from_text(accepted)) to be 400
     set sealed to C.chacha20_poly1305_encrypt_result(key, nonce, accepted, [])
@@ -465,7 +466,7 @@ test "UTF-8 chunked measurement rejects oversized mixed text before conversion"
     expect opened.plaintext to be bytes.from_text(accepted)
 end
 
-test "malformed UTF-8 bytes spanning later chunks stay opaque and gated"
+test "malformed UTF-8 bytes later in a list stay opaque and gated"
     import crypto_chacha20_poly1305 to C
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
@@ -489,9 +490,9 @@ test "malformed UTF-8 bytes spanning later chunks stay opaque and gated"
     expect decrypted.ok to be yes
     expect decrypted.plaintext to be later_malformed
     expect C.poly1305_mac_result(key, later_malformed).ok to be yes
-    // Extending the same malformed byte list past the 4096-byte work/chunk
-    // ceiling hits work_limit before any byte-value conversion, even though
-    // the invalid UTF-8 sequence is deep in a later chunk.
+    // Extending the same malformed byte list past the 4096-byte work ceiling
+    // hits work_limit before any byte-value conversion, even though the
+    // invalid UTF-8 sequence appears deep in the list.
     set over_chunk_malformed to chain(later_malformed, [255])
     set index to 0
     while length(over_chunk_malformed) < 4097
