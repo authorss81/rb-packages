@@ -348,25 +348,22 @@ end
 
 test "slice4 review malformed UTF-8 and surrogate fail closed without exceptions"
     import net_hostname_validate
-    // Redblue bytes_text refuses to fabricate text for these sequences; if a
-    // future runtime begins returning text, the public APIs must reject it
-    // without throwing.
+    // bytes_text must reject every malformed sequence rather than fabricate
+    // text, and the internal byte-level UTF-8/code-point seams must reject the
+    // same bytes directly without relying on fabricated text.
     set malformed_sequences to [[128], [191], [192, 128], [193, 191], [224, 128, 128], [224, 159, 191], [237, 160, 128], [237, 191, 191], [240, 128, 128, 128], [240, 143, 191, 191], [240, 159, 152], [244, 144, 128, 128], [245, 128, 128, 128], [248, 136, 128, 128, 128], [255]]
     for each sequence in malformed_sequences
-        set produced to no
+        set threw to no
         set value to nothing
         try
             set value to bytes_text(sequence)
-            set produced to yes
         catch problem
-            set produced to no
+            set threw to yes
         end
-        if produced then
-            expect net_hostname_validate.hostname_to_ascii(value) to be nothing
-            expect net_hostname_validate.hostname_is_valid(value) to be no
-            expect net_hostname_validate.hostname_split_labels(value) to be nothing
-            expect net_hostname_validate.hostname_normalize(value) to be nothing
-        end
+        expect threw to be yes
+        expect value to be nothing
+        expect net_hostname_validate.hostname_test_utf8_bytes_valid(sequence) to be no
+        expect net_hostname_validate.hostname_test_char_code_from_bytes(sequence) to be -1
     end
     // Valid UTF-8 scalar boundaries around the surrogate range still decode
     // and flow through every public API without exceptions.

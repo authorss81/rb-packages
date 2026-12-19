@@ -312,3 +312,14 @@ confusables/skeleton pass is performed.
 ## License
 
 MIT
+
+The review-fixes suite adds explicit host category predicates for URL/SSRF
+safety: `hostname_is_ip_literal` (IPv4 dotted quads and IPv6 text/bracketed
+forms), `hostname_is_numeric_host` (integer, hex, octal, and abbreviated
+inet_aton forms such as `2130706433`, `0x7f.1`, and `127.1`),
+`hostname_is_single_label` (internal names such as `localhost`), and
+`hostname_is_fqdn` (multi-label DNS names that are none of the above and do not
+end in a numeric-only label). The existing permissive `hostname_is_valid`
+contract is unchanged. Test-only seams (`hostname_test_utf8_bytes_valid`,
+`hostname_test_char_code_from_bytes`, `hostname_test_unicode_lowercase`) now
+enforce the same 1,024-octet input bound as public APIs and fail closed above it.
