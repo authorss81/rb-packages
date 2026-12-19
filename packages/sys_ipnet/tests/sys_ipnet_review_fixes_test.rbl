@@ -50,7 +50,7 @@ test "strict lexical mode rejects C0 and Unicode whitespace at every edge"
             set message to to_text(error)
         end
         expect caught to be yes
-        expect text.contains(message, "strict_whitespace") or text.contains(message, "strict_character") to be yes
+        expect text.contains(message, "strict_whitespace") to be yes
         expect text.contains(message, "\r") to be no
         expect text.contains(message, "\n") to be no
         expect text.contains(message, "\u0000") to be no
@@ -60,29 +60,29 @@ end
 test "strict lexical mode rejects NUL, CRLF, and Unicode inside the literal"
     import sys_ipnet to IP
     set candidates to [
-        "10.0.0.0\u0000/24",
-        "10.0.0.0/\u000024",
-        "10.0.0.0\u000B/24",
-        "10.0.0.0/\u000C24",
-        "10.0.0.0\u00A0/24",
-        "10.0.0.0/\u00A024",
-        "10.0.0.0\u2028/24",
-        "10.0.0.0/\u202824",
-        "2001:db8::1\u00A0/64",
-        "2001:db8::1/64\u2028",
-        "2001:db8::\u00001/64"
+        ["10.0.0.0\u0000/24", "strict_character"],
+        ["10.0.0.0/\u000024", "strict_character"],
+        ["10.0.0.0\u000B/24", "strict_whitespace"],
+        ["10.0.0.0/\u000C24", "strict_whitespace"],
+        ["10.0.0.0\u00A0/24", "strict_whitespace"],
+        ["10.0.0.0/\u00A024", "strict_whitespace"],
+        ["10.0.0.0\u2028/24", "strict_whitespace"],
+        ["10.0.0.0/\u202824", "strict_whitespace"],
+        ["2001:db8::1\u00A0/64", "strict_whitespace"],
+        ["2001:db8::1/64\u2028", "strict_whitespace"],
+        ["2001:db8::\u00001/64", "strict_character"]
     ]
-    for each candidate in candidates
+    for each entry in candidates
         set caught to no
         set message to ""
         try
-            IP.parse_cidr_strict(candidate)
+            IP.parse_cidr_strict(entry[0])
         catch error of Runtime
             set caught to yes
             set message to to_text(error)
         end
         expect caught to be yes
-        expect text.contains(message, "strict_whitespace") or text.contains(message, "strict_character") to be yes
+        expect text.contains(message, entry[1]) to be yes
     end
 end
 
@@ -184,21 +184,21 @@ test "strict mode requires canonical text and rejects non-canonical forms"
     expect IP.parse_cidr_strict("0.0.0.0/0").prefix to be 0
     expect IP.parse_cidr_strict("255.255.255.255/32").prefix to be 32
     set wrapped to [
-        {address: "2001:DB8::", prefix: 64},
-        {address: "2001:db8::", cidr: "2001:DB8::/64"},
-        ["2001:0db8::", 64]
+        [{address: "2001:DB8::", prefix: 64}, "invalid_record"],
+        [{address: "2001:db8::", cidr: "2001:DB8::/64"}, "invalid_record"],
+        [["2001:0db8::", 64], "strict_canonical"]
     ]
-    for each candidate in wrapped
+    for each entry in wrapped
         set caught to no
         set message to ""
         try
-            IP.parse_cidr_strict(candidate)
+            IP.parse_cidr_strict(entry[0])
         catch error of Runtime
             set caught to yes
             set message to to_text(error)
         end
         expect caught to be yes
-        expect text.contains(message, "strict_canonical") or text.contains(message, "invalid_record") or text.contains(message, "strict_whitespace") to be yes
+        expect text.contains(message, entry[1]) to be yes
     end
 end
 
@@ -301,7 +301,7 @@ test "strict mode rejects inconsistent wrapped network and host aliases"
             set message to to_text(error)
         end
         expect caught to be yes
-        expect text.contains(message, "strict_canonical") or text.contains(message, "invalid_record") or text.contains(message, "prefix_conflict") to be yes
+        expect text.contains(message, "invalid_record") to be yes
     end
     expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, network: {address: "10.0.0.0"}}).network to be "10.0.0.0"
     expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, network: "10.0.0.0/24"}).prefix to be 24
@@ -338,29 +338,29 @@ end
 test "strict canonical mode rejects padded and non-exact metadata aliases"
     import sys_ipnet to IP
     set padded_candidates to [
-        {address: "10.0.0.0", prefix: 24, broadcast: " 10.0.0.255 "},
-        {address: "10.0.0.0", prefix: 24, family: " ipv4 "},
-        {address: "10.0.0.0", prefix: 24, kind: " sys_ipnet.cidr "},
-        {address: "10.0.0.0", prefix: 24, mask: " 255.255.255.0 "},
-        {address: "10.0.0.0", prefix: 24, netmask: " 255.255.255.0 "},
-        {address: "10.0.0.0", prefix: 24, size: " 256 "},
-        {address: "10.0.0.0", prefix: 24, host_count: " 254 "},
-        {address: "10.0.0.0", prefix: 24, network: " 10.0.0.0 "},
-        {address: "10.0.0.0", prefix: 24, cidr: " 10.0.0.0/24 "},
-        {address: "10.0.0.0", prefix: " 24 "},
-        {address: {address: "10.0.0.0", prefix: 24, broadcast: " 10.0.0.255 "}}
+        [{address: "10.0.0.0", prefix: 24, broadcast: " 10.0.0.255 "}, "strict_canonical"],
+        [{address: "10.0.0.0", prefix: 24, family: " ipv4 "}, "strict_canonical"],
+        [{address: "10.0.0.0", prefix: 24, kind: " sys_ipnet.cidr "}, "strict_canonical"],
+        [{address: "10.0.0.0", prefix: 24, mask: " 255.255.255.0 "}, "strict_canonical"],
+        [{address: "10.0.0.0", prefix: 24, netmask: " 255.255.255.0 "}, "strict_canonical"],
+        [{address: "10.0.0.0", prefix: 24, size: " 256 "}, "strict_canonical"],
+        [{address: "10.0.0.0", prefix: 24, host_count: " 254 "}, "strict_canonical"],
+        [{address: "10.0.0.0", prefix: 24, network: " 10.0.0.0 "}, "strict_canonical"],
+        [{address: "10.0.0.0", prefix: 24, cidr: " 10.0.0.0/24 "}, "strict_whitespace"],
+        [{address: "10.0.0.0", prefix: " 24 "}, "strict_whitespace"],
+        [{address: {address: "10.0.0.0", prefix: 24, broadcast: " 10.0.0.255 "}}, "strict_canonical"]
     ]
-    for each candidate in padded_candidates
+    for each entry in padded_candidates
         set caught to no
         set message to ""
         try
-            IP.parse_cidr_strict(candidate)
+            IP.parse_cidr_strict(entry[0])
         catch error of Runtime
             set caught to yes
             set message to to_text(error)
         end
         expect caught to be yes
-        expect text.contains(message, "strict_canonical") or text.contains(message, "invalid_record") or text.contains(message, "strict_whitespace") to be yes
+        expect text.contains(message, entry[1]) to be yes
     end
     set exact to IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, family: "ipv4", kind: "sys_ipnet.cidr", mask: "255.255.255.0", broadcast: "10.0.0.255", size: "256", host_count: "254"})
     expect exact.prefix to be 24
@@ -482,7 +482,7 @@ test "strict mode rejects decimal prefixes in explicit, list, and record positio
         set alias_message to to_text(error)
     end
     expect alias_caught to be yes
-    expect text.contains(alias_message, "strict_canonical") or text.contains(alias_message, "invalid_record") to be yes
+    expect text.contains(alias_message, "invalid_record") to be yes
     // Permissive parsing still accepts whole decimal prefixes.
     expect IP.parse_cidr("10.0.0.0", decimal.from_text("24")).prefix to be 24
     expect IP.parse_cidr_result({address: "10.0.0.0", prefix: decimal.from_text("24")}).ok to be yes

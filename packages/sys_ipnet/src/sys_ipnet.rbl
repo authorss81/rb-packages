@@ -40,7 +40,13 @@ module sys_ipnet
     constant SI_MAX_ERROR_DETAIL to 512
     constant SI_MAX_DEEP_BUDGET to 4096
     constant SI_MAX_NAMES to 128
-    constant SI_ERROR_CONTROL_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000A\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F\u007F\u0085\u2028\u2029\uFEFF"
+    // Allowlist for error codes, details, and family labels: printable ASCII
+    // only. This rejects every C0/C1 control (including single-character CSI
+    // U+009B, DCS U+0090, and OSC U+009D), DEL, Unicode Cc/Cf/Zl/Zp formatting
+    // characters, bidi overrides/isolates, zero-width joiners/spaces, and
+    // supplementary tag/variation-selector format characters that could hide or
+    // reorder error text in logs and terminals.
+    constant SI_ERROR_SAFE_CHARS to " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     // Shared work budget for recursive record alias resolution/validation.
     // It is reset at each public entry point and spent by every nested
     // wrapper resolution so shared DAG aliases cannot amplify exponentially.
@@ -73,7 +79,7 @@ module sys_ipnet
         end
         set si_etv_index to 0
         while si_etv_index < length(value)
-            if text.index_of(SI_ERROR_CONTROL_CHARS, text.slice(value, si_etv_index, 1)) is not nothing then
+            if text.index_of(SI_ERROR_SAFE_CHARS, text.slice(value, si_etv_index, 1)) is nothing then
                 give back no
             end
             set si_etv_index to si_etv_index + 1
@@ -102,7 +108,10 @@ module sys_ipnet
         end
         set si_f_message to "sys_ipnet[" + si_f_code + "]: " + si_f_detail
         assert(no, si_f_message)
-        give back nothing
+        // Defense in depth: if a host disables assertion checks, still raise an
+        // unconditional runtime failure instead of returning nothing.
+        set si_f_impossible to [][0]
+        give back si_f_impossible
     end
 
     to _si_text_contains(value, needle)
@@ -710,7 +719,9 @@ module sys_ipnet
         give back yes
     end
 
-    to _si_same_alias_from(snapshot, names)
+    // Internal core: shares the caller's validation budget so nested DAG alias
+    // resolution cannot amplify work. Exported wrapper below resets state.
+    to _si_same_alias_from_core(snapshot, names)
         if not _si_same_alias_names_valid(names) then
             give back {ok: no, value: nothing}
         end
@@ -752,11 +763,20 @@ module sys_ipnet
         give back {ok: yes, value: si_sa_first}
     end
 
+    // Exported helper: always starts from a clean budget/cache so a direct call
+    // is deterministic regardless of any earlier call that exhausted the
+    // shared validation budget.
+    to _si_same_alias_from(snapshot, names)
+        _si_validation_reset()
+        give back _si_same_alias_from_core(snapshot, names)
+    end
+
     to _si_same_alias(record, names)
         if not _si_same_alias_names_valid(names) then
             give back {ok: no, value: nothing}
         end
-        give back _si_same_alias_from(_si_snapshot(record), names)
+        _si_validation_reset()
+        give back _si_same_alias_from_core(_si_snapshot_charged(record), names)
     end
 
     to _si_octet_value(part)
@@ -1025,13 +1045,10 @@ module sys_ipnet
         if not is_text(label) then
             give back _si_error("invalid_argument", "prefix label must be short text", si_pr_family)
         end
-        if length(label) > 64 then
-            give back _si_error("invalid_argument", "prefix label must be short text", si_pr_family)
+        if length(label) > 64 or not _si_error_text_valid(label, 64) then
+            give back _si_error("invalid_argument", "prefix label must be short printable text", si_pr_family)
         end
         if strict then
-            if not is_text(value) and not is_number(value) then
-                give back _si_error("strict_canonical", label + " must be canonical text or a whole number in strict mode", si_pr_family)
-            end
             if is_text(value) then
                 if length(value) > SI_MAX_RAW then
                     give back _si_error("prefix_invalid", label + " must be a decimal integer", si_pr_family)
@@ -1040,6 +1057,16 @@ module sys_ipnet
                 if si_pr_strict_error is not nothing then
                     give back si_pr_strict_error
                 end
+            else if is_number(value) then
+                // Floats (including whole-valued floats such as 24.0) are
+                // indistinguishable from integer numbers in Redblue runtime
+                // values, so reject every non-whole numeric value here while
+                // accepting whole canonical numbers such as 24.
+                if not _si_is_whole(value) then
+                    give back _si_error("strict_canonical", label + " must be a whole number in strict mode", si_pr_family)
+                end
+            else
+                give back _si_error("strict_canonical", label + " must be canonical text or a whole number in strict mode", si_pr_family)
             end
         end
         set si_pr_number to nothing
@@ -1251,8 +1278,11 @@ module sys_ipnet
             set si_cfp_cursor to si_cfp_cursor + 1
             if is_text(si_cfp_value) then
                 set si_cfp_sample to si_cfp_value
-                if length(si_cfp_value) > 32 then
-                    set si_cfp_sample to text.slice(si_cfp_value, 0, 32)
+                if length(si_cfp_value) > 64 then
+                    // Sample both ends so distinct long literals that share a
+                    // 32-character prefix do not collide as often. This is a
+                    // prefilter only; cache hits still require full equality.
+                    set si_cfp_sample to text.slice(si_cfp_value, 0, 32) + "|" + text.slice(si_cfp_value, length(si_cfp_value) - 32, 32)
                 end
                 set si_cfp_out to si_cfp_out + "t" + to_text(length(si_cfp_value)) + ":" + si_cfp_sample + ";"
             else if is_number(si_cfp_value) then
@@ -1427,70 +1457,50 @@ module sys_ipnet
         give back nothing
     end
 
-    to _si_block_field_matches(name, actual, expected, block, nested_next, allow_structured)
-        give back _si_block_field_matches_core(name, actual, expected, block, nested_next, allow_structured)
-    end
-
-    to _si_block_field_matches_core(name, actual, expected, block, nested_next, allow_structured)
-        if _si_deep_equal_shared(actual, expected) then
-            give back yes
-        end
-        if si_validation_tripped then
+    to _si_block_shape_valid(block)
+        if not is_record(block) then
             give back no
         end
-        if is_text(actual) and is_text(expected) then
-            if length(actual) <= SI_MAX_RAW and length(expected) <= SI_MAX_RAW then
-                if _si_trim(actual) is _si_trim(expected) then
-                    give back yes
-                end
-            end
-        end
-        if name is "prefix" or name is "prefix_len" or name is "prefix_length" or name is "bits" then
-            if _si_prefix_field_matches(actual, expected, block.width) then
-                give back yes
-            end
-        end
-        // Canonical block records must carry exact scalar canonical alias
-        // values. Structured wrappers and CIDR-text aliases are wrapper
-        // shapes only, never canonical block fields.
-        if not allow_structured then
+        set si_bsv_snapshot to _si_snapshot(block)
+        if si_bsv_snapshot is nothing then
             give back no
         end
-        set si_bfm_nested_ok to no
-        set si_bfm_is_host_alias to text.index_of("|address|ip|addr|host|text|", "|" + name + "|") is not nothing
-        set si_bfm_is_net_alias to text.index_of("|network|network_addr|first|", "|" + name + "|") is not nothing
-        if (is_record(actual) or is_list(actual)) and (si_bfm_is_host_alias or si_bfm_is_net_alias) then
-            // Structured aliases must resolve to the exact canonical value for
-            // this field. Comparing against the nested wrapper alone would
-            // accept e.g. a network alias pointing at a host inside the range.
-            set si_bfm_wrapper_result to _si_resolve_core(actual, block.prefix, no)
-            if si_validation_tripped then
-                give back no
-            end
-            // Nested validation may reuse these module variables; reset the
-            // flag after the recursive call before deciding this field.
-            set si_bfm_nested_ok to no
-            if si_bfm_wrapper_result.ok then
-                set si_bfm_wrapper_block to si_bfm_wrapper_result.block
-                if si_bfm_wrapper_block.family is block.family and si_bfm_wrapper_block.prefix is block.prefix and si_bfm_wrapper_block.address is expected then
-                    set si_bfm_nested_ok to yes
-                end
-            end
-        else if is_text(actual) and (si_bfm_is_host_alias or si_bfm_is_net_alias) then
-            if text.index_of(actual, "/") is not nothing then
-                set si_bfm_text_block to _si_parse_text_block(actual, block.prefix, no)
-                if si_bfm_text_block.ok then
-                    set si_bfm_parsed to si_bfm_text_block.block
-                    if si_bfm_parsed.family is block.family and si_bfm_parsed.prefix is block.prefix and si_bfm_parsed.network is block.network and si_bfm_parsed.broadcast is block.broadcast and si_bfm_parsed.address is expected then
-                        set si_bfm_nested_ok to yes
-                    end
-                end
-            end
+        if not _si_snapshot_has_unchecked(si_bsv_snapshot, "family") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "width") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "prefix") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "address") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "network") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "broadcast") then
+            give back no
         end
-        if si_bfm_nested_ok then
-            give back yes
+        set si_bsv_family to _si_snapshot_field_unchecked(si_bsv_snapshot, "family", nothing)
+        set si_bsv_width to _si_snapshot_field_unchecked(si_bsv_snapshot, "width", nothing)
+        set si_bsv_prefix to _si_snapshot_field_unchecked(si_bsv_snapshot, "prefix", nothing)
+        if si_bsv_family is not SI_IPV4 and si_bsv_family is not SI_IPV6 then
+            give back no
         end
-        give back no
+        if not _si_is_whole(si_bsv_width) or not _si_is_whole(si_bsv_prefix) then
+            give back no
+        end
+        set si_bsv_width to math.floor(si_bsv_width)
+        set si_bsv_prefix to math.floor(si_bsv_prefix)
+        if si_bsv_family is SI_IPV4 and si_bsv_width is not 32 then
+            give back no
+        end
+        if si_bsv_family is SI_IPV6 and si_bsv_width is not 128 then
+            give back no
+        end
+        if si_bsv_prefix < 0 or si_bsv_prefix > si_bsv_width then
+            give back no
+        end
+        set si_bsv_address to _si_snapshot_field_unchecked(si_bsv_snapshot, "address", nothing)
+        set si_bsv_network to _si_snapshot_field_unchecked(si_bsv_snapshot, "network", nothing)
+        set si_bsv_broadcast to _si_snapshot_field_unchecked(si_bsv_snapshot, "broadcast", nothing)
+        if not is_text(si_bsv_address) or length(si_bsv_address) > SI_MAX_ADDRESS then
+            give back no
+        end
+        if not is_text(si_bsv_network) or length(si_bsv_network) > SI_MAX_ADDRESS then
+            give back no
+        end
+        if not is_text(si_bsv_broadcast) or length(si_bsv_broadcast) > SI_MAX_ADDRESS then
+            give back no
+        end
+        give back yes
     end
 
     to _si_validate_block_fields(snapshot, block, nested_next, block_snapshot, allow_structured, family, fields)
@@ -1588,14 +1598,14 @@ module sys_ipnet
                     set si_r_cidr_values to push(si_r_cidr_values, si_r_cval)
                 end
             end
-            set si_r_host_match to _si_same_alias_from(si_r_snapshot, ["address", "ip", "addr", "host", "text"])
+            set si_r_host_match to _si_same_alias_from_core(si_r_snapshot, ["address", "ip", "addr", "host", "text"])
             if si_validation_tripped then
                 give back _si_validation_budget_error(nothing)
             end
             if not si_r_host_match.ok then
                 give back _si_error("address_conflict", "record address aliases disagree", nothing)
             end
-            set si_r_net_match to _si_same_alias_from(si_r_snapshot, ["network_addr", "network", "first"])
+            set si_r_net_match to _si_same_alias_from_core(si_r_snapshot, ["network_addr", "network", "first"])
             if si_validation_tripped then
                 give back _si_validation_budget_error(nothing)
             end
@@ -2019,7 +2029,15 @@ module sys_ipnet
     end
 
     to _si_format_bytes(bytes, family, groups)
+        if family is not SI_IPV4 and family is not SI_IPV6 then
+            _si_fail("invalid_argument", "format family must be ipv4 or ipv6")
+            give back nothing
+        end
         if family is SI_IPV6 then
+            if not _si_valid_block_bytes(bytes, 16) then
+                _si_fail("invalid_argument", "IPv6 bytes must be a list of sixteen octets")
+                give back nothing
+            end
             if groups is nothing then
                 set groups to _si_v6_groups_from_bytes(bytes)
             end
@@ -2288,6 +2306,107 @@ module sys_ipnet
         }
     end
 
+    to _si_block_field_matches_core(name, actual, expected, block, nested_next, allow_structured)
+        if _si_deep_equal_shared(actual, expected) then
+            give back yes
+        end
+        if si_validation_tripped then
+            give back no
+        end
+        if is_text(actual) and is_text(expected) then
+            if length(actual) <= SI_MAX_RAW and length(expected) <= SI_MAX_RAW then
+                if _si_trim(actual) is _si_trim(expected) then
+                    give back yes
+                end
+            end
+        end
+        if name is "prefix" or name is "prefix_len" or name is "prefix_length" or name is "bits" then
+            if _si_prefix_field_matches(actual, expected, block.width) then
+                give back yes
+            end
+        end
+        // Canonical block records must carry exact scalar canonical alias
+        // values. Structured wrappers and CIDR-text aliases are wrapper
+        // shapes only, never canonical block fields.
+        if not allow_structured then
+            give back no
+        end
+        set si_bfm_nested_ok to no
+        set si_bfm_is_host_alias to text.index_of("|address|ip|addr|host|text|", "|" + name + "|") is not nothing
+        set si_bfm_is_net_alias to text.index_of("|network|network_addr|first|", "|" + name + "|") is not nothing
+        if (is_record(actual) or is_list(actual)) and (si_bfm_is_host_alias or si_bfm_is_net_alias) then
+            // Structured aliases must resolve to the exact canonical value for
+            // this field. Comparing against the nested wrapper alone would
+            // accept e.g. a network alias pointing at a host inside the range.
+            set si_bfm_wrapper_result to _si_resolve_core(actual, block.prefix, no)
+            if si_validation_tripped then
+                give back no
+            end
+            // Nested validation may reuse these module variables; reset the
+            // flag after the recursive call before deciding this field.
+            set si_bfm_nested_ok to no
+            if si_bfm_wrapper_result.ok then
+                set si_bfm_wrapper_block to si_bfm_wrapper_result.block
+                if si_bfm_wrapper_block.family is block.family and si_bfm_wrapper_block.prefix is block.prefix and si_bfm_wrapper_block.address is expected then
+                    set si_bfm_nested_ok to yes
+                end
+            end
+        else if is_text(actual) and (si_bfm_is_host_alias or si_bfm_is_net_alias) then
+            if text.index_of(actual, "/") is not nothing then
+                set si_bfm_text_block to _si_parse_text_block(actual, block.prefix, no)
+                if si_bfm_text_block.ok then
+                    set si_bfm_parsed to si_bfm_text_block.block
+                    if si_bfm_parsed.family is block.family and si_bfm_parsed.prefix is block.prefix and si_bfm_parsed.network is block.network and si_bfm_parsed.broadcast is block.broadcast and si_bfm_parsed.address is expected then
+                        set si_bfm_nested_ok to yes
+                    end
+                end
+            end
+        end
+        if si_bfm_nested_ok then
+            give back yes
+        end
+        give back no
+    end
+
+    to _si_block_field_matches(name, actual, expected, block, nested_next, allow_structured)
+        // Reset shared validation state so direct helper calls are
+        // deterministic regardless of prior public calls.
+        set si_vbudget to SI_VALIDATION_BUDGET
+        set si_validation_tripped to no
+        set si_cbudget to 65536
+        set si_resolve_cache to []
+        set si_strict_cache to []
+        if not is_text(name) or length(name) < 1 or length(name) > SI_MAX_FIELD_NAME then
+            _si_fail("invalid_argument", "field name must be bounded non-empty text")
+            give back no
+        end
+        if allow_structured is not yes and allow_structured is not no then
+            _si_fail("invalid_argument", "allow_structured must be yes or no")
+            give back no
+        end
+        if not _si_block_shape_valid(block) then
+            _si_fail("invalid_argument", "block must be a well-formed bounded CIDR record")
+            give back no
+        end
+        if nested_next is not nothing then
+            if is_list(nested_next) then
+                if length(nested_next) > SI_MAX_RECORD_FIELDS then
+                    _si_fail("invalid_argument", "nested_next list is out of bounds")
+                    give back no
+                end
+            else if is_text(nested_next) then
+                if length(nested_next) > SI_MAX_FIELD_VALUE then
+                    _si_fail("invalid_argument", "nested_next text is out of bounds")
+                    give back no
+                end
+            else if not is_record(nested_next) and not is_number(nested_next) then
+                _si_fail("invalid_argument", "nested_next must be a bounded value or nothing")
+                give back no
+            end
+        end
+        give back _si_block_field_matches_core(name, actual, expected, block, nested_next, allow_structured)
+    end
+
     to _si_block_record_canonical_result(block)
         if not is_record(block) then
             give back {ok: no, family: nothing, budget: no}
@@ -2413,7 +2532,8 @@ module sys_ipnet
         give back _si_validate_block_snapshot_with_next_impl(si_vbr_record_snapshot, block, nothing, si_vbr_block_snapshot)
     end
 
-    to _si_has_explicit_prefix(value, prefix)
+    // Internal core: shares the caller's validation budget/cache.
+    to _si_has_explicit_prefix_core(value, prefix)
         if prefix is not nothing then
             give back yes
         end
@@ -2493,6 +2613,13 @@ module sys_ipnet
         give back no
     end
 
+    // Exported helper: reset first so direct calls never inherit a tripped
+    // budget or stale snapshot cache from unrelated earlier calls.
+    to _si_has_explicit_prefix(value, prefix)
+        _si_validation_reset()
+        give back _si_has_explicit_prefix_core(value, prefix)
+    end
+
     to _si_resolve_host(value, prefix)
         if prefix is not nothing then
             give back _si_error("prefix_not_allowed", "parse_ip accepts only a host address without a prefix; use parse_cidr for CIDR blocks", nothing)
@@ -2501,7 +2628,7 @@ module sys_ipnet
         if not si_rh_result.ok then
             give back si_rh_result
         end
-        set si_rh_has_prefix to _si_has_explicit_prefix(value, nothing)
+        set si_rh_has_prefix to _si_has_explicit_prefix_core(value, nothing)
         if si_validation_tripped then
             give back _si_validation_budget_error(si_rh_result.block.family)
         end
@@ -2867,10 +2994,14 @@ module sys_ipnet
                 give back 0
             end
             set si_fw_text to lowercase(_si_trim(family))
-            if si_fw_text is "ipv6" or si_fw_text is "inet6" or si_fw_text is "6" or si_fw_text is "128" then
+            // Public contract accepts only the two documented family names as
+            // text; numeric aliases (4/6/32/128) are handled above, while
+            // undocumented spelling aliases such as "inet"/"inet6"/"6" must
+            // not be silently accepted by prefix_mask or record metadata.
+            if si_fw_text is "ipv6" then
                 give back 128
             end
-            if si_fw_text is "ipv4" or si_fw_text is "inet" or si_fw_text is "4" or si_fw_text is "32" then
+            if si_fw_text is "ipv4" then
                 give back 32
             end
         end
@@ -3106,7 +3237,7 @@ module sys_ipnet
     export _si_snapshot_has, _si_snapshot_field, _si_is_ws, _si_trim, _si_has_field, _si_deep_equal, _si_deep_equal_step
     export _si_same_alias_from, _si_same_alias, _si_is_whole, _si_octet_value, _si_parse_v4_result, _si_hextet_value
     export _si_hex_short, _si_parse_half_groups, _si_parse_groups, _si_parse_v6_result, _si_prefix_result
-    export _si_parse_text_parts, _si_parse_text_block, _si_prefix_field_matches, _si_block_field_matches
+    export _si_parse_text_parts, _si_parse_text_block, _si_prefix_field_matches
     export _si_validate_block_snapshot_with_next, _si_validate_block_snapshot_with_cached, _si_validate_block_snapshot
     export _si_validate_block_record, _si_resolve, _si_build, _si_and_byte, _si_pow2, _si_mask_bytes, _si_host_mask_bytes
     export _si_v6_groups_from_bytes, _si_is_mapped, _si_compress_groups, _si_format_v6, _si_format_v4, _si_format_bytes
