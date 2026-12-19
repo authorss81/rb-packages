@@ -728,6 +728,27 @@ module cli_progress_bar
         give back yes
     end
 
+    to _sgr_canonical_param(cpb_scp_value)
+        // ECMA-48 SGR parameters are decimal integers and terminals ignore
+        // leading zeros. Normalize padded introducers (0038), modes (005/002)
+        // and reset values (000) so they classify identically to their
+        // canonical forms.
+        if not is_text(cpb_scp_value) then
+            give back cpb_scp_value
+        end
+        if length(cpb_scp_value) < 2 then
+            give back cpb_scp_value
+        end
+        set cpb_scp_index to 0
+        while cpb_scp_index < length(cpb_scp_value) - 1 and text.slice(cpb_scp_value, cpb_scp_index, 1) is "0"
+            set cpb_scp_index to cpb_scp_index + 1
+        end
+        if cpb_scp_index is 0 then
+            give back cpb_scp_value
+        end
+        give back text.slice(cpb_scp_value, cpb_scp_index, length(cpb_scp_value) - cpb_scp_index)
+    end
+
     to _sgr_apply_params(cpb_sap_body, cpb_sap_modified, cpb_sap_closed)
         // Statefully applies one SGR parameter list. Extended color
         // introducers (38/48/58) consume their following mode and operand
@@ -755,7 +776,7 @@ module cli_progress_bar
         set cpb_sap_count to length(cpb_sap_params)
         set cpb_sap_i to 0
         while cpb_sap_i < cpb_sap_count
-            set cpb_sap_param to cpb_sap_params[cpb_sap_i]
+            set cpb_sap_param to _sgr_canonical_param(cpb_sap_params[cpb_sap_i])
             if contains(cpb_sap_param, ":") then
                 // Colon subparameters belong to a single attribute. Extended
                 // color forms (38/48/58) are colors; anything else with
@@ -766,7 +787,7 @@ module cli_progress_bar
                 set cpb_sap_modified to yes
                 set cpb_sap_mode to ""
                 if cpb_sap_i + 1 < cpb_sap_count then
-                    set cpb_sap_mode to cpb_sap_params[cpb_sap_i + 1]
+                    set cpb_sap_mode to _sgr_canonical_param(cpb_sap_params[cpb_sap_i + 1])
                 end
                 if cpb_sap_mode is "5" then
                     set cpb_sap_i to cpb_sap_i + 3
