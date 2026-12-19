@@ -438,3 +438,31 @@ TODO was introduced.
 
 - New tests pass independently; `bash ops-core/verify.sh cli_shell_words
   target-repo` exits 0.
+
+## Slice 5 review fixes: unquote_word CR smuggling and bounded plain split (pkg-cli-173)
+
+- `unquote_word` now rejects escaped CR (`\` followed by `0x0D`) in both the
+  plain and double-quote states with the existing carriage-return single-word
+  error, closing the strict-validator bypass. Double-quoted backslash-LF is
+  also rejected as a newline so strict single-word parsing matches
+  `split_command_strict` on raw/escaped CR and LF.
+- Replaced the single full-command `regex.split` in the plain whitespace path
+  with bounded 65,536-character regex chunks and a carry-over fragment for
+  words crossing chunk boundaries. This keeps native splitting speed while
+  bounding each intermediate split allocation far below the 100,000-word cap,
+  enforces `MAX_WORDS` before appending each parsed word, and preserves strict
+  CR/LF rejection and the documented UTF-8/CRLF behavior.
+- Removed the hard-coded `length(argument) > 10` early return from
+  `_csw_is_reserved_word`, so reserved-word checks are length-independent.
+- Removed the unused `_csw_require_words` helper (`join_command` keeps its
+  single-pass inline preflight so 100,000-word joins stay linear).
+- README now explicitly documents that `unquote_arg`/`unquote_word` are decoders
+  rather than sanitizers (decoded `$`, `;`, `*`, and backticks must be
+  re-quoted), warns that non-strict `split_command` keeps shell operators inside
+  words, documents the strict CR/LF boundary, and verifies both package-level
+  and repository-root `modules/cli_shell_words.rb` symlinks.
+- Added `tests/cli_shell_words_slice5_review_fixes_test.rbl` (escaped CR/LF
+  rejection, decoder semantics, strict-safe join round-trips, strict CR/LF
+  error boundary, plain split word-cap errors) and
+  `tests/cli_shell_words_slice5_discovery_test.rb` (`.rb` discovery alongside
+  canonical `.rbl` tests).

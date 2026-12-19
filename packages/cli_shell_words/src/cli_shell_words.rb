@@ -29,6 +29,7 @@ module cli_shell_words
     constant MAX_WORDS to 100000
     constant SCAN_CHUNK_BYTES to 250000
     constant FLUSH_CHUNK_BYTES to 8192
+    constant PLAIN_CHUNK_CHARS to 65536
     constant SAFE_ARGUMENT_PATTERN to "\\A[A-Za-z0-9_@%+=:,./-]*\\z"
     constant ASSIGNMENT_PATTERN to "\\A[A-Za-z_][A-Za-z0-9_]*\\+?="
     constant QUOTE_BYTE to 39
@@ -56,18 +57,6 @@ module cli_shell_words
             _csw_fail(label + " must not contain NUL bytes")
         end
         give back value
-    end
-    to _csw_require_words(words)
-        if not is_list(words) then
-            _csw_fail("words must be a list")
-        end
-        if length(words) > MAX_WORDS then
-            _csw_fail("words must contain at most " + to_text(MAX_WORDS) + " entries")
-        end
-        for each csw_rw_word in words
-            _csw_require_text(csw_rw_word, "argument")
-        end
-        give back words
     end
     to _csw_is_space_byte(byte)
         if byte is 32 or byte is 9 or byte is 10 or byte is 13 then
@@ -118,9 +107,6 @@ module cli_shell_words
         give back _csw_is_name_start_byte(byte)
     end
     to _csw_is_reserved_word(argument)
-        if length(argument) > 10 then
-            give back no
-        end
         if argument is "if" or argument is "then" or argument is "else" or argument is "elif" then
             give back yes
         end
@@ -160,8 +146,32 @@ module cli_shell_words
         if _csw_is_reserved_word(argument) then
             give back yes
         end
-        if length(argument) > 1024 then
-            if length(bytes.from_text(argument)) is not length(argument) then
+        set csw_nq_chars to length(argument)
+        if csw_nq_chars <= 10 then
+            if not regex.is_match(argument, SAFE_ARGUMENT_PATTERN) then
+                give back yes
+            end
+            if text.index_of(argument, "=") is nothing then
+                give back no
+            end
+            if text.index_of(argument, "+=") is not nothing then
+                if regex.is_match(argument, ASSIGNMENT_PATTERN) then
+                    give back yes
+                end
+            end
+            if text.starts_with(argument, "=") then
+                if csw_nq_chars is 1 then
+                    give back no
+                end
+                give back yes
+            end
+            if regex.is_match(argument, ASSIGNMENT_PATTERN) then
+                give back yes
+            end
+            give back no
+        end
+        if csw_nq_chars > 1024 then
+            if length(bytes.from_text(argument)) is not csw_nq_chars then
                 give back yes
             end
             if not regex.is_match(argument, SAFE_ARGUMENT_PATTERN) then
@@ -255,68 +265,59 @@ module cli_shell_words
         give back csw_ql_length
     end
     to _csw_split_plain_whitespace(command, strict)
-        set csw_pw_source to bytes.from_text(command)
-        set csw_pw_total to length(csw_pw_source)
-        set csw_pw_index to 0
+        if strict then
+            set csw_pw_lf_at to text.index_of(command, "\n")
+            set csw_pw_cr_at to text.index_of(command, "\r")
+            if csw_pw_lf_at is not nothing then
+                if csw_pw_cr_at is nothing then
+                    _csw_fail("newline is not allowed in strict command line")
+                else if csw_pw_lf_at < csw_pw_cr_at then
+                    _csw_fail("newline is not allowed in strict command line")
+                else
+                    _csw_fail("carriage return is not allowed in strict command line")
+                end
+            end
+            if csw_pw_cr_at is not nothing then
+                _csw_fail("carriage return is not allowed in strict command line")
+            end
+        end
+        set csw_pw_total to length(command)
+        set csw_pw_pos to 0
+        set csw_pw_carry to ""
         set csw_pw_words to []
-        set csw_pw_parts to []
-        set csw_pw_buf to []
-        set csw_pw_started to no
-        while csw_pw_index < csw_pw_total
-            set csw_pw_stop to csw_pw_index + SCAN_CHUNK_BYTES
+        while csw_pw_pos < csw_pw_total
+            set csw_pw_stop to csw_pw_pos + PLAIN_CHUNK_CHARS
             if csw_pw_stop > csw_pw_total then
                 set csw_pw_stop to csw_pw_total
             end
-            while csw_pw_index < csw_pw_stop
-                set csw_pw_byte to csw_pw_source[csw_pw_index]
-                if strict and csw_pw_byte is 10 then
-                    _csw_fail("newline is not allowed in strict command line")
-                end
-                if strict and csw_pw_byte is 13 then
-                    _csw_fail("carriage return is not allowed in strict command line")
-                end
-                if _csw_is_space_byte(csw_pw_byte) then
-                    if csw_pw_started then
+            set csw_pw_chunk to text.slice(command, csw_pw_pos, csw_pw_stop - csw_pw_pos)
+            set csw_pw_pos to csw_pw_stop
+            set csw_pw_at_end to no
+            if csw_pw_pos >= csw_pw_total then
+                set csw_pw_at_end to yes
+            end
+            set csw_pw_ends_space to no
+            if text.ends_with(csw_pw_chunk, " ") or text.ends_with(csw_pw_chunk, "\t") or text.ends_with(csw_pw_chunk, "\n") or text.ends_with(csw_pw_chunk, "\r") then
+                set csw_pw_ends_space to yes
+            end
+            set csw_pw_raw to regex.split(csw_pw_carry + csw_pw_chunk, "[ \t\n\r]+")
+            set csw_pw_carry to ""
+            set csw_pw_count to length(csw_pw_raw)
+            set csw_pw_index to 0
+            while csw_pw_index < csw_pw_count
+                set csw_pw_word to csw_pw_raw[csw_pw_index]
+                if length(csw_pw_word) > 0 then
+                    if not csw_pw_at_end and not csw_pw_ends_space and csw_pw_index is csw_pw_count - 1 then
+                        set csw_pw_carry to csw_pw_word
+                    else
                         if length(csw_pw_words) >= MAX_WORDS then
                             _csw_fail("command must contain at most " + to_text(MAX_WORDS) + " words")
                         end
-                        if length(csw_pw_buf) > 0 then
-                            append("csw_pw_parts", bytes.text(csw_pw_buf))
-                        end
-                        append("csw_pw_words", _csw_parts_text(csw_pw_parts))
-                        set csw_pw_parts to []
-                        set csw_pw_buf to []
-                        set csw_pw_started to no
-                    end
-                    set csw_pw_index to csw_pw_index + 1
-                else
-                    append("csw_pw_buf", csw_pw_byte)
-                    set csw_pw_started to yes
-                    set csw_pw_index to csw_pw_index + 1
-                end
-                if length(csw_pw_buf) >= FLUSH_CHUNK_BYTES then
-                    set csw_pw_flush_ok to yes
-                    if csw_pw_index < csw_pw_total then
-                        set csw_pw_flush_next to csw_pw_source[csw_pw_index]
-                        if csw_pw_flush_next >= 128 and csw_pw_flush_next <= 191 then
-                            set csw_pw_flush_ok to no
-                        end
-                    end
-                    if csw_pw_flush_ok then
-                        append("csw_pw_parts", bytes.text(csw_pw_buf))
-                        set csw_pw_buf to []
+                        append("csw_pw_words", csw_pw_word)
                     end
                 end
+                set csw_pw_index to csw_pw_index + 1
             end
-        end
-        if csw_pw_started then
-            if length(csw_pw_words) >= MAX_WORDS then
-                _csw_fail("command must contain at most " + to_text(MAX_WORDS) + " words")
-            end
-            if length(csw_pw_buf) > 0 then
-                append("csw_pw_parts", bytes.text(csw_pw_buf))
-            end
-            append("csw_pw_words", _csw_parts_text(csw_pw_parts))
         end
         give back csw_pw_words
     end
@@ -780,7 +781,9 @@ module cli_shell_words
                         end
                         set csw_uw_next to csw_uw_source[csw_uw_index + 1]
                         if csw_uw_next is NEWLINE_BYTE then
-                            set csw_uw_index to csw_uw_index + 2
+                            _csw_fail("newline is not allowed in a single shell word")
+                        else if csw_uw_next is 13 then
+                            _csw_fail("carriage return is not allowed in a single shell word")
                         else if _csw_is_double_escape_byte(csw_uw_next) then
                             append("csw_uw_buf", csw_uw_next)
                             set csw_uw_index to csw_uw_index + 2
@@ -824,6 +827,8 @@ module cli_shell_words
                         set csw_uw_next to csw_uw_source[csw_uw_index + 1]
                         if csw_uw_next is NEWLINE_BYTE then
                             set csw_uw_index to csw_uw_index + 2
+                        else if csw_uw_next is 13 then
+                            _csw_fail("carriage return is not allowed in a single shell word")
                         else
                             append("csw_uw_buf", csw_uw_next)
                             set csw_uw_started to yes

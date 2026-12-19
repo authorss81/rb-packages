@@ -14,9 +14,12 @@ Concept id: `cli_cli_shell_words`
 import cli_shell_words as shell
 ```
 
-The package entry point is `src/cli_shell_words.rb`. The `modules/` directory
-contains a relative link named `cli_shell_words.rb` so the Redblue module
-loader can resolve the import from the package root.
+The package entry point is `src/cli_shell_words.rb`. The package ships
+`modules/cli_shell_words.rb` as a relative symlink to `../src/cli_shell_words.rb`,
+and the repository root also exposes `modules/cli_shell_words.rb` pointing at
+`../packages/cli_shell_words/src/cli_shell_words.rb`, so the Redblue module
+loader resolves the import from either the package root or the repository root.
+Neither path is a copy; the source file is the single implementation.
 
 ## Word splitting rules
 
@@ -65,6 +68,14 @@ original bytes, normalize CR first or account for this documented difference.
 
 Splits a command string into a list of words.
 
+This is a tokenizer for trusted command text, not a shell-safety validator.
+It only splits on whitespace and processes quotes/escapes, so unquoted shell
+operators such as `;`, `|`, `&`, `<`, `>`, `(`, and `)` are kept inside words
+(for example `split_command("a;b")` returns `["a;b"]`), and `#` is never a
+comment. If input may be untrusted or may contain shell syntax, use
+`split_command_strict`, which rejects unquoted operators, comments, expansion
+metacharacters, and raw CR/LF instead of tokenizing them as ordinary text.
+
 ```redblue
 expect shell.split_command("echo hello world") to be ["echo", "hello", "world"]
 expect shell.split_command("echo 'hello world'") to be ["echo", "hello world"]
@@ -109,6 +120,16 @@ Unquoted whitespace inside the argument is kept because the function operates
 on one already-tokenized argument. Quotes and backslash escapes are processed
 with the same rules as `split_command`.
 
+`unquote_arg` and `unquote_word` are **decoders, not sanitizers**. They remove
+quoting and turns backslash escapes into literal bytes, so decoded output can
+contain shell-significant characters. For example, `unquote_word("\\$HOME")`
+returns `$HOME`, `unquote_word("\\;")` returns `;`, and `unquote_word("\\*")`
+returns `*`. `unquote_word` additionally validates that the input is exactly
+one strict shell word and rejects raw CR/LF and escaped CR, but it still does not
+make the decoded text safe to interpolate into a shell command. Never splice
+its result back into a shell string directly; pass it through `quote_arg` (or
+`join_command`) first if it must be rendered again.
+
 ```redblue
 expect shell.unquote_arg("'hello world'") to be "hello world"
 expect shell.unquote_arg("\"hello world\"") to be "hello world"
@@ -131,6 +152,13 @@ safe-character sets used by the tokenizer and `quote_arg`.
 `quote_arg` (arguments whose quoted form would exceed 1,048,576 bytes are
 rejected), and `join_command` followed by `split_command` reproduces the
 original word list when the joined command is within the documented limits.
+
+Strict tokenization is intentionally narrower: `split_command_strict` and
+`unquote_word` reject raw CR/LF bytes even inside quotes, so `quote_arg` or
+`join_command` output for an argument containing CR or LF is accepted by the
+non-strict `split_command`/`unquote_arg` pair but rejected by the strict pair
+with the documented newline/carriage-return error. Keep arguments free of CR/LF
+when they must round-trip through strict validation.
 
 ```redblue
 set words to ["echo", "hello world", "it's", "", "$HOME", "*.rb"]
