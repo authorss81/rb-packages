@@ -115,17 +115,16 @@ test "slice3 fix330 stringify rejects oversized collections within bounded work"
     expect T.toml_stringify({ok: 4}) to be "ok = 4"
 end
 
-test "slice3 fix330 stringify and toml_get reject forged non-finite wrappers and out-of-range numbers"
+test "slice3 fix330 plain out-of-int64 whole numbers serialize as finite floats"
     import data_toml_parse as T
-    set bad_numbers to [9223372036854775808, 0 - 9223372036854775809, 1.0e20]
-    for each bad_number in bad_numbers
-        set rejected to no
-        try
-            T.toml_stringify({a: bad_number})
-        catch problem
-            set rejected to yes
-        end
-        expect rejected to be yes
+    import decimal
+    set big_numbers to [9223372036854775808, 0 - 9223372036854775809, 1.0e20]
+    for each big_number in big_numbers
+        set rendered_big to T.toml_stringify({a: big_number})
+        expect starts_with(rendered_big, "a = ") to be yes
+        expect ends_with(rendered_big, ".0") to be yes
+        set roundtrip_big to T.parse_toml(rendered_big + "\n")
+        expect T.toml_get(roundtrip_big, "a") to be big_number
         expect T.toml_stringify({ok: 5}) to be "ok = 5"
     end
     set nan_rejected to no
@@ -168,8 +167,8 @@ test "slice3 fix330 stringify and toml_get reject forged non-finite wrappers and
     set rendered to T.toml_stringify(doc)
     expect rendered to be "mx = 9223372036854775807\nmn = -9223372036854775808\nf = 1.5\ng = 1.50\nh = 1e3\ns = nan"
     set roundtrip to T.parse_toml(rendered)
-    expect T.toml_get(roundtrip, "mx") to be 9223372036854775807
-    expect T.toml_get(roundtrip, "mn") to be 0 - 9223372036854775808
+    expect decimal.to_text(T.toml_get(roundtrip, "mx")) to be "9223372036854775807"
+    expect decimal.to_text(T.toml_get(roundtrip, "mn")) to be "-9223372036854775808"
     expect T.toml_get(roundtrip, "f") to be 1.5
     expect T.toml_get(roundtrip, "s") to be "nan"
 end

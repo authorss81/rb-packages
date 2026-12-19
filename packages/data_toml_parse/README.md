@@ -7,9 +7,12 @@ serialization.
 
 - `parse_toml(source)` parses a TOML document into a record.
 - `toml_get(table, path, fallback)` reads a dotted path or a path list.
+  Integers that binary64 cannot represent exactly (magnitudes above
+  9007199254740991) are returned as exact `decimal` values; smaller integers
+  are returned as ordinary numbers. This means the default getter is lossless
+  for the full signed 64-bit TOML integer range.
 - `toml_get_exact(table, path, fallback)` behaves like `toml_get` but returns
-  integer values as exact `decimal` numbers, so signed 64-bit values beyond
-  2^53 round-trip and compare without binary64 precision loss.
+  every integer value as an exact `decimal` number, including small values.
 - `toml_table_keys(table, path)` lists keys, optionally for a nested table.
 - `toml_stringify(table)` renders a record as a TOML document.
 
@@ -24,13 +27,17 @@ tables, comments, and local/offset dates and times (preserved as text).
 `parse_toml` accepts UTF-8 text and raises a catchable `Runtime failure` with
 line and column coordinates for malformed input. Parser state is local to a
 call and reset on both success and failure, so a caught parse error never
-leaks source text or position state into later calls. Documents may nest up to
+leaks source text or position state into later calls; nested/reentrant public
+calls restore the outer call's parser state. Documents may nest up to
 1024 levels of dotted keys, tables, arrays, or inline tables; deeper input is
 rejected through the same catchable error path. Sources are capped at
 1,048,576 UTF-8 bytes, keys at 1024 UTF-8 bytes, and bare value tokens at
-65,536 UTF-8 bytes. Serde output and string values use the same UTF-8 byte
-budgets. TOML has no null value, so `toml_stringify` rejects records or
-arrays that contain `nothing`.
+65,536 UTF-8 bytes (trailing layout whitespace after a bare scalar does not
+count toward the token limit). Serde output and string values use the same
+UTF-8 byte budgets. Lookup validation and untagging cap total traversed value
+nodes at 65,536 so shared-reference DAGs cannot force exponential work. TOML
+has no null value, so `toml_stringify` rejects records or arrays that contain
+`nothing`.
 Floating-point literals that overflow binary64 (for example `1e999`) are
 rejected through the same catchable error path with a `float is out of range`
 diagnostic; explicit `inf`, `+inf`, `-inf`, and `nan` tokens remain supported.
@@ -50,7 +57,8 @@ requires valid UTF-8 text, and the serializer fails safely if a string cannot
 be encoded as UTF-8. Based integer literals are converted through exact
 `decimal` arithmetic before becoming binary64 values, and wrapper validation
 compares against the correctly rounded binary64 value of the exact integer,
-so int64 edge values above 2^53 round-trip consistently. Path lookups return
+so int64 edge values above 2^53 round-trip consistently and `toml_get`
+promotes them to exact `decimal` results. Path lookups return
 `fallback`/`nothing` for misses, over-long paths are rejected, and traversal
 step caps (for example cyclic records or very deep lists) return the fallback
 rather than looping; subsequent calls are unaffected.

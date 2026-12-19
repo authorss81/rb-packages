@@ -1,5 +1,6 @@
 test "slice3 spec hardening bounds finite and overflowing numeric magnitudes"
     import data_toml_parse as T
+    import decimal
     set zeros to ""
     set index to 0
     while index < 320
@@ -9,9 +10,9 @@ test "slice3 spec hardening bounds finite and overflowing numeric magnitudes"
     set finite_decimal to "9223372036854775807"
     set over_decimal to zeros
     set doc to T.parse_toml(text.join(["dec = " + finite_decimal, "negdec = -9223372036854775808", "hex = 0x7FFFFFFFFFFFFFFF", ""], "\n"))
-    expect T.toml_get(doc, "dec") is greater than 0 to be yes
-    expect T.toml_get(doc, "negdec") is less than 0 to be yes
-    expect T.toml_get(doc, "hex") is greater than 0 to be yes
+    expect decimal.to_text(T.toml_get(doc, "dec")) to be finite_decimal
+    expect decimal.to_text(T.toml_get(doc, "negdec")) to be "-9223372036854775808"
+    expect decimal.to_text(T.toml_get(doc, "hex")) to be finite_decimal
     set rendered to T.toml_stringify(doc)
     expect contains(rendered, "dec = " + finite_decimal) to be yes
     expect contains(rendered, "hex = 0x7FFFFFFFFFFFFFFF") to be yes

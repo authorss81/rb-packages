@@ -58,6 +58,7 @@ end
 
 test "toml_stringify round-trips every parsed TOML value class"
     import data_toml_parse as T
+    import decimal
     set cases to [
         {line: "i = 42", path: "i", value: 42, rendered: "i = 42"},
         {line: "hex = 0xDEAD_BEEF", path: "hex", value: 3735928559, rendered: "hex = 3735928559"},
@@ -65,8 +66,8 @@ test "toml_stringify round-trips every parsed TOML value class"
         {line: "g = 1e3", path: "g", value: 1e3, rendered: "g = 1e3"},
         {line: "h = 6.5e2", path: "h", value: 6.5e2, rendered: "h = 6.5e2"},
         {line: "nz = -0.0", path: "nz", value: -0.0, rendered: "nz = -0.0"},
-        {line: "big = 9007199254740993", path: "big", value: 9007199254740993, rendered: "big = 9007199254740993"},
-        {line: "max = 9223372036854775807", path: "max", value: 9223372036854775807, rendered: "max = 9223372036854775807"},
+        {line: "big = 9007199254740993", path: "big", value: decimal.from_text("9007199254740993"), rendered: "big = 9007199254740993"},
+        {line: "max = 9223372036854775807", path: "max", value: decimal.from_text("9223372036854775807"), rendered: "max = 9223372036854775807"},
         {line: "huge = 1e308", path: "huge", value: 1e308, rendered: "huge = 1e308"},
         {line: "enabled = true", path: "enabled", value: yes, rendered: "enabled = true"},
         {line: "title = \"TOML\"", path: "title", value: "TOML", rendered: "title = \"TOML\""},

@@ -1,19 +1,20 @@
 test "slice4 fix330 int64 values above 2^53 keep exact decimal and based roundtrips"
     import data_toml_parse as T
+    import decimal
     set doc to T.parse_toml("a = 9007199254740993\nb = -9007199254740993\nc = 9223372036854775807\nd = -9223372036854775808\n")
-    expect T.toml_get(doc, "a") to be 9007199254740992
-    expect T.toml_get(doc, "b") to be 0 - 9007199254740992
-    expect T.toml_get(doc, "c") to be 9223372036854775808
-    expect T.toml_get(doc, "d") to be 0 - 9223372036854775808
+    expect decimal.to_text(T.toml_get(doc, "a")) to be "9007199254740993"
+    expect decimal.to_text(T.toml_get(doc, "b")) to be "-9007199254740993"
+    expect decimal.to_text(T.toml_get(doc, "c")) to be "9223372036854775807"
+    expect decimal.to_text(T.toml_get(doc, "d")) to be "-9223372036854775808"
     expect T.toml_stringify(doc) to be "a = 9007199254740993\nb = -9007199254740993\nc = 9223372036854775807\nd = -9223372036854775808"
     set again to T.parse_toml(T.toml_stringify(doc))
     expect T.toml_stringify(again) to be T.toml_stringify(doc)
 
     set based to T.parse_toml("h = 0x20000000000001\no = 0o400000000000000001\nb = 0b100000000000000000000000000000000000000000000000000001\nmx = 0x7fffffffffffffff\n")
-    expect T.toml_get(based, "h") to be 9007199254740992
-    expect T.toml_get(based, "o") to be 9007199254740992
-    expect T.toml_get(based, "b") to be 9007199254740992
-    expect T.toml_get(based, "mx") to be 9223372036854775808
+    expect decimal.to_text(T.toml_get(based, "h")) to be "9007199254740993"
+    expect decimal.to_text(T.toml_get(based, "o")) to be "9007199254740993"
+    expect decimal.to_text(T.toml_get(based, "b")) to be "9007199254740993"
+    expect decimal.to_text(T.toml_get(based, "mx")) to be "9223372036854775807"
     expect T.toml_stringify(based) to be "h = 0x20000000000001\no = 0o400000000000000001\nb = 0b100000000000000000000000000000000000000000000000000001\nmx = 0x7fffffffffffffff"
 end
 

@@ -36,6 +36,7 @@ end
 
 test "slice3 int bounds accepts exact signed 64-bit limits and preserves spelling"
     import data_toml_parse as T
+    import decimal
     set source to text.join([
         "max = 9223372036854775807",
         "min = -9223372036854775808",
@@ -51,8 +52,8 @@ test "slice3 int bounds accepts exact signed 64-bit limits and preserves spellin
         ""
     ], "\n")
     set doc to T.parse_toml(source)
-    expect T.toml_get(doc, "max") to be to_number("9223372036854775807")
-    expect T.toml_get(doc, "min") to be to_number("-9223372036854775808")
+    expect decimal.to_text(T.toml_get(doc, "max")) to be "9223372036854775807"
+    expect decimal.to_text(T.toml_get(doc, "min")) to be "-9223372036854775808"
     expect T.toml_get(doc, "hexlead") to be 255
     expect T.toml_get(doc, "binlead") to be 5
     set rendered to T.toml_stringify(doc)
