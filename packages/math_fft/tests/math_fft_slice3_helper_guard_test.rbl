@@ -275,21 +275,21 @@ test "slice3 guard: public transforms remain correct after rejected calls"
     end
 end
 
-test "slice3 guard: direct path exact at work budget boundary length 1000"
+test "slice3 guard: direct path exact at work budget boundary length 511"
     import math_fft to F
     set signal to []
     set index to 0
-    while index < 1000
+    while index < 511
         set signal to push(signal, index % 9 - 4)
         set index to index + 1
     end
     set spectrum to F.fft(signal)
-    expect length(spectrum) to be 1000
+    expect length(spectrum) to be 511
     set restored to F.ifft(spectrum)
-    expect length(restored) to be 1000
+    expect length(restored) to be 511
     set max_error to 0
     set index to 0
-    while index < 1000
+    while index < 511
         set error to math.abs(restored[index].real - signal[index])
         if error > max_error then
             set max_error to error

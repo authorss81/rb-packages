@@ -247,3 +247,224 @@ test "review fixes: defensive helper guards reject out-of-contract inputs and co
     end
     expect caught to be yes
 end
+
+test "review fixes: arithmetic helpers validate operands and reject non-finite results"
+    import math_fft to F
+    expect F._fft_add(1, 2) to be {real: 3, imag: 0}
+    expect F._fft_sub(1, 2) to be {real: 0 - 1, imag: 0}
+    expect F._fft_mul([1, 2], [3, 4]) to be {real: 0 - 5, imag: 10}
+    expect F._fft_scale({real: 3, imag: 0 - 4}, 2) to be {real: 6, imag: 0 - 8}
+    set bad_operands to ["x", "1", nothing, yes, no, {}, {real: 1}, {imag: 2}, {real: "1", imag: 2}, [1], [1, 2, 3], ["1", 2]]
+    for each bad in bad_operands
+        set add_caught to no
+        try
+            F._fft_add(bad, 1)
+        catch error of Runtime failure
+            set add_caught to yes
+            expect contains(failure.message, "math_fft:") to be yes
+            expect contains(failure.message, "add first operand") to be yes
+        end
+        expect add_caught to be yes
+        set sub_caught to no
+        try
+            F._fft_sub(1, bad)
+        catch error of Runtime failure
+            set sub_caught to yes
+            expect contains(failure.message, "math_fft:") to be yes
+            expect contains(failure.message, "subtract second operand") to be yes
+        end
+        expect sub_caught to be yes
+        set mul_caught to no
+        try
+            F._fft_mul(bad, 1)
+        catch error of Runtime failure
+            set mul_caught to yes
+            expect contains(failure.message, "math_fft:") to be yes
+            expect contains(failure.message, "multiply first operand") to be yes
+        end
+        expect mul_caught to be yes
+        set scale_caught to no
+        try
+            F._fft_scale(bad, 2)
+        catch error of Runtime failure
+            set scale_caught to yes
+            expect contains(failure.message, "math_fft:") to be yes
+            expect contains(failure.message, "scale operand") to be yes
+        end
+        expect scale_caught to be yes
+    end
+    set scale_factor_caught to no
+    try
+        F._fft_scale(1, "2")
+    catch error of Runtime failure
+        set scale_factor_caught to yes
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "scale factor must be a finite number") to be yes
+    end
+    expect scale_factor_caught to be yes
+    set overflow_calls to 0
+    try
+        F._fft_add(1.7e308, 1.7e308)
+    catch error of Runtime failure
+        set overflow_calls to overflow_calls + 1
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "non-finite") to be yes
+    end
+    try
+        F._fft_sub(0 - 1.7e308, 1.7e308)
+    catch error of Runtime failure
+        set overflow_calls to overflow_calls + 1
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "non-finite") to be yes
+    end
+    try
+        F._fft_mul(1e308, 1e308)
+    catch error of Runtime failure
+        set overflow_calls to overflow_calls + 1
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "non-finite") to be yes
+    end
+    try
+        F._fft_scale(1e308, 1e10)
+    catch error of Runtime failure
+        set overflow_calls to overflow_calls + 1
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "non-finite") to be yes
+    end
+    expect overflow_calls to be 4
+end
+
+test "review fixes: checked transform helpers self-validate non-finite overflow"
+    import math_fft to F
+    expect F._fft_radix2_checked([1, 0])[0].real to be 1
+    expect F._fft_direct_checked([1, 0, 0])[0].real to be 1
+    set radix_caught to no
+    try
+        F._fft_radix2_checked([1.7e308, 1.7e308])
+    catch error of Runtime failure
+        set radix_caught to yes
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "non-finite") to be yes
+    end
+    expect radix_caught to be yes
+    set direct_caught to no
+    try
+        F._fft_direct_checked([1.7e308, 1.7e308, 1.7e308])
+    catch error of Runtime failure
+        set direct_caught to yes
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "non-finite") to be yes
+    end
+    expect direct_caught to be yes
+    set bad_radix to no
+    try
+        F._fft_radix2_checked([1, 2, 3])
+    catch error of Runtime failure
+        set bad_radix to yes
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "power of two") to be yes
+    end
+    expect bad_radix to be yes
+end
+
+test "review fixes: log2 and bit-reverse helpers enforce power-of-two and width ranges"
+    import math_fft to F
+    expect F._fft_log2(1) to be 0
+    expect F._fft_log2(2) to be 1
+    expect F._fft_log2(4096) to be 12
+    set bad_logs to [0, 0 - 1, 3, 5, 6, 1000, 4095]
+    for each bad in bad_logs
+        set caught to no
+        try
+            F._fft_log2(bad)
+        catch error of Runtime failure
+            set caught to yes
+            expect contains(failure.message, "math_fft:") to be yes
+        end
+        expect caught to be yes
+    end
+    set power_caught to no
+    try
+        F._fft_log2(6)
+    catch error of Runtime failure
+        set power_caught to yes
+        expect contains(failure.message, "power of two") to be yes
+    end
+    expect power_caught to be yes
+    expect F._fft_bit_reverse(3, 2) to be 3
+    set range_cases to [[2, 1], [1, 0], [4, 2], [2048, 11], [4095, 11]]
+    for each pair in range_cases
+        set caught to no
+        try
+            F._fft_bit_reverse(pair[0], pair[1])
+        catch error of Runtime failure
+            set caught to yes
+            expect contains(failure.message, "math_fft:") to be yes
+            expect contains(failure.message, "bit width") to be yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "review fixes: direct DFT over old expensive lengths is rejected quickly"
+    import math_fft to F
+    set rejected_lengths to [513, 997, 1000, 4095]
+    set started to time.now()
+    for each n in rejected_lengths
+        set signal to []
+        set index to 0
+        while index < n
+            set signal to push(signal, index % 11 - 5)
+            set index to index + 1
+        end
+        set caught to no
+        try
+            F.fft(signal)
+        catch error of Runtime failure
+            set caught to yes
+            expect contains(failure.message, "math_fft:") to be yes
+            expect contains(failure.message, "work budget") to be yes
+        end
+        expect caught to be yes
+        expect length(signal) to be n
+    end
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect elapsed < 5 to be yes
+    set small to []
+    set index to 0
+    while index < 511
+        set small to push(small, index % 7 - 3)
+        set index to index + 1
+    end
+    set direct_started to time.now()
+    set spectrum to F.fft(small)
+    set direct_finished to time.now()
+    set direct_elapsed to (direct_finished.seconds - direct_started.seconds) + (direct_finished.nanoseconds - direct_started.nanoseconds) / 1000000000
+    expect length(spectrum) to be 511
+    expect direct_elapsed < 10 to be yes
+end
+
+test "review fixes: error-state guards preserve failures whose message is boolean no or non-text"
+    import math_fft to F
+    set bad_shift to collections.namedtuple(["bad-name"], [1])
+    set caught to no
+    try
+        F.fft_shift([bad_shift])
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "valid ASCII identifier") to be yes
+    end
+    expect caught to be yes
+    set bad_guard to no
+    try
+        F._fft_busy_enter(no)
+    catch error of Runtime failure
+        set bad_guard to yes
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "label must be text") to be yes
+    end
+    expect bad_guard to be yes
+    expect F.fft([1])[0].real to be 1
+end

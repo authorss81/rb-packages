@@ -89,7 +89,7 @@ end
 
 test "slice3 adversarial: direct transform of a large prime length round trips"
     import math_fft to F
-    set n to 997
+    set n to 509
     set signal to []
     set total to 0
     set index to 0

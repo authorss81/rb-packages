@@ -25,9 +25,11 @@ Power-of-two lengths use an iterative Cooley-Tukey radix-2 transform. Other
 lengths use a direct DFT. Every input length from `0` through `4096` is
 accepted when its path is within budget, and the output length always equals
 the input length. The direct DFT is charged its real work cost `n*n*8` against
-an `8_000_000` budget, so non-power-of-two lengths through `1000` are accepted
-and larger non-power-of-two lengths (for example `1009` and `4095`) fail with
-`work budget` instead of running an unbounded quadratic loop.
+a tightened `2_097_152` budget, so non-power-of-two lengths through `512` are
+accepted and larger non-power-of-two lengths (for example `513`, `997`, and
+`4095`) fail with `work budget` before quadratic work begins. Twiddles are
+precomputed once per transform and the inner loop accumulates scalars, keeping
+accepted direct transforms bounded in both work and allocation count.
 
 ## API
 
@@ -93,8 +95,10 @@ expect math.abs(magnitudes[0] - 1) < 0.000000001 to be yes
 - `fft_shift` rolls the list by `floor(length / 2)`. Rolling twice restores an
   even-length spectrum; for odd lengths it rolls by `length - 1`, matching
   `numpy.fft.fftshift`. Within the uniform public input cap of `4096` elements
-  it works on lists of arbitrary values because it only reorders and copies
-  items.
+  it works on lists of arbitrary leaf values because it only reorders and
+  copies items; cloned records must have valid non-reserved ASCII identifier
+  keys, and shared-alias expansion is charged against a global node budget
+  before children are enqueued.
 - The transform rejects non-finite numbers defensively, even though the
   Redblue runtime normally raises before non-finite values such as `0/0`,
   `1/0`, or `1e309` can be constructed.
@@ -183,14 +187,14 @@ predicates classify pair and record samples correctly.
 
 The Slice 3 helper guard suite verifies malformed-sample rejection with the
 package error prefix, non-list rejection across all entry points, the direct
-work-budget boundary (`1009` rejected, `1000` accepted), maximum-length
+work-budget boundary (`513`, `997`, and `1000` rejected, `511` accepted), maximum-length
 `4096`/`4097` boundaries, overflow failures, near-max finite magnitude
 handling, public sample-form equivalence, arbitrary-value `fft_shift`, and
 recovery after rejected calls.
 
 The Slice 3 adversarial suite adds closed-form two-point transforms, zero-signal
 spectra for every length through sixteen, exact short `fft_shift` permutations,
-conjugate symmetry up to length sixty-four, a 997-sample prime-length round
+conjugate symmetry up to length sixty-four, a 509-sample prime-length round
 trip, a 2048-sample radix-2 constant signal, and exhaustive shape-predicate
 coverage including large power-of-two classification.
 
@@ -217,9 +221,12 @@ every public entry point, non-conjugate inverse spectra, singleton invalid
 results. The review-edge suite covers the exact maximum length `4096`, the
 `4097` rejection, maximum-length shifts, and hypot overflow boundaries. The
 review-fixes suite covers non-finite construction barriers, direct-budget
-rejection at `4095` without relabeling validation errors as overflow,
-`fft_shift` deep-copy/non-aliasing behavior, repeated `fft` result independence,
-numeric `is` equality semantics, and the reachable defensive helper guards.
+rejection at `4095` and tightened `513`/`997`/`1000` boundaries without
+relabeling validation errors as overflow, `fft_shift` deep-copy/non-aliasing
+behavior with strict identifier keys, repeated `fft` result independence,
+numeric `is` equality semantics, validated arithmetic and checked transform
+helpers, log2/bit-reverse range invariants, bounded direct-transform timing,
+and error-state guards that cannot swallow boolean-`no` or non-text failures.
 The final-invariants suite adds the even-length frequency-shift theorem through
 `fft` and `ifft`, deep-copied aliased records with unusual field names and
 signed-zero normalization in `fft_shift`, minimum-subnormal magnitude handling,
