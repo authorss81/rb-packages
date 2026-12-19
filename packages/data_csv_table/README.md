@@ -70,13 +70,18 @@ A table is a record with these fields:
 - `header` is the ordered list of column names.
 - `rows` is the ordered list of data rows; every cell is text.
 - `headers`, `columns`, `names`, and `data` are aliases for the header and rows.
-- `index` maps each unique header name to its first zero-based position.
+- `index` maps each unique header name to its first zero-based position. Headers
+  may be empty or contain arbitrary text; lookups fall back to the ordered
+  header list if the host record representation cannot expose a header key.
 - `options` stores the normalized parser and writer settings.
 
 Tables never depend on record hash order, so serialization and grouping are
 stable across repeated round-trips. Table helpers also accept a raw list of
 rows, in which case the first row is treated as the header. When `to_csv`
-receives a raw list of rows it writes every row, including the first.
+receives a raw list of rows without an explicit `header` option it writes every
+row as data, including the first (so `include_header` has no effect on that
+legacy raw-row form); pass `header: [...]` to attach an explicit header that
+is emitted only when `include_header` is enabled.
 
 ## Accepted CSV syntax
 
@@ -126,6 +131,8 @@ keys are ignored and preserved by table operations.
 | `max_field_chars` | `1000000` | Maximum characters in any header name or cell (at most `100000000`). |
 | `max_output_chars` | `20000000` | Maximum serialized CSV output length in characters (at most `200000000`). |
 | `max_groups` | `10000` | Maximum distinct groups accepted by `group_count`, `group_counts`, and `value_counts` (at most `1000000`). |
+| `max_total_cells` / `max_cells` | `10000000` | Maximum total header plus data cells accepted by a table, constructor, parser row list, or writer document (at most `100000000`). |
+| `max_total_chars` / `max_total_field_chars` / `max_total_cell_chars` | `20000000` | Maximum combined character length of all header and data cells accepted by constructors, parsers, and writers (at most `200000000`). |
 | `allow_lossy_projection` | `no` | Permit `from_records` explicit-header projection to discard record keys not present in the header. |
 
 The writer quotes fields containing the delimiter, the quote character, CR,
