@@ -613,3 +613,74 @@ test "many-field nested records exhaust the shared validation budget"
     end
     expect IP.parse_cidr(narrow_chain).network to be "10.0.0.0"
 end
+
+
+test "block snapshot validators fail closed on empty, partial, padded, and extra-field snapshots"
+    import sys_ipnet to IP
+    set block to IP.parse_cidr("10.0.0.0/24")
+    set block_snap to IP._si_snapshot(block)
+
+    // Empty snapshots must never validate against an arbitrary canonical block.
+    set empty_snap to {names: [], values: []}
+    expect IP._si_validate_block_snapshot_with_cached(empty_snap, block, nothing, block_snap).code to be "invalid_record"
+    expect IP._si_validate_block_snapshot_with_next(empty_snap, block, nothing).code to be "invalid_record"
+    expect IP._si_validate_block_snapshot(empty_snap, block).code to be "invalid_record"
+    expect IP._si_validate_block_record(empty_snap, block).code to be "invalid_record"
+
+    // A matching subset of canonical fields is still incomplete.
+    set partial_snap to {names: ["family", "width", "prefix", "address", "network", "broadcast"], values: [block.family, block.width, block.prefix, block.address, block.network, block.broadcast]}
+    expect IP._si_validate_block_snapshot_with_cached(partial_snap, block, nothing, block_snap).code to be "invalid_record"
+    expect IP._si_validate_block_snapshot_with_next(partial_snap, block, nothing).code to be "invalid_record"
+    expect IP._si_validate_block_snapshot(partial_snap, block).code to be "invalid_record"
+    expect IP._si_validate_block_record(partial_snap, block).code to be "invalid_record"
+
+    // Whitespace padding around an otherwise canonical text field is not an
+    // exact canonical match.
+    set padded_names to []
+    set padded_values to []
+    set index to 0
+    while index < length(block_snap.names)
+        set padded_names to push(padded_names, block_snap.names[index])
+        if block_snap.names[index] is "network" then
+            set padded_values to push(padded_values, " " + block_snap.values[index] + " ")
+        else
+            set padded_values to push(padded_values, block_snap.values[index])
+        end
+        set index to index + 1
+    end
+    set padded_snap to {names: padded_names, values: padded_values}
+    expect IP._si_validate_block_snapshot_with_cached(padded_snap, block, nothing, block_snap).code to be "invalid_record"
+    expect IP._si_validate_block_snapshot_with_next(padded_snap, block, nothing).code to be "invalid_record"
+    expect IP._si_validate_block_snapshot(padded_snap, block).code to be "invalid_record"
+    expect IP._si_validate_block_record(padded_snap, block).code to be "invalid_record"
+
+    // Unknown fields are rejected even when every canonical field matches.
+    set extra_names to []
+    set extra_values to []
+    set index to 0
+    while index < length(block_snap.names)
+        set extra_names to push(extra_names, block_snap.names[index])
+        set extra_values to push(extra_values, block_snap.values[index])
+        set index to index + 1
+    end
+    set extra_names to push(extra_names, "unexpected_field")
+    set extra_values to push(extra_values, 1)
+    set extra_snap to {names: extra_names, values: extra_values}
+    expect IP._si_validate_block_snapshot_with_cached(extra_snap, block, nothing, block_snap).code to be "invalid_record"
+    expect IP._si_validate_block_snapshot_with_next(extra_snap, block, nothing).code to be "invalid_record"
+    expect IP._si_validate_block_snapshot(extra_snap, block).code to be "invalid_record"
+    expect IP._si_validate_block_record(extra_snap, block).code to be "invalid_record"
+
+    set unknown_snap to {names: ["mystery"], values: [1]}
+    expect IP._si_validate_block_snapshot_with_cached(unknown_snap, block, nothing, block_snap).code to be "invalid_record"
+    expect IP._si_validate_block_snapshot_with_next(unknown_snap, block, nothing).code to be "invalid_record"
+
+    // The exact canonical snapshot remains valid.
+    expect IP._si_validate_block_snapshot_with_cached(block_snap, block, nothing, block_snap) is nothing to be yes
+    expect IP._si_validate_block_snapshot_with_next(block_snap, block, nothing) is nothing to be yes
+    expect IP._si_validate_block_snapshot(block_snap, block) is nothing to be yes
+    expect IP._si_validate_block_record(block_snap, block) is nothing to be yes
+
+    // Partial wrapper records still resolve through the internal path.
+    expect IP.parse_cidr({address: "10.0.0.1"}).network to be "10.0.0.1"
+end

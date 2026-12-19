@@ -1847,3 +1847,159 @@ test "embedded IPv4 parser rejects non-ASCII tails without byte-index slicing er
     end
     expect IP.parse_cidr("::ffff:192.168.1.1/128").network to be "::ffff:192.168.1.1"
 end
+
+
+
+test "strict record prefixes accept canonical text and reject noncanonical forms"
+    import sys_ipnet to IP
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: "24"}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix_len: "24"}).cidr to be "10.0.0.0/24"
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix_length: "24"}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", bits: "24"}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix_len: 24}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "2001:db8::", prefix: "64"}).cidr to be "2001:db8::/64"
+    expect IP.parse_cidr_strict({address: "2001:db8::", prefix_length: 64, bits: "64"}).prefix to be 64
+    set bad_candidates to [
+        {address: "10.0.0.0", prefix: "024"},
+        {address: "10.0.0.0", prefix: " 24"},
+        {address: "10.0.0.0", prefix: "24.0"},
+        {address: "10.0.0.0", prefix: "+24"},
+        {address: "10.0.0.0", prefix: "24 "},
+        {address: "10.0.0.0", prefix: 24.5},
+        {address: "10.0.0.0", prefix_len: "024"},
+        {address: "10.0.0.0", prefix_length: "24.0"},
+        {address: "10.0.0.0", bits: " 24"},
+        {address: "10.0.0.0", prefix: "24", prefix_len: "024"}
+    ]
+    for each bad in bad_candidates
+        set caught to no
+        set message to ""
+        try
+            IP.parse_cidr_strict(bad)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "sys_ipnet[") to be yes
+    end
+end
+
+test "exported byte formatter rejects groups that do not match bytes"
+    import sys_ipnet to IP
+    set v6_bytes to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    set wrong_groups to [0, 0, 0, 0, 0, 0, 0, 2]
+    set caught to no
+    set message to ""
+    try
+        IP._si_format_bytes(v6_bytes, "ipv6", wrong_groups)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "sys_ipnet[invalid_argument]") to be yes
+    expect text.contains(message, "::2") to be no
+    // Derived groups and equivalent normalized whole numbers still succeed.
+    set whole_groups to [0.0, 0, 0, 0, 0, 0, 0, 1.0]
+    expect IP._si_format_bytes(v6_bytes, "ipv6", whole_groups) to be "::1"
+    // Mapped IPv6 mismatch is also rejected.
+    set mapped_bytes to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 192, 168, 1, 1]
+    set mapped_groups to [0, 0, 0, 0, 0, 65535, 49320, 257]
+    set mapped_wrong to [0, 0, 0, 0, 0, 65535, 49320, 258]
+    expect IP._si_format_bytes(mapped_bytes, "ipv6", mapped_groups) to be "::ffff:192.168.1.1"
+    set mapped_caught to no
+    try
+        IP._si_format_bytes(mapped_bytes, "ipv6", mapped_wrong)
+    catch error of Runtime
+        set mapped_caught to yes
+    end
+    expect mapped_caught to be yes
+end
+
+test "strict mode numeric prefix typing across text, list, record, and explicit positions"
+    import sys_ipnet to IP
+    // Canonical whole-valued numeric prefixes are accepted where numeric
+    // values are permitted; text remains canonical decimal only.
+    expect IP.parse_cidr_strict("10.0.0.0", 24.0).prefix to be 24
+    expect IP.parse_cidr_strict(["10.0.0.0", 24.0]).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24.0}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix_len: 24.0}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix_length: 24.0}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", bits: 24.0}).prefix to be 24
+    set rejected to [
+        ["10.0.0.0/24.0", "strict_character"],
+        ["10.0.0.0/24.5", "strict_character"],
+        [{address: "10.0.0.0", prefix: "24.0"}, "strict_character"],
+        [{address: "10.0.0.0", prefix: 24.5}, "strict_canonical"],
+        [["10.0.0.0", 24.5], "strict_canonical"],
+        [["10.0.0.0", "24.0"], "strict_character"]
+    ]
+    for each entry in rejected
+        set caught to no
+        set message to ""
+        try
+            IP.parse_cidr_strict(entry[0])
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, entry[1]) to be yes
+    end
+    set explicit_caught to no
+    set explicit_message to ""
+    try
+        IP.parse_cidr_strict("10.0.0.0", 24.5)
+    catch error of Runtime
+        set explicit_caught to yes
+        set explicit_message to to_text(error)
+    end
+    expect explicit_caught to be yes
+    expect text.contains(explicit_message, "strict_canonical") to be yes
+end
+
+test "strict explicit-prefix budget exhaustion reports the budget error"
+    import sys_ipnet to IP
+    set rows to []
+    set row_index to 0
+    while row_index < 677
+        set row to []
+        set column_index to 0
+        while column_index < 3
+            set row to push(row, 1)
+            set column_index to column_index + 1
+        end
+        set rows to push(rows, row)
+        set row_index to row_index + 1
+    end
+    set wrapper to {address: "10.0.0.0", payload: rows}
+    set prefix_record to {
+        address: wrapper,
+        ip: wrapper,
+        addr: wrapper,
+        host: wrapper,
+        text: wrapper,
+        network_addr: wrapper,
+        network: wrapper,
+        first: wrapper,
+        prefix: 24
+    }
+    // Resolution itself succeeds within budget; the follow-up explicit-prefix
+    // scan must fail closed with a budget error instead of claiming the
+    // prefix is missing.
+    set resolved to IP.parse_cidr(prefix_record)
+    expect resolved.prefix to be 24
+    set caught to no
+    set message to ""
+    try
+        IP.parse_cidr_strict(prefix_record)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "nesting_too_deep") to be yes
+    expect text.contains(message, "strict_prefix_required") to be no
+end

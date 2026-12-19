@@ -53,6 +53,9 @@ module sys_ipnet
     constant SI_VALIDATION_BUDGET to 16384
     set si_vbudget to SI_VALIDATION_BUDGET
     set si_validation_tripped to no
+    // Set only by exported snapshot validators; internal nested resolution
+    // leaves it no so partial wrapper records remain valid inputs.
+    set si_require_complete to no
     // Separate bounded budget for cache-key comparisons. Exhaustion simply
     // disables further cache matching for this public call; validation itself
     // remains bounded by SI_VALIDATION_BUDGET.
@@ -364,13 +367,20 @@ module sys_ipnet
         end
         set si_sv_names to nothing
         set si_sv_values to nothing
+        set si_sv_keys to nothing
         try
             set si_sv_names to collections.field(snapshot, "names")
             set si_sv_values to collections.field(snapshot, "values")
+            set si_sv_keys to keys(snapshot)
         catch si_sv_problem
             give back no
         end
         if not is_list(si_sv_names) or not is_list(si_sv_values) then
+            give back no
+        end
+        // Snapshot records carry exactly the two canonical keys; extra
+        // properties would be ignored by field checks and must not pass.
+        if not is_list(si_sv_keys) or length(si_sv_keys) is not 2 then
             give back no
         end
         if length(si_sv_names) is not length(si_sv_values) then
@@ -1461,7 +1471,10 @@ module sys_ipnet
         if not is_record(block) then
             give back no
         end
-        set si_bsv_snapshot to _si_snapshot(block)
+        // Validation paths must not reset shared budget/cache state; use the
+        // charged snapshot so nested validation stays inside the caller's
+        // bounded work accounting.
+        set si_bsv_snapshot to _si_snapshot_charged(block)
         if si_bsv_snapshot is nothing then
             give back no
         end
@@ -1744,6 +1757,73 @@ module sys_ipnet
             give back _si_validation_budget_error(si_r_family)
         end
         give back _si_resolve_finish(si_r_records, si_r_nexts, si_r_block, si_r_block_snapshot, 0, si_r_cacheable, value, explicit_prefix, strict)
+    end
+
+    to _si_block_snapshot_field_names()
+        give back ["ok", "kind", "family", "version", "width", "address", "ip", "addr", "host", "text", "octets", "groups", "bytes", "prefix", "prefix_len", "prefix_length", "bits", "network", "network_addr", "first", "broadcast", "broadcast_addr", "last", "mask", "netmask", "host_mask", "hostmask", "cidr", "canonical", "size", "host_count", "host_count_text", "num_addresses", "network_bytes", "broadcast_bytes", "mask_bytes", "host_mask_bytes"]
+    end
+
+    to _si_snapshot_fields_known(snapshot, fields)
+        set si_sfk_index to 0
+        while si_sfk_index < length(snapshot.names)
+            set si_sfk_name to snapshot.names[si_sfk_index]
+            set si_sfk_found to no
+            set si_sfk_field_index to 0
+            while si_sfk_field_index < length(fields)
+                if si_sfk_name is fields[si_sfk_field_index] then
+                    set si_sfk_found to yes
+                end
+                set si_sfk_field_index to si_sfk_field_index + 1
+            end
+            if not si_sfk_found then
+                give back no
+            end
+            set si_sfk_index to si_sfk_index + 1
+        end
+        give back yes
+    end
+
+    // Internal core used by nested resolution: callers pass records that may be
+    // partial wrappers, so only known, non-empty field sets are required.
+    // Exported validators set si_require_complete first so the caller-supplied
+    // snapshot must be exactly the canonical block snapshot. That rejects
+    // empty, partial, padded/whitespace-altered, and extra-field snapshots
+    // instead of silently accepting any field subset that happens to match.
+    to _si_validate_block_snapshot_with_cached_core(snapshot, block, nested_next, block_snapshot)
+        set si_vbs_require_complete to si_require_complete
+        set si_require_complete to no
+        if not is_record(block) then
+            give back _si_error("invalid_record", "record could not be validated", nothing)
+        end
+        set si_vbs_block_valid to _si_snapshot_valid(block_snapshot)
+        set si_vbs_family to nothing
+        if si_vbs_block_valid then
+            set si_vbs_family to _si_snapshot_field_unchecked(block_snapshot, "family", nothing)
+        end
+        if not _si_snapshot_valid(snapshot) or not si_vbs_block_valid then
+            give back _si_error("invalid_record", "record could not be validated", si_vbs_family)
+        end
+        set si_vbs_fields to _si_block_snapshot_field_names()
+        if si_vbs_require_complete then
+            if length(snapshot.names) is 0 then
+                give back _si_error("invalid_record", "record could not be validated", si_vbs_family)
+            end
+            if not _si_snapshot_fields_known(snapshot, si_vbs_fields) then
+                give back _si_error("invalid_record", "record contains an unknown field", si_vbs_family)
+            end
+            if not _si_deep_equal_shared(snapshot, block_snapshot) then
+                if si_validation_tripped then
+                    give back _si_validation_budget_error(si_vbs_family)
+                end
+                give back _si_error("invalid_record", "record fields are inconsistent with its canonical CIDR value", si_vbs_family)
+            end
+            give back nothing
+        end
+        set si_vbs_allow_structured to yes
+        if _si_snapshot_has_unchecked(snapshot, "kind") and _si_snapshot_has_unchecked(snapshot, "bytes") and _si_snapshot_has_unchecked(snapshot, "network_bytes") and _si_snapshot_has_unchecked(snapshot, "broadcast_bytes") then
+            set si_vbs_allow_structured to no
+        end
+        give back _si_validate_block_fields(snapshot, block, nested_next, block_snapshot, si_vbs_allow_structured, si_vbs_family, si_vbs_fields)
     end
 
     to _si_resolve_finish(records, nexts, block, block_snapshot, index, cacheable, key_value, key_prefix, key_strict)
@@ -2038,10 +2118,17 @@ module sys_ipnet
                 _si_fail("invalid_argument", "IPv6 bytes must be a list of sixteen octets")
                 give back nothing
             end
+            set si_fb_derived to _si_v6_groups_from_bytes(bytes)
             if groups is nothing then
-                set groups to _si_v6_groups_from_bytes(bytes)
+                give back _si_format_v6(si_fb_derived)
             end
-            give back _si_format_v6(groups)
+            set si_fb_supplied to _si_format_v6(groups)
+            set si_fb_expected to _si_format_v6(si_fb_derived)
+            if si_fb_supplied is not si_fb_expected then
+                _si_fail("invalid_argument", "IPv6 groups must match the supplied IPv6 bytes")
+                give back nothing
+            end
+            give back si_fb_supplied
         end
         give back _si_format_v4(bytes)
     end
@@ -2313,7 +2400,7 @@ module sys_ipnet
         if si_validation_tripped then
             give back no
         end
-        if is_text(actual) and is_text(expected) then
+        if allow_structured and is_text(actual) and is_text(expected) then
             if length(actual) <= SI_MAX_RAW and length(expected) <= SI_MAX_RAW then
                 if _si_trim(actual) is _si_trim(expected) then
                     give back yes
@@ -2436,25 +2523,6 @@ module sys_ipnet
         give back {ok: yes, block: si_brcr_canonical, family: si_brcr_canonical.family, snapshot: si_brcr_canonical_snap, budget: no}
     end
 
-    to _si_validate_block_snapshot_with_cached_core(snapshot, block, nested_next, block_snapshot)
-        if not is_record(block) then
-            give back _si_error("invalid_record", "record could not be validated", nothing)
-        end
-        set si_vbs_block_valid to _si_snapshot_valid(block_snapshot)
-        set si_vbs_family to nothing
-        if si_vbs_block_valid then
-            set si_vbs_family to _si_snapshot_field_unchecked(block_snapshot, "family", nothing)
-        end
-        if not _si_snapshot_valid(snapshot) or not si_vbs_block_valid then
-            give back _si_error("invalid_record", "record could not be validated", si_vbs_family)
-        end
-        set si_vbs_allow_structured to yes
-        if _si_snapshot_has_unchecked(snapshot, "kind") and _si_snapshot_has_unchecked(snapshot, "bytes") and _si_snapshot_has_unchecked(snapshot, "network_bytes") and _si_snapshot_has_unchecked(snapshot, "broadcast_bytes") then
-            set si_vbs_allow_structured to no
-        end
-        set si_vbs_fields to ["ok", "kind", "family", "version", "width", "address", "ip", "addr", "host", "text", "octets", "groups", "bytes", "prefix", "prefix_len", "prefix_length", "bits", "network", "network_addr", "first", "broadcast", "broadcast_addr", "last", "mask", "netmask", "host_mask", "hostmask", "cidr", "canonical", "size", "host_count", "host_count_text", "num_addresses", "network_bytes", "broadcast_bytes", "mask_bytes", "host_mask_bytes"]
-        give back _si_validate_block_fields(snapshot, block, nested_next, block_snapshot, si_vbs_allow_structured, si_vbs_family, si_vbs_fields)
-    end
 
     to _si_validate_block_snapshot_with_cached_impl(snapshot, block, nested_next, block_snapshot)
         if not is_record(block) then
@@ -2476,7 +2544,10 @@ module sys_ipnet
             end
             give back _si_error("invalid_record", "block snapshot does not match the supplied block", si_vbci_block_result.family)
         end
-        give back _si_validate_block_snapshot_with_cached_core(snapshot, si_vbci_block_result.block, nested_next, si_vbci_block_result.snapshot)
+        set si_require_complete to yes
+        set si_vbci_result to _si_validate_block_snapshot_with_cached_core(snapshot, si_vbci_block_result.block, nested_next, si_vbci_block_result.snapshot)
+        set si_require_complete to no
+        give back si_vbci_result
     end
 
     to _si_validate_block_snapshot_with_cached(snapshot, block, nested_next, block_snapshot)
@@ -2515,7 +2586,14 @@ module sys_ipnet
 
     to _si_validate_block_record(record, block)
         _si_validation_reset()
-        set si_vbr_record_snapshot to _si_snapshot_charged(record)
+        set si_vbr_record_snapshot to nothing
+        if is_record(record) and _si_snapshot_valid(record) then
+            // Accept an already-materialized snapshot directly; wrapping a
+            // snapshot in another snapshot record would hide its field names.
+            set si_vbr_record_snapshot to record
+        else
+            set si_vbr_record_snapshot to _si_snapshot_charged(record)
+        end
         if si_validation_tripped then
             give back _si_validation_budget_error(nothing)
         end
@@ -2809,7 +2887,23 @@ module sys_ipnet
             if not si_scr_meta_is_alias and _si_snapshot_has_unchecked(si_scr_block_snap, si_scr_meta_name) then
                 set si_scr_meta_actual to _si_snapshot_field_unchecked(snapshot, si_scr_meta_name, nothing)
                 set si_scr_meta_expected to _si_snapshot_field_unchecked(si_scr_block_snap, si_scr_meta_name, nothing)
-                if is_text(si_scr_meta_actual) or is_text(si_scr_meta_expected) then
+                if si_scr_meta_name is "prefix" or si_scr_meta_name is "prefix_len" or si_scr_meta_name is "prefix_length" or si_scr_meta_name is "bits" then
+                    // Accept canonical numeric prefix metadata and its exact
+                    // canonical decimal text form, matching strict list slots.
+                    set si_scr_meta_prefix_ok to no
+                    if is_text(si_scr_meta_actual) then
+                        if is_number(si_scr_meta_expected) and si_scr_meta_actual is to_text(si_scr_meta_expected) then
+                            set si_scr_meta_prefix_ok to yes
+                        end
+                    else if is_number(si_scr_meta_actual) then
+                        if _si_is_whole(si_scr_meta_actual) and si_scr_meta_actual is si_scr_meta_expected then
+                            set si_scr_meta_prefix_ok to yes
+                        end
+                    end
+                    if not si_scr_meta_prefix_ok then
+                        give back _si_error("strict_canonical", "strict CIDR requires canonical metadata for field " + si_scr_meta_name, block.family)
+                    end
+                else if is_text(si_scr_meta_actual) or is_text(si_scr_meta_expected) then
                     if not is_text(si_scr_meta_actual) or not is_text(si_scr_meta_expected) or si_scr_meta_actual is not si_scr_meta_expected then
                         give back _si_error("strict_canonical", "strict CIDR requires canonical metadata for field " + si_scr_meta_name, block.family)
                     end
@@ -2866,7 +2960,13 @@ module sys_ipnet
             _si_fail(si_pcs_result.code, si_pcs_result.detail)
             give back nothing
         end
-        if not _si_has_explicit_prefix(value, prefix) then
+        set si_pcs_has_prefix to _si_has_explicit_prefix_core(value, prefix)
+        if si_validation_tripped then
+            set si_pcs_budget_error to _si_validation_budget_error(si_pcs_result.block.family)
+            _si_fail(si_pcs_budget_error.code, si_pcs_budget_error.detail)
+            give back nothing
+        end
+        if not si_pcs_has_prefix then
             _si_fail("strict_prefix_required", "strict CIDR requires an explicit prefix")
             give back nothing
         end
