@@ -82,7 +82,7 @@ test "environment list entries validate names and keep last duplicate wins"
     expect S.expand_tilde("~alice", ["user:alice=/home/alice"]) to be "/home/alice"
     expect S.expand_tilde("~bob/x", ["~bob=/home/bob"]) to be "/home/bob/x"
 end
-test "double-quote escape semantics follow shell rules"
+test "double-quote spans keep dollars literal and apply documented backslash escapes"
     import sys_shellexpand to S
     set d to "$"
     set env to {A: "one", B: "two"}
@@ -116,7 +116,7 @@ test "environment expansion cannot reintroduce parent traversal into tilde paths
     expect nested.error_code to be "path_traversal"
     expect nested.input to be "~/" + d + "A"
     expect S.expand_tilde("~alice/../etc", {alice: "/home/alice"}).error_code to be "path_traversal"
-    expect S.expand_env(d + "A", {A: "../etc"}) to be "../etc"
+    expect S.expand_env(d + "A", {A: "../etc"}, {guard_path: no}) to be "../etc"
     expect S.expand_full(d + "A", {A: d + "B", B: "../etc"}).error_code to be "path_traversal"
     expect S.expand_full(d + "A", {A: "../etc"}, {guard_path: no}) to be "../etc"
     expect S.expand_env(d + "A", {A: "../etc"}, {guard_path: yes}).error_code to be "path_traversal"
@@ -128,7 +128,7 @@ test "environment expansion cannot reintroduce parent traversal into tilde paths
     expect S.expand_str("~/" + d + "A", {HOME: "/home/a", A: "\\../etc"}).error_code to be "path_traversal"
     expect S.expand_full("~/" + d + "A", {HOME: "/home/a", A: "\\..\\etc"}).error_code to be "path_traversal"
     expect S.expand_str("~/" + d + "A", {HOME: "/home/a", A: "safe\\..\\etc"}).error_code to be "path_traversal"
-    expect S.expand_env(d + "A", {A: "\\../etc"}) to be "\\../etc"
+    expect S.expand_env(d + "A", {A: "\\../etc"}, {guard_path: no}) to be "\\../etc"
 end
 test "aggregate environment character budget rejects alias amplification"
     import sys_shellexpand to S
@@ -165,7 +165,7 @@ test "aggregate environment character budget rejects alias amplification"
     end
     expect contains(sse_budget_message(listed), "characters in total") to be yes
 end
-test "unclosed brace runs stay linear and preserve trailing references"
+test "unclosed brace runs stay bounded and preserve trailing references"
     import sys_shellexpand to S
     set d to "$"
     set o to "{"
@@ -177,8 +177,16 @@ test "unclosed brace runs stay linear and preserve trailing references"
         set idx to idx + 1
     end
     set env to {A: "value"}
-    expect S.expand_env(unclosed + d + "A", env) to be unclosed + "value"
+    set started to time.now()
+    set expanded_unclosed to S.expand_env(unclosed + d + "A", env)
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect expanded_unclosed to be unclosed + "value"
+    expect elapsed < 5 to be yes
     expect S.expand_env(unclosed, env) to be unclosed
+    // An unclosed "${" leaves the remainder of the input literal in lenient
+    // mode, including later braced references, instead of rescanning them.
+    expect S.expand_env(d + o + "oops " + d + o + "A" + c, env) to be d + o + "oops " + d + o + "A" + c
     set strict_unclosed to S.expand_env(unclosed + d + "MISSING", env, "strict")
     expect strict_unclosed.ok to be no
     expect strict_unclosed.error_code to be "invalid_parameter_expansion"
@@ -192,7 +200,7 @@ test "unclosed brace runs stay linear and preserve trailing references"
     set e to S.expand_full(d + "A", {A: d + "B", B: "bee"}, {max_depth: 1})
     expect e to be d + "B"
 end
-test "large record and list environments resolve in constant lookup time"
+test "large record and list environments resolve through the prepared index"
     import sys_shellexpand to S
     set d to "$"
     set o to "{"
@@ -206,9 +214,13 @@ test "large record and list environments resolve in constant lookup time"
         set idx to idx + 1
     end
     set record_env to collections.namedtuple(names, values)
+    set started to time.now()
     expect S.expand_env(d + "V0/" + d + "V2999", record_env) to be "v0/v2999"
     expect S.expand_env(d + o + "V1500" + c, record_env) to be "v1500"
     expect S.lookup_var("V2500", record_env) to be "v2500"
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect elapsed < 5 to be yes
     set listed to []
     set idx to 0
     while idx < 3000
@@ -216,9 +228,13 @@ test "large record and list environments resolve in constant lookup time"
         set idx to idx + 1
     end
     set listed to push(listed, "K0=last")
+    set started to time.now()
     expect S.expand_env(d + "K0/" + d + "K2999", listed) to be "last/w2999"
     expect S.lookup_var("K2999", listed) to be "w2999"
     expect S.expand_env(d + "K3000", listed) to be d + "K3000"
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect elapsed < 5 to be yes
 end
 test "max_depth must be a whole number in range"
     import sys_shellexpand to S

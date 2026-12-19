@@ -70,6 +70,45 @@ test "strict and full reject unresolved shell-active syntax"
     expect S.expand_full("\\" + d + "(", env) to be d + "("
     expect S.expand_env(d + o + "A" + c, env, "strict") to be "ok"
 end
+test "strict and full reject line-continuation token smuggling"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    set env to {A: "ok"}
+    set dq_sub to S.expand_env("\"" + d + "\\\n(cmd)\"", env, "strict")
+    expect dq_sub.ok to be no
+    expect dq_sub.error_code to be "command_substitution"
+    expect dq_sub.position to be 1
+    set full_sub to S.expand_full("\"" + d + "\\\n(cmd)\"", env)
+    expect full_sub.ok to be no
+    expect full_sub.error_code to be "command_substitution"
+    expect full_sub.position to be 1
+    set plain_sub to S.expand_env(d + "\\\n(cmd)", env, "strict")
+    expect plain_sub.ok to be no
+    expect plain_sub.error_code to be "command_substitution"
+    expect plain_sub.position to be 0
+    set dq_brace to S.expand_env("\"" + d + "\\\n" + o + "BAD-NAME" + c + "\"", env, "strict")
+    expect dq_brace.ok to be no
+    expect dq_brace.error_code to be "invalid_parameter_expansion"
+    expect dq_brace.position to be 1
+    set plain_brace to S.expand_full(d + "\\\n" + o + "NOPE", env)
+    expect plain_brace.ok to be no
+    expect plain_brace.error_code to be "invalid_parameter_expansion"
+    set dq_tick to S.expand_env("\"" + d + "\\\n`cmd`\"", env, "strict")
+    expect dq_tick.ok to be no
+    expect dq_tick.error_code to be "command_substitution"
+    set tilde_sub to S.expand_tilde("~alice/" + d + "\\\n(cmd)", {alice: "/home/alice"}, "strict")
+    expect tilde_sub.ok to be no
+    expect tilde_sub.error_code to be "command_substitution"
+    expect tilde_sub.position to be 7
+    expect S.expand_env("\"" + d + "\\\n(cmd)\"", env) to be "\"" + d + "(cmd)\""
+    expect S.expand_env(d + "\\\n(cmd)", env) to be d + "(cmd)"
+    expect S.expand_env("\"a\\\nb\"", {}, "strict") to be "\"ab\""
+    // Even a continuation-separated escaped dollar stays literal, not a
+    // strict undefined reference.
+    expect S.expand_env("\\" + d + "\\\nA", env, "strict") to be d + "A"
+end
 test "environment keys are bounded and sanitized"
     import sys_shellexpand to S
     to sse_key_message(environment)
@@ -118,7 +157,7 @@ test "expand_str enforces traversal checks on final output regardless of tilde"
     expect S.expand_str("plain/../x", {}).error_code to be "path_traversal"
     expect S.expand_str(d + "A", {A: "docs"}) to be "docs"
     expect S.expand_str("safe/x", {}) to be "safe/x"
-    expect S.expand_env(d + "A", {A: "../etc"}) to be "../etc"
+    expect S.expand_env(d + "A", {A: "../etc"}, {guard_path: no}) to be "../etc"
     expect S.expand_full(d + "A", {A: "../etc"}).error_code to be "path_traversal"
     expect S.expand_full(d + "A", {A: "../etc"}, {guard_path: no}) to be "../etc"
 end

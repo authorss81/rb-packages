@@ -30,6 +30,7 @@ module sys_shellexpand
     constant SSE_MAX_BULK_KEY_CHARS to 256
     constant SSE_BULK_ENV_THRESHOLD to 1024
     constant SSE_MAX_ERROR_DETAIL_CHARS to 4096
+    constant SSE_MAX_OPTION_CHARS to 64
     constant SSE_NAME_START to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
     constant SSE_NAME_CONTINUE to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
     constant SSE_USER_START to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
@@ -45,7 +46,11 @@ module sys_shellexpand
     to _sse_fail(reason)
         set sse_fail_record to _sse_error("invalid_argument", reason, {})
         assert(no, "sys_shellexpand: " + sse_fail_record.message)
-        give back sse_fail_record
+        // Defense in depth: assertions can be disabled or stripped by a host.
+        // Indexing an empty list still raises a catchable runtime failure, so
+        // invalid arguments can never fail open and return a usable value.
+        set sse_fail_guard to []
+        give back sse_fail_guard[length(sse_fail_guard) + 1]
     end
 
     to _sse_require_text(value, label)
@@ -146,15 +151,23 @@ module sys_shellexpand
     to _sse_error(code, message, extra)
         set sse_err_name to _sse_truncate_detail(_sse_field_or(extra, "name", ""))
         set sse_err_user to _sse_truncate_detail(_sse_field_or(extra, "user", ""))
-        set sse_err_position to 0
+        // Errors that are not tied to a source offset report an explicitly
+        // unknown position rather than inventing offset 0, so consumers can
+        // distinguish "the first character" from "no meaningful location".
+        set sse_err_position to nothing
+        set sse_err_position_unknown to yes
         if is_record(extra) then
-            if "position" is in keys(extra) then
+            set sse_err_extra_keys to keys(extra)
+            if "position" is in sse_err_extra_keys then
                 set sse_err_position to collections.field(extra, "position")
+                set sse_err_position_unknown to no
+            end
+            if "position_unknown" is in sse_err_extra_keys then
+                set sse_err_position_unknown to collections.field(extra, "position_unknown")
             end
         end
         set sse_err_input to _sse_truncate_detail(_sse_field_or(extra, "input", ""))
         set sse_err_value to _sse_truncate_detail(_sse_field_or(extra, "value", ""))
-        set sse_err_position_unknown to _sse_field_or(extra, "position_unknown", no)
         set sse_err_provenance to _sse_truncate_detail(_sse_field_or(extra, "provenance", ""))
         set sse_err_partial to _sse_field_or(extra, "partial", no)
         set sse_err_unresolved to _sse_bounded_unresolved(_sse_field_or(extra, "unresolved", []))
@@ -175,6 +188,19 @@ module sys_shellexpand
                 input: sse_err_input}}
     end
 
+    to _sse_option_text(value, label, nontext_message)
+        if not is_text(value) then
+            _sse_fail(nontext_message)
+        end
+        if length(value) > SSE_MAX_OPTION_CHARS then
+            _sse_fail(label + " must be at most " + to_text(SSE_MAX_OPTION_CHARS) + " characters")
+        end
+        if _sse_has_unicode_controls(value) then
+            _sse_fail(label + " must not contain control characters")
+        end
+        give back text.lowercase(text.trim(value))
+    end
+
     to _sse_yes_no(value, label, fallback)
         if value is yes then
             give back yes
@@ -183,7 +209,7 @@ module sys_shellexpand
             give back no
         end
         if is_text(value) then
-            set sse_yn_text to text.lowercase(text.trim(value))
+            set sse_yn_text to _sse_option_text(value, label, label + " must be yes, no, true, or false")
             if sse_yn_text is "yes" or sse_yn_text is "true" then
                 give back yes
             end
@@ -240,7 +266,7 @@ module sys_shellexpand
             give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial)
         end
         if is_text(value) then
-            set sse_op_word to text.lowercase(text.trim(value))
+            set sse_op_word to _sse_option_text(value, "options", "options must be a record, text, yes/no, or nothing")
             if sse_op_word is "strict" or sse_op_word is "error" then
                 set sse_op_strict to yes
             else if sse_op_word is "full" then
@@ -252,7 +278,7 @@ module sys_shellexpand
             else if sse_op_word is "default" or sse_op_word is "lenient" or sse_op_word is "keep" then
                 set sse_op_strict to no
             else
-                _sse_fail("unknown expansion policy '" + value + "'")
+                _sse_fail("unknown expansion policy '" + _sse_truncate_detail(value) + "'")
             end
             give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial)
         end
@@ -263,7 +289,11 @@ module sys_shellexpand
         set sse_op_allowed to ["strict", "error_on_missing", "recursive", "full", "mode", "policy", "on_missing", "max_depth", "guard_path", "guard", "traversal", "on_partial", "report_partial"]
         for each sse_op_key in sse_op_keys
             if not (sse_op_key is in sse_op_allowed) then
-                _sse_fail("unknown option '" + to_text(sse_op_key) + "'")
+                set sse_op_key_text to _sse_truncate_detail(to_text(sse_op_key))
+                if is_text(sse_op_key) and _sse_has_unicode_controls(sse_op_key) then
+                    _sse_fail("unknown option name must not contain control characters")
+                end
+                _sse_fail("unknown option '" + sse_op_key_text + "'")
             end
         end
         if "strict" is in sse_op_keys then
@@ -295,24 +325,18 @@ module sys_shellexpand
         end
         if "on_partial" is in sse_op_keys then
             set sse_op_partial_raw to collections.field(value, "on_partial")
-            if not is_text(sse_op_partial_raw) then
-                _sse_fail("on_partial must be a recognized partial-expansion policy")
-            end
-            set sse_op_partial to text.lowercase(text.trim(sse_op_partial_raw))
+            set sse_op_partial to _sse_option_text(sse_op_partial_raw, "on_partial", "on_partial must be a recognized partial-expansion policy")
             if sse_op_partial is "keep" or sse_op_partial is "literal" or sse_op_partial is "default" then
                 set sse_op_on_partial to "keep"
             else if sse_op_partial is "error" or sse_op_partial is "strict" or sse_op_partial is "reject" then
                 set sse_op_on_partial to "error"
             else
-                _sse_fail("unknown on_partial policy '" + sse_op_partial_raw + "'")
+                _sse_fail("unknown on_partial policy '" + _sse_truncate_detail(sse_op_partial_raw) + "'")
             end
         end
         if "mode" is in sse_op_keys then
             set sse_op_mode_raw to collections.field(value, "mode")
-            if not is_text(sse_op_mode_raw) then
-                _sse_fail("mode must be a recognized policy name")
-            end
-            set sse_op_mode to text.lowercase(text.trim(sse_op_mode_raw))
+            set sse_op_mode to _sse_option_text(sse_op_mode_raw, "mode", "mode must be a recognized policy name")
             if sse_op_mode is "strict" or sse_op_mode is "error" then
                 set sse_op_strict to yes
             else if sse_op_mode is "full" then
@@ -324,35 +348,29 @@ module sys_shellexpand
             else if sse_op_mode is "lenient" or sse_op_mode is "keep" or sse_op_mode is "default" then
                 set sse_op_strict to no
             else
-                _sse_fail("unknown expansion mode '" + sse_op_mode_raw + "'")
+                _sse_fail("unknown expansion mode '" + _sse_truncate_detail(sse_op_mode_raw) + "'")
             end
         end
         if "policy" is in sse_op_keys then
             set sse_op_policy_raw to collections.field(value, "policy")
-            if not is_text(sse_op_policy_raw) then
-                _sse_fail("policy must be a recognized policy name")
-            end
-            set sse_op_policy to text.lowercase(text.trim(sse_op_policy_raw))
+            set sse_op_policy to _sse_option_text(sse_op_policy_raw, "policy", "policy must be a recognized policy name")
             if sse_op_policy is "strict" or sse_op_policy is "error" then
                 set sse_op_strict to yes
             else if sse_op_policy is "lenient" or sse_op_policy is "keep" or sse_op_policy is "default" then
                 set sse_op_strict to no
             else
-                _sse_fail("unknown expansion policy '" + sse_op_policy_raw + "'")
+                _sse_fail("unknown expansion policy '" + _sse_truncate_detail(sse_op_policy_raw) + "'")
             end
         end
         if "on_missing" is in sse_op_keys then
             set sse_op_missing_raw to collections.field(value, "on_missing")
-            if not is_text(sse_op_missing_raw) then
-                _sse_fail("on_missing must be a recognized missing-value policy")
-            end
-            set sse_op_missing to text.lowercase(text.trim(sse_op_missing_raw))
+            set sse_op_missing to _sse_option_text(sse_op_missing_raw, "on_missing", "on_missing must be a recognized missing-value policy")
             if sse_op_missing is "error" or sse_op_missing is "strict" then
                 set sse_op_strict to yes
             else if sse_op_missing is "keep" or sse_op_missing is "literal" or sse_op_missing is "default" then
                 set sse_op_strict to no
             else
-                _sse_fail("unknown on_missing policy '" + sse_op_missing_raw + "'")
+                _sse_fail("unknown on_missing policy '" + _sse_truncate_detail(sse_op_missing_raw) + "'")
             end
         end
         if "max_depth" is in sse_op_keys then
@@ -380,7 +398,9 @@ module sys_shellexpand
             if not _sse_is_finite_number(value) then
                 _sse_fail(label + " must be a finite number")
             end
-            give back to_text(value)
+            set sse_vt_text to to_text(value)
+            _sse_require_text(sse_vt_text, label)
+            give back sse_vt_text
         end
         if is_record(value) or is_list(value) then
             _sse_fail(label + " must be text or a number")
@@ -528,6 +548,10 @@ module sys_shellexpand
                     set sse_ve_fast_ok to no
                     break
                 end
+                if length(sse_ve_fast_raw) > SSE_MAX_TEXT then
+                    set sse_ve_fast_ok to no
+                    break
+                end
                 set sse_ve_fast_index to sse_ve_fast_index + 1
             end
             if sse_ve_fast_ok then
@@ -601,6 +625,25 @@ module sys_shellexpand
     end
 
     to _sse_prepared_lookup(container, name)
+        // The prepared wrapper keeps the already-validated source record, so a
+        // direct field lookup is O(1) instead of rescanning a parallel name
+        // list. The name-list scan remains only as a defensive fallback for a
+        // wrapper whose source is not a record.
+        set sse_pl_source to container.source
+        if is_record(sse_pl_source) then
+            set sse_pl_found to no
+            set sse_pl_raw to nothing
+            try
+                set sse_pl_raw to collections.field(sse_pl_source, name)
+                set sse_pl_found to yes
+            catch error of Runtime failure
+                set sse_pl_found to no
+            end
+            if sse_pl_found then
+                give back {found: yes, value: sse_pl_raw}
+            end
+            give back {found: no, value: nothing}
+        end
         set sse_pl_names to container.names
         set sse_pl_values to container.values
         set sse_pl_index to 0
@@ -717,10 +760,10 @@ module sys_shellexpand
                 give back {found: no, value: ""}
             end
             if is_text(sse_el_raw) then
-                give back {found: yes, value: sse_el_raw}
+                give back {found: yes, value: _sse_value_text(sse_el_raw, "environment value for '" + name + "'")}
             end
             if is_number(sse_el_raw) then
-                give back {found: yes, value: to_text(sse_el_raw)}
+                give back {found: yes, value: _sse_value_text(sse_el_raw, "environment value for '" + name + "'")}
             end
             give back {found: no, value: ""}
         end
@@ -732,7 +775,7 @@ module sys_shellexpand
             if not is_text(sse_el_hit.value) then
                 give back {found: no, value: ""}
             end
-            give back {found: yes, value: sse_el_hit.value}
+            give back {found: yes, value: _sse_value_text(sse_el_hit.value, "environment value for '" + name + "'")}
         end
         if name is in keys(environment) then
             set sse_el_raw to collections.field(environment, name)
@@ -785,11 +828,108 @@ module sys_shellexpand
         give back {found: no, value: ""}
     end
 
+    to _sse_is_drive_path(path)
+        set sse_idp_norm to regex.replace(text.replace(path, "\\", "/"), "/+", "/")
+        set sse_idp_segments to text.split(sse_idp_norm, "/")
+        for each sse_idp_segment in sse_idp_segments
+            if length(sse_idp_segment) >= 2 then
+                if text.slice(sse_idp_segment, 1, 1) is ":" and regex.is_match(text.slice(sse_idp_segment, 0, 1), "[A-Za-z]") then
+                    give back yes
+                end
+            end
+        end
+        give back no
+    end
+
+    to _sse_is_ads_path(path)
+        // Any colon inside a path segment is a Windows alternate data stream
+        // marker ("file:secret") or a drive reference, including forms such as
+        // "/home/a/file:secret" that the single-letter drive check misses.
+        set sse_ia_norm to regex.replace(text.replace(path, "\\", "/"), "/+", "/")
+        for each sse_ia_segment in text.split(sse_ia_norm, "/")
+            if text.index_of(sse_ia_segment, ":") is not nothing then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _sse_is_reserved_windows_name(path)
+        // Reject Windows reserved device names (CON, PRN, AUX, NUL, COM1-9,
+        // LPT1-9, CONIN$, CONOUT$, superscript COM/LPT variants), including
+        // case variants, trailing dots/spaces and "CON.txt" style names, in
+        // any path segment.
+        set sse_rn_norm to regex.replace(text.replace(path, "\\", "/"), "/+", "/")
+        set sse_rn_reserved to ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "conin$", "conout$", "com\u00B9", "com\u00B2", "com\u00B3", "lpt\u00B9", "lpt\u00B2", "lpt\u00B3"]
+        for each sse_rn_segment in text.split(sse_rn_norm, "/")
+            set sse_rn_trimmed to regex.replace(sse_rn_segment, "[ .]+$", "")
+            set sse_rn_name to text.lowercase(sse_rn_trimmed)
+            set sse_rn_dot to text.index_of(sse_rn_name, ".")
+            if sse_rn_dot is not nothing then
+                set sse_rn_name to text.slice(sse_rn_name, 0, sse_rn_dot)
+            end
+            if sse_rn_name is in sse_rn_reserved then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _sse_is_device_path(path)
+        if length(path) < 2 then
+            give back no
+        end
+        set sse_idv_norm to text.lowercase(text.replace(path, "\\", "/"))
+        set sse_idv_prefixes to ["/??/", "//./", "//?/", "/device/", "/device", "/global??/", "/global??", "/dosdevices/", "/dosdevices"]
+        for each sse_idv_prefix in sse_idv_prefixes
+            if sse_idv_norm is sse_idv_prefix or text.starts_with(sse_idv_norm, sse_idv_prefix) then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _sse_component_is_parent(segment)
+        set sse_cip_start to 0
+        if length(segment) >= 2 then
+            if text.slice(segment, 1, 1) is ":" and regex.is_match(text.slice(segment, 0, 1), "[A-Za-z]") then
+                set sse_cip_start to 2
+            end
+        end
+        set sse_cip_len to length(segment)
+        set sse_cip_trimmed to regex.replace(segment, "[ .]+$", "")
+        set sse_cip_end to length(sse_cip_trimmed)
+        set sse_cip_core_len to sse_cip_end - sse_cip_start
+        if sse_cip_core_len < 0 then
+            set sse_cip_core_len to 0
+        end
+        if sse_cip_core_len is 2 then
+            if text.slice(segment, sse_cip_start, 2) is ".." then
+                give back yes
+            end
+        end
+        if sse_cip_core_len is 0 then
+            if sse_cip_len - sse_cip_start >= 2 then
+                if text.slice(segment, sse_cip_start, 1) is "." then
+                    give back yes
+                end
+            end
+        end
+        give back no
+    end
+
     to _sse_has_parent_segment(path)
         if length(path) < 2 then
             give back no
         end
-        give back regex.is_match(path, "(^|[/\\\\])\\.\\.($|[/\\\\])")
+        set sse_hps_norm to regex.replace(text.replace(path, "\\", "/"), "/+", "/")
+        set sse_hps_segments to text.split(sse_hps_norm, "/")
+        for each sse_hps_segment in sse_hps_segments
+            if _sse_component_is_parent(sse_hps_segment) then
+                give back yes
+            end
+        end
+        give back no
     end
 
     to _sse_safe_username(user)
@@ -825,6 +965,28 @@ module sys_shellexpand
         give back no
     end
 
+    to _sse_path_guard_check(path, source, value_text)
+        if _sse_is_unc_path(path) then
+            give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, value: value_text})
+        end
+        if _sse_is_device_path(path) then
+            give back _sse_error("unsafe_home", "expanded path must not be a device path", {input: source, value: value_text})
+        end
+        if _sse_has_parent_segment(path) then
+            give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: value_text})
+        end
+        if _sse_is_ads_path(path) then
+            give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, value: value_text})
+        end
+        if _sse_is_reserved_windows_name(path) then
+            give back _sse_error("unsafe_home", "expanded path must not use a reserved Windows device name", {input: source, value: value_text})
+        end
+        if _sse_is_drive_path(path) then
+            give back _sse_error("unsafe_home", "expanded path must not use a drive prefix", {input: source, value: value_text})
+        end
+        give back nothing
+    end
+
     to _sse_safe_home(home, guard_path)
         if not is_text(home) then
             give back "home must be text"
@@ -847,6 +1009,18 @@ module sys_shellexpand
         if _sse_is_unc_path(home) then
             give back "home must not be a UNC path"
         end
+        if _sse_is_device_path(home) then
+            give back "home must not be a device path"
+        end
+        if _sse_is_ads_path(home) then
+            give back "home must not contain an alternate data stream"
+        end
+        if guard_path and _sse_is_reserved_windows_name(home) then
+            give back "home must not use a reserved Windows device name"
+        end
+        if _sse_is_drive_path(home) then
+            give back "home must not use a drive prefix"
+        end
         if not text.starts_with(home, "/") then
             give back "home must be an absolute path"
         end
@@ -867,11 +1041,10 @@ module sys_shellexpand
     end
 
     to _sse_trim_home(home)
-        set sse_th_length to length(home)
-        if sse_th_length <= 1 then
+        if length(home) <= 1 then
             give back home
         end
-        if text.slice(home, sse_th_length - 1, 1) is not "/" then
+        if not _sse_ends_with(home, "/") then
             give back home
         end
         set sse_th_trimmed to regex.replace(home, "/+$", "")
@@ -905,6 +1078,12 @@ module sys_shellexpand
             end
         end
         if not text.starts_with(source, "~") then
+            if options.guard_path then
+                set sse_et_plain_guard to _sse_path_guard_check(source, source, source)
+                if sse_et_plain_guard is not nothing then
+                    give back sse_et_plain_guard
+                end
+            end
             give back source
         end
         set sse_et_rest to text.slice(source, 1, length(source) - 1)
@@ -962,6 +1141,18 @@ module sys_shellexpand
         end
         if options.guard_path and _sse_has_parent_segment(sse_et_result) then
             give back _sse_error("path_traversal", "tilde expansion must not traverse to a parent directory", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
+        end
+        if options.guard_path and _sse_is_ads_path(sse_et_result) then
+            give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
+        end
+        if options.guard_path and _sse_is_reserved_windows_name(sse_et_result) is yes then
+            give back _sse_error("unsafe_home", "expanded path must not use a reserved Windows device name", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
+        end
+        if options.guard_path then
+            set sse_et_result_guard to _sse_path_guard_check(sse_et_result, source, sse_et_result)
+            if sse_et_result_guard is not nothing then
+                give back sse_et_result_guard
+            end
         end
         give back sse_et_result
     end
@@ -1029,10 +1220,89 @@ module sys_shellexpand
         give back nothing
     end
 
+    to _sse_strip_line_continuations(source)
+        set sse_slc_total to length(source)
+        set sse_slc_index to 0
+        set sse_slc_state to "plain"
+        set sse_slc_start to 0
+        set sse_slc_chunks to []
+        set sse_slc_removals to []
+        while sse_slc_index < sse_slc_total
+            set sse_slc_character to text.slice(source, sse_slc_index, 1)
+            if sse_slc_state is "single" then
+                if sse_slc_character is "'" then
+                    set sse_slc_state to "plain"
+                end
+                set sse_slc_index to sse_slc_index + 1
+                skip
+            end
+            if sse_slc_character is "\\" and sse_slc_index + 1 < sse_slc_total then
+                set sse_slc_next to text.slice(source, sse_slc_index + 1, 1)
+                if sse_slc_next is "\n" then
+                    if sse_slc_index > sse_slc_start then
+                        append("sse_slc_chunks", text.slice(source, sse_slc_start, sse_slc_index - sse_slc_start))
+                    end
+                    append("sse_slc_removals", sse_slc_index)
+                    set sse_slc_index to sse_slc_index + 2
+                    set sse_slc_start to sse_slc_index
+                    skip
+                end
+                set sse_slc_index to sse_slc_index + 2
+                skip
+            end
+            if sse_slc_character is "'" then
+                set sse_slc_state to "single"
+            else if sse_slc_character is "\"" then
+                if sse_slc_state is "double" then
+                    set sse_slc_state to "plain"
+                else
+                    set sse_slc_state to "double"
+                end
+            end
+            set sse_slc_index to sse_slc_index + 1
+        end
+        if sse_slc_start < sse_slc_total then
+            append("sse_slc_chunks", text.slice(source, sse_slc_start, sse_slc_total - sse_slc_start))
+        end
+        give back {text: text.join(sse_slc_chunks, ""), removals: sse_slc_removals}
+    end
+
+    to _sse_map_line_continuation_position(removals, position)
+        if not is_number(position) then
+            give back position
+        end
+        set sse_mlp_mapped to position
+        set sse_mlp_index to 0
+        for each sse_mlp_removal in removals
+            set sse_mlp_norm_start to sse_mlp_removal - sse_mlp_index * 2
+            if sse_mlp_norm_start <= position then
+                set sse_mlp_mapped to sse_mlp_mapped + 2
+            end
+            set sse_mlp_index to sse_mlp_index + 1
+        end
+        give back sse_mlp_mapped
+    end
+
     to _sse_shell_syntax_problem(source, options)
         if not (options.strict or options.full) then
             give back nothing
         end
+        set sse_ssp_stripped to _sse_strip_line_continuations(source)
+        set sse_ssp_error to _sse_shell_syntax_scan(sse_ssp_stripped.text, source)
+        if sse_ssp_error is nothing then
+            give back nothing
+        end
+        if is_record(sse_ssp_error) then
+            set sse_ssp_position to _sse_field_or(sse_ssp_error, "position", nothing)
+            if is_number(sse_ssp_position) then
+                set sse_ssp_mapped to _sse_map_line_continuation_position(sse_ssp_stripped.removals, sse_ssp_position)
+                give back _sse_error(_sse_field_or(sse_ssp_error, "code", "invalid_syntax"), _sse_field_or(sse_ssp_error, "message", ""), {name: _sse_field_or(sse_ssp_error, "name", ""), position: sse_ssp_mapped, input: source})
+            end
+        end
+        give back sse_ssp_error
+    end
+
+    to _sse_shell_syntax_scan(source, original)
         set sse_ss_total to length(source)
         set sse_ss_index to 0
         set sse_ss_state to "plain"
@@ -1057,22 +1327,22 @@ module sys_shellexpand
                     skip
                 end
                 if sse_ss_character is "`" then
-                    give back _sse_error("command_substitution", "backtick command substitution is not supported in strict or full mode", {position: sse_ss_index, input: source})
+                    give back _sse_error("command_substitution", "backtick command substitution is not supported in strict or full mode", {position: sse_ss_index, input: original})
                 end
                 if sse_ss_character is "$" and sse_ss_index + 1 < sse_ss_total then
                     set sse_ss_next to text.slice(source, sse_ss_index + 1, 1)
                     if sse_ss_next is "(" then
-                        give back _sse_error("command_substitution", "command substitution '$(' is not supported in strict or full mode", {position: sse_ss_index, input: source})
+                        give back _sse_error("command_substitution", "command substitution '$(' is not supported in strict or full mode", {position: sse_ss_index, input: original})
                     end
                     if sse_ss_next is "{" then
                         set sse_ss_after_brace to sse_ss_index + 2
                         set sse_ss_close to _sse_find_close_brace(source, sse_ss_after_brace)
                         if sse_ss_close is nothing then
-                            give back _sse_error("invalid_parameter_expansion", "unclosed parameter expansion in strict or full mode", {position: sse_ss_index, input: source})
+                            give back _sse_error("invalid_parameter_expansion", "unclosed parameter expansion in strict or full mode", {position: sse_ss_index, input: original})
                         end
                         set sse_ss_name to text.slice(source, sse_ss_after_brace, sse_ss_close - sse_ss_after_brace)
                         if not _sse_valid_name(sse_ss_name) then
-                            give back _sse_error("invalid_parameter_expansion", "invalid parameter expansion in strict or full mode", {position: sse_ss_index, name: sse_ss_name, input: source})
+                            give back _sse_error("invalid_parameter_expansion", "invalid parameter expansion in strict or full mode", {position: sse_ss_index, name: sse_ss_name, input: original})
                         end
                         set sse_ss_index to sse_ss_close + 1
                         skip
@@ -1100,7 +1370,7 @@ module sys_shellexpand
                 skip
             end
             if sse_ss_character is "`" then
-                give back _sse_error("command_substitution", "backtick command substitution is not supported in strict or full mode", {position: sse_ss_index, input: source})
+                give back _sse_error("command_substitution", "backtick command substitution is not supported in strict or full mode", {position: sse_ss_index, input: original})
             end
             if sse_ss_character is not "$" then
                 set sse_ss_index to sse_ss_index + 1
@@ -1112,7 +1382,7 @@ module sys_shellexpand
             end
             set sse_ss_next to text.slice(source, sse_ss_index + 1, 1)
             if sse_ss_next is "(" then
-                give back _sse_error("command_substitution", "command substitution '$(' is not supported in strict or full mode", {position: sse_ss_index, input: source})
+                give back _sse_error("command_substitution", "command substitution '$(' is not supported in strict or full mode", {position: sse_ss_index, input: original})
             end
             if sse_ss_next is "$" then
                 set sse_ss_index to sse_ss_index + 2
@@ -1126,11 +1396,11 @@ module sys_shellexpand
                 set sse_ss_after_brace to sse_ss_index + 2
                 set sse_ss_close to _sse_find_close_brace(source, sse_ss_after_brace)
                 if sse_ss_close is nothing then
-                    give back _sse_error("invalid_parameter_expansion", "unclosed parameter expansion in strict or full mode", {position: sse_ss_index, input: source})
+                    give back _sse_error("invalid_parameter_expansion", "unclosed parameter expansion in strict or full mode", {position: sse_ss_index, input: original})
                 end
                 set sse_ss_name to text.slice(source, sse_ss_after_brace, sse_ss_close - sse_ss_after_brace)
                 if not _sse_valid_name(sse_ss_name) then
-                    give back _sse_error("invalid_parameter_expansion", "invalid parameter expansion in strict or full mode", {position: sse_ss_index, name: sse_ss_name, input: source})
+                    give back _sse_error("invalid_parameter_expansion", "invalid parameter expansion in strict or full mode", {position: sse_ss_index, name: sse_ss_name, input: original})
                 end
                 set sse_ss_index to sse_ss_close + 1
                 skip
@@ -1222,6 +1492,12 @@ module sys_shellexpand
     end
 
     to _sse_expand_env_impl(source, environment, options)
+        if options.strict or options.full then
+            set sse_ee_syntax to _sse_shell_syntax_problem(source, options)
+            if sse_ee_syntax is not nothing then
+                give back sse_ee_syntax
+            end
+        end
         if text.index_of(source, "'") is nothing and text.index_of(source, "\"") is nothing and text.index_of(source, "\\") is nothing and text.index_of(source, "`") is nothing and text.index_of(source, "${") is nothing then
             give back _sse_expand_env_simple(source, environment, options)
         end
@@ -1293,7 +1569,12 @@ module sys_shellexpand
             end
             if sse_ee_character is "\\" then
                 if sse_ee_index + 1 < sse_ee_total then
-                    append("sse_ee_chunks", text.slice(source, sse_ee_index + 1, 1))
+                    set sse_ee_plain_next to text.slice(source, sse_ee_index + 1, 1)
+                    if sse_ee_plain_next is "\n" then
+                        set sse_ee_index to sse_ee_index + 2
+                        skip
+                    end
+                    append("sse_ee_chunks", sse_ee_plain_next)
                     set sse_ee_size to sse_ee_size + 1
                     set sse_ee_index to sse_ee_index + 2
                 else
@@ -1466,6 +1747,10 @@ module sys_shellexpand
                     skip
                 end
                 set sse_pr_next to text.slice(source, sse_pr_index + 1, 1)
+                if sse_pr_next is "\n" then
+                    set sse_pr_index to sse_pr_index + 2
+                    skip
+                end
                 if sse_pr_next is "$" then
                     append("sse_pr_chunks", SSE_SENT_DOLLAR)
                 else if sse_pr_next is "\\" then
@@ -1505,25 +1790,109 @@ module sys_shellexpand
         give back sse_rs_result
     end
 
+    to _sse_relocate_error(error, position, input_text, position_unknown, provenance)
+        set sse_re_code to _sse_field_or(error, "code", "undefined_variable")
+        set sse_re_message to _sse_field_or(error, "message", "")
+        give back _sse_error(sse_re_code, sse_re_message, {name: _sse_field_or(error, "name", ""), user: _sse_field_or(error, "user", ""), position: position, position_unknown: position_unknown, provenance: provenance, input: input_text, value: _sse_field_or(error, "value", ""), partial: _sse_field_or(error, "partial", no), unresolved: _sse_field_or(error, "unresolved", [])})
+    end
+
+    to _sse_relocate_tilde_error(error, source, expanded_text)
+        if not is_record(error) then
+            give back error
+        end
+        if _sse_field_or(error, "ok", yes) is not no then
+            give back error
+        end
+        set sse_rt_error_input to _sse_field_or(error, "input", "")
+        if not is_text(sse_rt_error_input) or sse_rt_error_input is not _sse_truncate_detail(expanded_text) then
+            give back error
+        end
+        set sse_rt_slash to text.index_of(source, "/")
+        set sse_rt_remainder_len to 0
+        if sse_rt_slash is not nothing then
+            set sse_rt_remainder_len to length(source) - sse_rt_slash
+        end
+        set sse_rt_prefix_len to length(source) - sse_rt_remainder_len
+        set sse_rt_base to length(expanded_text) - sse_rt_remainder_len
+        set sse_rt_position to _sse_field_or(error, "position", 0)
+        set sse_rt_unknown to _sse_field_or(error, "position_unknown", no)
+        set sse_rt_provenance to _sse_field_or(error, "provenance", "")
+        if is_number(sse_rt_position) and sse_rt_unknown is not yes then
+            if sse_rt_position >= sse_rt_base then
+                set sse_rt_mapped to sse_rt_prefix_len + (sse_rt_position - sse_rt_base)
+                give back _sse_relocate_error(error, sse_rt_mapped, source, no, sse_rt_provenance)
+            end
+            give back _sse_relocate_error(error, nothing, source, yes, "unknown")
+        end
+        give back _sse_relocate_error(error, sse_rt_position, source, sse_rt_unknown, sse_rt_provenance)
+    end
+
+    to _sse_relocate_remainder_error(error, source, offset)
+        if not is_record(error) then
+            give back error
+        end
+        if _sse_field_or(error, "ok", yes) is not no then
+            give back error
+        end
+        set sse_rr_position to _sse_field_or(error, "position", nothing)
+        set sse_rr_unknown to _sse_field_or(error, "position_unknown", yes)
+        if sse_rr_unknown is not yes and is_number(sse_rr_position) then
+            set sse_rr_position to sse_rr_position + offset
+        else
+            set sse_rr_position to nothing
+            set sse_rr_unknown to yes
+        end
+        give back _sse_relocate_error(error, sse_rr_position, source, sse_rr_unknown, _sse_field_or(error, "provenance", ""))
+    end
+
     to _sse_expand_once(source, environment, options, with_tilde)
-        set sse_eo_text to source
-        set sse_eo_tilde_applied to no
         if with_tilde and text.starts_with(source, "~") then
-            set sse_eo_tilde to _sse_expand_tilde_impl(source, environment, options)
-            if is_record(sse_eo_tilde) then
-                if sse_eo_tilde.ok is no then
-                    give back sse_eo_tilde
+            set sse_eo_slash to text.index_of(source, "/")
+            if sse_eo_slash is nothing then
+                set sse_eo_tilde to _sse_expand_tilde_impl(source, environment, options)
+                if is_record(sse_eo_tilde) then
+                    if sse_eo_tilde.ok is no then
+                        give back sse_eo_tilde
+                    end
+                end
+                if options.guard_path then
+                    set sse_eo_guard to _sse_path_guard_check(sse_eo_tilde, source, sse_eo_tilde)
+                    if sse_eo_guard is not nothing then
+                        give back sse_eo_guard
+                    end
+                end
+                give back sse_eo_tilde
+            end
+            set sse_eo_prefix to text.slice(source, 0, sse_eo_slash)
+            set sse_eo_remainder to text.slice(source, sse_eo_slash, length(source) - sse_eo_slash)
+            set sse_eo_home to _sse_expand_tilde_impl(sse_eo_prefix, environment, options)
+            if is_record(sse_eo_home) then
+                if sse_eo_home.ok is no then
+                    give back sse_eo_home
                 end
             end
-            set sse_eo_text to sse_eo_tilde
-            set sse_eo_tilde_applied to yes
+            set sse_eo_result to _sse_expand_env_impl(sse_eo_remainder, environment, options)
+            if is_record(sse_eo_result) then
+                if sse_eo_result.ok is no then
+                    give back _sse_relocate_remainder_error(sse_eo_result, source, sse_eo_slash)
+                end
+                give back sse_eo_result
+            end
+            set sse_eo_joined to _sse_join_home(sse_eo_home, sse_eo_result)
+            if options.guard_path then
+                set sse_eo_guard to _sse_path_guard_check(sse_eo_joined, source, sse_eo_joined)
+                if sse_eo_guard is not nothing then
+                    give back sse_eo_guard
+                end
+            end
+            give back sse_eo_joined
         end
-        set sse_eo_result to _sse_expand_env_impl(sse_eo_text, environment, options)
-        if is_record(sse_eo_result) then
-            give back sse_eo_result
-        end
-        if options.guard_path and sse_eo_tilde_applied and _sse_has_parent_segment(sse_eo_result) then
-            give back _sse_error("path_traversal", "expanded tilde path must not traverse to a parent directory", {input: source, value: sse_eo_result})
+        set sse_eo_result to _sse_expand_env_impl(source, environment, options)
+        if options.guard_path and is_text(sse_eo_result) then
+            set sse_eo_guard to _sse_path_guard_check(sse_eo_result, source, sse_eo_result)
+            if sse_eo_guard is not nothing then
+                give back sse_eo_guard
+            end
         end
         give back sse_eo_result
     end
@@ -1984,13 +2353,31 @@ module sys_shellexpand
         set sse_ewo_name to _sse_field_or(error, "name", "")
         set sse_ewo_partial to _sse_field_or(error, "partial", no)
         set sse_ewo_unresolved to _sse_field_or(error, "unresolved", [])
-        set sse_ewo_orig_position to _sse_field_or(error, "position", 0)
-        set sse_ewo_orig_unknown to _sse_field_or(error, "position_unknown", no)
-        if is_number(sse_ewo_orig_position) and sse_ewo_orig_unknown is not yes then
-            set sse_ewo_protected_source to _sse_protect(source)
-            set sse_ewo_error_input to _sse_field_or(error, "input", "")
-            if is_text(sse_ewo_error_input) and sse_ewo_error_input is _sse_truncate_detail(sse_ewo_protected_source) then
-                set sse_ewo_orig_position to _sse_unprotect_position(source, sse_ewo_orig_position)
+        set sse_ewo_orig_position to nothing
+        set sse_ewo_orig_unknown to yes
+        if is_record(error) then
+            set sse_ewo_error_keys to keys(error)
+            if "position" is in sse_ewo_error_keys then
+                set sse_ewo_orig_position to collections.field(error, "position")
+                set sse_ewo_orig_unknown to no
+            end
+            if "position_unknown" is in sse_ewo_error_keys then
+                set sse_ewo_orig_unknown to collections.field(error, "position_unknown")
+            end
+        end
+        set sse_ewo_protected_source to _sse_protect(source)
+        set sse_ewo_protected_input to _sse_truncate_detail(sse_ewo_protected_source)
+        set sse_ewo_raw_input to _sse_truncate_detail(source)
+        set sse_ewo_error_input to _sse_field_or(error, "input", "")
+        set sse_ewo_first_pass to no
+        if is_text(sse_ewo_error_input) then
+            if sse_ewo_error_input is sse_ewo_protected_input then
+                set sse_ewo_first_pass to yes
+                if is_number(sse_ewo_orig_position) and sse_ewo_orig_unknown is not yes then
+                    set sse_ewo_orig_position to _sse_unprotect_position(source, sse_ewo_orig_position)
+                end
+            else if sse_ewo_error_input is sse_ewo_raw_input then
+                set sse_ewo_first_pass to yes
             end
         end
         set sse_ewo_origin to {found: no, position: nothing, truncated: no}
@@ -2005,6 +2392,9 @@ module sys_shellexpand
             set sse_ewo_provenance to "truncated"
             give back _sse_error(sse_ewo_code, sse_ewo_message, {name: sse_ewo_name, user: _sse_field_or(error, "user", ""), position: nothing, position_unknown: yes, provenance: sse_ewo_provenance, input: source, value: _sse_field_or(error, "value", ""), partial: sse_ewo_partial, unresolved: sse_ewo_unresolved})
         end
+        if not sse_ewo_first_pass then
+            give back _sse_error(sse_ewo_code, sse_ewo_message, {name: sse_ewo_name, user: _sse_field_or(error, "user", ""), position: nothing, position_unknown: yes, provenance: sse_ewo_provenance, input: source, value: _sse_field_or(error, "value", ""), partial: sse_ewo_partial, unresolved: sse_ewo_unresolved})
+        end
         give back _sse_error(sse_ewo_code, sse_ewo_message, {name: sse_ewo_name, user: _sse_field_or(error, "user", ""), position: sse_ewo_orig_position, position_unknown: sse_ewo_orig_unknown, provenance: sse_ewo_provenance, input: source, value: _sse_field_or(error, "value", ""), partial: sse_ewo_partial, unresolved: sse_ewo_unresolved})
     end
 
@@ -2012,10 +2402,13 @@ module sys_shellexpand
         if not options.recursive then
             set sse_ei_single to _sse_expand_once(source, environment, options, with_tilde)
             if is_record(sse_ei_single) then
-                give back sse_ei_single
+                give back _sse_error_with_origin(sse_ei_single, source, environment, options)
             end
-            if options.guard_path and _sse_has_parent_segment(sse_ei_single) then
-                give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: sse_ei_single})
+            if options.guard_path then
+                set sse_ei_single_guard to _sse_path_guard_check(sse_ei_single, source, sse_ei_single)
+                if sse_ei_single_guard is not nothing then
+                    give back _sse_error_with_origin(sse_ei_single_guard, source, environment, options)
+                end
             end
             give back sse_ei_single
         end
@@ -2036,15 +2429,17 @@ module sys_shellexpand
                 end
             end
             if options.guard_path and is_text(sse_ei_next) then
-                if _sse_has_parent_segment(sse_ei_next) then
-                    give back _sse_error_with_origin(_sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: _sse_restore(sse_ei_next)}), source, environment, options)
+                set sse_ei_next_guard to _sse_path_guard_check(sse_ei_next, source, _sse_restore(sse_ei_next))
+                if sse_ei_next_guard is not nothing then
+                    give back _sse_error_with_origin(sse_ei_next_guard, source, environment, options)
                 end
             end
             set sse_ei_next to _sse_protect(sse_ei_next)
             if options.guard_path and is_text(sse_ei_next) then
                 set sse_ei_protected_text to _sse_restore(sse_ei_next)
-                if _sse_has_parent_segment(sse_ei_protected_text) then
-                    give back _sse_error_with_origin(_sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: sse_ei_protected_text}), source, environment, options)
+                set sse_ei_protected_guard to _sse_path_guard_check(sse_ei_protected_text, source, sse_ei_protected_text)
+                if sse_ei_protected_guard is not nothing then
+                    give back _sse_error_with_origin(sse_ei_protected_guard, source, environment, options)
                 end
             end
             if sse_ei_next is sse_ei_current then
@@ -2077,8 +2472,11 @@ module sys_shellexpand
             set sse_ei_pass to sse_ei_pass + 1
         end
         set sse_ei_output to _sse_restore(sse_ei_current)
-        if options.guard_path and _sse_has_parent_segment(sse_ei_output) then
-            give back _sse_error_with_origin(_sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: sse_ei_output}), source, environment, options)
+        if options.guard_path then
+            set sse_ei_output_guard to _sse_path_guard_check(sse_ei_output, source, sse_ei_output)
+            if sse_ei_output_guard is not nothing then
+                give back _sse_error_with_origin(sse_ei_output_guard, source, environment, options)
+            end
         end
         if sse_ei_pass >= options.max_depth and length(_sse_scan_references(sse_ei_current, 1).refs) > 0 then
             if options.strict then
@@ -2104,13 +2502,29 @@ module sys_shellexpand
         _sse_validate_environment(environment)
         set sse_pt_options to _sse_options(options, no, no, yes)
         set sse_pt_env to _sse_env_prepare(environment)
-        give back _sse_expand_tilde_impl(sse_pt_value, sse_pt_env, sse_pt_options)
+        set sse_pt_result to _sse_expand_tilde_impl(sse_pt_value, sse_pt_env, sse_pt_options)
+        if is_record(sse_pt_result) then
+            give back sse_pt_result
+        end
+        // Tilde-only expansion ignores environment references by default, but
+        // recursive/full options (and the partial-reporting policies that
+        // depend on a rescan) must be honored instead of silently ignored.
+        if sse_pt_options.recursive then
+            give back _sse_expand_iterative(sse_pt_result, sse_pt_env, sse_pt_options, no)
+        end
+        if sse_pt_options.guard_path then
+            set sse_pt_guard to _sse_path_guard_check(sse_pt_result, sse_pt_value, sse_pt_result)
+            if sse_pt_guard is not nothing then
+                give back sse_pt_guard
+            end
+        end
+        give back sse_pt_result
     end
 
     to expand_env(value, environment, options)
         set sse_pe_value to _sse_require_text(value, "value")
         _sse_validate_environment(environment)
-        set sse_pe_options to _sse_options(options, no, no, no)
+        set sse_pe_options to _sse_options(options, no, no, yes)
         set sse_pe_env to _sse_env_prepare(environment)
         give back _sse_expand_iterative(sse_pe_value, sse_pe_env, sse_pe_options, no)
     end
@@ -2132,8 +2546,11 @@ module sys_shellexpand
         if is_record(sse_ps_result) then
             give back sse_ps_result
         end
-        if sse_ps_options.guard_path and _sse_has_parent_segment(sse_ps_result) then
-            give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: sse_ps_value, value: sse_ps_result})
+        if sse_ps_options.guard_path then
+            set sse_ps_guard to _sse_path_guard_check(sse_ps_result, sse_ps_value, sse_ps_result)
+            if sse_ps_guard is not nothing then
+                give back _sse_error_with_origin(sse_ps_guard, sse_ps_value, sse_ps_env, sse_ps_options)
+            end
         end
         give back sse_ps_result
     end
@@ -2149,7 +2566,7 @@ module sys_shellexpand
             _sse_fail("name must be a valid environment variable name")
         end
         _sse_validate_environment(environment)
-        set sse_lv_options to _sse_options(options, no, no, no)
+        set sse_lv_options to _sse_options(options, no, no, yes)
         set sse_lv_env to _sse_env_prepare(environment)
         set sse_lv_entry to _sse_env_lookup(sse_lv_env, sse_lv_name)
         if sse_lv_entry.found then
@@ -2157,6 +2574,9 @@ module sys_shellexpand
                 give back _sse_expand_iterative(sse_lv_entry.value, sse_lv_env, sse_lv_options, no)
             end
             give back sse_lv_entry.value
+        end
+        if sse_lv_options.strict then
+            give back _sse_error("undefined_variable", "environment variable '" + sse_lv_name + "' is not defined", {name: sse_lv_name, input: sse_lv_name})
         end
         give back nothing
     end

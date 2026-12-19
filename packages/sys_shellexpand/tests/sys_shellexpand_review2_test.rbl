@@ -88,9 +88,11 @@ test "recursive errors preserve exact source positions for non-variable failures
     set overflow to S.expand_full(d + "A", {A: d + "B" + d + "B", B: big}, {max_depth: 2})
     expect overflow.ok to be no
     expect overflow.error_code to be "output_too_large"
-    expect overflow.position to be 0
-    expect overflow.index to be 0
-    expect overflow.position_unknown to be no
+    expect overflow.position to be nothing
+    expect overflow.index to be nothing
+    expect overflow.position_unknown to be yes
+    expect overflow.provenance to be "unknown"
+    expect overflow.input to be d + "A"
 end
 test "expand_tilde honors guard_path option"
     import sys_shellexpand to S

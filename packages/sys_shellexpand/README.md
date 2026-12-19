@@ -37,9 +37,15 @@ Expands a leading tilde only.
 | `~-` | `OLDPWD` |
 | `~user` | `"~user"`, `user`, `home_user`, `HOME_user`, `user:user`, or `users.user` / `homes.user` in the supplied map |
 
-Home values must be absolute and must not contain a `..` segment. User names must
-be single safe path components. A missing user returns a structured not-found
-record rather than raising or panicking:
+By default tilde expansion is the only expansion performed. When
+`recursive`/`full` is requested, the tilde-expanded result is then rescanned
+for environment references with the same bounded passes, cycle guard and
+`on_partial`/`report_partial` handling as `expand_str`; option records no
+longer silently ignore those fields.
+
+Home values must be absolute and must not contain a `..` segment. User names
+must be single safe path components. A missing user returns a structured
+not-found record rather than raising or panicking:
 
 ```redblue
 expect S.expand_tilde("~/docs", {HOME: "/home/a"}) to be "/home/a/docs"
@@ -61,6 +67,10 @@ expect S.expand_env(d + "NAME", {NAME: "red"}) to be "red"
 expect S.expand_env(d + "{NAME}", {NAME: "red"}) to be "red"
 expect S.expand_env(d + "MISSING", {}) to be d + "MISSING"
 ```
+
+Path safety is guarded by default (`guard_path: yes`) for every public
+expansion function, including `expand_env` and recursive `lookup_var`; pass
+`{guard_path: no}` for the legacy unguarded single-pass behavior.
 
 In strict mode a missing name returns a structured record:
 
@@ -101,11 +111,14 @@ expect S.expand_str(d + "A", {A: d + "B", B: "bee"}, "full") to be "bee"
 
 Returns the raw value as text, or `nothing` when the name is absent. It does not
 expand the returned value unless `recursive` is requested. `$NAME` and
-`${NAME}` spellings are accepted for convenience.
+`${NAME}` spellings are accepted for convenience. In strict mode a missing name
+returns the same `undefined_variable` structured error record as `expand_env`
+instead of `nothing`.
 
 ```redblue
 expect S.lookup_var("HOME", {HOME: "/home/a"}) to be "/home/a"
 expect S.lookup_var("MISSING", {}) to be nothing
+expect S.lookup_var("MISSING", {}, "strict").error_code to be "undefined_variable"
 ```
 
 ## Environment maps
@@ -113,8 +126,9 @@ expect S.lookup_var("MISSING", {}) to be nothing
 Records use field names as variable names. Numeric values are converted to text.
 Lists use `NAME=value` entries; the last duplicate wins. Malformed entries,
 invalid names and non-text list entries raise a catchable package-prefixed
-error. Record and list environments are indexed once per call for constant-time
-lookups.
+error. Record and list environments are validated and indexed once per call;
+lookups then use a direct prepared index (a record field access) rather than a
+linear scan over the entry list, giving O(1) lookup time after preparation.
 
 ## Structured errors
 
@@ -139,18 +153,25 @@ expanded result. Recursive strict errors normally report the resolved source
 `position` with `position_unknown: no` and `provenance: "resolved"`. If the
 provenance search exhausts its node, reference or character budget, the record
 sets `position` and `index` to `nothing`, `position_unknown: yes`, and
-`provenance: "truncated"` rather than inventing position `0`.
+`provenance: "truncated"` rather than inventing position `0`. Errors that are
+not tied to a source offset (for example `cyclic_variable`,
+`max_depth_exceeded`, `undefined_variable` from a positional-less lookup, and
+tilde metadata errors) also report `position`/`index` as `nothing` with
+`position_unknown: yes`; only a real offset 0 reports `position: 0` with
+`position_unknown: no`.
 
 ## Escaping and quoting
 
 Outside quotes, a backslash escapes the next character. `\$HOME` expands to the
 literal text `$HOME` without resolving it. Single-quoted and double-quoted spans
-are preserved literally and their dollar signs are not expanded. Inside double
-quotes a backslash escapes `$`, `` ` ``, `"`, `\` and newline (the usual shell
-rules): `"\$HOME"` becomes `"$HOME"`, `"\`cmd\`"` becomes `` "`cmd`" ``,
-`"a\"b"` becomes `"a"b"`, `"a\\b"` becomes `"a\b"`, and a backslash before any
-other character is kept. `$$` and positional references such as `$1` are left
-untouched; this package expands named environment variables only.
+are preserved literally and their dollar signs are not expanded by this package
+(documented behavior, not full POSIX double-quote expansion). Inside double
+quotes a backslash escapes `$`, `` ` ``, `"`, `\` and newline (the usual
+backslash rules): `"\$HOME"` becomes `"$HOME"`, `"\`cmd\`"` becomes
+`` "`cmd`" ``, `"a\"b"` becomes `"a"b"`, `"a\\b"` becomes `"a\b"`, and a
+backslash before any other character is kept. `$$` and positional references
+such as `$1` are left untouched; this package expands named environment
+variables only.
 
 ## Limits
 
@@ -162,7 +183,11 @@ untouched; this package expands named environment variables only.
 - Nested `users`/`USERS`/`homes`/`HOMES` records are retained as tilde user
   containers and kept separate from scalar variables, so a scalar `users` value
   remains usable as `$users`.
-- Unclosed `${` runs are scanned once, not rescanned per dollar sign.
+- Unclosed `${` runs are scanned once, not rescanned per dollar sign. In lenient
+  mode an unclosed `${` leaves that dollar and the remainder of the input
+  literal, including later braced references such as `${A}`, instead of
+  rescanning bytes that belong to the unclosed expansion; strict and full modes
+  return `invalid_parameter_expansion`.
 - Full expansion is capped at 8 passes by default; `max_depth` must be a whole
   number from 1 through 8. Strict mode fails with `max_depth_exceeded` when
   unresolved references remain after the pass budget; non-strict mode returns
@@ -171,6 +196,13 @@ untouched; this package expands named environment variables only.
   `..` segments in tilde homes, tilde remainders and environment values inserted
   into tilde paths are rejected with `path_traversal` (non-tilde environment
   expansion keeps backslashes literal).
+- With `guard_path: yes` (the default for all expansion functions), any colon in
+  a path segment is rejected as a Windows alternate data stream / drive marker
+  (`unsafe_home`), so `/home/a/file:secret` and `C:/x` cannot slip past the
+  guard; reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
+  `LPT1`-`LPT9`, including case variants, extensions and trailing dots/spaces)
+  are rejected the same way. `guard_path: no` disables these optional guards
+  while UNC/device paths and absolute-home checks remain enforced.
 - NUL input and the reserved private-use sentinel characters U+E000 through
   U+E004 are rejected with a catchable error so escape sentinels can never
   corrupt output.
@@ -199,6 +231,10 @@ tilde error names, unsafe `PWD`/`OLDPWD`, adjacent/empty/numeric variable
 forms, precise strict-mode positions, cycles, quoted and escaped values
 introduced by the environment, duplicate list entries, eager environment
 validation, and proof that expansion never reads the real process environment.
+The fifth-round review suite covers 100k-entry indexed lookup timing, alternate
+data streams and reserved Windows names, explicit unknown error positions,
+`expand_tilde` recursive/partial options, strict missing `lookup_var` records,
+aligned `guard_path` defaults and fail-closed argument validation.
 
 ## Attribution
 

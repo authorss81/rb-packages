@@ -230,28 +230,33 @@ test "non-finite numeric environment values are rejected"
     append("outcomes", sse_probe_nonfinite("inf"))
     append("outcomes", sse_probe_nonfinite("-inf"))
     expect length(outcomes) to be 3
-    set validated_kinds to []
-    set refused_kinds to []
-    for each outcome in outcomes
+    set raws to ["nan", "inf", "-inf"]
+    set validated_count to 0
+    set refused_count to 0
+    set outcome_index to 0
+    while outcome_index < length(outcomes)
+        set outcome to outcomes[outcome_index]
+        set raw to raws[outcome_index]
         if outcome.kind is "value" then
+            set validated_count to validated_count + 1
             expect contains(sse_num_message({A: outcome.value}), "finite number") to be yes
             expect contains(sse_num_message({users: {alice: outcome.value}}), "finite number") to be yes
-            append("validated_kinds", outcome.kind)
         else
+            set refused_count to refused_count + 1
             expect outcome.kind to be "runtime"
             expect length(outcome.message) > 0 to be yes
-            append("refused_kinds", outcome.kind)
+            set parsed_probe to sse_to_number_message(raw)
+            if parsed_probe.kind is "value" then
+                expect S._sse_is_finite_number(parsed_probe.value) to be no
+                expect contains(sse_num_message({A: parsed_probe.value}), "finite number") to be yes
+            else
+                expect parsed_probe.kind to be "runtime"
+                expect contains(parsed_probe.message, "finite number") to be yes
+            end
         end
+        set outcome_index to outcome_index + 1
     end
-    expect length(validated_kinds) + length(refused_kinds) to be 3
-    if length(validated_kinds) is 0 then
-        set nan_probe to sse_to_number_message("nan")
-        expect nan_probe.kind to be "runtime"
-        expect contains(nan_probe.message, "finite number") to be yes
-        set inf_probe to sse_to_number_message("inf")
-        expect inf_probe.kind to be "runtime"
-        expect contains(inf_probe.message, "finite number") to be yes
-    end
+    expect validated_count + refused_count to be 3
     expect S.expand_env(d + "A", {A: 42}) to be "42"
     expect S.expand_env(d + "A", {A: -3.5}) to be "-3.5"
 end
