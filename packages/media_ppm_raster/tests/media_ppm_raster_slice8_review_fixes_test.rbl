@@ -150,20 +150,25 @@ end
 
 test "slice8: module imports are usable and not shadowed by caller local names"
     import media_ppm_raster to M
-    set math_local to "shadow"
-    set text_local to "shadow"
-    set uuid_local to "shadow"
     M.clear_buffers()
+    set math to "shadow"
+    set text to "shadow"
+    set uuid to "shadow"
     set buf to M.new_buffer(2, 1, [10, 20, 30])
     set buf2 to M.set_pixel(buf, 1, 0, "#ff0000")
     set p0 to M.get_pixel(buf2, 0, 0)
     set p1 to M.get_pixel(buf2, 1, 0)
+    expect math to be "shadow"
+    expect text to be "shadow"
+    expect uuid to be "shadow"
     expect p0.r to be 10
     expect p1.r to be 255
     expect p1.g to be 0
     set ppm to M.to_ppm(buf2)
-    expect text.contains(ppm, "P3") to be yes
-    expect text.contains(ppm, "255 0 0") to be yes
+    // Use builtins (not the shadowed text name) to verify the module used its
+    // own imported math/text/uuid modules internally.
+    expect starts_with(ppm, "P3\n2 1\n255\n") to be yes
+    expect ends_with(ppm, "255 0 0\n") to be yes
     M.clear_buffers()
 end
 

@@ -16,9 +16,11 @@ test "adversarial: _mpr_save rejects forged handles and tampered records"
     expect M.get_pixel(canvas, 0, 0).r to be 1
     set injected to []
     append("injected", canvas)
+    expect length(injected) to be 1
+    expect injected[0].handle is canvas.handle to be yes
     set rejected to no
     try
-        M._mpr_save(forged)
+        M._mpr_save(injected)
     catch error of Runtime
         set rejected to yes
     end
