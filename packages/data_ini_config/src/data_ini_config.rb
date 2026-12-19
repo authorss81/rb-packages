@@ -87,9 +87,6 @@ module data_ini_config
             give back bo_fallback
         end
         set bo_value to collections.field(bo_options, bo_key)
-        if bo_value is nothing then
-            give back bo_fallback
-        end
         give back _ini_coerce_bool(bo_value, "option '" + bo_key + "'")
     end
     to _ini_truthy(tr_value)

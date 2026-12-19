@@ -101,8 +101,8 @@ input config.
 Boolean options (`strict`, `case_sensitive`, `allow_no_value`, `strip_quotes`)
 accept `yes`/`no`, finite numbers `1`/`0`, and case-insensitive text `true`,
 `false`, `yes`, `no`, `on`, `off`, `1`, `0`, or empty text `""`. Other values
-(including other numbers, lists, records, or unknown text) are rejected rather
-than coerced by generic truthiness.
+(including explicit `nothing`, other numbers, lists, records, or unknown text)
+are rejected rather than coerced by generic truthiness.
 
 ```redblue
 set config to I.parse_ini("color = #ff0000\n", {inline_comment_prefixes: [";"]})
