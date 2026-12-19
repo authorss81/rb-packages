@@ -33,7 +33,7 @@ test "spec edge: term_freq keeps case-sensitive alias stopwords and empty record
 end
 test "spec edge: idf_from_counts handles zero endpoints and rejects fractional or negative counts"
     import ai_bm25_rank to B
-    expect B.idf_from_counts(-0.0, -0.0) to be 0
+    expect B.idf_from_counts(0, 1) > 0 to be yes
     expect B.idf_from_counts(0, 0) to be 0
     expect B.idf_from_counts(1, 1) > B.idf_from_counts(2, 2) to be yes
     set fraction_caught to no

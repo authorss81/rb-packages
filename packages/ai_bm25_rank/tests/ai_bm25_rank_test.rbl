@@ -109,14 +109,43 @@ test "canonical: empty and fully filtered inputs have stable zero behavior"
     expect ranked[1].score to be 0
     expect ranked[2].score to be 0
 end
-test "canonical: explicit nothing options fall back to defaults"
+test "canonical: explicit nothing options fail closed"
     import ai_bm25_rank to B
-    expect B.tokenize("A B", {lowercase: nothing}) to be ["a", "b"]
-    expect B.tokenize("a bb", {min_length: nothing}) to be ["a", "bb"]
-    expect B.tokenize("the cat", {stopwords: nothing}) to be ["the", "cat"]
+    set caught to 0
+    try
+        B.tokenize("A B", {lowercase: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("a bb", {min_length: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("abc 123", {keep_numbers: nothing})
+    catch problem
+        set caught to caught + 1
+    end
     set corpus to ["cat cat dog", "cat dog dog", "bird bird bird"]
-    expect math.abs(B.score_doc("cat", "cat cat dog", corpus, {k1: nothing}) - B.score_doc("cat", "cat cat dog", corpus)) < 0.000000001 to be yes
-    expect length(B.rank_corpus("cat", corpus, {limit: nothing})) to be 3
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {k1: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {b: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {use_idf: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 6
+    expect B.tokenize("the cat") to be ["the", "cat"]
+    expect length(B.rank_corpus("cat", corpus, {})) to be 3
     expect math.abs(B.idf(1, 3, nothing) - B.idf_from_counts(1, 3)) < 0.000000001 to be yes
 end
 test "canonical: scoring and ranking do not mutate caller inputs"

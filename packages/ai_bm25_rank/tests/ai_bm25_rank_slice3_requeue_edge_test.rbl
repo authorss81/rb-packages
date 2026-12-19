@@ -154,5 +154,5 @@ test "requeue: rank_documents and rank validate limits on empty corpora"
     expect alias_caught to be yes
     expect rank_caught to be yes
     expect B.rank_documents("cat", [], {limit: 0}) to be []
-    expect B.rank("cat", ["dog", "cat"], {limit: nothing, topk: 1}) to be B.rank("cat", ["dog", "cat"], {limit: 1})
+    expect B.rank("cat", ["dog", "cat"], {topk: 1}) to be B.rank("cat", ["dog", "cat"], {limit: 1})
 end

@@ -1,7 +1,7 @@
 // Slice 3 gap hardening: remaining edge and failure paths that were not
 // exercised by the existing suites. Every public entry point (canonical names
 // and aliases) gets at least one additional malformed-input or boundary case.
-test "gaps: tokenize trims list and stopword tokens before the length cap"
+test "gaps: tokenize guards list and stopword tokens before trimming"
     import ai_bm25_rank to B
     set chunk to "x"
     while length(chunk) < 4097
@@ -10,9 +10,20 @@ test "gaps: tokenize trims list and stopword tokens before the length cap"
     set exact to text.slice(chunk, 0, 4096)
     set padded to "  " + exact + "  "
     expect length(padded) to be 4100
-    expect B.tokenize([padded]) to be [exact]
+    set padded_caught to 0
+    try
+        B.tokenize([padded])
+    catch problem
+        set padded_caught to padded_caught + 1
+    end
+    try
+        B.tokenize("  " + exact + " keep", {stopwords: [padded]})
+    catch problem
+        set padded_caught to padded_caught + 1
+    end
+    expect padded_caught to be 2
+    expect B.tokenize([exact]) to be [exact]
     expect B.tokenize(exact + " keep") to be [exact, "keep"]
-    expect B.tokenize("  " + exact + " keep", {stopwords: [padded]}) to be ["keep"]
     set longer to text.slice(chunk, 0, 4097)
     set caught to no
     try
@@ -148,7 +159,14 @@ test "gaps: score_doc enforces query and document token caps"
     end
     expect bad_member_caught to be yes
     set exact to text.slice(chunk, 0, 4096)
-    expect B.score_doc("cat", ["  " + exact + "  ", "cat"], ["cat"]) > 0 to be yes
+    set padded_caught to no
+    try
+        B.score_doc("cat", ["  " + exact + "  ", "cat"], ["cat"])
+    catch problem
+        set padded_caught to yes
+    end
+    expect padded_caught to be yes
+    expect B.score_doc("cat", [exact, "cat"], ["cat"]) > 0 to be yes
 end
 test "gaps: rank_corpus rejects nested bad tokens and boolean limits"
     import ai_bm25_rank to B
@@ -178,7 +196,14 @@ test "gaps: rank_corpus rejects nested bad tokens and boolean limits"
         set chunk to chunk + chunk
     end
     set exact to text.slice(chunk, 0, 4096)
-    set ranked to B.rank_corpus("cat", [["  " + exact + "  ", "cat"]])
+    set padded_caught to no
+    try
+        B.rank_corpus("cat", [["  " + exact + "  ", "cat"]])
+    catch problem
+        set padded_caught to yes
+    end
+    expect padded_caught to be yes
+    set ranked to B.rank_corpus("cat", [[exact, "cat"]])
     expect length(ranked) to be 1
     expect ranked[0].score > 0 to be yes
     expect B.rank_corpus("cat", ["cat"], {limit: 0}) to be []

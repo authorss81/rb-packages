@@ -52,5 +52,5 @@ test "extra: canonical stopwords option wins over its alias"
     import ai_bm25_rank to B
     expect B.tokenize("The CAT", {stopwords: "THE,cat"}) to be []
     expect B.tokenize("The CAT", {stopwords: ["the"], stop_words: ["cat"]}) to be ["cat"]
-    expect B.tokenize("The CAT", {stopwords: nothing, stop_words: ["the"]}) to be ["cat"]
+    expect B.tokenize("The CAT", {stop_words: ["the"]}) to be ["cat"]
 end

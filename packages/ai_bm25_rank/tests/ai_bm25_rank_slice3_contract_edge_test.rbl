@@ -90,7 +90,7 @@ end
 test "contract edge: numeric and keyword stopwords compose with aliases"
     import ai_bm25_rank to B
     expect B.tokenize("1 if 2 to 3 keys", {stopwords: "1,if,2", stop: ["to"]}) to be ["to", "3", "keys"]
-    expect B.tokenize("1 if 2 to 3 keys", {stopwords: nothing, stop_words: ["1", "to", "keys"]}) to be ["if", "2", "3"]
+    expect B.tokenize("1 if 2 to 3 keys", {stop_words: ["1", "to", "keys"]}) to be ["if", "2", "3"]
     set counts to B.term_freq("1 1 2 if to", {stopwords: ["1", "if", "to"], keep_numbers: yes})
     expect keys(counts) to be ["2"]
 end

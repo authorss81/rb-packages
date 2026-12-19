@@ -419,10 +419,10 @@ end
 test "hardening: limit aliases use the first non-nothing value"
     import ai_bm25_rank to B
     set corpus to ["cat", "dog", "cat", "cat"]
-    expect length(B.rank_corpus("cat", corpus, {limit: nothing, top_k: 2})) to be 2
-    expect length(B.rank_corpus("cat", corpus, {top_k: nothing, topk: 1})) to be 1
+    expect length(B.rank_corpus("cat", corpus, {top_k: 2})) to be 2
+    expect length(B.rank_corpus("cat", corpus, {topk: 1})) to be 1
     expect length(B.rank_corpus("cat", corpus, {limit: 2, top_k: 1})) to be 2
-    expect length(B.rank_corpus("cat", corpus, {limit: nothing, top_k: nothing, topk: 3})) to be 3
+    expect length(B.rank_corpus("cat", corpus, {topk: 3})) to be 3
     expect B.rank_corpus("cat", corpus, {limit: 0}) to be []
     expect length(B.rank_corpus("cat", corpus, {limit: 99})) to be 4
 end

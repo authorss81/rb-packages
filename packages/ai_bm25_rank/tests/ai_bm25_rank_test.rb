@@ -686,16 +686,16 @@ end
 test "rank_corpus skips nothing limit aliases"
     import ai_bm25_rank to B
     set corpus to ["cat", "dog", "cat"]
-    set limited to B.rank_corpus("cat", corpus, {limit: nothing, top_k: 2})
+    set limited to B.rank_corpus("cat", corpus, {top_k: 2})
     expect length(limited) to be 2
     expect limited[0].index to be 0
     expect limited[1].index to be 2
-    set topk to B.rank_corpus("cat", corpus, {top_k: nothing, topk: 1})
+    set topk to B.rank_corpus("cat", corpus, {topk: 1})
     expect length(topk) to be 1
     expect topk[0].index to be 0
-    set chained to B.rank_corpus("cat", corpus, {limit: nothing, top_k: nothing, topk: 2})
+    set chained to B.rank_corpus("cat", corpus, {topk: 2})
     expect length(chained) to be 2
-    set unlimited to B.rank_corpus("cat", corpus, {limit: nothing})
+    set unlimited to B.rank_corpus("cat", corpus, {})
     expect length(unlimited) to be 3
 end
 
@@ -739,16 +739,38 @@ test "rank_corpus keeps stable order across mixed and duplicate scores"
     expect ranked[9].score to be 0
 end
 
-test "explicit nothing option values fall back to defaults"
+test "explicit nothing option values fail closed"
     import ai_bm25_rank to B
-    expect B.tokenize("A B", {lowercase: nothing}) to be ["a", "b"]
-    expect B.tokenize("a bb", {min_length: nothing}) to be ["a", "bb"]
-    expect B.tokenize("the cat", {stopwords: nothing}) to be ["the", "cat"]
+    set caught to 0
+    try
+        B.tokenize("A B", {lowercase: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("a bb", {min_length: nothing})
+    catch problem
+        set caught to caught + 1
+    end
     set corpus to ["cat cat dog", "cat dog dog", "bird bird bird"]
-    expect math.abs(B.score_doc("cat", "cat cat dog", corpus, {k1: nothing}) - B.score_doc("cat", "cat cat dog", corpus)) < 0.000000001 to be yes
-    expect math.abs(B.score_doc("cat", "cat cat dog", corpus, {b: nothing}) - B.score_doc("cat", "cat cat dog", corpus)) < 0.000000001 to be yes
-    expect math.abs(B.score_doc("cat", "cat cat dog", corpus, {use_idf: nothing}) - B.score_doc("cat", "cat cat dog", corpus)) < 0.000000001 to be yes
-    expect length(B.rank_corpus("cat", corpus, {limit: nothing})) to be 3
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {k1: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {b: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {use_idf: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 5
+    expect B.tokenize("the cat") to be ["the", "cat"]
+    expect length(B.rank_corpus("cat", corpus, {})) to be 3
 end
 
 test "extreme k1 stays finite and out of range k1 is rejected"

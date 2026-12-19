@@ -15,18 +15,32 @@ test "hardening2: canonical options beat aliases at zero and no values"
     set expected_b to B.score_doc("cat", "cat cat dog", corpus, {b: 0})
     expect math.abs(canonical_b - expected_b) < 0.000000001 to be yes
 end
-test "hardening2: nothing canonical values fall through to aliases and defaults"
+test "hardening2: nothing canonical values fail closed instead of falling through"
     import ai_bm25_rank to B
-    expect B.tokenize("A B", {lowercase: nothing, lower: no}) to be ["A", "B"]
-    expect B.tokenize("abc 123", {keep_numbers: nothing, keep_numeric: no}) to be ["abc"]
+    set caught to 0
+    try
+        B.tokenize("A B", {lowercase: nothing, lower: no})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("abc 123", {keep_numbers: nothing, keep_numeric: no})
+    catch problem
+        set caught to caught + 1
+    end
     set corpus to ["cat cat dog", "cat dog dog", "bird bird bird"]
-    expect length(B.rank_corpus("cat", corpus, {limit: nothing, top_k: 2})) to be 2
-    set alias_idf to B.score_doc("cat", "cat cat dog", corpus, {use_idf: nothing, idf: no})
-    set expected_idf to B.score_doc("cat", "cat cat dog", corpus, {use_idf: no})
-    expect math.abs(alias_idf - expected_idf) < 0.000000001 to be yes
-    set alias_b to B.score_doc("cat", "cat cat dog", corpus, {b: nothing, b_param: 0})
-    set expected_b to B.score_doc("cat", "cat cat dog", corpus, {b: 0})
-    expect math.abs(alias_b - expected_b) < 0.000000001 to be yes
+    expect length(B.rank_corpus("cat", corpus, {top_k: 2})) to be 2
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {use_idf: nothing, idf: no})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {b: nothing, b_param: 0})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 4
 end
 test "hardening2: empty query ranks every document at zero and honors limit"
     import ai_bm25_rank to B
@@ -75,6 +89,6 @@ end
 test "hardening2: canonical stopwords text wins over its aliases"
     import ai_bm25_rank to B
     expect B.tokenize("The Cat And Dog", {stopwords: "the,cat", stop_words: ["and"]}) to be ["and", "dog"]
-    expect B.tokenize("The Cat And Dog", {stopwords: nothing, stop_words: ["the", "cat"]}) to be ["and", "dog"]
+    expect B.tokenize("The Cat And Dog", {stop_words: ["the", "cat"]}) to be ["and", "dog"]
     expect B.tokenize("The Cat And Dog", {stopwords: ["the"], stop: ["cat", "and"]}) to be ["cat", "and", "dog"]
 end

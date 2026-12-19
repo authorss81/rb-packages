@@ -26,7 +26,9 @@ Splits text into lowercase lexical terms on any run of characters that are not
 Unicode letters, numbers, or combining marks. Combining marks stay attached to
 their base letters, so decomposed accents and Indic vowel signs are preserved;
 tokens made only of combining marks are discarded. A list of already-tokenized
-terms is also accepted. Empty and punctuation-only inputs return an empty list.
+terms is also accepted; each entry is trimmed and treated as one atomic token,
+preserving punctuation such as `snake_case`. Empty and
+punctuation-only inputs return an empty list.
 
 ```redblue
 expect B.tokenize("The quick, brown FOX!") to be ["the", "quick", "brown", "fox"]
@@ -125,8 +127,9 @@ expect length(top) to be 1
 ```
 
 `score_doc` and `rank_corpus` accept the same `k1`, `b`, `use_idf`, and
-tokenization options. Explicit `nothing` option values are treated as omitted
-and fall back to their defaults. For convenience, `tokenise`,
+tokenization options. Explicit `nothing` values for any option (including
+`stopwords`, `limit`, and their aliases) are rejected instead of silently
+falling back to defaults. For convenience, `tokenise`,
 `term_frequencies`, `inverse_document_frequency`, `score_document`,
 `bm25_score`, `rank_documents`, and `rank` are aliases.
 
@@ -141,7 +144,7 @@ The following conditions raise a catchable Redblue runtime error:
 - `b` outside the range `0` to `1`
 - a non-`yes`/`no` `use_idf`, `lowercase`, or `keep_numbers`
 - a negative or fractional `min_length` or `limit`
-- a malformed stopword list
+- a boolean or `nothing` value for any option, or a malformed stopword list
 - `document_frequency` greater than `document_count`, or negative counts
 - `document_frequency` or `document_count` above `9007199254740992`
 - input that exceeds the resource limits below
@@ -165,14 +168,19 @@ resource exhaustion:
 
 - Term frequencies are counted with a deterministic sort-and-group pass, so a
   document with many repeated or distinct terms stays near `O(n log n)`.
+- All character limits and `min_length` are measured in Unicode characters
+  (code points), not UTF-8 bytes, so multibyte scripts and emoji count the same
+  as ASCII characters. Raw token length is guarded before trimming and
+  lowercasing, and guarded again after lowercasing because case folding can
+  expand a token.
 - Unicode combining marks (`\pM`) are part of tokens rather than separators, so
   decomposed accents such as `cafe` plus a combining acute stay intact and
   Devanagari syllables are not split at vowel signs. Orphan mark-only runs are
   dropped. Input is not NFC/NFD normalized, so composed and decomposed spellings
   remain distinct terms.
 - Stopwords are parsed, trimmed, lowercased, validated, and deduplicated once
-  per public call. Membership uses a record-backed set instead of rescanning
-  the stopword list for every token or re-parsing it for every document.
+  per public call. Membership uses a keyed map instead of
+  untrusted record field names, resecanned tokens, or per-document re-parsing.
 - Corpus raw tokens and characters are budgeted before token filtering and
   regex splitting, so oversized or stopword-only corpora fail fast instead of
   exhausting the VM step budget.
@@ -183,7 +191,10 @@ resource exhaustion:
 - IDF counts are capped at `9007199254740992` (`2^53`) and evaluated as a
   difference of logarithms, so large whole counts cannot overflow to infinity.
 - Deterministic output order is preserved: `term_freq` keeps first-appearance
-  order and `rank_corpus` keeps corpus order for tied scores.
+  order and `rank_corpus` orders results by an explicit `(score, index)` key so
+  tied scores always keep corpus order. Scores are verified finite and ranking
+  progress is checked; returned documents are copied so callers cannot mutate
+  the input corpus through ranking results.
 
 To keep every call inside the Redblue VM step budget, the following limits raise
 a catchable package error before expensive work starts:
@@ -232,13 +243,17 @@ rb test tests/ai_bm25_rank_slice3_hardening_extra_test.rbl
 rb test tests/ai_bm25_rank_slice3_alias_edge_test.rbl
 rb test tests/ai_bm25_rank_slice3_contract_edge_test.rbl
 rb test tests/ai_bm25_rank_slice3_requeue_edge_test.rbl
+rb test tests/ai_bm25_rank_slice3_per_function_edge_test.rbl
 rb test tests/ai_bm25_rank_slice3_function_edge_test.rbl
 rb test tests/ai_bm25_rank_slice3_gaps_test.rbl
 rb test tests/ai_bm25_rank_slice3_final_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice3_new_edge_test.rbl
 rb test tests/ai_bm25_rank_slice4_adversarial_test.rbl
 rb test tests/ai_bm25_rank_slice3_resume_edge_test.rbl
 rb test tests/ai_bm25_rank_slice3_spec_edge_test.rbl
 rb test tests/ai_bm25_rank_stress_test.rbl
+rb test tests/ai_bm25_rank_slice5_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice6_failclosed_test.rbl
 ```
 
 ## Attribution

@@ -115,9 +115,19 @@ end
 test "edge: canonical option names take precedence over aliases"
     import ai_bm25_rank to B
     expect B.tokenize("a bb", {min_length: 2, min_len: 1}) to be ["bb"]
-    expect B.tokenize("a bb", {min_length: nothing, min_len: 2}) to be ["bb"]
     expect B.tokenize("A B", {lowercase: no, lower: yes}) to be ["A", "B"]
-    expect B.tokenize("A B", {lowercase: nothing, lower: no}) to be ["A", "B"]
+    set caught to 0
+    try
+        B.tokenize("a bb", {min_length: nothing, min_len: 2})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("A B", {lowercase: nothing, lower: no})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 2
 end
 test "edge: reserved-looking stopwords are matched as plain terms"
     import ai_bm25_rank to B
