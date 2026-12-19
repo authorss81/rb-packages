@@ -148,7 +148,9 @@ test "lacing_segments tracks 255 continuation values"
     expect info.segment_count to be 3
     expect info.body_length to be 520
     expect info.has_continuation to be yes
-    expect info.continued to be yes
+    expect info.lacing_has_255 to be yes
+    expect info.continued to be no
+    expect info.header_continued to be no
     expect info.cont_count to be 2
     expect info.continued_segments to be [0, 1]
     expect info.packet_count to be 1
@@ -294,6 +296,34 @@ test "build_page rejects inconsistent lacing and invalid fields"
         set caught to yes
     end
     expect caught to be yes
+end
+test "byte lists reject decimal values and canonicalize integral numbers into copies"
+    import media_ogg_page to P
+    set decimal_byte to decimal.from_text("1")
+    for each bad in [[decimal_byte], [1, decimal.from_text("2")], [1.5], ["1"], [yes], [-1], [256]]
+        set caught to no
+        try
+            P.compute_crc32(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+        set caught to no
+        try
+            P.build_page({body: bad, segments: []})
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set body to [1.0, 2.0, 3.0]
+    set converted to P._mop_try_bytes(body)
+    expect converted.ok to be yes
+    expect converted.data to be [1, 2, 3]
+    append("body", 99)
+    expect converted.data to be [1, 2, 3]
+    set canonical to P.build_page({body: [1, 2, 3], segments: [3]})
+    expect P.build_page({body: [1.0, 2.0, 3.0], segments: [3.0]}) to be canonical
 end
 test "segment tables and built pages cannot exceed 255 lacing values"
     import media_ogg_page to P

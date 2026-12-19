@@ -309,7 +309,7 @@ test "text input with NUL and multi-byte UTF-8 parses byte-exact"
     set nul_page to P.parse_page(nul_prefix_text, 0)
     expect nul_page.ok to be no
     expect nul_page.error_code to be "truncated_header"
-    expect P.is_ogg_page(nul_prefix_text) to be yes
+    expect P.is_ogg_page(nul_prefix_text) to be no
 
     set multi_prefix_text to "OggS" + bytes.text(bytes.from_text("é"))
     set multi_header to P.parse_page_header(multi_prefix_text)
@@ -318,7 +318,7 @@ test "text input with NUL and multi-byte UTF-8 parses byte-exact"
     set multi_page to P.parse_page(multi_prefix_text, 0)
     expect multi_page.ok to be no
     expect multi_page.error_code to be "truncated_header"
-    expect P.is_ogg_page(multi_prefix_text) to be yes
+    expect P.is_ogg_page(multi_prefix_text) to be no
 
     set nul_lacing to P.lacing_segments(bytes.text([0, 1]))
     expect nul_lacing.count to be 2

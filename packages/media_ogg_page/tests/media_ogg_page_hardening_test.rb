@@ -452,6 +452,73 @@ test "validate_crc_chunks rejects a single oversized text chunk before conversio
     expect mixed_result to be no
 end
 
+test "validate_crc_chunks accounts for multibyte text bytes before later type errors"
+    import media_ogg_page to P
+    set unit to "😀"
+    set big to unit
+    set index to 0
+    while index < 18
+        set big to big + big
+        set index to index + 1
+    end
+    expect length(big) to be 262144
+    expect length(bytes.from_text(big)) to be 1048576
+    set over_big to big + unit
+    expect length(over_big) to be 262145
+    expect length(bytes.from_text(over_big)) to be 1048580
+    set caught to no
+    set result to yes
+    try
+        set result to P.validate_crc_chunks([over_big, 123])
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be no
+    expect result to be no
+end
+
+test "validate_stream uses the stream byte budget for both text and raw-list inputs"
+    import media_ogg_page to P
+    set text_block to "x"
+    set index to 0
+    while index < 20
+        set text_block to text_block + text_block
+        set index to index + 1
+    end
+    expect length(text_block) to be 1048576
+    set medium_text to text.slice(text_block, 0, 300000)
+    set medium_conv to P._mop_try_stream_bytes(medium_text)
+    expect medium_conv.ok to be yes
+    expect length(medium_conv.data) to be 300000
+    set over_conv to P._mop_try_stream_bytes(text_block + "x")
+    expect over_conv.ok to be no
+    expect over_conv.error_code to be "too_large"
+
+    set body to []
+    set index to 0
+    while index < 55000
+        append("body", index % 256)
+        set index to index + 1
+    end
+    set stream to []
+    set index to 0
+    while index < 5
+        set page to P.build_page({body: body, serial: 55, sequence: index, bos: no, eos: no})
+        if index is 0 then
+            set page to P.build_page({body: body, serial: 55, sequence: index, bos: yes, eos: no})
+        else if index is 4 then
+            set page to P.build_page({body: body, serial: 55, sequence: index, bos: no, eos: yes})
+        end
+        for each byte in page
+            append("stream", byte)
+        end
+        set index to index + 1
+    end
+    expect length(stream) > 262144 to be yes
+    expect P.validate_stream(stream) to be yes
+    expect P.validate_stream(text_block + "x") to be no
+end
+
 test "lacing_segments rejects oversized raw tables before copying"
     import media_ogg_page to P
     set raw to ["not-a-byte"]

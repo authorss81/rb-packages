@@ -146,5 +146,6 @@ test "is_ogg_page rejects text whose UTF-8 encoding exceeds the byte cap"
     set oversized_text to text.join(pieces, "")
     expect length(oversized_text) < 262144 to be yes
     expect P.is_ogg_page(oversized_text) to be no
-    expect P.is_ogg_page("OggS") to be yes
+    expect P.is_ogg_page("OggS") to be no
+    expect P.is_ogg_page(P.build_page({body: [1], segments: [1]})) to be yes
 end

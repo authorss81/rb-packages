@@ -8,9 +8,10 @@ test "is_ogg_page edge cases reject short, misspelled, and non-byte prefixes"
     expect P.is_ogg_page([79, 103, 103]) to be no
     expect P.is_ogg_page([79, 103, 103, 84]) to be no
     expect P.is_ogg_page([79, 103, 103, "S"]) to be no
-    expect P.is_ogg_page([79, 103, 103, 83]) to be yes
-    expect P.is_ogg_page("OggS") to be yes
-    expect P.is_ogg_page("OggS-trailing") to be yes
+    expect P.is_ogg_page([79, 103, 103, 83]) to be no
+    expect P.is_ogg_page("OggS") to be no
+    expect P.is_ogg_page("OggS-trailing") to be no
+    expect P.is_ogg_page(P.build_page({body: [1], segments: [1]})) to be yes
     expect P.is_ogg_page("oggS") to be no
     expect P.is_ogg_page(12345) to be no
     expect P.is_ogg_page(nothing) to be no
@@ -217,10 +218,13 @@ test "parse_page_header handles explicit verification, bad bytes, and trailing d
     append("with_tail", 2)
     append("with_tail", 3)
     set tail_header to P.parse_page_header(with_tail)
-    expect tail_header.ok to be yes
-    expect tail_header.next to be length(valid)
-    expect tail_header.remaining_size to be 3
-    expect tail_header.body to be [1, 2, 3]
+    expect tail_header.ok to be no
+    expect tail_header.error_code to be "trailing_data"
+    set tail_parsed to P.parse_page(with_tail)
+    expect tail_parsed.ok to be yes
+    expect tail_parsed.next to be length(valid)
+    expect tail_parsed.remaining_size to be 3
+    expect tail_parsed.body to be [1, 2, 3]
 end
 
 test "parse_page rejects fractional offsets and invalid verification flags"

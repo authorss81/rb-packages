@@ -248,6 +248,90 @@ test "serial, sequence, and unsigned granule boundaries round-trip"
     expect zero_header.body_length to be 0
 end
 
+test "validate_stream_chunks assembles pages across arbitrary chunk boundaries"
+    import media_ogg_page to P
+    set p0 to P.build_page({body: [1, 2, 3], segments: [3], bos: yes, sequence: 0, serial: 7})
+    set p1 to P.build_page({body: [4], segments: [1], eos: yes, sequence: 1, serial: 7})
+    set stream to []
+    for each byte in p0
+        append("stream", byte)
+    end
+    for each byte in p1
+        append("stream", byte)
+    end
+    expect P.validate_stream_chunks([p0, p1]) to be yes
+    expect P.validate_stream_chunks(["", p0, [], p1, ""]) to be yes
+
+    set chunks to []
+    set index to 0
+    while index < length(stream)
+        set piece to []
+        set stop to index + 3
+        if stop > length(stream) then
+            set stop to length(stream)
+        end
+        set cursor to index
+        while cursor < stop
+            append("piece", stream[cursor])
+            set cursor to cursor + 1
+        end
+        append("chunks", piece)
+        set index to stop
+    end
+    expect P.validate_stream_chunks(chunks) to be yes
+
+    set single_bytes to []
+    for each byte in p0
+        set one to [byte]
+        append("single_bytes", one)
+    end
+    append("single_bytes", p1)
+    expect P.validate_stream_chunks(single_bytes) to be yes
+
+    set prefix to []
+    set index to 0
+    while index < 10
+        append("prefix", p1[index])
+        set index to index + 1
+    end
+    expect P.validate_stream_chunks([p0, p1, prefix]) to be no
+    expect P.validate_stream_chunks([p0, p1, [p1[0]]]) to be no
+    expect P.validate_stream_chunks(["", []]) to be no
+
+    set corrupt to []
+    set index to 0
+    while index < length(p1)
+        if index is length(p1) - 1 then
+            append("corrupt", (p1[index] + 1) % 256)
+        else
+            append("corrupt", p1[index])
+        end
+        set index to index + 1
+    end
+    set corrupt_chunks to []
+    set index to 0
+    while index < length(corrupt)
+        set piece to []
+        set stop to index + 4
+        if stop > length(corrupt) then
+            set stop to length(corrupt)
+        end
+        set cursor to index
+        while cursor < stop
+            append("piece", corrupt[cursor])
+            set cursor to cursor + 1
+        end
+        append("corrupt_chunks", piece)
+        set index to stop
+    end
+    set corrupt_stream_chunks to [p0]
+    for each piece in corrupt_chunks
+        append("corrupt_stream_chunks", piece)
+    end
+    expect P.validate_stream_chunks(corrupt_stream_chunks) to be no
+    expect P.validate_stream_chunks([p0]) to be no
+end
+
 test "compute_crc32 uses the zeroed checksum field over the whole page"
     import media_ogg_page to P
     set page to P.build_page({body: [9, 8, 7, 6], segments: [4], serial: 12, sequence: 6})

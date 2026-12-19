@@ -148,7 +148,9 @@ test "lacing_segments tracks 255 continuation values"
     expect info.segment_count to be 3
     expect info.body_length to be 520
     expect info.has_continuation to be yes
-    expect info.continued to be yes
+    expect info.lacing_has_255 to be yes
+    expect info.continued to be no
+    expect info.header_continued to be no
     expect info.cont_count to be 2
     expect info.continued_segments to be [0, 1]
     expect info.packet_count to be 1

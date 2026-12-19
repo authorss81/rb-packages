@@ -54,7 +54,9 @@ test "has_continuation reports 255 lacing values distinctly from the header cont
     import media_ogg_page to P
     set inner_lace to P.lacing_segments([255, 10])
     expect inner_lace.has_continuation to be yes
-    expect inner_lace.continued to be yes
+    expect inner_lace.lacing_has_255 to be yes
+    expect inner_lace.continued to be no
+    expect inner_lace.header_continued to be no
     expect inner_lace.cont_count to be 1
     expect inner_lace.continued_segments to be [0]
     expect inner_lace.ends_packet to be yes

@@ -78,7 +78,7 @@ test "build_page rejects explicit end_packet values that conflict with segments"
     expect open_header.packet_count to be 0
 end
 
-test "CRC and XOR table accessors return copies that cannot poison the cache"
+test "CRC table accessors return copies and use the shared byte-split tables"
     import media_ogg_page to P
     set page to P.build_page({body: [1, 2, 3, 4, 5], segments: [5], serial: 42, sequence: 3})
     set expected to P.compute_crc32(page)
@@ -91,12 +91,13 @@ test "CRC and XOR table accessors return copies that cannot poison the cache"
     expect crc_table[255] to be 2985771188
     expect P.compute_crc32(page) to be expected
 
-    set xor_table to P._mop_xor_table()
-    expect length(xor_table) to be 65536
-    expect xor_table[0] to be 0
-    expect xor_table[256] to be 1
-    expect xor_table[257] to be 0
-    expect xor_table[65535] to be 0
+    set xor_caught to no
+    try
+        set removed_xor to P._mop_xor_table()
+    catch error of Runtime
+        set xor_caught to yes
+    end
+    expect xor_caught to be yes
     expect P.compute_crc32(page) to be expected
 
     // Repeated accessors keep returning independent, self-consistent tables
@@ -104,10 +105,7 @@ test "CRC and XOR table accessors return copies that cannot poison the cache"
     set fresh_crc to P._mop_crc_table()
     expect fresh_crc[0] to be 0
     expect fresh_crc[1] to be 79764919
-    set fresh_xor to P._mop_xor_table()
-    expect fresh_xor[0] to be 0
-    expect fresh_xor[256] to be 1
-    expect fresh_xor[257] to be 0
+    expect P._mop_xor8(170, 85) to be 255
 
     set built_again to P.build_page({body: [1, 2, 3, 4, 5], segments: [5], serial: 42, sequence: 3})
     expect built_again to be page
