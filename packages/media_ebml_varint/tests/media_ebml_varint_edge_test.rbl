@@ -70,7 +70,7 @@ test "write_vint rejects non-whole, missing, and reserved values"
     expect E.write_vint(0, 8) to be [1, 0, 0, 0, 0, 0, 0, 0]
 end
 
-test "read_element_id rejects five- to eight-byte IDs unless EBMLMaxIDLength opts in"
+test "read_element_id rejects five- to eight-byte IDs and over-wide max_id_length"
     import media_ebml_varint to E
     set overlong to [
         [8, 16, 0, 0, 0],
@@ -94,32 +94,34 @@ test "read_element_id rejects five- to eight-byte IDs unless EBMLMaxIDLength opt
         end
         expect caught to be yes
     end
-    // RFC 8794 section 5 permits wider IDs when EBMLMaxIDLength declares it.
-    set five to E.read_element_id_at([8, 16, 0, 0, 0], 0, {max_id_length: 5})
-    expect five.value to be 34628173824
-    expect five.data to be 268435456
-    expect five.width to be 5
-    expect five.next to be 5
-    set six to E.read_element_id_at([4, 8, 0, 0, 0, 0], 0, {max_id_length: 6})
-    expect six.value to be 4432406249472
-    expect six.data to be 34359738368
-    expect six.width to be 6
-    set seven to E.read_element_id_at([9, 2, 4, 0, 0, 0, 0, 0, 7], 1, {max_id_length: 7})
-    expect seven.value to be 567347999932416
-    expect seven.data to be 4398046511104
-    expect seven.width to be 7
-    expect seven.start to be 1
-    expect seven.next to be 8
+    // RFC 8794 section 5 caps Element IDs at four octets, even if a caller
+    // passes a wider max_id_length option.
+    for each too_wide in [5, 6, 7, 8]
+        set caught to no
+        try
+            E.read_element_id([191], 0, {max_id_length: too_wide})
+        catch error of Runtime failure
+            set caught to yes
+        end
+        expect caught to be yes
+        set caught to no
+        try
+            E.read_element_id_at([8, 16, 0, 0, 0], 0, {max_id_length: too_wide})
+        catch error of Runtime failure
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set four to E.read_element_id_at([31, 255, 255, 254], 0, {max_id_length: 4})
+    expect four.value to be 536870910
+    expect four.data to be 268435454
+    expect four.width to be 4
+    expect four.next to be 4
+    expect four.kind to be "element_id"
+    expect four.marker_included to be yes
     set caught to no
     try
         E.read_element_id([1, 0, 0, 0, 0, 0, 0, 0], 0, {max_id_length: 8})
-    catch error of Runtime failure
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        E.read_element_id([1, 0, 0, 0, 0, 0, 0, 1], 0, {max_id_length: 8})
     catch error of Runtime failure
         set caught to yes
     end
@@ -171,8 +173,31 @@ test "is_unknown_size handles records, decimals, and bad widths"
     expect E.is_unknown_size({value: 126, width: 1}) to be no
     expect E.is_unknown_size({raw: 255, width: 1}) to be yes
     expect E.is_unknown_size({raw: 254, width: 1}) to be no
-    expect E.is_unknown_size([]) to be no
-    expect E.is_unknown_size([9, 255], 2) to be no
+    // Buffers use record-form options; empty, truncated, and past-the-end
+    // windows are errors rather than silent "no" answers.
+    set caught to no
+    try
+        E.is_unknown_size([], nothing)
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.is_unknown_size([9, 255], 2)
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.is_unknown_size([9, 255], {offset: 2})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    expect E.is_unknown_size([9, 255], {offset: 1, width: 1}) to be yes
+    expect E.is_unknown_size([9, 255], {offset: 1, width: 2}) to be no
     set caught to no
     try
         E.is_unknown_size(127, 9)

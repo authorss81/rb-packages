@@ -77,8 +77,15 @@ test "element IDs are limited to four octets unless the header opts in"
         end
         expect caught to be yes
     end
-    // A document that declares EBMLMaxIDLength may opt in explicitly.
-    expect E.read_element_id([7, 255, 255, 255, 255, 254], 0, {max_id_length: 6}) to be 8796093022206
+    // RFC 8794 caps Element IDs at four octets: wider IDs and wider
+    // max_id_length options are both rejected.
+    set caught to no
+    try
+        E.read_element_id([7, 255, 255, 255, 255, 254], 0, {max_id_length: 6})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
     set caught to no
     try
         E.read_element_id([7, 255, 255, 255, 255, 254], 0, {max_id_length: 5})
@@ -86,6 +93,16 @@ test "element IDs are limited to four octets unless the header opts in"
         set caught to yes
     end
     expect caught to be yes
+    for each too_wide in [5, 6, 7, 8]
+        set caught to no
+        try
+            E.read_element_id_at([31, 255, 255, 254], 0, {max_id_length: too_wide})
+        catch error of Runtime failure
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect E.read_element_id([31, 255, 255, 254], 0, {max_id_length: 4}) to be 536870910
     set caught to no
     try
         E.read_element_id([191], 0, {allow_non_minimal: yes})
@@ -211,7 +228,10 @@ test "malformed option values and unknown keys are rejected"
         {allow_non_minimal: 1},
         {lenient: 0},
         {bogus: yes},
-        {offset: 0, mystery: no}
+        {offset: 0, mystery: no},
+        {offset: nothing},
+        {max_id_length: nothing},
+        {allow_unknown: nothing}
     ]
     for each options in bad_options
         set caught to no
@@ -307,24 +327,38 @@ test "numeric text is lexically bounded before decimal conversion"
     expect caught to be yes
 end
 
-test "only bytes in the decoded window are validated"
+test "buffers are validated strictly before any index is touched"
     import media_ebml_varint to E
     set buffer to [999, 999, 129]
-    expect E.read_vint(buffer, 2) to be 1
-    expect E.is_unknown_size([999, 255], 1) to be yes
-    expect E.read_uint([999, 1, 2], 1, 2) to be 258
     set caught to no
     try
-        E.read_vint(buffer, 0)
+        E.read_vint(buffer, 2)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(to_text(failure.message), "index 0") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.is_unknown_size([999, 255], {offset: 1})
     catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
+    set caught to no
+    try
+        E.read_uint([999, 1, 2], 1, 2)
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    expect E.read_vint([9, 9, 129], 2) to be 1
+    expect E.read_uint([9, 1, 2], 1, 2) to be 258
 end
 
-test "large one-byte vint streams decode without whole-buffer rescans"
+test "large one-byte vint buffers decode one element per call"
     import media_ebml_varint to E
-    set count to 12000
+    set count to 500
     set buffer to []
     set index to 0
     while index < count
@@ -338,7 +372,7 @@ test "large one-byte vint streams decode without whole-buffer rescans"
         set offset to decoded.next
     end
     expect offset to be count
-    expect E.is_unknown_size(buffer, count - 1) to be no
+    expect E.is_unknown_size(buffer, {offset: count - 1}) to be no
 end
 
 test "record unknown-size checks all widths without a declared width"

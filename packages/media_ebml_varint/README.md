@@ -20,9 +20,11 @@ import media_ebml_varint to E
 
 Every read accepts either text (encoded as UTF-8 bytes) or a list of byte
 values from `0` to `255`. Integral `decimal` byte entries are accepted and
-coerced to whole numbers. Text is treated as its UTF-8 bytes; the most recent
-text-to-bytes conversion is cached so scanning the same text buffer does not
-rebuild it on every element. For hot loops, pass a byte list rather than text.
+coerced to whole numbers. Byte lists are strictly validated before any index is
+touched. Text is treated as its UTF-8 bytes and all text offsets are UTF-8 byte
+offsets; text is rejected above a documented 1 MiB (1,048,576 UTF-8 bytes)
+bound. No document bytes are cached between calls, so one document can never
+poison another. For high-volume loops, pass a byte list rather than text.
 
 ## How an EBML VINT is laid out
 
@@ -103,7 +105,8 @@ Same decode as `read_vint`, but returns a record with the decoded value and its
 position. The record contains `value`, `value_decimal`, `sentinel_value`,
 `raw`, `raw_decimal`, `width`, `size`, `length`, `start`, `offset`, `next`,
 `end_offset`, `marker`, `max`, `unknown`, `is_unknown`, `unknown_size`,
-`sentinel`, `all_ones`, `minimal`, `allow_unknown`, and `bytes`. For an
+`sentinel`, `all_ones`, `minimal`, `allow_unknown`, `kind` (`"size"`),
+`marker_included` (`no`), and `bytes`. For an
 unknown-size sentinel `value` and `value_decimal` are `nothing`, while
 `sentinel_value` and `max` carry the all-ones payload (`{allow_unknown: yes}`
 also fills `value` and `value_decimal` with that payload).
@@ -156,16 +159,16 @@ expect E.write_unknown_size(8) to be [0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 
 Decode an Element ID. The marker bit is retained, so the result is the raw
 big-endian value of the encoded octets. The `_at` variant returns a record with
 `value`, `id`, `raw`, `data` (the stripped VINT_DATA payload), `width`, `size`,
-`length`, `start`, `offset`, `next`, `end_offset`, `max_id_length`, and `bytes`.
+`length`, `start`, `offset`, `next`, `end_offset`, `max_id_length`, `kind`
+(`"element_id"`), `marker_included` (`yes`), and `bytes`.
 
-Element IDs are limited to one through four octets by default, matching
-RFC 8794 section 5. A document whose EBML Header declares a larger
-`EBMLMaxIDLength` can opt in explicitly with `{max_id_length: n}` for `n` from
-`1` to `8`:
+Element IDs are limited to one through four octets, matching RFC 8794
+section 5. `max_id_length` may narrow that limit to `1` through `4`, but values
+above four and five- through eight-octet IDs are rejected:
 
 ```redblue
 // E.read_element_id([0x08, 0x10, 0x00, 0x00, 0x00]) raises a Runtime error.
-expect E.read_element_id([0x08, 0x10, 0x00, 0x00, 0x00], 0, {max_id_length: 5}) to be 34628173824
+// E.read_element_id([0x08, 0x10, 0x00, 0x00, 0x00], 0, {max_id_length: 5}) raises a Runtime error.
 ```
 
 ```redblue
@@ -177,32 +180,44 @@ expect E.read_element_id_at([0xBF]).width to be 1
 Element IDs with all-zero VINT_DATA, all-one VINT_DATA, or a longer-than-shortest
 encoding are rejected, matching RFC 8794 section 5.
 
-### `read_uint(data, offset, length)`
+### `read_uint(data, offset, length)` and `read_uint_at(data, offset, length)`
 
 Read a big-endian unsigned integer of `length` bytes. When `length` is omitted,
 the integer runs from `offset` to the end of the data. Lengths above eight bytes
 are rejected so the result cannot exceed 64 bits. A zero length is the value
-`0`.
+`0`; use `read_uint_at` when an empty read must be distinguished from reading
+a numeric zero.
 
 ```redblue
 expect E.read_uint([0x00, 0x00, 0x01, 0x00], 0, 4) to be 256
 expect E.read_uint([0x01, 0x02, 0x03], 0, 3) to be 66051
 ```
 
+`read_uint_at` returns the same decode as a record with `value`,
+`value_decimal`, `width`, `size`, `length`, `start`, `offset`, `next`,
+`end_offset`, `bytes`, `empty`, and `kind` (`"uint"`). `empty` is `yes` only
+when `length` resolved to zero, and `next` allows chained reads without
+recomputing `offset + length`.
+
 ### `is_unknown_size(value, width)`
 
 Return `yes` when the value is the all-ones unknown-size sentinel. The function
 accepts:
 
-- raw bytes or text, with an optional offset as the second argument;
+- raw bytes or text, with the second argument always a record
+  `{offset: n, width: n}` (both optional); a scalar second argument is rejected
+  as ambiguous, and out-of-range offsets or malformed buffers raise;
 - a number or decimal with an optional width, either as the second argument or
   as `{width: n}`; out-of-range magnitudes are simply not sentinels;
-- a record returned by `read_vint_at` or `read_element_id_at`.
+- a record returned by `read_vint_at` or `read_element_id_at`, with an optional
+  width-only second argument (`{width: n}` or a scalar width).
 
-Supplied records are verified rather than trusted: an `unknown`/`is_unknown`
-flag that contradicts the record's `value`, `raw`, or `width`, or a claim that
-cannot be verified from those fields, raises a Runtime error. Out-of-range
-decimals and numbers are never expanded into large error strings.
+Supplied records use a closed schema: unknown keys are rejected. Numeric record
+fields are normalized to decimal before reconciliation, and the record supplies
+at most one canonical payload witness; every alias (including explicit `kind`
+and `marker_included`) must agree with it. Contradictory fields or an
+unverifiable flag raise a Runtime error. Out-of-range decimals and numbers are
+never expanded into large error strings.
 
 ```redblue
 expect E.is_unknown_size([0xFF]) to be yes
@@ -234,13 +249,19 @@ wraps or panics.
 - Unknown-size size VINTs decode to `nothing` unless `{allow_unknown: yes}` is
   requested; `read_vint_at` keeps the payload in `sentinel_value`.
 - Element IDs with all-zero, all-one, or non-shortest VINT_DATA are rejected,
-  and widths above four octets require `{max_id_length: n}`.
-- Byte lists are validated element by element when the decoder touches them;
-  integral decimal byte entries are accepted and offsets must be whole and
-  non-negative. A malformed byte inside the decoded window fails for every
-  public decoder.
-- Text inputs are interpreted as UTF-8 bytes and any conversion failure is
-  surfaced as a package Runtime error; Unicode text is supported.
+  and widths above four octets are always rejected even if `{max_id_length: n}`
+  attempts to widen the limit.
+- Byte lists are validated strictly before any index is touched; integral
+  decimal byte entries are accepted and offsets must be whole and non-negative.
+  A malformed byte anywhere in the buffer fails for every public decoder,
+  regardless of buffer length (512/513-byte boundaries behave identically).
+- Record `bytes` fields are unambiguous: a buffer whose length equals the
+  declared width is the consumed field, otherwise it is the full buffer located
+  at the declared `start`/`offset`. Marker-inclusive sentinel records require an
+  explicit `{kind: "element_id"}` declaration.
+- Text inputs are interpreted as UTF-8 bytes with byte offsets and any
+  conversion failure is surfaced as a package Runtime error; Unicode text is
+  supported up to the documented 1 MiB UTF-8 byte bound.
 - Numeric text is bounded before decimal conversion, and numeric/decimal
   magnitudes are bounded at the 64-bit range so hostile inputs cannot trigger
   unbounded big-number work or error-message expansion.

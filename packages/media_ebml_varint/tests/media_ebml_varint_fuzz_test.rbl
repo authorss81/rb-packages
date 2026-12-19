@@ -107,8 +107,11 @@ test "fuzz random byte buffers never leak non-Runtime errors"
         end
         // read_vint_at either returns a coherent record or a package Runtime.
         set vint_unknown to no
+        set decoded_ok to no
         try
             set at to E.read_vint_at(buffer)
+            expect at.kind to be "size"
+            expect at.marker_included to be no
             expect at.width >= 1 to be yes
             expect at.width <= 8 to be yes
             expect at.next to be at.width
@@ -121,12 +124,22 @@ test "fuzz random byte buffers never leak non-Runtime errors"
             else
                 expect at.value is nothing to be no
                 expect at.value_decimal is nothing to be no
-                expect E.is_unknown_size(buffer) to be no
             end
+            expect E.is_unknown_size(buffer) to be vint_unknown
+            set decoded_ok to yes
         catch error of Runtime failure
             expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
         end
-        expect E.is_unknown_size(buffer) to be vint_unknown
+        if decoded_ok is no then
+            set caught_predicate to no
+            try
+                E.is_unknown_size(buffer)
+            catch error of Runtime failure
+                set caught_predicate to yes
+                expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
+            end
+            expect caught_predicate to be yes
+        end
         // Element ID decode either succeeds under the 4-octet default or fails
         // with the package Runtime contract.
         try
@@ -189,6 +202,8 @@ test "fuzz valid and over-wide element IDs obey the four-octet default"
             if width <= 4 then
                 set at to E.read_element_id_at(encoded)
                 expect at.width to be width
+                expect at.kind to be "element_id"
+                expect at.marker_included to be yes
                 expect decimal.to_text(at.value_decimal) to be decimal.to_text(raw)
                 expect decimal.to_text(at.data_decimal) to be decimal.to_text(payload)
                 expect E.read_element_id(encoded) is nothing to be no
@@ -201,9 +216,13 @@ test "fuzz valid and over-wide element IDs obey the four-octet default"
                     expect contains(to_text(failure.message), "exceeds the maximum") to be yes
                 end
                 expect caught to be yes
-                set wide to E.read_element_id_at(encoded, 0, {max_id_length: width})
-                expect wide.width to be width
-                expect decimal.to_text(wide.value_decimal) to be decimal.to_text(raw)
+                set caught to no
+                try
+                    E.read_element_id_at(encoded, 0, {max_id_length: width})
+                catch error of Runtime failure
+                    set caught to yes
+                end
+                expect caught to be yes
             end
             set round to round + 1
         end

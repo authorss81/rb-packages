@@ -165,12 +165,30 @@ test "malformed bytes inside the decoded window fail at every decoder"
         set caught to caught + 1
     end
     expect caught to be 7
-    // The predicate reports "no" rather than leaking a non-predicate error.
-    expect E.is_unknown_size(two_byte) to be no
-    expect E.is_unknown_size([999, 255]) to be no
-    // A malformed byte outside the decoded window stays untouched.
-    expect E.read_vint([128, 999], 0) to be 0
-    expect E.read_uint([1, 2, 999], 0, 2) to be 258
+    // Buffers are validated strictly, so malformed bytes also fail the
+    // predicate and any malformed trailing byte fails every decoder.
+    try
+        E.is_unknown_size(two_byte)
+    catch error of Runtime failure
+        set caught to caught + 1
+        expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
+    end
+    try
+        E.is_unknown_size([999, 255])
+    catch error of Runtime failure
+        set caught to caught + 1
+    end
+    try
+        E.read_vint([128, 999], 0)
+    catch error of Runtime failure
+        set caught to caught + 1
+    end
+    try
+        E.read_uint([1, 2, 999], 0, 2)
+    catch error of Runtime failure
+        set caught to caught + 1
+    end
+    expect caught to be 11
 end
 
 test "Unicode text buffers decode as UTF-8 without non-Runtime errors"
@@ -205,7 +223,7 @@ test "Unicode text buffers decode as UTF-8 without non-Runtime errors"
     expect caught to be yes
 end
 
-test "text-buffer scanning reuses the cached UTF-8 conversion"
+test "text-buffer scanning decodes repeated UTF-8 bytes accurately"
     import media_ebml_varint to E
     set count to 2000
     set text_buffer to ""
@@ -329,6 +347,73 @@ test "contradictory and unsupported options fail closed"
     end
     expect caught to be yes
     expect E.read_vint([128], "0", {allow_unknown: yes}) to be 0
+    // Present keys with an explicit nil value must not fall back to defaults.
+    set nil_options to [
+        {offset: nothing},
+        {allow_unknown: nothing},
+        {strict: nothing},
+        {lenient: nothing},
+        {allow_non_minimal: nothing}
+    ]
+    for each options in nil_options
+        set caught to no
+        try
+            E.read_vint([128], 0, options)
+        catch error of Runtime failure
+            set caught to yes
+            expect contains(to_text(failure.message), "nothing") to be yes
+        end
+        expect caught to be yes
+    end
+    set caught to no
+    try
+        E.read_vint([128], {offset: 0}, {offset: nothing})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.read_element_id([128], 0, {max_id_length: nothing})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.write_vint(1, {width: nothing})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.write_vint(1, 1, {width: nothing})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.is_unknown_size(127, {width: nothing})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.is_unknown_size(127, [{width: nothing}])
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E.is_unknown_size([255], {offset: nothing})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
 test "malformed sentinel records fail closed"
@@ -354,6 +439,17 @@ test "malformed sentinel records fail closed"
         {unknown: yes, raw: 300},
         {unknown: yes, raw: 127},
         {unknown: yes, raw: decimal.from_text("18446744073709551615")},
+        // No-width raw values must fall inside [2^(7i), 2^(7i+1)); values
+        // such as 0x8000/0xC000 are outside width 2 and must fail closed.
+        {raw: 32768},
+        {raw: 49152},
+        {raw: decimal.from_text("18446744073709551615")},
+        // The raw/value pair must also bound value by marker - 1.
+        {value: 16384, raw: 16512},
+        {value: 128, raw: 256},
+        {value: decimal.from_text("18446744073709551615"), raw: decimal.from_text("18446744073709551615")},
+        // Explicit nil width fields are rejected instead of defaulting.
+        {width: nothing},
         {unknown: no, value: 127},
         {unknown: no, raw: 255},
         {unknown: no, value: 16383},
