@@ -57,7 +57,7 @@ test "slice3 review: aggregate info-by-block work budget rejects amplification"
     end
 
     // 20000 bytes of info across 255 expansion blocks needs roughly 80,000
-    // compression blocks, above the 32,768 block budget, and must be rejected
+    // compression blocks, above the calibrated 1,024 block budget, and must be rejected
     // before any HMAC block work.
     set hk_rv_info to "0123456789abcdefghij0123456789abcdefghij" + "0123456789abcdefghij0123456789abcdefghij"
     while length(hk_rv_info) < 20000
@@ -215,11 +215,12 @@ test "slice3 review: text limits use UTF-8 byte length, not character count"
         end
         give back hk_rv_d_out
     end
-    // 524289 two-byte characters: character count is below 1 MiB, but the
-    // UTF-8 byte length is 1,048,578 and must be rejected on byte semantics.
-    set hk_rv_text to hk_rv_double("é", 19) + "é"
-    expect length(hk_rv_text) to be 524289
-    expect length(bytes.from_text(hk_rv_text)) to be 1048578
+    // 32668 two-byte characters: character count is below the 65,335-byte
+    // field limit, but the UTF-8 byte length is 65,336 and must be rejected on
+    // byte semantics.
+    set hk_rv_text to text.slice(hk_rv_double("é", 16), 0, 32668)
+    expect length(hk_rv_text) to be 32668
+    expect length(bytes.from_text(hk_rv_text)) to be 65336
     set hk_rv_caught to no
     set hk_rv_message to ""
     try
@@ -229,7 +230,7 @@ test "slice3 review: text limits use UTF-8 byte length, not character count"
         set hk_rv_message to failure.message
     end
     expect hk_rv_caught to be yes
-    expect contains(hk_rv_message, "ikm must be at most 1048576 bytes") to be yes
+    expect contains(hk_rv_message, "ikm must be at most 65335 bytes") to be yes
 end
 
 test "slice3 review: streaming SHA-256 helpers are part of the export surface"

@@ -53,7 +53,7 @@ test "slice3 requeue2: hkdf_expand rejects oversized prk and info even for zero-
         H.hkdf_expand(hk_s3r2_big, [], 0)
     catch error of Runtime failure
         set hk_s3r2_caught to yes
-        expect contains(failure.message, "prk must be at most 1048576 bytes") to be yes
+        expect contains(failure.message, "prk must be at most 65335 bytes") to be yes
     end
     expect hk_s3r2_caught to be yes
 
@@ -62,7 +62,7 @@ test "slice3 requeue2: hkdf_expand rejects oversized prk and info even for zero-
         H.hkdf_expand(hk_s3r2_prk, hk_s3r2_big, 0)
     catch error of Runtime failure
         set hk_s3r2_caught to yes
-        expect contains(failure.message, "info must be at most 1048576 bytes") to be yes
+        expect contains(failure.message, "info must be at most 65335 bytes") to be yes
     end
     expect hk_s3r2_caught to be yes
 
@@ -87,7 +87,7 @@ test "slice3 requeue2: hkdf_derive reports size limits before later type errors"
         H.hkdf_derive(hk_s3r2_big, 123, 456, "bad")
     catch error of Runtime failure
         set hk_s3r2_caught to yes
-        expect contains(failure.message, "ikm must be at most 1048576 bytes") to be yes
+        expect contains(failure.message, "ikm must be at most 65335 bytes") to be yes
     end
     expect hk_s3r2_caught to be yes
 
@@ -96,7 +96,7 @@ test "slice3 requeue2: hkdf_derive reports size limits before later type errors"
         H.hkdf_derive("ikm", hk_s3r2_big, 456, "bad")
     catch error of Runtime failure
         set hk_s3r2_caught to yes
-        expect contains(failure.message, "salt must be at most 1048576 bytes") to be yes
+        expect contains(failure.message, "salt must be at most 65335 bytes") to be yes
     end
     expect hk_s3r2_caught to be yes
 
@@ -105,7 +105,7 @@ test "slice3 requeue2: hkdf_derive reports size limits before later type errors"
         H.hkdf_derive("ikm", "salt", hk_s3r2_big, "bad")
     catch error of Runtime failure
         set hk_s3r2_caught to yes
-        expect contains(failure.message, "info must be at most 1048576 bytes") to be yes
+        expect contains(failure.message, "info must be at most 65335 bytes") to be yes
     end
     expect hk_s3r2_caught to be yes
 
@@ -114,7 +114,7 @@ test "slice3 requeue2: hkdf_derive reports size limits before later type errors"
         H.hkdf_derive("ikm", "salt", hk_s3r2_big, 0)
     catch error of Runtime failure
         set hk_s3r2_caught to yes
-        expect contains(failure.message, "info must be at most 1048576 bytes") to be yes
+        expect contains(failure.message, "info must be at most 65335 bytes") to be yes
     end
     expect hk_s3r2_caught to be yes
 end

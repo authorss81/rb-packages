@@ -401,11 +401,11 @@ test "slice3 malformed: oversized text inputs are rejected before hashing"
     set hk_s3m_big to hk_s3m_double("a", 20) + "b"
     expect length(hk_s3m_big) to be 1048577
     set hk_s3m_cases to [
-        ["salt", "salt must be at most 1048576 bytes"],
-        ["ikm", "ikm must be at most 1048576 bytes"],
-        ["prk", "prk must be at most 1048576 bytes"],
-        ["info", "info must be at most 1048576 bytes"],
-        ["derive-info", "info must be at most 1048576 bytes"]
+        ["salt", "salt must be at most 65335 bytes"],
+        ["ikm", "ikm must be at most 65335 bytes"],
+        ["prk", "prk must be at most 65335 bytes"],
+        ["info", "info must be at most 65335 bytes"],
+        ["derive-info", "info must be at most 65335 bytes"]
     ]
     set hk_s3m_i to 0
     while hk_s3m_i < length(hk_s3m_cases)

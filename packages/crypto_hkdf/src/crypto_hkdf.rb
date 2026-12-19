@@ -1,12 +1,26 @@
 module crypto_hkdf
     set _sx_k to [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
     set _sx_h0 to [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-    set _sx_pow2s to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
     set _sx_max_input_bytes to 2097152
     set _sx_max_state_bytes to 1125899906842624
-    set _sx_max_work_blocks to 32768
+    // Calibrated for the interpreted bit-level SHA-256 core. A worst-case
+    // accepted call performs at most 1,024 compression blocks (about 64 KiB of
+    // hashing), which keeps a single request inside a bounded CPU budget while
+    // still allowing the 8,160-byte maximum HKDF output with small info.
+    set _sx_max_work_blocks to 1024
     set _sx_text_chunk_chars to 4096
-    set _hk_max_input_bytes to 1048576
+    // Largest per-field HKDF input that any single-field role can actually
+    // process inside the 1,024-block budget: 65,335 bytes needs 1,021 padded
+    // message blocks, leaving room for the three HMAC pad/digest blocks. The
+    // old 1 MiB ceiling was unreachable for real hashing and only served as an
+    // uncharged validation-only allowance.
+    set _hk_max_input_bytes to 65335
+    // Aggregate byte-validation budget for one HKDF call. This bounds the
+    // interpreted UTF-8/byte-list validation and copying work even when the
+    // output length is zero and no compression blocks run. With the per-field
+    // cap above, two maximum fields fit (130,670 bytes) while a third large
+    // field is refused before its bytes are converted.
+    set _hk_max_validation_bytes to 131072
     set _hk_max_output_bytes to 8160
     set _hk_min_prk_bytes to 32
     to _sx_fail(reason)
@@ -45,6 +59,9 @@ module crypto_hkdf
         if blocks < 0 then
             _sx_fail(label + " work budget must not be negative")
         end
+        if blocks is not math.floor(blocks) then
+            _sx_fail(label + " work budget must be a whole number of compression blocks")
+        end
         if blocks > _sx_max_work_blocks then
             _sx_fail(label + " exceeds the aggregate work budget of " + to_text(_sx_max_work_blocks) + " compression blocks")
         end
@@ -80,9 +97,6 @@ module crypto_hkdf
         end
         give back hk_wb_total
     end
-    to _sx_xor4(left, right)
-        give back _sx_xor8(left, right)
-    end
     to _sx_xor8(left, right)
         set sx_x8_result to 0
         set sx_x8_result to sx_x8_result + ((((left % 2) + (right % 2)) % 2) * 1)
@@ -94,18 +108,6 @@ module crypto_hkdf
         set sx_x8_result to sx_x8_result + (((((left % 128 - left % 64) / 64) + ((right % 128 - right % 64) / 64)) % 2) * 64)
         set sx_x8_result to sx_x8_result + (((((left % 256 - left % 128) / 128) + ((right % 256 - right % 128) / 128)) % 2) * 128)
         give back sx_x8_result
-    end
-    to _sx_add32(left, right)
-        give back (left + right) % 4294967296
-    end
-    to _sx_rotr(value, count)
-        set sx_r_shift to count % 32
-        set sx_r_divisor to _sx_pow2s[sx_r_shift]
-        set sx_r_multiplier to _sx_pow2s[32 - sx_r_shift]
-        give back math.floor(value / sx_r_divisor) + (value % sx_r_divisor) * sx_r_multiplier
-    end
-    to _sx_shr(value, count)
-        give back math.floor(value / _sx_pow2s[count])
     end
     to _sx_bits32(value)
         give back [value % 2, ((value % 4 - value % 2) / 2), ((value % 8 - value % 4) / 4), ((value % 16 - value % 8) / 8), ((value % 32 - value % 16) / 16), ((value % 64 - value % 32) / 32), ((value % 128 - value % 64) / 64), ((value % 256 - value % 128) / 128), ((value % 512 - value % 256) / 256), ((value % 1024 - value % 512) / 512), ((value % 2048 - value % 1024) / 1024), ((value % 4096 - value % 2048) / 2048), ((value % 8192 - value % 4096) / 4096), ((value % 16384 - value % 8192) / 8192), ((value % 32768 - value % 16384) / 16384), ((value % 65536 - value % 32768) / 32768), ((value % 131072 - value % 65536) / 65536), ((value % 262144 - value % 131072) / 131072), ((value % 524288 - value % 262144) / 262144), ((value % 1048576 - value % 524288) / 524288), ((value % 2097152 - value % 1048576) / 1048576), ((value % 4194304 - value % 2097152) / 2097152), ((value % 8388608 - value % 4194304) / 4194304), ((value % 16777216 - value % 8388608) / 8388608), ((value % 33554432 - value % 16777216) / 16777216), ((value % 67108864 - value % 33554432) / 33554432), ((value % 134217728 - value % 67108864) / 67108864), ((value % 268435456 - value % 134217728) / 134217728), ((value % 536870912 - value % 268435456) / 268435456), ((value % 1073741824 - value % 536870912) / 536870912), ((value % 2147483648 - value % 1073741824) / 1073741824), ((value % 4294967296 - value % 2147483648) / 2147483648)]
@@ -356,10 +358,38 @@ module crypto_hkdf
         end
         give back sx_tcb_result
     end
+    to _sx_text_scalar_indexed()
+        // Prove that length/text.slice address Unicode scalar values rather
+        // than UTF-16 code units or bytes before relying on fixed-size chunks.
+        set sx_tsi_probe to bytes.text([240, 159, 148, 145])
+        if length(sx_tsi_probe) is not 1 then
+            give back no
+        end
+        set sx_tsi_slice to text.slice(sx_tsi_probe, 0, 1)
+        if sx_tsi_slice is not sx_tsi_probe then
+            give back no
+        end
+        if length(text.slice(sx_tsi_probe + "a", 0, 1)) is not 1 then
+            give back no
+        end
+        give back yes
+    end
     to _sx_text_preflight(value, limit, label)
         set sx_tp_total to 0
-        set sx_tp_offset to 0
         set sx_tp_length to length(value)
+        if not _sx_text_scalar_indexed() then
+            // Fallback for code-unit/byte indexing runtimes: validate the
+            // whole string at once instead of risking a split scalar.
+            set sx_tp_whole to _sx_text_chunk_byte_length(value)
+            if sx_tp_whole < 0 then
+                _sx_fail(label + " must contain only valid Unicode scalar values")
+            end
+            if sx_tp_whole > limit then
+                _sx_fail(label + " must be at most " + to_text(limit) + " bytes")
+            end
+            give back sx_tp_whole
+        end
+        set sx_tp_offset to 0
         while sx_tp_offset < sx_tp_length
             set sx_tp_take to _sx_text_chunk_chars
             if sx_tp_length - sx_tp_offset < sx_tp_take then
@@ -632,7 +662,9 @@ module crypto_hkdf
         give back chain(_sx_bytes32(sx_lb_high), _sx_bytes32(sx_lb_low))
     end
     to _sx_process_blocks(hash, data)
-        set sx_pb_hash to hash
+        // Always start from a fresh list so a zero-block call cannot return a
+        // state whose hash aliases the caller's (possibly reusable) input.
+        set sx_pb_hash to chain([], hash)
         set sx_pb_offset to 0
         while sx_pb_offset + 64 <= length(data)
             set sx_pb_hash to _sx_compress_at(sx_pb_hash, data, sx_pb_offset)
@@ -726,6 +758,27 @@ module crypto_hkdf
     end
     to sha256_hex(data)
         give back hex.encode(sha256_digest(data))
+    end
+    to _hk_bound(value, label)
+        // Cheap pre-conversion bound: text is charged by scalar count (a lower
+        // bound on UTF-8 bytes) and byte lists by item count (exact). This
+        // rejects oversized aggregate validation before any conversion work.
+        if value is nothing then
+            give back 0
+        end
+        if not is_text(value) and not is_list(value) then
+            _sx_fail(label + " must be text or a list of byte values")
+        end
+        if length(value) > _hk_max_input_bytes then
+            _sx_fail(label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
+        end
+        give back length(value)
+    end
+    to _hk_require_validation(total, label)
+        if total > _hk_max_validation_bytes then
+            _sx_fail(label + " input validation exceeds the aggregate validation budget of " + to_text(_hk_max_validation_bytes) + " bytes")
+        end
+        give back total
     end
     to _hk_input(value, label)
         give back _sx_to_bytes_limited(value, _hk_max_input_bytes, label)
@@ -827,11 +880,18 @@ module crypto_hkdf
         give back hk_eb_okm
     end
     to hkdf_extract(salt, ikm)
+        set hk_e_ikm_bound to _hk_bound(ikm, "ikm")
+        _hk_require_validation(hk_e_ikm_bound, "HKDF extract")
         set hk_e_ikm to _hk_input(ikm, "ikm")
+        set hk_e_salt_bound to _hk_bound(salt, "salt")
+        _hk_require_validation(length(hk_e_ikm) + hk_e_salt_bound, "HKDF extract")
         set hk_e_salt to _hk_salt_bytes(salt)
+        _hk_require_validation(length(hk_e_ikm) + length(hk_e_salt), "HKDF extract")
         give back _hk_extract_bytes(hk_e_salt, hk_e_ikm)
     end
     to hkdf_expand(prk, info, output_length)
+        set hk_x_prk_bound to _hk_bound(prk, "prk")
+        _hk_require_validation(hk_x_prk_bound, "HKDF expand")
         set hk_x_prk to _hk_input(prk, "prk")
         if length(hk_x_prk) is 0 then
             _sx_fail("prk must not be empty")
@@ -839,15 +899,31 @@ module crypto_hkdf
         if length(hk_x_prk) < _hk_min_prk_bytes then
             _sx_fail("prk must be at least " + to_text(_hk_min_prk_bytes) + " bytes (HashLen)")
         end
+        set hk_x_info_bound to _hk_bound(info, "info")
+        _hk_require_validation(length(hk_x_prk) + hk_x_info_bound, "HKDF expand")
         set hk_x_info to _hk_info_bytes(info)
+        _hk_require_validation(length(hk_x_prk) + length(hk_x_info), "HKDF expand")
         set hk_x_length to _hk_require_length(output_length, "output length")
         give back _hk_expand_bytes(hk_x_prk, hk_x_info, hk_x_length)
     end
     to hkdf_derive(ikm, salt, info, output_length)
+        set hk_d_ikm_bound to _hk_bound(ikm, "ikm")
+        _hk_require_validation(hk_d_ikm_bound, "HKDF derive")
         set hk_d_ikm to _hk_input(ikm, "ikm")
+        set hk_d_salt_bound to _hk_bound(salt, "salt")
+        _hk_require_validation(length(hk_d_ikm) + hk_d_salt_bound, "HKDF derive")
         set hk_d_salt to _hk_salt_bytes(salt)
+        set hk_d_info_bound to _hk_bound(info, "info")
+        _hk_require_validation(length(hk_d_ikm) + length(hk_d_salt) + hk_d_info_bound, "HKDF derive")
         set hk_d_info to _hk_info_bytes(info)
+        _hk_require_validation(length(hk_d_ikm) + length(hk_d_salt) + length(hk_d_info), "HKDF derive")
         set hk_d_length to _hk_require_length(output_length, "output length")
+        if hk_d_length is 0 then
+            // Zero-length derivation validates every argument (including the
+            // aggregate validation budget) but performs no extract or expand
+            // compression work.
+            give back []
+        end
         _sx_require_work_blocks(_hk_extract_work_blocks(length(hk_d_salt), length(hk_d_ikm)) + _hk_expand_work_blocks(32, length(hk_d_info), hk_d_length), "HKDF derive")
         set hk_d_prk to _hk_extract_bytes(hk_d_salt, hk_d_ikm)
         give back _hk_expand_bytes(hk_d_prk, hk_d_info, hk_d_length)
