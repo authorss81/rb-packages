@@ -38,7 +38,9 @@ contains a relative link so the Redblue module loader can resolve the import.
 
 Comments are whole lines only. An inline `#` is part of the value, matching the
 os-release rule that only lines beginning with `#` are comments. Keys are
-shell-style identifiers (`[A-Za-z_][A-Za-z0-9_]*`).
+shell-style identifiers (`[A-Za-z][A-Za-z0-9_]*`). Leading underscores and
+double-underscore names are rejected so record fields can never shadow
+runtime/record internals.
 
 ## Public functions
 
@@ -134,7 +136,10 @@ sys_os_release: line 2: unterminated double quote
 
 `get_value` uses constant-time record field access without rebuilding the key
 list, and list-entry duplicate lookup follows the same last-wins semantics as
-parsed records while requiring text values.
+parsed records while requiring text values. List inputs to `get_value` and
+`ordered_keys` are bounded to at most 100,000 entries (`MAX_KEYS`); raw lists
+larger than 1,000,000 entries (`MAX_ENTRIES`) report the entry limit first.
+Both reject with package-prefixed errors.
 
 ## Attribution
 

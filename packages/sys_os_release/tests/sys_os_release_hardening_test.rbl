@@ -87,11 +87,17 @@ test "os-release hardening validates key characters by byte without reversed ind
         end
         give back ""
     end
-    expect O.parse_line("_A1=ok") to be {key: "_A1", value: "ok"}
-    set osr_underscore_record to O.parse_os_release("_A1=ok\nID=ok\n")
-    expect O.ordered_keys(osr_underscore_record) to be ["_A1", "ID"]
-    expect O.get_value(osr_underscore_record, "_A1") to be "ok"
-    expect O.get_value(osr_underscore_record, "ID") to be "ok"
+    set osr_underscore_error to osr_line_error("_A1=ok")
+    expect contains(osr_underscore_error, "invalid variable name") to be yes
+    set osr_underscore_parse_error to ""
+    try
+        O.parse_os_release("_A1=ok\nID=ok\n")
+    catch error of Runtime failure
+        set osr_underscore_parse_error to failure.message
+    end
+    expect contains(osr_underscore_parse_error, "sys_os_release:") to be yes
+    expect contains(osr_underscore_parse_error, "line 1") to be yes
+    expect contains(osr_underscore_parse_error, "invalid variable name") to be yes
     set osr_value_record to O.parse_os_release("value=ok\n")
     expect O.get_value(osr_value_record, "value") to be "ok"
     set osr_bad_start to osr_line_error("9A=bad")
@@ -199,13 +205,21 @@ test "hardening: over-MAX_KEYS duplicate path rejects before unbounded allocatio
     end
     set osr_key_items to []
     set osr_i to 0
-    while osr_i < 100001
+    while osr_i < 100000
         append("osr_key_items", "K" + to_text(osr_i) + "=v")
         set osr_i to osr_i + 1
     end
-    append("osr_key_items", "K0=dup")
+    // 25 duplicate lines before the 100,001st distinct key shift its
+    // first-occurrence line to 100,026.
+    set osr_i to 0
+    while osr_i < 25
+        append("osr_key_items", "K0=dup" + to_text(osr_i))
+        set osr_i to osr_i + 1
+    end
+    append("osr_key_items", "K100000=v")
+    append("osr_key_items", "K0=tail")
     set osr_msg to osr_parse_error(join(osr_key_items, "\n"))
     expect contains(osr_msg, "too many keys") to be yes
     expect contains(osr_msg, "maximum 100000") to be yes
-    expect contains(osr_msg, "line 100001") to be yes
+    expect contains(osr_msg, "line 100026") to be yes
 end

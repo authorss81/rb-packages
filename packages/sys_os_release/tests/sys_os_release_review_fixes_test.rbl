@@ -266,7 +266,7 @@ test "review: reserved runtime names rejected and surrounding ASCII whitespace t
         end
         give back ""
     end
-    set osr_reserved to ["count", "index", "keys", "values", "_", "_field", "_fields", "_asdict", "_replace", "_make", "_field_defaults", "__class__", "entries", "factory", "if", "else", "for", "while", "to", "end", "set", "try", "catch", "import", "module", "as", "in", "is", "not", "and", "or", "yes", "no", "nothing"]
+    set osr_reserved to ["count", "index", "keys", "values", "_", "_field", "_fields", "_asdict", "_replace", "_make", "_field_defaults", "_A1", "__class__", "__dict__", "__getattribute__", "__setattr__", "__delattr__", "__hash__", "__eq__", "__iter__", "__len__", "__getitem__", "__repr__", "entries", "factory", "if", "else", "for", "while", "to", "end", "set", "try", "catch", "import", "module", "as", "in", "is", "not", "and", "or", "yes", "no", "nothing"]
     for each osr_name in osr_reserved
         set osr_msg to osr_line_error(osr_name + "=v", 1)
         expect contains(osr_msg, "sys_os_release:") to be yes
@@ -290,11 +290,16 @@ test "review: reserved runtime names rejected and surrounding ASCII whitespace t
     expect contains(osr_build_msg, "sys_os_release:") to be yes
     expect contains(osr_build_msg, "line 7") to be yes
     expect contains(osr_build_msg, "invalid variable name") to be yes
-    expect O.parse_line("_A1=ok") to be {key: "_A1", value: "ok"}
-    set osr_parsed_underscore to O.parse_os_release("_A1=x\nID=ok\n")
-    expect O.ordered_keys(osr_parsed_underscore) to be ["_A1", "ID"]
-    expect O.get_value(osr_parsed_underscore, "_A1") to be "x"
-    expect O.get_value(osr_parsed_underscore, "ID") to be "ok"
+    set osr_underscore_msg to osr_line_error("_A1=ok")
+    expect contains(osr_underscore_msg, "invalid variable name") to be yes
+    set osr_underscore_parse_msg to ""
+    try
+        O.parse_os_release("_A1=x\nID=ok\n")
+    catch error of Runtime failure
+        set osr_underscore_parse_msg to failure.message
+    end
+    expect contains(osr_underscore_parse_msg, "line 1") to be yes
+    expect contains(osr_underscore_parse_msg, "invalid variable name") to be yes
     expect O.parse_line("ID=ok") to be {key: "ID", value: "ok"}
     set osr_nbsp to bytes.text([194, 160])
     set osr_leading_nbsp to osr_line_error(osr_nbsp + "ID=ok", 2)
