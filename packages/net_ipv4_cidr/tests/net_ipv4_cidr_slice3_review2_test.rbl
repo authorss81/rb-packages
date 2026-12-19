@@ -61,7 +61,17 @@ test "slice3 review2: work budget fails closed and leaves later calls intact"
     expect net_ipv4_cidr.ncid_parse_ip_value("1.2.3.4/24", nothing, 0, ncid_never_spend) to be nothing
     expect net_ipv4_cidr.ncid_cidr_field_agrees("1.2.3.0/24", 24, nothing, 0, ncid_never_spend) to be no
     expect net_ipv4_cidr.ncid_cidr_field_agrees("garbage", 24, nothing, 0) to be no
-    expect net_ipv4_cidr.ncid_cidr_field_agrees(24, 24, nothing, 0) to be yes
+    expect net_ipv4_cidr.ncid_cidr_field_agrees(24, 24, nothing, 0) to be no
+    set live_work to net_ipv4_cidr.ncid_local_work()
+    expect net_ipv4_cidr.ncid_cidr_field_agrees(24, 24, nothing, 0, live_work) to be yes
+    expect net_ipv4_cidr.ncid_work_spend(nothing) to be no
+    set limited_work to net_ipv4_cidr.ncid_local_work(2)
+    expect net_ipv4_cidr.ncid_work_spend(limited_work) to be yes
+    expect net_ipv4_cidr.ncid_work_spend(limited_work) to be yes
+    expect net_ipv4_cidr.ncid_work_spend(limited_work) to be no
+    expect net_ipv4_cidr.ncid_work_spend(net_ipv4_cidr.ncid_local_work(0)) to be no
+    expect net_ipv4_cidr.ncid_work_spend(net_ipv4_cidr.ncid_local_work(-1)) to be no
+    expect net_ipv4_cidr.ncid_work_spend(net_ipv4_cidr.ncid_local_work("bad")) to be no
     set deep to "1.2.3.4"
     set index to 0
     while index < 100
@@ -70,8 +80,6 @@ test "slice3 review2: work budget fails closed and leaves later calls intact"
     end
     expect net_ipv4_cidr.parse_cidr(deep) to be nothing
     expect net_ipv4_cidr.parse_ip(deep) to be nothing
-    expect net_ipv4_cidr.ncid_work_begin() to be yes
-    expect net_ipv4_cidr.ncid_work_end() to be nothing
     expect net_ipv4_cidr.parse_cidr("1.2.3.4/24").cidr to be "1.2.3.0/24"
     expect net_ipv4_cidr.parse_ip("1.2.3.4", "255.255.255.0") to be [1, 2, 3, 4]
     expect net_ipv4_cidr.u32_to_ip(net_ipv4_cidr.parse_cidr("10.20.30.40/12")) to be "10.20.30.40"
@@ -148,4 +156,71 @@ test "slice3 review2: independent oracle stress for generated blocks"
         end
         set index to index + 1
     end
+end
+
+test "slice3 review2: record consistency parity closes list cidr fail-open across exported entry points"
+    import net_ipv4_cidr
+    set bad_records to [
+        {ip: "1.2.3.4", prefix: 24, cidr: [1, 2, 3, 4]},
+        {address: "1.2.3.4", prefix_len: 24, cidr: [1, 2, 3, 4]},
+        {ip: "1.2.3.4", prefix: 24, cidr: []},
+        {ip: "1.2.3.4", prefix: 24, cidr: [1, 2, 3, 4, 5]},
+        {ip: "1.2.3.4", prefix: 24, cidr: [255, 255, 255, 0]},
+        {ip: "1.2.3.4", prefix: 24, cidr: ["1.2.3.4", 24, "x"]}
+    ]
+    for each record in bad_records
+        expect net_ipv4_cidr.parse_ip(record) to be nothing
+        expect net_ipv4_cidr.parse_cidr(record) to be nothing
+        expect net_ipv4_cidr.parse_cidr(record, 24) to be nothing
+        expect net_ipv4_cidr.network_addr(record) to be nothing
+        expect net_ipv4_cidr.broadcast_addr(record) to be nothing
+        expect net_ipv4_cidr.network_addr_u32(record) to be nothing
+        expect net_ipv4_cidr.broadcast_addr_u32(record) to be nothing
+        expect net_ipv4_cidr.network_addr_octets(record) to be nothing
+        expect net_ipv4_cidr.broadcast_addr_octets(record) to be nothing
+        expect net_ipv4_cidr.cidr_to_text(record) to be nothing
+        expect net_ipv4_cidr.format_ip(record) to be nothing
+        expect net_ipv4_cidr.ip_to_u32(record) to be nothing
+        expect net_ipv4_cidr.u32_to_ip(record) to be nothing
+        expect net_ipv4_cidr.prefix_to_mask(record) to be nothing
+        expect net_ipv4_cidr.mask_to_prefix(record) to be nothing
+        expect net_ipv4_cidr.is_valid_cidr(record) to be no
+        expect net_ipv4_cidr.is_integer(record) to be no
+        expect net_ipv4_cidr.contains(record, "1.2.3.4") to be no
+        expect net_ipv4_cidr.contains("1.2.3.0/24", record) to be no
+    end
+    expect net_ipv4_cidr.format_ip({ip: "1.2.3.4", prefix: 24, cidr: "1.2.3.0/24"}) to be "1.2.3.4"
+    expect net_ipv4_cidr.ip_to_u32({ip: "1.2.3.4", prefix: 24, cidr: "1.2.3.0/24"}) to be 16909060
+end
+
+test "slice3 review2: shared work budget exhausts on wide deep records across public APIs"
+    import net_ipv4_cidr
+    set wide to {ip: "1.2.3.4", z00: 0, z01: 0, z02: 0, z03: 0, z04: 0, z05: 0, z06: 0, z07: 0, z08: 0, z09: 0, z10: 0, z11: 0, z12: 0, z13: 0, z14: 0, z15: 0, z16: 0, z17: 0, z18: 0, z19: 0, z20: 0, z21: 0, z22: 0, z23: 0, z24: 0, z25: 0, z26: 0, z27: 0, z28: 0, z29: 0}
+    expect net_ipv4_cidr.parse_cidr(wide).cidr to be "1.2.3.4/32"
+    set medium to "1.2.3.4"
+    set medium_index to 0
+    while medium_index < 50
+        set medium to {z00: 0, z01: 0, z02: 0, z03: 0, z04: 0, z05: 0, z06: 0, z07: 0, z08: 0, z09: 0, z10: 0, z11: 0, z12: 0, z13: 0, z14: 0, z15: 0, z16: 0, z17: 0, z18: 0, z19: 0, z20: 0, z21: 0, z22: 0, z23: 0, z24: 0, z25: 0, z26: 0, z27: 0, z28: 0, z29: 0, ip: medium}
+        set medium_index to medium_index + 1
+    end
+    expect net_ipv4_cidr.parse_cidr(medium) is nothing to be no
+    set deep to "1.2.3.4"
+    set index to 0
+    while index < 60
+        set deep to {z00: 0, z01: 0, z02: 0, z03: 0, z04: 0, z05: 0, z06: 0, z07: 0, z08: 0, z09: 0, z10: 0, z11: 0, z12: 0, z13: 0, z14: 0, z15: 0, z16: 0, z17: 0, z18: 0, z19: 0, z20: 0, z21: 0, z22: 0, z23: 0, z24: 0, z25: 0, z26: 0, z27: 0, z28: 0, z29: 0, ip: deep}
+        set index to index + 1
+    end
+    expect net_ipv4_cidr.parse_cidr(deep) to be nothing
+    expect net_ipv4_cidr.parse_ip(deep) to be nothing
+    expect net_ipv4_cidr.format_ip(deep) to be nothing
+    expect net_ipv4_cidr.ip_to_u32(deep) to be nothing
+    expect net_ipv4_cidr.network_addr(deep) to be nothing
+    expect net_ipv4_cidr.broadcast_addr(deep) to be nothing
+    expect net_ipv4_cidr.cidr_to_text(deep) to be nothing
+    expect net_ipv4_cidr.is_valid_cidr(deep) to be no
+    expect net_ipv4_cidr.contains(deep, "1.2.3.4") to be no
+    expect net_ipv4_cidr.u32_to_ip(deep) to be nothing
+    expect net_ipv4_cidr.prefix_to_mask(deep) to be nothing
+    expect net_ipv4_cidr.parse_cidr("1.2.3.4/24").cidr to be "1.2.3.0/24"
+    expect net_ipv4_cidr.format_ip("1.2.3.4") to be "1.2.3.4"
 end
