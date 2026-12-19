@@ -206,6 +206,32 @@ module web_cookie_parse
         end
         give back fallback
     end
+    // Alias fields such as "name"/"key" must not disagree. A record that
+    // supplies two different concrete spellings is ambiguous, so fail closed
+    // instead of letting iteration or alias order silently choose one.
+    to _has_conflicting_alias(record, names)
+        if not is_record(record) then
+            give back no
+        end
+        set wcp_alias_seen to no
+        set wcp_alias_value to nothing
+        for each wcp_alias_name in names
+            if _has_field(record, wcp_alias_name) then
+                set wcp_alias_current to _field(record, wcp_alias_name, nothing)
+                if wcp_alias_current is not nothing then
+                    if wcp_alias_seen then
+                        if wcp_alias_current is not wcp_alias_value then
+                            give back yes
+                        end
+                    else
+                        set wcp_alias_seen to yes
+                        set wcp_alias_value to wcp_alias_current
+                    end
+                end
+            end
+        end
+        give back no
+    end
     to _as_text(value, fallback)
         if value is nothing or is_record(value) or is_list(value) then
             give back fallback
@@ -588,6 +614,9 @@ module web_cookie_parse
     // The record is already separated into a name and value, so separators and
     // equals signs inside either field must never be re-parsed as extra cookies.
     to _record_cookie_pair(record)
+        if _has_conflicting_alias(record, ["name", "key"]) then
+            give back nothing
+        end
         set wcp_record_pair_raw_name to _first_option(record, ["name", "key"], "")
         set wcp_record_pair_raw_value to _field(record, "value", "")
         if is_record(wcp_record_pair_raw_name) or is_list(wcp_record_pair_raw_name) or is_record(wcp_record_pair_raw_value) or is_list(wcp_record_pair_raw_value) then
@@ -796,7 +825,10 @@ module web_cookie_parse
             end
             set wcp_pair_list_scanned to wcp_pair_list_scanned + 1
             if is_record(wcp_pair_list_item) then
-                set wcp_pair_list_candidate to _first_option(wcp_pair_list_item, ["name", "key"], nothing)
+                set wcp_pair_list_candidate to nothing
+                if not _has_conflicting_alias(wcp_pair_list_item, ["name", "key"]) then
+                    set wcp_pair_list_candidate to _first_option(wcp_pair_list_item, ["name", "key"], nothing)
+                end
                 set wcp_pair_list_value to _field(wcp_pair_list_item, "value", nothing)
                 set wcp_pair_list_bytes to wcp_pair_list_bytes + _raw_input_bytes(wcp_pair_list_item, 3)
                 if wcp_pair_list_bytes > wcp_max_total_input_bytes then
@@ -1719,6 +1751,9 @@ module web_cookie_parse
             give back _parse_set_cookie_text(record)
         end
         if _has_field(record, "name") or _has_field(record, "key") or _has_field(record, "value") then
+            if _has_conflicting_alias(record, ["name", "key"]) then
+                give back _parse_set_cookie_record("", "", [])
+            end
             set wcp_rec_cookie_raw_name to _first_option(record, ["name", "key"], "")
             set wcp_rec_cookie_raw_value to _field(record, "value", "")
             if is_record(wcp_rec_cookie_raw_name) or is_list(wcp_rec_cookie_raw_name) or is_record(wcp_rec_cookie_raw_value) or is_list(wcp_rec_cookie_raw_value) then
@@ -2298,6 +2333,33 @@ module web_cookie_parse
         end
         give back _entry_map_record(wcp_mor_map)
     end
+    // One option record may spell the same canonical option with several
+    // aliases (path/Path, max_age/maxAge, sameSite/Same-Site). If those aliases
+    // carry different concrete values the header would depend on key order or
+    // silently drop one value, so fail closed on the ambiguity.
+    to _option_record_conflict(record)
+        if not is_record(record) then
+            give back no
+        end
+        set wcp_orc_seen to collections.defaultdict(nothing)
+        for each wcp_orc_key in keys(record)
+            set wcp_orc_raw_value to collections.field(record, wcp_orc_key)
+            if wcp_orc_raw_value is not nothing then
+                set wcp_orc_canon to _option_merge_key(wcp_orc_key)
+                if wcp_orc_canon is not "" then
+                    set wcp_orc_previous to collections.get(wcp_orc_seen, wcp_orc_canon).value
+                    if wcp_orc_previous is not nothing then
+                        if wcp_orc_previous is not wcp_orc_raw_value then
+                            give back yes
+                        end
+                    else
+                        set wcp_orc_seen to collections.put(wcp_orc_seen, wcp_orc_canon, wcp_orc_raw_value)
+                    end
+                end
+            end
+        end
+        give back no
+    end
     // Build a Set-Cookie value. It accepts either (name, value, options) or a
     // single cookie record containing name, value, and attribute fields.
     to serialize_cookie(name, value, options)
@@ -2305,6 +2367,9 @@ module web_cookie_parse
         set wcp_serialize_options to options
         set wcp_serialize_option_layers to []
         if is_record(name) then
+            if _has_conflicting_alias(name, ["name", "key"]) then
+                give back ""
+            end
             set wcp_serialize_record_form to yes
             set wcp_serialize_options to name
             set wcp_serialize_raw_name to _first_option(name, ["name", "key"], "")
@@ -2338,6 +2403,9 @@ module web_cookie_parse
         end
         if not is_record(wcp_serialize_options) then
             set wcp_serialize_options to {}
+        end
+        if _option_record_conflict(wcp_serialize_options) then
+            give back ""
         end
         if _has_field(wcp_serialize_options, "options") then
             set wcp_serialize_nested_options to _field(wcp_serialize_options, "options", nothing)

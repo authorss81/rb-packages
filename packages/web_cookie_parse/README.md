@@ -259,13 +259,17 @@ rb test tests/web_cookie_parse_slice5_review_hardening_test.rbl
 rb test tests/web_cookie_parse_slice6_review_fixes_test.rbl
 rb test tests/web_cookie_parse_slice7_review_hardening_test.rbl
 rb test tests/web_cookie_parse_slice8_review_hardening_test.rbl
+rb test tests/web_cookie_parse_slice9_review_hardening_test.rbl
+rb test tests/web_cookie_parse_slice10_edge_hardening_test.rbl
+rb test tests/web_cookie_parse_slice11_deep_edge_test.rbl
 ```
 
 Each public function has dedicated edge/failure coverage in the resumed Slice 3
 suites (`slice3_final_resume_test.rbl` and `slice3_resume_edge_test.rbl`), plus
 review-hardening suites for Unicode byte caps, structured-input validation,
 control-byte rejection, cookie-prefix invariants, overflow boundaries, and
-adversarial input budgets.
+adversarial input budgets. Slice 11 adds ambiguous alias-record rejection and
+cross-checking for every public function.
 
 ## License
 
