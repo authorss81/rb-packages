@@ -10,9 +10,9 @@ test "high-bit aliases of low-order public keys are masked and rejected"
         try
             X.x25519(scalar, alias)
         catch problem
-            set caught to yes
+            set caught to problem
         end
-        expect caught to be yes
+        expect caught to be "error"
     end
 end
 test "keypair records expose a usable clamped private key alias"

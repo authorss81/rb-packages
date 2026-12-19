@@ -23,7 +23,8 @@ test "scalar clamping matches rfc 7748 reference values"
 end
 test "all-zero detector handles lists text and hexadecimal text"
     import crypto_x25519 to X
-    expect X.x25519_is_all_zero([0, 0, 0, 0]) to be yes
+    expect X.x25519_is_all_zero([0, 0, 0, 0]) to be no
+    expect X.x25519_is_all_zero([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be yes
     expect X.x25519_is_all_zero(hex.decode("0000000000000000000000000000000000000000000000000000000000000000")) to be yes
     expect X.x25519_is_all_zero("0000000000000000000000000000000000000000000000000000000000000000") to be yes
     expect X.x25519_is_all_zero([0, 0, 1, 0]) to be no

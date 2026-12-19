@@ -9,17 +9,22 @@ or big-number placeholders.
 
 ## Install and import
 
-The package publishes its module from `src/crypto_x25519.rbl`;
-`modules/crypto_x25519.rbl` is the import path used by `rb test` and `rb run`
-from the package directory.
+The package publishes its module from `src/crypto_x25519.rbl`, which is also
+the entry point used by `rb test` and `rb run` from the package directory.
 
 ```redblue
 import crypto_x25519 to X
 ```
 
-All key, scalar, and coordinate arguments accept either a list of 32 whole
-numbers from `0` to `255`, 32 bytes of text, or a 64-character hexadecimal
-text. Results are always 32-byte lists, so they can be passed directly to
+All key, scalar, and coordinate arguments accept a list of 32 whole numbers
+from `0` to `255`, 64-character hexadecimal text, or 32 ASCII bytes of text.
+Ambiguous encodings must be made explicit with `{hex: "..."}`, `{text: "..."}`
+(the text is UTF-8 encoded and must be exactly 32 bytes), or `{bytes: [...]}`.
+In particular, a 32-character text value whose characters all look
+hexadecimal is rejected as ambiguous instead of being silently treated as raw
+bytes; use `{text: "..."}` for those bytes or `{hex: "..."}` for a 64-character
+hex key. Inputs are length-checked before any copying or full conversion.
+Results are always 32-byte lists, so they can be passed directly to
 `hex.encode`.
 
 ## Required API
@@ -60,10 +65,17 @@ expect hex.encode(X.x25519(alice_private, bob_public)) to be "4a5d9d5ba4ce2de172
 
 Returns a record with `private_key`, `secret_key`, and `seed` (the raw 32-byte
 input), `scalar`, `clamped_scalar`, and `private_key_clamped` (the clamped
-scalar), plus `public_key` and `public` (the Curve25519 public key). When
-`seed` is omitted, 32 bytes are generated from Redblue's random source. A
-supplied seed must be exactly 32 bytes and is stored unmodified; clamping is
-applied when the key is used and is also exposed in `scalar`.
+scalar), plus `public_key` and `public` (the Curve25519 public key). Each field
+is an independent copy. When `seed` is omitted, 32 bytes are derived via
+SHA-256 from operating-system CSPRNG bytes read by `uuid_generate`. The live
+path collects three canonical, distinct UUID v4 values (366 bits of host OS
+CSPRNG entropy from `/dev/urandom` / `getrandom`) and hashes their lowercase
+hex with SHA-256; malformed, missing, extra, non-v4, or repeated UUIDs fail
+closed. The `_x_secure_random_from` and `_x_secure_random_bytes_from` seams
+accept the same three-UUID list for deterministic and failure-injection tests,
+without bypassing validation. A supplied seed must be exactly 32 bytes and is
+stored unmodified; clamping is applied when the key is used and is also
+exposed in `scalar`.
 
 ```redblue
 set keypair to X.x25519_keypair(hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"))
@@ -73,13 +85,18 @@ expect keypair.private_key to be keypair.seed
 
 ### `x25519_is_all_zero(value)`
 
-Returns `yes` when `value` is a non-empty list, text, or hexadecimal text whose
-bytes are all zero, and `no` otherwise. This is the check used before a shared
-secret is returned.
+Returns `yes` when `value` is an exactly 32-byte list, text, or 64-character
+hexadecimal text whose bytes are all zero, and `no` otherwise. A 32-character
+hex-looking string is ambiguous (raw 32-byte text versus a 16-byte hex form) and
+is therefore reported as `no` rather than being guessed. Shorter or longer
+containers are rejected without scanning. Explicit `{hex:...}`, `{text:...}`,
+and `{bytes:...}` records are intentionally not unwrapped by this predicate and
+return `no`; pass the record's contained list or text directly. This is the
+check used before a shared secret is returned.
 
 ```redblue
-expect X.x25519_is_all_zero([0, 0, 0]) to be yes
-expect X.x25519_is_all_zero([0, 1, 0]) to be no
+expect X.x25519_is_all_zero(hex.decode("0000000000000000000000000000000000000000000000000000000000000000")) to be yes
+expect X.x25519_is_all_zero([0, 0, 0]) to be no
 ```
 
 ## Behavior and errors
@@ -94,8 +111,48 @@ expect X.x25519_is_all_zero([0, 1, 0]) to be no
 - Scalar clamping is applied inside `x25519` and `x25519_base`, and is
   idempotent when applied explicitly.
 - Field arithmetic uses 11 base-`2^24` limbs. All products stay exact in
-  Redblue numeric arithmetic, and the Montgomery ladder uses arithmetic
-  conditional swaps rather than branching on scalar bits.
+  Redblue numeric arithmetic. Carry normalization is fixed-width: a validated
+  N-limb coefficient list always yields exactly N + 2 bounded limbs, with a
+  fixed number of carry rounds and fail-closed overflow instead of a
+  magnitude-dependent continuation loop. Scalar and product reductions use
+  fixed round schedules and fixed intermediate widths (13 -> 12 limbs for
+  scalar products; 23 -> 13 -> 12 limbs for 21-coefficient products) before a
+  fixed 12-limb fold feeds a fixed 11-limb conditional subtraction, so no
+  carry/reduction loop count or limb-list shape depends on secret coefficient
+  magnitudes. Every reachable limb helper validates its input shape and integer
+  bounds, returns whole limbs in `[0, _x_base)`, and fails closed instead of
+  indexing, truncating, or accepting coefficients above the exactness bound
+  `(2^24 - 1) * 2^29` (including `_x_scale_limbs`/`_x_mul_scalar`, which
+  additionally reject scale factors above `2^29`). The Montgomery ladder uses
+  fixed 255 iterations and arithmetic conditional swaps rather than branching
+  on scalar bits. Direct compatibility wrappers `_x_fold_255` and
+  `_x_cond_sub_p` still accept either 11 or 12 limb input shapes; that branch is
+  on the explicit caller-provided container width, while the scalar
+  multiplication path always passes fixed widths. What remains
+  interpreter-dependent: Redblue makes no formal constant-time guarantee and
+  the interpreter does not promise data-independent execution timing, so fixed
+  loop counts and fixed list widths reduce algorithmic leakage but do not prove
+  timing invariance of the interpreter itself.
+- `x25519_is_all_zero` accepts exactly 32 bytes (or a 64-character hexadecimal
+  string) and returns `no` for short, oversized, malformed containers, and
+  explicit `{hex:...}`/`{text:...}`/`{bytes:...}` records without scanning
+  them. Scalar multiplication uses a fail-closed internal companion instead, so
+  a malformed ladder result is rejected exactly like a low-order all-zero
+  shared secret.
+- Secret alias equality uses a fixed-length, branchless accumulator comparison;
+  keypair records are rejected unless all aliases agree and the public key
+  matches the Curve25519 base-point multiplication of the clamped scalar.
+  Record arguments are resolved once per call, so validation adds at most one
+  base-point ladder before the requested operation.
+- The CSPRNG seam accepts exactly three canonical v4 UUIDs, rejects
+  case-insensitive duplicates, and hashes lowercase canonical hex. Host
+  `uuid_generate()` values are validated before use, malformed or duplicate
+  host samples are retried a bounded four times, and failure fails closed.
+  Keypair construction from raw bytes is exposed as `_x_keypair_from_raw` for
+  deterministic tests; it and `_x_keypair_record_parts` are documented
+  internal seams because Redblue has no module privacy modifier.
+- Only the five public functions are exported; implementation constants are
+  module-level immutable `constant` values.
 
 ## Attribution
 

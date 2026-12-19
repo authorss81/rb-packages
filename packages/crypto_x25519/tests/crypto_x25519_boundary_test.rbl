@@ -17,9 +17,9 @@ test "canonical coordinate equal to p reduces to zero and is rejected"
     try
         X.x25519(scalar, u_p)
     catch problem
-        set caught to yes
+        set caught to problem
     end
-    expect caught to be yes
+    expect caught to be "error"
 end
 test "an all-zero scalar produces the exact clamped base-point result"
     import crypto_x25519 to X
