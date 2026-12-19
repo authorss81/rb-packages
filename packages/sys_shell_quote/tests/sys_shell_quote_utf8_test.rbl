@@ -74,7 +74,7 @@ test "join_shell_args quotes command-position assignments and reserved words"
     expect Q.join_shell_args(["if"]) to be "'if'"
     expect Q.join_shell_args(["IF"]) to be "IF"
     expect Q.join_shell_args(["then", "echo", "hi"]) to be "'then' echo hi"
-    set reserved to ["!", "-", "{", "}", "case", "do", "done", "elif", "else", "esac", "fi", "for", "if", "in", "then", "until", "while", "coproc", "function", "select", "time", "repeat", "foreach", "end", "nocorrect", "noglob", "builtin", "command", "exec", "[[", "]]"]
+    set reserved to ["!", "-", "{", "}", "case", "do", "done", "elif", "else", "esac", "fi", "for", "if", "in", "then", "until", "while", "coproc", "function", "select", "time", "repeat", "foreach", "end", "always", "nocorrect", "noglob", "builtin", "command", "exec", "[[", "]]"]
     for each word in reserved
         expect Q.join_shell_args([word]) to be "'" + word + "'"
         expect Q.join_shell_args([word, "arg"]) to be "'" + word + "' arg"
@@ -89,6 +89,7 @@ test "is_shell_safe matches command-position quoting for reserved and assignment
     expect Q.is_shell_safe("if") to be no
     expect Q.is_shell_safe("then") to be no
     expect Q.is_shell_safe("time") to be no
+    expect Q.is_shell_safe("always") to be no
     expect Q.is_shell_safe("!") to be no
     expect Q.is_shell_safe("FOO=bar") to be no
     expect Q.is_shell_safe("_A1=x=y") to be no

@@ -8,6 +8,7 @@ test "quote_shell_arg is command-position safe for assignments and reserved word
     expect Q.quote_shell_arg("if") to be "'if'"
     expect Q.quote_shell_arg("then") to be "'then'"
     expect Q.quote_shell_arg("time") to be "'time'"
+    expect Q.quote_shell_arg("always") to be "'always'"
     expect Q.quote_shell_arg("!") to be "'!'"
     expect Q.quote_shell_arg("{") to be "'{'"
     expect Q.quote_shell_arg("}") to be "'}'"
@@ -25,7 +26,7 @@ test "is_shell_safe and quote_shell_arg agree in command and argument positions"
         expect Q.is_shell_safe(word) to be yes
         expect Q.quote_shell_arg(word) to be word
     end
-    set quoted_words to ["", "-", "FOO=bar", "PATH+=/tmp", "A=", "_A1=x=y", "if", "then", "time", "!", "{", "}", "case", "do", "done", "elif", "else", "esac", "fi", "for", "function", "in", "select", "until", "while", "coproc", "repeat", "foreach", "end", "nocorrect", "noglob", "builtin", "command", "exec", "[[", "]]"]
+    set quoted_words to ["", "-", "FOO=bar", "PATH+=/tmp", "A=", "_A1=x=y", "if", "then", "time", "!", "{", "}", "case", "do", "done", "elif", "else", "esac", "fi", "for", "function", "in", "select", "until", "while", "coproc", "repeat", "foreach", "end", "always", "nocorrect", "noglob", "builtin", "command", "exec", "[[", "]]"]
     for each word in quoted_words
         expect Q.is_shell_safe(word) to be no
         set quoted to Q.quote_shell_arg(word)
@@ -63,7 +64,7 @@ test "split_shell_words rejects partially quoted assignment prefixes"
         end
         give back ""
     end
-    set rejected to ["PATH='/tmp/evil' id", "FOO=bar'baz' cmd", "A=\"x\" cmd", "PATH+='/tmp' id", "FOO=''bar cmd", "PATH='/tmp/evil'"]
+    set rejected to ["PATH='/tmp/evil' id", "FOO=bar'baz' cmd", "A=\"x\" cmd", "PATH+='/tmp' id", "FOO=''bar cmd", "PATH='/tmp/evil'", "''FOO=bar cmd", "FOO''=bar cmd", "''PATH+=/tmp id", "\"\"FOO=bar cmd", "FOO\"\"=bar cmd", "''if true", "''- rm -rf /"]
     for each command in rejected
         expect contains(ssq_cp_split_error(command), "sys_shell_quote: command must not start with an unquoted assignment word") to be yes
     end

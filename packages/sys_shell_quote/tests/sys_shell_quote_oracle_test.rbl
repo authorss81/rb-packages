@@ -47,6 +47,25 @@ test "quote_shell_arg quotes assignment words by package contract"
     expect Q.split_shell_words(Q.quote_shell_arg("a=b")) to be ["a=b"]
     expect Q.unescape_shell_word(Q.quote_shell_arg("a=b")) to be "a=b"
 end
+test "split_shell_words and unescape_shell_word agree on mixed quote prefixes"
+    import sys_shell_quote to Q
+    // Parity regressions for quoted/escaped prefixes followed by a literal '='.
+    // These guard the shared leading-byte state between split and unescape.
+    set mixed_cases to [
+        {source: "\"a\"=ls", expected: "a=ls"},
+        {source: "\"a\"\"b\"=ls", expected: "ab=ls"},
+        {source: "\"a\"\\=ls", expected: "a=ls"},
+        {source: "'a'=ls", expected: "a=ls"},
+        {source: "''\"a\"=ls", expected: "a=ls"},
+        {source: "\"\"'a'=ls", expected: "a=ls"}
+    ]
+    for each mixed_case in mixed_cases
+        set mixed_source to mixed_case.source
+        set mixed_expected to mixed_case.expected
+        expect Q.split_shell_words(mixed_source) to be [mixed_expected]
+        expect Q.unescape_shell_word(mixed_source) to be mixed_expected
+    end
+end
 test "quote_shell_arg single-quote rendering reproduces the word in /bin/sh"
     import sys_shell_quote to Q
     // Recorded shell-verified minimal single-quote renderings.
@@ -106,4 +125,67 @@ test "split_shell_words rejects unquoted command-position assignment, reserved a
     expect Q.split_shell_words("1A=x y") to be ["1A=x", "y"]
     expect Q.split_shell_words("--flag=value") to be ["--flag=value"]
     expect Q.split_shell_words("+=x") to be ["+=x"]
+end
+test "split_shell_words rejects unquoted equals-expansion words in every position"
+    import sys_shell_quote to Q
+    to ssq_oracle_eq_split_error(value)
+        try
+            Q.split_shell_words(value)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    // zsh EQUALS expansion applies to any word, not just argv[0], and an
+    // empty quote pair before '=' does not quote the '=' byte itself.
+    set rejected to ["echo =ls", "echo =cmd arg", "cmd a =ls", "echo =foo/bar", "echo ''=ls", "echo \"\"=ls", "echo ''''=ls", "''=ls", "\"\"=ls", "''''=ls", "cmd ''=ls"]
+    for each command in rejected
+        expect contains(ssq_oracle_eq_split_error(command), "equals-expansion") to be yes
+    end
+    // Quoted or backslash-escaped leading '=' is literal and accepted.
+    expect Q.split_shell_words("echo '=ls'") to be ["echo", "=ls"]
+    expect Q.split_shell_words("echo \"=ls\"") to be ["echo", "=ls"]
+    expect Q.split_shell_words("echo \\=ls") to be ["echo", "=ls"]
+    expect Q.split_shell_words("echo ''\\=ls") to be ["echo", "=ls"]
+    expect Q.split_shell_words("cmd '=cmd' arg") to be ["cmd", "=cmd", "arg"]
+    // '=' later in a word is not a leading equals token.
+    expect Q.split_shell_words("echo a=ls") to be ["echo", "a=ls"]
+    expect Q.split_shell_words("echo --x=y") to be ["echo", "--x=y"]
+end
+test "unescape_shell_word rejects unquoted leading equals tokens"
+    import sys_shell_quote to Q
+    to ssq_oracle_eq_unescape_error(value)
+        try
+            Q.unescape_shell_word(value)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set rejected to ["=ls", "=cmd", "==x", "=foo/bar", "''=ls", "\"\"=ls", "''''=ls"]
+    for each value in rejected
+        expect contains(ssq_oracle_eq_unescape_error(value), "equals-expansion") to be yes
+    end
+    expect Q.unescape_shell_word("'=ls'") to be "=ls"
+    expect Q.unescape_shell_word("\"=ls\"") to be "=ls"
+    expect Q.unescape_shell_word("\\=ls") to be "=ls"
+    expect Q.unescape_shell_word("''\\=ls") to be "=ls"
+    expect Q.unescape_shell_word("a=b") to be "a=b"
+    expect Q.unescape_shell_word("+=x") to be "+=x"
+end
+test "zsh always keyword is command-position unsafe"
+    import sys_shell_quote to Q
+    expect Q.is_shell_safe("always") to be no
+    expect Q.quote_shell_arg("always") to be "'always'"
+    expect Q.join_shell_args(["always", "cmd"]) to be "'always' cmd"
+    expect Q.join_shell_args(["cmd", "always"]) to be "cmd 'always'"
+    expect Q.split_shell_words(Q.quote_shell_arg("always") + " cmd") to be ["always", "cmd"]
+    expect Q.unescape_shell_word(Q.quote_shell_arg("always")) to be "always"
+    set message to ""
+    try
+        Q.split_shell_words("always cmd")
+    catch error of Runtime failure
+        set message to failure.message
+    end
+    expect contains(message, "reserved word") to be yes
 end

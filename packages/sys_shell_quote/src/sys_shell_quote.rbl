@@ -38,6 +38,15 @@
 // word or reserved word in words[0], because such a command line does not
 // describe the argv the caller thinks it does, and the quoter forces quoting
 // for the same tokens so a rendered argv[0] cannot be reinterpreted.
+//
+// zsh EQUALS expansion expands a leading '=' in any word position, not just
+// argv[0], so split_shell_words and unescape_shell_word reject a word whose
+// first emitted byte is an unquoted '='. The rejection keys on the leading
+// byte itself: an empty quote pair such as ''=ls does not launder the '=',
+// while a quoted or backslash-escaped leading '=' ('=ls', "=ls", \=ls) is
+// literal and accepted. Reserved-word coverage includes zsh keywords such as
+// "repeat", "foreach", "end", "always", "nocorrect", "noglob", "builtin" and
+// "command".
 module sys_shell_quote
     constant VERSION to "0.1.0"
     constant WHITESPACE to " \t\n"
@@ -50,6 +59,8 @@ module sys_shell_quote
     constant DOUBLE_QUOTE_BYTE to 34
     constant BACKSLASH_BYTE to 92
     constant NEWLINE_BYTE to 10
+    constant DOLLAR_BYTE to 36
+    constant BACKTICK_BYTE to 96
     to _ssq_fail(reason)
         assert(no, "sys_shell_quote: " + reason)
         give back nothing
@@ -342,6 +353,10 @@ module sys_shell_quote
         if word is "repeat" then
             give back yes
         end
+        // zsh always-block keyword: `{ ... } always { ... }`.
+        if word is "always" then
+            give back yes
+        end
         if word is "foreach" then
             give back yes
         end
@@ -467,6 +482,10 @@ module sys_shell_quote
                         set ssq_sw_index to ssq_sw_index + 1
                     else
                         set ssq_sw_word_emitted_any to yes
+                        set ssq_sw_word_quoted to yes
+                        if not ssq_sw_word_saw_eq then
+                            set ssq_sw_word_prefix_quoted to yes
+                        end
                         append("ssq_sw_bytes", ssq_sw_byte)
                         if length(ssq_sw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_sw_bytes) then
                             append("ssq_sw_chunks", bytes.text(ssq_sw_bytes))
@@ -487,6 +506,10 @@ module sys_shell_quote
                             set ssq_sw_index to ssq_sw_index + 2
                         else if _ssq_is_double_escape_byte(ssq_sw_next) then
                             set ssq_sw_word_emitted_any to yes
+                            set ssq_sw_word_quoted to yes
+                            if not ssq_sw_word_saw_eq then
+                                set ssq_sw_word_prefix_quoted to yes
+                            end
                             append("ssq_sw_bytes", ssq_sw_next)
                             if length(ssq_sw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_sw_bytes) then
                                 append("ssq_sw_chunks", bytes.text(ssq_sw_bytes))
@@ -495,6 +518,10 @@ module sys_shell_quote
                             set ssq_sw_index to ssq_sw_index + 2
                         else
                             set ssq_sw_word_emitted_any to yes
+                            set ssq_sw_word_quoted to yes
+                            if not ssq_sw_word_saw_eq then
+                                set ssq_sw_word_prefix_quoted to yes
+                            end
                             append("ssq_sw_bytes", BACKSLASH_BYTE)
                             if length(ssq_sw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_sw_bytes) then
                                 append("ssq_sw_chunks", bytes.text(ssq_sw_bytes))
@@ -507,8 +534,14 @@ module sys_shell_quote
                             end
                             set ssq_sw_index to ssq_sw_index + 2
                         end
+                    else if ssq_sw_byte is DOLLAR_BYTE or ssq_sw_byte is BACKTICK_BYTE then
+                        give back _ssq_fail("double-quoted shell expansion syntax must be escaped")
                     else
                         set ssq_sw_word_emitted_any to yes
+                        set ssq_sw_word_quoted to yes
+                        if not ssq_sw_word_saw_eq then
+                            set ssq_sw_word_prefix_quoted to yes
+                        end
                         append("ssq_sw_bytes", ssq_sw_byte)
                         if length(ssq_sw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_sw_bytes) then
                             append("ssq_sw_chunks", bytes.text(ssq_sw_bytes))
@@ -534,6 +567,12 @@ module sys_shell_quote
                             end
                             append("ssq_sw_words", text.join(ssq_sw_chunks, ""))
                             set ssq_sw_chunks to []
+                            if ssq_sw_word_leading_eq_unquoted then
+                                if length(ssq_sw_words) is 1 then
+                                    give back _ssq_fail("command must not start with an unquoted assignment word, reserved word or equals-expansion token")
+                                end
+                                give back _ssq_fail("command must not contain an unquoted equals-expansion word")
+                            end
                             if length(ssq_sw_words) is 1 then
                                 set ssq_sw_first_quoted to ssq_sw_word_quoted
                                 set ssq_sw_first_prefix_quoted to ssq_sw_word_prefix_quoted
@@ -550,18 +589,10 @@ module sys_shell_quote
                     else if ssq_sw_byte is QUOTE_BYTE then
                         set ssq_sw_state to "single"
                         set ssq_sw_started to yes
-                        set ssq_sw_word_quoted to yes
-                        if not ssq_sw_word_saw_eq then
-                            set ssq_sw_word_prefix_quoted to yes
-                        end
                         set ssq_sw_index to ssq_sw_index + 1
                     else if ssq_sw_byte is DOUBLE_QUOTE_BYTE then
                         set ssq_sw_state to "double"
                         set ssq_sw_started to yes
-                        set ssq_sw_word_quoted to yes
-                        if not ssq_sw_word_saw_eq then
-                            set ssq_sw_word_prefix_quoted to yes
-                        end
                         set ssq_sw_index to ssq_sw_index + 1
                     else if ssq_sw_byte is BACKSLASH_BYTE then
                         if ssq_sw_index + 1 >= ssq_sw_total then
@@ -594,7 +625,10 @@ module sys_shell_quote
                     else
                         if not ssq_sw_word_emitted_any then
                             set ssq_sw_word_emitted_any to yes
-                            if ssq_sw_byte is 61 and not ssq_sw_word_quoted then
+                            // The leading byte itself must be quoted to suppress
+                            // zsh EQUALS expansion: empty quotes before the '='
+                            // do not count as quoting the '='.
+                            if ssq_sw_byte is 61 then
                                 set ssq_sw_word_leading_eq_unquoted to yes
                             end
                         end
@@ -628,6 +662,12 @@ module sys_shell_quote
                 append("ssq_sw_chunks", bytes.text(ssq_sw_bytes))
             end
             append("ssq_sw_words", text.join(ssq_sw_chunks, ""))
+            if ssq_sw_word_leading_eq_unquoted then
+                if length(ssq_sw_words) is 1 then
+                    give back _ssq_fail("command must not start with an unquoted assignment word, reserved word or equals-expansion token")
+                end
+                give back _ssq_fail("command must not contain an unquoted equals-expansion word")
+            end
             if length(ssq_sw_words) is 1 then
                 set ssq_sw_first_quoted to ssq_sw_word_quoted
                 set ssq_sw_first_prefix_quoted to ssq_sw_word_prefix_quoted
@@ -748,6 +788,11 @@ module sys_shell_quote
         set ssq_uw_bytes to []
         set ssq_uw_chunks to []
         set ssq_uw_state to "plain"
+        // Tracks whether the first emitted byte of the unescaped word was an
+        // unquoted '=' (zsh EQUALS expansion), not merely whether some quote
+        // appeared before it: ''=ls and ""=ls still start with '='.
+        set ssq_uw_leading_seen to no
+        set ssq_uw_leading_eq_unquoted to no
         while ssq_uw_index < ssq_uw_total
             set ssq_uw_stop to ssq_uw_index + SCAN_CHUNK_BYTES
             if ssq_uw_stop > ssq_uw_total then
@@ -760,6 +805,9 @@ module sys_shell_quote
                         set ssq_uw_state to "plain"
                         set ssq_uw_index to ssq_uw_index + 1
                     else
+                        if not ssq_uw_leading_seen then
+                            set ssq_uw_leading_seen to yes
+                        end
                         append("ssq_uw_bytes", ssq_uw_byte)
                         if length(ssq_uw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_uw_bytes) then
                             append("ssq_uw_chunks", bytes.text(ssq_uw_bytes))
@@ -779,6 +827,9 @@ module sys_shell_quote
                         if ssq_uw_next is NEWLINE_BYTE then
                             set ssq_uw_index to ssq_uw_index + 2
                         else if _ssq_is_double_escape_byte(ssq_uw_next) then
+                            if not ssq_uw_leading_seen then
+                                set ssq_uw_leading_seen to yes
+                            end
                             append("ssq_uw_bytes", ssq_uw_next)
                             if length(ssq_uw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_uw_bytes) then
                                 append("ssq_uw_chunks", bytes.text(ssq_uw_bytes))
@@ -786,6 +837,9 @@ module sys_shell_quote
                             end
                             set ssq_uw_index to ssq_uw_index + 2
                         else
+                            if not ssq_uw_leading_seen then
+                                set ssq_uw_leading_seen to yes
+                            end
                             append("ssq_uw_bytes", BACKSLASH_BYTE)
                             if length(ssq_uw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_uw_bytes) then
                                 append("ssq_uw_chunks", bytes.text(ssq_uw_bytes))
@@ -798,7 +852,12 @@ module sys_shell_quote
                             end
                             set ssq_uw_index to ssq_uw_index + 2
                         end
+                    else if ssq_uw_byte is DOLLAR_BYTE or ssq_uw_byte is BACKTICK_BYTE then
+                        give back _ssq_fail("double-quoted shell expansion syntax must be escaped")
                     else
+                        if not ssq_uw_leading_seen then
+                            set ssq_uw_leading_seen to yes
+                        end
                         append("ssq_uw_bytes", ssq_uw_byte)
                         if length(ssq_uw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_uw_bytes) then
                             append("ssq_uw_chunks", bytes.text(ssq_uw_bytes))
@@ -821,6 +880,9 @@ module sys_shell_quote
                         if ssq_uw_next is NEWLINE_BYTE then
                             set ssq_uw_index to ssq_uw_index + 2
                         else
+                            if not ssq_uw_leading_seen then
+                                set ssq_uw_leading_seen to yes
+                            end
                             append("ssq_uw_bytes", ssq_uw_next)
                             if length(ssq_uw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_uw_bytes) then
                                 append("ssq_uw_chunks", bytes.text(ssq_uw_bytes))
@@ -831,6 +893,12 @@ module sys_shell_quote
                     else if _ssq_is_space_byte(ssq_uw_byte) or _ssq_is_unquoted_operator_byte(ssq_uw_byte) then
                         give back _ssq_fail("unquoted shell operator, expansion syntax or whitespace in word")
                     else
+                        if not ssq_uw_leading_seen then
+                            set ssq_uw_leading_seen to yes
+                            if ssq_uw_byte is 61 then
+                                set ssq_uw_leading_eq_unquoted to yes
+                            end
+                        end
                         append("ssq_uw_bytes", ssq_uw_byte)
                         if length(ssq_uw_bytes) >= BUFFER_CHUNK_BYTES and _ssq_bytes_flush_ready(ssq_uw_bytes) then
                             append("ssq_uw_chunks", bytes.text(ssq_uw_bytes))
@@ -843,6 +911,11 @@ module sys_shell_quote
         end
         if ssq_uw_state is not "plain" then
             give back _ssq_fail("unterminated quote in word")
+        end
+        // An unquoted leading '=' would undergo zsh EQUALS expansion when the
+        // word is re-emitted, so it must be quoted or backslash-escaped.
+        if ssq_uw_leading_eq_unquoted then
+            give back _ssq_fail("word must not start with an unquoted equals-expansion token")
         end
         if length(ssq_uw_bytes) > 0 then
             if not _ssq_bytes_flush_ready(ssq_uw_bytes) then

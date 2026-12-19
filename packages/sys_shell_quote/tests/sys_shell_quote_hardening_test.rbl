@@ -298,7 +298,14 @@ test "split_shell_words rejects unquoted operators, expansions and separators"
     end
     expect Q.split_shell_words("'a;b'") to be ["a;b"]
     expect Q.split_shell_words("\"a;b\"") to be ["a;b"]
-    expect Q.split_shell_words("\"$(id)\"") to be ["$(id)"]
+    expect contains(ssq_hard_op_split_error("\"$(id)\""), "double-quoted shell expansion syntax") to be yes
+    expect contains(ssq_hard_op_split_error("\"`id`\""), "double-quoted shell expansion syntax") to be yes
+    set dollar to bytes.text([36])
+    expect contains(ssq_hard_op_split_error("\"" + dollar + "HOME\""), "double-quoted shell expansion syntax") to be yes
+    expect contains(ssq_hard_op_split_error("\"" + dollar + brace_open + "HOME" + brace_close + "\""), "double-quoted shell expansion syntax") to be yes
+    expect Q.split_shell_words("\"\\$(id)\"") to be ["$(id)"]
+    expect Q.split_shell_words("\"\\$HOME\"") to be ["$HOME"]
+    expect Q.split_shell_words("\"\\`id\\`\"") to be ["`id`"]
     expect Q.split_shell_words("\\;") to be [";"]
     expect Q.split_shell_words("\\$HOME") to be ["$HOME"]
     expect Q.split_shell_words("\\`id\\`") to be ["`id`"]
@@ -347,6 +354,13 @@ test "unescape_shell_word rejects unquoted operators, expansions and whitespace"
     expect Q.unescape_shell_word("'a b;id'") to be "a b;id"
     expect Q.unescape_shell_word("\"a b;id\"") to be "a b;id"
     expect Q.unescape_shell_word("a\\ b\\;id") to be "a b;id"
+    set dollar to bytes.text([36])
+    for each value in ["\"$(id)\"", "\"`id`\"", "\"" + dollar + "HOME\"", "\"a" + dollar + brace_open + "HOME" + brace_close + "b\""]
+        expect contains(ssq_hard_op_unescape_error(value), "double-quoted shell expansion syntax") to be yes
+    end
+    expect Q.unescape_shell_word("\"\\$(id)\"") to be "$(id)"
+    expect Q.unescape_shell_word("\"\\$HOME\"") to be "$HOME"
+    expect Q.unescape_shell_word("\"\\`id\\`\"") to be "`id`"
 end
 test "multibyte input byte caps are enforced beyond the character-length check"
     import sys_shell_quote to Q
@@ -469,4 +483,61 @@ test "join_shell_args rejects multibyte quoted words over the output cap"
     set overflow to ssq_hard_mbjo_repeat(chunk, 255) + ssq_hard_mbjo_repeat("é", 1022) + "aa"
     expect length(bytes.from_text(overflow)) to be 524286
     expect contains(ssq_hard_mbjo_error(to () Q.join_shell_args([first, overflow]) end), "command must be at most 1048576 bytes") to be yes
+end
+test "equals-expansion bypasses are closed across split and unescape"
+    import sys_shell_quote to Q
+    to ssq_hard_eq_error(value, mode)
+        try
+            if mode is "split" then
+                Q.split_shell_words(value)
+            else
+                Q.unescape_shell_word(value)
+            end
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    // Every word position, and empty-quote prefixes that do not quote the '='.
+    set split_rejected to ["echo =ls", "echo =cmd arg", "cmd a =ls", "echo ''=ls", "echo \"\"=ls", "echo ''''=ls", "echo ''\"\"=ls", "''=ls", "\"\"=ls", "cmd ''=ls"]
+    for each value in split_rejected
+        expect contains(ssq_hard_eq_error(value, "split"), "equals-expansion") to be yes
+    end
+    // Empty quote pairs must not launder command-position words either.
+    set empty_quoted_rejected to ["''if", "\"\"if", "''FOO=bar", "FOO''=bar", "''PATH+=/tmp", "''-", "''then", "\"\"FOO=bar"]
+    for each value in empty_quoted_rejected
+        expect contains(ssq_hard_eq_error(value, "split"), "command must not start with an unquoted assignment word, reserved word or equals-expansion token") to be yes
+    end
+    // A quoted byte, not just empty quotes, is required to make them ordinary names.
+    expect Q.split_shell_words("'i'f") to be ["if"]
+    expect Q.split_shell_words("'FOO'=bar") to be ["FOO=bar"]
+    expect Q.split_shell_words("'PATH'+=/tmp") to be ["PATH+=/tmp"]
+    expect Q.split_shell_words("'-'") to be ["-"]
+    set unescape_rejected to ["=ls", "=cmd", "==x", "''=ls", "\"\"=ls", "''''=ls", "''\"\"=ls"]
+    for each value in unescape_rejected
+        expect contains(ssq_hard_eq_error(value, "unescape"), "equals-expansion") to be yes
+    end
+    // Quoting or escaping the leading byte itself stays literal in both paths.
+    for each value in ["'=ls'", "\"=ls\"", "\\=ls", "''\\=ls", "''\"=ls\""]
+        expect Q.unescape_shell_word(value) to be "=ls"
+        expect Q.split_shell_words(value) to be ["=ls"]
+    end
+    // A quoted/escaped non-empty prefix already consumes the leading byte, so a
+    // following '=' is not leading and must not trigger equals-expansion errors.
+    set prefix_cases to [
+        {source: "\"a\"=ls", expected: "a=ls"},
+        {source: "\"a\"\"b\"=ls", expected: "ab=ls"},
+        {source: "\"a\"\\=ls", expected: "a=ls"},
+        {source: "'a'=ls", expected: "a=ls"},
+        {source: "a\\=ls", expected: "a=ls"},
+        {source: "\"a\"'b'=ls", expected: "ab=ls"}
+    ]
+    for each prefix_case in prefix_cases
+        set prefix_source to prefix_case.source
+        set prefix_expected to prefix_case.expected
+        expect Q.unescape_shell_word(prefix_source) to be prefix_expected
+        expect Q.split_shell_words(prefix_source) to be [prefix_expected]
+        expect contains(ssq_hard_eq_error(prefix_source, "unescape"), "equals-expansion") to be no
+        expect contains(ssq_hard_eq_error(prefix_source, "split"), "equals-expansion") to be no
+    end
 end
