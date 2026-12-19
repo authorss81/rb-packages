@@ -33,6 +33,35 @@ test "slice5: option records are depth-bounded and deterministic"
         C.decode_b64("Zg==", "bytes", {strict: {canonical: yes, strict: no}})
     end) to be yes
     expect cbc_s5_raises(to
+        C.decode_b64("Zg==", "bytes", {strict: {strict: no, canonical: yes}})
+    end) to be yes
+    // Cross-level conflicts must fail in either key order instead of letting
+    // the nested record reset the parent's in-flight seen/value state.
+    expect cbc_s5_raises(to
+        C.decode_b64("Zg==", "bytes", {canonical: {strict: yes}, strict: no})
+    end) to be yes
+    expect cbc_s5_raises(to
+        C.decode_b64("Zg==", "bytes", {strict: no, canonical: {strict: yes}})
+    end) to be yes
+    expect cbc_s5_raises(to
+        C.decode_b64("Zg==", "bytes", {strict: {canonical: yes}, canonical: no})
+    end) to be yes
+    expect cbc_s5_raises(to
+        C.decode_b64("Zg==", "bytes", {canonical: no, strict: {canonical: yes}})
+    end) to be yes
+    // An explicitly named nested empty record means lenient, so combining it
+    // with an explicit strict flag is a conflict rather than a silent downgrade.
+    expect cbc_s5_raises(to
+        C.decode_b64("Zg==", "bytes", {canonical: {}, strict: yes})
+    end) to be yes
+    expect cbc_s5_raises(to
+        C.decode_b64("Zg==", "bytes", {strict: yes, canonical: {}})
+    end) to be yes
+    expect C.decode_b64("Zg", "bytes", {canonical: {}}) to be [102]
+    expect C.decode_b64("Zg", "bytes", {canonical: {strict: no}, strict: no}) to be [102]
+    expect C.decode_b64("Zg", "bytes", {strict: {canonical: no}, canonical: no}) to be [102]
+    expect C.decode_b64("Zg", "bytes", {canonical: {}, strict: no}) to be [102]
+    expect cbc_s5_raises(to
         C.decode_b64("Zg==", "bytes", {strict: {strict: {strict: {strict: {strict: {strict: {strict: {strict: {strict: yes}}}}}}}}})
     end) to be yes
     expect cbc_s5_raises(to

@@ -621,66 +621,99 @@ module crypto_base_codec
         give back yes
     end
     to _cbc_strict_flag_depth(value, depth)
-        if value is nothing then
-            give back no
-        end
-        if value is yes then
-            give back yes
-        end
-        if value is no then
-            give back no
-        end
-        if is_record(value) then
-            if depth >= _cbc_max_option_depth then
-                _cbc_fail("strict option record nesting exceeds " + to_text(_cbc_max_option_depth) + " levels")
-            end
-            set cbc_sf_seen_strict to no
-            set cbc_sf_strict to no
-            set cbc_sf_seen_canonical to no
-            set cbc_sf_canonical to no
-            for each cbc_sf_key in keys(value)
-                if not is_text(cbc_sf_key) then
-                    _cbc_fail("strict option record keys must be text")
-                end
-                if cbc_sf_key is "strict" then
-                    set cbc_sf_seen_strict to yes
-                    set cbc_sf_strict to _cbc_strict_flag_depth(collections.field(value, cbc_sf_key), depth + 1)
-                else if cbc_sf_key is "canonical" then
-                    set cbc_sf_seen_canonical to yes
-                    set cbc_sf_canonical to _cbc_strict_flag_depth(collections.field(value, cbc_sf_key), depth + 1)
+        // Module function locals are shared across call frames, so recursion
+        // would let a child record overwrite the parent's in-flight seen/value
+        // state and silently downgrade conflicting options. Parse iteratively
+        // with explicit task/result stacks instead: every frame owns its own
+        // record task, making conflicts deterministic and key-order independent.
+        set cbc_sfd_stack to collections.deque([{kind: "visit", value: value, depth: depth}])
+        set cbc_sfd_results to collections.deque()
+        while length(cbc_sfd_stack) is greater than 0
+            set cbc_sfd_popped to collections.pop_right(cbc_sfd_stack)
+            set cbc_sfd_task to cbc_sfd_popped.value
+            set cbc_sfd_stack to cbc_sfd_popped.deque
+            if cbc_sfd_task.kind is "visit" then
+                set cbc_sfd_value to cbc_sfd_task.value
+                if cbc_sfd_value is nothing then
+                    set cbc_sfd_results to collections.push_right(cbc_sfd_results, no)
+                else if cbc_sfd_value is yes then
+                    set cbc_sfd_results to collections.push_right(cbc_sfd_results, yes)
+                else if cbc_sfd_value is no then
+                    set cbc_sfd_results to collections.push_right(cbc_sfd_results, no)
+                else if is_record(cbc_sfd_value) then
+                    if cbc_sfd_task.depth >= _cbc_max_option_depth then
+                        _cbc_fail("strict option record nesting exceeds " + to_text(_cbc_max_option_depth) + " levels")
+                    end
+                    set cbc_sfd_names to keys(cbc_sfd_value)
+                    set cbc_sfd_stack to collections.push_right(cbc_sfd_stack, {kind: "record", names: cbc_sfd_names, count: length(cbc_sfd_names)})
+                    set cbc_sfd_index to length(cbc_sfd_names) - 1
+                    while cbc_sfd_index is greater than or equal to 0
+                        set cbc_sfd_key to cbc_sfd_names[cbc_sfd_index]
+                        if not is_text(cbc_sfd_key) then
+                            _cbc_fail("strict option record keys must be text")
+                        end
+                        if cbc_sfd_key is not "strict" and cbc_sfd_key is not "canonical" then
+                            _cbc_fail("unknown strict option")
+                        end
+                        set cbc_sfd_stack to collections.push_right(cbc_sfd_stack, {kind: "visit", value: collections.field(cbc_sfd_value, cbc_sfd_key), depth: cbc_sfd_task.depth + 1})
+                        set cbc_sfd_index to cbc_sfd_index - 1
+                    end
+                else if not is_text(cbc_sfd_value) then
+                    _cbc_fail("strict option must be yes, no, strict, or canonical")
+                else if length(cbc_sfd_value) > _cbc_max_option_length then
+                    _cbc_fail("strict option must be yes, no, strict, or canonical")
                 else
-                    _cbc_fail("unknown strict option")
+                    set cbc_sfd_text to text.lowercase(_cbc_trim_ascii_spaces(cbc_sfd_value))
+                    if cbc_sfd_text is "yes" or cbc_sfd_text is "true" or cbc_sfd_text is "on" or cbc_sfd_text is "strict" or cbc_sfd_text is "canonical" then
+                        set cbc_sfd_results to collections.push_right(cbc_sfd_results, yes)
+                    else if cbc_sfd_text is "no" or cbc_sfd_text is "false" or cbc_sfd_text is "off" or cbc_sfd_text is "lenient" or cbc_sfd_text is "auto" or cbc_sfd_text is "default" then
+                        set cbc_sfd_results to collections.push_right(cbc_sfd_results, no)
+                    else
+                        _cbc_fail("unknown strict option")
+                    end
+                end
+            else
+                set cbc_sfd_collected to []
+                set cbc_sfd_index to 0
+                while cbc_sfd_index is less than cbc_sfd_task.count
+                    set cbc_sfd_result_popped to collections.pop_right(cbc_sfd_results)
+                    append("cbc_sfd_collected", cbc_sfd_result_popped.value)
+                    set cbc_sfd_results to cbc_sfd_result_popped.deque
+                    set cbc_sfd_index to cbc_sfd_index + 1
+                end
+                set cbc_sfd_seen_strict to no
+                set cbc_sfd_strict to no
+                set cbc_sfd_seen_canonical to no
+                set cbc_sfd_canonical to no
+                set cbc_sfd_index to 0
+                while cbc_sfd_index is less than cbc_sfd_task.count
+                    set cbc_sfd_key to cbc_sfd_task.names[cbc_sfd_task.count - 1 - cbc_sfd_index]
+                    set cbc_sfd_child to cbc_sfd_collected[cbc_sfd_index]
+                    if cbc_sfd_key is "strict" then
+                        set cbc_sfd_seen_strict to yes
+                        set cbc_sfd_strict to cbc_sfd_child
+                    else
+                        set cbc_sfd_seen_canonical to yes
+                        set cbc_sfd_canonical to cbc_sfd_child
+                    end
+                    set cbc_sfd_index to cbc_sfd_index + 1
+                end
+                if cbc_sfd_seen_strict is yes and cbc_sfd_seen_canonical is yes then
+                    if cbc_sfd_strict is not cbc_sfd_canonical then
+                        _cbc_fail("conflicting strict and canonical options")
+                    end
+                    set cbc_sfd_results to collections.push_right(cbc_sfd_results, cbc_sfd_strict)
+                else if cbc_sfd_seen_strict is yes then
+                    set cbc_sfd_results to collections.push_right(cbc_sfd_results, cbc_sfd_strict)
+                else if cbc_sfd_seen_canonical is yes then
+                    set cbc_sfd_results to collections.push_right(cbc_sfd_results, cbc_sfd_canonical)
+                else
+                    set cbc_sfd_results to collections.push_right(cbc_sfd_results, no)
                 end
             end
-            if cbc_sf_seen_strict is yes and cbc_sf_seen_canonical is yes then
-                if cbc_sf_strict is not cbc_sf_canonical then
-                    _cbc_fail("conflicting strict and canonical options")
-                end
-                give back cbc_sf_strict
-            end
-            if cbc_sf_seen_strict is yes then
-                give back cbc_sf_strict
-            end
-            if cbc_sf_seen_canonical is yes then
-                give back cbc_sf_canonical
-            end
-            give back no
         end
-        if not is_text(value) then
-            _cbc_fail("strict option must be yes, no, strict, or canonical")
-        end
-        if length(value) > _cbc_max_option_length then
-            _cbc_fail("strict option must be yes, no, strict, or canonical")
-        end
-        set cbc_sf_text to text.lowercase(_cbc_trim_ascii_spaces(value))
-        if cbc_sf_text is "yes" or cbc_sf_text is "true" or cbc_sf_text is "on" or cbc_sf_text is "strict" or cbc_sf_text is "canonical" then
-            give back yes
-        end
-        if cbc_sf_text is "no" or cbc_sf_text is "false" or cbc_sf_text is "off" or cbc_sf_text is "lenient" or cbc_sf_text is "auto" or cbc_sf_text is "default" then
-            give back no
-        end
-        _cbc_fail("unknown strict option")
-        give back no
+        set cbc_sfd_final to collections.pop_right(cbc_sfd_results)
+        give back cbc_sfd_final.value
     end
     to _cbc_mode(mode, options)
         set cbc_m_strict to _cbc_strict_flag(options)

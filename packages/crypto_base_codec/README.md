@@ -231,6 +231,7 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue_test.r
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_unicode_totality_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_hardening_edge_test.rbl
 rb test packages/crypto_base_codec/tests/crypto_base_codec_slice4_test.rbl
+rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_final_hardening_test.rbl
 ```
 
 The original test file covers the public API and RFC 4648 vectors. The
@@ -290,4 +291,7 @@ aliases. The slice 4 file pins the bytes-default output contract, explicit `auto
 legacy mode, strict canonical mode and validators, fail-closed error paths,
 500k chunk seams, exact 1M acceptance/rejection boundaries, and input/output
 mutation safety. The README examples were updated for the bytes-default
-contract while `auto` keeps the previous behavior available.
+contract while `auto` keeps the previous behavior available. The final
+hardening file adds fresh edge/failure assertions for every exported public
+function, including the constant-time Base32/Base32hex validator aliases,
+limit-policy rollback, and generic decoder failure paths.
