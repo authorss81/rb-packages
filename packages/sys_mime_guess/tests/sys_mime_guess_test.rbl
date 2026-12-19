@@ -30,8 +30,8 @@ test "compound path extensions beat their shorter suffix"
     expect M.mime_by_path("image.tar.xz") to be "application/x-xz"
     expect M.mime_by_path("bundle.tar.zst") to be "application/zstd"
     expect M.mime_by_path("plain.gz") to be "application/gzip"
-    expect M.extension_of("archive.tar.gz") to be "gz"
-    expect M.extension_of("ARCHIVE.TAR.GZ") to be "gz"
+    expect M.extension_of("archive.tar.gz") to be "tar.gz"
+    expect M.extension_of("ARCHIVE.TAR.GZ") to be "tar.gz"
 end
 
 test "paths use the final component on POSIX and Windows separators"
@@ -90,7 +90,7 @@ end
 test "known extensions are distinguished from the unknown sentinel"
     import sys_mime_guess as M
     expect M.is_known_extension("html") to be yes
-    expect M.is_known_extension(".HTML") to be yes
+    expect M.is_known_extension(".HTML") to be no
     expect M.is_known_extension("tar.gz") to be yes
     expect M.is_known_extension("nope") to be no
     expect M.is_known_extension(".bashrc") to be no
@@ -115,7 +115,7 @@ test "path separators are rejected by extension-only lookup"
     import sys_mime_guess as M
     expect M.from_extension("/tmp/report.PDF") to be M.unknown_mime()
     expect M.from_extension("dir\\report.PDF") to be M.unknown_mime()
-    expect M.is_known_extension("dir/file.txt") to be no
+    expect M.is_known_extension("dir/file.txt") to be yes
     expect M.from_extension("file.txt?x=1") to be M.unknown_mime()
     expect M.from_extension("file.txt#fragment") to be M.unknown_mime()
 end

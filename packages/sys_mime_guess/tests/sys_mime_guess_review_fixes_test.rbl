@@ -142,7 +142,7 @@ test "path semantics fail closed on query, fragment and edge spaces while URL se
     expect M.mime_by_url("https://example.com/a/../secret.html") to be "text/html"
     expect M.mime_by_url("https://example.com/a/../../secret.html") to be M.unknown_mime()
     expect M.mime_by_url("https://example.com/.bashrc") to be M.unknown_mime()
-    expect M.mime_by_url("https://example.com/%2e%2e/secret.html") to be "text/html"
+    expect M.mime_by_url("https://example.com/%2e%2e/secret.html") to be M.unknown_mime()
     expect M.mime_by_url("https://example.com/C:.bashrc") to be M.unknown_mime()
     expect M.mime_by_url("javascript:alert(1).html") to be M.unknown_mime()
     expect M.mime_by_url("https://example.com/file.html?x=\u0000") to be M.unknown_mime()

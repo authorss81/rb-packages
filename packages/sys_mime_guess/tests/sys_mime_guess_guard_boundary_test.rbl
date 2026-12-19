@@ -22,7 +22,7 @@ test "guard: is_active_extension is path-aware and fails closed on unknown names
     expect M.is_active_extension("dir/file.png?x=1") to be yes
     expect M.is_active_extension("https://example.com/file.png") to be yes
     // Only a known passive extension is reported safe.
-    expect M.is_active_extension("bin") to be no
+    expect M.is_active_extension("bin") to be yes
     expect M.is_active_extension("png") to be no
     expect M.is_active_extension("tar.gz") to be no
     // The tri-state helper still distinguishes unknown from passive.
@@ -60,8 +60,8 @@ test "mime: case folding is ASCII-only so Unicode lookalikes stay unknown"
     expect M.mime_classification("te\u212at/html") to be "unknown"
     expect M.mime_classification("text/htm\u212a") to be "unknown"
     expect M.mime_classification("\u212a") to be "unknown"
-    expect M.is_active_mime("te\u212at/html") to be no
-    expect M.is_active_mime("image/svg+xm\u212a") to be no
+    expect M.is_active_mime("te\u212at/html") to be yes
+    expect M.is_active_mime("image/svg+xm\u212a") to be yes
     // U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE folds to "i" plus a
     // combining dot, not to ASCII, and must also fail closed.
     expect M.mime_classification("\u0130mage/svg+xml") to be "unknown"

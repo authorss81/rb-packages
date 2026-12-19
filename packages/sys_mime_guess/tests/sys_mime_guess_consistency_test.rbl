@@ -83,7 +83,11 @@ test "exhaustive table and bucket consistency"
         expect M.guess_mime("file." + smg_row.ext) to be smg_row.mime
         expect M.is_known_extension(smg_row.ext) to be yes
         set smg_cls to M.mime_classification(smg_row.mime)
-        expect (smg_cls is "active") or (smg_cls is "passive") to be yes
+        if smg_row.ext is "bin" then
+            expect smg_cls to be "unknown"
+        else
+            expect (smg_cls is "active") or (smg_cls is "passive") to be yes
+        end
         set smg_i to smg_i + 1
     end
     // No duplicate extension exists in the table.
@@ -114,7 +118,7 @@ test "active-content classification covers markup, scripts, executables and pass
     expect M.mime_classification("image/png") to be "passive"
     expect M.mime_classification("text/plain") to be "passive"
     expect M.mime_classification("application/zip") to be "passive"
-    expect M.mime_classification("application/octet-stream") to be "passive"
+    expect M.mime_classification("application/octet-stream") to be "unknown"
     expect M.mime_classification("application/x-not-registered") to be "unknown"
     expect M.mime_classification("") to be "unknown"
     expect M.mime_classification("html") to be "unknown"
@@ -126,8 +130,8 @@ test "active-content classification covers markup, scripts, executables and pass
     expect M.is_active_mime("text/html") to be yes
     expect M.is_active_mime("IMAGE/SVG+XML") to be yes
     expect M.is_active_mime("image/png") to be no
-    expect M.is_active_mime("application/x-unknown") to be no
-    expect M.is_active_mime(nothing) to be no
+    expect M.is_active_mime("application/x-unknown") to be yes
+    expect M.is_active_mime(nothing) to be yes
     expect M.is_active_extension("html") to be yes
     expect M.is_active_extension(".SVG") to be yes
     expect M.is_active_extension("js") to be yes
@@ -135,7 +139,7 @@ test "active-content classification covers markup, scripts, executables and pass
     expect M.is_active_extension("exe") to be yes
     expect M.is_active_extension("file.html") to be yes
     expect M.is_active_extension("png") to be no
-    expect M.is_active_extension("bin") to be no
+    expect M.is_active_extension("bin") to be yes
     // Fail-closed guard: unknown, malformed and hidden names are rejected,
     // and paths are classified from their basename instead of failing open.
     expect M.is_active_extension("not-real") to be yes
@@ -146,7 +150,7 @@ test "active-content classification covers markup, scripts, executables and pass
     // Tri-state classification keeps the distinction available to callers.
     expect M.extension_classification("html") to be "active"
     expect M.extension_classification("png") to be "passive"
-    expect M.extension_classification("bin") to be "passive"
+    expect M.extension_classification("bin") to be "unknown"
     expect M.extension_classification("not-real") to be "unknown"
     expect M.extension_classification("dir/file.html") to be "active"
     expect M.extension_classification("dir/file.png") to be "passive"
@@ -223,7 +227,7 @@ test "filesystem paths reject URL syntax while URL helpers reject malformed path
     expect M.guess_mime("https://example.com/file.html") to be M.unknown_mime()
     expect M.extension_of("https://example.com/file.tar.gz") to be ""
     expect M.mime_by_path("file:///etc/hosts.html") to be M.unknown_mime()
-    expect M.mime_by_url("ftp://example.com/file.tar.bz2") to be "application/x-bzip2"
+    expect M.mime_by_url("ftp://example.com/file.tar.bz2") to be M.unknown_mime()
     expect M.mime_by_url("https://example.com/archive.tar.gz?x=1#y") to be "application/gzip"
     expect M.mime_by_url("https://example.com/path/photo.WEBP") to be "image/webp"
     expect M.mime_by_url("https://example.com/file.html#frag") to be "text/html"

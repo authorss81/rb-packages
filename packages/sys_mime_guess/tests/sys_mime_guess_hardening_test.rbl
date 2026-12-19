@@ -72,9 +72,9 @@ test "extension_of: only ASCII alphanumeric tokens are reported"
     expect M.extension_of("file.\u00a0html") to be ""
     expect M.extension_of("file.\u2028") to be ""
     expect M.extension_of("file.ht/ml") to be ""
-    expect M.extension_of("file.tar.br") to be "br"
+    expect M.extension_of("file.tar.br") to be "tar.br"
     expect M.extension_of("file.7z") to be "7z"
-    expect M.extension_of("file.TAR.GZ") to be "gz"
+    expect M.extension_of("file.TAR.GZ") to be "tar.gz"
 end
 
 test "extension_of: 64 character tokens are accepted, 65 are rejected"
@@ -129,7 +129,7 @@ test "lookups are repeatable and never mutate the registry"
     while smg_r_i < 200
         expect M.from_extension("HTML") to be "text/html"
         expect M.mime_by_path("a.tar.gz") to be "application/gzip"
-        expect M.extension_of("a.tar.gz") to be "gz"
+        expect M.extension_of("a.tar.gz") to be "tar.gz"
         expect M.is_known_extension("png") to be yes
         expect M.guess_mime("file.unknownext") to be M.unknown_mime()
         set smg_r_i to smg_r_i + 1

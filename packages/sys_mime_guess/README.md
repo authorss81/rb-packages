@@ -70,11 +70,14 @@ containing an empty dot label (`file..html`) are malformed and unknown.
 ### `mime_by_url(value)` and URL helpers
 
 URL semantics are separate from filesystem-path semantics. `mime_by_url`
-accepts an absolute `scheme://authority/path` URL, strips `?query` and
-`#fragment`, canonicalizes `/` path segments and returns the MIME type for the
-final path component. It rejects spaces, backslashes, missing or empty
-authorities, missing paths, trailing slashes and escaping `..` traversal.
-Percent escapes are never decoded. `mime_by_url_info`, `guess_mime_url` and
+accepts only absolute `http://` or `https://` URLs with an authority and path,
+strips `?query` and `#fragment`, percent-decodes the URL path (failing closed on
+malformed escapes or control bytes), canonicalizes `/` path segments and
+returns the MIME type for the final path component. It rejects other schemes
+such as `javascript:`, `data:`, `file:` and `ftp:`, plus spaces, backslashes,
+missing or empty authorities, missing paths, trailing slashes and escaping
+`..` traversal including percent-encoded traversal. Filesystem paths never
+percent-decode. `mime_by_url_info`, `guess_mime_url` and
 `guess_mime_url_info` provide the same behavior with the info and convenience
 variants.
 
@@ -106,15 +109,15 @@ expect M.guess_mime(".bashrc") to be M.UNKNOWN_MIME
 
 ### `extension_of(value)`
 
-Returns the lower-case final extension of a path, or `""` when there is no
-usable extension. A compound name such as `archive.tar.gz` reports `"gz"`;
-`mime_by_path` is the function that applies compound-suffix precedence. A
-usable extension is a non-empty ASCII alphanumeric token of at most
+Returns the lower-case matched extension of a path, preferring the longest
+registered compound suffix so `from_extension(extension_of(name))` agrees with
+`mime_by_path(name)`. An unregistered suffix falls back to its final ASCII
+alphanumeric token. A usable extension is a non-empty token of at most
 `MAX_EXTENSION_LENGTH` UTF-8 bytes, so names such as `file.ht ml` or names
 whose suffix contains non-ASCII/control characters yield `""`.
 
 ```redblue
-expect M.extension_of("archive.tar.gz") to be "gz"
+expect M.extension_of("archive.tar.gz") to be "tar.gz"
 expect M.extension_of("README") to be ""
 expect M.extension_of(".bashrc") to be ""
 expect M.extension_of("report.") to be ""
@@ -122,10 +125,11 @@ expect M.extension_of("report.") to be ""
 
 ### `is_known_extension(value)`
 
-Answers `yes` only when the extension has a table row. It uses the same
-preprocessing as `from_extension`, but remains true for an extension whose
-registered MIME type happens to be `application/octet-stream` (for example
-`bin`).
+Answers `yes` only when the path-aware lookup resolves a table row. It uses
+the same basename and hidden-file handling as `guess_mime`, so
+`is_known_extension("dir/file.html")` is yes while hidden dotfiles such as
+`.env` are no. It remains true for an extension whose registered MIME type
+happens to be `application/octet-stream` (for example `bin`).
 
 ```redblue
 expect M.is_known_extension("png") to be yes
@@ -139,16 +143,20 @@ expect M.is_known_extension("nope") to be no
 `;` parameters) and returns `"active"`, `"passive"` or `"unknown"`. Active
 types are scriptable or executable content: HTML/XHTML, SVG, XML and any
 `+xml` type, JavaScript, CSS, PHP, Flash, PDF/PostScript, shell/batch/
-PowerShell/VBScript, desktop entries, Windows registry files, and
-macro-enabled Office documents. Registered static types and
-`application/octet-stream` are passive; unregistered or malformed types are
-unknown. `is_active_mime(value)` returns `yes` only for active content.
+PowerShell/VBScript, WebAssembly, native executables, installers/packages,
+desktop entries, Windows registry files, and macro-enabled Office documents.
+Registered static types are passive; unregistered, malformed and
+`application/octet-stream` types are unknown. Both boolean guards fail closed:
+`is_active_mime(value)` returns `no` only for known passive types and `yes`
+for active or unknown values.
 
 `extension_classification(value)` exposes the same tri-state result for bare
-extensions, dotted names and filesystem paths. `is_active_extension(value)` is
-a fail-closed guard: it is path-aware and returns `yes` for active and
-unknown/malformed/hidden names, and `no` only for a known passive extension.
-That way an unregistered suffix can never slip past the guard.
+extensions, dotted names and filesystem paths. It is path-aware first, so
+hidden dotfiles such as `.env`, `.bin`, `.pem`, `.p12` and `.sqlite` are
+`unknown`. `is_active_extension(value)` is a fail-closed guard: it returns
+`yes` for active and unknown/malformed/hidden names, and `no` only for a
+known passive extension. That way an unregistered suffix, octet-stream or
+hidden dotfile can never slip past the guard.
 
 ```redblue
 expect M.mime_classification("image/svg+xml") to be "active"
@@ -161,6 +169,8 @@ expect M.is_active_extension(".HTML") to be yes
 expect M.is_active_extension("dir/file.html") to be yes
 expect M.is_active_extension("png") to be no
 expect M.is_active_extension("not-registered") to be yes
+expect M.is_active_extension(".env") to be yes
+expect M.is_active_extension("bin") to be yes
 ```
 
 ### Bounds and unknown-result helpers
@@ -176,7 +186,8 @@ are internal. The public accessors are:
 - `max_url_input()` returns 4096.
 - `registry_snapshot()` returns a fresh copy of the ordered table rows.
 - `registry_buckets_snapshot()` returns a deep fresh copy of the 36 x 37
-  bucket index for consistency checks and snapshot-isolation tests.
+  bucket index derived lazily from the single registry table for consistency
+  checks and snapshot-isolation tests.
 
 ```redblue
 expect M.unknown_mime() to be "application/octet-stream"
@@ -201,8 +212,12 @@ expect M.max_extension_length() to be 64
 - Filesystem-path lookups never strip `?` or `#`, never trim edge ASCII
   spaces, and reject `://` URL syntax; URL helpers parse absolute URLs
   explicitly and strip query/fragment there only.
-- Percent-encoded text is never decoded. For example, `file%2Ehtml` has no
-  literal dot and is unknown, and `%2F` is not treated as a separator.
+- Filesystem paths never decode percent escapes: `file%2Ehtml` has no literal
+  dot and is unknown, and `%2F` is not a separator. URL paths are
+  percent-decoded strictly before canonicalization, so encoded traversal is
+  caught and malformed escapes fail closed.
+- Unicode slash and backslash lookalikes (U+2044, U+2215, U+2216, U+29F8,
+  U+29F9, U+FE68, U+FF0F, U+FF3C) are rejected in both paths and extensions.
 - Control bytes, including NUL, CR, LF and DEL, make a lookup unknown. Only
   ASCII spaces are trimmed from the ends of extension input (`from_extension`,
   `is_known_extension`); path inputs fail closed on edge spaces. C1 controls
