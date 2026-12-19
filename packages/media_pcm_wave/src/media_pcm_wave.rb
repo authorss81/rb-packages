@@ -1,4 +1,7 @@
 module media_pcm_wave
+    // Underscore-prefixed declarations are internal implementation details,
+    // not part of the public API contract. Only the symbols in the export
+    // statement at the bottom of this module are supported for callers.
     constant MPW_TWO_PI to 6.283185307179586
     constant MPW_MIN_SAMPLE_RATE to 0.000000001
     constant MPW_MAX_SAMPLE_RATE to 10000000
@@ -24,25 +27,24 @@ module media_pcm_wave
         if is_text(reason) then
             set mpw_f_reason to reason
         end
-        assert(no, "media_pcm_wave: " + mpw_f_reason)
-        give back _mpw_fail_closed()
+        // Unconditional, assertion-independent fail-closed path. Converting
+        // the non-numeric, package-prefixed message with to_number raises a
+        // catchable Runtime failure on every conforming host, so validation
+        // cannot silently return even when assertions are stripped. The
+        // empty-list index is a second, structurally non-returning guard in
+        // case a host's text-to-number coercion is ever made lenient.
+        set mpw_f_message to "media_pcm_wave: " + mpw_f_reason
+        set mpw_f_result to to_number(mpw_f_message)
+        set mpw_f_impossible to [][0]
+        give back mpw_f_result + mpw_f_impossible
     end
 
     to _mpw_fail_closed()
-        // Assertion-independent fail-closed primitive: division by a runtime
-        // zero always raises a catchable runtime failure on hosts that strip
-        // or disable assertions. Keep the divisor in a variable so constant
-        // folding cannot alter the fault semantics.
-        set mpw_fc_divisor to 0
-        set mpw_fc_result to 1 / mpw_fc_divisor
-        give back mpw_fc_result
-    end
-
-    to _mpw_label(label)
-        if not is_text(label) then
-            _mpw_fail("label must be text")
-        end
-        give back label
+        // Legacy alias retained for compatibility with earlier callers. The
+        // empty-list index is structurally non-returning on every host and
+        // does not depend on assertion support or floating-point division.
+        set mpw_fc_impossible to [][0]
+        give back mpw_fc_impossible
     end
 
     to _mpw_is_finite(value)
@@ -56,6 +58,66 @@ module media_pcm_wave
             give back no
         end
         give back yes
+    end
+
+    to _mpw_exact_remainder(value, divisor)
+        // Exact IEEE-754 remainder for finite value >= 0 and divisor > 0.
+        // This does not depend on the host `mod` operator, whose quotient
+        // rounding is unspecified when value / divisor exceeds 2^53.
+        // Binary long division subtracts the largest power-of-two multiple of
+        // the divisor; each scaled divisor and each difference stays within a
+        // factor of two, so Sterbenz's lemma makes every operation exact.
+        // Malformed direct calls fail closed instead of looping forever.
+        if not _mpw_is_finite(value) then
+            _mpw_fail("exact remainder value must be a finite number")
+        end
+        if value < 0 then
+            _mpw_fail("exact remainder value must be non-negative")
+        end
+        if not _mpw_is_finite(divisor) then
+            _mpw_fail("exact remainder divisor must be a finite number")
+        end
+        if divisor <= 0 then
+            _mpw_fail("exact remainder divisor must be positive")
+        end
+        set mpw_er_remainder to value
+        if mpw_er_remainder < divisor then
+            give back mpw_er_remainder
+        end
+        set mpw_er_scaled to divisor
+        // A finite double spans at most ~2100 binary exponents (subnormal
+        // minimum 5e-324 through max finite 1.8e308). Bound both loops well
+        // above that so hostile inputs can never hang or spin forever.
+        set mpw_er_guard to 0
+        while mpw_er_scaled <= mpw_er_remainder / 2
+            if mpw_er_guard >= 4096 then
+                _mpw_fail("exact remainder scaling exceeded iteration bound")
+            end
+            set mpw_er_guard to mpw_er_guard + 1
+            set mpw_er_scaled to mpw_er_scaled * 2
+        end
+        if not _mpw_is_finite(mpw_er_scaled) then
+            _mpw_fail("exact remainder scaling overflowed")
+        end
+        set mpw_er_guard to 0
+        while mpw_er_remainder >= divisor
+            if mpw_er_guard >= 4096 then
+                _mpw_fail("exact remainder reduction exceeded iteration bound")
+            end
+            set mpw_er_guard to mpw_er_guard + 1
+            if mpw_er_remainder >= mpw_er_scaled then
+                set mpw_er_remainder to mpw_er_remainder - mpw_er_scaled
+            end
+            set mpw_er_scaled to mpw_er_scaled / 2
+        end
+        give back mpw_er_remainder
+    end
+
+    to _mpw_label(label)
+        if not is_text(label) then
+            _mpw_fail("label must be text")
+        end
+        give back label
     end
 
     to _mpw_normalize_zero(value)
@@ -169,7 +231,11 @@ module media_pcm_wave
         // Discrete-time aliasing is intentional and documented: frequency is
         // folded modulo sample_rate, so exact multiples of sample_rate yield
         // a zero increment (constant/DC output) rather than an error.
-        set mpw_cp_increment to (mpw_cp_frequency mod mpw_cp_rate) / mpw_cp_rate
+        // The remainder is computed by exact binary long division so the
+        // fractional cycle survives even when frequency / sample_rate is far
+        // above 2^53 and the host `mod` operator would be undefined.
+        set mpw_cp_remainder to _mpw_exact_remainder(mpw_cp_frequency, mpw_cp_rate)
+        set mpw_cp_increment to mpw_cp_remainder / mpw_cp_rate
         if not _mpw_is_finite(mpw_cp_increment) then
             _mpw_fail("phase increment must be finite")
         end
@@ -187,6 +253,7 @@ module media_pcm_wave
         if length(value) > MPW_MAX_SAMPLES then
             _mpw_fail(mpw_s_label + " must contain at most " + to_text(MPW_MAX_SAMPLES) + " samples")
         end
+        set mpw_s_copy to []
         for each mpw_s_item in value
             if not _mpw_is_finite(mpw_s_item) then
                 _mpw_fail(mpw_s_label + " must contain only finite numbers")
@@ -194,8 +261,11 @@ module media_pcm_wave
             if math.abs(mpw_s_item) > MPW_MAX_SAMPLE_MAGNITUDE then
                 _mpw_fail(mpw_s_label + " must contain samples with magnitude at most " + to_text(MPW_MAX_SAMPLE_MAGNITUDE))
             end
+            append("mpw_s_copy", mpw_s_item)
         end
-        give back value
+        // Return a defensive shallow copy so callers cannot alias the
+        // validated input list through internal helpers.
+        give back mpw_s_copy
     end
 
     to _mpw_track_list(tracks)
@@ -222,10 +292,13 @@ module media_pcm_wave
         if mpw_tl_max * length(tracks) > MPW_MAX_MIX_WORK then
             _mpw_fail("mix work must be at most " + to_text(MPW_MAX_MIX_WORK) + " sample operations")
         end
+        set mpw_tl_copy to []
         for each mpw_tl_track in tracks
-            _mpw_samples(mpw_tl_track, "each track")
+            append("mpw_tl_copy", _mpw_samples(mpw_tl_track, "each track"))
         end
-        give back tracks
+        // Return a defensive copy of the outer list and each validated track
+        // so exported mix_tracks never holds an alias to caller-owned lists.
+        give back mpw_tl_copy
     end
 
     to _mpw_wrap01(value)

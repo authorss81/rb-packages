@@ -16,6 +16,15 @@ The package exposes the module `media_pcm_wave` from
 import media_pcm_wave to W
 ```
 
+The public API contract is exactly the exported function list:
+`sine_wave`, `square_wave`, `triangle_wave`, `clamp_sample`, `mix_tracks`, and
+`rms_level`. All underscore-prefixed helpers are unexported internal
+implementation details, are not part of the public contract, and may change or
+be removed without notice; tests may poke them directly to verify internal
+invariants, but callers must not depend on them. Validated sample and track
+helpers return defensive copies so internal paths never alias caller-owned
+lists.
+
 ## Sample representation
 
 Every generator returns a flat list of numeric samples in the normalized audio
@@ -138,33 +147,45 @@ arithmetic can overflow.
 All three generators accumulate phase incrementally. The initial phase is
 reduced into one cycle, then each sample advances by the exact fractional
 remainder `(frequency mod sample_rate) / sample_rate` wrapped modulo one cycle.
-Frequencies at or above `sample_rate` therefore alias by folding modulo the
-sample rate by design: a frequency that is an exact multiple of `sample_rate`
-(including `1e9` Hz at `1` sample/second) advances by zero cycles and produces a
-constant/DC buffer. Callers that need non-aliased content must keep frequency
-below the Nyquist rate (`sample_rate / 2`).
+The remainder is computed by an in-module binary long-division routine on the
+exact double inputs rather than relying on the host `mod` operator, so it is
+portable and exact even when `frequency / sample_rate` exceeds `2^53` (up to
+`1e9 / 1e-9 = 1e18`). Frequencies at or above `sample_rate` therefore alias by
+folding modulo the sample rate by design: a frequency that is an exact multiple
+of `sample_rate` (including `1e9` Hz at `1` sample/second) advances by zero
+cycles and produces a constant/DC buffer. Callers that need non-aliased content
+must keep frequency below the Nyquist rate (`sample_rate / 2`).
 Computing the remainder first avoids the loss of fractional cycles that occurs
 when the much larger `frequency / sample_rate` quotient is rounded to a double:
 for example, a quotient in `[2^51, 2^52)` rounds to a multiple of `0.5` cycles,
 which can erase a true drift such as `0.0409` and collapse a waveform to a
-constant. Because every increment is derived from the remainder and wrapped
-into `[0, 1)`, a huge integer quotient is harmless: the old `2^52` quotient cap
-is retired, and validation now checks that the remainder-based increment is
-finite and lies in `[0, 0.9999999999999999]`; the validated increment is
-returned by the cycle-precision helper and consumed by all three generators.
+constant. Because every increment is derived from the exact remainder and
+wrapped into `[0, 1)`, a huge integer quotient is harmless: the old `2^52`
+quotient cap is retired, and validation now checks that the remainder-based
+increment is finite and lies in `[0, 0.9999999999999999]`; the validated
+increment is consumed by all three generators. Validation failures use an
+assertion-independent fail-closed path (non-numeric text coercion plus an
+unconditional empty-list index), so rejected inputs cannot silently return even
+if assertion checks are stripped by a host.
 All accepted zero-valued parameters, bounds, and outputs are canonicalized to
 the literal `0`, so negative zero cannot leak from amplitudes, phases, samples,
 mixes, or RMS results. Large initial phases use a compensated multi-part decomposition
 of `2*pi`, so accepted phases up to the maximum magnitude retain their
 fractional-cycle position instead of collapsing to an integer or the wrong side
-of a duty/segment boundary. The direct division path is used only for
-`|phase| <= 10000`, preserving half-cycle boundaries there; every exact
-positive or negative direct-range multiple of `2*pi` canonicalizes
-deterministically to cycle `0`, so small and large exact turns agree across all
-waveforms. Non-exact direct phases near an integer turn use the compensated
-residual to decide which side of the boundary they lie on, so the duty sign is
-not flipped by division rounding. Larger phases always use the compensated
-path, and no rounded integer-turn shortcut is applied. Wrapping each increment
+of a duty/segment boundary. The precision policy is explicit at the
+`MPW_DIRECT_PHASE_LIMIT` (`10000` radian) boundary. For `|phase| <= 10000` the
+direct division path computes the wrapped fractional cycle from
+`phase / 2*pi`, preserves half-cycle boundaries, canonicalizes every exact
+positive or negative double multiple of `2*pi` to cycle `0`, and falls back to
+the compensated multi-part residual whenever the quotient wraps to zero or is
+near an integer turn, so just-above and just-below turn sides keep the correct
+duty sign. For `|phase| > 10000` the compensated multi-part decomposition is
+always used (with the same exact-turn canonicalization), so direct and
+compensated paths agree on exact turns and differ only within documented
+direct-range rounding near half-cycle boundaries. Larger phases never apply a
+rounded integer-turn shortcut. Differential property suites exercise the
+`10000` boundary, ULP-adjacent phase/duty values, subnormal phases, and
+near-cap parameters. Wrapping each increment
 modulo one before compensated (Kahan) accumulation keeps `cycle + step` below
 `2` and prevents cumulative per-sample rounding drift over the full accepted
 `1000000`-sample window, even at the maximum `1000000` amplitude; a long
@@ -219,4 +240,5 @@ rb test tests/media_pcm_wave_slice5_hardening_test.rbl
 rb test tests/media_pcm_wave_slice4_completion_test.rbl
 rb test tests/media_pcm_wave_slice6_hardening_test.rbl
 rb test tests/media_pcm_wave_slice4_requeue_edge_per_function_test.rbl
+rb test tests/media_pcm_wave_slice4_requeue_final_holdout_test.rbl
 ```
