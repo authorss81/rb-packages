@@ -26,14 +26,14 @@ test "slice3 edge: derive and alias validate every argument even at zero length"
         set hk_s3e_caught to no
         try
             H.hkdf_derive(hk_s3e_case[1], hk_s3e_case[2], hk_s3e_case[3], 0)
-        catch problem
+        catch error of Runtime failure
             set hk_s3e_caught to yes
         end
         expect hk_s3e_caught to be yes
         set hk_s3e_caught to no
         try
             H.hkdf_sha256(hk_s3e_case[1], hk_s3e_case[2], hk_s3e_case[3], 0)
-        catch problem
+        catch error of Runtime failure
             set hk_s3e_caught to yes
         end
         expect hk_s3e_caught to be yes
@@ -43,7 +43,7 @@ test "slice3 edge: derive and alias validate every argument even at zero length"
     set hk_s3e_caught to no
     try
         H.hkdf_derive("ikm", "salt", "info", -1)
-    catch problem
+    catch error of Runtime failure
         set hk_s3e_caught to yes
     end
     expect hk_s3e_caught to be yes
@@ -77,7 +77,7 @@ test "slice3 edge: whole-number float lengths at the maximum are accepted"
     set hk_s3e_caught to no
     try
         H.hkdf_expand(hk_s3e_prk, hk_s3e_info, 8161.0)
-    catch problem
+    catch error of Runtime failure
         set hk_s3e_caught to yes
     end
     expect hk_s3e_caught to be yes
@@ -85,7 +85,7 @@ test "slice3 edge: whole-number float lengths at the maximum are accepted"
     set hk_s3e_caught to no
     try
         H.hkdf_derive("ikm", "salt", "info", 8161.0)
-    catch problem
+    catch error of Runtime failure
         set hk_s3e_caught to yes
     end
     expect hk_s3e_caught to be yes

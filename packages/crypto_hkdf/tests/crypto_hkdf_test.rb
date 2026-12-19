@@ -136,35 +136,35 @@ test "hkdf_expand rejects impossible output lengths"
     set caught to no
     try
         H.hkdf_expand(prk, [], -1)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(prk, [], 1.5)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(prk, [], "32")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(prk, [], nothing)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(prk, [], 8161)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -175,56 +175,56 @@ test "hkdf rejects invalid byte inputs and an empty prk"
     set caught to no
     try
         H.hkdf_extract(42, "ikm")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_extract("salt", 42)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_extract([256], "ikm")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_extract("salt", [1.5])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand([], [], 32)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(prk, [256], 32)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(prk, 42, 32)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(42, [], 32)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -406,35 +406,35 @@ test "hkdf_expand rejects empty prks and malformed info even for zero length"
     set caught to no
     try
         H.hkdf_expand("", "info", 32)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(nothing, [], 32)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(prk, [256], 0)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(prk, [-1], 0)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_expand(prk, [1.5], 0)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -444,49 +444,49 @@ test "hkdf_extract rejects malformed salt and ikm values"
     set caught to no
     try
         H.hkdf_extract([-1], "ikm")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_extract([1.5], "ikm")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_extract(["a"], "ikm")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_extract("salt", [-1])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_extract("salt", [256])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_extract("salt", [[1]])
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_extract("salt", nothing)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -496,42 +496,42 @@ test "hkdf_derive rejects malformed arguments and impossible lengths"
     set caught to no
     try
         H.hkdf_derive(42, "salt", "info", 32)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_derive("ikm", 42, "info", 32)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_derive("ikm", "salt", 42, 32)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_derive("ikm", "salt", "info", -1)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_derive("ikm", "salt", "info", 8161)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         H.hkdf_derive("ikm", "salt", "info", "32")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes

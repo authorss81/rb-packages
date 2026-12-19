@@ -1,9 +1,11 @@
 // Slice 3 review-hardening tests for crypto_hkdf.
 //
 // Covers RFC 5869 PRK minimum-length enforcement, the aggregate
-// input-by-blocks work budget, explicit finite-number guards for NaN and
-// +/-Infinity paths, UTF-8 byte-length limit semantics, and the reconciled
-// public export surface for the streaming SHA-256 helpers.
+// compression-block work budget, the runtime boundary that rejects NaN and
+// +/-Infinity before package entry, reachable finite-number/range guards,
+// UTF-8 byte-length limit semantics, and the reconciled public export surface
+// for the streaming SHA-256 helpers. The package does not claim a constant-time
+// timing guarantee from these functional tests.
 
 test "slice3 review: hkdf_expand enforces the RFC 5869 PRK HashLen minimum"
     import crypto_hkdf to H
@@ -54,8 +56,9 @@ test "slice3 review: aggregate info-by-block work budget rejects amplification"
         set hk_rv_i to hk_rv_i + 1
     end
 
-    // 20000 bytes of info across 255 blocks is ~5.1M byte-units, above the
-    // 2,097,152 unit budget, and must be rejected before any HMAC block work.
+    // 20000 bytes of info across 255 expansion blocks needs roughly 80,000
+    // compression blocks, above the 32,768 block budget, and must be rejected
+    // before any HMAC block work.
     set hk_rv_info to "0123456789abcdefghij0123456789abcdefghij" + "0123456789abcdefghij0123456789abcdefghij"
     while length(hk_rv_info) < 20000
         set hk_rv_info to hk_rv_info + hk_rv_info
@@ -77,7 +80,7 @@ test "slice3 review: aggregate info-by-block work budget rejects amplification"
     expect H.hkdf_expand(hk_rv_prk, hk_rv_info, 0) to be []
 end
 
-test "slice3 review: NaN and infinity cannot enter and finite guards hold"
+test "slice3 review: non-finite values are rejected before package entry"
     import crypto_hkdf to H
     set hk_rv_prk to []
     set hk_rv_i to 0
@@ -86,39 +89,46 @@ test "slice3 review: NaN and infinity cannot enter and finite guards hold"
         set hk_rv_i to hk_rv_i + 1
     end
 
-    set hk_rv_caught to no
-    try
-        set hk_rv_nan to to_number("nan")
-    catch error of Runtime failure
-        set hk_rv_caught to yes
+    // Redblue rejects NaN and infinities at the runtime boundary. These are
+    // runtime errors, not crypto_hkdf errors, and cannot reach the package's
+    // defensive non-finite branches. Assert the exact runtime reason and the
+    // absence of the package prefix instead of claiming a package guard fired.
+    set hk_rv_cases to [
+        ["nan", "NaN is not a finite number"],
+        ["NaN", "NaN is not a finite number"],
+        ["inf", "infinity is not a finite number"],
+        ["Infinity", "infinity is not a finite number"],
+        ["1e999", "infinity is not a finite number"]
+    ]
+    set hk_rv_i to 0
+    while hk_rv_i < length(hk_rv_cases)
+        set hk_rv_caught to no
+        set hk_rv_message to ""
+        try
+            set hk_rv_value to to_number(hk_rv_cases[hk_rv_i][0])
+        catch error of Runtime failure
+            set hk_rv_caught to yes
+            set hk_rv_message to failure.message
+        end
+        expect hk_rv_caught to be yes
+        expect contains(hk_rv_message, hk_rv_cases[hk_rv_i][1]) to be yes
+        expect contains(hk_rv_message, "crypto_hkdf:") to be no
+        set hk_rv_i to hk_rv_i + 1
     end
-    expect hk_rv_caught to be yes
 
     set hk_rv_caught to no
-    try
-        set hk_rv_inf to to_number("inf")
-    catch error of Runtime failure
-        set hk_rv_caught to yes
-    end
-    expect hk_rv_caught to be yes
-
-    set hk_rv_caught to no
-    try
-        set hk_rv_ninf to to_number("-inf")
-    catch error of Runtime failure
-        set hk_rv_caught to yes
-    end
-    expect hk_rv_caught to be yes
-
-    set hk_rv_caught to no
+    set hk_rv_message to ""
     try
         set hk_rv_overflow to 1.0e308 * 10.0
     catch error of Runtime failure
         set hk_rv_caught to yes
+        set hk_rv_message to failure.message
     end
     expect hk_rv_caught to be yes
+    expect contains(hk_rv_message, "infinity is not a finite number") to be yes
+    expect contains(hk_rv_message, "crypto_hkdf:") to be no
 
-    // Huge finite numbers exercise the explicit finite-and-range ordering.
+    // Huge finite numbers exercise the reachable finite-and-range ordering.
     set hk_rv_caught to no
     set hk_rv_message to ""
     try
@@ -128,31 +138,70 @@ test "slice3 review: NaN and infinity cannot enter and finite guards hold"
         set hk_rv_message to failure.message
     end
     expect hk_rv_caught to be yes
+    expect contains(hk_rv_message, "crypto_hkdf:") to be yes
     expect contains(hk_rv_message, "output length must not exceed 8160 bytes") to be yes
 
     set hk_rv_caught to no
+    set hk_rv_message to ""
     try
         H.hkdf_expand(hk_rv_prk, [], 0 - 1.0e308)
     catch error of Runtime failure
         set hk_rv_caught to yes
+        set hk_rv_message to failure.message
     end
     expect hk_rv_caught to be yes
+    expect contains(hk_rv_message, "crypto_hkdf:") to be yes
+    expect contains(hk_rv_message, "output length must not be negative") to be yes
 
     set hk_rv_caught to no
+    set hk_rv_message to ""
     try
         H.hkdf_expand(hk_rv_prk, [1.0e308], 1)
     catch error of Runtime failure
         set hk_rv_caught to yes
+        set hk_rv_message to failure.message
     end
     expect hk_rv_caught to be yes
+    expect contains(hk_rv_message, "crypto_hkdf:") to be yes
+    expect contains(hk_rv_message, "byte at index 0") to be yes
+
+    // Non-numeric values exercise the first branch of _sx_is_finite_number;
+    // a finite out-of-range word exercises the range branch.
+    set hk_rv_caught to no
+    set hk_rv_message to ""
+    try
+        H.sha256_update({hash: [yes, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 0}, "x")
+    catch error of Runtime failure
+        set hk_rv_caught to yes
+        set hk_rv_message to failure.message
+    end
+    expect hk_rv_caught to be yes
+    expect contains(hk_rv_message, "crypto_hkdf:") to be yes
+    expect contains(hk_rv_message, "state hash must be a list of eight 32-bit words") to be yes
 
     set hk_rv_caught to no
+    set hk_rv_message to ""
     try
         H.sha256_update({hash: [1.0e308, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 0}, "x")
     catch error of Runtime failure
         set hk_rv_caught to yes
+        set hk_rv_message to failure.message
     end
     expect hk_rv_caught to be yes
+    expect contains(hk_rv_message, "crypto_hkdf:") to be yes
+    expect contains(hk_rv_message, "state hash must be a list of eight 32-bit words") to be yes
+
+    set hk_rv_caught to no
+    set hk_rv_message to ""
+    try
+        H.sha256_update({hash: [0, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 1.0e308}, "x")
+    catch error of Runtime failure
+        set hk_rv_caught to yes
+        set hk_rv_message to failure.message
+    end
+    expect hk_rv_caught to be yes
+    expect contains(hk_rv_message, "crypto_hkdf:") to be yes
+    expect contains(hk_rv_message, "state length must not exceed 1125899906842624 bytes") to be yes
 end
 
 test "slice3 review: text limits use UTF-8 byte length, not character count"

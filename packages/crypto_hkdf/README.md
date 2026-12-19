@@ -69,9 +69,10 @@ The package also exports `sha256_init()`, `sha256_update(state, data)`,
 `sha256_final(state)`, `sha256_digest(data)`, and `sha256_hex(data)` backed by
 the same local byte-level SHA-256 implementation used by HKDF and HMAC. State
 records are validated on every call. Accumulated SHA-256 input is capped at
-`2,097,152` bytes and `32,770` aggregate compression blocks; forged or
-streaming state lengths up to `2^50` bytes (`2^53` bits) are accepted for exact
-64-bit length encoding, and larger states are rejected.
+`2,097,152` bytes and `32,768` aggregate compression blocks; a one-shot
+2,097,152-byte digest needs 32,769 blocks and is refused before compression.
+Forged or streaming state lengths up to `2^50` bytes (`2^53` bits) are accepted
+for exact 64-bit length encoding, and larger states are rejected.
 
 ```redblue
 expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("password", "salt", "info", 40)
@@ -91,9 +92,13 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   requested output length is `0`. Per RFC 5869 section 2.3, `hkdf_expand`
   also requires the PRK to be at least `HashLen` (32 bytes for SHA-256);
   shorter keys are refused.
-- Expansion enforces an aggregate `info`-by-block work budget so a large
-  `info` combined with a large output length cannot amplify CPU work
-  unbounded.
+- SHA-256, HKDF extract, HKDF expand, and one-shot derive share one
+  compression-block work budget of `32,768` blocks. It counts actual message
+  compression blocks plus final padding blocks, and includes HMAC key and PRK
+  normalization hashes for keys longer than 64 bytes. A large `info` combined
+  with a large output length, a large salt plus large ikm, or an oversized PRK
+  therefore cannot amplify CPU work unbounded; rejections happen before any
+  compression work for the rejected operation.
 - Non-finite numbers (`NaN`, `+Infinity`, `-Infinity`) are guarded explicitly
   in numeric validation helpers and cannot enter byte or length validation;
   Redblue's arithmetic rejects them before they reach the package.
@@ -113,12 +118,18 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   63/64/65, and 119/120/128 bytes.
 - Streaming SHA-256 updates are equivalent to one-shot digests across
   multi-block chunk splits, including single-byte and irregular chunk sizes.
+- Malformed streaming state fields are rejected with package-prefixed errors
+  without evaluating numeric operations on booleans or other non-numeric
+  values; a validated 63-byte remainder crosses the 64-byte block boundary
+  exactly, and states created by `sha256_init` remain independent of updates
+  derived from them.
 - SHA-256 accumulated input length is capped at `2,097,152` bytes, and state
   lengths up to `2^50` bytes (`2^53` bits, the largest exactly representable
   bit length) are encoded in the 64-bit big-endian length field; larger or
   inconsistent forged states are rejected before `*8` overflow or compression.
   The exported `sha256_update` and `sha256_digest` paths enforce both the input
-  byte cap and an aggregate work budget of `32,770` compression blocks.
+  byte cap and an aggregate work budget of `32,768` compression blocks shared
+  with the HKDF entry points.
 - Long-length encoding checks forge states at `2^20`, `2^21`, `2^29`, and
   `2^50` bytes so the upper 32 bits of the bit length are exercised.
 - Text inputs are preflighted in bounded chunks against their UTF-8 byte
@@ -127,9 +138,9 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   Unicode scalar values is rejected with a package-prefixed runtime error
   before conversion.
 - HMAC inner and outer pad-block states are precomputed once per HMAC key and
-  reused across HKDF expansion blocks; SHA-256 compression uses fixed byte
-  lookup tables and exact integer reductions rather than the built-in
-  `hash.sha256` primitive.
+  reused across HKDF expansion blocks; SHA-256 compression uses bit-sliced
+  arithmetic operations and exact integer reductions rather than the built-in
+  `hash.sha256` primitive or secret-indexed lookup tables.
 - Successful calls never mutate the caller's byte lists.
 - Every byte value from `0` to `255` is accepted in salt, ikm, and info.
 - Salts longer than the 64-byte HMAC block size are hashed first, as required by
@@ -150,6 +161,39 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   expansion all use the local byte-level SHA-256 implementation and exact
   integer arithmetic because Redblue has no bitwise operators.
 
+## Side-channel and secret-lifecycle guarantees
+
+- The SHA-256/HMAC/HKDF core uses no secret-indexed lookup tables. The former
+  byte/nibble XOR, AND, Ch, Maj, and sigma tables have been removed; the
+  compression function extracts words into bit lists with fixed arithmetic and
+  evaluates Ch, Maj, and the four sigma functions with fixed arithmetic
+  expressions. There are no secret-dependent memory indexes or secret-dependent
+  branches in compression, message expansion, padding, or round processing.
+- Control flow depends only on public lengths and fixed algorithm constants:
+  SHA-256 always executes 64 schedule expansions and 64 rounds per block, HMAC
+  XORs exactly 64 key-pad bytes, and padding counts depend only on the message
+  byte length. The public round constants `_sx_k` and public power-of-two
+  constants are indexed only by public round/rotation numbers.
+- Validation errors, caps, and work-budget checks run before or around fixed
+  work and never inspect secret bytes to choose a control-flow path. Text
+  conversion preflights chunks by public code-point/byte counts.
+- Secret lifecycle: keys, messages, states, and derived byte lists are ordinary
+  Redblue values. The package does not log, persist, cache across calls, or
+  mutate caller inputs; prepared HMAC pad states and bit-sliced temporaries are
+  local to a call and become unreachable when it returns. Because Redblue has
+  managed immutable/immutable-by-convention values, the package cannot promise
+  zeroization of intermediate buffers or of caller-owned lists; callers in a
+  memory-disclosure threat model should discard secrets promptly and rely on
+  interpreter/OS memory protections.
+- The guarantees are algorithmic and package-level. The patterned-vector
+  tests check output equivalence only; they do not measure timing, branch
+  behavior, cache access, or any other side channel, and do not establish a
+  constant-time guarantee. The implementation does not make the Redblue
+  interpreter, allocator, garbage collector, or underlying math library
+  formally constant-time; performance timing that reveals only public input
+  lengths or public work-budget outcomes is outside the secret bit-level
+  scope.
+
 ## Testing
 
 Run the full nominal, edge-case, malformed-input, and stress suite from the
@@ -169,6 +213,9 @@ rb test tests/crypto_hkdf_slice3_requeue2_test.rbl
 rb test tests/crypto_hkdf_slice3_requeue3_test.rbl
 rb test tests/crypto_hkdf_slice3_review_hardening_test.rbl
 rb test tests/crypto_hkdf_slice3_nist_sha256_test.rbl
+rb test tests/crypto_hkdf_slice3_final_edges_test.rbl
+rb test tests/crypto_hkdf_slice3_requeue4_test.rbl
+rb test tests/crypto_hkdf_slice3_patterned_vector_hardening_test.rbl
 ```
 
 The suite covers RFC 5869 test cases 1, 2, and 3 end to end, block-boundary
@@ -182,5 +229,10 @@ non-ASCII text at the HMAC key boundary, zero-length validation of oversized
 key material, and size-limit error ordering in the derive/alias paths. The NIST
 file adds local SHA-256 vectors, padding-boundary and streaming-update checks,
 forged-state length bounds, size/work caps, and malformed Unicode rejection;
-the review-hardening file covers the PRK minimum, aggregate info work budget,
-numeric guards, UTF-8 text limits, and the streaming export surface.
+the review-hardening file covers the PRK minimum, the unified compression-block
+work budget (including HMAC key/PRK normalization), runtime rejection of NaN
+and infinity, reachable finite-range guards, UTF-8 text limits, and the
+streaming export surface. The patterned-vector hardening file compares patterned
+SHA-256 blocks, all-ones padding boundaries, streaming chunk splits, and
+patterned HKDF/HMAC-key vectors against independent reference constants; these
+are functional checks, not timing measurements or a constant-time guarantee.

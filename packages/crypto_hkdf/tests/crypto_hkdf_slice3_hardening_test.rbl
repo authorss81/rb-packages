@@ -149,7 +149,7 @@ test "slice3 hardening: derive rejects nothing ikm but accepts nothing salt/info
     set hk_s3h_caught to no
     try
         H.hkdf_derive(nothing, "salt", "info", 32)
-    catch problem
+    catch error of Runtime failure
         set hk_s3h_caught to yes
     end
     expect hk_s3h_caught to be yes
@@ -185,22 +185,22 @@ test "slice3 hardening: public API remains usable after malformed calls"
     while hk_s3h_i < 3
         try
             H.hkdf_extract([1.5], "ikm")
-        catch problem
+        catch error of Runtime failure
             set hk_s3h_ignored to yes
         end
         try
             H.hkdf_expand([256], "info", 32)
-        catch problem
+        catch error of Runtime failure
             set hk_s3h_ignored to yes
         end
         try
             H.hkdf_derive("ikm", "salt", "info", "bad")
-        catch problem
+        catch error of Runtime failure
             set hk_s3h_ignored to yes
         end
         try
             H.hkdf_sha256("ikm", "salt", "info", 9000)
-        catch problem
+        catch error of Runtime failure
             set hk_s3h_ignored to yes
         end
         set hk_s3h_i to hk_s3h_i + 1

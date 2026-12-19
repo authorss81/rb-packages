@@ -29,13 +29,13 @@ test "slice3 additional: text prk and its UTF-8 bytes are interchangeable"
     set hk_s3a_empty_text_caught to no
     try
         H.hkdf_expand("", [], 0)
-    catch problem
+    catch error of Runtime failure
         set hk_s3a_empty_text_caught to yes
     end
     set hk_s3a_empty_bytes_caught to no
     try
         H.hkdf_expand([], [], 0)
-    catch problem
+    catch error of Runtime failure
         set hk_s3a_empty_bytes_caught to yes
     end
     expect hk_s3a_empty_text_caught to be yes
@@ -51,35 +51,35 @@ test "slice3 additional: container arguments are rejected in every input role"
         set hk_s3a_caught to no
         try
             H.hkdf_extract(hk_s3a_bad_value, "ikm")
-        catch problem
+        catch error of Runtime failure
             set hk_s3a_caught to yes
         end
         expect hk_s3a_caught to be yes
         set hk_s3a_caught to no
         try
             H.hkdf_extract("salt", hk_s3a_bad_value)
-        catch problem
+        catch error of Runtime failure
             set hk_s3a_caught to yes
         end
         expect hk_s3a_caught to be yes
         set hk_s3a_caught to no
         try
             H.hkdf_expand(hk_s3a_bad_value, [], 1)
-        catch problem
+        catch error of Runtime failure
             set hk_s3a_caught to yes
         end
         expect hk_s3a_caught to be yes
         set hk_s3a_caught to no
         try
             H.hkdf_expand("prk", hk_s3a_bad_value, 1)
-        catch problem
+        catch error of Runtime failure
             set hk_s3a_caught to yes
         end
         expect hk_s3a_caught to be yes
         set hk_s3a_caught to no
         try
             H.hkdf_derive("ikm", "salt", hk_s3a_bad_value, 1)
-        catch problem
+        catch error of Runtime failure
             set hk_s3a_caught to yes
         end
         expect hk_s3a_caught to be yes

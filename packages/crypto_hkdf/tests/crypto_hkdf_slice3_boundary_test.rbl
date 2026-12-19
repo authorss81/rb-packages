@@ -118,7 +118,7 @@ test "slice3 boundary: derive and alias reject oversized ikm and salt"
     set hk_s3b_caught to no
     try
         H.hkdf_derive(hk_s3b_big, "salt", "info", 32)
-    catch problem
+    catch error of Runtime failure
         set hk_s3b_caught to yes
     end
     expect hk_s3b_caught to be yes
@@ -126,7 +126,7 @@ test "slice3 boundary: derive and alias reject oversized ikm and salt"
     set hk_s3b_caught to no
     try
         H.hkdf_derive("ikm", hk_s3b_big, "info", 32)
-    catch problem
+    catch error of Runtime failure
         set hk_s3b_caught to yes
     end
     expect hk_s3b_caught to be yes
@@ -134,7 +134,7 @@ test "slice3 boundary: derive and alias reject oversized ikm and salt"
     set hk_s3b_caught to no
     try
         H.hkdf_sha256(hk_s3b_big, "salt", "info", 32)
-    catch problem
+    catch error of Runtime failure
         set hk_s3b_caught to yes
     end
     expect hk_s3b_caught to be yes
@@ -142,7 +142,7 @@ test "slice3 boundary: derive and alias reject oversized ikm and salt"
     set hk_s3b_caught to no
     try
         H.hkdf_sha256("ikm", hk_s3b_big, "info", 32)
-    catch problem
+    catch error of Runtime failure
         set hk_s3b_caught to yes
     end
     expect hk_s3b_caught to be yes
@@ -208,7 +208,7 @@ test "slice3 boundary: zero-length expansion skips block work but still validate
     set hk_s3b_caught to no
     try
         H.hkdf_expand("", [], 0)
-    catch problem
+    catch error of Runtime failure
         set hk_s3b_caught to yes
     end
     expect hk_s3b_caught to be yes
@@ -216,7 +216,7 @@ test "slice3 boundary: zero-length expansion skips block work but still validate
     set hk_s3b_caught to no
     try
         H.hkdf_expand(hk_s3b_prk, 123, 0)
-    catch problem
+    catch error of Runtime failure
         set hk_s3b_caught to yes
     end
     expect hk_s3b_caught to be yes
@@ -224,7 +224,7 @@ test "slice3 boundary: zero-length expansion skips block work but still validate
     set hk_s3b_caught to no
     try
         H.hkdf_expand(hk_s3b_prk, [], -1)
-    catch problem
+    catch error of Runtime failure
         set hk_s3b_caught to yes
     end
     expect hk_s3b_caught to be yes
