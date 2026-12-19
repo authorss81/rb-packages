@@ -59,7 +59,14 @@ test "strict and full reject unresolved shell-active syntax"
     expect S.expand_env("'`cmd`'", env, "strict") to be "'`cmd`'"
     expect S.expand_env("\\`cmd\\`", env, "strict") to be "`cmd`"
     expect S.expand_env("'" + d + "(cmd)'", env, "strict") to be "'" + d + "(cmd)'"
-    expect S.expand_full("\"" + d + "(cmd)\"", env) to be "\"" + d + "(cmd)\""
+    set quoted_sub to S.expand_full("\"" + d + "(cmd)\"", env)
+    expect quoted_sub.ok to be no
+    expect quoted_sub.error_code to be "command_substitution"
+    expect quoted_sub.position to be 1
+    set quoted_tick to S.expand_env("\"`cmd`\"", env, "strict")
+    expect quoted_tick.ok to be no
+    expect quoted_tick.error_code to be "command_substitution"
+    expect quoted_tick.position to be 1
     expect S.expand_full("\\" + d + "(", env) to be d + "("
     expect S.expand_env(d + o + "A" + c, env, "strict") to be "ok"
 end
@@ -112,7 +119,8 @@ test "expand_str enforces traversal checks on final output regardless of tilde"
     expect S.expand_str(d + "A", {A: "docs"}) to be "docs"
     expect S.expand_str("safe/x", {}) to be "safe/x"
     expect S.expand_env(d + "A", {A: "../etc"}) to be "../etc"
-    expect S.expand_full(d + "A", {A: "../etc"}) to be "../etc"
+    expect S.expand_full(d + "A", {A: "../etc"}).error_code to be "path_traversal"
+    expect S.expand_full(d + "A", {A: "../etc"}, {guard_path: no}) to be "../etc"
 end
 test "lookup_var recursive expansion keeps tilde values literal"
     import sys_shellexpand to S
