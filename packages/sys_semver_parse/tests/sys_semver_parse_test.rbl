@@ -683,8 +683,8 @@ test "semver_satisfies sanitizes and truncates comparator tokens in errors"
     end
     expect rejected to be yes
     expect text.index_of(message, escape_byte) to be nothing
-    expect text.index_of(message, "<==") is not nothing to be yes
-    expect text.index_of(message, "?[31m") is not nothing to be yes
+    expect text.index_of(message, "<==") is nothing to be yes
+    expect text.index_of(message, "?????31m") is not nothing to be yes
     expect length(message) < 200 to be yes
     set long_token to "<==" + "a"
     set index to 0
@@ -1290,11 +1290,13 @@ test "semver_satisfies treats >=0.0.0 as unconstrained inside a set"
     expect S.semver_satisfies("0.0.0-rc.1", ">=0.0.0") to be no
     expect S.semver_satisfies("0.0.0-rc.1", ">=0") to be no
     expect S.semver_satisfies("0.0.0-rc.1", ">=0.0") to be no
-    expect S.semver_satisfies("0.0.0-4.beta.12", "^ 0 >= 0.x <= 0.0.0-x.rc.12") to be yes
-    expect S.semver_satisfies("0.0.0-8", "~ 0.0.0-0  0 = *") to be yes
-    expect S.semver_satisfies("0.0.0-12", "0.x - 0.0.0-rc.beta.0") to be yes
-    expect S.semver_satisfies("0.0.0-4.beta.12", "^ * < 0.0.0-beta.beta.0 = 0.0") to be yes
-    expect S.semver_satisfies("0.0.0-8", ">=0.0.0-0 >=0.0") to be yes
+    // >=0.0.0 is not dropped when a 0.0.0-core prerelease bound is present:
+    // 0.0.0 prereleases compare below 0.0.0 and must fail the lower bound.
+    expect S.semver_satisfies("0.0.0-4.beta.12", "^ 0 >= 0.x <= 0.0.0-x.rc.12") to be no
+    expect S.semver_satisfies("0.0.0-8", "~ 0.0.0-0  0 = *") to be no
+    expect S.semver_satisfies("0.0.0-12", "0.x - 0.0.0-rc.beta.0") to be no
+    expect S.semver_satisfies("0.0.0-4.beta.12", "^ * < 0.0.0-beta.beta.0 = 0.0") to be no
+    expect S.semver_satisfies("0.0.0-8", ">=0.0.0-0 >=0.0") to be no
     expect S.semver_satisfies("0.0.0-8", ">=0.0.0-0 <1.0.0") to be yes
 end
 test "semver_satisfies preserves explicit prerelease branches beside any-version"

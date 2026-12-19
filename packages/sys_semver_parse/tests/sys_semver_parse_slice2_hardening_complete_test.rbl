@@ -271,7 +271,8 @@ test "bounded deterministic stress keeps all public APIs coherent"
         end
         set parsed to S.semver_parse("v" + version)
         expect parsed.text to be version
-        expect parsed.original to be "v" + version
+        expect parsed.original to be version
+        expect parsed.source to be "v" + version
         expect S.semver_parse(parsed.text).text to be version
         expect S.semver_compare(version, version) to be 0
         expect S.semver_compare(version, parsed) to be 0

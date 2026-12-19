@@ -114,6 +114,21 @@ test "record text conflicts with structured fields fail closed"
         expect text.index_of(failure.message, "sys_semver_parse: strict version must not contain a prefix") is not nothing to be yes
     end
     expect strict_record_rejected to be yes
+    // Strict canonical text is enforced for records with matching core fields too.
+    for each bad_record in [
+        {text: "v1.2.3", major: 1, minor: 2, patch: 3},
+        {text: " 1.2.3 ", major: 1, minor: 2, patch: 3},
+        {text: "=1.2.3", major: 1, minor: 2, patch: 3}
+    ]
+        set core_bypass_rejected to no
+        try
+            S.semver_parse(bad_record)
+        catch error of Runtime failure
+            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
+            set core_bypass_rejected to yes
+        end
+        expect core_bypass_rejected to be yes
+    end
     expect S.semver_parse_lax({text: "9.8.7", major: 1, minor: 2, patch: 3}).text to be "9.8.7"
 end
 
@@ -173,7 +188,7 @@ test "security relevant range failures name the failing reason"
     expect caught to be yes
     expect text.index_of(message, escape_byte) to be nothing
     expect text.index_of(message, "range must not use the '==' operator") is not nothing to be yes
-    expect text.index_of(message, "?[31m") is not nothing to be yes
+    expect text.index_of(message, "?????31m") is not nothing to be yes
 end
 
 test "security relevant version failures name the failing reason"

@@ -51,7 +51,8 @@ test "version prefixes whitespace and format corners parse cleanly"
     expect S.semver_parse("1.2.3-01a").prerelease to be ["01a"]
     expect S.semver_parse("9007199254740991.0.0").major to be 9007199254740991
     expect S.semver_parse("1.2.3-9007199254740991").prerelease_ids to be [9007199254740991]
-    expect S.semver_parse("  1.2.3  ").original to be "  1.2.3  "
+    expect S.semver_parse("  1.2.3  ").original to be "1.2.3"
+    expect S.semver_parse("  1.2.3  ").source to be "  1.2.3  "
 end
 
 test "malformed version cores separators and identifiers are rejected"
@@ -379,7 +380,8 @@ test "round trips comparisons ranges and bumps stay consistent under stress"
         end
         set parsed to S.semver_parse("v" + version)
         expect parsed.text to be version
-        expect parsed.original to be "v" + version
+        expect parsed.original to be version
+        expect parsed.source to be "v" + version
         expect S.semver_parse(parsed.text).text to be version
         expect S.semver_compare(parsed, version) to be 0
         expect S.semver_compare(version, parsed) to be 0

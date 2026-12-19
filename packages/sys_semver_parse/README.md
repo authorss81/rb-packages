@@ -35,7 +35,8 @@ points are strict and fail closed.
 | `prerelease_text` | text | Raw pre-release text, or `""` |
 | `build` | list of text | Build metadata identifiers |
 | `build_text` | text | Raw build metadata, or `""` |
-| `original` | text | The input text exactly as supplied |
+| `original` | text | Canonical `major.minor.patch[-pre][+build]` text |
+| `source` | text | The input text exactly as supplied |
 | `text` / `version` | text | Canonical `major.minor.patch[-pre][+build]` text |
 
 Build metadata is preserved but never participates in comparison, as required
@@ -55,8 +56,10 @@ supplied `major`, `minor`, `patch`, `prerelease`, `prerelease_text`, `build`,
 `build_text`, or `version` field must agree with it or the record is rejected.
 An empty `text` field falls back to the structured fields. A caller-supplied
 `prerelease_ids` field is derived rather than trusted, and a non-text `text`
-field raises an error instead of being silently skipped. `semver_parse_lax`
-restores the older text-takes-precedence behaviour for compatibility.
+field raises an error instead of being silently skipped. Parsed records keep
+the canonical version in `original`, `text`, and `version`, while `source`
+preserves the raw input spelling. `semver_parse_lax` restores the older
+text-takes-precedence behaviour for compatibility.
 
 ```redblue
 set release to sys_semver_parse.semver_parse("1.2.3")
@@ -130,7 +133,11 @@ rather than matching nothing or everything. `semver_satisfies_lax` keeps the
 legacy behaviour where `==` matches nothing and an empty union branch matches
 every non-pre-release version. Ranges receive one up-front ASCII byte pass so
 non-ASCII bytes, invalid UTF-8, and embedded separators are rejected before
-normalization; control bytes are still included in sanitized error tokens.
+normalization. Range operands accept lowercase `v` prefixes but reject
+uppercase `V` prefixes, and equality-prefixed hyphen bounds such as
+`=1.2.3 - 2.0.0` are malformed. Malformed tokens included in diagnostics are
+sanitized to the conservative `[A-Za-z0-9._+-]` whitelist; all other
+characters become `?`.
 
 All rejection paths emit namespaced `sys_semver_parse:` assertion messages
 backed by the fail-closed primitive `_ssp_fail_closed` (an unconditional
@@ -189,21 +196,27 @@ expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "release") to be "1
   `nothing`; any other type raises an error. Numeric list items must be
   non-negative whole numbers within the safe integer range, and text items are
   validated directly so a `+` cannot smuggle build metadata into a pre-release.
+  Explicit `nothing` aliases count as absent. In strict record validation,
+  present non-null prerelease/build aliases must agree with their text aliases,
+  including explicit empty strings and empty lists contradictory to non-empty
+  values.
 - Range upper bounds that would increment past the safe integer ceiling carry
   into the next representable component, or are omitted when no larger major
   version can exist, so valid ceiling versions remain satisfiable.
 - `*` , `x`, and `X` match every non-pre-release version. An empty range is
   malformed in strict mode; `semver_satisfies_lax` treats it as any-version.
 - A `>=0.0.0` comparator, including partial forms such as `>=0`, `>=0.0`, and
-  hyphen lower bounds that reduce to `>=0.0.0`, is unconstrained inside a
-  comparator set, matching npm. It therefore does not exclude pre-release
-  versions that another comparator in the same set admits.
+  hyphen lower bounds that reduce to `>=0.0.0`, is normally unconstrained
+  inside a comparator set. When the same set also contains a pre-release
+  comparator for the `0.0.0` core tuple, however, the lower bound is retained
+  so `0.0.0` pre-releases cannot slip past it and are rejected as semantics
+  require.
 - Empty union branches (`||`, `1.2.3 ||`, `|| 1.2.3`) are malformed in strict
   mode. In `semver_satisfies_lax` they are explicit any-version branches.
-  In both modes, any syntactically present union branch that is any-version
-  (`*`, `x`, `X`, `>=0.0.0`, or a lax empty branch) collapses the whole union
-  to any-version. Any-version ranges match only non-pre-release versions, even
-  when another branch names a pre-release tuple.
+  Every union branch is evaluated independently, so an any-version branch
+  matches only non-pre-release versions and never hides an explicit
+  pre-release branch in the same union. Any-version branches still reject
+  pre-release versions on their own.
 - `>` and `<` with an entirely wildcard operand match nothing.
 - Range operators must be well formed. Doubled or stacked operators such as
   `<==1.2.3`, `>==1.2.3`, `===1.2.3`, `<<1.2.3`, and `~~1.2.3` raise an error
@@ -215,13 +228,15 @@ expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "release") to be "1
   surrounding or separating whitespace. Non-ASCII whitespace and control
   bytes are rejected rather than silently trimmed.
 - Versions are capped at 4096 characters and ranges at 16384 characters.
-  A parsed range may contain at most 1024 comparators. A version record's
+  A parsed range may contain at most 1024 comparators and at most 1024 OR
+  branches, with the OR branch count checked before comparator expansion. A version record's
   pre-release and build metadata, whether supplied as text or as a list, is
   capped at 1024 identifiers and 4096 characters. These bounds keep adversarial
   input from consuming unbounded memory or CPU.
 - Attacker-controlled fragments included in error messages are restricted to
-  printable ASCII and truncated, so malformed input cannot inject control bytes
-  or amplify error output.
+  the `[A-Za-z0-9._+-]` whitelist, with every other character replaced by `?`,
+  and are truncated, so malformed input cannot inject control bytes or amplify
+  error output.
 - Contradictory but syntactically valid comparator sets, such as
   `>2.0.0 <1.0.0`, simply match nothing and return `no`; only malformed ranges
   raise an error.

@@ -26,7 +26,8 @@ test "curated parse vectors match canonical text"
         expect parsed.version to be row.text
         expect parsed.prerelease to be row.pre
         expect parsed.build to be row.build
-        expect parsed.original to be row.raw
+        expect parsed.original to be row.text
+        expect parsed.source to be row.raw
     end
 end
 

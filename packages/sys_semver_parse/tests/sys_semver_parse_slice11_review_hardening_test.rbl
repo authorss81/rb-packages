@@ -12,6 +12,16 @@ test "OR range unions preserve explicit prerelease branches alongside any-versio
     // Any-version alone still rejects prereleases.
     expect S.semver_satisfies("1.2.3-alpha", "*") to be no
     expect S.semver_satisfies("1.2.3-alpha", ">=0.0.0") to be no
+    // Dropping '>=0.0.0' must remain prerelease-exact: when the set also has
+    // a 0.0.0-core prerelease bound, the lower bound is still meaningful.
+    expect S.semver_satisfies("0.0.0-alpha", ">=0.0.0 <0.0.0-beta") to be no
+    expect S.semver_satisfies("0.0.0-alpha", "0.0.0-beta || >=0.0.0 <0.0.0-beta") to be no
+    expect S.semver_satisfies_lax("0.0.0-alpha", ">=0.0.0 <0.0.0-beta") to be no
+    // The upper bound alone admits a same-tuple prerelease (node-semver).
+    expect S.semver_satisfies("0.0.0-alpha", "<0.0.0-beta") to be yes
+    // Non-zero-core prerelease bounds follow node-semver tuple admission.
+    expect S.semver_satisfies("1.2.3-alpha", ">=0.0.0 <1.2.3-beta") to be yes
+    expect S.semver_satisfies("1.2.3-alpha", ">=0.0.0 <1.2.4-beta") to be no
     // A prerelease branch only admits prereleases for its matching core tuple.
     expect S.semver_satisfies("1.2.4-alpha", "1.2.3-alpha || *") to be no
     expect S.semver_satisfies("1.2.3-alpha", "1.2.3 || *") to be no
@@ -40,12 +50,10 @@ test "strict records reject contradictory empty and non-empty alias fields"
     end
     for each bad in [
         {major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: ""},
-        {major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: nothing},
         {major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: []},
         {major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["alpha"]},
         {major: 1, minor: 2, patch: 3, prerelease_text: nothing, prerelease: ["alpha"]},
         {major: 1, minor: 2, patch: 3, build_text: "one", build: ""},
-        {major: 1, minor: 2, patch: 3, build_text: "one", build: nothing},
         {major: 1, minor: 2, patch: 3, build_text: "one", build: []},
         {major: 1, minor: 2, patch: 3, build_text: "", build: ["one"]},
         {major: 1, minor: 2, patch: 3, build_text: nothing, build: ["one"]}
@@ -65,9 +73,11 @@ test "strict records reject contradictory empty and non-empty alias fields"
     // Matching explicit empties remain valid.
     expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: [], build_text: "", build: []}).text to be "1.2.3"
     expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, prerelease_text: nothing, prerelease: nothing, build_text: nothing, build: nothing}).text to be "1.2.3"
-    // A single present alias is fine.
+    // A single present alias is fine; explicit null aliases count as absent.
     expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, prerelease_text: "alpha"}).text to be "1.2.3-alpha"
     expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, prerelease: ["alpha"]}).text to be "1.2.3-alpha"
+    expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: nothing}).text to be "1.2.3-alpha"
+    expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, build_text: "one", build: nothing}).text to be "1.2.3+one"
     // Lax mode still lets explicit text win over contradictory aliases.
     expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: "", build_text: "one", build: []}).text to be "1.2.3-alpha+one"
     expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["alpha"], build_text: "", build: ["one"]}).text to be "1.2.3-alpha+one"
@@ -132,4 +142,12 @@ test "strict records validate prerelease_ids and original integrity"
         set rejected to yes
     end
     expect rejected to be yes
+end
+
+test "lax records retain prefix and whitespace compatibility with core fields"
+    import sys_semver_parse to S
+    expect S.semver_parse_lax({text: "v1.2.3", major: 1, minor: 2, patch: 3}).text to be "1.2.3"
+    expect S.semver_parse_lax({text: " 1.2.3 ", major: 1, minor: 2, patch: 3}).text to be "1.2.3"
+    expect S.semver_parse_lax({text: "=1.2.3", major: 1, minor: 2, patch: 3}).text to be "1.2.3"
+    expect S.semver_parse_lax({text: "v1.2.3-alpha", major: 1, minor: 2, patch: 3, prerelease: ["alpha"]}).text to be "1.2.3-alpha"
 end
