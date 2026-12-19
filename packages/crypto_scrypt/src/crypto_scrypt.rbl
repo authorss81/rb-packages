@@ -1,22 +1,45 @@
 module crypto_scrypt
     constant _s2_max_memory_bytes to 16777216
     constant _s2_max_b_bytes to 16777216
+    // Real allocation budgets replace trusting byte counts alone: a profile
+    // is bounded by the number of rows (N) and the number of boxed numeric
+    // allocation nodes (n*r*32 for V and p*r*32 for B). The legacy byte
+    // constants are retained for reporting and for the r/p sizing guard.
+    constant _s2_max_rows to 131072
+    constant _s2_max_alloc_nodes to 4194304
+    constant _s2_max_r_ceiling to 131072
+    constant _s2_max_p_ceiling to 131072
     // Element-counted ceilings for the real boxed-number allocations:
     // ROMix V holds n*r*32 words and the B buffer holds p*r*32 words.
     constant _s2_max_v_elements to 4194304
     constant _s2_max_b_elements to 4194304
-    // Verification is an untrusted-input path, so it gets a much tighter
-    // work and element budget than general KDF callers. Profiles above these
-    // ceilings are rejected before ROMix allocates or mixes anything.
-    constant _s2_max_verify_work to 16384
-    constant _s2_max_verify_elements to 131072
-    constant _s2_min_verify_work to 16384
+    // Unified ceiling for import-reachable internal byte/word allocations:
+    // every helper may allocate at most the documented 4,194,304-element
+    // boxed-allocation budget, never the larger 16 MiB byte-size parameter.
+    constant _s2_max_internal_bytes to 4194304
+    // Verification is an untrusted-input path, so it gets an explicit work
+    // and element budget that is checked before ROMix allocates or mixes
+    // anything. The ceilings are aligned with the recommended production
+    // profile N=16384, r=8, p=1 (131,072 work units and 4,194,304 ROMix
+    // elements), which is also the largest profile the general mixing-op
+    // budget accepts. A hash produced by scrypt_encode_phc for the
+    // recommended profile therefore always passes verification, and the
+    // default minimum is the same recommended security floor so weaker
+    // profiles are reported as weak_parameters unless the caller explicitly
+    // overrides min_work_factor.
+    constant _s2_max_verify_work to 131072
+    constant _s2_max_verify_elements to 4194304
+    constant _s2_min_verify_work to 131072
     // The final PBKDF2 pass uses a derived salt of at least p*r*128 >= 128
     // bytes and budgets derived_salt_bytes * ceil(dkLen/32) <= 131072, so
     // ceil(dkLen/32) <= 1024 and the real public output ceiling is 32768
     // bytes. Larger dkLen values are rejected before allocation or hashing.
     constant _s2_max_output_bytes to 32768
     constant _s2_max_power to 4294967296
+    // Failure-message parsing is import-reachable; bound the text before any
+    // slicing or index search so a forged huge message cannot force O(n) work
+    // outside the internal byte ceilings.
+    constant _s2_max_failure_message_bytes to 8192
     // Mixing cost model: one n*r*p work unit expands to 4*N*r*p Salsa20/8
     // calls (2*N BlockMix calls per lane, 2*r Salsa calls per BlockMix, p
     // lanes), 32 quarter-rounds per Salsa20/8 (4 double rounds * 8 QRs), and
@@ -80,14 +103,11 @@ module crypto_scrypt
     constant _s2_max_split_separator_chars to 64
     constant _s2_max_split_separator_bytes to 128
     constant _s2_internal_error_detail to "unexpected internal failure"
-    // Per-call error provenance is carried by the local parameter
-    // _s2_error_token on the internal _s2_kdf_result_impl helper (the public
-    // scrypt_kdf_result ignores any caller-supplied 8th argument and mints a
-    // fresh token), shadowing this immutable default through Redblue's dynamic
-    // scope chain. No module-global mutable token, marker, kind, or detail
-    // state exists, so nested or reentrant calls each authenticate only
-    // failures raised while their own local token is active.
-    constant _s2_error_token to ""
+    // Internal failures use a strict typed result channel: wrappers parse only
+    // the structured "crypto_scrypt: <kind>: <detail>" exceptions they catch
+    // from their own internal calls. Direct import-reachable spoof helpers
+    // fail closed and never authenticate caller-supplied message text. No
+    // clock, random, or per-call token is used or trusted.
 
     to _s2_is_finite_number(value)
         if not is_number(value) then
@@ -103,12 +123,22 @@ module crypto_scrypt
     end
 
     to _s2_fail(kind, detail)
-        set s2_fk_kind to to_text(kind)
-        set s2_fk_detail to to_text(detail)
-        set s2_fk_signature to "crypto_scrypt: " + s2_fk_kind + ": " + s2_fk_detail
-        if _s2_error_token is not "" then
-            set s2_fk_signature to s2_fk_signature + " [scope-" + _s2_error_token + "]"
+        // Import-reachable failure helper: never coerce arbitrary objects or
+        // unbounded text, so a hostile direct call cannot trigger expensive
+        // string conversion/allocation before failing closed.
+        set s2_fk_kind to "bad_type"
+        if is_text(kind) then
+            if length(kind) > 0 and length(kind) <= 64 then
+                set s2_fk_kind to kind
+            end
         end
+        set s2_fk_detail to _s2_internal_error_detail
+        if is_text(detail) then
+            if length(detail) > 0 and length(detail) <= _s2_max_failure_message_bytes then
+                set s2_fk_detail to detail
+            end
+        end
+        set s2_fk_signature to "crypto_scrypt: " + s2_fk_kind + ": " + s2_fk_detail
         assert(no, s2_fk_signature)
         // Defense in depth: if a host disables assertion checks, still abort
         // with an unconditional runtime failure instead of returning a value.
@@ -116,21 +146,170 @@ module crypto_scrypt
         give back s2_fk_impossible
     end
 
+    to _s2_limit_hard_max(field_name)
+        // Compile-time immutable ceilings. Caller-supplied limits may only
+        // tighten these values, never raise them.
+        if field_name is "max_rows" then
+            give back _s2_max_rows
+        end
+        if field_name is "max_alloc_nodes" then
+            give back _s2_max_alloc_nodes
+        end
+        if field_name is "max_mixing_ops" then
+            give back _s2_max_mixing_ops
+        end
+        if field_name is "max_verify_work" then
+            give back _s2_max_verify_work
+        end
+        if field_name is "max_verify_elements" then
+            give back _s2_max_verify_elements
+        end
+        if field_name is "max_verify_b_elements" then
+            give back _s2_max_verify_elements
+        end
+        give back 0
+    end
+
+    to _s2_limit_value(limits, field_name, fallback)
+        set s2_lv_hard_max to _s2_limit_hard_max(field_name)
+        if s2_lv_hard_max < 1 then
+            give back fallback
+        end
+        if limits is nothing then
+            give back fallback
+        end
+        if not is_record(limits) then
+            give back fallback
+        end
+        if contains(keys(limits), field_name) then
+            set s2_lv_raw to collections.field(limits, field_name)
+            if not _s2_is_finite_number(s2_lv_raw) then
+                give back fallback
+            end
+            if s2_lv_raw is not math.floor(s2_lv_raw) or s2_lv_raw < 1 then
+                give back fallback
+            end
+            if s2_lv_raw > s2_lv_hard_max then
+                give back s2_lv_hard_max
+            end
+            give back s2_lv_raw
+        end
+        give back fallback
+    end
+
+    to _s2_limits_error(limits)
+        if limits is nothing then
+            give back []
+        end
+        if not is_record(limits) then
+            give back ["bad_parameter", "limits must be a record"]
+        end
+        set s2_le_allowed to ["max_rows", "max_alloc_nodes", "max_mixing_ops", "max_verify_work", "max_verify_elements", "max_verify_b_elements"]
+        set s2_le_keys to keys(limits)
+        set s2_le_index to 0
+        while s2_le_index < length(s2_le_keys)
+            set s2_le_key to s2_le_keys[s2_le_index]
+            if not contains(s2_le_allowed, s2_le_key) then
+                // Do not reflect attacker-controlled field names into error
+                // text: a forged key could be huge or contain delimiters.
+                give back ["bad_parameter", "limits contains an unknown field"]
+            end
+            set s2_le_value to collections.field(limits, s2_le_key)
+            if not _s2_is_finite_number(s2_le_value) then
+                give back ["bad_parameter", "limits field " + s2_le_key + " must be a positive finite whole number"]
+            end
+            if s2_le_value is not math.floor(s2_le_value) or s2_le_value < 1 then
+                give back ["bad_parameter", "limits field " + s2_le_key + " must be a positive finite whole number"]
+            end
+            if s2_le_value > _s2_limit_hard_max(s2_le_key) then
+                give back ["bad_parameter", "limits field " + s2_le_key + " exceeds the hard ceiling of " + to_text(_s2_limit_hard_max(s2_le_key))]
+            end
+            set s2_le_index to s2_le_index + 1
+        end
+        give back []
+    end
+
+    to _s2_safe_work_factor(n, r, p)
+        // Compute the informational work factor without trusting that the
+        // inputs passed an earlier validation path. Invalid or overflowing
+        // combinations report 0 instead of producing Infinity/NaN.
+        if not _s2_is_finite_number(n) or not _s2_is_finite_number(r) or not _s2_is_finite_number(p) then
+            give back 0
+        end
+        if n is not math.floor(n) or r is not math.floor(r) or p is not math.floor(p) then
+            give back 0
+        end
+        if n < 0 or r < 0 or p < 0 then
+            give back 0
+        end
+        if n > 4294967296 or r > 4294967296 or p > 4294967296 then
+            give back 0
+        end
+        // Keep every intermediate multiplication within the exact integer
+        // range by checking with division before multiplying. Products such
+        // as 2^32 * 2^32 * 2^32 must report 0 rather than an imprecise value.
+        if n is 0 or r is 0 or p is 0 then
+            give back 0
+        end
+        if n > math.floor(9007199254740991 / r) then
+            give back 0
+        end
+        set s2_swf_nr to n * r
+        if s2_swf_nr > math.floor(9007199254740991 / p) then
+            give back 0
+        end
+        set s2_swf_product to s2_swf_nr * p
+        if s2_swf_product > 9007199254740991 then
+            give back 0
+        end
+        give back s2_swf_product
+    end
+
+    to scrypt_default_limits()
+        give back {max_rows: _s2_max_rows, max_alloc_nodes: _s2_max_alloc_nodes, max_mixing_ops: _s2_max_mixing_ops, max_verify_work: _s2_max_verify_work, max_verify_elements: _s2_max_verify_elements, max_verify_b_elements: _s2_max_verify_elements}
+    end
+
     to _s2_internal_error_result()
         give back {ok: no, weak: no, kind: "internal_error", error_code: "internal_error", detail: _s2_internal_error_detail, error: _s2_internal_error_detail, bytes: [], key: []}
     end
 
+    to _s2_guard_uint32(value, label)
+        if not _s2_is_finite_number(value) then
+            _s2_fail("bad_type", label + " must be a finite whole number between 0 and 4294967295")
+        end
+        if value is not math.floor(value) or value < 0 or value > 4294967295 then
+            _s2_fail("bad_type", label + " must be a finite whole number between 0 and 4294967295")
+        end
+        give back value
+    end
+
+    to _s2_guard_byte(value, label)
+        if not _s2_is_finite_number(value) then
+            _s2_fail("bad_type", label + " must be a finite whole number between 0 and 255")
+        end
+        if value is not math.floor(value) or value < 0 or value > 255 then
+            _s2_fail("bad_type", label + " must be a finite whole number between 0 and 255")
+        end
+        give back value
+    end
+
     to _s2_xor8(left, right)
+        _s2_guard_byte(left, "XOR byte operand")
+        _s2_guard_byte(right, "XOR byte operand")
         set s2_x8_a to left % 256
         set s2_x8_b to right % 256
         give back (s2_x8_a + s2_x8_b) % 2 + ((math.floor(s2_x8_a / 2) + math.floor(s2_x8_b / 2)) % 2) * 2 + ((math.floor(s2_x8_a / 4) + math.floor(s2_x8_b / 4)) % 2) * 4 + ((math.floor(s2_x8_a / 8) + math.floor(s2_x8_b / 8)) % 2) * 8 + ((math.floor(s2_x8_a / 16) + math.floor(s2_x8_b / 16)) % 2) * 16 + ((math.floor(s2_x8_a / 32) + math.floor(s2_x8_b / 32)) % 2) * 32 + ((math.floor(s2_x8_a / 64) + math.floor(s2_x8_b / 64)) % 2) * 64 + ((math.floor(s2_x8_a / 128) + math.floor(s2_x8_b / 128)) % 2) * 128
     end
 
     to _s2_xor32(left, right)
+        _s2_guard_uint32(left, "XOR word operand")
+        _s2_guard_uint32(right, "XOR word operand")
         give back (left + right) % 2 + ((math.floor(left / 2) + math.floor(right / 2)) % 2) * 2 + ((math.floor(left / 4) + math.floor(right / 4)) % 2) * 4 + ((math.floor(left / 8) + math.floor(right / 8)) % 2) * 8 + ((math.floor(left / 16) + math.floor(right / 16)) % 2) * 16 + ((math.floor(left / 32) + math.floor(right / 32)) % 2) * 32 + ((math.floor(left / 64) + math.floor(right / 64)) % 2) * 64 + ((math.floor(left / 128) + math.floor(right / 128)) % 2) * 128 + ((math.floor(left / 256) + math.floor(right / 256)) % 2) * 256 + ((math.floor(left / 512) + math.floor(right / 512)) % 2) * 512 + ((math.floor(left / 1024) + math.floor(right / 1024)) % 2) * 1024 + ((math.floor(left / 2048) + math.floor(right / 2048)) % 2) * 2048 + ((math.floor(left / 4096) + math.floor(right / 4096)) % 2) * 4096 + ((math.floor(left / 8192) + math.floor(right / 8192)) % 2) * 8192 + ((math.floor(left / 16384) + math.floor(right / 16384)) % 2) * 16384 + ((math.floor(left / 32768) + math.floor(right / 32768)) % 2) * 32768 + ((math.floor(left / 65536) + math.floor(right / 65536)) % 2) * 65536 + ((math.floor(left / 131072) + math.floor(right / 131072)) % 2) * 131072 + ((math.floor(left / 262144) + math.floor(right / 262144)) % 2) * 262144 + ((math.floor(left / 524288) + math.floor(right / 524288)) % 2) * 524288 + ((math.floor(left / 1048576) + math.floor(right / 1048576)) % 2) * 1048576 + ((math.floor(left / 2097152) + math.floor(right / 2097152)) % 2) * 2097152 + ((math.floor(left / 4194304) + math.floor(right / 4194304)) % 2) * 4194304 + ((math.floor(left / 8388608) + math.floor(right / 8388608)) % 2) * 8388608 + ((math.floor(left / 16777216) + math.floor(right / 16777216)) % 2) * 16777216 + ((math.floor(left / 33554432) + math.floor(right / 33554432)) % 2) * 33554432 + ((math.floor(left / 67108864) + math.floor(right / 67108864)) % 2) * 67108864 + ((math.floor(left / 134217728) + math.floor(right / 134217728)) % 2) * 134217728 + ((math.floor(left / 268435456) + math.floor(right / 268435456)) % 2) * 268435456 + ((math.floor(left / 536870912) + math.floor(right / 536870912)) % 2) * 536870912 + ((math.floor(left / 1073741824) + math.floor(right / 1073741824)) % 2) * 1073741824 + ((math.floor(left / 2147483648) + math.floor(right / 2147483648)) % 2) * 2147483648
     end
 
     to _s2_add32(left, right)
+        _s2_guard_uint32(left, "add word operand")
+        _s2_guard_uint32(right, "add word operand")
         give back (left + right) % 4294967296
     end
 
@@ -161,15 +340,18 @@ module crypto_scrypt
     end
 
     to _s2_data_error_limit(value, label, limit)
-        if not _s2_is_finite_number(limit) or limit is not math.floor(limit) or limit < 0 then
+        if not _s2_is_finite_number(limit) then
             give back ["bad_parameter", label + " limit must be a non-negative whole number"]
         end
-        if limit > _s2_max_b_bytes then
-            set limit to _s2_max_b_bytes
+        if limit is not math.floor(limit) or limit < 0 then
+            give back ["bad_parameter", label + " limit must be a non-negative whole number"]
+        end
+        if limit > _s2_max_internal_bytes then
+            set limit to _s2_max_internal_bytes
         end
         if is_text(value) then
             if length(value) > limit then
-                give back ["input_too_large", label + " has " + to_text(length(value)) + " characters, which exceeds the " + to_text(limit) + "-byte UTF-8 limit"]
+                give back ["input_too_large", label + " has " + to_text(length(value)) + " characters, which exceeds the " + to_text(limit) + "-character pre-check before conversion to the " + to_text(limit) + "-byte UTF-8 limit"]
             end
             // Convert in bounded chunks and enforce the running byte ceiling
             // before growing any buffer. A single bytes.from_text(value) call
@@ -225,7 +407,7 @@ module crypto_scrypt
     end
 
     to _s2_to_bytes(value)
-        set s2_tb_limit to _s2_max_b_bytes
+        set s2_tb_limit to _s2_max_internal_bytes
         if is_text(value) then
             if length(value) > s2_tb_limit then
                 _s2_fail("input_too_large", "data must be at most " + to_text(s2_tb_limit) + " bytes")
@@ -285,6 +467,12 @@ module crypto_scrypt
     end
 
     to _s2_all_bytes(value, expected)
+        if not _s2_is_finite_number(expected) then
+            give back no
+        end
+        if expected is not math.floor(expected) or expected < 0 or expected > _s2_max_internal_bytes then
+            give back no
+        end
         if not is_list(value) then
             give back no
         end
@@ -302,6 +490,12 @@ module crypto_scrypt
     end
 
     to _s2_all_words(value, expected)
+        if not _s2_is_finite_number(expected) then
+            give back no
+        end
+        if expected is not math.floor(expected) or expected < 0 or expected > _s2_max_internal_bytes then
+            give back no
+        end
         if not is_list(value) then
             give back no
         end
@@ -334,14 +528,23 @@ module crypto_scrypt
         if not is_list(data) then
             _s2_fail("bad_type", "byte source must be a list")
         end
-        if not _s2_is_finite_number(offset) or offset is not math.floor(offset) or offset < 0 then
+        if not _s2_is_finite_number(offset) then
             _s2_fail("bad_parameter", "byte offset must be a non-negative whole number")
         end
-        if not _s2_is_finite_number(count) or count is not math.floor(count) or count < 0 then
+        if offset is not math.floor(offset) or offset < 0 then
+            _s2_fail("bad_parameter", "byte offset must be a non-negative whole number")
+        end
+        if not _s2_is_finite_number(count) then
+            _s2_fail("bad_parameter", "byte count must be a non-negative whole number")
+        end
+        if count is not math.floor(count) or count < 0 then
             _s2_fail("bad_parameter", "byte count must be a non-negative whole number")
         end
         if offset + count > length(data) then
             _s2_fail("bad_length", "byte slice exceeds the source length")
+        end
+        if count > _s2_max_internal_bytes then
+            _s2_fail("input_too_large", "byte slice result exceeds the internal byte ceiling")
         end
         set s2_tk_bytes to []
         set s2_tk_index to 0
@@ -359,10 +562,17 @@ module crypto_scrypt
         if not is_list(target) or not is_list(source) then
             _s2_fail("bad_type", "byte append operands must be lists")
         end
-        if length(target) + length(source) > _s2_max_b_bytes then
+        if length(target) + length(source) > _s2_max_internal_bytes then
             _s2_fail("input_too_large", "byte append result exceeds the internal byte ceiling")
         end
         set s2_ap_target to target
+        set s2_ap_target_index to 0
+        while s2_ap_target_index < length(s2_ap_target)
+            if not _s2_is_byte(s2_ap_target[s2_ap_target_index]) then
+                _s2_fail("bad_type", "byte append target must contain only byte values")
+            end
+            set s2_ap_target_index to s2_ap_target_index + 1
+        end
         set s2_ap_index to 0
         while s2_ap_index < length(source)
             if not _s2_is_byte(source[s2_ap_index]) then
@@ -374,6 +584,27 @@ module crypto_scrypt
         give back s2_ap_target
     end
 
+    to _s2_append_bytes_trusted(target, source)
+        // Internal fast path for targets built from validated internal bytes.
+        // The import-reachable _s2_append_bytes still validates both operands.
+        if not is_list(target) or not is_list(source) then
+            _s2_fail("bad_type", "byte append operands must be lists")
+        end
+        if length(target) + length(source) > _s2_max_internal_bytes then
+            _s2_fail("input_too_large", "byte append result exceeds the internal byte ceiling")
+        end
+        set s2_apt_out to target
+        set s2_apt_index to 0
+        while s2_apt_index < length(source)
+            if not _s2_is_byte(source[s2_apt_index]) then
+                _s2_fail("bad_type", "byte append source must contain only byte values")
+            end
+            set s2_apt_out to push(s2_apt_out, source[s2_apt_index])
+            set s2_apt_index to s2_apt_index + 1
+        end
+        give back s2_apt_out
+    end
+
     to _s2_xor_bytes(left, right)
         if not is_list(left) or not is_list(right) then
             _s2_fail("bad_type", "byte XOR operands must be lists")
@@ -381,7 +612,7 @@ module crypto_scrypt
         if length(left) is not length(right) then
             _s2_fail("bad_length", "byte XOR operands must have the same length")
         end
-        if length(left) > _s2_max_b_bytes or length(right) > _s2_max_b_bytes then
+        if length(left) > _s2_max_internal_bytes or length(right) > _s2_max_internal_bytes then
             _s2_fail("input_too_large", "byte XOR operand exceeds the internal byte ceiling")
         end
         set s2_xb_out to []
@@ -405,7 +636,7 @@ module crypto_scrypt
         if not is_list(key_bytes) then
             _s2_fail("bad_type", "HMAC key must be a list of byte values")
         end
-        if length(key_bytes) > _s2_max_b_bytes then
+        if length(key_bytes) > _s2_max_internal_bytes then
             _s2_fail("input_too_large", "HMAC key exceeds the internal byte ceiling")
         end
         set s2_hp_check to 0
@@ -441,7 +672,7 @@ module crypto_scrypt
         if not is_list(message_bytes) then
             _s2_fail("bad_type", "HMAC message must be a list of byte values")
         end
-        if length(message_bytes) + 64 > _s2_max_b_bytes then
+        if length(message_bytes) + 64 > _s2_max_internal_bytes then
             _s2_fail("input_too_large", "HMAC message exceeds the internal byte ceiling")
         end
         set s2_hw_index to 0
@@ -451,8 +682,8 @@ module crypto_scrypt
             end
             set s2_hw_index to s2_hw_index + 1
         end
-        set s2_hw_inner to _s2_sha256(_s2_append_bytes(inner_pad, message_bytes))
-        give back _s2_sha256(_s2_append_bytes(outer_pad, s2_hw_inner))
+        set s2_hw_inner to _s2_sha256(_s2_append_bytes_trusted(inner_pad, message_bytes))
+        give back _s2_sha256(_s2_append_bytes_trusted(outer_pad, s2_hw_inner))
     end
 
     to _s2_hmac_bytes(key_bytes, message_bytes)
@@ -552,7 +783,7 @@ module crypto_scrypt
         set s2_pbb_out to []
         set s2_pbb_block to 1
         while length(s2_pbb_out) < output_length
-            set s2_pbb_message to _s2_append_bytes(s2_pbb_salt, _s2_u32be(s2_pbb_block))
+            set s2_pbb_message to _s2_append_bytes_trusted(s2_pbb_salt, _s2_u32be(s2_pbb_block))
             set s2_pbb_u to _s2_hmac_with_pads(s2_pbb_inner_pad, s2_pbb_outer_pad, s2_pbb_message)
             set s2_pbb_t to s2_pbb_u
             set s2_pbb_iteration to 1
@@ -565,7 +796,7 @@ module crypto_scrypt
             if s2_pbb_needed > length(s2_pbb_t) then
                 set s2_pbb_needed to length(s2_pbb_t)
             end
-            set s2_pbb_out to _s2_append_bytes(s2_pbb_out, _s2_take_bytes(s2_pbb_t, 0, s2_pbb_needed))
+            set s2_pbb_out to _s2_append_bytes_trusted(s2_pbb_out, _s2_take_bytes(s2_pbb_t, 0, s2_pbb_needed))
             set s2_pbb_block to s2_pbb_block + 1
         end
         give back s2_pbb_out
@@ -591,6 +822,11 @@ module crypto_scrypt
             give back no
         end
         if value < 1 then
+            give back no
+        end
+        // Bound the reduction loop: scrypt's N is a 32-bit power of two, so
+        // larger finite inputs are simply not powers of two in this domain.
+        if value > _s2_max_power then
             give back no
         end
         set s2_p2_value to value
@@ -619,7 +855,14 @@ module crypto_scrypt
         give back s2_cb_out
     end
 
-    to _s2_params_error(n, r, p, output_length, salt_length, min_work_factor)
+    to _s2_params_error(n, r, p, output_length, salt_length, min_work_factor, limits)
+        set s2_pe_limits_error to _s2_limits_error(limits)
+        if length(s2_pe_limits_error) > 0 then
+            give back s2_pe_limits_error
+        end
+        set s2_pe_max_rows to _s2_limit_value(limits, "max_rows", _s2_max_rows)
+        set s2_pe_max_alloc_nodes to _s2_limit_value(limits, "max_alloc_nodes", _s2_max_alloc_nodes)
+        set s2_pe_max_mixing_ops to _s2_limit_value(limits, "max_mixing_ops", _s2_max_mixing_ops)
         set s2_pe_salt_length to _s2_max_salt_bytes
         if salt_length is not nothing then
             if not is_number(salt_length) then
@@ -690,21 +933,21 @@ module crypto_scrypt
         if output_length < 1 then
             give back ["output_too_short", "output length must be at least 1"]
         end
-        if r > math.floor(_s2_max_memory_bytes / 128) then
+        if r > _s2_max_r_ceiling then
             give back ["size_overflow", "r is too large to size the memory buffer safely"]
         end
-        if p > math.floor(_s2_max_b_bytes / 128) then
+        if p > _s2_max_p_ceiling then
             give back ["size_overflow", "p is too large to size the input buffer safely"]
         end
         if output_length > _s2_max_output_bytes then
             give back ["output_overflow", "output length exceeds the pure-Redblue limit of " + to_text(_s2_max_output_bytes) + " bytes"]
         end
         set s2_pe_block_bytes to 128 * r
-        if n > math.floor(_s2_max_memory_bytes / s2_pe_block_bytes) then
-            give back ["memory_limit", "N*r requires more than the pure-Redblue memory limit of " + to_text(_s2_max_memory_bytes) + " bytes"]
+        if n > s2_pe_max_rows then
+            give back ["memory_limit", "N " + to_text(n) + " exceeds the row cap of " + to_text(s2_pe_max_rows)]
         end
-        if n * r > math.floor(_s2_max_v_elements / 32) then
-            give back ["memory_limit", "N*r*32 requires more than the " + to_text(_s2_max_v_elements) + "-element ROMix ceiling"]
+        if n * r > math.floor(s2_pe_max_alloc_nodes / 32) then
+            give back ["memory_limit", "N*r*32 requires more than the " + to_text(s2_pe_max_alloc_nodes) + "-node ROMix allocation budget"]
         end
         // BlockMix enforces a per-call budget of 2*r Salsa calls x 32
         // quarter-rounds x 16 modeled ops, so r is capped at 128. Enforce
@@ -714,21 +957,18 @@ module crypto_scrypt
         if r > s2_pe_max_r then
             give back ["work_limit", "r requires more than the per-call BlockMix budget of " + to_text(_s2_max_blockmix_ops) + " mixing operations (r must be at most " + to_text(s2_pe_max_r) + ")"]
         end
-        if p > math.floor(_s2_max_b_bytes / s2_pe_block_bytes) then
-            give back ["parallelism_limit", "p*r requires more than the pure-Redblue buffer limit of " + to_text(_s2_max_b_bytes) + " bytes"]
-        end
-        if p * r > math.floor(_s2_max_b_elements / 32) then
-            give back ["parallelism_limit", "p*r*32 requires more than the " + to_text(_s2_max_b_elements) + "-element B-buffer ceiling"]
+        if p * r > math.floor(s2_pe_max_alloc_nodes / 32) then
+            give back ["parallelism_limit", "p*r*32 requires more than the " + to_text(s2_pe_max_alloc_nodes) + "-node B-buffer allocation budget"]
         end
         set s2_pe_cost_per_r to _s2_salsa_calls_per_work * _s2_qr_per_salsa * _s2_ops_per_qr
         set s2_pe_cost_per_nr to n * r * s2_pe_cost_per_r
         if s2_pe_cost_per_nr < 1 then
-            give back ["work_limit", "N*r*p requires more than the pure-Redblue mixing-op budget of " + to_text(_s2_max_mixing_ops) + " operations"]
+            give back ["work_limit", "N*r*p requires more than the pure-Redblue mixing-op budget of " + to_text(s2_pe_max_mixing_ops) + " operations"]
         end
-        if p > math.floor(_s2_max_mixing_ops / s2_pe_cost_per_nr) then
-            give back ["work_limit", "N*r*p requires more than the pure-Redblue mixing-op budget of " + to_text(_s2_max_mixing_ops) + " operations (4*N*r*p Salsa calls x 32 quarter-rounds x " + to_text(_s2_ops_per_qr) + " ops)"]
+        if p > math.floor(s2_pe_max_mixing_ops / s2_pe_cost_per_nr) then
+            give back ["work_limit", "N*r*p requires more than the pure-Redblue mixing-op budget of " + to_text(s2_pe_max_mixing_ops) + " operations (4*N*r*p Salsa calls x 32 quarter-rounds x " + to_text(_s2_ops_per_qr) + " ops)"]
         end
-        set s2_pe_work_factor to n * r * p
+        set s2_pe_work_factor to _s2_safe_work_factor(n, r, p)
         if min_work_factor is not nothing then
             if not is_number(min_work_factor) then
                 give back ["bad_parameter", "minimum work factor must be a number"]
@@ -761,37 +1001,90 @@ module crypto_scrypt
         give back []
     end
 
-    to _s2_verify_error(n, r, p)
+    to _s2_verify_error(n, r, p, max_work, limits)
         // Verification-specific untrusted-input ceiling. Count real boxed
         // elements rather than modeled bytes and fail before any derivation.
+        // Callers may lower the work ceiling with max_work, but never raise it
+        // above the configured absolute verification ceiling.
+        set s2_ve_limits_error to _s2_limits_error(limits)
+        if length(s2_ve_limits_error) > 0 then
+            give back s2_ve_limits_error
+        end
+        set s2_ve_abs_work to _s2_limit_value(limits, "max_verify_work", _s2_max_verify_work)
+        set s2_ve_abs_elements to _s2_limit_value(limits, "max_verify_elements", _s2_max_verify_elements)
+        set s2_ve_abs_b_elements to _s2_limit_value(limits, "max_verify_b_elements", _s2_max_verify_elements)
+        set s2_ve_max_rows to _s2_limit_value(limits, "max_rows", _s2_max_rows)
+        set s2_ve_max_work to max_work
+        if max_work is nothing then
+            set s2_ve_max_work to s2_ve_abs_work
+        end
+        if not _s2_is_finite_number(s2_ve_max_work) then
+            give back ["bad_parameter", "verification work ceiling must be a non-negative whole number"]
+        end
+        if s2_ve_max_work is not math.floor(s2_ve_max_work) or s2_ve_max_work < 0 then
+            give back ["bad_parameter", "verification work ceiling must be a non-negative whole number"]
+        end
+        if s2_ve_max_work > s2_ve_abs_work then
+            set s2_ve_max_work to s2_ve_abs_work
+        end
         if not is_number(n) or not is_number(r) or not is_number(p) then
-            give back []
+            give back ["bad_parameter", "N, r, and p must be numbers"]
         end
         if not _s2_is_finite_number(n) or not _s2_is_finite_number(r) or not _s2_is_finite_number(p) then
-            give back []
+            give back ["bad_parameter", "N, r, and p must be finite numbers"]
         end
         if n is not math.floor(n) or r is not math.floor(r) or p is not math.floor(p) then
-            give back []
+            give back ["bad_parameter", "N, r, and p must be whole numbers"]
         end
         if n < 1 or r < 1 or p < 1 then
-            give back []
+            give back ["bad_parameter", "N, r, and p must be at least 1"]
         end
+        if n < 2 then
+            give back ["n_too_small", "N must be a power of two greater than 1"]
+        end
+        if not _s2_is_power_of_two(n) then
+            give back ["bad_parameter", "N must be a power of two"]
+        end
+        // Match the derivation validator's per-call BlockMix budget so
+        // verification can never accept parameters that derivation rejects.
+        set s2_ve_max_r to math.floor(_s2_max_blockmix_ops / (2 * _s2_qr_per_salsa * _s2_ops_per_qr))
+        if r > s2_ve_max_r then
+            give back ["work_limit", "r requires more than the per-call BlockMix budget of " + to_text(_s2_max_blockmix_ops) + " mixing operations (r must be at most " + to_text(s2_ve_max_r) + ")"]
+        end
+        // Bound every factor before multiplying so huge finite inputs cannot
+        // overflow into Infinity or lose precision and slip past the caps.
+        if n > s2_ve_max_work or r > s2_ve_max_work or p > s2_ve_max_work then
+            give back ["work_limit", "verification requires N*r*p above the verification work cap of " + to_text(s2_ve_max_work)]
+        end
+        // Each factor is now at most the clamped hard work ceiling (131072),
+        // so n*r*p <= 2^51 and remains an exact safe integer.
         set s2_ve_work to n * r * p
-        if s2_ve_work > _s2_max_verify_work then
-            give back ["work_limit", "verification requires N*r*p " + to_text(s2_ve_work) + " above the verification work cap of " + to_text(_s2_max_verify_work)]
+        if s2_ve_work > s2_ve_max_work then
+            give back ["work_limit", "verification requires N*r*p " + to_text(s2_ve_work) + " above the verification work cap of " + to_text(s2_ve_max_work)]
         end
-        set s2_ve_v_elements to n * r * 32
-        if s2_ve_v_elements > _s2_max_verify_elements then
-            give back ["memory_limit", "verification requires " + to_text(s2_ve_v_elements) + " ROMix elements above the verification ceiling of " + to_text(_s2_max_verify_elements)]
+        set s2_ve_nr to n * r
+        if n > s2_ve_max_rows then
+            give back ["memory_limit", "verification requires N " + to_text(n) + " above the row cap of " + to_text(s2_ve_max_rows)]
         end
-        set s2_ve_b_elements to p * r * 32
-        if s2_ve_b_elements > _s2_max_verify_elements then
-            give back ["memory_limit", "verification requires " + to_text(s2_ve_b_elements) + " B-buffer elements above the verification ceiling of " + to_text(_s2_max_verify_elements)]
+        if s2_ve_nr > math.floor(s2_ve_abs_elements / 32) then
+            give back ["memory_limit", "verification requires " + to_text(s2_ve_nr * 32) + " ROMix elements above the verification ceiling of " + to_text(s2_ve_abs_elements)]
+        end
+        set s2_ve_v_elements to s2_ve_nr * 32
+        if s2_ve_v_elements > s2_ve_abs_elements then
+            give back ["memory_limit", "verification requires " + to_text(s2_ve_v_elements) + " ROMix elements above the verification ceiling of " + to_text(s2_ve_abs_elements)]
+        end
+        set s2_ve_pr to p * r
+        if s2_ve_pr > math.floor(s2_ve_abs_b_elements / 32) then
+            give back ["memory_limit", "verification requires " + to_text(s2_ve_pr * 32) + " B-buffer elements above the verification ceiling of " + to_text(s2_ve_abs_b_elements)]
+        end
+        set s2_ve_b_elements to s2_ve_pr * 32
+        if s2_ve_b_elements > s2_ve_abs_b_elements then
+            give back ["memory_limit", "verification requires " + to_text(s2_ve_b_elements) + " B-buffer elements above the verification ceiling of " + to_text(s2_ve_abs_b_elements)]
         end
         give back []
     end
 
-    to scrypt_params_validate(n, r, p, output_length, salt_length, min_work_factor)
+    to scrypt_params_validate(n, r, p, output_length, salt_length, min_work_factor, limits)
         set s2_pv_salt_length to _s2_max_salt_bytes
         set s2_pv_salt_assumed to salt_length is nothing
         if salt_length is not nothing then
@@ -805,14 +1098,14 @@ module crypto_scrypt
                 set s2_pv_salt_length to 0
             end
         end
-        set s2_pv_error to _s2_params_error(n, r, p, output_length, salt_length, min_work_factor)
+        set s2_pv_error to _s2_params_error(n, r, p, output_length, salt_length, min_work_factor, limits)
         if length(s2_pv_error) > 0 then
             give back {ok: no, valid: no, weak: no, kind: s2_pv_error[0], error_code: s2_pv_error[0], error: s2_pv_error[1], n: nothing, N: nothing, r: nothing, p: nothing, dk_len: nothing, dklen: nothing, output_length: nothing, salt_length: s2_pv_salt_length, salt_assumed: s2_pv_salt_assumed, block_bytes: 0, block_size: 0, memory_bytes: 0, memory_size: 0, v_words: 0, b_bytes: 0, work_bytes: 0, work_factor: 0, salsa_calls: 0, quarter_rounds: 0, mixing_ops: 0}
         end
         set s2_pv_block_bytes to 128 * r
         set s2_pv_memory_bytes to n * s2_pv_block_bytes
         set s2_pv_b_bytes to p * s2_pv_block_bytes
-        set s2_pv_work_factor to n * r * p
+        set s2_pv_work_factor to _s2_safe_work_factor(n, r, p)
         set s2_pv_salsa_calls to _s2_salsa_calls_per_work * s2_pv_work_factor
         set s2_pv_quarter_rounds to s2_pv_salsa_calls * _s2_qr_per_salsa
         set s2_pv_mixing_ops to s2_pv_quarter_rounds * _s2_ops_per_qr
@@ -920,6 +1213,10 @@ module crypto_scrypt
     end
 
     to _s2_qr(a, b, c, d)
+        _s2_guard_uint32(a, "quarter-round word")
+        _s2_guard_uint32(b, "quarter-round word")
+        _s2_guard_uint32(c, "quarter-round word")
+        _s2_guard_uint32(d, "quarter-round word")
         set s2_qr_s to (a + d) % 4294967296
         set s2_qr_b to _s2_xor32(b, (s2_qr_s % 33554432) * 128 + math.floor(s2_qr_s / 33554432))
         set s2_qr_s to (s2_qr_b + a) % 4294967296
@@ -935,7 +1232,7 @@ module crypto_scrypt
         if not is_list(data) then
             _s2_fail("bad_type", "word source must be a list of byte values")
         end
-        if length(data) > _s2_max_b_bytes then
+        if length(data) > _s2_max_internal_bytes then
             _s2_fail("input_too_large", "word source exceeds the internal byte ceiling")
         end
         if length(data) % 4 is not 0 then
@@ -961,7 +1258,7 @@ module crypto_scrypt
         if not is_list(words) then
             _s2_fail("bad_type", "word source must be a list")
         end
-        if length(words) > math.floor(_s2_max_b_bytes / 4) then
+        if length(words) > math.floor(_s2_max_internal_bytes / 4) then
             _s2_fail("input_too_large", "word list exceeds the internal byte ceiling")
         end
         if not _s2_all_words(words, length(words)) then
@@ -987,7 +1284,7 @@ module crypto_scrypt
         if length(left) is not length(right) then
             _s2_fail("bad_length", "word XOR operands must have the same length")
         end
-        if length(left) > math.floor(_s2_max_b_bytes / 4) then
+        if length(left) > math.floor(_s2_max_internal_bytes / 4) then
             _s2_fail("input_too_large", "word XOR operand exceeds the internal byte ceiling")
         end
         if not _s2_all_words(left, length(left)) or not _s2_all_words(right, length(right)) then
@@ -1088,22 +1385,32 @@ module crypto_scrypt
     end
 
     to _s2_romix_work_error(n, r)
-        // Public ROMix per-call work cap. Internal derivation calls
-        // _s2_romix_words directly and is bounded by _s2_params_error's
-        // derivation-wide envelope instead of this primitive ceiling.
+        // Public ROMix per-call work cap. Internal derivation calls the
+        // validated ROMix helper directly and is bounded by _s2_params_error's
+        // derivation-wide envelope instead of this primitive ceiling. This
+        // helper is import-reachable, so validate its own arguments and bound
+        // each factor before multiplying.
+        if not _s2_is_finite_number(n) or not _s2_is_finite_number(r) then
+            give back ["bad_parameter", "ROMix N and r must be finite whole numbers"]
+        end
+        if n is not math.floor(n) or r is not math.floor(r) then
+            give back ["bad_parameter", "ROMix N and r must be whole numbers"]
+        end
+        if n < 1 or r < 1 then
+            give back ["bad_parameter", "ROMix N and r must be at least 1"]
+        end
+        if n > _s2_max_romix_work or r > _s2_max_romix_work then
+            give back ["work_limit", "ROMix N*r requires more than the public per-call budget of " + to_text(_s2_max_romix_work) + " work units"]
+        end
         if n * r > _s2_max_romix_work then
             give back ["work_limit", "ROMix N*r requires more than the public per-call budget of " + to_text(_s2_max_romix_work) + " work units"]
         end
         give back []
     end
 
-    to _s2_romix_words(words, n, r)
-        // Internal entry point used by derivation and by public scrypt_romix
-        // after the public per-call work cap has been checked.
-        set s2_rm_error to _s2_params_error(n, r, 1, 1, 0)
-        if length(s2_rm_error) > 0 then
-            _s2_fail(s2_rm_error[0], s2_rm_error[1])
-        end
+    to _s2_romix_words_validated(words, n, r)
+        // Params are pre-validated by the caller (_s2_derive validates once
+        // per derivation instead of once per p lane).
         if not is_list(words) then
             _s2_fail("bad_type", "ROMix word input must be a list")
         end
@@ -1132,11 +1439,21 @@ module crypto_scrypt
         give back s2_rm_x
     end
 
+    to _s2_romix_words(words, n, r)
+        // Import-reachable internal entry point: validate params before the
+        // shared validated implementation.
+        set s2_rm_error to _s2_params_error(n, r, 1, 1, 0)
+        if length(s2_rm_error) > 0 then
+            _s2_fail(s2_rm_error[0], s2_rm_error[1])
+        end
+        give back _s2_romix_words_validated(words, n, r)
+    end
+
     to _s2_slice_bytes(data, offset, count)
         give back _s2_take_bytes(data, offset, count)
     end
 
-    to _s2_derive(password, salt, n, r, p, output_length, min_work_factor)
+    to _s2_derive(password, salt, n, r, p, output_length, min_work_factor, limits)
         set s2_dv_password_error to _s2_data_error(password, "password")
         if length(s2_dv_password_error) > 0 then
             _s2_fail(s2_dv_password_error[0], s2_dv_password_error[1])
@@ -1147,7 +1464,7 @@ module crypto_scrypt
         end
         set s2_dv_password to _s2_to_bytes(password)
         set s2_dv_salt to _s2_to_bytes(salt)
-        set s2_dv_error to _s2_params_error(n, r, p, output_length, length(s2_dv_salt), min_work_factor)
+        set s2_dv_error to _s2_params_error(n, r, p, output_length, length(s2_dv_salt), min_work_factor, limits)
         if length(s2_dv_error) > 0 then
             _s2_fail(s2_dv_error[0], s2_dv_error[1])
         end
@@ -1159,119 +1476,113 @@ module crypto_scrypt
             set s2_dv_offset to s2_dv_lane * s2_dv_block_bytes
             set s2_dv_lane_bytes to _s2_slice_bytes(s2_dv_b, s2_dv_offset, s2_dv_block_bytes)
             set s2_dv_words to _s2_words_from_bytes(s2_dv_lane_bytes)
-            set s2_dv_words to _s2_romix_words(s2_dv_words, n, r)
-            set s2_dv_mixed to _s2_append_bytes(s2_dv_mixed, _s2_bytes_from_words(s2_dv_words))
+            set s2_dv_words to _s2_romix_words_validated(s2_dv_words, n, r)
+            set s2_dv_mixed to _s2_append_bytes_trusted(s2_dv_mixed, _s2_bytes_from_words(s2_dv_words))
             set s2_dv_lane to s2_dv_lane + 1
         end
         give back _s2_pbkdf2_bytes(s2_dv_password, s2_dv_mixed, 1, output_length)
     end
 
-    to scrypt_kdf(password, salt, n, r, p, output_length, min_work_factor)
-        give back _s2_derive(password, salt, n, r, p, output_length, min_work_factor)
+    to scrypt_kdf(password, salt, n, r, p, output_length, min_work_factor, limits)
+        give back _s2_derive(password, salt, n, r, p, output_length, min_work_factor, limits)
     end
 
-    to scrypt_derive(password, salt, n, r, p, output_length, min_work_factor)
-        give back scrypt_kdf(password, salt, n, r, p, output_length, min_work_factor)
+    to scrypt_derive(password, salt, n, r, p, output_length, min_work_factor, limits)
+        give back scrypt_kdf(password, salt, n, r, p, output_length, min_work_factor, limits)
     end
 
-    to _s2_error_result(message, expected_token)
-        // Stateless provenance verification: a message authenticates only if
-        // it carries the exact [scope-<token>] suffix for the token supplied
-        // by the active wrapper call via its explicit second argument. Direct
-        // one-argument calls have no token and always mask, even if a caller
-        // shadows the module's immutable _s2_error_token default locally.
-        if expected_token is nothing then
-            give back _s2_internal_error_result()
-        end
-        if not is_text(expected_token) or length(expected_token) is 0 then
-            give back _s2_internal_error_result()
-        end
-        if not is_text(message) then
-            give back _s2_internal_error_result()
-        end
-        set s2_er_token to expected_token
-        set s2_er_scope_suffix to " [scope-" + s2_er_token + "]"
-        if length(message) <= length(s2_er_scope_suffix) then
-            give back _s2_internal_error_result()
-        end
-        set s2_er_text to nothing
-        if text.slice(message, length(message) - length(s2_er_scope_suffix), length(s2_er_scope_suffix)) is s2_er_scope_suffix then
-            set s2_er_text to message
-        else
-            set s2_er_wrap_prefix to "Values not equal: Text(\""
-            set s2_er_wrap_suffix to "\") vs YesNo(false)"
-            if length(message) > length(s2_er_wrap_prefix) + length(s2_er_wrap_suffix) then
-                if text.slice(message, 0, length(s2_er_wrap_prefix)) is s2_er_wrap_prefix then
-                    if text.slice(message, length(message) - length(s2_er_wrap_suffix), length(s2_er_wrap_suffix)) is s2_er_wrap_suffix then
-                        set s2_er_text to text.slice(message, length(s2_er_wrap_prefix), length(message) - length(s2_er_wrap_prefix) - length(s2_er_wrap_suffix))
+    to _s2_parse_failure_details(message)
+        // Strict parser for Runtime failure messages produced by _s2_fail.
+        // It accepts only the exact structured prefix
+        // "crypto_scrypt: <known kind>: <non-empty detail>" (optionally wrapped
+        // by the assert host) and never strips suffixes or consults a token.
+        // This is not an authentication boundary; direct import-reachable
+        // _s2_error_result always fails closed, and public result wrappers use
+        // this parser only on failures caught from their own internal calls.
+        set s2_pfd_text to nothing
+        if is_text(message) then
+            if length(message) > _s2_max_failure_message_bytes then
+                give back ["internal_error", _s2_internal_error_detail]
+            end
+            set s2_pfd_wrap_prefix to "Values not equal: Text(\""
+            set s2_pfd_wrap_suffix to "\") vs YesNo(false)"
+            if length(message) > length(s2_pfd_wrap_prefix) + length(s2_pfd_wrap_suffix) then
+                if text.slice(message, 0, length(s2_pfd_wrap_prefix)) is s2_pfd_wrap_prefix then
+                    if text.slice(message, length(message) - length(s2_pfd_wrap_suffix), length(s2_pfd_wrap_suffix)) is s2_pfd_wrap_suffix then
+                        set s2_pfd_text to text.slice(message, length(s2_pfd_wrap_prefix), length(message) - length(s2_pfd_wrap_prefix) - length(s2_pfd_wrap_suffix))
                     end
                 end
             end
+            if s2_pfd_text is nothing then
+                set s2_pfd_text to message
+            end
         end
-        if s2_er_text is nothing then
-            give back _s2_internal_error_result()
+        if s2_pfd_text is nothing then
+            give back ["internal_error", _s2_internal_error_detail]
         end
-        if length(s2_er_text) <= length(s2_er_scope_suffix) then
-            give back _s2_internal_error_result()
+        if text.index_of(s2_pfd_text, " [scope-") is not nothing then
+            give back ["internal_error", _s2_internal_error_detail]
         end
-        if text.slice(s2_er_text, length(s2_er_text) - length(s2_er_scope_suffix), length(s2_er_scope_suffix)) is not s2_er_scope_suffix then
-            give back _s2_internal_error_result()
+        set s2_pfd_head to "crypto_scrypt: "
+        if length(s2_pfd_text) <= length(s2_pfd_head) then
+            give back ["internal_error", _s2_internal_error_detail]
         end
-        set s2_er_head to "crypto_scrypt: "
-        if length(s2_er_text) <= length(s2_er_head) + length(s2_er_scope_suffix) then
-            give back _s2_internal_error_result()
+        if text.slice(s2_pfd_text, 0, length(s2_pfd_head)) is not s2_pfd_head then
+            give back ["internal_error", _s2_internal_error_detail]
         end
-        if text.slice(s2_er_text, 0, length(s2_er_head)) is not s2_er_head then
-            give back _s2_internal_error_result()
-        end
-        set s2_er_body to text.slice(s2_er_text, length(s2_er_head), length(s2_er_text) - length(s2_er_head) - length(s2_er_scope_suffix))
-        set s2_er_kinds to ["input_too_large", "bad_input", "bad_type", "bad_parameter", "bad_length", "bad_format", "n_too_small", "n_not_power_of_two", "n_overflow", "r_too_small", "p_too_small", "output_too_short", "output_overflow", "size_overflow", "memory_limit", "parallelism_limit", "work_limit", "weak_parameters"]
-        set s2_er_kind to nothing
-        set s2_er_detail to nothing
-        set s2_er_index to 0
-        while s2_er_index < length(s2_er_kinds)
-            set s2_er_candidate to s2_er_kinds[s2_er_index]
-            set s2_er_prefix to s2_er_candidate + ": "
-            if length(s2_er_body) > length(s2_er_prefix) then
-                if text.slice(s2_er_body, 0, length(s2_er_prefix)) is s2_er_prefix then
-                    set s2_er_kind to s2_er_candidate
-                    set s2_er_detail to text.slice(s2_er_body, length(s2_er_prefix), length(s2_er_body) - length(s2_er_prefix))
+        set s2_pfd_body to text.slice(s2_pfd_text, length(s2_pfd_head), length(s2_pfd_text) - length(s2_pfd_head))
+        set s2_pfd_kinds to ["input_too_large", "bad_input", "bad_type", "bad_parameter", "bad_length", "bad_format", "n_too_small", "n_not_power_of_two", "n_overflow", "r_too_small", "p_too_small", "output_too_short", "output_overflow", "size_overflow", "memory_limit", "parallelism_limit", "work_limit", "weak_parameters"]
+        set s2_pfd_index to 0
+        while s2_pfd_index < length(s2_pfd_kinds)
+            set s2_pfd_candidate to s2_pfd_kinds[s2_pfd_index]
+            set s2_pfd_prefix to s2_pfd_candidate + ": "
+            if length(s2_pfd_body) > length(s2_pfd_prefix) then
+                if text.slice(s2_pfd_body, 0, length(s2_pfd_prefix)) is s2_pfd_prefix then
+                    give back [s2_pfd_candidate, text.slice(s2_pfd_body, length(s2_pfd_prefix), length(s2_pfd_body) - length(s2_pfd_prefix))]
                 end
             end
-            set s2_er_index to s2_er_index + 1
+            set s2_pfd_index to s2_pfd_index + 1
         end
-        if s2_er_kind is nothing or length(s2_er_detail) < 1 then
-            give back _s2_internal_error_result()
-        end
-        give back {ok: no, weak: no, kind: s2_er_kind, error_code: s2_er_kind, detail: s2_er_detail, error: s2_er_detail, bytes: [], key: []}
+        give back ["internal_error", _s2_internal_error_detail]
     end
 
-    to _s2_kdf_result_impl(password, salt, n, r, p, output_length, min_work_factor, _s2_error_token)
+    to _s2_error_result(message, ignored_token)
+        // Import-reachable entry point deliberately fails closed: caller or
+        // forged message text is never accepted as provenance. Public result
+        // wrappers parse only exceptions caught from their own internal calls.
+        give back _s2_internal_error_result()
+    end
+
+    to _s2_failure_result(message)
+        set s2_fr_parsed to _s2_parse_failure_details(message)
+        if s2_fr_parsed[0] is "internal_error" then
+            give back _s2_internal_error_result()
+        end
+        give back {ok: no, weak: no, kind: s2_fr_parsed[0], error_code: s2_fr_parsed[0], detail: s2_fr_parsed[1], error: s2_fr_parsed[1], bytes: [], key: []}
+    end
+
+    to _s2_kdf_result_impl(password, salt, n, r, p, output_length, min_work_factor, ignored_token, limits)
         try
             try
-                set s2_kr_bytes to _s2_derive(password, salt, n, r, p, output_length, min_work_factor)
+                set s2_kr_bytes to _s2_derive(password, salt, n, r, p, output_length, min_work_factor, limits)
                 set s2_kr_key to _s2_copy_bytes(s2_kr_bytes)
-                set s2_kr_work to 0
-                if is_number(n) and is_number(r) and is_number(p) then
-                    set s2_kr_work to n * r * p
-                end
+                set s2_kr_work to _s2_safe_work_factor(n, r, p)
                 give back {ok: yes, weak: s2_kr_work < _s2_min_recommended_work, kind: "ok", error_code: "", detail: "", error: "", bytes: s2_kr_bytes, key: s2_kr_key}
             catch error of Runtime failure
-                give back _s2_error_result(failure.message, _s2_error_token)
+                give back _s2_failure_result(failure.message)
             end
         catch problem
             give back _s2_internal_error_result()
         end
     end
 
-    to scrypt_kdf_result(password, salt, n, r, p, output_length, min_work_factor, ignored_token)
-        // The public 8th argument is deliberately ignored. The provenance
-        // token is always minted here and passed only to the internal helper
-        // whose parameter shadows the module default for nested failures, so
-        // caller-supplied token text can never authenticate a message.
+    to scrypt_kdf_result(password, salt, n, r, p, output_length, min_work_factor, ignored_token, limits)
+        // The public 8th argument is deliberately ignored. No time/random
+        // provenance token exists; failures are mapped through the strict
+        // typed parser only for exceptions raised inside this call. The
+        // optional 9th argument configures raised resource ceilings.
         try
-            set s2_kr_token to to_text(time.now().seconds) + "." + to_text(time.now().nanoseconds) + "." + to_text(random_number())
-            give back _s2_kdf_result_impl(password, salt, n, r, p, output_length, min_work_factor, s2_kr_token)
+            give back _s2_kdf_result_impl(password, salt, n, r, p, output_length, min_work_factor, nothing, limits)
         catch problem
             give back _s2_internal_error_result()
         end
@@ -1373,6 +1684,7 @@ module crypto_scrypt
     constant _s2_b64_alphabet to "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
     to _s2_b64_code_value(code)
+        _s2_guard_byte(code, "base64 character code")
         if code >= 65 and code <= 90 then
             give back code - 65
         end
@@ -1673,6 +1985,12 @@ module crypto_scrypt
     end
 
     to _s2_b64_expected_bytes(char_count)
+        if not _s2_is_finite_number(char_count) then
+            _s2_fail("bad_parameter", "base64 character count must be a whole number between 0 and " + to_text(_s2_max_internal_b64_chars))
+        end
+        if char_count is not math.floor(char_count) or char_count < 0 or char_count > _s2_max_internal_b64_chars then
+            _s2_fail("bad_parameter", "base64 character count must be a whole number between 0 and " + to_text(_s2_max_internal_b64_chars))
+        end
         if char_count is 0 then
             give back 0
         end
@@ -1695,6 +2013,9 @@ module crypto_scrypt
     end
 
     to scrypt_equal_bytes(left, right)
+        // Best-effort fixed-iteration public comparison (length/type checks can
+        // branch). Verification APIs use the equal-length bounded compare path
+        // and do not treat timing as a security boundary.
         if not is_list(left) or not is_list(right) then
             give back no
         end
@@ -1732,7 +2053,7 @@ module crypto_scrypt
         give back s2_eq_diff is 0
     end
 
-    to scrypt_encode_phc(password, salt, n, r, p, output_length, min_work_factor)
+    to scrypt_encode_phc(password, salt, n, r, p, output_length, min_work_factor, limits)
         // Validate all data and PHC format minimums before the expensive
         // derivation so guaranteed-fail requests cannot consume scrypt work
         // and so format errors take precedence over weak/work errors.
@@ -1753,11 +2074,18 @@ module crypto_scrypt
                 _s2_fail("output_too_short", "PHC scrypt hash must contain at least " + to_text(_s2_min_phc_hash_bytes) + " bytes")
             end
         end
-        set s2_ep_params_error to _s2_params_error(n, r, p, output_length, length(s2_ep_salt), min_work_factor)
+        // Encoding is a password-hash minting path, so an omitted guard uses
+        // the recommended security floor. Callers that deliberately need a
+        // weak test vector must pass an explicit lower min_work_factor.
+        set s2_ep_min_work to min_work_factor
+        if min_work_factor is nothing then
+            set s2_ep_min_work to _s2_min_recommended_work
+        end
+        set s2_ep_params_error to _s2_params_error(n, r, p, output_length, length(s2_ep_salt), s2_ep_min_work, limits)
         if length(s2_ep_params_error) > 0 then
             _s2_fail(s2_ep_params_error[0], s2_ep_params_error[1])
         end
-        set s2_ep_key to _s2_derive(password, s2_ep_salt, n, r, p, output_length, min_work_factor)
+        set s2_ep_key to _s2_derive(password, s2_ep_salt, n, r, p, output_length, s2_ep_min_work, limits)
         set s2_ep_ln to _s2_log2_exact(n)
         give back "$scrypt$ln=" + to_text(s2_ep_ln) + ",r=" + to_text(r) + ",p=" + to_text(p) + "$" + _s2_b64_encode(s2_ep_salt) + "$" + _s2_b64_encode(s2_ep_key)
     end
@@ -1766,7 +2094,15 @@ module crypto_scrypt
         give back {ok: no, weak: no, kind: code, error_code: code, error: detail, detail: detail, n: 0, N: 0, ln: 0, r: 0, p: 0, dk_len: 0, work_factor: 0, salt: [], hash: []}
     end
 
-    to scrypt_decode_phc(encoded, min_work_factor)
+    to _s2_phc_weak_error(code, detail)
+        // Weakness provenance is part of the public record contract: a PHC
+        // hash rejected because its parameters are below the guard must
+        // report weak: yes so callers can distinguish policy rejection from
+        // malformed input without re-deriving the work factor.
+        give back {ok: no, weak: yes, kind: code, error_code: code, error: detail, detail: detail, n: 0, N: 0, ln: 0, r: 0, p: 0, dk_len: 0, work_factor: 0, salt: [], hash: []}
+    end
+
+    to scrypt_decode_phc(encoded, min_work_factor, limits)
         if not is_text(encoded) then
             give back _s2_phc_error("bad_type", "PHC scrypt string must be text")
         end
@@ -1874,8 +2210,11 @@ module crypto_scrypt
             give back _s2_phc_error("output_too_short", "PHC scrypt hash must contain at least " + to_text(_s2_min_phc_hash_bytes) + " bytes")
         end
         set s2_dp_n to _s2_pow2(s2_dp_ln)
-        set s2_dp_validation_error to _s2_params_error(s2_dp_n, s2_dp_r, s2_dp_p, s2_dp_hash_expected, s2_dp_salt_expected, min_work_factor)
+        set s2_dp_validation_error to _s2_params_error(s2_dp_n, s2_dp_r, s2_dp_p, s2_dp_hash_expected, s2_dp_salt_expected, min_work_factor, limits)
         if length(s2_dp_validation_error) > 0 then
+            if s2_dp_validation_error[0] is "weak_parameters" then
+                give back _s2_phc_weak_error(s2_dp_validation_error[0], s2_dp_validation_error[1])
+            end
             give back _s2_phc_error(s2_dp_validation_error[0], s2_dp_validation_error[1])
         end
         set s2_dp_salt to nothing
@@ -1925,149 +2264,144 @@ module crypto_scrypt
     end
 
     to _s2_verify_failure_details(message)
-        // Recover typed details from an internal derivation failure without
-        // relying on a caller-supplied provenance token.
-        set s2_vfd_text to nothing
-        if is_text(message) then
-            set s2_vfd_wrap_prefix to "Values not equal: Text(\""
-            set s2_vfd_wrap_suffix to "\") vs YesNo(false)"
-            if length(message) > length(s2_vfd_wrap_prefix) + length(s2_vfd_wrap_suffix) then
-                if text.slice(message, 0, length(s2_vfd_wrap_prefix)) is s2_vfd_wrap_prefix then
-                    if text.slice(message, length(message) - length(s2_vfd_wrap_suffix), length(s2_vfd_wrap_suffix)) is s2_vfd_wrap_suffix then
-                        set s2_vfd_text to text.slice(message, length(s2_vfd_wrap_prefix), length(message) - length(s2_vfd_wrap_prefix) - length(s2_vfd_wrap_suffix))
-                    end
-                end
-            end
-            if s2_vfd_text is nothing then
-                set s2_vfd_text to message
-            end
-        end
-        if s2_vfd_text is nothing then
-            give back ["internal_error", _s2_internal_error_detail]
-        end
-        set s2_vfd_scope to text.last_index_of(s2_vfd_text, " [scope-")
-        if s2_vfd_scope is not nothing then
-            if text.slice(s2_vfd_text, length(s2_vfd_text) - 1, 1) is "]" then
-                set s2_vfd_text to text.slice(s2_vfd_text, 0, s2_vfd_scope)
-            end
-        end
-        set s2_vfd_head to "crypto_scrypt: "
-        if length(s2_vfd_text) <= length(s2_vfd_head) then
-            give back ["internal_error", _s2_internal_error_detail]
-        end
-        if text.slice(s2_vfd_text, 0, length(s2_vfd_head)) is not s2_vfd_head then
-            give back ["internal_error", _s2_internal_error_detail]
-        end
-        set s2_vfd_body to text.slice(s2_vfd_text, length(s2_vfd_head), length(s2_vfd_text) - length(s2_vfd_head))
-        set s2_vfd_kinds to ["input_too_large", "bad_input", "bad_type", "bad_parameter", "bad_length", "bad_format", "n_too_small", "n_not_power_of_two", "n_overflow", "r_too_small", "p_too_small", "output_too_short", "output_overflow", "size_overflow", "memory_limit", "parallelism_limit", "work_limit", "weak_parameters"]
-        set s2_vfd_index to 0
-        while s2_vfd_index < length(s2_vfd_kinds)
-            set s2_vfd_candidate to s2_vfd_kinds[s2_vfd_index]
-            set s2_vfd_prefix to s2_vfd_candidate + ": "
-            if length(s2_vfd_body) > length(s2_vfd_prefix) then
-                if text.slice(s2_vfd_body, 0, length(s2_vfd_prefix)) is s2_vfd_prefix then
-                    give back [s2_vfd_candidate, text.slice(s2_vfd_body, length(s2_vfd_prefix), length(s2_vfd_body) - length(s2_vfd_prefix))]
-                end
-            end
-            set s2_vfd_index to s2_vfd_index + 1
-        end
-        give back ["internal_error", _s2_internal_error_detail]
+        // Fail closed on malformed or legacy token-suffixed messages by
+        // delegating to the strict structured parser; no suffix stripping.
+        give back _s2_parse_failure_details(message)
     end
 
-    to scrypt_verify_result(password, salt, n, r, p, expected, min_work_factor)
-        set s2_vr_expected_error to _s2_verify_expected_error(expected)
-        if length(s2_vr_expected_error) > 0 then
-            give back _s2_verify_error_record(s2_vr_expected_error[0], s2_vr_expected_error[1], no, 0)
+    to _s2_verify_equal_fixed(left, right)
+        // Verification path comparison: both operands are fixed-length byte
+        // lists bounded by the public output ceiling and must have the same
+        // non-zero length. Length/type branches are an input-validity check,
+        // not a timing security boundary.
+        if not is_list(left) or not is_list(right) then
+            give back no
         end
-        set s2_vr_min to min_work_factor
-        if min_work_factor is nothing then
-            set s2_vr_min to _s2_min_verify_work
+        if length(left) < 1 or length(left) > _s2_max_output_bytes then
+            give back no
         end
-        set s2_vr_password_error to _s2_data_error(password, "password")
-        if length(s2_vr_password_error) > 0 then
-            give back _s2_verify_error_record(s2_vr_password_error[0], s2_vr_password_error[1], no, 0)
+        if length(left) is not length(right) then
+            give back no
         end
-        set s2_vr_salt_error to _s2_data_error(salt, "salt")
-        if length(s2_vr_salt_error) > 0 then
-            give back _s2_verify_error_record(s2_vr_salt_error[0], s2_vr_salt_error[1], no, 0)
+        set s2_vef_diff to 0
+        set s2_vef_index to 0
+        while s2_vef_index < length(left)
+            set s2_vef_a to left[s2_vef_index]
+            set s2_vef_b to right[s2_vef_index]
+            if not _s2_is_byte(s2_vef_a) or not _s2_is_byte(s2_vef_b) then
+                set s2_vef_diff to s2_vef_diff + 1
+            else
+                set s2_vef_diff to s2_vef_diff + _s2_xor8(s2_vef_a, s2_vef_b)
+            end
+            set s2_vef_index to s2_vef_index + 1
         end
-        set s2_vr_salt_bytes to nothing
+        give back s2_vef_diff is 0
+    end
+
+    to scrypt_verify_result(password, salt, n, r, p, expected, min_work_factor, max_work_factor, limits)
         try
-            set s2_vr_salt_bytes to _s2_to_bytes(salt)
+            set s2_vr_expected_error to _s2_verify_expected_error(expected)
+            if length(s2_vr_expected_error) > 0 then
+                give back _s2_verify_error_record(s2_vr_expected_error[0], s2_vr_expected_error[1], no, 0)
+            end
+            set s2_vr_min to min_work_factor
+            if min_work_factor is nothing then
+                set s2_vr_min to _s2_min_verify_work
+            end
+            set s2_vr_password_error to _s2_data_error(password, "password")
+            if length(s2_vr_password_error) > 0 then
+                give back _s2_verify_error_record(s2_vr_password_error[0], s2_vr_password_error[1], no, 0)
+            end
+            set s2_vr_salt_error to _s2_data_error(salt, "salt")
+            if length(s2_vr_salt_error) > 0 then
+                give back _s2_verify_error_record(s2_vr_salt_error[0], s2_vr_salt_error[1], no, 0)
+            end
+            set s2_vr_salt_bytes to nothing
+            try
+                set s2_vr_salt_bytes to _s2_to_bytes(salt)
+            catch problem
+                give back _s2_verify_error_record("internal_error", _s2_internal_error_detail, no, 0)
+            end
+            set s2_vr_params_error to _s2_params_error(n, r, p, length(expected), length(s2_vr_salt_bytes), s2_vr_min, limits)
+            if length(s2_vr_params_error) > 0 then
+                set s2_vr_work to _s2_safe_work_factor(n, r, p)
+                set s2_vr_weak_flag to no
+                if s2_vr_params_error[0] is "weak_parameters" then
+                    set s2_vr_weak_flag to yes
+                end
+                give back _s2_verify_error_record(s2_vr_params_error[0], s2_vr_params_error[1], s2_vr_weak_flag, s2_vr_work)
+            end
+            set s2_vr_cap_error to _s2_verify_error(n, r, p, max_work_factor, limits)
+            if length(s2_vr_cap_error) > 0 then
+                give back _s2_verify_error_record(s2_vr_cap_error[0], s2_vr_cap_error[1], no, _s2_safe_work_factor(n, r, p))
+            end
+            set s2_vr_key to nothing
+            try
+                set s2_vr_key to _s2_derive(password, salt, n, r, p, length(expected), s2_vr_min, limits)
+            catch error of Runtime failure
+                set s2_vr_fail to _s2_verify_failure_details(failure.message)
+                give back _s2_verify_error_record(s2_vr_fail[0], s2_vr_fail[1], no, 0)
+            end
+            set s2_vr_work to _s2_safe_work_factor(n, r, p)
+            set s2_vr_weak to s2_vr_work < _s2_min_recommended_work
+            give back _s2_verify_outcome_record(_s2_verify_equal_fixed(s2_vr_key, expected), s2_vr_weak, s2_vr_work)
         catch problem
             give back _s2_verify_error_record("internal_error", _s2_internal_error_detail, no, 0)
         end
-        set s2_vr_params_error to _s2_params_error(n, r, p, length(expected), length(s2_vr_salt_bytes), s2_vr_min)
-        if length(s2_vr_params_error) > 0 then
-            set s2_vr_work to 0
-            if is_number(n) and is_number(r) and is_number(p) then
-                if _s2_is_finite_number(n) and _s2_is_finite_number(r) and _s2_is_finite_number(p) then
-                    set s2_vr_work to n * r * p
-                end
-            end
-            set s2_vr_weak_flag to no
-            if s2_vr_params_error[0] is "weak_parameters" then
-                set s2_vr_weak_flag to yes
-            end
-            give back _s2_verify_error_record(s2_vr_params_error[0], s2_vr_params_error[1], s2_vr_weak_flag, s2_vr_work)
-        end
-        set s2_vr_cap_error to _s2_verify_error(n, r, p)
-        if length(s2_vr_cap_error) > 0 then
-            give back _s2_verify_error_record(s2_vr_cap_error[0], s2_vr_cap_error[1], no, n * r * p)
-        end
-        set s2_vr_key to nothing
-        try
-            set s2_vr_key to _s2_derive(password, salt, n, r, p, length(expected), s2_vr_min)
-        catch error of Runtime failure
-            set s2_vr_fail to _s2_verify_failure_details(failure.message)
-            give back _s2_verify_error_record(s2_vr_fail[0], s2_vr_fail[1], no, 0)
-        end
-        set s2_vr_work to n * r * p
-        set s2_vr_weak to s2_vr_work < _s2_min_recommended_work
-        give back _s2_verify_outcome_record(scrypt_equal_bytes(s2_vr_key, expected), s2_vr_weak, s2_vr_work)
     end
 
-    to scrypt_verify(password, salt, n, r, p, expected, min_work_factor)
-        set s2_vf_result to scrypt_verify_result(password, salt, n, r, p, expected, min_work_factor)
+    to scrypt_verify(password, salt, n, r, p, expected, min_work_factor, max_work_factor, limits)
+        set s2_vf_result to scrypt_verify_result(password, salt, n, r, p, expected, min_work_factor, max_work_factor, limits)
         give back s2_vf_result.verified is yes
     end
 
-    to scrypt_verify_phc_result(password, encoded, min_work_factor)
-        set s2_vpr_min to min_work_factor
-        if min_work_factor is nothing then
-            set s2_vpr_min to _s2_min_verify_work
-        end
-        set s2_vpr_decoded to scrypt_decode_phc(encoded, s2_vpr_min)
-        if s2_vpr_decoded.ok is not yes then
-            set s2_vpr_weak to no
-            if s2_vpr_decoded.weak is yes then
-                set s2_vpr_weak to yes
-            end
-            give back _s2_verify_error_record(s2_vpr_decoded.kind, s2_vpr_decoded.detail, s2_vpr_weak, 0)
-        end
-        set s2_vpr_cap_error to _s2_verify_error(s2_vpr_decoded.n, s2_vpr_decoded.r, s2_vpr_decoded.p)
-        if length(s2_vpr_cap_error) > 0 then
-            give back _s2_verify_error_record(s2_vpr_cap_error[0], s2_vpr_cap_error[1], no, s2_vpr_decoded.work_factor)
-        end
-        set s2_vpr_password_error to _s2_data_error(password, "password")
-        if length(s2_vpr_password_error) > 0 then
-            give back _s2_verify_error_record(s2_vpr_password_error[0], s2_vpr_password_error[1], no, s2_vpr_decoded.work_factor)
-        end
-        set s2_vpr_key to nothing
+    to scrypt_verify_phc_result(password, encoded, min_work_factor, max_work_factor, limits)
         try
-            set s2_vpr_key to _s2_derive(password, s2_vpr_decoded.salt, s2_vpr_decoded.n, s2_vpr_decoded.r, s2_vpr_decoded.p, s2_vpr_decoded.dk_len, s2_vpr_min)
-        catch error of Runtime failure
-            set s2_vpr_fail to _s2_verify_failure_details(failure.message)
-            give back _s2_verify_error_record(s2_vpr_fail[0], s2_vpr_fail[1], no, s2_vpr_decoded.work_factor)
+            set s2_vpr_min to min_work_factor
+            if min_work_factor is nothing then
+                set s2_vpr_min to _s2_min_verify_work
+            end
+            set s2_vpr_decoded to scrypt_decode_phc(encoded, s2_vpr_min, limits)
+            if s2_vpr_decoded.ok is not yes then
+                set s2_vpr_weak to no
+                if s2_vpr_decoded.weak is yes then
+                    set s2_vpr_weak to yes
+                end
+                if s2_vpr_decoded.kind is "weak_parameters" then
+                    set s2_vpr_weak to yes
+                end
+                give back _s2_verify_error_record(s2_vpr_decoded.kind, s2_vpr_decoded.detail, s2_vpr_weak, 0)
+            end
+            set s2_vpr_cap_error to _s2_verify_error(s2_vpr_decoded.n, s2_vpr_decoded.r, s2_vpr_decoded.p, max_work_factor, limits)
+            if length(s2_vpr_cap_error) > 0 then
+                set s2_vpr_cap_weak to no
+                if s2_vpr_decoded.weak is yes then
+                    set s2_vpr_cap_weak to yes
+                end
+                give back _s2_verify_error_record(s2_vpr_cap_error[0], s2_vpr_cap_error[1], s2_vpr_cap_weak, s2_vpr_decoded.work_factor)
+            end
+            set s2_vpr_password_error to _s2_data_error(password, "password")
+            if length(s2_vpr_password_error) > 0 then
+                give back _s2_verify_error_record(s2_vpr_password_error[0], s2_vpr_password_error[1], no, s2_vpr_decoded.work_factor)
+            end
+            set s2_vpr_key to nothing
+            try
+                set s2_vpr_key to _s2_derive(password, s2_vpr_decoded.salt, s2_vpr_decoded.n, s2_vpr_decoded.r, s2_vpr_decoded.p, s2_vpr_decoded.dk_len, s2_vpr_min, limits)
+            catch error of Runtime failure
+                set s2_vpr_fail to _s2_verify_failure_details(failure.message)
+                give back _s2_verify_error_record(s2_vpr_fail[0], s2_vpr_fail[1], no, s2_vpr_decoded.work_factor)
+            end
+            set s2_vpr_weak to s2_vpr_decoded.work_factor < _s2_min_recommended_work
+            give back _s2_verify_outcome_record(_s2_verify_equal_fixed(s2_vpr_key, s2_vpr_decoded.hash), s2_vpr_weak, s2_vpr_decoded.work_factor)
+        catch problem
+            give back _s2_verify_error_record("internal_error", _s2_internal_error_detail, no, 0)
         end
-        set s2_vpr_weak to s2_vpr_decoded.work_factor < _s2_min_recommended_work
-        give back _s2_verify_outcome_record(scrypt_equal_bytes(s2_vpr_key, s2_vpr_decoded.hash), s2_vpr_weak, s2_vpr_decoded.work_factor)
     end
 
-    to scrypt_verify_phc(password, encoded, min_work_factor)
-        set s2_vp_result to scrypt_verify_phc_result(password, encoded, min_work_factor)
+    to scrypt_verify_phc(password, encoded, min_work_factor, max_work_factor, limits)
+        set s2_vp_result to scrypt_verify_phc_result(password, encoded, min_work_factor, max_work_factor, limits)
         give back s2_vp_result.verified is yes
     end
 
-    export scrypt_kdf, scrypt_derive, scrypt_kdf_result, scrypt_params_validate, scrypt_salsa20_8, scrypt_blockmix, scrypt_romix, scrypt_equal_bytes, scrypt_verify, scrypt_verify_result, scrypt_verify_phc, scrypt_verify_phc_result, scrypt_encode_phc, scrypt_decode_phc, scrypt_recommended_params, scrypt_base64_encode, scrypt_base64_decode
+    export scrypt_kdf, scrypt_derive, scrypt_kdf_result, scrypt_params_validate, scrypt_default_limits, scrypt_salsa20_8, scrypt_blockmix, scrypt_romix, scrypt_equal_bytes, scrypt_verify, scrypt_verify_result, scrypt_verify_phc, scrypt_verify_phc_result, scrypt_encode_phc, scrypt_decode_phc, scrypt_recommended_params, scrypt_base64_encode, scrypt_base64_decode
 end

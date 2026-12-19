@@ -227,7 +227,7 @@ test "edge: PHC encode, decode, and verify known-answer vector round-trips"
     import crypto_scrypt to S
     set vector_salt to "NaClNaClNaClNaCl"
     set expected_phc to "$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
-    set encoded to S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16)
+    set encoded to S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16, 1)
     expect encoded to be expected_phc
     set decoded to S.scrypt_decode_phc(expected_phc)
     expect decoded.ok to be yes
