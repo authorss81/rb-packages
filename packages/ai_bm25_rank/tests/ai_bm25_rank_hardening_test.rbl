@@ -1,13 +1,13 @@
 // Slice 3 hardening: Unicode combining marks, malformed containers and
 // members, option aliases, numeric boundaries, non-mutation on failure, error
 // recovery, and token-count boundaries. The original `.rb` suite is untouched.
-test "hardening: combining marks stay attached to base letters"
+test "hardening: combining marks compose canonically and stay attached to base letters"
     import ai_bm25_rank to B
     set decomposed to "cafe" + bytes.text([204, 129])
     expect length(decomposed) to be 5
     set tokens to B.tokenize(decomposed)
     expect length(tokens) to be 1
-    expect tokens[0] to be decomposed
+    expect tokens[0] to be "café"
     expect B.tokenize("café") to be ["café"]
     expect B.tokenize("हिन्दी") to be ["हिन्दी"]
     expect B.tokenize(" متَنوّع ") to be ["متَنوّع"]
@@ -438,7 +438,7 @@ test "hardening: idf count form validates ranges and stays finite at the cap"
     expect B.idf_from_counts(0, 0) to be 0
     expect B.idf_from_counts(0, 1) > 0 to be yes
     expect B.idf_from_counts(1, 1) > 0 to be yes
-    set capped to B.idf_from_counts(0, 9007199254740992)
+    set capped to B.idf_from_counts(0, 4503599627370495)
     expect is_number(capped) to be yes
     expect capped > 0 to be yes
     expect capped < 1000 to be yes
@@ -572,12 +572,15 @@ test "hardening: token length cap counts combining marks as characters"
     end
     expect caught to be yes
 end
-test "hardening: stopword matching preserves combining marks"
+test "hardening: stopword matching normalizes combining marks consistently"
     import ai_bm25_rank to B
     set decomposed to "cafe" + bytes.text([204, 129])
-    expect B.tokenize(decomposed + " tea") to be [decomposed, "tea"]
+    expect B.tokenize(decomposed + " tea") to be ["café", "tea"]
     expect B.tokenize(decomposed + " tea", {stopwords: [decomposed]}) to be ["tea"]
+    expect B.tokenize("café tea", {stopwords: [decomposed]}) to be ["tea"]
+    expect B.tokenize(decomposed + " tea", {stopwords: ["café"]}) to be ["tea"]
     expect B.idf(decomposed, [decomposed + " tea", "tea"]) > 0 to be yes
+    expect math.abs(B.idf(decomposed, [decomposed + " tea", "tea"]) - B.idf("café", ["café tea", "tea"])) < 0.000000001 to be yes
 end
 test "hardening: every public alias rejects malformed inputs"
     import ai_bm25_rank to B

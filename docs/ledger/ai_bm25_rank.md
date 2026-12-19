@@ -203,3 +203,67 @@ Source hardening in this pass:
 - Pre-validated list-document raw token budgets and fast-pathed empty string
   documents; inlined corpus list token filtering.
 Full `ops-core/verify.sh ai_bm25_rank` passes all 23 test files (rc 0).
+
+## Slice 8 resume edge pass
+
+Preserved all existing source and all 23 prior test files; added
+`tests/ai_bm25_rank_slice8_resume_edge_test.rbl` (6 tests) with one new
+edge/failure case per public function and alias:
+
+- `tokenize`/`tokenise`: atomic list tokens with internal whitespace and
+  whitespace-containing stopwords, case-preserving alias, and rejection of
+  fractional `min_len`, boolean `stop_words` members, and scalar `stop` options.
+- `term_freq`/`term_frequencies`: composed versus decomposed Unicode remain
+  distinct frequency fields, stopword filtering stays normalization-specific,
+  and scalar booleans, `nothing`, numbers, and records are rejected.
+- `idf`/`inverse_document_frequency`/`idf_from_counts`: absent-term smoothed
+  IDF matches `log(N + 1) - log(0.5)`, filtered documents still count in corpus
+  size, atomic whitespace terms work, and count/document/option type failures
+  are rejected.
+- `score_doc`/`score_document`/`bm25_score`: query terms absent from the corpus
+  use smoothed df=0 IDF, `use_idf: no` yields the raw TF component, and invalid
+  aliases/documents fail closed.
+- `rank_corpus`/`rank_documents`/`rank`: absent query terms produce stable
+  zero-score ties under limits and malformed corpus/limit/query options raise.
+- Stopword membership at the 10000-entry cap with mixed ASCII, accented, and
+  CJK entries filters exact matches and leaves all remaining terms in order.
+
+No source change was required in this pass: the existing implementation passes
+all 6 new tests. The stopword membership helper was audited again; the native
+sorted-list scan remains faster than script-level binary search on the VM at
+the documented caps, so no source path was altered. Full
+`ops-core/verify.sh ai_bm25_rank` exits 0 across all 24 test files.
+
+## Slice 11 review hardening (character-aware work accounting)
+
+Preserved all existing source paths and the 26 prior test files; added
+`tests/ai_bm25_rank_slice11_review_hardening_test.rbl` (4 tests).
+
+Source fixes:
+- Added `BM25_MAX_COMPARE_CHARS` (64,000,000) and charged the actual compared
+  bytes for DF/TF scans in `_bm25_guard_work`: each query term is charged
+  `min(query token length, longest corpus token) * scanned token count`, plus
+  the extra `score_doc` document, before any frequency/weight work. Long
+  shared-prefix tokens that stay under the 4M cell cap now fail closed.
+- Stopword lookups are charged by character work, not only probe count:
+  `_bm25_stop_token_work` charges `(probe cost + 4 endpoint checks) *
+  (1 + min(token length, longest stopword))`, accumulated across the whole
+  corpus in `_bm25_documents` and per call in `_bm25_terms_prepared`.
+- `_bm25_unique` now deduplicates through a hash map, so query dedup is O(Q)
+  in token bytes instead of O(Q^2) list membership. `_bm25_query_unique`
+  rejects over-cap query lists before tokenization/normalization and charges
+  the dedup byte work against the comparison budget.
+- README limits table documents the new comparison-character cap.
+
+New regression tests:
+- Long shared-prefix (508-char) query and corpus tokens trip the character
+  budget for both `rank_corpus` and `score_doc` while a single long query term
+  still ranks, proving the guard fires before scoring.
+- 180-char shared-prefix stopwords filter exactly across the binary-search and
+  sorted-range-exit paths without false positives.
+- 1,024 repeated 100-char query tokens deduplicate to the single-term score,
+  1,025 fails, and a 20,000-token query list is rejected by the query cap.
+- Realistic long-token corpora with short queries stay under budget and keep
+  working (`rank_corpus`, `score_doc`, `term_freq`).
+
+`ops-core/verify.sh ai_bm25_rank` exits 0 across all 27 test files.

@@ -86,19 +86,19 @@ test "resume: idf_from_counts rejects document frequency above the count ceiling
     import ai_bm25_rank to B
     set caught to no
     try
-        B.idf_from_counts(9007199254740992, 9007199254740991)
+        B.idf_from_counts(4503599627370495, 4503599627370494)
     catch problem
         set caught to yes
     end
     set dispatch_caught to no
     try
-        B.idf(9007199254740992, 9007199254740991)
+        B.idf(4503599627370495, 4503599627370494)
     catch problem
         set dispatch_caught to yes
     end
     expect caught to be yes
     expect dispatch_caught to be yes
-    set near_ceiling to B.idf_from_counts(9007199254740991, 9007199254740992)
+    set near_ceiling to B.idf_from_counts(4503599627370494, 4503599627370495)
     expect is_number(near_ceiling) to be yes
     expect near_ceiling >= 0 to be yes
     expect near_ceiling < 1 to be yes

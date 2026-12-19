@@ -54,7 +54,7 @@ test "deep edge: idf_from_counts handles negative-zero count and rejects fractio
         set n_caught to yes
     end
     expect n_caught to be yes
-    expect math.abs(B.idf_from_counts(0, 9007199254740992)) < 100 to be yes
+    expect math.abs(B.idf_from_counts(0, 4503599627370495)) < 100 to be yes
 end
 test "deep edge: idf validates options on numeric dispatch and corpus on filtered terms"
     import ai_bm25_rank to B

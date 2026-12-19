@@ -211,6 +211,7 @@ a catchable package error before expensive work starts:
 | tokens in a corpus (after filtering) | 200000 |
 | stopword entries | 10000 |
 | unique query terms multiplied by corpus tokens | 4000000 |
+| compared characters for query/corpus scans and stopword lookups | 64000000 |
 | `document_frequency` or `document_count` | 9007199254740992 |
 
 ```redblue
@@ -257,6 +258,7 @@ rb test tests/ai_bm25_rank_slice5_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice6_failclosed_test.rbl
 rb test tests/ai_bm25_rank_slice7_review_fixes_test.rbl
 rb test tests/ai_bm25_rank_slice3_deep_edge_test.rbl
+rb test tests/ai_bm25_rank_slice8_resume_edge_test.rbl
 ```
 
 ## Attribution
@@ -266,3 +268,13 @@ Zaragoza, 2009) and the implementations in
 [rank_bm25](https://github.com/dorianbrown/rank_bm25) (Apache-2.0),
 scikit-learn `TfidfVectorizer` (BSD-3-Clause, https://scikit-learn.org), and
 Lucene `BM25Similarity` (Apache-2.0, https://lucene.apache.org).
+
+## Normalization policy
+
+Tokenization applies a deterministic normalization pass to queries, documents,
+list tokens, and stopwords: surrounding whitespace is trimmed; fullwidth ASCII
+forms, U+3000 ideographic space, and the Latin ligatures U+FB00-U+FB06 are
+compatibility-folded; Unicode lowercase is applied when `lowercase` is enabled;
+and base-letter + combining-mark sequences are canonically composed for Latin
+letters (for example `cafe\u0301` becomes `café`). Standalone combining marks
+remain filtered as mark-only tokens, and non-Latin scripts are preserved.

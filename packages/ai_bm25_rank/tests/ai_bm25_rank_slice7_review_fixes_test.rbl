@@ -85,10 +85,10 @@ test "slice7: every explicit nothing option fails closed"
 end
 test "slice7: min_length is clamped to the safe integer count cap"
     import ai_bm25_rank to B
-    expect B.tokenize("x", {min_length: 9007199254740992}) to be []
+    expect B.tokenize("x", {min_length: 4503599627370495}) to be []
     set caught to 0
     try
-        B.tokenize("x", {min_length: 9007199254740994})
+        B.tokenize("x", {min_length: 4503599627370496})
     catch problem
         set caught to caught + 1
     end

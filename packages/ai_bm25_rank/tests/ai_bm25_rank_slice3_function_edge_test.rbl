@@ -4,7 +4,7 @@
 test "function edge: tokenize measures min_length across combining marks"
     import ai_bm25_rank to B
     set mark to bytes.text([204, 129])
-    set decomposed to "e" + mark
+    set decomposed to "q" + mark
     expect length(decomposed) to be 2
     expect B.tokenize(decomposed, {min_length: 2}) to be [decomposed]
     expect B.tokenize(decomposed, {min_length: 3}) to be []
@@ -21,7 +21,7 @@ test "function edge: term_freq keeps pre-tokenized list entries atomic"
 end
 test "function edge: idf_from_counts accepts the ceiling when df equals n"
     import ai_bm25_rank to B
-    set ceiling to 9007199254740992
+    set ceiling to 4503599627370495
     set capped to B.idf_from_counts(ceiling, ceiling)
     expect is_number(capped) to be yes
     expect capped >= 0 to be yes
@@ -57,7 +57,7 @@ end
 test "function edge: tokenise mirrors combining-mark min_length handling"
     import ai_bm25_rank to B
     set mark to bytes.text([204, 129])
-    set decomposed to "e" + mark
+    set decomposed to "q" + mark
     expect B.tokenise(decomposed, {min_length: 2}) to be [decomposed]
     expect B.tokenise(decomposed, {min_length: 3}) to be []
     set caught to no

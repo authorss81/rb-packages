@@ -18,7 +18,12 @@ module ai_bm25_rank
     constant BM25_MAX_STOPWORDS to 10000
     constant BM25_MAX_K1 to 1000000
     constant BM25_MAX_WORK_CELLS to 4000000
-    constant BM25_MAX_COUNT to 9007199254740992
+    // Character-aware comparison budget: string comparisons scan bytes, so
+    // long shared-prefix tokens can multiply cell costs by their length.
+    constant BM25_MAX_COMPARE_CHARS to 64000000
+    // 2^52 - 1: largest integer where n + 0.5 and n + 1 are exactly
+    // representable as IEEE-754 doubles, keeping smoothed IDF precise.
+    constant BM25_MAX_COUNT to 4503599627370495
 
     set _bm25_fail to to(reason)
         assert(no, "ai_bm25_rank: " + reason)
@@ -90,6 +95,321 @@ module ai_bm25_rank
         give back no
     end
 
+    set _bm25_utf8_append to to(out, cp)
+        if cp < 128 then
+            append("out", cp)
+        else if cp < 2048 then
+            append("out", 192 + math.floor(cp / 64))
+            append("out", 128 + cp % 64)
+        else if cp < 65536 then
+            append("out", 224 + math.floor(cp / 4096))
+            append("out", 128 + math.floor(cp / 64) % 64)
+            append("out", 128 + cp % 64)
+        else
+            append("out", 240 + math.floor(cp / 262144))
+            append("out", 128 + math.floor(cp / 4096) % 64)
+            append("out", 128 + math.floor(cp / 64) % 64)
+            append("out", 128 + cp % 64)
+        end
+        give back out
+    end
+
+    set _bm25_utf8_cont to to(byte)
+        if byte < 128 then
+            give back no
+        end
+        if byte > 191 then
+            give back no
+        end
+        give back yes
+    end
+
+    set _bm25_compat_fold to to(value)
+        set bm25_cf_bytes to bytes.from_text(value)
+        set bm25_cf_out to []
+        set bm25_cf_i to 0
+        set bm25_cf_n to length(bm25_cf_bytes)
+        while bm25_cf_i < bm25_cf_n
+            set bm25_cf_b0 to bm25_cf_bytes[bm25_cf_i]
+            set bm25_cf_cp to 0
+            if bm25_cf_b0 < 128 then
+                set bm25_cf_cp to bm25_cf_b0
+                set bm25_cf_i to bm25_cf_i + 1
+            else if bm25_cf_b0 >= 194 and bm25_cf_b0 <= 223 then
+                if bm25_cf_i + 1 >= bm25_cf_n then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                set bm25_cf_b1 to bm25_cf_bytes[bm25_cf_i + 1]
+                if not _bm25_utf8_cont(bm25_cf_b1) then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                set bm25_cf_cp to (bm25_cf_b0 - 192) * 64 + (bm25_cf_b1 - 128)
+                set bm25_cf_i to bm25_cf_i + 2
+            else if bm25_cf_b0 >= 224 and bm25_cf_b0 <= 239 then
+                if bm25_cf_i + 2 >= bm25_cf_n then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                set bm25_cf_b1 to bm25_cf_bytes[bm25_cf_i + 1]
+                set bm25_cf_b2 to bm25_cf_bytes[bm25_cf_i + 2]
+                if not _bm25_utf8_cont(bm25_cf_b1) then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                if not _bm25_utf8_cont(bm25_cf_b2) then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                if bm25_cf_b0 is 224 and bm25_cf_b1 < 160 then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                if bm25_cf_b0 is 237 and bm25_cf_b1 > 159 then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                set bm25_cf_cp to (bm25_cf_b0 - 224) * 4096 + (bm25_cf_b1 - 128) * 64 + (bm25_cf_b2 - 128)
+                set bm25_cf_i to bm25_cf_i + 3
+            else if bm25_cf_b0 >= 240 and bm25_cf_b0 <= 244 then
+                if bm25_cf_i + 3 >= bm25_cf_n then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                set bm25_cf_b1 to bm25_cf_bytes[bm25_cf_i + 1]
+                set bm25_cf_b2 to bm25_cf_bytes[bm25_cf_i + 2]
+                set bm25_cf_b3 to bm25_cf_bytes[bm25_cf_i + 3]
+                if not _bm25_utf8_cont(bm25_cf_b1) then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                if not _bm25_utf8_cont(bm25_cf_b2) then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                if not _bm25_utf8_cont(bm25_cf_b3) then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                if bm25_cf_b0 is 240 and bm25_cf_b1 < 144 then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                if bm25_cf_b0 is 244 and bm25_cf_b1 > 143 then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                set bm25_cf_cp to (bm25_cf_b0 - 240) * 262144 + (bm25_cf_b1 - 128) * 4096 + (bm25_cf_b2 - 128) * 64 + (bm25_cf_b3 - 128)
+                set bm25_cf_i to bm25_cf_i + 4
+            else
+                _bm25_fail("text must be valid UTF-8")
+            end
+            // NFKC compatibility folding subset: fullwidth ASCII forms,
+            // ideographic space, and the standard Latin ligatures.
+            if bm25_cf_cp >= 65281 and bm25_cf_cp <= 65374 then
+                set bm25_cf_cp to bm25_cf_cp - 65248
+            else if bm25_cf_cp is 12288 then
+                set bm25_cf_cp to 32
+            end
+            if bm25_cf_cp is 64256 then
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 102)
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 102)
+            else if bm25_cf_cp is 64257 then
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 102)
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 105)
+            else if bm25_cf_cp is 64258 then
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 102)
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 108)
+            else if bm25_cf_cp is 64259 then
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 102)
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 102)
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 105)
+            else if bm25_cf_cp is 64260 then
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 102)
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 102)
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 108)
+            else if bm25_cf_cp is 64261 or bm25_cf_cp is 64262 then
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 115)
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, 116)
+            else
+                set bm25_cf_out to _bm25_utf8_append(bm25_cf_out, bm25_cf_cp)
+            end
+        end
+        give back bytes.text(bm25_cf_out)
+    end
+
+    set _bm25_compose_latin to to(base, mark)
+        if mark is "\u0300" then
+            if base is "a" then give back "à" end
+            if base is "A" then give back "À" end
+            if base is "e" then give back "è" end
+            if base is "E" then give back "È" end
+            if base is "i" then give back "ì" end
+            if base is "I" then give back "Ì" end
+            if base is "o" then give back "ò" end
+            if base is "O" then give back "Ò" end
+            if base is "u" then give back "ù" end
+            if base is "U" then give back "Ù" end
+        else if mark is "\u0301" then
+            if base is "a" then give back "á" end
+            if base is "A" then give back "Á" end
+            if base is "c" then give back "ć" end
+            if base is "C" then give back "Ć" end
+            if base is "e" then give back "é" end
+            if base is "E" then give back "É" end
+            if base is "i" then give back "í" end
+            if base is "I" then give back "Í" end
+            if base is "l" then give back "ĺ" end
+            if base is "L" then give back "Ĺ" end
+            if base is "n" then give back "ń" end
+            if base is "N" then give back "Ń" end
+            if base is "o" then give back "ó" end
+            if base is "O" then give back "Ó" end
+            if base is "r" then give back "ŕ" end
+            if base is "R" then give back "Ŕ" end
+            if base is "s" then give back "ś" end
+            if base is "S" then give back "Ś" end
+            if base is "u" then give back "ú" end
+            if base is "U" then give back "Ú" end
+            if base is "y" then give back "ý" end
+            if base is "Y" then give back "Ý" end
+            if base is "z" then give back "ź" end
+            if base is "Z" then give back "Ź" end
+        else if mark is "\u0302" then
+            if base is "a" then give back "â" end
+            if base is "A" then give back "Â" end
+            if base is "c" then give back "ĉ" end
+            if base is "C" then give back "Ĉ" end
+            if base is "e" then give back "ê" end
+            if base is "E" then give back "Ê" end
+            if base is "g" then give back "ĝ" end
+            if base is "G" then give back "Ĝ" end
+            if base is "h" then give back "ĥ" end
+            if base is "H" then give back "Ĥ" end
+            if base is "i" then give back "î" end
+            if base is "I" then give back "Î" end
+            if base is "o" then give back "ô" end
+            if base is "O" then give back "Ô" end
+            if base is "s" then give back "ŝ" end
+            if base is "S" then give back "Ŝ" end
+            if base is "u" then give back "û" end
+            if base is "U" then give back "Û" end
+            if base is "w" then give back "ŵ" end
+            if base is "W" then give back "Ŵ" end
+            if base is "y" then give back "ŷ" end
+            if base is "Y" then give back "Ŷ" end
+        else if mark is "\u0303" then
+            if base is "a" then give back "ã" end
+            if base is "A" then give back "Ã" end
+            if base is "i" then give back "ĩ" end
+            if base is "I" then give back "Ĩ" end
+            if base is "n" then give back "ñ" end
+            if base is "N" then give back "Ñ" end
+            if base is "o" then give back "õ" end
+            if base is "O" then give back "Õ" end
+            if base is "u" then give back "ũ" end
+            if base is "U" then give back "Ũ" end
+        else if mark is "\u0304" then
+            if base is "a" then give back "ā" end
+            if base is "A" then give back "Ā" end
+            if base is "e" then give back "ē" end
+            if base is "E" then give back "Ē" end
+            if base is "i" then give back "ī" end
+            if base is "I" then give back "Ī" end
+            if base is "o" then give back "ō" end
+            if base is "O" then give back "Ō" end
+            if base is "u" then give back "ū" end
+            if base is "U" then give back "Ū" end
+        else if mark is "\u0306" then
+            if base is "a" then give back "ă" end
+            if base is "A" then give back "Ă" end
+            if base is "e" then give back "ĕ" end
+            if base is "E" then give back "Ĕ" end
+            if base is "g" then give back "ğ" end
+            if base is "G" then give back "Ğ" end
+            if base is "i" then give back "ĭ" end
+            if base is "I" then give back "Ĭ" end
+            if base is "o" then give back "ŏ" end
+            if base is "O" then give back "Ŏ" end
+            if base is "u" then give back "ŭ" end
+            if base is "U" then give back "Ŭ" end
+        else if mark is "\u0308" then
+            if base is "a" then give back "ä" end
+            if base is "A" then give back "Ä" end
+            if base is "e" then give back "ë" end
+            if base is "E" then give back "Ë" end
+            if base is "i" then give back "ï" end
+            if base is "I" then give back "Ï" end
+            if base is "o" then give back "ö" end
+            if base is "O" then give back "Ö" end
+            if base is "u" then give back "ü" end
+            if base is "U" then give back "Ü" end
+            if base is "y" then give back "ÿ" end
+            if base is "Y" then give back "Ÿ" end
+        else if mark is "\u030A" then
+            if base is "a" then give back "å" end
+            if base is "A" then give back "Å" end
+            if base is "u" then give back "ů" end
+            if base is "U" then give back "Ů" end
+        else if mark is "\u030C" then
+            if base is "c" then give back "č" end
+            if base is "C" then give back "Č" end
+            if base is "e" then give back "ě" end
+            if base is "E" then give back "Ě" end
+            if base is "r" then give back "ř" end
+            if base is "R" then give back "Ř" end
+            if base is "s" then give back "š" end
+            if base is "S" then give back "Š" end
+            if base is "z" then give back "ž" end
+            if base is "Z" then give back "Ž" end
+        else if mark is "\u0327" then
+            if base is "c" then give back "ç" end
+            if base is "C" then give back "Ç" end
+            if base is "s" then give back "ş" end
+            if base is "S" then give back "Ş" end
+        end
+        give back ""
+    end
+
+    set _bm25_canonical_compose to to(value)
+        set bm25_cc_n to length(value)
+        if bm25_cc_n < 2 then
+            give back value
+        end
+        set bm25_cc_out to []
+        set bm25_cc_i to 0
+        while bm25_cc_i < bm25_cc_n
+            set bm25_cc_ch to text.slice(value, bm25_cc_i, 1)
+            if bm25_cc_i + 1 < bm25_cc_n then
+                set bm25_cc_next to text.slice(value, bm25_cc_i + 1, 1)
+                set bm25_cc_joined to _bm25_compose_latin(bm25_cc_ch, bm25_cc_next)
+                if bm25_cc_joined is not "" then
+                    append("bm25_cc_out", bm25_cc_joined)
+                    set bm25_cc_i to bm25_cc_i + 2
+                else
+                    append("bm25_cc_out", bm25_cc_ch)
+                    set bm25_cc_i to bm25_cc_i + 1
+                end
+            else
+                append("bm25_cc_out", bm25_cc_ch)
+                set bm25_cc_i to bm25_cc_i + 1
+            end
+        end
+        give back text.join(bm25_cc_out, "")
+    end
+
+    // Explicit normalization policy: tokens are trimmed, compatibility-folded
+    // (fullwidth ASCII, ideographic space, Latin ligatures), lowercased when
+    // requested, then canonically composed for Latin base+mark sequences.
+    // The same policy applies to queries, documents, lists and stopwords.
+    set _bm25_normalize_token to to(raw, lower)
+        set bm25_nt_value to text.trim(raw)
+        if bm25_nt_value is "" then
+            give back ""
+        end
+        // UTF-8 is byte-length-preserving for ASCII; any non-ASCII character
+        // expands to two or more bytes.
+        if length(bytes.from_text(bm25_nt_value)) is length(bm25_nt_value) then
+            if lower then
+                give back lowercase(bm25_nt_value)
+            end
+            give back bm25_nt_value
+        end
+        set bm25_nt_value to _bm25_compat_fold(bm25_nt_value)
+        if lower then
+            set bm25_nt_value to lowercase(bm25_nt_value)
+        end
+        give back _bm25_canonical_compose(bm25_nt_value)
+    end
+
     set _bm25_lowercase to to(options)
         give back _bm25_yes_no(_bm25_option(options, ["lowercase", "lower"], yes), "lowercase")
     end
@@ -153,15 +473,17 @@ module ai_bm25_rank
         end
         set bm25_sw_out to []
         set bm25_sw_chars to 0
+        set bm25_sw_raw_chars to 0
         for each bm25_sw_item in bm25_sw_raw
             if not is_text(bm25_sw_item) then
                 _bm25_fail("stopwords must be text or a list of text")
             end
             _bm25_guard_token_chars(bm25_sw_item, "stopwords")
-            set bm25_sw_word to text.trim(bm25_sw_item)
-            if lower then
-                set bm25_sw_word to lowercase(bm25_sw_word)
+            set bm25_sw_raw_chars to bm25_sw_raw_chars + length(bm25_sw_item)
+            if bm25_sw_raw_chars > BM25_MAX_INPUT_CHARS then
+                _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
             end
+            set bm25_sw_word to _bm25_normalize_token(bm25_sw_item, lower)
             _bm25_guard_token_chars(bm25_sw_word, "stopwords")
             set bm25_sw_chars to bm25_sw_chars + length(bm25_sw_word)
             if bm25_sw_chars > BM25_MAX_INPUT_CHARS then
@@ -212,11 +534,16 @@ module ai_bm25_rank
             end
             set bm25_rt_out to []
             set bm25_rt_chars to 0
+            set bm25_rt_raw_chars to 0
             for each bm25_rt_item in value
                 if not is_text(bm25_rt_item) then
                     _bm25_fail(label + " must be text or a list of text tokens")
                 end
                 _bm25_guard_token_chars(bm25_rt_item, label + " token")
+                set bm25_rt_raw_chars to bm25_rt_raw_chars + length(bm25_rt_item)
+                if bm25_rt_raw_chars > BM25_MAX_INPUT_CHARS then
+                    _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
+                end
                 set bm25_rt_token to text.trim(bm25_rt_item)
                 _bm25_guard_token_chars(bm25_rt_token, label + " token")
                 set bm25_rt_chars to bm25_rt_chars + length(bm25_rt_token)
@@ -244,25 +571,142 @@ module ai_bm25_rank
         give back bm25_su_out
     end
 
+    set _bm25_stop_lookup_cost to to(count)
+        if count <= 0 then
+            give back 0
+        end
+        set bm25_slc_cost to 1
+        set bm25_slc_span to count
+        while bm25_slc_span > 1
+            set bm25_slc_span to math.floor((bm25_slc_span + 1) / 2)
+            set bm25_slc_cost to bm25_slc_cost + 1
+        end
+        give back bm25_slc_cost
+    end
+
+    // Per-lookup character cost: the binary search charges one comparison per
+    // probe, each scanning min(token, stopword) bytes, plus the two endpoint
+    // equality checks and two sorted-range comparisons that precede it.
+    set _bm25_stop_token_work to to(prepared, token_len)
+        if prepared.stop_count is 0 then
+            give back 0
+        end
+        set bm25_stw_len to token_len
+        if prepared.stop_max_len < bm25_stw_len then
+            set bm25_stw_len to prepared.stop_max_len
+        end
+        give back (prepared.stop_cost + 4) * (1 + bm25_stw_len)
+    end
+
+    set _bm25_stop_work to to(raw, prepared)
+        if prepared.stop_count is 0 then
+            give back 0
+        end
+        set bm25_swk_total to 0
+        for each bm25_swk_token in raw
+            set bm25_swk_total to bm25_swk_total + _bm25_stop_token_work(prepared, length(bm25_swk_token))
+        end
+        give back bm25_swk_total
+    end
+
     set _bm25_prepare to to(options)
         set bm25_p_opts to _bm25_options(options)
         set bm25_p_lower to _bm25_lowercase(bm25_p_opts)
         set bm25_p_min to _bm25_min_length(bm25_p_opts)
         set bm25_p_numbers to _bm25_keep_numbers(bm25_p_opts)
         set bm25_p_stopwords to _bm25_sorted_unique(_bm25_stopwords(bm25_p_opts, bm25_p_lower))
+        set bm25_p_stop_bytes to []
+        for each bm25_p_stopword in bm25_p_stopwords
+            append("bm25_p_stop_bytes", bytes.from_text(bm25_p_stopword))
+        end
+        set bm25_p_stop_min_first to 0
+        set bm25_p_stop_max_first to 0
+        set bm25_p_stop_max_len to 0
+        if length(bm25_p_stop_bytes) > 0 then
+            set bm25_p_stop_min_first to bm25_p_stop_bytes[0][0]
+            set bm25_p_stop_max_first to bm25_p_stop_bytes[length(bm25_p_stop_bytes) - 1][0]
+        end
+        for each bm25_p_stopword_len in bm25_p_stopwords
+            set bm25_p_stop_len to length(bm25_p_stopword_len)
+            if bm25_p_stop_len > bm25_p_stop_max_len then
+                set bm25_p_stop_max_len to bm25_p_stop_len
+            end
+        end
         give back {
             options: bm25_p_opts,
             lower: bm25_p_lower,
             min_length: bm25_p_min,
             keep_numbers: bm25_p_numbers,
             stopwords: bm25_p_stopwords,
-            stop_count: length(bm25_p_stopwords)
+            stop_bytes: bm25_p_stop_bytes,
+            stop_min_first: bm25_p_stop_min_first,
+            stop_max_first: bm25_p_stop_max_first,
+            stop_count: length(bm25_p_stopwords),
+            stop_cost: _bm25_stop_lookup_cost(length(bm25_p_stopwords)),
+            stop_max_len: bm25_p_stop_max_len
         }
     end
 
-    set _bm25_sorted_contains to to(values, target)
-        if target is in values then
+    set _bm25_compare_bytes to to(a, b)
+        set bm25_cb_a_len to length(a)
+        set bm25_cb_b_len to length(b)
+        set bm25_cb_limit to bm25_cb_a_len
+        if bm25_cb_b_len < bm25_cb_limit then
+            set bm25_cb_limit to bm25_cb_b_len
+        end
+        set bm25_cb_index to 0
+        while bm25_cb_index < bm25_cb_limit
+            set bm25_cb_a_byte to a[bm25_cb_index]
+            set bm25_cb_b_byte to b[bm25_cb_index]
+            if bm25_cb_a_byte < bm25_cb_b_byte then
+                give back -1
+            end
+            if bm25_cb_a_byte > bm25_cb_b_byte then
+                give back 1
+            end
+            set bm25_cb_index to bm25_cb_index + 1
+        end
+        if bm25_cb_a_len < bm25_cb_b_len then
+            give back -1
+        end
+        if bm25_cb_a_len > bm25_cb_b_len then
+            give back 1
+        end
+        give back 0
+    end
+
+    // Bounded O(log n) membership check over sorted unique stopwords using a
+    // comparator/lexicographic byte search with no per-probe allocations.
+    // Sorted-range early exits keep out-of-range tokens cheap.
+    set _bm25_sorted_contains to to(values, value_bytes, target, target_bytes)
+        set bm25_sc_hi to length(values)
+        if bm25_sc_hi is 0 then
+            give back no
+        end
+        if target is values[0] then
             give back yes
+        end
+        if target is values[bm25_sc_hi - 1] then
+            give back yes
+        end
+        if _bm25_compare_bytes(target_bytes, value_bytes[0]) < 0 then
+            give back no
+        end
+        if _bm25_compare_bytes(value_bytes[bm25_sc_hi - 1], target_bytes) < 0 then
+            give back no
+        end
+        set bm25_sc_lo to 0
+        while bm25_sc_lo < bm25_sc_hi
+            set bm25_sc_mid to math.floor((bm25_sc_lo + bm25_sc_hi) / 2)
+            set bm25_sc_cmp to _bm25_compare_bytes(target_bytes, value_bytes[bm25_sc_mid])
+            if bm25_sc_cmp is 0 then
+                give back yes
+            end
+            if bm25_sc_cmp < 0 then
+                set bm25_sc_hi to bm25_sc_mid
+            else
+                set bm25_sc_lo to bm25_sc_mid + 1
+            end
         end
         give back no
     end
@@ -271,17 +715,23 @@ module ai_bm25_rank
         if prepared.stop_count is 0 then
             give back no
         end
-        give back _bm25_sorted_contains(prepared.stopwords, token)
+        set bm25_is_bytes to bytes.from_text(token)
+        // O(1) first-byte range exit rejects most non-stopwords before the
+        // comparator search without allocating per-probe lists.
+        if bm25_is_bytes[0] < prepared.stop_min_first then
+            give back no
+        end
+        if bm25_is_bytes[0] > prepared.stop_max_first then
+            give back no
+        end
+        give back _bm25_sorted_contains(prepared.stopwords, prepared.stop_bytes, token, bm25_is_bytes)
     end
 
     set _bm25_terms_from_raw to to(raw, prepared)
         set bm25_tp_out to []
         for each bm25_tp_item in raw
             _bm25_guard_token_chars(bm25_tp_item, "text token")
-            set bm25_tp_token to text.trim(bm25_tp_item)
-            if prepared.lower then
-                set bm25_tp_token to lowercase(bm25_tp_token)
-            end
+            set bm25_tp_token to _bm25_normalize_token(bm25_tp_item, prepared.lower)
             if bm25_tp_token is not "" then
                 _bm25_guard_token_chars(bm25_tp_token, "text token")
                 set bm25_tp_mark_only to no
@@ -319,17 +769,30 @@ module ai_bm25_rank
     end
 
     set _bm25_terms_prepared to to(value, prepared)
-        give back _bm25_terms_from_raw(_bm25_raw_terms(value, "text"), prepared)
+        set bm25_tprep_raw to _bm25_raw_terms(value, "text")
+        if length(bm25_tprep_raw) * prepared.stop_cost > BM25_MAX_WORK_CELLS then
+            _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_WORK_CELLS) + " comparisons")
+        end
+        if _bm25_stop_work(bm25_tprep_raw, prepared) > BM25_MAX_COMPARE_CHARS then
+            _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_COMPARE_CHARS) + " character comparisons")
+        end
+        give back _bm25_terms_from_raw(bm25_tprep_raw, prepared)
     end
 
     set _bm25_terms to to(value, options)
         give back _bm25_terms_prepared(value, _bm25_prepare(options))
     end
 
+    // Order-preserving deduplication backed by a hash map: membership is O(1)
+    // per token (plus its length) instead of an O(n) list scan, so large
+    // repeated queries cannot force quadratic string comparisons.
     set _bm25_unique to to(values)
         set bm25_u_out to []
+        set bm25_u_seen to collections.defaultdict(no)
         for each bm25_u_item in values
-            if not (bm25_u_item is in bm25_u_out) then
+            set bm25_u_flag to collections.get(bm25_u_seen, bm25_u_item)
+            if bm25_u_flag.value is no then
+                set bm25_u_seen to collections.put(bm25_u_seen, bm25_u_item, yes)
                 append("bm25_u_out", bm25_u_item)
             end
         end
@@ -425,6 +888,8 @@ module ai_bm25_rank
         set bm25_d_total to 0
         set bm25_d_raw_total to 0
         set bm25_d_chars to 0
+        set bm25_d_stop_checks to 0
+        set bm25_d_stop_chars to 0
         for each bm25_d_item in corpus
             set bm25_d_raw to []
             set bm25_d_empty_doc to no
@@ -446,6 +911,10 @@ module ai_bm25_rank
                     if length(bm25_d_raw) > BM25_MAX_TOKENS then
                         _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                     end
+                    if prepared.stop_count > 0 then
+                        set bm25_d_stop_checks to bm25_d_stop_checks + length(bm25_d_raw)
+                        set bm25_d_stop_chars to bm25_d_stop_chars + _bm25_stop_work(bm25_d_raw, prepared)
+                    end
                     set bm25_d_empty_doc to no
                 end
             else if is_list(bm25_d_item) then
@@ -462,27 +931,24 @@ module ai_bm25_rank
                     if not is_text(bm25_d_token) then
                         _bm25_fail("corpus must be a list of documents")
                     end
-                    set bm25_d_token_len to length(bm25_d_token)
-                    if bm25_d_token_len > BM25_MAX_TOKEN_CHARS then
+                    set bm25_d_token_raw_len to length(bm25_d_token)
+                    if bm25_d_token_raw_len > BM25_MAX_TOKEN_CHARS then
                         _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
                     end
-                    set bm25_d_token_clean to text.trim(bm25_d_token)
+                    set bm25_d_item_chars to bm25_d_item_chars + bm25_d_token_raw_len
+                    if bm25_d_item_chars > BM25_MAX_INPUT_CHARS then
+                        _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
+                    end
+                    if prepared.stop_count > 0 then
+                        set bm25_d_stop_checks to bm25_d_stop_checks + 1
+                        set bm25_d_stop_chars to bm25_d_stop_chars + _bm25_stop_token_work(prepared, bm25_d_token_raw_len)
+                    end
+                    set bm25_d_token_clean to _bm25_normalize_token(bm25_d_token, prepared.lower)
                     set bm25_d_token_len to length(bm25_d_token_clean)
                     if bm25_d_token_len > BM25_MAX_TOKEN_CHARS then
                         _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
                     end
-                    set bm25_d_item_chars to bm25_d_item_chars + bm25_d_token_len
-                    if bm25_d_item_chars > BM25_MAX_INPUT_CHARS then
-                        _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
-                    end
                     if bm25_d_token_len > 0 then
-                        if prepared.lower then
-                            set bm25_d_token_clean to lowercase(bm25_d_token_clean)
-                            set bm25_d_token_len to length(bm25_d_token_clean)
-                            if bm25_d_token_len > BM25_MAX_TOKEN_CHARS then
-                                _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
-                            end
-                        end
                         if bm25_d_token_len >= prepared.min_length then
                             set bm25_d_mark_only to no
                             if not regex.is_match(bm25_d_token_clean, ASCII_ALNUM_PATTERN) then
@@ -534,15 +1000,35 @@ module ai_bm25_rank
             if bm25_d_total > BM25_MAX_CORPUS_TOKENS then
                 _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_TOKENS) + " tokens")
             end
+            if bm25_d_stop_checks * prepared.stop_cost > BM25_MAX_WORK_CELLS then
+                _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_WORK_CELLS) + " comparisons")
+            end
+            if bm25_d_stop_chars > BM25_MAX_COMPARE_CHARS then
+                _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_COMPARE_CHARS) + " character comparisons")
+            end
             append("bm25_d_out", bm25_d_terms)
         end
         give back bm25_d_out
     end
 
     set _bm25_query_unique to to(query, prepared)
+        // Enforce the query token cap before normalization/tokenization so an
+        // over-cap list cannot force 20,000 token normalizations first.
+        if is_list(query) then
+            if length(query) > BM25_MAX_QUERY_TOKENS then
+                _bm25_fail("query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
+            end
+        end
         set bm25_qu_terms to _bm25_terms_prepared(query, prepared)
         if length(bm25_qu_terms) > BM25_MAX_QUERY_TOKENS then
             _bm25_fail("query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
+        end
+        set bm25_qu_chars to 0
+        for each bm25_qu_term in bm25_qu_terms
+            set bm25_qu_chars to bm25_qu_chars + length(bm25_qu_term)
+        end
+        if bm25_qu_chars * 2 > BM25_MAX_COMPARE_CHARS then
+            _bm25_fail("query requires more than " + to_text(BM25_MAX_COMPARE_CHARS) + " character comparisons")
         end
         set bm25_qu_unique to _bm25_unique(bm25_qu_terms)
         if length(bm25_qu_unique) > BM25_MAX_QUERY_TOKENS then
@@ -551,16 +1037,77 @@ module ai_bm25_rank
         give back bm25_qu_unique
     end
 
-    set _bm25_guard_work to to(unique_terms, documents, extra_terms)
+    set _bm25_guard_work to to(unique_terms, documents, extra_terms, prepared)
         set bm25_gw_total to 0
         for each bm25_gw_doc in documents
             set bm25_gw_total to bm25_gw_total + length(bm25_gw_doc)
         end
+        set bm25_gw_doc_count to length(documents)
+        // Charge one cell per scanned corpus document even when it has no
+        // tokens, so empty and short-document corpora cannot bypass the
+        // per-document scan cost. rank_corpus charges every document; the
+        // score_doc extra-document path keeps its single-document exact
+        // boundary contract.
+        if extra_terms is nothing then
+            set bm25_gw_total to bm25_gw_total + bm25_gw_doc_count
+        else if bm25_gw_doc_count > 1 then
+            set bm25_gw_total to bm25_gw_total + bm25_gw_doc_count - 1
+        end
         if extra_terms is not nothing then
             set bm25_gw_total to bm25_gw_total + length(extra_terms)
         end
-        if length(unique_terms) * bm25_gw_total > BM25_MAX_WORK_CELLS then
+        set bm25_gw_work to length(unique_terms) * bm25_gw_total
+        if prepared.stop_cost > 0 then
+            set bm25_gw_work to bm25_gw_work + bm25_gw_total * prepared.stop_cost
+        end
+        if bm25_gw_work > BM25_MAX_WORK_CELLS then
             _bm25_fail("query and corpus require more than " + to_text(BM25_MAX_WORK_CELLS) + " term comparisons")
+        end
+        // Character-aware budget: each DF/TF scan comparison walks
+        // min(query token bytes, corpus token bytes), so long shared-prefix
+        // tokens can blow up runtime while token cells stay under the cap.
+        if length(unique_terms) > 0 then
+            set bm25_gw_doc_max to 0
+            for each bm25_gw_doc in documents
+                for each bm25_gw_tok in bm25_gw_doc
+                    set bm25_gw_len to length(bm25_gw_tok)
+                    if bm25_gw_len > bm25_gw_doc_max then
+                        set bm25_gw_doc_max to bm25_gw_len
+                    end
+                end
+            end
+            set bm25_gw_extra_max to 0
+            set bm25_gw_extra_count to 0
+            if extra_terms is not nothing then
+                for each bm25_gw_extra in extra_terms
+                    set bm25_gw_extra_count to bm25_gw_extra_count + 1
+                    set bm25_gw_len to length(bm25_gw_extra)
+                    if bm25_gw_len > bm25_gw_extra_max then
+                        set bm25_gw_extra_max to bm25_gw_len
+                    end
+                end
+            end
+            set bm25_gw_chars to 0
+            for each bm25_gw_qterm in unique_terms
+                set bm25_gw_qlen to length(bm25_gw_qterm)
+                if bm25_gw_doc_max > 0 then
+                    set bm25_gw_cmp to bm25_gw_qlen
+                    if bm25_gw_doc_max < bm25_gw_cmp then
+                        set bm25_gw_cmp to bm25_gw_doc_max
+                    end
+                    set bm25_gw_chars to bm25_gw_chars + bm25_gw_cmp * bm25_gw_total
+                end
+                if bm25_gw_extra_max > 0 then
+                    set bm25_gw_cmp to bm25_gw_qlen
+                    if bm25_gw_extra_max < bm25_gw_cmp then
+                        set bm25_gw_cmp to bm25_gw_extra_max
+                    end
+                    set bm25_gw_chars to bm25_gw_chars + bm25_gw_cmp * bm25_gw_extra_count
+                end
+                if bm25_gw_chars > BM25_MAX_COMPARE_CHARS then
+                    _bm25_fail("query and corpus require more than " + to_text(BM25_MAX_COMPARE_CHARS) + " character comparisons")
+                end
+            end
         end
         give back nothing
     end
@@ -630,7 +1177,29 @@ module ai_bm25_rank
         if document_count <= 0 then
             give back 0
         end
-        set bm25_iv_value to math.log(document_count + 1) - math.log(document_frequency + 0.5)
+        set bm25_iv_n to document_count + 1
+        set bm25_iv_d to document_frequency + 0.5
+        set bm25_iv_delta to document_count - document_frequency + 0.5
+        if bm25_iv_delta <= 0 then
+            give back 0
+        end
+        // Stable log1p-style evaluation for tiny ratios near the count cap,
+        // where log(n+1) - log(df+0.5) can cancel to zero in floating point.
+        set bm25_iv_ratio to bm25_iv_delta / bm25_iv_d
+        if bm25_iv_ratio < 0.000001 then
+            set bm25_iv_r2 to bm25_iv_ratio * bm25_iv_ratio
+            set bm25_iv_r3 to bm25_iv_r2 * bm25_iv_ratio
+            set bm25_iv_r4 to bm25_iv_r2 * bm25_iv_r2
+            set bm25_iv_r5 to bm25_iv_r4 * bm25_iv_ratio
+            set bm25_iv_value to bm25_iv_ratio - bm25_iv_r2 / 2 + bm25_iv_r3 / 3 - bm25_iv_r4 / 4 + bm25_iv_r5 / 5
+            if bm25_iv_value < 0 then
+                give back 0
+            end
+            give back bm25_iv_value
+        end
+        // delta / d is computed directly (not n / d) so precision does not
+        // collapse when n and d are both near the 2^52 count ceiling.
+        set bm25_iv_value to math.log(1 + bm25_iv_ratio)
         if bm25_iv_value < 0 then
             give back 0
         end
@@ -838,7 +1407,7 @@ module ai_bm25_rank
         if bm25_s_count is 0 then
             give back 0
         end
-        _bm25_guard_work(bm25_s_query, bm25_s_docs, bm25_s_document)
+        _bm25_guard_work(bm25_s_query, bm25_s_docs, bm25_s_document, bm25_s_prepared)
         set bm25_s_weights to _bm25_query_weights(bm25_s_query, bm25_s_docs, bm25_s_count, bm25_s_use_idf)
         set bm25_s_average to _bm25_average_length(bm25_s_docs)
         give back _bm25_score_terms(bm25_s_query, bm25_s_weights, bm25_s_document, bm25_s_average, bm25_s_k1, bm25_s_b)
@@ -860,7 +1429,7 @@ module ai_bm25_rank
         if bm25_r_count is 0 then
             give back []
         end
-        _bm25_guard_work(bm25_r_query, bm25_r_docs, nothing)
+        _bm25_guard_work(bm25_r_query, bm25_r_docs, nothing, bm25_r_prepared)
         set bm25_r_weights to _bm25_query_weights(bm25_r_query, bm25_r_docs, bm25_r_count, bm25_r_use_idf)
         set bm25_r_average to _bm25_average_length(bm25_r_docs)
         set bm25_r_candidates to []

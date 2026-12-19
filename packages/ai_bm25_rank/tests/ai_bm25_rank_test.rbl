@@ -9,7 +9,7 @@ test "canonical: tokenization splits separators and preserves Unicode marks"
     expect B.tokenize("") to be []
     expect B.tokenize("!!! ... ???") to be []
     set decomposed to "cafe" + bytes.text([204, 129])
-    expect B.tokenize(decomposed) to be [decomposed]
+    expect B.tokenize(decomposed) to be ["café"]
     expect B.tokenize("हिन्दी") to be ["हिन्दी"]
 end
 test "canonical: tokenization options control case length stopwords and numbers"

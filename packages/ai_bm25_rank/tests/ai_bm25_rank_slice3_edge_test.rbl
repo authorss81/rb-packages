@@ -75,7 +75,7 @@ end
 test "edge: numeric ceiling limit returns the full ranking"
     import ai_bm25_rank to B
     set corpus to ["dog", "cat", "cat cat"]
-    set ranked to B.rank_corpus("cat", corpus, {limit: 9007199254740992})
+    set ranked to B.rank_corpus("cat", corpus, {limit: 4503599627370495})
     expect length(ranked) to be 3
     expect ranked[0].index to be 2
     expect length(B.rank_corpus("cat", corpus, {limit: 3})) to be 3

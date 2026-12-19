@@ -1172,7 +1172,7 @@ end
 
 test "idf stays finite for counts at the documented maximum"
     import ai_bm25_rank to B
-    set value to B.idf_from_counts(0, 9007199254740992)
+    set value to B.idf_from_counts(0, 4503599627370495)
     expect is_number(value) to be yes
     expect value > 0 to be yes
     expect value < 1000 to be yes

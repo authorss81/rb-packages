@@ -267,10 +267,15 @@ end
 test "slice6: repeated calls do not grow or mutate stopword state"
     import ai_bm25_rank to B
     set stops to ["the", "and", "constructor", "__proto__", "keys"]
-    set before to stops
+    set before to ["the", "and", "constructor", "__proto__", "keys"]
     set index to 0
     while index < 100
         expect B.tokenize(["the", "cat", "and", "constructor", "__proto__", "keys", "dog"], {stopwords: stops}) to be ["cat", "dog"]
+        expect stops[0] to be "the"
+        expect stops[1] to be "and"
+        expect stops[2] to be "constructor"
+        expect stops[3] to be "__proto__"
+        expect stops[4] to be "keys"
         set index to index + 1
     end
     expect stops to be before

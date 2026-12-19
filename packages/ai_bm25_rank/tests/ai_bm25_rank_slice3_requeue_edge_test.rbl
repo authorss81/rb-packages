@@ -5,7 +5,7 @@ test "requeue: tokenize filters non-ASCII numerals and keeps mixed terms"
     set arabic to "١٢٣"
     set fullwidth to "１２３"
     expect B.tokenize(arabic + " " + fullwidth + " a1 ١a", {keep_numbers: no}) to be ["a1", "١a"]
-    expect B.tokenize([arabic, "CAT", fullwidth]) to be [arabic, "cat", fullwidth]
+    expect B.tokenize([arabic, "CAT", fullwidth]) to be [arabic, "cat", "123"]
     expect B.tokenize([arabic, "CAT", fullwidth], {keep_numbers: no}) to be ["cat"]
     expect B.tokenize(arabic + " " + fullwidth, {keep_numbers: no}) to be []
 end
