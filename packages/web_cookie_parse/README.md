@@ -200,6 +200,27 @@ Specific behaviours:
 - A malformed pair in a `pairs` list is skipped when the same name has an
   earlier or later real value, and nested lists inside a header list are
   ignored without discarding the surrounding headers.
+- Header labels are exact `Cookie:` / `Set-Cookie:` tokens (case-insensitive)
+  with no whitespace before the colon; `Cookie : x` is not treated as a labeled
+  request header.
+- Labeled request `Cookie:` lines do not use quote/escape semantics, so a
+  DQUOTE cannot hide a semicolon-separated cookie from a downstream server;
+  quoted and escaped values remain supported for `Set-Cookie` and legacy
+  unlabeled inputs.
+- Structured cookie values that contain wire-illegal bytes (`;`, `,`, `"`,
+  `\`, non-ASCII) are rejected by record-form parsers and serializers instead
+  of being silently percent-rewritten. `get_cookie_value` trims record keys
+  like structured parsing does.
+- Cookie-prefix and `Partitioned` checks use wire-observed attributes without
+  auto-repair: `SameSite=None` cannot satisfy `__Secure-`/`__Host-` on its own,
+  any observed `Domain` (even empty or malformed) disqualifies `__Host-`, and
+  wire `Partitioned` without `Secure` is dropped.
+- Record-form `serialize_cookie` merges record, nested `options`, and explicit
+  option layers and fails closed on conflicting concrete values.
+- Raw input byte accounting uses a bounded iterative node budget so aliased or
+  deeply nested containers cannot cause fan-out work, and a single header that
+  overflows the cookie count cap fails closed instead of returning a partial
+  record.
 
 The test suite exercises large Cookie headers, thousands of duplicate names,
 20 KB values, hundreds of attributes, and large Set-Cookie lists. Slice 3 adds
@@ -230,8 +251,21 @@ rb test tests/web_cookie_parse_slice3_edge_test.rbl
 rb test tests/web_cookie_parse_slice3_final_test.rbl
 rb test tests/web_cookie_parse_slice3_hardening2_test.rbl
 rb test tests/web_cookie_parse_slice3_hardening3_test.rbl
+rb test tests/web_cookie_parse_slice3_precision_injection_test.rbl
+rb test tests/web_cookie_parse_slice3_final_resume_test.rbl
+rb test tests/web_cookie_parse_slice3_resume_edge_test.rbl
 rb test tests/web_cookie_parse_slice4_edge_test.rbl
+rb test tests/web_cookie_parse_slice5_review_hardening_test.rbl
+rb test tests/web_cookie_parse_slice6_review_fixes_test.rbl
+rb test tests/web_cookie_parse_slice7_review_hardening_test.rbl
+rb test tests/web_cookie_parse_slice8_review_hardening_test.rbl
 ```
+
+Each public function has dedicated edge/failure coverage in the resumed Slice 3
+suites (`slice3_final_resume_test.rbl` and `slice3_resume_edge_test.rbl`), plus
+review-hardening suites for Unicode byte caps, structured-input validation,
+control-byte rejection, cookie-prefix invariants, overflow boundaries, and
+adversarial input budgets.
 
 ## License
 

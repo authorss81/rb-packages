@@ -4,13 +4,13 @@
 // existing suites do not cover: junk list entries, whitespace-only names,
 // oversized parsed attribute values, nested attribute containers, pair-list
 // fallbacks, and alias consistency.
-test "slice3 hardening2: parse_cookie_header ignores junk list entries and keeps quoted values"
+test "slice3 hardening2: parse_cookie_header ignores junk list entries and rejects quoted delimiters"
     import web_cookie_parse to W
     set cookies to W.parse_cookie_header(["", 42, nothing, yes, "a=\"x;y\"", {name: "b", value: "2"}, ["c", "3"]])
-    expect keys(cookies) to be ["a", "b"]
-    expect cookies.a to be "x;y"
+    expect keys(cookies) to be ["b"]
+    expect cookies.a is nothing to be yes
     expect cookies.b to be "2"
-    expect length(keys(cookies)) to be 2
+    expect length(keys(cookies)) to be 1
 end
 test "slice3 hardening2: parse_cookie_header rejects a header over the byte cap"
     import web_cookie_parse to W

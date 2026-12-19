@@ -55,14 +55,11 @@ end
 test "slice4 parse_set_cookie: junk list entries and oversized headers fail safely"
     import web_cookie_parse to W
     set cookies to W.parse_set_cookie([nothing, 42, yes, "a=1; Path=/", {name: "b", value: "2"}])
-    expect length(cookies) to be 5
-    expect cookies[0].name to be ""
-    expect length(keys(cookies[0].attributes)) to be 0
-    expect cookies[1].name to be ""
-    expect cookies[2].name to be ""
-    expect cookies[3].path to be "/"
-    expect cookies[4].name to be "b"
-    expect cookies[4].value to be "2"
+    expect length(cookies) to be 2
+    expect cookies[0].name to be "a"
+    expect cookies[0].path to be "/"
+    expect cookies[1].name to be "b"
+    expect cookies[1].value to be "2"
     set chunk to ""
     set index to 0
     while index < 256
@@ -108,10 +105,10 @@ test "slice4 cookie_attributes: labeled Set-Cookie strips cookie pairs and keeps
     expect listed.sid is nothing to be yes
 end
 
-test "slice4 get_cookie_value: a malformed duplicate is skipped for the first real value"
+test "slice4 get_cookie_value: a malformed duplicate is skipped and last valid value wins"
     import web_cookie_parse to W
     set source to {pairs: [["a", nothing], ["a", "first"], {name: "a", value: "last"}, ["b", "2"]]}
-    expect W.get_cookie_value(source, "a") to be "first"
+    expect W.get_cookie_value(source, "a") to be "last"
     expect W.get_cookie_value(source, "b") to be "2"
     expect W.get_cookie_value({pairs: [["a", nothing]]}, "a") is nothing to be yes
     set flags to {flag: no, zero: 0, blank: ""}

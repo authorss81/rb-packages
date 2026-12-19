@@ -25,7 +25,7 @@ test "slice6 review: get_cookie_value fallback applies canonical validation and 
     end
     expect W.get_cookie_value({pairs: [[long_name, "1"]]}, long_name) is nothing to be yes
     expect W.get_cookie_value({pairs: [{name: long_name, value: "1"}]}, long_name) is nothing to be yes
-    expect W.get_cookie_value({pairs: [["a", "1"], ["a", "2"]]}, "a") to be "1"
+    expect W.get_cookie_value({pairs: [["a", "1"], ["a", "2"]]}, "a") to be "2"
     expect W.get_cookie_value({pairs: [["a", 7]]}, "a") to be 7
     expect W.get_cookie_value([["a", "9"]], "a") to be "9"
     set junk_pairs to []
@@ -66,8 +66,7 @@ test "slice6 review: list inputs share cumulative byte and scan budgets"
     set parsed_headers to W.parse_cookie_header(huge_headers)
     expect length(keys(parsed_headers)) to be 0
     set parsed_set_cookies to W.parse_set_cookie(huge_headers)
-    expect length(parsed_set_cookies) is less than 101 to be yes
-    expect length(parsed_set_cookies) is greater than 0 to be yes
+    expect length(parsed_set_cookies) to be 0
     set junk_attrs to []
     set attr_index to 0
     while attr_index < 5000
@@ -207,5 +206,5 @@ test "slice6 review: control bytes are rejected across every parsed field"
     expect W.parse_set_cookie({name: "a", value: "b", path: "/\u0000"}).path is nothing to be yes
     expect W.parse_set_cookie({name: "a", value: "b", attributes: {path: "/\u0000"}}).path is nothing to be yes
     expect keys(W.parse_cookie_header([{name: "a", value: "1\u0000"} , {name: "ok", value: "2"}])) to be ["ok"]
-    expect W.get_cookie_value({a: "x\u0000y"}, "a") to be "x\u0000y"
+    expect W.get_cookie_value({a: "x\u0000y"}, "a") is nothing to be yes
 end

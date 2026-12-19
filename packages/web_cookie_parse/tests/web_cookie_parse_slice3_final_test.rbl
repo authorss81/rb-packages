@@ -5,11 +5,11 @@
 // Set-Cookie records, nested attribute records, alias hardening, and lookup of
 // literal record pairs.
 
-test "final hardening: record list entries are literal pairs and cannot inject cookies"
+test "final hardening: record list entries validate delimiters like every other shape"
     import web_cookie_parse to W
     set cookies to W.parse_cookie_header([{name: "a", value: "1; evil=2"}, {name: "ok", value: "3=4"}])
-    expect keys(cookies) to be ["a", "ok"]
-    expect cookies.a to be "1; evil=2"
+    expect keys(cookies) to be ["ok"]
+    expect cookies.a is nothing to be yes
     expect cookies.ok to be "3=4"
     expect W.get_cookie_value(cookies, "evil") is nothing to be yes
 end
@@ -78,7 +78,7 @@ test "final hardening: cookie_attributes normalises nested record attributes and
     expect attrs.max_age to be "60"
     expect attrs.same_site to be "None"
     expect attrs.priority to be "low"
-    expect attrs.secure to be no
+    expect attrs.secure to be yes
     expect attrs.http_only to be yes
     expect attrs.x_custom to be "v"
     expect length(keys(attrs)) to be 6
@@ -104,9 +104,11 @@ end
 test "final hardening: get_cookie_value reads literal record pairs and malformed pairs safely"
     import web_cookie_parse to W
     set cookies to W.parse_cookie_header([{name: "a", value: "1; evil=2"}, {name: "b", value: "3=4"}])
-    expect W.get_cookie_value(cookies, "a") to be "1; evil=2"
+    expect keys(cookies) to be ["b"]
+    expect W.get_cookie_value(cookies, "a") is nothing to be yes
     expect W.get_cookie_value(cookies, "b") to be "3=4"
     expect W.get_cookie_value(cookies, "evil") is nothing to be yes
+    expect W.get_cookie_value({pairs: [["a", "1; evil=2"], ["b", "3=4"]]}, "a") is nothing to be yes
     expect W.get_cookie_value({pairs: [["a"], "junk", [42, "x"], ["z", "9"], ["a", "1"]]}, "a") to be "1"
     expect W.get_cookie_value({pairs: [["a"], "junk"]}, "a") is nothing to be yes
 end

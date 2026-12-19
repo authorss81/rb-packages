@@ -68,10 +68,7 @@ test "slice3 hardening3: parse_set_cookie trims quoted attributes and rejects ho
     expect structured.attributes.x_big is nothing to be yes
     expect keys(structured.attributes) to be ["secure"]
     set nested to W.parse_set_cookie([[{name: "a", value: "b; Path=/evil"}]])
-    expect length(nested) to be 1
-    expect nested[0].name to be ""
-    expect nested[0].value to be ""
-    expect length(keys(nested[0].attributes)) to be 0
+    expect length(nested) to be 0
 end
 
 test "slice3 hardening3: cookie_attributes caps structured values and trims quoted wire values"

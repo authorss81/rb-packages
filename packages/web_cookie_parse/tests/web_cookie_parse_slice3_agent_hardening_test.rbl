@@ -100,9 +100,10 @@ end
 
 test "agent hardening: unknown attribute names are normalized but values preserved"
     import web_cookie_parse to W
-    set c to W.parse_set_cookie("a=b; X Custom-Thing=hello world; Another=  spaced  ")
+    set c to W.parse_set_cookie("a=b; X-Custom-Thing=hello world; Another=  spaced  ; Bad Name=drop")
     expect c.attributes.x_custom_thing to be "hello world"
     expect c.attributes.another to be "spaced"
+    expect "bad_name" is in keys(c.attributes) to be no
 end
 
 test "agent hardening: get_cookie_value works on parsed set-cookie records and pair lists"

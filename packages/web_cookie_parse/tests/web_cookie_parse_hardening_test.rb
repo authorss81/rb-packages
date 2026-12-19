@@ -5,28 +5,29 @@
 // validation and canonicalisation, injection attempts, round-trip stability,
 // malformed-input tolerance, and large inputs.
 
-test "web_cookie_parse hardening: stray quotes inside values never hide later cookies"
+test "web_cookie_parse hardening: stray quotes inside request values are rejected"
     import web_cookie_parse as W
     set cookies to W.parse_cookie_header("a=foo\"bar; b=2\"; c=3")
-    expect keys(cookies) to be ["a", "b", "c"]
-    expect cookies.a to be "foo\"bar"
-    expect cookies.b to be "2\""
+    expect keys(cookies) to be ["c"]
+    expect cookies.a is nothing to be yes
+    expect cookies.b is nothing to be yes
     expect cookies.c to be "3"
     set single to W.parse_cookie_header("a=three\"four; b=5")
-    expect keys(single) to be ["a", "b"]
-    expect single.a to be "three\"four"
+    expect keys(single) to be ["b"]
+    expect single.a is nothing to be yes
     expect single.b to be "5"
 end
 
-test "web_cookie_parse hardening: only a value-leading quote opens a quoted value"
+test "web_cookie_parse hardening: quoted request values cannot hide separators"
     import web_cookie_parse as W
     set cookies to W.parse_cookie_header("a=\"one;two\"; b=three\"four; c=\"x\"")
-    expect keys(cookies) to be ["a", "b", "c"]
-    expect cookies.a to be "one;two"
-    expect cookies.b to be "three\"four"
+    expect keys(cookies) to be ["c"]
+    expect cookies.a is nothing to be yes
+    expect cookies.b is nothing to be yes
     expect cookies.c to be "x"
     set spaced to W.parse_cookie_header("a = \"one;two\" ; b=2")
-    expect spaced.a to be "one;two"
+    expect keys(spaced) to be ["b"]
+    expect spaced.a is nothing to be yes
     expect spaced.b to be "2"
 end
 
@@ -56,11 +57,11 @@ test "web_cookie_parse hardening: reserved dollar entries are skipped but dollar
     expect cookies.b to be "2"
 end
 
-test "web_cookie_parse hardening: token punctuation and colons belong to cookie names"
+test "web_cookie_parse hardening: RFC 6265 token punctuation belongs to cookie names"
     import web_cookie_parse as W
     set cookies to W.parse_cookie_header("a:b=1; c.d=2; e_f=3; g-h=4")
-    expect length(keys(cookies)) to be 4
-    expect W.get_cookie_value(cookies, "a:b") to be "1"
+    expect keys(cookies) to be ["c.d", "e_f", "g-h"]
+    expect W.get_cookie_value(cookies, "a:b") is nothing to be yes
     expect W.get_cookie_value(cookies, "c.d") to be "2"
     expect W.get_cookie_value(cookies, "e_f") to be "3"
     expect W.get_cookie_value(cookies, "g-h") to be "4"
@@ -192,18 +193,16 @@ test "web_cookie_parse hardening: malformed Set-Cookie text returns empty record
     end
 end
 
-test "web_cookie_parse hardening: Set-Cookie lists mix valid text, invalid text and records"
+test "web_cookie_parse hardening: Set-Cookie lists drop invalid entries and keep valid records"
     import web_cookie_parse as W
     set cookies to W.parse_set_cookie(["a=1; Path=/", 42, nothing, {name: "b", value: "2", path: "/two"}, "bad", "c=3; Secure"])
-    expect length(cookies) to be 6
+    expect length(cookies) to be 3
+    expect cookies[0].name to be "a"
     expect cookies[0].path to be "/"
-    expect cookies[1].name to be ""
-    expect cookies[2].name to be ""
-    expect cookies[3].name to be "b"
-    expect cookies[3].path to be "/two"
-    expect cookies[4].name to be ""
-    expect cookies[5].name to be "c"
-    expect cookies[5].secure to be yes
+    expect cookies[1].name to be "b"
+    expect cookies[1].path to be "/two"
+    expect cookies[2].name to be "c"
+    expect cookies[2].secure to be yes
     expect W.parse_set_cookie(42).name to be ""
 end
 
@@ -301,7 +300,7 @@ test "web_cookie_parse hardening: get_cookie_value handles junk and nested shape
     expect W.get_cookie_value({}, "a") is nothing to be yes
     expect W.get_cookie_value({cookies: {a: "1"}}, "a") to be "1"
     expect W.get_cookie_value({cookies: 42}, "a") is nothing to be yes
-    expect W.get_cookie_value({pairs: [["a", "1"], {name: "a", value: "2"}]}, "a") to be "1"
+    expect W.get_cookie_value({pairs: [["a", "1"], {name: "a", value: "2"}]}, "a") to be "2"
     expect W.get_cookie_value({a: nothing}, "a") is nothing to be yes
 end
 
@@ -400,12 +399,12 @@ test "web_cookie_parse hardening: large Set-Cookie lists parse in order"
     expect cookies[199].secure to be yes
 end
 
-test "web_cookie_parse hardening: an unterminated quote preserves earlier quoted values"
+test "web_cookie_parse hardening: an unterminated quote cannot keep unsafe request values"
     import web_cookie_parse as W
     set cookies to W.parse_cookie_header("a=\"x;y\"; b=\"unterminated; c=3")
-    expect keys(cookies) to be ["a", "b", "c"]
-    expect cookies.a to be "x;y"
-    expect cookies.b to be "\"unterminated"
+    expect keys(cookies) to be ["c"]
+    expect cookies.a is nothing to be yes
+    expect cookies.b is nothing to be yes
     expect cookies.c to be "3"
     set cookie to W.parse_set_cookie("a=\"x;y\"; Path=\"p;q\"; Z=\"unterminated; Secure")
     expect cookie.value to be "x;y"

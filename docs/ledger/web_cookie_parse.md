@@ -176,3 +176,17 @@ Run from the ops root:
 - `rb format --check` passes for the source and all new `.rbl` test files.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Resumed Slice 3 hardening
+
+- Added canonical resumed suites `tests/web_cookie_parse_slice3_final_resume_test.rbl`
+  and `tests/web_cookie_parse_slice3_resume_edge_test.rbl`, providing fresh
+  edge/failure coverage for every public function: `parse_cookie_header`,
+  `serialize_cookie`, `parse_set_cookie`, `cookie_attributes`,
+  `format_set_cookie`, and `get_cookie_value`.
+- Hardened source validation for RFC 6265 token names, structured container
+  rejection, finite-number handling, control-byte rejection, alias merging,
+  and malformed option/extras handling; `.rbl`, `.rb`, and `modules/` copies
+  remain synchronized.
+- `bash ops-core/verify.sh web_cookie_parse .` exits 0 with
+  `[PASS] Package 'web_cookie_parse' passed delta verification (18 test file(s)).`

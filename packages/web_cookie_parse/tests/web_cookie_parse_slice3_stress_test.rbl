@@ -92,7 +92,7 @@ test "slice3 stress: attribute count is capped at 1024"
     expect raw.attributes.y1023 to be "1023"
     expect raw.attributes.y1024 is nothing to be yes
 end
-test "slice3 stress: five hundred quoted cookie values keep escaped delimiters"
+test "slice3 stress: five hundred quoted request values reject escaped delimiters"
     import web_cookie_parse to W
     set parts to []
     set index to 0
@@ -101,12 +101,19 @@ test "slice3 stress: five hundred quoted cookie values keep escaped delimiters"
         set index to index + 1
     end
     set cookies to W.parse_cookie_header(text.join(parts, "; "))
-    expect length(keys(cookies)) to be 500
-    expect keys(cookies)[0] to be "q0"
-    expect keys(cookies)[499] to be "q499"
-    expect W.get_cookie_value(cookies, "q0") to be "a\"b;c"
-    expect W.get_cookie_value(cookies, "q250") to be "a\"b;c"
-    expect W.get_cookie_value(cookies, "q499") to be "a\"b;c"
+    expect length(keys(cookies)) to be 0
+    set safe_parts to []
+    set index to 0
+    while index < 500
+        set safe_parts to push(safe_parts, "q" + to_text(index) + "=\"a b\"")
+        set index to index + 1
+    end
+    set safe to W.parse_cookie_header(text.join(safe_parts, "; "))
+    expect length(keys(safe)) to be 500
+    expect keys(safe)[0] to be "q0"
+    expect keys(safe)[499] to be "q499"
+    expect W.get_cookie_value(safe, "q0") to be "a b"
+    expect W.get_cookie_value(safe, "q499") to be "a b"
     set lines to []
     set line_index to 0
     while line_index < 300

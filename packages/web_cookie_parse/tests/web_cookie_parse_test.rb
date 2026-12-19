@@ -16,19 +16,23 @@ test "web_cookie_parse: parses a bare header and trims whitespace"
     expect cookies.c to be "3"
 end
 
-test "web_cookie_parse: unquotes escaped cookie values"
+test "web_cookie_parse: unquotes safe quoted values and rejects escaped delimiters"
     import web_cookie_parse as W
     set cookies to W.parse_cookie_header("a=\"two words\"; b=\"say \\\"hi\\\"\"; c=\"back\\\\slash\"")
+    expect keys(cookies) to be ["a"]
     expect cookies.a to be "two words"
-    expect cookies.b to be "say \"hi\""
-    expect cookies.c to be "back\\slash"
+    expect cookies.b is nothing to be yes
+    expect cookies.c is nothing to be yes
 end
 
-test "web_cookie_parse: keeps a quoted separator inside a value"
+test "web_cookie_parse: rejects a quoted separator inside a request cookie value"
     import web_cookie_parse as W
     set cookies to W.parse_cookie_header("a=\"one;two\"; b=2")
-    expect cookies.a to be "one;two"
+    expect keys(cookies) to be ["b"]
+    expect cookies.a is nothing to be yes
     expect cookies.b to be "2"
+    set structured to W.parse_cookie_header([{name: "a", value: "one;two"}])
+    expect length(keys(structured)) to be 0
 end
 
 test "web_cookie_parse: keeps equals signs inside the value"
@@ -49,6 +53,25 @@ test "web_cookie_parse: skips empty, nameless and reserved entries"
     set cookies to W.parse_cookie_header("; noequals; =blank; ok=yes; $Version=1; ;")
     expect keys(cookies) to be ["ok"]
     expect cookies.ok to be "yes"
+end
+
+test "web_cookie_parse: rejects malformed cookie names"
+    import web_cookie_parse as W
+    set spaced to W.parse_cookie_header("bad name=1; ok=2")
+    expect keys(spaced) to be ["ok"]
+    set colon to W.parse_cookie_header("bad:name=1; ok=2")
+    expect keys(colon) to be ["ok"]
+    set quoted to W.parse_cookie_header("bad\"name=1; ok=2")
+    expect keys(quoted) to be ["ok"]
+    set comma to W.parse_cookie_header("bad,name=1; ok=2")
+    expect keys(comma) to be ["ok"]
+    set slash to W.parse_cookie_header("bad\\name=1; ok=2")
+    expect keys(slash) to be ["ok"]
+    set unicode_name to W.parse_cookie_header("café=1; ok=2")
+    expect keys(unicode_name) to be ["ok"]
+    set structured to W.parse_cookie_header([{name: "a b", value: "1"}, {name: "a:b", value: "2"}, {name: "a;b", value: "3"}, {name: "ok", value: "4"}])
+    expect keys(structured) to be ["ok"]
+    expect structured.ok to be "4"
 end
 
 test "web_cookie_parse: accepts Set-Cookie and ignores attributes"
@@ -287,10 +310,11 @@ test "web_cookie_parse: serializer percent-encodes non-ASCII value bytes"
     expect parsed.value to be "caf%C3%A9"
 end
 
-test "web_cookie_parse: recovers cookies after an unterminated quote"
+test "web_cookie_parse: rejects an unterminated quoted value and recovers later cookies"
     import web_cookie_parse as W
     set cookies to W.parse_cookie_header("a=\"open; b=2; c=3")
-    expect cookies.a to be "\"open"
+    expect keys(cookies) to be ["b", "c"]
+    expect cookies.a is nothing to be yes
     expect cookies.b to be "2"
     expect cookies.c to be "3"
 end
@@ -303,10 +327,11 @@ test "web_cookie_parse: recovers Set-Cookie attributes after an unterminated quo
     expect cookie.attributes.b to be "2"
 end
 
-test "web_cookie_parse: treats a stray quote in a value as literal"
+test "web_cookie_parse: rejects a stray quote in a request cookie value"
     import web_cookie_parse as W
     set cookies to W.parse_cookie_header("a=foo\"bar; b=2")
-    expect cookies.a to be "foo\"bar"
+    expect keys(cookies) to be ["b"]
+    expect cookies.a is nothing to be yes
     expect cookies.b to be "2"
 end
 
@@ -402,7 +427,8 @@ test "web_cookie_parse: cookie_attributes handles lists of labeled header string
     expect bare.sid to be "xyz"
     expect bare.domain to be "example.com"
     expect bare.same_site to be "None"
-    expect length(keys(bare)) to be 3
+    expect bare.secure to be yes
+    expect length(keys(bare)) to be 4
 end
 
 test "web_cookie_parse: extra attribute pair lists preserve custom name casing"

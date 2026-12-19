@@ -21,15 +21,15 @@ test "slice3 audit: quoted known attributes are validated and canonicalised"
 end
 test "slice3 audit: header labels are case-insensitive and whitespace tolerant"
     import web_cookie_parse to W
-    set cookies to W.parse_cookie_header("  COOKIE  :  a=1 ; b=2  ")
+    set cookies to W.parse_cookie_header("  COOKIE:  a=1 ; b=2  ")
     expect keys(cookies) to be ["a", "b"]
     expect cookies.a to be "1"
     expect cookies.b to be "2"
-    set cookie to W.parse_set_cookie("  SET-COOKIE  :  a=b ; Path = /  ")
+    set cookie to W.parse_set_cookie("  SET-COOKIE:  a=b ; Path = /  ")
     expect cookie.name to be "a"
     expect cookie.value to be "b"
     expect cookie.path to be "/"
-    set attrs to W.cookie_attributes("  SET-COOKIE : a=b ; Secure ; SameSite=Lax ")
+    set attrs to W.cookie_attributes("  SET-COOKIE: a=b ; Secure ; SameSite=Lax ")
     expect attrs.a is nothing to be yes
     expect attrs.secure to be yes
     expect attrs.same_site to be "Lax"

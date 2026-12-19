@@ -34,14 +34,15 @@ test "slice3: bare known attributes are dropped without raising"
     set listed to W.cookie_attributes(["Set-Cookie: sid=abc; Path", "Domain", "Expires"])
     expect length(keys(listed)) to be 0
 end
-test "slice3: quote and escape boundaries are unquoted exactly once"
+test "slice3: quote and escape boundaries unquoted once or rejected in request cookies"
     import web_cookie_parse to W
     set cookies to W.parse_cookie_header("empty=\"\"; esc=\"a\\\"b\"; semi=\"x;y\"; eq=\"a=b\"; bs=\"x\\\\\"")
+    expect keys(cookies) to be ["empty", "eq"]
     expect cookies.empty to be ""
-    expect cookies.esc to be "a\"b"
-    expect cookies.semi to be "x;y"
     expect cookies.eq to be "a=b"
-    expect cookies.bs to be "x\\"
+    expect cookies.esc is nothing to be yes
+    expect cookies.semi is nothing to be yes
+    expect cookies.bs is nothing to be yes
     set set_cookie to W.parse_set_cookie("q=\"a=b;c\\\"d\\\\\"; Path=/; X=\"1;2\"")
     expect set_cookie.value to be "a=b;c\"d\\"
     expect set_cookie.path to be "/"
@@ -50,13 +51,13 @@ test "slice3: quote and escape boundaries are unquoted exactly once"
     expect blank.value to be ""
     expect blank.path to be "/"
 end
-test "slice3: quote boundaries inside unquoted values stay literal"
+test "slice3: quote boundaries inside unquoted request values are rejected"
     import web_cookie_parse to W
     set cookies to W.parse_cookie_header("a=x\"y; b=\"p;q\"; c=z\"")
-    expect keys(cookies) to be ["a", "b", "c"]
-    expect cookies.a to be "x\"y"
-    expect cookies.b to be "p;q"
-    expect cookies.c to be "z\""
+    expect length(keys(cookies)) to be 0
+    expect cookies.a is nothing to be yes
+    expect cookies.b is nothing to be yes
+    expect cookies.c is nothing to be yes
     set cookie to W.parse_set_cookie("a=x\"y; Path=\"/p;q\"; X=z\"w; Secure")
     expect cookie.name to be "a"
     expect cookie.value to be "x\"y"
@@ -255,22 +256,22 @@ test "slice3: duplicate attribute aliases keep the last valid value"
     set priority to W.parse_set_cookie("a=b; priority=low; PRIORITY=high")
     expect priority.priority to be "High"
 end
-test "slice3: unknown attributes keep punctuation and empty values"
+test "slice3: unknown attributes keep token punctuation and empty values"
     import web_cookie_parse to W
     set cookie to W.parse_set_cookie("a=b; X.Trace=1; X:Y=2; X-Empty=; X-Space=  ")
     expect collections.field(cookie.attributes, "x.trace") to be "1"
-    expect collections.field(cookie.attributes, "x:y") to be "2"
+    expect "x:y" is in keys(cookie.attributes) to be no
     expect cookie.attributes.x_empty to be ""
     expect cookie.attributes.x_space to be ""
     set attrs to W.cookie_attributes("Set-Cookie: a=b; X.Trace=1; X:Y=2")
     expect collections.field(attrs, "x.trace") to be "1"
-    expect collections.field(attrs, "x:y") to be "2"
+    expect "x:y" is in keys(attrs) to be no
 end
 test "slice3: get_cookie_value prefers direct fields over nested shapes"
     import web_cookie_parse to W
     expect W.get_cookie_value({a: "top", cookies: {a: "nested"}}, "a") to be "top"
     expect W.get_cookie_value({cookies: {a: "nested"}, pairs: [["a", "pair"]]}, "a") to be "nested"
-    expect W.get_cookie_value({pairs: [["a", "first"], {name: "a", value: "second"}]}, "a") to be "first"
+    expect W.get_cookie_value({pairs: [["a", "first"], {name: "a", value: "second"}]}, "a") to be "second"
     expect W.get_cookie_value({a: nothing, cookies: {a: "nested"}}, "a") is nothing to be yes
     expect W.get_cookie_value({cookies: 42, pairs: [["b", "2"]]}, "b") to be "2"
     expect W.get_cookie_value({cookies: {}}, "") is nothing to be yes
