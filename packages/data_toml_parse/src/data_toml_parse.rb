@@ -14,6 +14,11 @@ module data_toml_parse
     constant DTP_MAX_TRAVERSAL_NODES to 65536
     constant DTP_MAX_INTEGER_RAW_LENGTH to 65536
     constant DTP_MAX_VALIDATION_WORK to 2097152
+    constant DTP_MAX_FINALIZE_WORK to 2097152
+    constant DTP_MAX_PARSE_WORK to 8388608
+    constant DTP_MAX_PARSE_NODES to 32768
+    constant DTP_MAX_PREFIX_ENTRIES to 4096
+    constant DTP_MAX_PATH_TEXT_LENGTH to 1050625
     constant DTP_MAX_SAFE_INTEGER to 9007199254740991
 
     set _dtp_source to ""
@@ -31,6 +36,10 @@ module data_toml_parse
     set _dtp_prefix_ids to nothing
     set _dtp_prefix_values to nothing
     set _dtp_prefix_serial to 0
+    set _dtp_parse_nodes to 0
+    set _dtp_parse_work to 0
+    set _dtp_bare_slots to []
+    set _dtp_bare_slot_seed to -1
     set _dtp_ascii_chars to []
 
     to _dtp_location()
@@ -74,12 +83,14 @@ module data_toml_parse
         set _dtp_prefix_ids to nothing
         set _dtp_prefix_values to nothing
         set _dtp_prefix_serial to 0
+        set _dtp_parse_nodes to 0
+        set _dtp_parse_work to 0
     end
 
     to _dtp_snapshot_state()
         // Hash seed/serial are process-level hardening state and intentionally
         // excluded: parse calls advance them and that must survive restore.
-        give back [_dtp_source, _dtp_chars, _dtp_pos, _dtp_total, _dtp_out_lines, _dtp_build_size, _dtp_out_size, _dtp_active, _dtp_char_sizes, _dtp_prefix_ids, _dtp_prefix_values, _dtp_prefix_serial, _dtp_source_bytes, _dtp_ascii_source]
+        give back [_dtp_source, _dtp_chars, _dtp_pos, _dtp_total, _dtp_out_lines, _dtp_build_size, _dtp_out_size, _dtp_active, _dtp_char_sizes, _dtp_prefix_ids, _dtp_prefix_values, _dtp_prefix_serial, _dtp_source_bytes, _dtp_ascii_source, _dtp_parse_nodes, _dtp_parse_work]
     end
 
     to _dtp_restore_state(snapshot)
@@ -100,6 +111,8 @@ module data_toml_parse
         set _dtp_prefix_serial to snapshot[11]
         set _dtp_source_bytes to snapshot[12]
         set _dtp_ascii_source to snapshot[13]
+        set _dtp_parse_nodes to snapshot[14]
+        set _dtp_parse_work to snapshot[15]
         give back nothing
     end
 
@@ -112,6 +125,28 @@ module data_toml_parse
         // continue with reset parser state after a validation failure.
         set df_fail_guard to [][0]
         give back df_fail_guard
+    end
+
+    to _dtp_parse_charge(amount)
+        if _dtp_active is not yes then
+            give back nothing
+        end
+        set _dtp_parse_work to _dtp_parse_work + amount
+        if _dtp_parse_work is greater than DTP_MAX_PARSE_WORK then
+            _dtp_fail("TOML parse work exceeds maximum supported size")
+        end
+        give back nothing
+    end
+
+    to _dtp_parse_node_charge()
+        if _dtp_active is not yes then
+            give back nothing
+        end
+        set _dtp_parse_nodes to _dtp_parse_nodes + 1
+        if _dtp_parse_nodes is greater than DTP_MAX_PARSE_NODES then
+            _dtp_fail("TOML document node count exceeds maximum supported size")
+        end
+        give back nothing
     end
 
     to _dtp_empty_record()
@@ -160,6 +195,7 @@ module data_toml_parse
         if ht_bytes is nothing then
             give back 0
         end
+        _dtp_parse_charge(length(ht_bytes) + 1)
         set ht_hash to _dtp_hash_seed
         set ht_index to 0
         while ht_index is less than length(ht_bytes)
@@ -170,11 +206,55 @@ module data_toml_parse
         give back ht_hash
     end
 
+    to _dtp_rebuild_bare_slots()
+        set _dtp_bare_slots to []
+        set rbs_index to 0
+        while rbs_index < 64
+            set rbs_code to 0
+            if rbs_index < 26 then
+                set rbs_code to 97 + rbs_index
+            else if rbs_index < 52 then
+                set rbs_code to 65 + rbs_index - 26
+            else if rbs_index < 62 then
+                set rbs_code to 48 + rbs_index - 52
+            else if rbs_index is 62 then
+                set rbs_code to 95
+            else
+                set rbs_code to 45
+            end
+            set rbs_hash to _dtp_hash_seed
+            set rbs_hash to (rbs_hash * _dtp_hash_base + rbs_code + 1) % 2147483647
+            set rbs_hash to (rbs_hash * _dtp_hash_mul + _dtp_hash_seed) % 2147483647
+            append("_dtp_bare_slots", to_text(rbs_hash) + ":" + text.slice(DTP_BARE_KEY_CHARS, rbs_index, 1))
+            set rbs_index to rbs_index + 1
+        end
+        set _dtp_bare_slot_seed to _dtp_hash_seed
+    end
+
+    to _dtp_map_slot(key)
+        // Salt every host-map key with a per-parse randomized hash prefix so a
+        // deterministic host map cannot be collision-attacked with chosen keys.
+        if _dtp_bare_slot_seed is not _dtp_hash_seed then
+            _dtp_rebuild_bare_slots()
+        end
+        if is_text(key) and length(key) is 1 then
+            set ms_bare_index to text.index_of(DTP_BARE_KEY_CHARS, key)
+            if ms_bare_index is not nothing then
+                give back _dtp_bare_slots[ms_bare_index]
+            end
+        end
+        set ms_key_text to key
+        if not is_text(ms_key_text) then
+            set ms_key_text to to_text(ms_key_text)
+        end
+        give back to_text(_dtp_hash_text(ms_key_text)) + ":" + ms_key_text
+    end
+
     to _dtp_map_lookup(map_root, key)
         if map_root is nothing then
             give back nothing
         end
-        set ml_entry to collections.get(map_root, key)
+        set ml_entry to collections.get(map_root, _dtp_map_slot(key))
         if ml_entry is nothing then
             give back nothing
         end
@@ -189,10 +269,18 @@ module data_toml_parse
         if mp_base is nothing then
             set mp_base to collections.defaultdict(nothing)
         end
-        give back collections.put(mp_base, key, value)
+        set mp_slot to _dtp_map_slot(key)
+        if _dtp_active is yes then
+            set mp_existing to collections.get(mp_base, mp_slot)
+            if mp_existing is nothing or mp_existing.value is nothing then
+                _dtp_parse_node_charge()
+            end
+        end
+        give back collections.put(mp_base, mp_slot, value)
     end
 
     to _dtp_new_builder()
+        _dtp_parse_node_charge()
         give back collections.namedtuple(["__dtp_builder__", "head", "map"], [DTP_BUILDER_TAG, nothing, nothing])
     end
 
@@ -277,17 +365,15 @@ module data_toml_parse
     end
 
     to _dtp_builder_values(value)
-        set bv_reversed to []
-        set bv_node to _dtp_builder_head(value)
-        while bv_node is not nothing
-            append("bv_reversed", collections.field(bv_node, "value"))
-            set bv_node to collections.field(bv_node, "next")
-        end
+        set bv_names to _dtp_builder_names(value)
+        set bv_map to _dtp_builder_map(value)
         set bv_values to []
-        set bv_index to length(bv_reversed) - 1
-        while bv_index is greater than or equal to 0
-            append("bv_values", bv_reversed[bv_index])
-            set bv_index to bv_index - 1
+        for each bv_name in bv_names
+            set bv_entry to _dtp_map_lookup(bv_map, bv_name)
+            if bv_entry is nothing then
+                _dtp_fail("invalid internal TOML builder")
+            end
+            append("bv_values", bv_entry.value)
         end
         give back bv_values
     end
@@ -612,35 +698,12 @@ module data_toml_parse
 
     to _dtp_record_set(record, key, value)
         if _dtp_is_builder(record) then
+            // Values live in the builder map; the linked list only records
+            // insertion order. Overwrites are O(1) and never rebuild the list.
             set rs_head to _dtp_builder_head(record)
             set rs_map to _dtp_builder_map(record)
             if _dtp_map_lookup(rs_map, key) is nothing then
                 set rs_head to {key: key, value: value, next: rs_head}
-            else
-                set rs_rev to []
-                set rs_found_node to no
-                set rs_node to rs_head
-                while rs_node is not nothing
-                    set rs_node_key to collections.field(rs_node, "key")
-                    if rs_node_key is key then
-                        append("rs_rev", {key: key, value: value})
-                        set rs_found_node to yes
-                    else
-                        append("rs_rev", {key: rs_node_key, value: collections.field(rs_node, "value")})
-                    end
-                    set rs_node to collections.field(rs_node, "next")
-                end
-                if rs_found_node is no then
-                    set rs_head to {key: key, value: value, next: rs_head}
-                else
-                    set rs_head to nothing
-                    set rs_index to length(rs_rev) - 1
-                    while rs_index is greater than or equal to 0
-                        set rs_entry to rs_rev[rs_index]
-                        set rs_head to {key: collections.field(rs_entry, "key"), value: collections.field(rs_entry, "value"), next: rs_head}
-                        set rs_index to rs_index - 1
-                    end
-                end
             end
             set rs_map to _dtp_map_put(rs_map, key, value)
             give back _dtp_builder_with(record, rs_head, rs_map)
@@ -737,6 +800,7 @@ module data_toml_parse
         if length(path) is greater than DTP_MAX_DEPTH + 1 then
             _dtp_fail("TOML path exceeds maximum depth")
         end
+        _dtp_parse_charge(length(path) + 1)
         set gp_current to container
         set gp_index to 0
         set gp_steps to 0
@@ -820,6 +884,7 @@ module data_toml_parse
     end
 
     to _dtp_path_hits_array_text(container, path)
+        _dtp_parse_charge(length(path) + 1)
         set ha_current to container
         set ha_index to 0
         while ha_index is less than length(path)
@@ -984,12 +1049,20 @@ module data_toml_parse
         give back current + "|" + part
     end
 
+    to _dtp_prefix_reserve()
+        if _dtp_prefix_serial is greater than or equal to DTP_MAX_PREFIX_ENTRIES then
+            _dtp_fail("TOML prefix table exceeds maximum supported size")
+        end
+        set _dtp_prefix_serial to _dtp_prefix_serial + 1
+        give back to_text(_dtp_prefix_serial - 1)
+    end
+
     to _dtp_prefix_child(parent_id, marker, part)
+        _dtp_parse_charge(1)
         set pc_child_key to parent_id + "|" + marker + "|" + part
         set pc_entry to _dtp_map_lookup(_dtp_prefix_ids, pc_child_key)
         if pc_entry is nothing then
-            set pc_child_id to to_text(_dtp_prefix_serial)
-            set _dtp_prefix_serial to _dtp_prefix_serial + 1
+            set pc_child_id to _dtp_prefix_reserve()
             set _dtp_prefix_ids to _dtp_map_put(_dtp_prefix_ids, pc_child_key, pc_child_id)
             give back pc_child_id
         end
@@ -1002,6 +1075,7 @@ module data_toml_parse
         set pk_parent_id to "root"
         set pk_index to 0
         while pk_index is less than length(path)
+            _dtp_parse_charge(1)
             set pk_key to path[pk_index]
             set pk_handled to no
             if is_list(pk_current) then
@@ -1067,14 +1141,14 @@ module data_toml_parse
         set pr_parent to parent_id
         set pr_index to start_depth
         while pr_index is less than length(path)
+            _dtp_parse_charge(1)
             set pr_key to path[pr_index]
             set pr_part to "k" + to_text(length(to_text(pr_key))) + ":" + to_text(pr_key)
             set pr_child_key to pr_parent + "|r|" + pr_part
             set pr_entry to _dtp_map_lookup(_dtp_prefix_ids, pr_child_key)
             set pr_child_id to ""
             if pr_entry is nothing then
-                set pr_child_id to to_text(_dtp_prefix_serial)
-                set _dtp_prefix_serial to _dtp_prefix_serial + 1
+                set pr_child_id to _dtp_prefix_reserve()
                 set _dtp_prefix_ids to _dtp_map_put(_dtp_prefix_ids, pr_child_key, pr_child_id)
             else
                 set pr_child_id to pr_entry.value
@@ -2002,6 +2076,7 @@ module data_toml_parse
         set kp_path to []
         set kp_running to yes
         while kp_running is yes
+            _dtp_parse_charge(1)
             _dtp_skip_spaces()
             set kp_key to _dtp_parse_key()
             append("kp_path", kp_key)
@@ -2973,6 +3048,7 @@ module data_toml_parse
         end
         set fa_running to yes
         while fa_running is yes
+            _dtp_parse_charge(1)
             set fa_character to _dtp_peek()
             if fa_character is "" or fa_character is "," or fa_character is "]" then
                 _dtp_fail("expected a TOML value")
@@ -3008,6 +3084,7 @@ module data_toml_parse
                     set fa_value to _dtp_parse_scalar_token(fa_token)
                 end
             end
+            _dtp_parse_node_charge()
             append("fa_items", fa_value)
             _dtp_skip_collection_space()
             if _dtp_at_end() then
@@ -3074,6 +3151,7 @@ module data_toml_parse
         set vp_done to no
         set vp_mode to "value"
         while vp_done is no
+            _dtp_parse_charge(1)
             set vp_has_value to no
             set vp_value to nothing
             set vp_has_parent to no
@@ -3241,6 +3319,7 @@ module data_toml_parse
                     set vp_top to vp_top_result.value
                     set vp_stack to vp_top_result.stack
                     if vp_top.kind is "array" then
+                        _dtp_parse_node_charge()
                         set vp_top.item_head to {value: vp_value, next: vp_top.item_head}
                         set vp_top.item_count to vp_top.item_count + 1
                         set vp_stack to _dtp_stack_replace_top(vp_stack, vp_top)
@@ -3307,6 +3386,9 @@ module data_toml_parse
         if is_list(value) then
             set fr_index to 0
             set fr_count to length(value)
+            if fr_count is greater than DTP_MAX_TRAVERSAL_NODES then
+                _dtp_fail("TOML value traversal exceeds maximum supported size")
+            end
             while fr_index is less than fr_count
                 set fr_item to value[fr_index]
                 if _dtp_is_wrapper(fr_item) then
@@ -3333,9 +3415,18 @@ module data_toml_parse
             set fz_fast_names to _dtp_builder_names(value)
             set fz_fast_values to _dtp_builder_values(value)
             set fz_fast_all to yes
+            set fz_fast_work to 0
             set fz_fast_index to 0
             while fz_fast_index is less than length(fz_fast_values)
-                if _dtp_finalize_ready(fz_fast_values[fz_fast_index]) is no then
+                set fz_fast_work to fz_fast_work + 1
+                set fz_fast_value to fz_fast_values[fz_fast_index]
+                if is_list(fz_fast_value) then
+                    set fz_fast_work to fz_fast_work + length(fz_fast_value) + 1
+                end
+                if fz_fast_work is greater than DTP_MAX_FINALIZE_WORK then
+                    _dtp_fail("TOML finalization exceeds maximum supported work")
+                end
+                if _dtp_finalize_ready(fz_fast_value) is no then
                     set fz_fast_all to no
                     break
                 end
@@ -3353,10 +3444,15 @@ module data_toml_parse
         end
         set fz_stack to collections.deque([{kind: "visit", value: value}])
         set fz_results to collections.deque()
+        set fz_work to 0
         while length(fz_stack) is greater than 0
             set fz_popped to collections.pop_right(fz_stack)
             set fz_task to fz_popped.value
             set fz_stack to fz_popped.deque
+            set fz_work to fz_work + 1
+            if fz_work is greater than DTP_MAX_FINALIZE_WORK then
+                _dtp_fail("TOML finalization exceeds maximum supported work")
+            end
             if fz_task.kind is "visit" then
                 set fz_value to fz_task.value
                 if _dtp_is_wrapper(fz_value) then
@@ -3364,23 +3460,47 @@ module data_toml_parse
                 else if _dtp_is_builder(fz_value) then
                     set fz_names to _dtp_builder_names(fz_value)
                     set fz_values to _dtp_builder_values(fz_value)
-                    set fz_stack to collections.push_right(fz_stack, {kind: "record", names: fz_names, count: length(fz_names)})
-                    set fz_index to length(fz_names) - 1
+                    set fz_name_count to length(fz_names)
+                    if fz_name_count is greater than DTP_MAX_TRAVERSAL_NODES then
+                        _dtp_fail("TOML value traversal exceeds maximum supported size")
+                    end
+                    set fz_work to fz_work + fz_name_count * 2
+                    if fz_work is greater than DTP_MAX_FINALIZE_WORK then
+                        _dtp_fail("TOML finalization exceeds maximum supported work")
+                    end
+                    set fz_stack to collections.push_right(fz_stack, {kind: "record", names: fz_names, count: fz_name_count})
+                    set fz_index to fz_name_count - 1
                     while fz_index is greater than or equal to 0
                         set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: fz_values[fz_index]})
                         set fz_index to fz_index - 1
                     end
                 else if is_record(fz_value) then
                     set fz_names to keys(fz_value)
-                    set fz_stack to collections.push_right(fz_stack, {kind: "record", names: fz_names, count: length(fz_names)})
-                    set fz_index to length(fz_names) - 1
+                    set fz_name_count to length(fz_names)
+                    if fz_name_count is greater than DTP_MAX_TRAVERSAL_NODES then
+                        _dtp_fail("TOML value traversal exceeds maximum supported size")
+                    end
+                    set fz_work to fz_work + fz_name_count * 2
+                    if fz_work is greater than DTP_MAX_FINALIZE_WORK then
+                        _dtp_fail("TOML finalization exceeds maximum supported work")
+                    end
+                    set fz_stack to collections.push_right(fz_stack, {kind: "record", names: fz_names, count: fz_name_count})
+                    set fz_index to fz_name_count - 1
                     while fz_index is greater than or equal to 0
                         set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: collections.field(fz_value, fz_names[fz_index])})
                         set fz_index to fz_index - 1
                     end
                 else if is_list(fz_value) then
-                    set fz_stack to collections.push_right(fz_stack, {kind: "list", count: length(fz_value)})
-                    set fz_index to length(fz_value) - 1
+                    set fz_item_count to length(fz_value)
+                    if fz_item_count is greater than DTP_MAX_TRAVERSAL_NODES then
+                        _dtp_fail("TOML value traversal exceeds maximum supported size")
+                    end
+                    set fz_work to fz_work + fz_item_count * 2
+                    if fz_work is greater than DTP_MAX_FINALIZE_WORK then
+                        _dtp_fail("TOML finalization exceeds maximum supported work")
+                    end
+                    set fz_stack to collections.push_right(fz_stack, {kind: "list", count: fz_item_count})
+                    set fz_index to fz_item_count - 1
                     while fz_index is greater than or equal to 0
                         set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: fz_value[fz_index]})
                         set fz_index to fz_index - 1
@@ -3478,6 +3598,7 @@ module data_toml_parse
         set pt_array_tables to _dtp_new_set()
         set pt_running to yes
         while pt_running is yes
+            _dtp_parse_charge(1)
             _dtp_skip_document_space()
             if _dtp_at_end() then
                 set pt_running to no
@@ -4445,6 +4566,24 @@ module data_toml_parse
         give back nothing
     end
 
+    to _dtp_split_path_text(path_text)
+        if length(path_text) is greater than DTP_MAX_PATH_TEXT_LENGTH then
+            _dtp_fail("TOML path exceeds maximum depth")
+        end
+        set spt_dots to 0
+        set spt_index to 0
+        while spt_index is less than length(path_text)
+            if text.slice(path_text, spt_index, 1) is "." then
+                set spt_dots to spt_dots + 1
+                if spt_dots is greater than DTP_MAX_DEPTH then
+                    _dtp_fail("TOML path exceeds maximum depth")
+                end
+            end
+            set spt_index to spt_index + 1
+        end
+        give back text.split(path_text, ".")
+    end
+
     to _dtp_lookup_impl(table, path, fallback, exact)
         set _dtp_active to no
         _dtp_reject_public_internal(table)
@@ -4464,7 +4603,7 @@ module data_toml_parse
                 end
                 give back tg_exact
             else
-                set tg_path to text.split(tg_path, ".")
+                set tg_path to _dtp_split_path_text(tg_path)
             end
         end
         if not is_list(tg_path) then
