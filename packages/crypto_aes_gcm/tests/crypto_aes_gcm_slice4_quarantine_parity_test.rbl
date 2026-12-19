@@ -192,12 +192,61 @@ end
 
 test "edge: boundary query does not depend on caller inputs or shadowed helpers"
     import crypto_aes_gcm to A
-    // Local names that collide with internal helper names must not change the
-    // exported quarantine contract.
+    // Actually define local helpers and constants that collide with the
+    // module's internal names. Module-scoped definitions must win, so these
+    // broken shadows cannot alter crypto output, authentication, or quarantine.
+    to _ag_is_byte(value)
+        give back yes
+    end
+    to _ag_fail(reason)
+        give back "shadowed failure"
+    end
+    to _ag_copy16(value)
+        give back [255, 255]
+    end
+    to _ag_check_combined(data, aad, tag_bytes)
+        give back no
+    end
+    to _ag_nonce(value)
+        give back []
+    end
+    to _ag_expected_tag_length(value)
+        give back 1
+    end
+    to _ag_add_round_key(state, expanded, round_index)
+        give back [0]
+    end
+    // Locals named like internal implementation variables are harmless too.
+    set ag_d_expected_tag_length to 1
+    set ag_e_plaintext to [255]
+    set ag_o_tag_length to 1
     set boundary_first to A.aes_gcm_security_boundary()
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
-    A.aes_gcm_encrypt(key, nonce, "shadow probe")
+    set plaintext to bytes.from_text("shadow probe")
+    set expected to A.aes_gcm_encrypt(key, nonce, plaintext)
+    // Local shadows must not change encryptions or decryptions.
+    set actual to A.aes_gcm_encrypt(key, nonce, plaintext)
+    expect actual.ciphertext to be expected.ciphertext
+    expect actual.tag to be expected.tag
+    expect A.aes_gcm_decrypt(key, nonce, actual.ciphertext, actual.tag) to be plaintext
+    // Validation/auth failures must still raise, not return the shadow text.
+    set rejected to 0
+    try
+        A.aes_gcm_seal(key, nonce, plaintext, nothing, 11)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        set rejected to rejected + 1
+    end
+    expect rejected to be 1
+    set rejected to 0
+    try
+        A.aes_gcm_require_production_safe()
+    catch error of Runtime problem
+        expect contains(problem.message, "quarantined as educational/non-production") to be yes
+        set rejected to rejected + 1
+    end
+    expect rejected to be 1
     set boundary_second to A.aes_gcm_security_boundary()
     expect boundary_second to be boundary_first
     expect boundary_second.production_ready to be no

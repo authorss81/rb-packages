@@ -57,8 +57,30 @@ test "security: oversized and fractional numeric values fail closed"
         expect rejected to be 1
         set index to index + 1
     end
-    // NaN and Infinity cannot be constructed as values in Redblue, so the
-    // runtime rejects them before the API; assert that contract explicitly.
+    // HOST-BOUNDARY-ONLY: Redblue 0.17 has no NaN or Infinity value constructor:
+    // division by zero, sqrt of a negative, non-finite text conversion, and
+    // overflowing arithmetic all raise before the module can observe a
+    // non-finite value. These probes assert only the host runtime boundary and
+    // are NOT module coverage; each probe is isolated from module calls. If a
+    // future host does construct such a value, the module's own value-value is 0
+    // check is exercised through the exported finite/byte probes below and the
+    // machine-readable numeric policy record.
+    set rejected to 0
+    try
+        set nan_probe to 0.0 / 0.0
+    catch error of Runtime problem
+        expect contains(problem.message, "Division by zero") to be yes
+        set rejected to rejected + 1
+    end
+    expect rejected to be 1
+    set rejected to 0
+    try
+        set nan_probe to math.sqrt(0 - 1)
+    catch error of Runtime problem
+        expect contains(problem.message, "sqrt has no answer") to be yes
+        set rejected to rejected + 1
+    end
+    expect rejected to be 1
     set rejected to 0
     try
         set nan_probe to to_number("NaN")
@@ -77,12 +99,65 @@ test "security: oversized and fractional numeric values fail closed"
     expect rejected to be 1
     set rejected to 0
     try
+        set inf_probe to to_number("1e999")
+    catch error of Runtime problem
+        expect contains(problem.message, "is not a finite number") to be yes
+        set rejected to rejected + 1
+    end
+    expect rejected to be 1
+    set rejected to 0
+    try
         set overflow_probe to huge * 10.0
     catch error of Runtime problem
         expect contains(problem.message, "is not a finite number") to be yes
         set rejected to rejected + 1
     end
     expect rejected to be 1
+    // Module-level finite-number contract: the explicit "value - value is 0"
+    // check is what rejects a non-finite value if a future host ever lets one
+    // reach the API, so exercise it directly through the exported module probe
+    // (host-independent for every constructible value and non-number type) and
+    // pin it in the machine-readable boundary record.
+    expect A.aes_gcm_is_finite(0) to be yes
+    expect A.aes_gcm_is_finite(0.0 - 0.0) to be yes
+    expect A.aes_gcm_is_finite(huge) to be yes
+    expect A.aes_gcm_is_finite(0.0 - huge) to be yes
+    expect A.aes_gcm_is_finite(12.5) to be yes
+    expect A.aes_gcm_is_finite("NaN") to be no
+    expect A.aes_gcm_is_finite("Infinity") to be no
+    expect A.aes_gcm_is_finite([huge]) to be no
+    expect A.aes_gcm_is_finite(yes) to be no
+    expect A.aes_gcm_is_finite(nothing) to be no
+    expect A.aes_gcm_is_valid_byte(0) to be yes
+    expect A.aes_gcm_is_valid_byte(255) to be yes
+    expect A.aes_gcm_is_valid_byte(255.0) to be yes
+    expect A.aes_gcm_is_valid_byte(-0) to be yes
+    expect A.aes_gcm_is_valid_byte(-1) to be no
+    expect A.aes_gcm_is_valid_byte(256) to be no
+    expect A.aes_gcm_is_valid_byte(12.5) to be no
+    expect A.aes_gcm_is_valid_byte(huge) to be no
+    expect A.aes_gcm_is_valid_byte("1") to be no
+    expect A.aes_gcm_is_valid_byte(yes) to be no
+    expect A.aes_gcm_is_valid_byte(nothing) to be no
+    set boundary to A.aes_gcm_security_boundary()
+    expect boundary.numeric_policy.rejects_non_finite to be yes
+    expect boundary.numeric_policy.finite_check to be "value - value is 0"
+    expect boundary.numeric_policy.canonicalizes_whole_floats to be yes
+    // Finite extremes that can reach the module are rejected by range checks
+    // for tag lengths and byte lists.
+    set finite_extremes to [1e308, 0.0 - 1e308, 0.0, 0.0 - 0.0]
+    set index to 0
+    while index < length(finite_extremes)
+        set rejected to 0
+        try
+            A.aes_gcm_decrypt(key, nonce, [], [], nothing, finite_extremes[index])
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_aes_gcm:") to be yes
+            set rejected to rejected + 1
+        end
+        expect rejected to be 1
+        set index to index + 1
+    end
 end
 
 test "security: resource caps reject cap-plus-one inputs before crypto runs"

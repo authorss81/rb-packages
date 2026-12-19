@@ -269,3 +269,109 @@ Follow-up security hardening pass (review blockers):
   `tests/crypto_aes_gcm_slice3_security_test.rbl` for NaN/Infinity/oversized
   float, cap-plus-one, exact tag length, and input-mutation coverage; negative
   matrices now count rejections and include positive controls.
+
+## Resume gap pass (slice 3)
+
+The interrupted attempt's package already passed `ops-core/verify.sh` (18 test
+files, 100 tests); its source and tests were preserved unchanged. Added
+`tests/crypto_aes_gcm_slice3_resume_gap_test.rbl` covering one new edge/failure
+case per exported function:
+
+- `aes_gcm_encrypt`: independent reference vectors for a 128-byte (non-96-bit)
+  nonce and for the 4096-byte plaintext + 4096-byte AAD caps (independent
+  AES-256 tag and boundary ciphertext blocks from Python `cryptography`/OpenSSL),
+  plus omitted/`nothing`/empty-list/empty-text AAD equivalence.
+- `aes_gcm_decrypt`: `{tag: nothing}` record completed with an explicit tag and
+  AAD, extra record fields ignored, an embedded `aad` record field rejected as
+  implicit AAD, `{ciphertext: nothing}` failing closed, empty-list separate tag
+  treated as ambiguous, wrong-AAD failure, and an AES-192 8-byte-nonce vector.
+- `aes_gcm_seal`: maximum 256-byte nonce with a 12-byte truncated tag round trip
+  through `aes_gcm_open`, cap-plus-one nonce rejection, and record plaintext/AAD
+  rejection.
+- `aes_gcm_open`: NIST empty-plaintext tag opens to `[]` (full 16-byte and
+  opt-in 12-byte prefix), all-zero 16-byte payload fails authentication, records
+  rejected as sealed payloads, and a 13-byte-nonce empty-message known answer.
+- `aes_gcm_security_boundary`: eleven canonical fields (including the
+  machine-readable `numeric_policy`, `nonce_policy`, `short_tag_policy`, and
+  `limits` records) and a fresh record per call (mutating one returned record,
+  including nested policy records, does not leak to later/previously returned
+  records).
+- `aes_gcm_require_production_safe`: repeated calls fail closed with identical
+  quarantine wording and leave no partial state.
+
+No reachable source defect was found; `src/` was not modified and the four
+artifacts remain byte-identical. `ops-core/verify.sh crypto_aes_gcm` exits 0
+over 19 test files. No `[BLOCKED_BY_CORE]` items.
+
+## Final review remediation pass
+
+- `_ag_fail` no longer returns a value on any host: assertion, then independent
+  `to_number("NaN")` and `math.sqrt(-1)` traps, then a non-terminating loop as a
+  fail-closed backstop. The old host-dependent `1 / 0` guard was removed.
+- Added explicit `value - value is 0` finite checks in `_ag_is_byte` and
+  `_ag_expected_tag_length`; tag lengths canonicalize through `math.floor`
+  before the exact-length comparison.
+- Added the single combined work cap `_ag_max_combined_bytes = 8208`
+  (data + AAD + tag), enforced by `_ag_check_combined` in encrypt and decrypt.
+- GHASH now rejects non-block-aligned input instead of silently dropping a
+  partial trailing block.
+- `_ag_gf128_mul` and `_ag_ghash` copy the zero block before returning or
+  mutating it, so no shared module constant escapes.
+- Renamed the `round` parameter to `round_index`; clarified the text pre-filter
+  comment (character count is not a byte bound).
+- Extended `aes_gcm_security_boundary()` with machine-readable numeric,
+  nonce-reuse, short-tag, and limit policy records.
+- Added `tests/crypto_aes_gcm_slice4_final_hardening_test.rbl` (5 tests) covering
+  every whole-float tag length 12.0–16.0 on decrypt/seal/open, the exact
+  combined cap, source hardening pins, fresh output/policy records, and
+  nonce-reuse/short-tag downgrade policy. Strengthened the security test with
+  module-level finite-policy probes.
+- `ops-core/verify.sh crypto_aes_gcm` exits 0 over 20 test files.
+
+## Slice 5 review remediation pass
+
+- Nonce reuse is now handled by module-supported paths in addition to policy:
+  `aes_gcm_generate_nonce()` mints fresh 96-bit nonces from validated,
+  distinct operating-system CSPRNG UUIDv4 values hashed with SHA-256.
+  `aes_gcm_encrypt_unique` / `aes_gcm_seal_unique` return outputs together
+  with their generated nonce.
+- Added caller-threaded immutable nonce-reuse state:
+  `aes_gcm_nonce_tracker(ack)` plus `aes_gcm_tracked_encrypt`,
+  `aes_gcm_tracked_seal`, and `aes_gcm_tracked_seal_unique`. Any reused
+  key/nonce pair is rejected with a `crypto_aes_gcm:` error before crypto
+  work. Text and byte-list encodings of the same bytes collide; the same
+  nonce under a different key is allowed. Trackers are capped at 1024 entries
+  and malformed or tampered trackers fail closed.
+- Added explicit educational opt-in gating: `aes_gcm_educational_acknowledgment`
+  is required by the unique and tracked wrappers. Missing, malformed, or
+  tampered acknowledgments fail closed before any crypto work.
+- Added production-facing entry points `aes_gcm_production_encrypt`,
+  `_decrypt`, `_seal`, and `_open` that invoke the always-failing
+  `aes_gcm_require_production_safe()` gate before any argument validation,
+  key expansion, nonce conversion, or authentication work. Raw legacy exports
+  remain educational-only, and `aes_gcm_security_boundary()` now reports a
+  `side_channel_policy` record documenting the remaining quarantine.
+- Attempted branchless arithmetic-mask rewrites of `_ag_xtime`, GF(2^128)
+  conditional XOR/reduction, and `_ag_shr1`. Branchless GF masking doubled the
+  interpreter step count and pushed the max 4096+4096+AAD test past the 32M
+  step budget, so the helpers were reverted to their original branch-based
+  form; `aes_gcm_security_boundary().side_channel_policy` records
+  `branchless_gf128_and_xtime: no` with the reason. Constant-time remains not
+  claimed and the production quarantine stays fail-closed.
+- Added host-independent numeric probes `aes_gcm_is_finite` and
+  `aes_gcm_is_valid_byte`, and updated numeric policy metadata. Strongened
+  constructor-boundary tests in `slice3_security_test` and
+  `slice4_final_hardening_test`: constructor probes are isolated and explicitly
+  marked host-boundary-only, with module checks asserted only through the
+  exported probes or (if a host can construct non-finite values) a
+  `crypto_aes_gcm:`-prefixed rejection.
+- Added `tests/crypto_aes_gcm_slice5_review_remediation_test.rbl` (11 tests)
+  covering fresh nonce generation, acknowledgment failures, unique/tracked
+  round trips (full and truncated tags), key/nonce text-vs-list collision,
+  key-scoped reuse acceptance, tracker tampering/full-cap failures,
+  production-gate precedence, branchless GF known-answer vectors, and
+  boundary metadata isolation.
+- `src/crypto_aes_gcm.rbl`, `src/crypto_aes_gcm.rb`,
+  `modules/crypto_aes_gcm.rbl`, and `modules/crypto_aes_gcm.rb` remain
+  byte-identical (the `modules/*.rbl` artifact remains the canonical symlink).
+- `ops-core/verify.sh crypto_aes_gcm` exits 0 over 22 test files.
