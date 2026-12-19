@@ -292,3 +292,12 @@ embedded in styling wrappers, lone combining enclosing keycap marks measured as
 zero width (valid digit/`#`/`*` keycaps remain two columns), cross-terminator
 OSC/DCS cancellation and STRING resumption, scalar counts for NUL and keycap
 marks, and directory `env_file` fallback for colour support.
+
+`tests/cli_ansi_color_slice7_hardening_test.rbl` adds one more edge/failure case
+per exported function: strict unprefixed hexadecimal text under `colorize`,
+truncated C1 CSI payloads inside styling wrappers, reset-only and negative-zero
+payload handling, boolean/oversized RGB channels, negative-zero and empty
+background records for `hex_to_ansi`, resets embedded in DCS strings and before
+cancellation, astral-safe stripping around C1 sequences and emoji OSC payloads,
+astral CJK/Egyptian display widths, astral code-point counts, and empty
+`NO_COLOR` collection values.
