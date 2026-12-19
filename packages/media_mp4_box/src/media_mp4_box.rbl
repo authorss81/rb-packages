@@ -31,7 +31,26 @@ module media_mp4_box
     // materialised by accident; callers must pass an explicit bounded range
     // or use payload_page for streaming.
     set _mmb_max_default_slice to 4096
+    // Hard cap for every list-returning payload slice, including explicit
+    // ranges. Larger ranges must be streamed with payload_page.
+    set _mmb_max_slice_bytes to 4096
     set _mmb_max_page_bytes to 65536
+    // Trusted iteration contexts are registered here at creation time. A
+    // caller-supplied record that merely claims kind=iter_context is never
+    // trusted; it is revalidated like any other source record.
+    set _mmb_contexts to []
+    set _mmb_next_context_id to 1
+    set _mmb_max_contexts to 64
+    // Text numbers must be canonical decimal digits. This keeps exponent,
+    // sign, whitespace, and locale spellings out of the exact-integer path.
+    set _mmb_max_numeric_text to 32
+    // Opaque, unguessable handle tokens mark buffers that were already
+    // validated once at a public entry point. Only unbounded small metadata
+    // tokens are retained; payload iteration never revalidates or copies the
+    // full backing buffer on every page call.
+    set _mmb_source_handles to []
+    set _mmb_source_handle_serial to 0
+    set _mmb_max_source_handles to 1024
 
     to _mmb_fail(reason)
         assert(no, "media_mp4_box: " + reason)
@@ -82,15 +101,36 @@ module media_mp4_box
             if not _mmb_is_finite_number(value) then
                 _mmb_fail(label + " must be a finite number")
             end
+            // JavaScript-style numbers are only exact up to 2^53-1. Larger
+            // values may already have been rounded by the caller, so they
+            // cannot be trusted for exact 64-bit size validation.
+            if value > 9007199254740991 or value < -9007199254740991 then
+                _mmb_fail(label + " is outside the safe integer range")
+            end
             if value is not math.floor(value) then
                 _mmb_fail(label + " must be a whole number")
             end
             give back decimal.from_number(value)
         end
         if is_text(value) then
-            set mmb_wd_text to text.trim(value)
+            set mmb_wd_text to value
             if length(mmb_wd_text) is 0 then
                 _mmb_fail(label + " must not be empty")
+            end
+            if length(mmb_wd_text) > _mmb_max_numeric_text then
+                _mmb_fail(label + " has too many digits")
+            end
+            // Canonical unsigned decimal only: no whitespace, signs, decimal
+            // points, or exponent notation. Validate ASCII bytes before the
+            // decimal parser can interpret an exotic spelling.
+            set mmb_wd_bytes to bytes.from_text(mmb_wd_text)
+            set mmb_wd_digit_index to 0
+            while mmb_wd_digit_index < length(mmb_wd_bytes)
+                set mmb_wd_digit to mmb_wd_bytes[mmb_wd_digit_index]
+                if mmb_wd_digit < 48 or mmb_wd_digit > 57 then
+                    _mmb_fail(label + " must be a whole number")
+                end
+                set mmb_wd_digit_index to mmb_wd_digit_index + 1
             end
             set mmb_wd_ok to yes
             set mmb_wd_value to nothing
@@ -140,7 +180,10 @@ module media_mp4_box
         if not is_list(value) then
             _mmb_fail(label + " must be text or a list of byte values")
         end
-        // Validate in place; do not duplicate the caller's input list.
+        // Redblue lists and records have value/COW semantics: caller-side
+        // rebinding or appending cannot mutate a stored reference. Validate
+        // in place once instead of duplicating the entire buffer on every
+        // public call; byte values are still checked before every read.
         set mmb_in_index to 0
         while mmb_in_index < length(value)
             set mmb_in_item to value[mmb_in_index]
@@ -156,7 +199,11 @@ module media_mp4_box
         if index < 0 or index >= length(data) then
             _mmb_fail(label + " is truncated at byte " + to_text(index))
         end
-        give back data[index]
+        set mmb_by_value to data[index]
+        if not _mmb_is_byte(mmb_by_value) then
+            _mmb_fail("byte at index " + to_text(index) + " must be a whole number from 0 to 255")
+        end
+        give back mmb_by_value
     end
 
     to _mmb_u32be(data, offset, label)
@@ -181,19 +228,31 @@ module media_mp4_box
         set mmb_sl_out to []
         set mmb_sl_index to start
         while mmb_sl_index < stop and mmb_sl_index < length(data)
-            set mmb_sl_out to push(mmb_sl_out, data[mmb_sl_index])
+            append("mmb_sl_out", data[mmb_sl_index])
             set mmb_sl_index to mmb_sl_index + 1
         end
         give back mmb_sl_out
     end
 
-    // Lazy payload view: metadata only, never copies the backing bytes.
-    to _mmb_view(data, start, stop)
+    to _mmb_bytes_slice(data, start, stop)
+        set mmb_bs_out to []
+        set mmb_bs_index to start
+        while mmb_bs_index < stop and mmb_bs_index < length(data)
+            append("mmb_bs_out", _mmb_byte(data, mmb_bs_index, "box byte"))
+            set mmb_bs_index to mmb_bs_index + 1
+        end
+        give back mmb_bs_out
+    end
+
+    // Lazy payload/view handle: metadata only, never copies the backing bytes.
+    // Header/box geometry fields bind the view to the parsed box so forged or
+    // shifted offsets cannot be revalidated against an unrelated slice.
+    to _mmb_view(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role)
         set mmb_vw_size to stop - start
         if mmb_vw_size < 0 then
             set mmb_vw_size to 0
         end
-        give back {ok: yes, valid: yes, kind: "payload_view", lazy: yes, view: yes, source_validated: yes, source_data: data, source_buffer: data, raw_data: data, buffer: data, offset: start, start: start, payload_offset: start, data_offset: start, end_offset: stop, next: stop, size: mmb_vw_size, payload_size: mmb_vw_size, data_length: mmb_vw_size, byte_length: mmb_vw_size}
+        give back {ok: yes, valid: yes, kind: "payload_view", lazy: yes, view: yes, source_validated: yes, source_handle: token, buffer_handle: token, source_data: data, source_buffer: data, raw_data: data, buffer: data, offset: start, start: start, payload_offset: start, data_offset: start, end_offset: stop, next: stop, size: mmb_vw_size, payload_size: mmb_vw_size, data_length: mmb_vw_size, byte_length: mmb_vw_size, header_offset: header_offset, box_header_offset: header_offset, header_size: header_size, box_payload_offset: box_payload_offset, box_payload_size: box_payload_size, box_end_offset: box_end_offset, box_parent_end: box_parent_end, view_role: role, region: role}
     end
 
     to _mmb_hex_digit(value)
@@ -258,92 +317,72 @@ module media_mp4_box
         give back -1
     end
 
-    // Reject every Unicode Cc/Cf/Zl/Zp character, including bidi overrides,
-    // isolates, zero-width/soft-hyphen/BOM characters, tags, and variation
-    // selectors, before a decoded FourCC can reach logs or error text.
+    // Conservative visible-text allowlist instead of a default-ignorable
+    // blacklist. Anything outside printable ASCII and selected visible scripts
+    // or punctuation blocks is treated as unsafe: this automatically rejects
+    // Khmer inherent vowels U+17B4/U+17B5, unassigned/tag ranges such as
+    // U+E0080..U+E0FFF, surrogates, noncharacters, bidi controls, zero-width
+    // characters, variation selectors, and all other format/invisible code
+    // points before a FourCC can reach logs or error text.
     to _mmb_is_unsafe_code(code)
-        if code < 32 then
+        if not _mmb_is_whole(code) then
             give back yes
         end
-        if code >= 127 and code <= 159 then
-            give back yes
+        // Printable ASCII (space through tilde).
+        if code >= 32 and code <= 126 then
+            give back no
         end
-        if code is 173 or code is 847 or code is 1564 or code is 1807 or code is 6158 or code is 65279 then
-            give back yes
+        // Latin-1 visible characters: exclude U+00A0 NBSP and U+00AD SHY.
+        if code >= 161 and code <= 172 then
+            give back no
         end
-        if code is 1536 or code >= 1537 and code <= 1541 then
-            give back yes
+        if code >= 174 and code <= 255 then
+            give back no
         end
-        if code >= 1757 and code <= 1758 then
-            give back yes
+        // Latin Extended-A/B.
+        if code >= 256 and code <= 591 then
+            give back no
         end
-        if code >= 2192 and code <= 2193 then
-            give back yes
+        // Greek and Coptic, Cyrillic.
+        if code >= 880 and code <= 1023 then
+            give back no
         end
-        if code >= 2274 and code <= 2275 then
-            give back yes
+        if code >= 1024 and code <= 1327 then
+            give back no
         end
-        if code >= 6155 and code <= 6159 then
-            give back yes
+        // Latin Extended Additional.
+        if code >= 7680 and code <= 7935 then
+            give back no
         end
-        if code >= 8203 and code <= 8207 then
-            give back yes
+        // Visible general punctuation (excludes line/paragraph separators and
+        // bidi/format controls at U+2028..U+202F and U+2060..U+206F).
+        if code >= 8208 and code <= 8231 then
+            give back no
         end
-        if code >= 8232 and code <= 8233 then
-            give back yes
+        if code >= 8240 and code <= 8286 then
+            give back no
         end
-        if code >= 8234 and code <= 8238 then
-            give back yes
+        // Currency symbols.
+        if code >= 8352 and code <= 8399 then
+            give back no
         end
-        if code >= 8288 and code <= 8303 then
-            give back yes
+        // Hiragana, Katakana, CJK unified ideographs, Hangul syllables.
+        if code >= 12353 and code <= 12438 then
+            give back no
         end
-        if code >= 65024 and code <= 65039 then
-            give back yes
+        if code >= 12448 and code <= 12538 then
+            give back no
         end
-        if code >= 65529 and code <= 65531 then
-            give back yes
+        if code >= 13312 and code <= 19903 then
+            give back no
         end
-        if code is 917505 then
-            give back yes
+        if code >= 19968 and code <= 40959 then
+            give back no
         end
-        if code >= 917536 and code <= 917631 then
-            give back yes
+        if code >= 44032 and code <= 55203 then
+            give back no
         end
-        if code >= 917760 and code <= 917999 then
-            give back yes
-        end
-        if code >= 78896 and code <= 78912 then
-            give back yes
-        end
-        if code >= 113824 and code <= 113827 then
-            give back yes
-        end
-        if code >= 119155 and code <= 119170 then
-            give back yes
-        end
-        if code >= 119210 and code <= 119213 then
-            give back yes
-        end
-        if code is 123023 then
-            give back yes
-        end
-        if code >= 123184 and code <= 123190 then
-            give back yes
-        end
-        if code >= 124140 and code <= 124143 then
-            give back yes
-        end
-        if code >= 125136 and code <= 125142 then
-            give back yes
-        end
-        if code >= 13430 and code <= 13463 then
-            give back yes
-        end
-        if code >= 1114112 or code < 0 then
-            give back yes
-        end
-        give back no
+        give back yes
     end
 
     to _mmb_text_has_unsafe(value)
@@ -471,7 +510,40 @@ module media_mp4_box
         give back decimal.to_number(mmb_lm_end)
     end
 
-    to _mmb_parse_header(data, start, limit)
+    to _mmb_register_source_handle()
+        set mmb_rsh_serial to _mmb_source_handle_serial
+        set _mmb_source_handle_serial to mmb_rsh_serial + 1
+        set mmb_rsh_token to "mbh-" + to_text(random_number()) + "-" + to_text(random_number()) + "-" + to_text(mmb_rsh_serial)
+        set _mmb_source_handles to push(_mmb_source_handles, mmb_rsh_token)
+        if length(_mmb_source_handles) > _mmb_max_source_handles then
+            set _mmb_source_handles to _mmb_slice(_mmb_source_handles, 1, length(_mmb_source_handles))
+        end
+        give back mmb_rsh_token
+    end
+
+    to _mmb_source_handle_valid(token)
+        if not is_text(token) then
+            give back no
+        end
+        for each mmb_shv_id in _mmb_source_handles
+            if mmb_shv_id is token then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    // Resolve an already-validated backing buffer through its opaque handle.
+    // Unknown/forged handles fall back to full validation rather than trusting
+    // caller-asserted source_validated flags.
+    to _mmb_source_bytes(value, token, label)
+        if _mmb_source_handle_valid(token) and is_list(value) then
+            give back value
+        end
+        give back _mmb_input(value, label)
+    end
+
+    to _mmb_geometry(data, start, limit)
         set mmb_ph_length to length(data)
         if start > limit then
             _mmb_fail("box offset " + to_text(start) + " is beyond the parent boundary " + to_text(limit))
@@ -480,7 +552,7 @@ module media_mp4_box
             _mmb_fail("box header is truncated: eight bytes are required for the size and type fields")
         end
         set mmb_ph_size32 to _mmb_u32be(data, start, "box size")
-        set mmb_ph_type_bytes to _mmb_slice(data, start + 4, start + 8)
+        set mmb_ph_type_bytes to _mmb_bytes_slice(data, start + 4, start + 8)
         set mmb_ph_type to _mmb_type_text(mmb_ph_type_bytes)
         set mmb_ph_type_hex to _mmb_hex_range(mmb_ph_type_bytes, 0, 4)
         set mmb_ph_header_size to 8
@@ -509,7 +581,7 @@ module media_mp4_box
             if limit - start < mmb_ph_header_size + 16 then
                 _mmb_fail("uuid box is truncated: sixteen extended type bytes are required after the header")
             end
-            set mmb_ph_uuid to _mmb_slice(data, start + mmb_ph_header_size, start + mmb_ph_header_size + 16)
+            set mmb_ph_uuid to _mmb_bytes_slice(data, start + mmb_ph_header_size, start + mmb_ph_header_size + 16)
             set mmb_ph_header_size to mmb_ph_header_size + 16
         end
         set mmb_ph_header_dec to decimal.from_number(mmb_ph_header_size)
@@ -531,17 +603,6 @@ module media_mp4_box
         set mmb_ph_end to decimal.to_number(mmb_ph_end_dec)
         set mmb_ph_payload_offset to start + mmb_ph_header_size
         set mmb_ph_payload_size to mmb_ph_end - mmb_ph_payload_offset
-        set mmb_ph_payload_view to _mmb_view(data, mmb_ph_payload_offset, mmb_ph_end)
-        set mmb_ph_payload to mmb_ph_payload_view
-        set mmb_ph_payload_eager to no
-        if mmb_ph_payload_size <= _mmb_max_eager then
-            set mmb_ph_payload to _mmb_slice(data, mmb_ph_payload_offset, mmb_ph_end)
-            set mmb_ph_payload_eager to yes
-        end
-        set mmb_ph_payload_preview to mmb_ph_payload
-        if mmb_ph_payload_size > _mmb_preview_bytes then
-            set mmb_ph_payload_preview to _mmb_slice(data, mmb_ph_payload_offset, mmb_ph_payload_offset + _mmb_preview_bytes)
-        end
         set mmb_ph_uuid_text to ""
         if mmb_ph_has_uuid is yes then
             set mmb_ph_uuid_text to _mmb_uuid_text(mmb_ph_uuid)
@@ -550,16 +611,58 @@ module media_mp4_box
         if mmb_ph_large is not nothing then
             set mmb_ph_large_output to _mmb_output(mmb_ph_large)
         end
-        give back {ok: yes, valid: yes, offset: start, start: start, size: _mmb_output(mmb_ph_size), box_size: _mmb_output(mmb_ph_size), declared_size: mmb_ph_size32, raw_size: mmb_ph_size32, largesize: mmb_ph_large_output, large_size: mmb_ph_large_output, uses_largesize: mmb_ph_is_large, is_largesize: mmb_ph_is_large, large: mmb_ph_is_large, extends_to_end: mmb_ph_is_zero, size_zero: mmb_ph_is_zero, to_end: mmb_ph_is_zero, type: mmb_ph_type, box_type: mmb_ph_type, type_text: mmb_ph_type, fourcc: mmb_ph_type, type_hex: mmb_ph_type_hex, type_bytes: mmb_ph_type_bytes, uuid: mmb_ph_uuid, uuid_bytes: mmb_ph_uuid, user_type: mmb_ph_uuid, usertype: mmb_ph_uuid, user_type_bytes: mmb_ph_uuid, extended_type: mmb_ph_uuid, extended_type_bytes: mmb_ph_uuid, uuid_text: mmb_ph_uuid_text, has_uuid: mmb_ph_has_uuid, header_offset: start, header_size: mmb_ph_header_size, header_length: mmb_ph_header_size, header_end: mmb_ph_payload_offset, payload_offset: mmb_ph_payload_offset, data_offset: mmb_ph_payload_offset, payload_size: mmb_ph_payload_size, data_length: mmb_ph_payload_size, payload: mmb_ph_payload, data: mmb_ph_payload, payload_view: mmb_ph_payload_view, payload_preview: mmb_ph_payload_preview, payload_eager: mmb_ph_payload_eager, payload_lazy: not mmb_ph_payload_eager, source_validated: yes, source_data: data, source_buffer: data, raw_data: data, buffer: data, input_data: data, input_size: length(data), input_length: length(data), end_offset: mmb_ph_end, next: mmb_ph_end, total_size: mmb_ph_end - start}
+        give back {ok: yes, valid: yes, offset: start, start: start, size: _mmb_output(mmb_ph_size), box_size: _mmb_output(mmb_ph_size), declared_size: mmb_ph_size32, raw_size: mmb_ph_size32, largesize: mmb_ph_large_output, large_size: mmb_ph_large_output, uses_largesize: mmb_ph_is_large, is_largesize: mmb_ph_is_large, large: mmb_ph_is_large, extends_to_end: mmb_ph_is_zero, size_zero: mmb_ph_is_zero, to_end: mmb_ph_is_zero, type: mmb_ph_type, box_type: mmb_ph_type, type_text: mmb_ph_type, fourcc: mmb_ph_type, type_hex: mmb_ph_type_hex, type_bytes: mmb_ph_type_bytes, uuid: mmb_ph_uuid, uuid_bytes: mmb_ph_uuid, user_type: mmb_ph_uuid, usertype: mmb_ph_uuid, user_type_bytes: mmb_ph_uuid, extended_type: mmb_ph_uuid, extended_type_bytes: mmb_ph_uuid, uuid_text: mmb_ph_uuid_text, has_uuid: mmb_ph_has_uuid, header_offset: start, box_header_offset: start, header_size: mmb_ph_header_size, header_length: mmb_ph_header_size, header_end: mmb_ph_payload_offset, payload_offset: mmb_ph_payload_offset, data_offset: mmb_ph_payload_offset, payload_size: mmb_ph_payload_size, data_length: mmb_ph_payload_size, end_offset: mmb_ph_end, next: mmb_ph_end, total_size: mmb_ph_end - start, parent_end: limit, source_limit: limit}
+    end
+
+    to _mmb_parse_header(data, start, limit, token)
+        set mmb_ph_geo to _mmb_geometry(data, start, limit)
+        set mmb_ph_payload_offset to mmb_ph_geo.payload_offset
+        set mmb_ph_payload_size to mmb_ph_geo.payload_size
+        set mmb_ph_end to mmb_ph_geo.end_offset
+        set mmb_ph_payload_view to _mmb_view(data, mmb_ph_payload_offset, mmb_ph_end, token, mmb_ph_geo.header_offset, mmb_ph_geo.header_size, mmb_ph_payload_offset, mmb_ph_payload_size, mmb_ph_end, limit, "payload")
+        set mmb_ph_payload to mmb_ph_payload_view
+        set mmb_ph_payload_eager to no
+        if mmb_ph_payload_size <= _mmb_max_eager then
+            set mmb_ph_payload to _mmb_bytes_slice(data, mmb_ph_payload_offset, mmb_ph_end)
+            set mmb_ph_payload_eager to yes
+        end
+        set mmb_ph_payload_preview to mmb_ph_payload
+        if mmb_ph_payload_size > _mmb_preview_bytes then
+            set mmb_ph_payload_preview to _mmb_bytes_slice(data, mmb_ph_payload_offset, mmb_ph_payload_offset + _mmb_preview_bytes)
+        end
+        set mmb_ph_geo.payload to mmb_ph_payload
+        set mmb_ph_geo.data to mmb_ph_payload
+        set mmb_ph_geo.payload_view to mmb_ph_payload_view
+        set mmb_ph_geo.payload_preview to mmb_ph_payload_preview
+        set mmb_ph_geo.payload_eager to mmb_ph_payload_eager
+        set mmb_ph_geo.payload_lazy to not mmb_ph_payload_eager
+        set mmb_ph_geo.source_validated to yes
+        set mmb_ph_geo.source_handle to token
+        set mmb_ph_geo.buffer_handle to token
+        set mmb_ph_geo.source_data to data
+        set mmb_ph_geo.source_buffer to data
+        set mmb_ph_geo.raw_data to data
+        set mmb_ph_geo.buffer to data
+        set mmb_ph_geo.input_data to data
+        set mmb_ph_geo.input_size to length(data)
+        set mmb_ph_geo.input_length to length(data)
+        give back mmb_ph_geo
     end
 
     to parse_box_header(value, offset, finish)
         set mmb_parse_args to _mmb_offset_args(offset, finish)
         set mmb_parse_unpacked to _mmb_unpack(value, mmb_parse_args.offset, mmb_parse_args.finish)
-        set mmb_parse_data to _mmb_input(mmb_parse_unpacked.data, "box data")
+        set mmb_parse_token to nothing
+        if is_record(value) then
+            set mmb_parse_token to _mmb_first_field(value, ["source_handle", "buffer_handle"], nothing)
+        end
+        set mmb_parse_data to _mmb_source_bytes(mmb_parse_unpacked.data, mmb_parse_token, "box data")
+        if not _mmb_source_handle_valid(mmb_parse_token) then
+            set mmb_parse_token to _mmb_register_source_handle()
+        end
         set mmb_parse_start to _mmb_index(mmb_parse_unpacked.offset, "offset", 0)
         set mmb_parse_limit to _mmb_limit(mmb_parse_data, mmb_parse_unpacked.finish)
-        give back _mmb_parse_header(mmb_parse_data, mmb_parse_start, mmb_parse_limit)
+        give back _mmb_parse_header(mmb_parse_data, mmb_parse_start, mmb_parse_limit, mmb_parse_token)
     end
 
     to try_parse_box_header(value, offset, finish)
@@ -576,28 +679,35 @@ module media_mp4_box
     to read_full_box(value, offset, finish)
         set mmb_full_args to _mmb_offset_args(offset, finish)
         set mmb_full_unpacked to _mmb_unpack(value, mmb_full_args.offset, mmb_full_args.finish)
-        set mmb_full_data to _mmb_input(mmb_full_unpacked.data, "box data")
+        set mmb_full_token to nothing
+        if is_record(value) then
+            set mmb_full_token to _mmb_first_field(value, ["source_handle", "buffer_handle"], nothing)
+        end
+        set mmb_full_data to _mmb_source_bytes(mmb_full_unpacked.data, mmb_full_token, "box data")
+        if not _mmb_source_handle_valid(mmb_full_token) then
+            set mmb_full_token to _mmb_register_source_handle()
+        end
         set mmb_full_start to _mmb_index(mmb_full_unpacked.offset, "offset", 0)
         set mmb_full_limit to _mmb_limit(mmb_full_data, mmb_full_unpacked.finish)
-        set mmb_full_header to _mmb_parse_header(mmb_full_data, mmb_full_start, mmb_full_limit)
+        set mmb_full_header to _mmb_parse_header(mmb_full_data, mmb_full_start, mmb_full_limit, mmb_full_token)
         if mmb_full_header.payload_size < 4 then
             _mmb_fail("full box '" + mmb_full_header.type + "' is truncated before its version and flags")
         end
         set mmb_full_offset to mmb_full_header.payload_offset
-        set mmb_full_version to mmb_full_data[mmb_full_offset]
+        set mmb_full_version to _mmb_byte(mmb_full_data, mmb_full_offset, "full box version")
         set mmb_full_flags to _mmb_u24be(mmb_full_data, mmb_full_offset + 1, "full box flags")
         set mmb_full_body_offset to mmb_full_offset + 4
         set mmb_full_body_size to mmb_full_header.end_offset - mmb_full_body_offset
-        set mmb_full_body_view to _mmb_view(mmb_full_data, mmb_full_body_offset, mmb_full_header.end_offset)
+        set mmb_full_body_view to _mmb_view(mmb_full_data, mmb_full_body_offset, mmb_full_header.end_offset, mmb_full_token, mmb_full_header.header_offset, mmb_full_header.header_size, mmb_full_header.payload_offset, mmb_full_header.payload_size, mmb_full_header.end_offset, mmb_full_limit, "body")
         set mmb_full_body to mmb_full_body_view
         set mmb_full_body_eager to no
         if mmb_full_body_size <= _mmb_max_eager then
-            set mmb_full_body to _mmb_slice(mmb_full_data, mmb_full_body_offset, mmb_full_header.end_offset)
+            set mmb_full_body to _mmb_bytes_slice(mmb_full_data, mmb_full_body_offset, mmb_full_header.end_offset)
             set mmb_full_body_eager to yes
         end
         set mmb_full_body_preview to mmb_full_body
         if mmb_full_body_size > _mmb_preview_bytes then
-            set mmb_full_body_preview to _mmb_slice(mmb_full_data, mmb_full_body_offset, mmb_full_body_offset + _mmb_preview_bytes)
+            set mmb_full_body_preview to _mmb_bytes_slice(mmb_full_data, mmb_full_body_offset, mmb_full_body_offset + _mmb_preview_bytes)
         end
         set mmb_full_header.version to mmb_full_version
         set mmb_full_header.flags to mmb_full_flags
@@ -616,38 +726,67 @@ module media_mp4_box
         give back mmb_full_header
     end
 
+    to _mmb_context_register(data, start, limit, source_token)
+        set mmb_cr_serial to _mmb_next_context_id
+        set _mmb_next_context_id to mmb_cr_serial + 1
+        // Unguessable id plus secret token: a predicted id or a live id copied
+        // from another caller without the matching handle is rejected.
+        set mmb_cr_id to "ctx-" + to_text(random_number()) + "-" + to_text(random_number()) + "-" + to_text(mmb_cr_serial)
+        set mmb_cr_secret to "cts-" + to_text(random_number()) + "-" + to_text(mmb_cr_serial)
+        // Store the validated buffer by reference (Redblue has value/COW
+        // semantics), so callers cannot alias or mutate the snapshot and 64
+        // contexts do not retain 64 copied full buffers.
+        set _mmb_contexts to push(_mmb_contexts, {id: mmb_cr_id, secret: mmb_cr_secret, data: data, start: start, limit: limit, source_token: source_token})
+        if length(_mmb_contexts) > _mmb_max_contexts then
+            set _mmb_contexts to _mmb_slice(_mmb_contexts, 1, length(_mmb_contexts))
+        end
+        give back {id: mmb_cr_id, secret: mmb_cr_secret}
+    end
+
+    to _mmb_context_lookup(id, secret)
+        if id is nothing or secret is nothing then
+            give back nothing
+        end
+        if not is_text(id) or not is_text(secret) then
+            give back nothing
+        end
+        for each mmb_cl_entry in _mmb_contexts
+            if mmb_cl_entry.id is id and mmb_cl_entry.secret is secret then
+                give back mmb_cl_entry
+            end
+        end
+        give back nothing
+    end
+
     to _mmb_iter_context(value, offset, finish)
-        // A validated context is reused as-is so paging does not re-scan the
-        // entire source buffer (and its byte list) on every page.
+        // Only handles with both a registered unguessable id and its secret
+        // token are trusted. Their canonical buffer is used, so caller edits
+        // to the exposed context record cannot change offsets or bytes.
         if is_record(value) then
             if _mmb_field(value, "kind", nothing) is "iter_context" then
-                set mmb_ic_ctx_data to _mmb_field(value, "data", nothing)
-                if not is_list(mmb_ic_ctx_data) and not is_text(mmb_ic_ctx_data) then
-                    _mmb_fail("iteration context has no valid box data")
+                set mmb_ic_ctx_id to _mmb_field(value, "context_id", nothing)
+                set mmb_ic_ctx_secret to _mmb_first_value_field(value, ["context_token", "context_secret"], nothing)
+                set mmb_ic_ctx_entry to _mmb_context_lookup(mmb_ic_ctx_id, mmb_ic_ctx_secret)
+                if mmb_ic_ctx_entry is not nothing then
+                    give back {kind: "iter_context", validated: yes, reused: yes, context_id: mmb_ic_ctx_id, context_token: mmb_ic_ctx_secret, data: mmb_ic_ctx_entry.data, start: mmb_ic_ctx_entry.start, limit: mmb_ic_ctx_entry.limit, source_handle: mmb_ic_ctx_entry.source_token, buffer_handle: mmb_ic_ctx_entry.source_token}
                 end
-                set mmb_ic_ctx_start to _mmb_index(_mmb_field(value, "start", nothing), "offset", 0)
-                set mmb_ic_ctx_limit to _mmb_index(_mmb_field(value, "limit", nothing), "limit", length(mmb_ic_ctx_data))
-                if mmb_ic_ctx_start > mmb_ic_ctx_limit then
-                    _mmb_fail("box offset " + to_text(mmb_ic_ctx_start) + " is beyond the parent boundary " + to_text(mmb_ic_ctx_limit))
+                if mmb_ic_ctx_id is not nothing or mmb_ic_ctx_secret is not nothing then
+                    // An evicted handle, guessed id, or a live id without the
+                    // matching secret must not fall back to caller fields.
+                    _mmb_fail("iteration context is stale or unknown")
                 end
-                if mmb_ic_ctx_limit > length(mmb_ic_ctx_data) then
-                    _mmb_fail("iteration context limit exceeds its source buffer")
-                end
-                give back {kind: "iter_context", validated: yes, reused: yes, data: mmb_ic_ctx_data, start: mmb_ic_ctx_start, limit: mmb_ic_ctx_limit}
             end
         end
         set mmb_ic_data_value to value
         set mmb_ic_start_arg to offset
         set mmb_ic_end_arg to finish
-        set mmb_ic_source_validated to no
+        set mmb_ic_token to nothing
         if is_record(value) then
             set mmb_ic_unpacked to _mmb_unpack(value, offset, finish)
             set mmb_ic_data_value to mmb_ic_unpacked.data
             set mmb_ic_start_arg to mmb_ic_unpacked.offset
             set mmb_ic_end_arg to mmb_ic_unpacked.finish
-            if _mmb_field(value, "source_validated", no) is yes then
-                set mmb_ic_source_validated to yes
-            end
+            set mmb_ic_token to _mmb_first_value_field(value, ["source_handle", "buffer_handle"], nothing)
         end
         if is_record(mmb_ic_start_arg) then
             set mmb_ic_parent to mmb_ic_start_arg
@@ -659,18 +798,19 @@ module media_mp4_box
                 set mmb_ic_end_arg to _mmb_first_field(mmb_ic_parent, ["end_offset", "end", "next"], nothing)
             end
         end
-        set mmb_ic_data to nothing
-        if mmb_ic_source_validated is yes and (is_list(mmb_ic_data_value) or is_text(mmb_ic_data_value)) then
-            set mmb_ic_data to mmb_ic_data_value
-        else
-            set mmb_ic_data to _mmb_input(mmb_ic_data_value, "box data")
+        // Validate through an already-issued handle when possible; otherwise
+        // validate once and mint a fresh opaque handle.
+        set mmb_ic_data to _mmb_source_bytes(mmb_ic_data_value, mmb_ic_token, "box data")
+        if not _mmb_source_handle_valid(mmb_ic_token) then
+            set mmb_ic_token to _mmb_register_source_handle()
         end
         set mmb_ic_start to _mmb_index(mmb_ic_start_arg, "offset", 0)
         set mmb_ic_limit to _mmb_limit(mmb_ic_data, mmb_ic_end_arg)
         if mmb_ic_start > mmb_ic_limit then
             _mmb_fail("box offset " + to_text(mmb_ic_start) + " is beyond the parent boundary " + to_text(mmb_ic_limit))
         end
-        give back {kind: "iter_context", validated: yes, reused: no, data: mmb_ic_data, start: mmb_ic_start, limit: mmb_ic_limit}
+        set mmb_ic_ctx to _mmb_context_register(mmb_ic_data, mmb_ic_start, mmb_ic_limit, mmb_ic_token)
+        give back {kind: "iter_context", validated: yes, reused: no, context_id: mmb_ic_ctx.id, context_token: mmb_ic_ctx.secret, data: mmb_ic_data, start: mmb_ic_start, limit: mmb_ic_limit, source_handle: mmb_ic_token, buffer_handle: mmb_ic_token}
     end
 
     // Build a validated iteration handle once, then pass it to iter_boxes or
@@ -687,10 +827,25 @@ module media_mp4_box
         set mmb_ip_data to context.data
         set mmb_ip_position to cursor
         set mmb_ip_limit to context.limit
+        set mmb_ip_start to _mmb_field(context, "start", 0)
+        set mmb_ip_token to _mmb_first_value_field(context, ["source_handle", "buffer_handle"], nothing)
+        // When the handle carries a registered id, always iterate the private
+        // validated buffer rather than the exposed (possibly edited) fields.
+        if is_record(context) then
+            set mmb_ip_ctx_id to _mmb_field(context, "context_id", nothing)
+            set mmb_ip_ctx_secret to _mmb_first_value_field(context, ["context_token", "context_secret"], nothing)
+            set mmb_ip_ctx_entry to _mmb_context_lookup(mmb_ip_ctx_id, mmb_ip_ctx_secret)
+            if mmb_ip_ctx_entry is not nothing then
+                set mmb_ip_data to mmb_ip_ctx_entry.data
+                set mmb_ip_limit to mmb_ip_ctx_entry.limit
+                set mmb_ip_start to mmb_ip_ctx_entry.start
+                set mmb_ip_token to mmb_ip_ctx_entry.source_token
+            end
+        end
         set mmb_ip_boxes to []
         set mmb_ip_count to 0
         while mmb_ip_position < mmb_ip_limit and mmb_ip_count < page_size
-            set mmb_ip_box to _mmb_parse_header(mmb_ip_data, mmb_ip_position, mmb_ip_limit)
+            set mmb_ip_box to _mmb_parse_header(mmb_ip_data, mmb_ip_position, mmb_ip_limit, mmb_ip_token)
             if mmb_ip_box.end_offset <= mmb_ip_position then
                 _mmb_fail("box at offset " + to_text(mmb_ip_position) + " did not advance the cursor")
             end
@@ -698,7 +853,7 @@ module media_mp4_box
             set mmb_ip_count to mmb_ip_count + 1
             set mmb_ip_position to mmb_ip_box.end_offset
         end
-        give back {ok: yes, valid: yes, boxes: mmb_ip_boxes, count: length(mmb_ip_boxes), next_offset: mmb_ip_position, cursor: mmb_ip_position, done: mmb_ip_position >= mmb_ip_limit, has_more: mmb_ip_position < mmb_ip_limit, start_offset: context.start, parent_end: mmb_ip_limit, page_size: page_size, context_reused: _mmb_field(context, "reused", no), validated_context: _mmb_field(context, "validated", no)}
+        give back {ok: yes, valid: yes, boxes: mmb_ip_boxes, count: length(mmb_ip_boxes), next_offset: mmb_ip_position, cursor: mmb_ip_position, done: mmb_ip_position >= mmb_ip_limit, has_more: mmb_ip_position < mmb_ip_limit, start_offset: mmb_ip_start, parent_end: mmb_ip_limit, page_size: page_size, context_reused: _mmb_field(context, "reused", no), validated_context: _mmb_field(context, "validated", no)}
     end
 
     // Bounded, list-returning iteration. The default cap prevents a file made
@@ -767,28 +922,98 @@ module media_mp4_box
         end
         set mmb_pi_base_index to _mmb_index(mmb_pi_base, "payload offset", 0)
         set mmb_pi_size_index to _mmb_index(mmb_pi_size, "payload size", 0)
-        set mmb_pi_data to nothing
-        if _mmb_field(value, "source_validated", no) is yes and (is_list(mmb_pi_source) or is_text(mmb_pi_source)) then
-            set mmb_pi_data to mmb_pi_source
-        else
-            set mmb_pi_data to _mmb_input(mmb_pi_source, "box data")
+        // Use the one-time validated buffer handle when available; otherwise
+        // fully validate the caller-supplied source bytes before any geometry
+        // decision. No full copy is made on either path.
+        set mmb_pi_token to _mmb_first_value_field(value, ["source_handle", "buffer_handle"], nothing)
+        set mmb_pi_data to _mmb_source_bytes(mmb_pi_source, mmb_pi_token, "box data")
+        if mmb_pi_base_index > length(mmb_pi_data) then
+            _mmb_fail("payload record is stale: payload offset exceeds its source buffer")
         end
-        give back {source: mmb_pi_data, offset: mmb_pi_base_index, size: mmb_pi_size_index}
+        if mmb_pi_size_index > length(mmb_pi_data) - mmb_pi_base_index then
+            _mmb_fail("payload record is stale: payload size exceeds its source buffer")
+        end
+        // Bind payload geometry to the authenticated box header. Caller
+        // records that lost or forged header metadata cannot pass stale checks.
+        set mmb_pi_header_offset_arg to _mmb_first_value_field(value, ["header_offset", "box_header_offset"], nothing)
+        set mmb_pi_header_size_arg to _mmb_first_value_field(value, ["header_size", "header_length"], nothing)
+        if mmb_pi_header_offset_arg is nothing or mmb_pi_header_size_arg is nothing then
+            _mmb_fail("payload record is stale: missing validated box header geometry")
+        end
+        set mmb_pi_header_offset to _mmb_index(mmb_pi_header_offset_arg, "header offset", 0)
+        set mmb_pi_header_size to _mmb_index(mmb_pi_header_size_arg, "header size", 0)
+        set mmb_pi_parent_arg to _mmb_first_value_field(value, ["box_parent_end", "parent_end", "source_limit"], nothing)
+        set mmb_pi_parent_limit to _mmb_limit(mmb_pi_data, mmb_pi_parent_arg)
+        set mmb_pi_geo_ok to yes
+        set mmb_pi_geo to nothing
+        try
+            set mmb_pi_geo to _mmb_geometry(mmb_pi_data, mmb_pi_header_offset, mmb_pi_parent_limit)
+        catch mmb_pi_problem
+            set mmb_pi_geo_ok to no
+        end
+        if mmb_pi_geo_ok is no then
+            _mmb_fail("payload record is stale: box header geometry could not be revalidated")
+        end
+        if mmb_pi_header_size is not mmb_pi_geo.header_size then
+            _mmb_fail("payload record is stale: header size does not match the declared box")
+        end
+        set mmb_pi_role to _mmb_field(value, "view_role", _mmb_field(value, "region", nothing))
+        if mmb_pi_role is nothing then
+            set mmb_pi_role to "box"
+        end
+        set mmb_pi_expected_offset to mmb_pi_geo.payload_offset
+        set mmb_pi_expected_size to mmb_pi_geo.payload_size
+        if mmb_pi_role is "box" then
+            if "end_offset" is in keys(value) then
+                set mmb_pi_record_end to _mmb_index(_mmb_field(value, "end_offset", nothing), "box end", 0)
+                if mmb_pi_record_end is not mmb_pi_geo.end_offset then
+                    _mmb_fail("payload record is stale: box end does not match the declared box")
+                end
+            end
+        else if mmb_pi_role is "payload" or mmb_pi_role is "body" then
+            set mmb_pi_box_offset_arg to _mmb_first_value_field(value, ["box_payload_offset"], nothing)
+            set mmb_pi_box_size_arg to _mmb_first_value_field(value, ["box_payload_size"], nothing)
+            set mmb_pi_box_end_arg to _mmb_first_value_field(value, ["box_end_offset"], nothing)
+            if mmb_pi_box_offset_arg is nothing or mmb_pi_box_size_arg is nothing or mmb_pi_box_end_arg is nothing then
+                _mmb_fail("payload record is stale: missing validated view geometry")
+            end
+            set mmb_pi_box_offset to _mmb_index(mmb_pi_box_offset_arg, "box payload offset", 0)
+            set mmb_pi_box_size to _mmb_index(mmb_pi_box_size_arg, "box payload size", 0)
+            set mmb_pi_box_end to _mmb_index(mmb_pi_box_end_arg, "box end offset", 0)
+            if mmb_pi_box_offset is not mmb_pi_geo.payload_offset or mmb_pi_box_size is not mmb_pi_geo.payload_size or mmb_pi_box_end is not mmb_pi_geo.end_offset then
+                _mmb_fail("payload record is stale: view bounds do not match the declared box")
+            end
+            if mmb_pi_role is "body" then
+                if mmb_pi_geo.payload_size < 4 then
+                    _mmb_fail("payload record is stale: full-box body is smaller than version and flags")
+                end
+                set mmb_pi_expected_offset to mmb_pi_geo.payload_offset + 4
+                set mmb_pi_expected_size to mmb_pi_geo.payload_size - 4
+            end
+        else
+            _mmb_fail("payload record is stale: unknown view role")
+        end
+        if mmb_pi_base_index is not mmb_pi_expected_offset or mmb_pi_size_index is not mmb_pi_expected_size then
+            _mmb_fail("payload record is stale: payload offset or size does not match the declared box bounds")
+        end
+        if mmb_pi_base_index < mmb_pi_header_offset + mmb_pi_header_size or mmb_pi_base_index + mmb_pi_size_index > mmb_pi_geo.end_offset then
+            _mmb_fail("payload record is stale: payload range is outside the declared box")
+        end
+        give back {source: mmb_pi_data, offset: mmb_pi_base_index, size: mmb_pi_size_index, source_handle: mmb_pi_token, header_offset: mmb_pi_geo.header_offset, header_size: mmb_pi_geo.header_size, box_payload_offset: mmb_pi_geo.payload_offset, box_payload_size: mmb_pi_geo.payload_size, box_end_offset: mmb_pi_geo.end_offset, box_parent_end: mmb_pi_parent_limit, view_role: mmb_pi_role}
     end
 
     to payload_view(value)
-        if is_record(value) and _mmb_field(value, "kind", nothing) is "payload_view" then
-            give back value
-        end
-        if is_record(value) and _mmb_field(value, "payload_view", nothing) is not nothing then
-            give back value.payload_view
-        end
+        // Always revalidate through payload_info against the declared header.
         set mmb_pv_info to _mmb_payload_info(value)
         set mmb_pv_end to mmb_pv_info.offset + mmb_pv_info.size
         if mmb_pv_end > length(mmb_pv_info.source) then
             _mmb_fail("payload view exceeds its source buffer")
         end
-        give back _mmb_view(mmb_pv_info.source, mmb_pv_info.offset, mmb_pv_end)
+        set mmb_pv_role to "payload"
+        if mmb_pv_info.view_role is "body" then
+            set mmb_pv_role to "body"
+        end
+        give back _mmb_view(mmb_pv_info.source, mmb_pv_info.offset, mmb_pv_end, mmb_pv_info.source_handle, mmb_pv_info.header_offset, mmb_pv_info.header_size, mmb_pv_info.box_payload_offset, mmb_pv_info.box_payload_size, mmb_pv_info.box_end_offset, mmb_pv_info.box_parent_end, mmb_pv_role)
     end
 
     to payload_slice(value, start, stop)
@@ -811,11 +1036,16 @@ module media_mp4_box
         if mmb_ps_start < 0 or mmb_ps_stop < mmb_ps_start or mmb_ps_stop > mmb_ps_info.size then
             _mmb_fail("payload slice range is out of bounds")
         end
+        // Every list-returning slice is hard capped, not just implicit ones.
+        // Otherwise an explicit stop could materialise a whole lazy mdat.
+        if mmb_ps_stop - mmb_ps_start > _mmb_max_slice_bytes then
+            _mmb_fail("payload slice range exceeds the " + to_text(_mmb_max_slice_bytes) + "-byte copy cap; use payload_page to stream")
+        end
         set mmb_ps_base to mmb_ps_info.offset
         if mmb_ps_base + mmb_ps_stop > length(mmb_ps_info.source) then
             _mmb_fail("payload slice exceeds its source buffer")
         end
-        give back _mmb_slice(mmb_ps_info.source, mmb_ps_base + mmb_ps_start, mmb_ps_base + mmb_ps_stop)
+        give back _mmb_bytes_slice(mmb_ps_info.source, mmb_ps_base + mmb_ps_start, mmb_ps_base + mmb_ps_stop)
     end
 
     // Bounded page of payload bytes for streaming a large lazy payload without
@@ -847,7 +1077,7 @@ module media_mp4_box
         if mmb_pp_base + mmb_pp_stop > length(mmb_pp_info.source) then
             _mmb_fail("payload page exceeds its source buffer")
         end
-        set mmb_pp_bytes to _mmb_slice(mmb_pp_info.source, mmb_pp_base + mmb_pp_start, mmb_pp_base + mmb_pp_stop)
+        set mmb_pp_bytes to _mmb_bytes_slice(mmb_pp_info.source, mmb_pp_base + mmb_pp_start, mmb_pp_base + mmb_pp_stop)
         give back {ok: yes, valid: yes, kind: "payload_page", lazy: no, offset: mmb_pp_start, start: mmb_pp_start, stop: mmb_pp_stop, next_offset: mmb_pp_stop, cursor: mmb_pp_stop, size: length(mmb_pp_bytes), payload_size: mmb_pp_info.size, page_size: mmb_pp_size, done: mmb_pp_stop >= mmb_pp_info.size, has_more: mmb_pp_stop < mmb_pp_info.size, data: mmb_pp_bytes, bytes: mmb_pp_bytes, payload: mmb_pp_bytes, source_offset: mmb_pp_base + mmb_pp_start}
     end
 
@@ -865,9 +1095,25 @@ module media_mp4_box
                         give back _mmb_type_text(mmb_bt_type_bytes)
                     end
                     set mmb_bt_hex to _mmb_field(value, "type_hex", nothing)
-                    set mmb_bt_hex_text to "0x" + to_text(mmb_bt_hex)
-                    if is_text(mmb_bt_hex) and length(mmb_bt_hex) is 8 and mmb_bt_record_type is mmb_bt_hex_text then
-                        give back mmb_bt_record_type
+                    set mmb_bt_hex_text to nothing
+                    if is_text(mmb_bt_hex) then
+                        if length(mmb_bt_hex) is 8 then
+                            set mmb_bt_hex_text to "0x" + mmb_bt_hex
+                        end
+                    end
+                    if mmb_bt_hex_text is not nothing and mmb_bt_record_type is mmb_bt_hex_text then
+                        set mmb_bt_hex_valid to yes
+                        set mmb_bt_hex_index to 0
+                        while mmb_bt_hex_index < 8
+                            set mmb_bt_hex_code to _mmb_char_code(text.slice(mmb_bt_hex, mmb_bt_hex_index, 1))
+                            if not ((mmb_bt_hex_code >= 48 and mmb_bt_hex_code <= 57) or (mmb_bt_hex_code >= 97 and mmb_bt_hex_code <= 102) or (mmb_bt_hex_code >= 65 and mmb_bt_hex_code <= 70)) then
+                                set mmb_bt_hex_valid to no
+                            end
+                            set mmb_bt_hex_index to mmb_bt_hex_index + 1
+                        end
+                        if mmb_bt_hex_valid is yes then
+                            give back "0x" + lowercase(mmb_bt_hex)
+                        end
                     end
                     _mmb_fail("box record type must be exactly four bytes")
                 end
@@ -881,6 +1127,17 @@ module media_mp4_box
                 _mmb_fail("box record type must be text or a list of four byte values")
             end
             if _mmb_first_field(value, ["uuid", "user_type", "usertype", "extended_type"], nothing) is not nothing then
+                set mmb_bt_uuid to _mmb_first_field(value, ["uuid", "user_type", "usertype", "extended_type"], nothing)
+                set mmb_bt_uuid_ok to yes
+                set mmb_bt_uuid_bytes to []
+                try
+                    set mmb_bt_uuid_bytes to _mmb_input(mmb_bt_uuid, "box uuid")
+                catch mmb_bt_uuid_problem
+                    set mmb_bt_uuid_ok to no
+                end
+                if mmb_bt_uuid_ok is no or length(mmb_bt_uuid_bytes) is not 16 then
+                    _mmb_fail("box record uuid must be exactly sixteen byte values")
+                end
                 give back "uuid"
             end
             _mmb_fail("box record needs a type, box_type, fourcc, or uuid field")
@@ -988,6 +1245,9 @@ module media_mp4_box
         end
         if mmb_val_offset < _mmb_zero then
             give back _mmb_validate_failure("offset must not be negative", mmb_val_strict)
+        end
+        if mmb_val_offset > _mmb_u64_max then
+            give back _mmb_validate_failure("offset does not fit in 64 unsigned bits", mmb_val_strict)
         end
         if mmb_val_size is _mmb_zero then
             if mmb_val_parent_arg is nothing then

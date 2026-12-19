@@ -36,9 +36,9 @@ list-valued `payload`/`data` fields for compatibility; larger payloads are
 never copied and instead expose a lazy `payload_view` record plus a bounded
 64-byte `payload_preview`. Use `payload_view(box)`, `payload_slice(box, start,
 stop)` (or `slice_payload`), and `payload_page(box, start, page_size)` for
-bounded streaming over large files. An implicit `payload_slice` without an
-explicit `stop` is capped at 4096 bytes and raises for larger payloads, so a
-lazy `mdat` cannot be materialised by accident; `payload_page` streams at most
+bounded streaming over large files. Every `payload_slice` is capped at 4096 bytes
+(whether `stop` is implicit or explicit) and raises for larger ranges, so a
+lazy `mdat` cannot be materialised in one copy; `payload_page` streams at most
 65536 bytes per page (4096 by default). Parsed records also retain
 `source_data` (the original validated buffer), so reusing a parsed record as
 input always reparses the original buffer rather than a payload slice.
@@ -46,7 +46,8 @@ input always reparses the original buffer rather than a payload slice.
 The four-character `type` is decoded as text only when it is valid UTF-8 and
 contains no Unicode Cc/Cf/Zl/Zp control or format characters (C0, DEL, C1,
 bidi overrides and isolates, zero-width/soft-hyphen/BOM characters, line and
-paragraph separators, tags, and variation selectors); otherwise it falls back
+paragraph separators, Arabic/Kaithi/Egyptian format controls, tags, and
+variation selectors); otherwise it falls back
 to a stable `0x`-prefixed hex spelling (for example non-UTF-8 QuickTime types
 or control-character FourCCs). The raw bytes remain available as `type_bytes`
 and `type_hex`. Invalid input raises a `Runtime` error prefixed with
@@ -92,7 +93,9 @@ set full_children to M.iter_boxes(data, full)
 
 `box_type(value, offset)` reads a four-character type from text, a byte list, a
 raw box, or a parsed box record, applying the same control-character-safe
-decoding/hex fallback. `validate_box_size(size, header_size, parent_end,
+decoding/hex fallback. On records that fall back to a `uuid`/`user_type`
+metadata field, that field must contain exactly sixteen byte values or the
+record is rejected. `validate_box_size(size, header_size, parent_end,
 offset, strict)` returns `yes` or `no`; pass `strict = yes` to raise on invalid
 input, or use `try_validate_box_size` for a structured result. Header sizes are
 bounded to the unsigned 64-bit range and must be at least 8 bytes. A size-zero
@@ -108,17 +111,23 @@ The parser rejects:
 - truncated size, type, largesize, uuid, version/flags, and payload fields;
 - boxes whose declared size exceeds the supplied buffer or parent boundary;
 - offset plus size values that overflow the unsigned 64-bit range;
-- negative, fractional, non-finite (NaN/infinity), or non-numeric offsets and
-  sizes;
+- negative, fractional, non-finite (NaN/infinity), unsafe-integer (beyond
+  +/-2^53-1), or non-numeric numeric offsets and sizes (decimal and text
+  inputs remain exact up to the unsigned 64-bit range);
 - size-zero validation without a parent boundary to resolve the box end.
 
 ## Immutability and aliasing
 
 Redblue records and lists are immutable values: assigning a field or passing a
 result to another helper produces a new value and never mutates a previously
-returned record. The alias fields (`payload`/`data`, uuid aliases, and body
-aliases) are therefore safe to read in any order; large payload/body aliases
-share a lazy view record over `source_data` rather than copying bytes.
+returned record. Byte-list inputs are validated and copied at the public
+boundary, and payload/context access revalidates its backing buffer instead of
+trusting caller-supplied `source_validated` fields. Iteration contexts carry a
+module-registered provenance id; a record that only asserts
+`kind: "iter_context"` is revalidated rather than reused. The alias fields
+(`payload`/`data`, uuid aliases, and body aliases) are safe to read in any
+order; large payload/body aliases share a lazy view record over `source_data`
+rather than copying bytes.
 
 ## Attribution
 

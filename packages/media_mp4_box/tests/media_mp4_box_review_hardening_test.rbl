@@ -40,7 +40,14 @@ test "review: payloads above the eager cap stay lazy and slice without copying"
         set implicit_caught to yes
     end
     expect implicit_caught to be yes
-    expect length(M.payload_slice(box, 0, 8192)) to be 8192
+    set explicit_caught to no
+    try
+        M.payload_slice(box, 0, 8192)
+    catch mmb_problem
+        set explicit_caught to yes
+    end
+    expect explicit_caught to be yes
+    expect M.payload_page(box, 0, 8192).size to be 8192
 end
 
 test "review: read_full_box keeps large bodies lazy and exposes liveness flags"
@@ -368,7 +375,22 @@ test "review: payload_slice caps implicit materialisation and payload_page strea
         set implicit_tail_caught to yes
     end
     expect implicit_tail_caught to be yes
-    expect length(M.payload_slice(box, 0, 8192)) to be 8192
+    set explicit_caught to no
+    try
+        M.payload_slice(box, 0, 8192)
+    catch mmb_problem
+        set explicit_caught to yes
+    end
+    expect explicit_caught to be yes
+    expect length(M.payload_slice(box, 0, 4096)) to be 4096
+    set over_cap_caught to no
+    try
+        M.payload_slice(box, 0, 4097)
+    catch mmb_problem
+        set over_cap_caught to yes
+    end
+    expect over_cap_caught to be yes
+    expect M.payload_page(box, 0, 8192).size to be 8192
     set page to M.payload_page(box, 0, 100)
     expect page.kind to be "payload_page"
     expect page.ok to be yes
@@ -434,7 +456,23 @@ test "review: bidi, zero-width, and format FourCC bytes fall back to hex"
         {bytes: [239, 191, 185, 97], hex: "efbfb961"},
         {bytes: [243, 160, 128, 129], hex: "f3a08081"},
         {bytes: [239, 184, 143, 97], hex: "efb88f61"},
-        {bytes: [205, 143, 97, 98], hex: "cd8f6162"}
+        {bytes: [205, 143, 97, 98], hex: "cd8f6162"},
+        {bytes: [216, 128, 97, 98], hex: "d8806162"},
+        {bytes: [216, 133, 97, 98], hex: "d8856162"},
+        {bytes: [219, 157, 97, 98], hex: "db9d6162"},
+        {bytes: [220, 143, 97, 98], hex: "dc8f6162"},
+        {bytes: [224, 162, 144, 97], hex: "e0a29061"},
+        {bytes: [224, 162, 145, 97], hex: "e0a29161"},
+        {bytes: [224, 163, 162, 97], hex: "e0a3a261"},
+        {bytes: [240, 145, 130, 189], hex: "f09182bd"},
+        {bytes: [240, 145, 131, 141], hex: "f091838d"},
+        {bytes: [240, 155, 178, 160], hex: "f09bb2a0"},
+        {bytes: [240, 155, 178, 163], hex: "f09bb2a3"},
+        {bytes: [240, 157, 133, 179], hex: "f09d85b3"},
+        {bytes: [240, 157, 133, 186], hex: "f09d85ba"},
+        {bytes: [240, 147, 145, 159], hex: "f093919f"},
+        {bytes: [240, 147, 145, 164], hex: "f09391a4"},
+        {bytes: [240, 147, 145, 175], hex: "f09391af"}
     ]
     for each vector in vectors
         set type_bytes to vector.bytes
@@ -508,4 +546,110 @@ test "review: source buffers and payload slices stay stable across reparses"
     expect page.boxes[0].type to be "free"
     expect M.payload_slice(box, 0, 4) to be [1, 2, 3, 4]
     expect M.payload_slice(again, 0, 4) to be [1, 2, 3, 4]
+end
+
+test "review: caller mutation cannot alter parsed records or trusted contexts"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 20, 109, 111, 111, 118, 0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
+    set box to M.parse_box_header(data)
+    set saved_source to box.source_data
+    append("data", 0)
+    expect length(data) to be 21
+    expect length(saved_source) to be 20
+    expect length(box.source_data) to be 20
+    expect M.payload_slice(box, 0, 4) to be [0, 0, 0, 12]
+    set context to M.create_iter_context(box)
+    expect context.limit to be 20
+    set tampered to context
+    set tampered.data to [0, 0, 0, 8]
+    set tampered.start to 0
+    set tampered.limit to 8
+    set page to M.iter_boxes_page(tampered, nothing, nothing, nothing, 10)
+    expect page.context_reused to be yes
+    expect page.count to be 1
+    expect page.boxes[0].type to be "moov"
+    set stale to box
+    set stale.source_data to [0, 0, 0, 8]
+    set stale_caught to no
+    try
+        M.payload_slice(stale, 0, 4)
+    catch mmb_problem
+        set stale_caught to yes
+    end
+    expect stale_caught to be yes
+    set invalid_source to box
+    set invalid_source.source_data to [0, 0, 0, 20, 999, 111, 111, 118, 0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
+    set invalid_caught to no
+    try
+        M.payload_slice(invalid_source, 0, 4)
+    catch mmb_problem
+        set invalid_caught to yes
+    end
+    expect invalid_caught to be yes
+end
+
+test "review: self-asserted iteration contexts are revalidated, not trusted"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 8, 102, 114, 101, 101, 0, 0, 0, 8, 115, 107, 105, 112]
+    set forged to {kind: "iter_context", validated: yes, reused: yes, data: data, start: 0, limit: 16}
+    set page to M.iter_boxes_page(forged, nothing, nothing, nothing, 10)
+    expect page.context_reused to be no
+    expect page.validated_context to be yes
+    expect page.count to be 2
+    expect page.boxes[0].type to be "free"
+    expect page.boxes[1].type to be "skip"
+    set bad_forged to {kind: "iter_context", validated: yes, reused: yes, data: [0, 0, 0, 8, 999, 114, 101, 101], start: 0, limit: 8}
+    set caught to no
+    try
+        M.iter_boxes_page(bad_forged, nothing, nothing, nothing, 10)
+    catch mmb_problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "review: uuid record metadata requires exactly sixteen byte values"
+    import media_mp4_box to M
+    set valid to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    expect M.box_type({uuid: valid}) to be "uuid"
+    expect M.box_type({user_type: valid}) to be "uuid"
+    expect M.box_type({extended_type: valid}) to be "uuid"
+    set bad_values to [[], [0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "short", "not-a-uuid", 42]
+    for each bad in bad_values
+        set caught to no
+        try
+            M.box_type({uuid: bad})
+        catch mmb_problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set non_byte_caught to no
+    try
+        M.box_type({uuid: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 999]})
+    catch mmb_problem
+        set non_byte_caught to yes
+    end
+    expect non_byte_caught to be yes
+end
+
+test "review: number inputs above the safe integer limit are rejected"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 8, 102, 114, 101, 101]
+    expect M.validate_box_size(9007199254740991, 8) to be yes
+    expect M.validate_box_size(9007199254740992, 8) to be no
+    expect M.validate_box_size(9007199254740993, 8) to be no
+    expect M.validate_box_size(10000000000000000, 8) to be no
+    expect M.validate_box_size(-9007199254740992, 8) to be no
+    expect M.try_validate_box_size(9007199254740992, 8).ok to be no
+    set offset_caught to no
+    try
+        M.parse_box_header(data, 9007199254740992)
+    catch mmb_problem
+        set offset_caught to yes
+    end
+    expect offset_caught to be yes
+    expect M.try_parse_box_header(data, 9007199254740992).ok to be no
+    set big to decimal.from_text("9007199254740992")
+    expect M.validate_box_size(big, 8) to be yes
 end
