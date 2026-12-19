@@ -16,6 +16,9 @@ test "frame_sample_count rejects mixed record and positional arguments"
             set rejected to yes
         end
         expect rejected to be yes
+        set structured to F.try_frame_sample_count(call[0], call[1])
+        expect structured.ok to be no
+        expect structured.error_code to be "mixed_block_size_arguments"
     end
     set too_many to no
     try
@@ -82,6 +85,14 @@ end
 test "non-finite and extreme finite numeric boundaries fail without corruption"
     import media_flac_frame to F
     set frame to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 29]
+    // Deterministic finite checks guarantee coverage even when the runtime
+    // rejects non-finite literals before a package is called.
+    set finite_extreme to F.try_frame_sample_count({block_size: 1e308})
+    expect finite_extreme.ok to be no
+    expect finite_extreme.error_code to be "bad_block_size"
+    set finite_fraction to F.try_frame_sample_count({code: 6, extra: 1.5})
+    expect finite_fraction.ok to be no
+    expect finite_fraction.error_code to be "bad_block_size"
     // Derive non-finite values defensively: some runtimes reject these
     // expressions before the package is called. When values are available,
     // verify the structured-error contract directly instead of count-only
@@ -261,6 +272,7 @@ test "frame_sample_count rejects extraneous block size payloads for fixed codes"
             set rejected to yes
         end
         expect rejected to be yes
+        expect F.try_frame_sample_count(call[0], call[1]).error_code to be "bad_block_size"
     end
     set bad_records to [
         {code: 1, extra: 1.5},
@@ -294,6 +306,8 @@ test "frame_sample_count rejects unknown record fields"
         {size_code: 7, raw: 65535, crc: 0},
         {block_size: 4096, block_size_code: 12}
     ]
+    set bad_codes to ["bad_block_size_record", "bad_block_size_record", "bad_block_size_record", "bad_block_size_record", "bad_block_size_record", "ambiguous_block_size_record"]
+    set bad_index to 0
     for each bad in bad_records
         set rejected to no
         try
@@ -302,10 +316,12 @@ test "frame_sample_count rejects unknown record fields"
             set rejected to yes
         end
         expect rejected to be yes
+        expect F.try_frame_sample_count(bad).error_code to be bad_codes[bad_index]
+        set bad_index to bad_index + 1
     end
     expect F.frame_sample_count({block_size: 4096}) to be 4096
     expect F.frame_sample_count({code: 6, extra: 255}) to be 256
-    expect F.frame_sample_count({code: 7, raw: 65535}) to be 65536
+    expect F.try_frame_sample_count({code: 7, raw: 65535}).error_code to be "bad_block_size"
 end
 
 test "unknown keys are bounded and sanitized in errors"
@@ -332,6 +348,7 @@ test "unknown keys are bounded and sanitized in errors"
         set long_record_rejected to yes
     end
     expect long_record_rejected to be yes
+    expect F.try_frame_sample_count(long_opts).error_code to be "bad_block_size_record"
 
     set control_opts to collections.namedtuple(["bad\nkey\t\u0001"], [1])
     set control_result to F.try_parse_frame_header(frame, control_opts)
@@ -348,6 +365,7 @@ test "unknown keys are bounded and sanitized in errors"
         set control_record_rejected to yes
     end
     expect control_record_rejected to be yes
+    expect F.try_frame_sample_count(control_opts).error_code to be "bad_block_size_record"
 
     expect F.try_parse_frame_header(frame, {not_an_option: 1}).error_code to be "bad_options"
     expect F.frame_sample_count({block_size: 4096}) to be 4096

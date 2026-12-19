@@ -101,13 +101,13 @@ test "parse_frame_header maps every bit-depth code and rejects the reserved code
 end
 test "parse_frame_header maps every block-size code and rejects the reserved code"
     import media_flac_frame to F
-    set expected_counts to [192, 576, 1152, 2304, 4608, 256, 65536, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
+    set expected_counts to [192, 576, 1152, 2304, 4608, 256, 65535, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
     set code to 1
     while code <= 15
         if code is 6 then
             set base to [255, 248, code * 16 + 9, 24, 0, 255]
         else if code is 7 then
-            set base to [255, 248, code * 16 + 9, 24, 0, 255, 255]
+            set base to [255, 248, code * 16 + 9, 24, 0, 255, 254]
         else
             set base to [255, 248, code * 16 + 9, 24, 0]
         end

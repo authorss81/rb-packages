@@ -64,12 +64,14 @@ test "computes sample counts for every block-size class and extra edge"
     expect F.frame_sample_count(6, 0) to be 1
     expect F.frame_sample_count(6, 255) to be 256
     expect F.frame_sample_count(7, 0) to be 1
-    expect F.frame_sample_count(7, 65535) to be 65536
+    expect F.try_frame_sample_count(7, 65535).error_code to be "bad_block_size"
     expect F.frame_sample_count(8) to be 256
     expect F.frame_sample_count(15) to be 32768
     expect F.frame_sample_count({block_size_code: 6, block_size_minus_one: 255}) to be 256
-    expect F.frame_sample_count({size_code: 7, raw: 65535}) to be 65536
+    expect F.try_frame_sample_count({size_code: 7, raw: 65535}).error_code to be "bad_block_size"
     set bad_calls to [[0], [16], [-1], [6], [6, 256], [7], [7, 65536]]
+    set bad_codes to ["reserved_block_size", "bad_block_size_code", "bad_block_size_code", "missing_block_size", "bad_block_size", "missing_block_size", "bad_block_size"]
+    set bad_index to 0
     for each call in bad_calls
         set rejected to no
         try
@@ -82,6 +84,15 @@ test "computes sample counts for every block-size class and extra edge"
             set rejected to yes
         end
         expect rejected to be yes
+        set structured to nothing
+        if length(call) is 1 then
+            set structured to F.try_frame_sample_count(call[0])
+        else
+            set structured to F.try_frame_sample_count(call[0], call[1])
+        end
+        expect structured.ok to be no
+        expect structured.error_code to be bad_codes[bad_index]
+        set bad_index to bad_index + 1
     end
 end
 test "validates header CRC-8 and detects corrupted header or frame body CRC-16"
