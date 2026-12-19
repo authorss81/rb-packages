@@ -4,6 +4,9 @@ module ai_bm25_rank
     constant SPLIT_PATTERN to "[^\\pL\\pN\\pM]+"
     constant NUMBER_PATTERN to "\\A\\pN+\\z"
     constant MARK_ONLY_PATTERN to "\\A\\pM+\\z"
+    constant ASCII_ALNUM_PATTERN to "[A-Za-z0-9]"
+    constant ASCII_LETTER_PATTERN to "[A-Za-z]"
+    constant ASCII_DIGITS_PATTERN to "\\A[0-9]+\\z"
     constant BM25_MAX_INPUT_CHARS to 200000
     constant BM25_MAX_TOKEN_CHARS to 4096
     constant BM25_MAX_TOKENS to 20000
@@ -247,32 +250,28 @@ module ai_bm25_rank
         set bm25_p_min to _bm25_min_length(bm25_p_opts)
         set bm25_p_numbers to _bm25_keep_numbers(bm25_p_opts)
         set bm25_p_stopwords to _bm25_sorted_unique(_bm25_stopwords(bm25_p_opts, bm25_p_lower))
-        set bm25_p_stop_record to collections.defaultdict(no)
-        set bm25_p_index to 0
-        while bm25_p_index < length(bm25_p_stopwords)
-            set bm25_p_stop_record to collections.put(bm25_p_stop_record, bm25_p_stopwords[bm25_p_index], yes)
-            set bm25_p_index to bm25_p_index + 1
-        end
         give back {
             options: bm25_p_opts,
             lower: bm25_p_lower,
             min_length: bm25_p_min,
             keep_numbers: bm25_p_numbers,
             stopwords: bm25_p_stopwords,
-            stop_count: length(bm25_p_stopwords),
-            stop_record: bm25_p_stop_record
+            stop_count: length(bm25_p_stopwords)
         }
+    end
+
+    set _bm25_sorted_contains to to(values, target)
+        if target is in values then
+            give back yes
+        end
+        give back no
     end
 
     set _bm25_is_stopword to to(prepared, token)
         if prepared.stop_count is 0 then
             give back no
         end
-        set bm25_is_found to collections.get(prepared.stop_record, token)
-        if bm25_is_found.value is yes then
-            give back yes
-        end
-        give back no
+        give back _bm25_sorted_contains(prepared.stopwords, token)
     end
 
     set _bm25_terms_from_raw to to(raw, prepared)
@@ -285,11 +284,25 @@ module ai_bm25_rank
             end
             if bm25_tp_token is not "" then
                 _bm25_guard_token_chars(bm25_tp_token, "text token")
-                if not regex.is_match(bm25_tp_token, MARK_ONLY_PATTERN) then
+                set bm25_tp_mark_only to no
+                if not regex.is_match(bm25_tp_token, ASCII_ALNUM_PATTERN) then
+                    if regex.is_match(bm25_tp_token, MARK_ONLY_PATTERN) then
+                        set bm25_tp_mark_only to yes
+                    end
+                end
+                if bm25_tp_mark_only is no then
                     if length(bm25_tp_token) >= prepared.min_length then
                         set bm25_tp_keep to yes
                         if prepared.keep_numbers is no then
-                            if regex.is_match(bm25_tp_token, NUMBER_PATTERN) then
+                            set bm25_tp_is_number to no
+                            if not regex.is_match(bm25_tp_token, ASCII_LETTER_PATTERN) then
+                                if regex.is_match(bm25_tp_token, ASCII_DIGITS_PATTERN) then
+                                    set bm25_tp_is_number to yes
+                                else if regex.is_match(bm25_tp_token, NUMBER_PATTERN) then
+                                    set bm25_tp_is_number to yes
+                                end
+                            end
+                            if bm25_tp_is_number then
                                 set bm25_tp_keep to no
                             end
                         end
@@ -394,44 +407,112 @@ module ai_bm25_rank
         if length(corpus) > BM25_MAX_DOCUMENTS then
             _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_DOCUMENTS) + " documents")
         end
+        set bm25_d_pre_raw to 0
+        for each bm25_d_pre_item in corpus
+            if is_list(bm25_d_pre_item) then
+                if length(bm25_d_pre_item) > BM25_MAX_TOKENS then
+                    _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+                end
+                set bm25_d_pre_raw to bm25_d_pre_raw + length(bm25_d_pre_item)
+                if bm25_d_pre_raw > BM25_MAX_CORPUS_RAW_TOKENS then
+                    _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
+                end
+            else if not is_text(bm25_d_pre_item) then
+                _bm25_fail("corpus must be a list of documents")
+            end
+        end
         set bm25_d_out to []
         set bm25_d_total to 0
         set bm25_d_raw_total to 0
         set bm25_d_chars to 0
         for each bm25_d_item in corpus
             set bm25_d_raw to []
+            set bm25_d_empty_doc to no
             if is_text(bm25_d_item) then
-                _bm25_guard_chars(bm25_d_item, "corpus document")
-                set bm25_d_chars to bm25_d_chars + length(bm25_d_item)
+                set bm25_d_item_len to length(bm25_d_item)
+                if bm25_d_item_len > BM25_MAX_INPUT_CHARS then
+                    _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
+                end
+                set bm25_d_chars to bm25_d_chars + bm25_d_item_len
                 if bm25_d_chars > BM25_MAX_CORPUS_CHARS then
                     _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_CHARS) + " characters")
                 end
-                _bm25_guard_text_token_count(bm25_d_item, "corpus document")
-                set bm25_d_raw to _bm25_nonempty_tokens(regex.split(bm25_d_item, SPLIT_PATTERN))
-                if length(bm25_d_raw) > BM25_MAX_TOKENS then
-                    _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+                if bm25_d_item_len is 0 then
+                    set bm25_d_terms to []
+                    set bm25_d_empty_doc to yes
+                else
+                    _bm25_guard_text_token_count(bm25_d_item, "corpus document")
+                    set bm25_d_raw to _bm25_nonempty_tokens(regex.split(bm25_d_item, SPLIT_PATTERN))
+                    if length(bm25_d_raw) > BM25_MAX_TOKENS then
+                        _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+                    end
+                    set bm25_d_empty_doc to no
                 end
             else if is_list(bm25_d_item) then
                 if length(bm25_d_item) > BM25_MAX_TOKENS then
                     _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                 end
-                if bm25_d_raw_total + length(bm25_d_item) > BM25_MAX_CORPUS_RAW_TOKENS then
+                set bm25_d_raw_total to bm25_d_raw_total + length(bm25_d_item)
+                if bm25_d_raw_total > BM25_MAX_CORPUS_RAW_TOKENS then
                     _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
                 end
                 set bm25_d_item_chars to 0
-                set bm25_d_raw to []
+                set bm25_d_terms to []
                 for each bm25_d_token in bm25_d_item
                     if not is_text(bm25_d_token) then
                         _bm25_fail("corpus must be a list of documents")
                     end
-                    _bm25_guard_token_chars(bm25_d_token, "corpus token")
+                    set bm25_d_token_len to length(bm25_d_token)
+                    if bm25_d_token_len > BM25_MAX_TOKEN_CHARS then
+                        _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
+                    end
                     set bm25_d_token_clean to text.trim(bm25_d_token)
-                    _bm25_guard_token_chars(bm25_d_token_clean, "corpus token")
-                    set bm25_d_item_chars to bm25_d_item_chars + length(bm25_d_token_clean)
+                    set bm25_d_token_len to length(bm25_d_token_clean)
+                    if bm25_d_token_len > BM25_MAX_TOKEN_CHARS then
+                        _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
+                    end
+                    set bm25_d_item_chars to bm25_d_item_chars + bm25_d_token_len
                     if bm25_d_item_chars > BM25_MAX_INPUT_CHARS then
                         _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
                     end
-                    append("bm25_d_raw", bm25_d_token_clean)
+                    if bm25_d_token_len > 0 then
+                        if prepared.lower then
+                            set bm25_d_token_clean to lowercase(bm25_d_token_clean)
+                            set bm25_d_token_len to length(bm25_d_token_clean)
+                            if bm25_d_token_len > BM25_MAX_TOKEN_CHARS then
+                                _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
+                            end
+                        end
+                        if bm25_d_token_len >= prepared.min_length then
+                            set bm25_d_mark_only to no
+                            if not regex.is_match(bm25_d_token_clean, ASCII_ALNUM_PATTERN) then
+                                if regex.is_match(bm25_d_token_clean, MARK_ONLY_PATTERN) then
+                                    set bm25_d_mark_only to yes
+                                end
+                            end
+                            if bm25_d_mark_only is no then
+                                set bm25_d_keep to yes
+                                if prepared.keep_numbers is no then
+                                    set bm25_d_is_number to no
+                                    if not regex.is_match(bm25_d_token_clean, ASCII_LETTER_PATTERN) then
+                                        if regex.is_match(bm25_d_token_clean, ASCII_DIGITS_PATTERN) then
+                                            set bm25_d_is_number to yes
+                                        else if regex.is_match(bm25_d_token_clean, NUMBER_PATTERN) then
+                                            set bm25_d_is_number to yes
+                                        end
+                                    end
+                                    if bm25_d_is_number then
+                                        set bm25_d_keep to no
+                                    end
+                                end
+                                if bm25_d_keep then
+                                    if not _bm25_is_stopword(prepared, bm25_d_token_clean) then
+                                        append("bm25_d_terms", bm25_d_token_clean)
+                                    end
+                                end
+                            end
+                        end
+                    end
                 end
                 set bm25_d_chars to bm25_d_chars + bm25_d_item_chars
                 if bm25_d_chars > BM25_MAX_CORPUS_CHARS then
@@ -440,11 +521,15 @@ module ai_bm25_rank
             else
                 _bm25_fail("corpus must be a list of documents")
             end
-            set bm25_d_raw_total to bm25_d_raw_total + length(bm25_d_raw)
-            if bm25_d_raw_total > BM25_MAX_CORPUS_RAW_TOKENS then
-                _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
+            if is_list(bm25_d_item) is no then
+                if bm25_d_empty_doc is no then
+                    set bm25_d_raw_total to bm25_d_raw_total + length(bm25_d_raw)
+                    if bm25_d_raw_total > BM25_MAX_CORPUS_RAW_TOKENS then
+                        _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
+                    end
+                    set bm25_d_terms to _bm25_terms_from_raw(bm25_d_raw, prepared)
+                end
             end
-            set bm25_d_terms to _bm25_terms_from_raw(bm25_d_raw, prepared)
             set bm25_d_total to bm25_d_total + length(bm25_d_terms)
             if bm25_d_total > BM25_MAX_CORPUS_TOKENS then
                 _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_TOKENS) + " tokens")
@@ -652,8 +737,17 @@ module ai_bm25_rank
         give back value
     end
 
+    set _bm25_term_frequency to to(terms, target)
+        set bm25_tfq_count to 0
+        for each bm25_tfq_term in terms
+            if bm25_tfq_term is target then
+                set bm25_tfq_count to bm25_tfq_count + 1
+            end
+        end
+        give back bm25_tfq_count
+    end
+
     set _bm25_score_terms to to(unique_terms, weights, document_terms, average_length, k1, b)
-        set bm25_st_entries to _bm25_tf_entries(document_terms)
         set bm25_st_length to length(document_terms)
         set bm25_st_norm to 0
         if average_length > 0 then
@@ -663,7 +757,7 @@ module ai_bm25_rank
         set bm25_st_score to 0
         set bm25_st_index to 0
         while bm25_st_index < length(unique_terms)
-            set bm25_st_tf_value to _bm25_tf_count(bm25_st_entries, unique_terms[bm25_st_index])
+            set bm25_st_tf_value to _bm25_term_frequency(document_terms, unique_terms[bm25_st_index])
             if bm25_st_tf_value > 0 then
                 set bm25_st_component to _bm25_tf_component(bm25_st_tf_value, k1, bm25_st_base)
                 set bm25_st_score to bm25_st_score + weights[bm25_st_index] * bm25_st_component

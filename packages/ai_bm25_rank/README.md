@@ -229,8 +229,9 @@ Run the package tests from this directory. The original `.rb` suite is kept
 unchanged; the `.rbl` suites add the canonical nominal contract, Slice 3
 hardening, additional Slice 3 edge/spec coverage, contract-edge coverage for
 identifier/numeric/keyword-like terms and parser-produced option records,
-requeue edge coverage for non-ASCII numerals and empty-corpus validation, and
-bounded stress coverage.
+requeue edge coverage for non-ASCII numerals and empty-corpus validation,
+review-fix coverage, deep per-function edge/failure coverage, and bounded
+stress coverage.
 
 ```sh
 rb test tests/ai_bm25_rank_test.rb
@@ -254,6 +255,8 @@ rb test tests/ai_bm25_rank_slice3_spec_edge_test.rbl
 rb test tests/ai_bm25_rank_stress_test.rbl
 rb test tests/ai_bm25_rank_slice5_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice6_failclosed_test.rbl
+rb test tests/ai_bm25_rank_slice7_review_fixes_test.rbl
+rb test tests/ai_bm25_rank_slice3_deep_edge_test.rbl
 ```
 
 ## Attribution

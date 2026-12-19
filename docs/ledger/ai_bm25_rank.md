@@ -171,3 +171,35 @@ spellings of the same word remain distinct terms, although combining marks are
 now preserved instead of discarded. No `[BLOCKED_BY_CORE]` condition was hit;
 `\pM` regex support and all required runtime primitives are available in
 Redblue v0.16.1.
+
+## Deep-edge resumed pass
+
+Preserved all existing source and tests; added
+`tests/ai_bm25_rank_slice3_deep_edge_test.rbl` (6 tests) covering previously
+uncovered edges for every public function and alias:
+
+- `tokenize`/`tokenise`: lowercase expansion before `min_length`, Unicode
+  stopword matching after lowercase.
+- `term_freq`/`term_frequencies`: token-list cap enforced before stopword
+  filtering (20000 accepted as empty record, 20001 rejected).
+- `idf_from_counts`: negative-zero counts accepted, fractional counts rejected,
+  ceiling counts finite.
+- `idf`/`inverse_document_frequency`: numeric dispatch still validates
+  options; filtered-single-token terms still validate corpus members.
+- `score_doc`/`score_document`/`bm25_score`: negative-zero `k1`/`b` accepted
+  and alias-consistent; mark-only query/document returns zero.
+- `rank_corpus`/`rank_documents`/`rank`: over-cap corpus documents rejected
+  even with zero limit; zero limit returns empty list.
+
+README test list refreshed to include the slice7 and deep-edge suites.
+
+Source hardening in this pass:
+- Replaced per-token sorted-entry scans in scoring with bounded direct
+  term-frequency counting (preserves the work-cell guard and ranking).
+- Added ASCII fast paths before Unicode `\pM`/`\pN` regex checks to avoid
+  pathological per-token regex-property costs.
+- Avoided quadratic persistent-map stopword construction by using native
+  membership over the sorted stopword list.
+- Pre-validated list-document raw token budgets and fast-pathed empty string
+  documents; inlined corpus list token filtering.
+Full `ops-core/verify.sh ai_bm25_rank` passes all 23 test files (rc 0).
