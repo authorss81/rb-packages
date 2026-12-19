@@ -429,8 +429,9 @@ test "exposed internal helpers validate types and bounds before looping"
     end
 end
 
-test "record field cardinality is capped at 128 fields without DoS"
+test "record cardinality and field name/value sizes are capped before sorting or scanning"
     import sys_ipnet to IP
+    import collections
     set names to ["address", "prefix"]
     set values_list to ["10.0.0.1", 24]
     set index to 0
@@ -454,6 +455,34 @@ test "record field cardinality is capped at 128 fields without DoS"
     expect IP.overlaps(over_limit, "10.0.0.0/8") to be no
     expect IP.prefix_mask(over_limit) is nothing to be yes
     expect IP.parse_cidr_result({address: over_limit}).code to be "record_too_large"
+
+    // Oversized field names are rejected before the duplicate-detection sort.
+    set long_name to "n"
+    set index to 0
+    while index < 80
+        set long_name to long_name + "n"
+        set index to index + 1
+    end
+    set long_name_record to collections.namedtuple(["address", "prefix", long_name], ["10.0.0.1", 24, 1])
+    expect IP.parse_cidr_result(long_name_record).code to be "invalid_record"
+    expect IP.try_parse_cidr(long_name_record) is nothing to be yes
+
+    // Oversized text values and list values are rejected at snapshot time.
+    set long_value to ""
+    set index to 0
+    while index < 5000
+        set long_value to long_value + "a"
+        set index to index + 1
+    end
+    expect IP.parse_cidr_result({address: "10.0.0.1", prefix: 24, extra: long_value}).code to be "invalid_record"
+    set long_list to []
+    set index to 0
+    while index < 8200
+        set long_list to push(long_list, index)
+        set index to index + 1
+    end
+    expect IP.parse_cidr_result({address: "10.0.0.1", prefix: 24, extra: long_list}).code to be "invalid_record"
+    expect IP.parse_cidr_result({address: long_value}).code to be "invalid_record"
 end
 
 test "structurally equal record aliases are accepted with bounded comparison"
@@ -689,8 +718,9 @@ test "tri-state query helpers expose conflict and parse errors without failing o
     expect agreed.ok to be yes
     expect agreed.value to be yes
     set disjoint to IP.overlaps_result(block, "2001:db8::/32", 8, nothing)
-    expect disjoint.ok to be yes
+    expect disjoint.ok to be no
     expect disjoint.value to be no
+    expect disjoint.code to be "family_mismatch"
     set bad to IP.overlaps_result("bad", "10.0.0.0/8")
     expect bad.ok to be no
     expect bad.value to be no
@@ -706,8 +736,10 @@ test "tri-state query helpers expose conflict and parse errors without failing o
     expect inside.ok to be yes
     expect inside.value to be yes
     set other_family to IP.contains_result(block, "2001:db8::1", 8)
-    expect other_family.ok to be yes
+    expect other_family.ok to be no
     expect other_family.value to be no
+    expect other_family.code to be "family_mismatch"
+    expect IP.contains(block, "2001:db8::1", 8) to be no
     set forged to IP.parse_cidr("10.0.0.0/32")
     set forged.network_bytes to [0, 0, 0, 0]
     set forged.broadcast_bytes to [255, 255, 255, 255]
@@ -906,6 +938,21 @@ test "oversized decimal prefixes stay bounded and classify consistently"
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("24.000000000000000000000000000000")).block.prefix to be 24
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("-1")).code to be "prefix_out_of_range"
     expect IP.parse_cidr_result("10.0.0.1", "-1").code to be "prefix_out_of_range"
+    set boundary_prefixes to [
+        "999999999999999999999",
+        "9999999999999999999999",
+        "99999999999999999999999",
+        "999999999999999999999999"
+    ]
+    for each boundary_prefix in boundary_prefixes
+        expect IP.parse_cidr_result("10.0.0.1", boundary_prefix).code to be "prefix_out_of_range"
+        expect IP.parse_cidr_result("10.0.0.1", "-" + boundary_prefix).code to be "prefix_out_of_range"
+        expect IP.parse_cidr_result("10.0.0.1", decimal.from_text(boundary_prefix)).code to be "prefix_out_of_range"
+        expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("-" + boundary_prefix)).code to be "prefix_out_of_range"
+        expect IP.parse_cidr_result({address: "10.0.0.1", prefix: decimal.from_text(boundary_prefix)}).code to be "prefix_out_of_range"
+    end
+    // A 24-digit prefix with a trailing non-digit is still invalid, not overflowed.
+    expect IP.parse_cidr_result("10.0.0.1", "99999999999999999999999x").code to be "prefix_invalid"
 end
 
 test "null groups are rejected on wrappers but allowed on canonical IPv4 blocks"
@@ -970,8 +1017,23 @@ test "whitespace gate rejects CR, tab, and newline but trims edges"
     expect IP.parse_cidr_result("10.0.0.1\n/8").code to be "invalid_character"
     expect IP.parse_cidr_result("2001:db8::1\r/64").code to be "invalid_character"
     expect IP.parse_cidr_result("2001:db8::1/\r64").code to be "invalid_character"
+    // Permissive parsing intentionally trims ASCII edge whitespace; strict
+    // lexical mode rejects those same padded inputs.
     expect IP.parse_cidr_result("10.0.0.1\r").ok to be yes
     expect IP.parse_cidr_result(" \t\n\r10.0.0.0/8\r\n\t ").ok to be yes
+    set strict_rejected to ["10.0.0.1\r", " \t\n\r10.0.0.0/8\r\n\t ", " 10.0.0.0/8", "10.0.0.0/8 "]
+    for each candidate in strict_rejected
+        set strict_caught to no
+        set strict_message to ""
+        try
+            IP.parse_cidr_strict(candidate)
+        catch error of Runtime
+            set strict_caught to yes
+            set strict_message to to_text(error)
+        end
+        expect strict_caught to be yes
+        expect text.contains(strict_message, "strict_whitespace") or text.contains(strict_message, "strict_character") to be yes
+    end
     expect IP._si_is_ws("\r") to be yes
     expect IP._si_is_ws("\t") to be yes
     expect IP._si_is_ws("\n") to be yes
@@ -1081,27 +1143,62 @@ test "formally published internal helpers validate direct inputs and bounds"
     expect caught to be yes
 end
 
-test "validated internal helpers keep validation work linear on wide records"
+test "wide distinct nested records deep-compare within budget and repeated deep aliases work"
     import sys_ipnet to IP
-    set names to ["address", "ip"]
-    set vals to ["10.0.0.1", "10.0.0.1"]
+    import collections
+    set shared_names to ["address", "prefix"]
     set index to 0
-    while index < 126
-        set names to push(names, "f" + to_text(index))
-        set vals to push(vals, index)
+    while index < 124
+        set shared_names to push(shared_names, "field_" + to_text(index) + "_long_name_padding")
         set index to index + 1
     end
-    set wide to collections.namedtuple(names, vals)
-    expect IP.parse_cidr(wide).network to be "10.0.0.1"
-    set nested to wide
+    // Build five distinct, structurally equal wide records and wrap each in a
+    // distinct ten-level record chain so the left-is-right identity fast path
+    // cannot be taken during alias comparison.
+    set chains to []
+    set chain_index to 0
+    while chain_index < 5
+        set vals_i to ["10.0.0.1", 24]
+        set index to 0
+        while index < 124
+            set vals_i to push(vals_i, index)
+            set index to index + 1
+        end
+        set wide_i to collections.namedtuple(shared_names, vals_i)
+        set chain_i to wide_i
+        set depth to 0
+        while depth < 10
+            set chain_i to {address: chain_i}
+            set depth to depth + 1
+        end
+        set chains to push(chains, chain_i)
+        set chain_index to chain_index + 1
+    end
+    set aliased to {address: chains[0], ip: chains[1], addr: chains[2], host: chains[3], text: chains[4]}
+    set resolved to IP.parse_cidr(aliased)
+    expect resolved.network to be "10.0.0.0"
+    expect resolved.prefix to be 24
+    expect IP.parse_cidr_result(aliased).ok to be yes
+    // Same wide shape as a standalone nested wrapper still resolves.
+    expect IP.parse_cidr(chains[0]).network to be "10.0.0.0"
+    set too_deep to chains[0]
     set depth to 0
-    while depth < 15
-        set nested to {address: nested}
+    while depth < 7
+        set too_deep to {address: too_deep}
         set depth to depth + 1
     end
-    expect IP.parse_cidr(nested).network to be "10.0.0.1"
-    set too_deep to {address: nested}
     expect IP.parse_cidr_result(too_deep).code to be "nesting_too_deep"
+    // Distinct structurally equal lists longer than the 4096-step comparison
+    // budget are rejected as conflict rather than compared without bound.
+    set equal_left to []
+    set equal_right to []
+    set index to 0
+    while index < 5000
+        set equal_left to push(equal_left, index)
+        set equal_right to push(equal_right, index)
+        set index to index + 1
+    end
+    expect IP.parse_cidr_result({address: equal_left, ip: equal_right}).code to be "address_conflict"
 end
 
 test "mapped IPv6, malformed literals, and strict CIDR boundaries"
@@ -1113,10 +1210,15 @@ test "mapped IPv6, malformed literals, and strict CIDR boundaries"
     expect mapped.address to be "::ffff:192.168.1.1"
     expect IP.contains("::ffff:192.168.1.0/120", "::ffff:192.168.1.200") to be yes
     expect IP.contains("::ffff:192.168.1.0/120", "192.168.1.200") to be no
-    expect IP.contains_result("::ffff:192.168.1.0/120", "192.168.1.200").ok to be yes
-    expect IP.contains_result("::ffff:192.168.1.0/120", "192.168.1.200").value to be no
+    set mapped_contains to IP.contains_result("::ffff:192.168.1.0/120", "192.168.1.200")
+    expect mapped_contains.ok to be no
+    expect mapped_contains.value to be no
+    expect mapped_contains.code to be "family_mismatch"
     expect IP.overlaps("::ffff:192.168.1.0/120", "192.168.1.0/24") to be no
-    expect IP.overlaps_result("::ffff:192.168.1.0/120", "192.168.1.0/24").ok to be yes
+    set mapped_overlap to IP.overlaps_result("::ffff:192.168.1.0/120", "192.168.1.0/24")
+    expect mapped_overlap.ok to be no
+    expect mapped_overlap.value to be no
+    expect mapped_overlap.code to be "family_mismatch"
     expect IP.parse_cidr_strict("10.0.0.0/24").canonical to be yes
     set strict_missing to no
     try
@@ -1152,6 +1254,57 @@ test "mapped IPv6, malformed literals, and strict CIDR boundaries"
     expect IP.parse_ip_result("::ffff:192.168.1.1").family to be "ipv6"
 end
 
+test "canonical block aliases reject CIDR-text and structured mutations"
+    import sys_ipnet to IP
+    set mutated to IP.parse_cidr("10.0.0.0/8")
+    set mutated.address to "10.0.0.0/8"
+    set mutated.ip to "10.0.0.0/8"
+    set mutated.addr to "10.0.0.0/8"
+    set mutated.host to "10.0.0.0/8"
+    set mutated.text to "10.0.0.0/8"
+    expect IP.parse_cidr_result(mutated).code to be "invalid_record"
+    expect IP.contains(mutated, "10.0.0.1") to be no
+
+    set net_mutated to IP.parse_cidr("10.0.0.0/8")
+    set net_mutated.network to "10.0.0.0/8"
+    set net_mutated.network_addr to "10.0.0.0/8"
+    set net_mutated.first to "10.0.0.0/8"
+    expect IP.parse_cidr_result(net_mutated).code to be "invalid_record"
+
+    set wrapped_mutated to IP.parse_cidr("10.0.0.0/8")
+    set wrapped_alias to ["10.0.0.0", 8]
+    set wrapped_mutated.address to wrapped_alias
+    set wrapped_mutated.ip to wrapped_alias
+    set wrapped_mutated.addr to wrapped_alias
+    set wrapped_mutated.host to wrapped_alias
+    set wrapped_mutated.text to wrapped_alias
+    expect IP.parse_cidr_result(wrapped_mutated).code to be "invalid_record"
+
+    // Structured aliases remain legal on wrapper records.
+    set wrapped to IP.parse_cidr({address: {address: "10.0.0.1", prefix: 8}, ip: {prefix: 8, address: "10.0.0.1"}})
+    expect wrapped.prefix to be 8
+    expect wrapped.network to be "10.0.0.0"
+end
+
+test "_si_build copies caller bytes and whole-number floats format canonically"
+    import sys_ipnet to IP
+    set source to {bytes: [10, 0, 0, 1]}
+    set built to IP._si_build(source, "ipv4", 24)
+    expect built.bytes to be [10, 0, 0, 1]
+    set source.bytes to [99, 99, 99, 99]
+    expect built.bytes to be [10, 0, 0, 1]
+    expect built.network_bytes to be [10, 0, 0, 0]
+    set float_source to {bytes: [10.0, 0.0, 0.0, 1.0]}
+    set float_built to IP._si_build(float_source, "ipv4", 24.0)
+    expect float_built.address to be "10.0.0.1"
+    expect float_built.bytes to be [10, 0, 0, 1]
+    expect IP._si_hex_short(255.0) to be "ff"
+    expect IP._si_hex_short(65535.0) to be "ffff"
+    expect IP._si_format_v4([1.0, 2.0, 3.0, 4.0]) to be "1.2.3.4"
+    expect IP._si_format_v6([0.0, 0.0, 0.0, 0.0, 0.0, 65535.0, 49152.0, 513.0]) to be "::ffff:192.0.2.1"
+    expect IP._si_format_v6([8193.0, 3512.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]) to be "2001:db8::1"
+end
+
 test "helper wrappers expose edge behavior for masks, family, and text forms"
     import sys_ipnet to IP
     expect IP.prefix_mask(0, "ipv4") to be "0.0.0.0"
@@ -1172,4 +1325,245 @@ test "helper wrappers expose edge behavior for masks, family, and text forms"
     expect IP.host_count_text("::/0") to be "340282366920938463463374607431768211456"
     expect IP.contains_result("10.0.0.0/8", "10.1.1.1", 16).ok to be no
     expect IP.contains_result("10.0.0.0/8", "10.1.1.1", 16).code to be "prefix_conflict"
+end
+
+test "oversized prefixes beyond the 24-character window classify syntax before range"
+    import sys_ipnet to IP
+    set digits24 to ""
+    set index to 0
+    while index < 24
+        set digits24 to digits24 + "9"
+        set index to index + 1
+    end
+    set zeros25 to "0000000000000000000000000"
+    expect IP.parse_cidr_result("10.0.0.1", digits24 + "x").code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1", digits24 + "9").code to be "prefix_out_of_range"
+    expect IP.parse_cidr_result("10.0.0.1", "+" + digits24 + "9").code to be "prefix_out_of_range"
+    expect IP.parse_cidr_result("10.0.0.1", "-" + digits24 + "x").code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1", zeros25).code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1", "-" + zeros25).code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1", digits24 + ".5").code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1", decimal.from_text(digits24 + "9")).code to be "prefix_out_of_range"
+    expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("-" + digits24 + "9")).code to be "prefix_out_of_range"
+    expect IP.parse_cidr_result("10.0.0.1", decimal.from_text(digits24 + ".5")).code to be "prefix_invalid"
+    // Direct helper surface follows the same classification.
+    expect IP._si_prefix_result(digits24 + "x", 32, "prefix").code to be "prefix_invalid"
+    expect IP._si_prefix_result(zeros25, 32, "prefix").code to be "prefix_invalid"
+end
+
+test "forged snapshots reject duplicate names and unbounded values"
+    import sys_ipnet to IP
+    expect IP._si_snapshot_valid({names: ["prefix", "prefix"], values: [20, 24]}) to be no
+    expect IP._si_snapshot_valid({names: ["prefix", "prefix"], values: [20, 20]}) to be no
+    expect IP._si_snapshot_valid({names: ["prefix", "family"], values: [20, "ipv4"]}) to be yes
+    set long_value to ""
+    set index to 0
+    while index < 4097
+        set long_value to long_value + "a"
+        set index to index + 1
+    end
+    expect IP._si_snapshot_valid({names: ["a"], values: [long_value]}) to be no
+    set long_list to []
+    set index to 0
+    while index < 8193
+        set long_list to push(long_list, index)
+        set index to index + 1
+    end
+    expect IP._si_snapshot_valid({names: ["a"], values: [long_list]}) to be no
+    // A forged duplicate cannot smuggle a conflicting prefix through the
+    // exported record-only snapshot path.
+    expect IP._si_prefix_mask_record_snapshot_result({names: ["prefix", "prefix"], values: [20, 24]}).code to be "invalid_record"
+end
+
+test "exported half-group parser enforces bounded value and label lengths"
+    import sys_ipnet to IP
+    set long_groups to ""
+    set index to 0
+    while index < 65
+        set long_groups to long_groups + "1"
+        set index to index + 1
+    end
+    expect IP._si_parse_half_groups(long_groups, "left").code to be "input_too_long"
+    set long_side to ""
+    set index to 0
+    while index < 65
+        set long_side to long_side + "s"
+        set index to index + 1
+    end
+    expect IP._si_parse_half_groups("1", long_side).code to be "invalid_argument"
+    expect IP._si_parse_half_groups("1", "left").bytes to be [1]
+    expect IP._si_parse_half_groups("", "left").bytes to be []
+end
+
+test "snapshot failures return structured codes without re-enumerating keys"
+    import sys_ipnet to IP
+    import collections
+    set names to []
+    set values to []
+    set index to 0
+    while index < 129
+        set names to push(names, "field_" + to_text(index))
+        set values to push(values, index)
+        set index to index + 1
+    end
+    set oversized to collections.namedtuple(names, values)
+    set result to IP._si_snapshot_result(oversized)
+    expect result.ok to be no
+    expect result.code to be "record_too_large"
+    expect IP._si_snapshot_result(42).ok to be no
+    expect IP._si_snapshot_result(42).code to be "invalid_record"
+end
+
+test "same-alias helper rejects invalid and oversized names lists"
+    import sys_ipnet to IP
+    set record to {address: "10.0.0.1", ip: "10.0.0.1"}
+    expect IP._si_same_alias(record, ["address", "ip"]).ok to be yes
+    expect IP._si_same_alias(record, "address").ok to be no
+    expect IP._si_same_alias(record, 42).ok to be no
+    expect IP._si_same_alias(record, ["address", 42]).ok to be no
+    expect IP._si_same_alias(record, [["address"]]).ok to be no
+    set long_name to ""
+    set index to 0
+    while index < 65
+        set long_name to long_name + "a"
+        set index to index + 1
+    end
+    expect IP._si_same_alias(record, [long_name]).ok to be no
+    set huge_names to []
+    set index to 0
+    while index < 129
+        set huge_names to push(huge_names, "field_" + to_text(index))
+        set index to index + 1
+    end
+    expect IP._si_same_alias(record, huge_names).ok to be no
+    expect IP._si_same_alias_from(IP._si_snapshot(record), huge_names).ok to be no
+    expect IP._si_same_alias_from(IP._si_snapshot(record), ["address", "ip"]).ok to be yes
+end
+
+test "deep_equal_step clamps huge budgets and rejects invalid bounds"
+    import sys_ipnet to IP
+    set scalar to IP._si_deep_equal_step(1, 1, 0, 1e300)
+    expect scalar.equal to be yes
+    expect scalar.budget <= 4096 to be yes
+    expect scalar.budget >= 0 to be yes
+    expect IP._si_deep_equal_step([1, 2], [1, 2], 0, 1e300).equal to be yes
+    expect IP._si_deep_equal_step(1, 1, 0, -1).equal to be no
+    expect IP._si_deep_equal_step(1, 1, 0, "999").equal to be no
+    expect IP._si_deep_equal_step(1, 1, 1.5, 10).equal to be no
+    set big_left to []
+    set big_right to []
+    set index to 0
+    while index < 5000
+        set big_left to push(big_left, 1)
+        set big_right to push(big_right, 1)
+        set index to index + 1
+    end
+    set bounded to IP._si_deep_equal_step(big_left, big_right, 0, 1e300)
+    expect bounded.equal to be no
+    expect bounded.budget to be 0
+end
+
+test "strict canonical rejects unknown fields and list prefix smuggling"
+    import sys_ipnet to IP
+    set rejected to [
+        {address: "10.0.0.0", prefix: 24, extra: "metadata"},
+        {address: "10.0.0.0", prefix: 24, future_field: 1},
+        {address: "10.0.0.0", prefix: 24, network: "10.0.0.0/24", note: "alias"},
+        ["10.0.0.0", decimal.from_text("24.000000000000000000")],
+        ["10.0.0.0", decimal.from_text("24")]
+    ]
+    for each candidate in rejected
+        set caught to no
+        set message to ""
+        try
+            IP.parse_cidr_strict(candidate)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "strict_canonical") to be yes
+    end
+    expect IP.parse_cidr_strict(["10.0.0.0", "24"]).prefix to be 24
+    expect IP.parse_cidr_strict(["10.0.0.0/24", nothing]).prefix to be 24
+    expect IP.parse_cidr_strict(["10.0.0.0", 24]).prefix to be 24
+end
+
+test "forged cached block snapshots are rejected"
+    import sys_ipnet to IP
+    set block to IP.parse_cidr("10.0.0.0/24")
+    set block_snap to IP._si_snapshot(block)
+    set other to IP.parse_cidr("192.168.1.0/24")
+    set other_snap to IP._si_snapshot(other)
+    set forged to IP._si_validate_block_snapshot_with_cached(other_snap, block, nothing, other_snap)
+    expect forged is not nothing to be yes
+    expect forged.code to be "invalid_record"
+    // Also reject a forged block snapshot whose field value was tampered.
+    set tampered_names to []
+    set tampered_values to []
+    set index to 0
+    while index < length(block_snap.names)
+        set tampered_names to push(tampered_names, block_snap.names[index])
+        if block_snap.names[index] is "network" then
+            set tampered_values to push(tampered_values, "192.168.1.0")
+        else
+            set tampered_values to push(tampered_values, block_snap.values[index])
+        end
+        set index to index + 1
+    end
+    set tampered_snap to {names: tampered_names, values: tampered_values}
+    set tampered_result to IP._si_validate_block_snapshot_with_cached(IP._si_snapshot(block), block, nothing, tampered_snap)
+    expect tampered_result is not nothing to be yes
+    expect tampered_result.code to be "invalid_record"
+    set ok_result to IP._si_validate_block_snapshot_with_cached(IP._si_snapshot(block), block, nothing, block_snap)
+    expect ok_result is nothing to be yes
+end
+
+test "exported error helpers bound and sanitize direct input"
+    import sys_ipnet to IP
+    set good to IP._si_error("invalid_ipv4", "bad address", "ipv4")
+    expect good.ok to be no
+    expect good.code to be "invalid_ipv4"
+    expect good.error_code to be "invalid_ipv4"
+    expect good.family to be "ipv4"
+    set bad_code to IP._si_error(42, "bad address", "ipv4")
+    expect bad_code.code to be "invalid_argument"
+    expect is_text(bad_code.detail) to be yes
+    set bad_family to IP._si_error("invalid_ipv4", "bad address", {a: 1})
+    expect bad_family.code to be "invalid_argument"
+    expect bad_family.family is nothing to be yes
+    set injected to IP._si_error("bad\ncode", "line1\nline2", "ipv4")
+    expect injected.code to be "invalid_argument"
+    expect text.contains(injected.detail, "\n") to be no
+    set long_detail to ""
+    set index to 0
+    while index < 600
+        set long_detail to long_detail + "a"
+        set index to index + 1
+    end
+    set bad_detail to IP._si_error("invalid_ipv4", long_detail, "ipv4")
+    expect bad_detail.code to be "invalid_argument"
+    expect length(bad_detail.detail) <= 512 to be yes
+    set caught to no
+    set message to ""
+    try
+        IP._si_fail("invalid_argument", long_detail)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect length(message) <= 600 to be yes
+    expect text.contains(message, long_detail) to be no
+    set caught to no
+    set message to ""
+    try
+        IP._si_fail("bad\ncode", "line1\nline2")
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "\n") to be no
+    expect text.contains(message, "sys_ipnet[invalid_argument]") to be yes
 end
