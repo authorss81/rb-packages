@@ -130,10 +130,15 @@ end
 
 test "os-release parse_file reads and parses a real file"
     import sys_os_release as O
-    set osr_path to "/tmp/sys_os_release_parse_file_test_249.txt"
-    files_write(osr_path, "ID=filetest\r\nVERSION=\"1 (test)\"\r\nID=filelast\r\n")
-    set osr_file to O.parse_file(osr_path)
-    expect O.get_value(osr_file, "ID") to be "filelast"
-    expect O.get_value(osr_file, "VERSION") to be "1 (test)"
-    files_delete(osr_path)
+    set osr_path to "/tmp/sys_os_release_parse_file_test_249_" + to_text(random_number()) + ".txt"
+    try
+        files_write(osr_path, "ID=filetest\r\nVERSION=\"1 (test)\"\r\nID=filelast\r\n")
+        set osr_file to O.parse_file(osr_path)
+        expect O.get_value(osr_file, "ID") to be "filelast"
+        expect O.get_value(osr_file, "VERSION") to be "1 (test)"
+    finally
+        if files_exists(osr_path) then
+            files_delete(osr_path)
+        end
+    end
 end

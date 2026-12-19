@@ -75,7 +75,8 @@ test "review: parse_file enforces path policy and sanitized errors"
     set osr_long_path to "/tmp/" + osr_repeat("p", 4100)
     set osr_long_error to osr_file_error(osr_long_path)
     expect contains(osr_long_error, "at most 4096") to be yes
-    set osr_missing_error to osr_file_error("/tmp/review_missing_marker_249")
+    set osr_missing_path to "/tmp/review_missing_marker_249_" + to_text(random_number())
+    set osr_missing_error to osr_file_error(osr_missing_path)
     expect contains(osr_missing_error, "cannot read file") to be yes
     expect contains(osr_missing_error, "review_missing_marker_249") to be no
 end
@@ -262,7 +263,7 @@ test "review: BOM offset math with multibyte content and malformed BOM fragments
     expect osr_bad_utf8 to be yes
 end
 
-test "review: reserved runtime names and non-spec whitespace are rejected"
+test "review: reserved runtime names rejected and surrounding ASCII whitespace trimmed"
     import sys_os_release as O
     to osr_line_error(line, line_number)
         try
@@ -277,8 +278,21 @@ test "review: reserved runtime names and non-spec whitespace are rejected"
         set osr_msg to osr_line_error(osr_name + "=v", 1)
         expect contains(osr_msg, "sys_os_release:") to be yes
         expect contains(osr_msg, "invalid variable name") to be yes
+        set osr_parse_msg to ""
+        try
+            O.parse_os_release("ID=ok\n" + osr_name + "=v")
+        catch error of Runtime failure
+            set osr_parse_msg to failure.message
+        end
+        expect contains(osr_parse_msg, "sys_os_release:") to be yes
+        expect contains(osr_parse_msg, "line 2") to be yes
+        expect contains(osr_parse_msg, "invalid variable name") to be yes
     end
     expect O.parse_line("_A1=ok") to be {key: "_A1", value: "ok"}
+    set osr_parsed_underscore to O.parse_os_release("_A1=x\nID=ok\n")
+    expect O.ordered_keys(osr_parsed_underscore) to be ["_A1", "ID"]
+    expect O.get_value(osr_parsed_underscore, "_A1") to be "x"
+    expect O.get_value(osr_parsed_underscore, "ID") to be "ok"
     expect O.parse_line("ID=ok") to be {key: "ID", value: "ok"}
     set osr_nbsp to bytes.text([194, 160])
     set osr_leading_nbsp to osr_line_error(osr_nbsp + "ID=ok", 2)
@@ -325,4 +339,98 @@ test "review: ordered_keys returns a fresh list and errors are sanitized"
         set osr_closed_msg to failure.message
     end
     expect contains(osr_closed_msg, "Division by zero") to be yes
+end
+
+test "review: line_number must be a positive integer on every entry"
+    import sys_os_release as O
+    to osr_call_error(value, line_number)
+        try
+            O.parse_line(value, line_number)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    to osr_unquote_error(value, line_number)
+        try
+            O.unquote_value(value, line_number)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set osr_bad_numbers to ["2", 1.5, 0, -1, [2], yes]
+    for each osr_bad in osr_bad_numbers
+        set osr_line_msg to osr_call_error("ID=ok", osr_bad)
+        expect contains(osr_line_msg, "sys_os_release:") to be yes
+        expect contains(osr_line_msg, "line_number must be a positive integer") to be yes
+        set osr_unquote_msg to osr_unquote_error("ok", osr_bad)
+        expect contains(osr_unquote_msg, "sys_os_release:") to be yes
+        expect contains(osr_unquote_msg, "line_number must be a positive integer") to be yes
+    end
+    set osr_fail_line_msg to ""
+    try
+        O._osr_fail_line("probe", "2")
+    catch error of Runtime failure
+        set osr_fail_line_msg to failure.message
+    end
+    expect contains(osr_fail_line_msg, "sys_os_release:") to be yes
+    expect contains(osr_fail_line_msg, "line_number must be a positive integer") to be yes
+    expect O.parse_line("ID=ok", nothing) to be {key: "ID", value: "ok"}
+    expect O.unquote_value("ok", nothing) to be "ok"
+end
+
+test "review: multibyte trimming and large control-character content"
+    import sys_os_release as O
+    set osr_eacute to bytes.text([195, 169])
+    expect O.parse_line("NAME= " + osr_eacute + " ").value to be osr_eacute
+    expect O.parse_line("NAME=\t" + osr_eacute + " ").value to be osr_eacute
+    expect O.parse_line("NAME=" + osr_eacute + " ").value to be osr_eacute
+    expect O.unquote_value(" " + osr_eacute + " ") to be osr_eacute
+    expect O.unquote_value("\t" + osr_eacute + " ") to be osr_eacute
+    to osr_line_error(line, line_number)
+        try
+            O.parse_line(line, line_number)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    to osr_repeat(character, count)
+        set osr_rp_piece to character
+        while length(osr_rp_piece) < count
+            set osr_rp_piece to osr_rp_piece + osr_rp_piece
+        end
+        give back text.slice(osr_rp_piece, 0, count)
+    end
+    for each osr_key in [" " + osr_eacute + " ", "\t" + osr_eacute + " ", osr_eacute + " "]
+        set osr_key_msg to osr_line_error(osr_key + "=v", 2)
+        expect contains(osr_key_msg, "sys_os_release:") to be yes
+        expect contains(osr_key_msg, "line 2") to be yes
+        expect contains(osr_key_msg, "invalid variable name") to be yes
+    end
+    set osr_esc to bytes.text([27])
+    set osr_large to osr_repeat("a", 5000)
+    expect O.parse_line("NAME=" + osr_large).value to be osr_large
+    set osr_large_control to osr_large + osr_esc + "b"
+    set osr_large_msg to osr_line_error("NAME=" + osr_large_control, 3)
+    expect contains(osr_large_msg, "sys_os_release:") to be yes
+    expect contains(osr_large_msg, "line 3") to be yes
+    expect contains(osr_large_msg, "control characters") to be yes
+    set osr_large_unquote_msg to ""
+    try
+        O.unquote_value(osr_large_control, 4)
+    catch error of Runtime failure
+        set osr_large_unquote_msg to failure.message
+    end
+    expect contains(osr_large_unquote_msg, "line 4") to be yes
+    expect contains(osr_large_unquote_msg, "control characters") to be yes
+    set osr_large_parse_msg to ""
+    try
+        O.parse_os_release("ID=ok\nNAME=" + osr_large_control + "\n")
+    catch error of Runtime failure
+        set osr_large_parse_msg to failure.message
+    end
+    expect contains(osr_large_parse_msg, "line 2") to be yes
+    expect contains(osr_large_parse_msg, "control characters") to be yes
 end

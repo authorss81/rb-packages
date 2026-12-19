@@ -85,3 +85,17 @@ Hardened all review findings without removing existing behavior:
 
 No `[BLOCKED_BY_CORE]` item was encountered; the Redblue compiler and stdlib
 provided everything needed for the pure implementation.
+
+## Final review-fix slice (pkg-sys-249)
+
+- Guarded all `collections.namedtuple` record construction with package-prefixed
+  errors and added end-to-end `parse_os_release` coverage for `_A1` and `value`.
+- Validated `line_number` as a positive integer at every public/private entry
+  (`parse_line`, `unquote_value`, `_osr_parse_line`, `_osr_fail_line`).
+- Removed regex-gated control validation; control detection now uses
+  deterministic forbidden-character scans, with pre-counted line splits,
+  multibyte-safe byte trimming, and large (>4096-byte) control tests.
+- Real-world fixture resolution no longer depends on the caller's cwd.
+- Removed the stray package-root benchmark script and tightened `parse_file`
+  size/re-resolution checks; the runtime exposes no stat or nonblocking file
+  reader, so FIFO/pre-read size limits remain bounded by the runtime primitive.

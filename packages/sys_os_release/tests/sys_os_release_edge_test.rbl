@@ -97,10 +97,15 @@ test "os-release parse_file rejects NUL paths and reports malformed file lines"
     set osr_nul_error to osr_file_error(osr_nul_path)
     expect contains(osr_nul_error, "sys_os_release:") to be yes
     expect contains(osr_nul_error, "NUL") to be yes
-    set osr_path to "/tmp/sys_os_release_parse_file_bad_249.txt"
-    files_write(osr_path, "ID=ok\nVERSION=\"broken\n")
-    set osr_malformed_error to osr_file_error(osr_path)
-    expect contains(osr_malformed_error, "line 2") to be yes
-    expect contains(osr_malformed_error, "unterminated double quote") to be yes
-    files_delete(osr_path)
+    set osr_path to "/tmp/sys_os_release_parse_file_bad_249_" + to_text(random_number()) + ".txt"
+    try
+        files_write(osr_path, "ID=ok\nVERSION=\"broken\n")
+        set osr_malformed_error to osr_file_error(osr_path)
+        expect contains(osr_malformed_error, "line 2") to be yes
+        expect contains(osr_malformed_error, "unterminated double quote") to be yes
+    finally
+        if files_exists(osr_path) then
+            files_delete(osr_path)
+        end
+    end
 end

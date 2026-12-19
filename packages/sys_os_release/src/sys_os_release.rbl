@@ -11,8 +11,15 @@
 // stripping a single trailing carriage return from each line. parse_line only
 // accepts a single line (no embedded newline or interior carriage return). A
 // UTF-8 BOM is stripped only at content offset 0 of parse_os_release. NUL bytes,
-// oversized input/lines and malformed quoting raise catchable, package-prefixed
-// errors; line-aware errors include the one-based offending line number.
+// other C0 control characters (except horizontal tab) and DEL, oversized
+// input/lines and malformed quoting raise catchable, package-prefixed errors;
+// line-aware errors include the one-based offending line number.
+//
+// Lookup helpers: get_value accepts a parsed record or a list of entries and is
+// deliberately lenient about malformed list entries (they are skipped, matching
+// the fallback contract), but any matched value must be text. ordered_keys
+// returns a fresh key list and rejects malformed list entries with
+// package-prefixed errors instead of silently skipping them.
 module sys_os_release
     constant VERSION_TEXT to "0.1.0"
     constant OS_RELEASE_BOM to bytes.text([239, 187, 191])
@@ -23,7 +30,11 @@ module sys_os_release
     constant MAX_LINE_BYTES to 1048576
     constant MAX_INPUT_BYTES to 8388608
     constant MAX_KEYS to 100000
+    constant MAX_ENTRIES to 1000000
     constant MAX_PATH_BYTES to 4096
+    // C0 controls except horizontal tab (9), plus DEL (127). Deterministic
+    // text scans avoid regex semantics and per-byte interpreter loop cost.
+    constant CONTROL_TEXTS to [bytes.text([0]), bytes.text([1]), bytes.text([2]), bytes.text([3]), bytes.text([4]), bytes.text([5]), bytes.text([6]), bytes.text([7]), bytes.text([8]), bytes.text([11]), bytes.text([12]), bytes.text([13]), bytes.text([14]), bytes.text([15]), bytes.text([16]), bytes.text([17]), bytes.text([18]), bytes.text([19]), bytes.text([20]), bytes.text([21]), bytes.text([22]), bytes.text([23]), bytes.text([24]), bytes.text([25]), bytes.text([26]), bytes.text([27]), bytes.text([28]), bytes.text([29]), bytes.text([30]), bytes.text([31]), bytes.text([127])]
     // Reject exact names that would shadow methods or internals of the
     // runtime record/namedtuple implementation. Uppercase spec-style keys are
     // unaffected, as are ordinary underscore-prefixed identifiers such as _A1.
@@ -32,28 +43,57 @@ module sys_os_release
     to _osr_fail(reason)
         assert(no, "sys_os_release: " + reason)
         // Assertions provide the descriptive message, but they are not the
-        // fail-closed primitive. A structurally non-returning guard keeps the
-        // parser failing even if a host compiles assertions out.
+        // fail-closed primitive. Callers must also return immediately after
+        // calling _osr_fail; this returns nothing if every primitive below is
+        // somehow elided.
         _osr_fail_closed()
+        give back nothing
     end
 
     to _osr_fail_closed()
+        // Multiple independent non-returning primitives: division by zero,
+        // invalid UTF-8 byte construction, and an out-of-range index. Even if a
+        // host turns division into a non-finite value or compiles out
+        // assertions, the later primitives still terminate execution.
         set osr_fail_closed_divisor to 0
         set osr_fail_closed_result to 1 / osr_fail_closed_divisor
-        give back osr_fail_closed_result
+        set osr_fail_closed_bad to bytes.text([255])
+        set osr_fail_closed_empty to []
+        give back osr_fail_closed_empty[0]
+    end
+
+    to _osr_validate_line_number(line_number)
+        if line_number is nothing then
+            give back 1
+        end
+        if not is_number(line_number) then
+            _osr_fail("line_number must be a positive integer")
+            give back nothing
+        end
+        if line_number < 1 or line_number % 1 is not 0 then
+            _osr_fail("line_number must be a positive integer")
+            give back nothing
+        end
+        give back line_number
     end
 
     to _osr_fail_line(reason, line_number)
         if line_number is nothing then
             _osr_fail(reason)
-        else
-            _osr_fail("line " + to_text(line_number) + ": " + reason)
+            give back nothing
         end
+        set osr_fl_line to _osr_validate_line_number(line_number)
+        if osr_fl_line is nothing then
+            give back nothing
+        end
+        _osr_fail("line " + to_text(osr_fl_line) + ": " + reason)
+        give back nothing
     end
 
     to _osr_require_text(value, label)
         if not is_text(value) then
             _osr_fail(label + " must be text")
+            give back nothing
         end
         give back value
     end
@@ -68,12 +108,52 @@ module sys_os_release
                 _osr_fail_line(label + " must be valid UTF-8 text", line_number)
             end
         end
-        give back bytes.text([])
+        give back nothing
+    end
+
+    // Cheap precheck followed by exact byte-size validation. A text character
+    // encodes to between 1 and 4 UTF-8 bytes, so the character count is a safe
+    // lower bound and 4 * character count is a safe upper bound. Oversized
+    // direct arguments are rejected before any byte conversion or full scan.
+    to _osr_check_size(value, max_bytes, label, line_number)
+        set osr_cs_chars to length(value)
+        if osr_cs_chars > max_bytes then
+            _osr_fail_line(label + " must be at most " + to_text(max_bytes) + " bytes", line_number)
+            give back no
+        end
+        if osr_cs_chars * 4 <= max_bytes then
+            give back yes
+        end
+        set osr_cs_bytes to _osr_bytes(value, label, line_number)
+        if osr_cs_bytes is nothing then
+            give back no
+        end
+        if length(osr_cs_bytes) > max_bytes then
+            _osr_fail_line(label + " must be at most " + to_text(max_bytes) + " bytes", line_number)
+            give back no
+        end
+        give back yes
     end
 
     to _osr_is_horizontal_space(byte)
         if byte is 32 or byte is 9 then
             give back yes
+        end
+        give back no
+    end
+
+    // C0 control characters other than horizontal tab (9) plus DEL (127).
+    // Deterministic builtin-index scans over each forbidden character: no
+    // regex semantics, no byte-conversion dependency and no per-byte loop
+    // budget overrun for multi-megabyte inputs. Non-text fails closed.
+    to _osr_has_control_byte(value)
+        if not is_text(value) then
+            give back yes
+        end
+        for each osr_hcc_char in CONTROL_TEXTS
+            if text.index_of(value, osr_hcc_char) is not nothing then
+                give back yes
+            end
         end
         give back no
     end
@@ -149,16 +229,19 @@ module sys_os_release
         if osr_tht_start is 0 and osr_tht_end is osr_tht_total then
             give back raw
         end
-        set osr_tht_suffix to osr_tht_total - osr_tht_end
-        set osr_tht_chars to length(raw) - osr_tht_start - osr_tht_suffix
-        give back text.slice(raw, osr_tht_start, osr_tht_chars)
+        // Slice and rebuild in bytes so multibyte UTF-8 content before or
+        // after the ASCII horizontal whitespace is preserved exactly.
+        set osr_tht_out to []
+        set osr_tht_index to osr_tht_start
+        while osr_tht_index < osr_tht_end
+            append("osr_tht_out", osr_tht_bytes[osr_tht_index])
+            set osr_tht_index to osr_tht_index + 1
+        end
+        give back bytes.text(osr_tht_out)
     end
 
     to _osr_valid_key(key)
         if key is "" then
-            give back no
-        end
-        if key is in RESERVED_KEYS then
             give back no
         end
         set osr_vk_bytes to bytes.from_text(key)
@@ -167,34 +250,30 @@ module sys_os_release
             give back no
         end
         set osr_vk_first to osr_vk_bytes[0]
-        set osr_vk_first_ok to no
-        if osr_vk_first >= 65 and osr_vk_first <= 90 then
-            set osr_vk_first_ok to yes
-        else if osr_vk_first >= 97 and osr_vk_first <= 122 then
-            set osr_vk_first_ok to yes
-        else if osr_vk_first is 95 then
-            set osr_vk_first_ok to yes
-        end
-        if not osr_vk_first_ok then
+        if not ((osr_vk_first >= 65 and osr_vk_first <= 90) or (osr_vk_first >= 97 and osr_vk_first <= 122) or osr_vk_first is 95) then
             give back no
+        end
+        // Every reserved runtime name starts with '_' or a lowercase letter,
+        // so other keys skip the list scan entirely.
+        if osr_vk_first is 95 or (osr_vk_first >= 97 and osr_vk_first <= 122) then
+            if key is in RESERVED_KEYS then
+                give back no
+            end
         end
         set osr_vk_index to 1
         while osr_vk_index < osr_vk_total
             set osr_vk_byte to osr_vk_bytes[osr_vk_index]
-            set osr_vk_ok to no
             if osr_vk_byte >= 65 and osr_vk_byte <= 90 then
-                set osr_vk_ok to yes
+                set osr_vk_index to osr_vk_index + 1
             else if osr_vk_byte >= 97 and osr_vk_byte <= 122 then
-                set osr_vk_ok to yes
+                set osr_vk_index to osr_vk_index + 1
             else if osr_vk_byte >= 48 and osr_vk_byte <= 57 then
-                set osr_vk_ok to yes
+                set osr_vk_index to osr_vk_index + 1
             else if osr_vk_byte is 95 then
-                set osr_vk_ok to yes
-            end
-            if not osr_vk_ok then
+                set osr_vk_index to osr_vk_index + 1
+            else
                 give back no
             end
-            set osr_vk_index to osr_vk_index + 1
         end
         give back yes
     end
@@ -214,9 +293,7 @@ module sys_os_release
     end
 
     to _osr_parse_value(raw_value, line_number)
-        if text.index_of(raw_value, NUL_TEXT) is not nothing then
-            _osr_fail_line("value must not contain NUL bytes", line_number)
-        end
+        // Callers validate line/control constraints before calling this helper.
         // Fast path for plain unquoted values without surrounding horizontal
         // whitespace, quotes or escapes. This also keeps huge valid values
         // from consuming the per-loop iteration budget.
@@ -226,6 +303,9 @@ module sys_os_release
             end
         end
         set osr_pv_source to _osr_bytes(raw_value, "value", line_number)
+        if osr_pv_source is nothing then
+            give back nothing
+        end
         set osr_pv_raw_total to length(osr_pv_source)
         // Trim unescaped leading horizontal whitespace.
         set osr_pv_start to 0
@@ -289,6 +369,7 @@ module sys_os_release
                 end
                 if not osr_pv_closed then
                     _osr_fail_line("unterminated single quote", line_number)
+                    give back nothing
                 end
             else if osr_pv_byte is 34 then
                 set osr_pv_index to osr_pv_index + 1
@@ -321,10 +402,12 @@ module sys_os_release
                 end
                 if not osr_pv_closed then
                     _osr_fail_line("unterminated double quote", line_number)
+                    give back nothing
                 end
             else if osr_pv_byte is 92 then
                 if osr_pv_index + 1 >= osr_pv_total then
                     _osr_fail_line("dangling backslash in value", line_number)
+                    give back nothing
                 end
                 set osr_pv_escaped_index to osr_pv_index + 1
                 append("osr_pv_out", osr_pv_source[osr_pv_escaped_index])
@@ -350,51 +433,85 @@ module sys_os_release
     end
 
     to unquote_value(value, line_number)
-        set osr_uv_value to _osr_require_text(value, "value")
-        if line_number is nothing then
-            set line_number to 1
+        set osr_uv_line to _osr_validate_line_number(line_number)
+        if osr_uv_line is nothing then
+            give back nothing
         end
-        set osr_uv_bytes to _osr_bytes(osr_uv_value, "value", line_number)
-        if length(osr_uv_bytes) > MAX_LINE_BYTES then
-            _osr_fail_line("value must be at most " + to_text(MAX_LINE_BYTES) + " bytes", line_number)
+        set line_number to osr_uv_line
+        set osr_uv_value to _osr_require_text(value, "value")
+        if not is_text(osr_uv_value) then
+            give back nothing
+        end
+        // Cheap character-count bound runs before any byte conversion or scan.
+        if not _osr_check_size(osr_uv_value, MAX_LINE_BYTES, "value", line_number) then
+            give back nothing
         end
         if text.index_of(osr_uv_value, "\n") is not nothing then
             _osr_fail_line("value must be a single line", line_number)
+            give back nothing
         end
         if text.index_of(osr_uv_value, "\r") is not nothing then
             _osr_fail_line("value must be a single line", line_number)
+            give back nothing
         end
         if _osr_contains_unicode_line_break(osr_uv_value) then
             _osr_fail_line("value must not contain Unicode line separators", line_number)
+            give back nothing
         end
         if text.index_of(osr_uv_value, NUL_TEXT) is not nothing then
             _osr_fail_line("value must not contain NUL bytes", line_number)
+            give back nothing
+        end
+        if _osr_has_control_byte(osr_uv_value) then
+            _osr_fail_line("value must not contain control characters", line_number)
+            give back nothing
         end
         give back _osr_parse_value(osr_uv_value, line_number)
     end
 
-    to parse_line(line, line_number)
+    to _osr_parse_line(line, line_number, check_controls)
+        set osr_pl_line_number to _osr_validate_line_number(line_number)
+        if osr_pl_line_number is nothing then
+            give back nothing
+        end
+        give back _osr_parse_line_checked(line, osr_pl_line_number, check_controls)
+    end
+
+    to _osr_parse_line_checked(line, line_number, check_controls)
         set osr_pl_line to _osr_require_text(line, "line")
-        if line_number is nothing then
-            set line_number to 1
+        if not is_text(osr_pl_line) then
+            give back nothing
+        end
+        // Cheap length precheck before any scanning or byte conversion.
+        if length(osr_pl_line) > MAX_LINE_BYTES then
+            _osr_fail_line("line must be at most " + to_text(MAX_LINE_BYTES) + " bytes", line_number)
+            give back nothing
         end
         // BOM stripping belongs to parse_os_release at file offset 0 only.
         set osr_pl_line to _osr_strip_cr(osr_pl_line)
         if text.index_of(osr_pl_line, "\n") is not nothing then
             _osr_fail_line("line must be a single line (embedded newline)", line_number)
+            give back nothing
         end
         if text.index_of(osr_pl_line, "\r") is not nothing then
             _osr_fail_line("line must not contain an interior carriage return", line_number)
+            give back nothing
         end
         if text.index_of(osr_pl_line, NUL_TEXT) is not nothing then
             _osr_fail_line("line must not contain NUL bytes", line_number)
+            give back nothing
         end
         if _osr_contains_unicode_line_break(osr_pl_line) then
             _osr_fail_line("line must not contain Unicode line separators", line_number)
+            give back nothing
         end
         set osr_pl_bytes to _osr_bytes(osr_pl_line, "line", line_number)
+        if osr_pl_bytes is nothing then
+            give back nothing
+        end
         if length(osr_pl_bytes) > MAX_LINE_BYTES then
             _osr_fail_line("line must be at most " + to_text(MAX_LINE_BYTES) + " bytes", line_number)
+            give back nothing
         end
         // Blank/comment classification uses only ASCII horizontal whitespace,
         // matching the assignment grammar rather than Unicode text.trim.
@@ -419,33 +536,91 @@ module sys_os_release
         set osr_pl_equals to text.index_of(osr_pl_line, "=")
         if osr_pl_equals is nothing then
             _osr_fail_line("expected KEY=VALUE assignment", line_number)
+            give back nothing
         end
         set osr_pl_raw_key to text.slice(osr_pl_line, 0, osr_pl_equals)
         set osr_pl_key to _osr_trim_horizontal_text(osr_pl_raw_key)
         if not _osr_valid_key(osr_pl_key) then
             _osr_fail_line("invalid variable name '" + _osr_error_token(osr_pl_key) + "'", line_number)
+            give back nothing
         end
         set osr_pl_raw to text.slice(osr_pl_line, osr_pl_equals + 1, length(osr_pl_line) - osr_pl_equals - 1)
+        if check_controls then
+            if _osr_has_control_byte(osr_pl_raw) then
+                _osr_fail_line("value must not contain control characters", line_number)
+                give back nothing
+            end
+        end
         set osr_pl_value to _osr_parse_value(osr_pl_raw, line_number)
+        if not is_text(osr_pl_value) then
+            give back nothing
+        end
         give back {key: osr_pl_key, value: osr_pl_value}
+    end
+
+    to parse_line(line, line_number)
+        give back _osr_parse_line(line, line_number, yes)
+    end
+
+    to _osr_build_record(osr_br_keys, osr_br_values)
+        if not is_list(osr_br_keys) or not is_list(osr_br_values) then
+            _osr_fail("record construction failed")
+            give back nothing
+        end
+        if length(osr_br_keys) is not length(osr_br_values) then
+            _osr_fail("record construction failed")
+            give back nothing
+        end
+        set osr_br_record to nothing
+        try
+            set osr_br_record to collections.namedtuple(osr_br_keys, osr_br_values)
+        catch problem
+            _osr_fail("record construction failed")
+            give back nothing
+        end
+        if not is_record(osr_br_record) then
+            _osr_fail("record construction failed")
+            give back nothing
+        end
+        give back osr_br_record
     end
 
     to parse_os_release(content)
         set osr_pr_content to _osr_require_text(content, "content")
-        set osr_pr_bytes to _osr_bytes(osr_pr_content, "content", nothing)
-        if length(osr_pr_bytes) > MAX_INPUT_BYTES then
-            _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
+        if not is_text(osr_pr_content) then
+            give back nothing
+        end
+        if not _osr_check_size(osr_pr_content, MAX_INPUT_BYTES, "content", nothing) then
+            give back nothing
         end
         // Strip a UTF-8 BOM only at content offset 0.
         set osr_pr_content to _osr_strip_bom(osr_pr_content)
+        // Deterministic whole-content control scan (no regex gate): when any
+        // forbidden character exists, per-line validation produces accurate
+        // line numbers. When none exists, no line/value can contain one.
+        set osr_pr_strict to no
+        if _osr_has_control_byte(osr_pr_content) then
+            set osr_pr_strict to yes
+        end
+        // Pre-count entries before splitting so pathological input cannot
+        // allocate an unbounded line list. Each newline adds at most one line.
+        set osr_pr_line_count to text.count(osr_pr_content, "\n") + 1
+        if osr_pr_line_count > MAX_ENTRIES then
+            _osr_fail("too many lines or entries (maximum " + to_text(MAX_ENTRIES) + ")")
+            give back nothing
+        end
         set osr_pr_lines to text.split(osr_pr_content, "\n")
+        if length(osr_pr_lines) > MAX_ENTRIES then
+            _osr_fail("too many lines or entries (maximum " + to_text(MAX_ENTRIES) + ")")
+            give back nothing
+        end
         set osr_pr_keys to []
         set osr_pr_values to []
         set osr_pr_entry_lines to []
         set osr_pr_index to 0
         while osr_pr_index < length(osr_pr_lines)
             set osr_pr_line_number to osr_pr_index + 1
-            set osr_pr_entry to parse_line(osr_pr_lines[osr_pr_index], osr_pr_line_number)
+            set osr_pr_entry to _osr_parse_line_checked(osr_pr_lines[osr_pr_index], osr_pr_line_number, osr_pr_strict)
             if osr_pr_entry is not nothing then
                 append("osr_pr_keys", osr_pr_entry.key)
                 append("osr_pr_values", osr_pr_entry.value)
@@ -453,48 +628,104 @@ module sys_os_release
             end
             set osr_pr_index to osr_pr_index + 1
         end
-        // Fast path: namedtuple construction is linear when every key is
-        // unique, avoiding per-key map copying that is quadratic in this
-        // runtime. Duplicate keys fall back to explicit last-wins merging.
-        set osr_pr_record to nothing
-        set osr_pr_unique to no
-        try
-            set osr_pr_record to collections.namedtuple(osr_pr_keys, osr_pr_values)
-            set osr_pr_unique to yes
-        catch problem
-            set osr_pr_unique to no
+        // Explicit duplicate detection over a sorted key copy (no exception
+        // plumbing): duplicates trigger the last-wins merge path below.
+        set osr_pr_sorted to sort(osr_pr_keys)
+        set osr_pr_has_duplicates to no
+        set osr_pr_unique_count to 0
+        set osr_pr_sorted_total to length(osr_pr_sorted)
+        if osr_pr_sorted_total > 0 then
+            set osr_pr_unique_count to 1
+            set osr_pr_prev_key to osr_pr_sorted[0]
+            set osr_pr_index to 1
+            while osr_pr_index < osr_pr_sorted_total
+                set osr_pr_current_key to osr_pr_sorted[osr_pr_index]
+                if osr_pr_current_key is osr_pr_prev_key then
+                    set osr_pr_has_duplicates to yes
+                else
+                    set osr_pr_unique_count to osr_pr_unique_count + 1
+                    set osr_pr_prev_key to osr_pr_current_key
+                end
+                set osr_pr_index to osr_pr_index + 1
+            end
         end
-        if osr_pr_unique then
+        if not osr_pr_has_duplicates then
             if length(osr_pr_keys) > MAX_KEYS then
                 _osr_fail_line("too many keys (maximum " + to_text(MAX_KEYS) + ")", osr_pr_entry_lines[MAX_KEYS])
+                give back nothing
             end
-            give back osr_pr_record
+            // Unique keys build the record in one linear pass.
+            give back _osr_build_record(osr_pr_keys, osr_pr_values)
         end
         // Duplicate keys: preserve first occurrence order and last value.
-        set osr_pr_unique_keys to []
-        set osr_pr_key_map to collections.defaultdict(no)
-        set osr_pr_value_map to collections.defaultdict("")
+        // Few distinct keys merge through a small persistent map; large key
+        // sets use sorted grouping so work stays linearithmic instead of
+        // quadratically copying a map per entry.
+        if osr_pr_unique_count <= 256 then
+            set osr_pr_key_map to collections.defaultdict(no)
+            set osr_pr_value_map to collections.defaultdict("")
+            set osr_pr_unique_keys to []
+            set osr_pr_index to 0
+            while osr_pr_index < length(osr_pr_keys)
+                set osr_pr_key to osr_pr_keys[osr_pr_index]
+                if collections.get(osr_pr_key_map, osr_pr_key).value is no then
+                    append("osr_pr_unique_keys", osr_pr_key)
+                    set osr_pr_key_map to collections.put(osr_pr_key_map, osr_pr_key, yes)
+                end
+                set osr_pr_value_map to collections.put(osr_pr_value_map, osr_pr_key, osr_pr_values[osr_pr_index])
+                set osr_pr_index to osr_pr_index + 1
+            end
+            set osr_pr_out_values to []
+            set osr_pr_index to 0
+            while osr_pr_index < length(osr_pr_unique_keys)
+                append("osr_pr_out_values", collections.get(osr_pr_value_map, osr_pr_unique_keys[osr_pr_index]).value)
+                set osr_pr_index to osr_pr_index + 1
+            end
+            give back _osr_build_record(osr_pr_unique_keys, osr_pr_out_values)
+        end
+        set osr_pr_records to []
         set osr_pr_index to 0
         while osr_pr_index < length(osr_pr_keys)
-            set osr_pr_key to osr_pr_keys[osr_pr_index]
-            set osr_pr_line_number to osr_pr_entry_lines[osr_pr_index]
-            if collections.get(osr_pr_key_map, osr_pr_key).value is no then
-                if length(osr_pr_unique_keys) >= MAX_KEYS then
-                    _osr_fail_line("too many keys (maximum " + to_text(MAX_KEYS) + ")", osr_pr_line_number)
-                end
-                append("osr_pr_unique_keys", osr_pr_key)
-                set osr_pr_key_map to collections.put(osr_pr_key_map, osr_pr_key, yes)
-            end
-            set osr_pr_value_map to collections.put(osr_pr_value_map, osr_pr_key, osr_pr_values[osr_pr_index])
+            append("osr_pr_records", {key: osr_pr_keys[osr_pr_index], value: osr_pr_values[osr_pr_index], line: osr_pr_entry_lines[osr_pr_index], index: osr_pr_index})
             set osr_pr_index to osr_pr_index + 1
         end
-        set osr_pr_out_values to []
+        set osr_pr_records to sort(osr_pr_records, "key")
+        set osr_pr_unique_records to []
         set osr_pr_index to 0
-        while osr_pr_index < length(osr_pr_unique_keys)
-            append("osr_pr_out_values", collections.get(osr_pr_value_map, osr_pr_unique_keys[osr_pr_index]).value)
-            set osr_pr_index to osr_pr_index + 1
+        while osr_pr_index < length(osr_pr_records)
+            set osr_pr_first to osr_pr_records[osr_pr_index]
+            set osr_pr_last to osr_pr_first
+            set osr_pr_next to osr_pr_index + 1
+            set osr_pr_grouping to yes
+            while osr_pr_next < length(osr_pr_records) and osr_pr_grouping
+                set osr_pr_candidate to osr_pr_records[osr_pr_next]
+                if osr_pr_candidate.key is not osr_pr_first.key then
+                    set osr_pr_grouping to no
+                else
+                    if osr_pr_candidate.index > osr_pr_last.index then
+                        set osr_pr_last to osr_pr_candidate
+                    end
+                    if osr_pr_candidate.index < osr_pr_first.index then
+                        set osr_pr_first to osr_pr_candidate
+                    end
+                    set osr_pr_next to osr_pr_next + 1
+                end
+            end
+            append("osr_pr_unique_records", {key: osr_pr_first.key, value: osr_pr_last.value, line: osr_pr_first.line, index: osr_pr_first.index})
+            set osr_pr_index to osr_pr_next
         end
-        give back collections.namedtuple(osr_pr_unique_keys, osr_pr_out_values)
+        set osr_pr_unique_records to sort(osr_pr_unique_records, "index")
+        if length(osr_pr_unique_records) > MAX_KEYS then
+            _osr_fail_line("too many keys (maximum " + to_text(MAX_KEYS) + ")", osr_pr_unique_records[MAX_KEYS].line)
+            give back nothing
+        end
+        set osr_pr_out_keys to []
+        set osr_pr_out_values to []
+        for each osr_pr_record in osr_pr_unique_records
+            append("osr_pr_out_keys", osr_pr_record.key)
+            append("osr_pr_out_values", osr_pr_record.value)
+        end
+        give back _osr_build_record(osr_pr_out_keys, osr_pr_out_values)
     end
 
     to _osr_has_parent_segment(path)
@@ -517,43 +748,65 @@ module sys_os_release
         give back no
     end
 
+    to _osr_resolve_file_path(path)
+        set osr_rfp_resolved to nothing
+        try
+            set osr_rfp_resolved to to_text(path_resolve(path))
+        catch problem
+            _osr_fail("cannot read file: path could not be resolved")
+            give back nothing
+        end
+        if not is_text(osr_rfp_resolved) then
+            _osr_fail("cannot read file: path could not be resolved")
+            give back nothing
+        end
+        give back osr_rfp_resolved
+    end
+
     to parse_file(file_path)
         set osr_pf_path to _osr_require_text(file_path, "path")
+        if not is_text(osr_pf_path) then
+            give back nothing
+        end
+        if not _osr_check_size(osr_pf_path, MAX_PATH_BYTES, "path", nothing) then
+            give back nothing
+        end
         if text.index_of(osr_pf_path, NUL_TEXT) is not nothing then
             _osr_fail("path must not contain NUL bytes")
+            give back nothing
         end
         if _osr_contains_unicode_line_break(osr_pf_path) then
             _osr_fail("path must not contain Unicode line separators")
+            give back nothing
         end
         set osr_pf_bytes to _osr_bytes(osr_pf_path, "path", nothing)
-        if length(osr_pf_bytes) > MAX_PATH_BYTES then
-            _osr_fail("path must be at most " + to_text(MAX_PATH_BYTES) + " bytes")
+        if osr_pf_bytes is nothing then
+            give back nothing
         end
         set osr_pf_scan to 0
         while osr_pf_scan < length(osr_pf_bytes)
             set osr_pf_byte to osr_pf_bytes[osr_pf_scan]
             if osr_pf_byte < 32 or osr_pf_byte is 127 then
                 _osr_fail("path must not contain control characters")
+                give back nothing
             end
             set osr_pf_scan to osr_pf_scan + 1
         end
         if _osr_has_parent_segment(osr_pf_path) then
             _osr_fail("path must not contain '..' segments")
+            give back nothing
         end
-        set osr_pf_resolved to ""
-        try
-            set osr_pf_resolved to to_text(path_resolve(osr_pf_path))
-        catch problem
-            _osr_fail("cannot read file: path could not be resolved")
-        end
+        set osr_pf_resolved to _osr_resolve_file_path(osr_pf_path)
         if not is_text(osr_pf_resolved) then
-            _osr_fail("cannot read file: path could not be resolved")
+            give back nothing
         end
         if _osr_path_under(osr_pf_resolved, "/proc") or _osr_path_under(osr_pf_resolved, "/sys") or _osr_path_under(osr_pf_resolved, "/dev") then
             _osr_fail("path is not an allowed regular file location")
+            give back nothing
         end
         if not files_exists(osr_pf_resolved) then
             _osr_fail("cannot read file: path does not exist")
+            give back nothing
         end
         set osr_pf_is_dir to no
         try
@@ -564,20 +817,44 @@ module sys_os_release
         end
         if osr_pf_is_dir then
             _osr_fail("cannot read file: path is a directory")
+            give back nothing
         end
         set osr_pf_content to ""
         try
             set osr_pf_content to files_read(osr_pf_resolved)
         catch problem
             _osr_fail("cannot read file: I/O error")
+            give back nothing
         end
         if not is_text(osr_pf_content) then
             _osr_fail("cannot read file: content must be text")
+            give back nothing
         end
-        set osr_pf_content_bytes to _osr_bytes(osr_pf_content, "content", nothing)
-        // Bound the in-memory content before handing it to the parser.
-        if length(osr_pf_content_bytes) > MAX_INPUT_BYTES then
-            _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
+        // Bound the content immediately after the read, before any other work.
+        // The Redblue runtime exposes no stat/size or nonblocking reader, so
+        // the read cannot be capped before files_read returns; oversized
+        // content is rejected before parsing or byte conversion.
+        if not _osr_check_size(osr_pf_content, MAX_INPUT_BYTES, "content", nothing) then
+            give back nothing
+        end
+        // Re-resolve both the input path and the canonical target after the
+        // read: if either changed (for example a symlink swapped mid-read),
+        // reject instead of trusting the read bytes.
+        set osr_pf_resolved_after to _osr_resolve_file_path(osr_pf_path)
+        if not is_text(osr_pf_resolved_after) then
+            give back nothing
+        end
+        if osr_pf_resolved_after is not osr_pf_resolved then
+            _osr_fail("cannot read file: path changed during read")
+            give back nothing
+        end
+        set osr_pf_resolved_target to _osr_resolve_file_path(osr_pf_resolved)
+        if not is_text(osr_pf_resolved_target) then
+            give back nothing
+        end
+        if osr_pf_resolved_target is not osr_pf_resolved then
+            _osr_fail("cannot read file: path changed during read")
+            give back nothing
         end
         give back parse_os_release(osr_pf_content)
     end
@@ -585,15 +862,27 @@ module sys_os_release
     to get_value(release, key, fallback)
         if not is_text(key) then
             _osr_fail("key must be text")
+            give back nothing
         end
         if is_record(release) then
             // collections.field is constant-time on records in this runtime;
             // avoid constructing keys(release) on every lookup (O(n^2) DoS).
+            set osr_gv_field to nothing
+            set osr_gv_missing to no
             try
-                give back collections.field(release, key)
+                set osr_gv_field to collections.field(release, key)
             catch problem
+                set osr_gv_missing to yes
+            end
+            if osr_gv_missing then
                 give back fallback
             end
+            // Record lookups enforce the same text contract as list lookups.
+            if not is_text(osr_gv_field) then
+                _osr_fail("entry value must be text")
+                give back nothing
+            end
+            give back osr_gv_field
         else if is_list(release) then
             set osr_gv_found to no
             set osr_gv_value to fallback
@@ -604,6 +893,7 @@ module sys_os_release
                             set osr_gv_candidate to collections.field(osr_gv_entry, "value")
                             if not is_text(osr_gv_candidate) then
                                 _osr_fail("entry value must be text")
+                                give back nothing
                             end
                             // Duplicate entries use last-wins semantics, matching
                             // parse_os_release records.
@@ -618,6 +908,7 @@ module sys_os_release
             end
         else
             _osr_fail("release must be a parsed record or a list of entries")
+            give back nothing
         end
         give back fallback
     end
@@ -627,6 +918,10 @@ module sys_os_release
             // Return a fresh list so callers cannot alias internal storage.
             set osr_ok_out to []
             for each osr_ok_key in keys(release)
+                if not is_text(osr_ok_key) then
+                    _osr_fail("entry key must be text")
+                    give back nothing
+                end
                 append("osr_ok_out", osr_ok_key)
             end
             give back osr_ok_out
@@ -634,16 +929,25 @@ module sys_os_release
         if is_list(release) then
             set osr_ok_keys to []
             for each osr_ok_entry in release
-                if is_record(osr_ok_entry) then
-                    if "key" is in keys(osr_ok_entry) then
-                        append("osr_ok_keys", collections.field(osr_ok_entry, "key"))
-                    end
+                if not is_record(osr_ok_entry) then
+                    _osr_fail("entry must be a record with a text 'key'")
+                    give back nothing
                 end
+                if not ("key" is in keys(osr_ok_entry)) then
+                    _osr_fail("entry must contain 'key'")
+                    give back nothing
+                end
+                set osr_ok_key to collections.field(osr_ok_entry, "key")
+                if not is_text(osr_ok_key) then
+                    _osr_fail("entry key must be text")
+                    give back nothing
+                end
+                append("osr_ok_keys", osr_ok_key)
             end
             give back osr_ok_keys
         end
         _osr_fail("release must be a parsed record or a list of entries")
-        give back []
+        give back nothing
     end
 
     to version()

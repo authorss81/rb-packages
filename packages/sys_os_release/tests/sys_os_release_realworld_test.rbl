@@ -1,6 +1,18 @@
 test "os-release parses a real Ubuntu image file fixture"
     import sys_os_release as O
-    set osr_parsed to O.parse_file("tests/fixtures/ubuntu_22_04_os-release")
+    // Resolve the fixture relative to package root, repo root or tests dir so
+    // the test is independent of the invocation working directory.
+    set osr_candidates to ["tests/fixtures/ubuntu_22_04_os-release", "packages/sys_os_release/tests/fixtures/ubuntu_22_04_os-release", "fixtures/ubuntu_22_04_os-release"]
+    set osr_fixture to nothing
+    for each osr_candidate in osr_candidates
+        if osr_fixture is nothing and files_exists(osr_candidate) then
+            set osr_fixture to osr_candidate
+        end
+    end
+    if osr_fixture is nothing then
+        set osr_fixture to osr_candidates[0]
+    end
+    set osr_parsed to O.parse_file(osr_fixture)
     expect O.get_value(osr_parsed, "NAME") to be "Ubuntu"
     expect O.get_value(osr_parsed, "VERSION") to be "22.04.4 LTS (Jammy Jellyfish)"
     expect O.get_value(osr_parsed, "ID") to be "ubuntu"
