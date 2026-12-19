@@ -851,7 +851,7 @@ test "supports_color normalises whitespace and safe force switches"
     expect A.supports_color({env: {CLICOLOR: " false "}}) to be no
     expect A.supports_color({env: {CLICOLOR: " yes ", TERM: "xterm"}}) to be yes
     expect A.supports_color({env: {FORCE_COLOR: " "}, is_tty: no}) to be no
-    expect A.supports_color({env: {NO_COLOR: " "}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {NO_COLOR: " "}, is_tty: yes}) to be no
     expect A.supports_color({env: {CLICOLOR_FORCE: " "}, is_tty: no}) to be no
     expect A.supports_color({env: {FORCE_COLOR: " ", NO_COLOR: "1"}, is_tty: yes}) to be no
 end

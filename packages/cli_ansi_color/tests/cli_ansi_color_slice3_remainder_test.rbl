@@ -80,7 +80,7 @@ end
 
 test "slice3 remainder supports_color ignores whitespace hints together"
     import cli_ansi_color as A
-    expect A.supports_color({env: {FORCE_COLOR: " \t", NO_COLOR: "\n", TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: " \t", NO_COLOR: "\n", TERM: "xterm"}}) to be no
     expect A.supports_color({env: {FORCE_COLOR: " \t", NO_COLOR: "\n"}}) to be no
     expect A.supports_color({env: ["TERM=dumb", "=xterm", "NO_NAME"], is_tty: yes}) to be no
     expect A.supports_color({env: [], is_tty: yes}) to be yes

@@ -55,9 +55,10 @@ test "slice3 remediation colour-support precedence fall-through"
     import cli_ansi_color as A
     // Whitespace-only FORCE_COLOR is ignored; real NO_COLOR still wins.
     expect A.supports_color({env: {FORCE_COLOR: "   ", NO_COLOR: "1"}}) to be no
-    // Empty NO_COLOR is ignored, so positive hints still apply.
+    // Empty NO_COLOR is ignored, so positive hints still apply; any
+    // non-empty value including whitespace disables colour per no-color.org.
     expect A.supports_color({env: {NO_COLOR: "", COLORTERM: "truecolor"}}) to be yes
-    expect A.supports_color({env: {NO_COLOR: "   ", TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {NO_COLOR: "   ", TERM: "xterm"}}) to be no
     // A disabled CLICOLOR_FORCE falls through to other hints.
     expect A.supports_color({env: {CLICOLOR_FORCE: "0"}}) to be no
     expect A.supports_color({env: {CLICOLOR_FORCE: "0", TERM: "xterm"}}) to be yes

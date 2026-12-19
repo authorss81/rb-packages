@@ -571,7 +571,7 @@ test "supports_color applies force and disable precedence exhaustively"
     expect A.supports_color({env: {TERM: "DUMB"}}) to be no
     expect A.supports_color({env: {CLICOLOR: "1", TERM: "xterm"}}) to be yes
     expect A.supports_color({env: {CLICOLOR: "1"}, is_tty: yes}) to be yes
-    expect A.supports_color({env: {NO_COLOR: "\t"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {NO_COLOR: "\t"}, is_tty: yes}) to be no
     expect A.supports_color({env: {FORCE_COLOR: "\t", TERM: "xterm"}}) to be yes
     expect A.supports_color({env: {FORCE_COLOR: "\n", NO_COLOR: "1"}}) to be no
     expect A.supports_color({env: {TERM: " xterm "}}) to be yes

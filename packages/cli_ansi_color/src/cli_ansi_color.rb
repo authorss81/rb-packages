@@ -52,7 +52,17 @@ module cli_ansi_color
     constant SCAN_SS3 to 4
     constant SCAN_ESC_INTERMEDIATE to 5
     constant SCAN_CHUNK_BYTES to 250000
+    constant FAST_PATH_MIN to 512
     constant CONTROL_PATTERN to "[\u0000-\u001f\u007f-\u009f]"
+    // Native-regex fast path for large inputs. Every alternative mirrors the
+    // byte scanner: string controls stop at BEL (OSC only), ST or EOF; CSI
+    // consumes one optional legacy '[' prefix then parameter/intermediate bytes
+    // and a final byte; ESC consumes intermediates and a final byte; C1
+    // controls and legacy forms are stripped identically. Inputs containing
+    // CAN/SUB cancellation bytes, and any fast-path result that still contains
+    // an ESC or C1 byte, fall back to the reference byte scanner below.
+    constant C1_CHAR_PATTERN to "[\u0080-\u009f]"
+    constant ANSI_FAST_PATTERN to "(?s)(?:\u001b].*?(?:\u0007|\u001b\\\\|\u009c|$)|\u009d.*?(?:\u0007|\u001b\\\\|\u009c|$)|\u001b[PX^_].*?(?:\u001b\\\\|\u009c|$)|\u0090.*?(?:\u001b\\\\|\u009c|$)|\u0098.*?(?:\u001b\\\\|\u009c|$)|\u009e.*?(?:\u001b\\\\|\u009c|$)|\u009f.*?(?:\u001b\\\\|\u009c|$)|\u001b\\[\\[?[ -?]*[@-~]?|\u009b\\[?[ -?]*[@-~]?|\u001bO[0-~]?|\u008f[0-~]?|\u001b[ -/]*[0-~]?|\u009b|\u0090|\u0098|\u009e|\u009f|\u009d|\u008f|[\u0080-\u009f])"
     // East Asian Wide/Fullwidth scalars plus emoji presentation ranges. These
     // follow Unicode East Asian Width and the terminal wcwidth conventions.
     constant AC_WIDE_RANGES to [
@@ -98,6 +108,8 @@ module cli_ansi_color
     constant SAFE_LABEL_MAX to 32
     constant BACKGROUND_MAX_DEPTH to 64
     constant ENV_FILE_CANDIDATES to ["/proc/self/environ", "/proc/thread-self/environ"]
+    constant ENV_FILE_MAX_PATH_LENGTH to 4096
+    constant ENV_FILE_MAX_BYTES to 1048576
 
     constant NAMED_COLORS to {
         black: 30,
@@ -131,6 +143,8 @@ module cli_ansi_color
         light_purple: 95,
         light_cyan: 96,
         light_white: 97,
+        light_gray: 90,
+        light_grey: 90,
         dark_gray: 90,
         dark_grey: 90
     }
@@ -418,7 +432,9 @@ module cli_ansi_color
         set ac_cw_total to 0
         set ac_cw_index to ac_cw_start
         set ac_cw_has_join to no
+        set ac_cw_has_vs15 to no
         set ac_cw_has_vs16 to no
+        set ac_cw_has_skin_tone to no
         set ac_cw_has_keycap to no
         set ac_cw_ri_count to 0
         set ac_cw_base to _ac_code_at(ac_cw_source, ac_cw_start)
@@ -426,8 +442,12 @@ module cli_ansi_color
             set ac_cw_code to _ac_code_at(ac_cw_source, ac_cw_index)
             if ac_cw_code is 8205 then
                 set ac_cw_has_join to yes
+            else if ac_cw_code is 65038 then
+                set ac_cw_has_vs15 to yes
             else if ac_cw_code is 65039 then
                 set ac_cw_has_vs16 to yes
+            else if ac_cw_code >= 127995 and ac_cw_code <= 127999 then
+                set ac_cw_has_skin_tone to yes
             else if ac_cw_code is 8419 then
                 // A combining enclosing keycap only forms a two-column keycap
                 // glyph after an ASCII digit, '#' or '*'. Without a keycap base
@@ -449,7 +469,16 @@ module cli_ansi_color
         if ac_cw_has_keycap then
             give back 2
         end
+        if ac_cw_has_vs15 and _ac_is_emoji_base(ac_cw_base) then
+            // Text presentation selector collapses emoji bases to one column.
+            give back 1
+        end
         if ac_cw_has_vs16 and _ac_is_emoji_base(ac_cw_base) then
+            give back 2
+        end
+        if ac_cw_has_skin_tone and _ac_is_emoji_base(ac_cw_base) then
+            // Skin-tone modifiers force emoji presentation even when the base
+            // scalar alone is narrow (for example U+261D + U+1F3FD).
             give back 2
         end
         if ac_cw_has_join and _ac_is_emoji_base(ac_cw_base) then
@@ -570,6 +599,10 @@ module cli_ansi_color
         if ac_uc_code >= 123023 and ac_uc_code <= 123023 then
             give back yes
         end
+        if ac_uc_code is 69821 or ac_uc_code is 69837 then
+            // Kaithi number sign / number sign above (Unicode Cf).
+            give back yes
+        end
         if ac_uc_code >= 123184 and ac_uc_code <= 123190 then
             give back yes
         end
@@ -642,6 +675,10 @@ module cli_ansi_color
         end
         if cfc_ch_value < 0 or cfc_ch_value > 255 then
             _fail(cfc_ch_label + " must be between 0 and 255")
+        end
+        if cfc_ch_value is 0 then
+            // Normalize IEEE negative zero so SGR never contains "-0".
+            give back 0
         end
         give back cfc_ch_value
     end
@@ -986,6 +1023,19 @@ module cli_ansi_color
 
     to strip_ansi(cfc_sa_value)
         set cfc_sa_text to _require_text(cfc_sa_value, "text")
+        if text.index_of(cfc_sa_text, "\u001b") is nothing then
+            if not regex.is_match(cfc_sa_text, C1_CHAR_PATTERN) then
+                give back cfc_sa_text
+            end
+        end
+        if length(cfc_sa_text) >= FAST_PATH_MIN then
+            if text.index_of(cfc_sa_text, "\u0018") is nothing and text.index_of(cfc_sa_text, "\u001a") is nothing then
+                set cfc_sa_fast to regex.replace(cfc_sa_text, ANSI_FAST_PATTERN, "")
+                if text.index_of(cfc_sa_fast, "\u001b") is nothing and not regex.is_match(cfc_sa_fast, C1_CHAR_PATTERN) then
+                    give back cfc_sa_fast
+                end
+            end
+        end
         set cfc_sa_source to bytes.from_text(cfc_sa_text)
         set cfc_sa_count to length(cfc_sa_source)
         set cfc_sa_pieces to []
@@ -1112,7 +1162,29 @@ module cli_ansi_color
         give back cfc_pet_entries
     end
 
+    to _ac_path_is_safe(cfc_ps_path)
+        if not is_text(cfc_ps_path) then
+            give back no
+        end
+        if cfc_ps_path is "" then
+            give back no
+        end
+        if length(cfc_ps_path) > ENV_FILE_MAX_PATH_LENGTH then
+            give back no
+        end
+        set cfc_ps_bytes to bytes.from_text(cfc_ps_path)
+        for each cfc_ps_byte in cfc_ps_bytes
+            if cfc_ps_byte < 32 or cfc_ps_byte is 127 then
+                give back no
+            end
+        end
+        give back yes
+    end
+
     to _read_environment_file(cfc_ref_path)
+        if not _ac_path_is_safe(cfc_ref_path) then
+            give back nothing
+        end
         set cfc_ref_exists to no
         try
             set cfc_ref_exists to files.exists(cfc_ref_path)
@@ -1129,6 +1201,9 @@ module cli_ansi_color
             set cfc_ref_raw to nothing
         end
         if not is_text(cfc_ref_raw) then
+            give back nothing
+        end
+        if length(cfc_ref_raw) > ENV_FILE_MAX_BYTES then
             give back nothing
         end
         give back _parse_environment_text(cfc_ref_raw)
@@ -1152,7 +1227,9 @@ module cli_ansi_color
             give back yes
         end
         if is_text(cfc_eib_value) then
-            give back text.trim(cfc_eib_value) is ""
+            // no-color.org: any non-empty NO_COLOR value, including
+            // whitespace-only text, disables colour. Only "" is absent.
+            give back cfc_eib_value is ""
         end
         if is_list(cfc_eib_value) then
             if length(cfc_eib_value) is 0 then
