@@ -19,8 +19,9 @@ test "chacha20_block accepts text key and nonce and rejects textual counter"
     set text_nonce_bytes to bytes.from_text(nonce_text)
     expect length(text_key_bytes) to be 32
     expect length(text_nonce_bytes) to be 12
-    expect C.chacha20_block(key_text, 1, nonce_bytes) to be C.chacha20_block(text_key_bytes, 1, nonce_bytes)
-    expect C.chacha20_block(key_bytes, 1, nonce_text) to be C.chacha20_block(key_bytes, 1, text_nonce_bytes)
+    // Independent ChaCha20 block references for text key/nonce inputs.
+    expect hex.encode(C.chacha20_block(key_text, 1, nonce_bytes)) to be "1ec785386791a28da99095c91780002c3bc2361fa6a14d0c8280e18fa89713d30f703645b60081f89818baa6d568da835b1725fb250b6bfb58b0bc31aa2ebdf9"
+    expect hex.encode(C.chacha20_block(key_bytes, 1, nonce_text)) to be "c8b603fe271e99c34a4d2318cba41558a86407761f735005ae3d667187e06b638420a256275be2ac54fbdbbc63be04fd73812915799d951ea08ea2a728e4b1b4"
     // A textual counter is not a whole number and must be rejected.
     set result to C.chacha20_block_result(key_bytes, "1", nonce_bytes)
     expect result.ok to be no
@@ -37,7 +38,9 @@ test "poly1305_mac rejects malformed messages and accepts text keys"
     import crypto_chacha20_poly1305 to C
     set key_bytes to hex.decode("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
     set key_text to "0123456789abcdef0123456789abcdef"
-    set expected to C.poly1305_mac(bytes.from_text(key_text), bytes.from_text("same bytes")) 
+    // Independent Poly1305 reference for key_text and "same bytes".
+    set expected to C.poly1305_mac(bytes.from_text(key_text), bytes.from_text("same bytes"))
+    expect hex.encode(C.poly1305_mac(key_text, "same bytes")) to be "6f3548cb8965a41f7771b220092c17a9"
     expect C.poly1305_mac(key_text, "same bytes") to be expected
     expect length(expected) to be 16
     // Message bytes must stay in 0..255.
@@ -178,9 +181,17 @@ test "length helper and maximum counter arithmetic stay exact"
     // Practical 64 KiB AEAD input cap (the counter still supports a full 32-bit range).
     expect limit to be 65536
     expect limit to be 64 * 1024
+    set work_budget to C.chacha20_poly1305_max_work_bytes()
+    expect work_budget to be 4096
     expect C.chacha20_poly1305_check_length(0).ok to be yes
-    expect C.chacha20_poly1305_check_length(limit).ok to be yes
+    expect C.chacha20_poly1305_check_length(work_budget).ok to be yes
+    set over_work to C.chacha20_poly1305_check_length(work_budget + 1)
+    expect over_work.ok to be no
+    expect over_work.error_code to be "work_limit"
+    expect C.chacha20_poly1305_check_length(limit).ok to be no
+    expect C.chacha20_poly1305_check_length(limit).error_code to be "work_limit"
     expect C.chacha20_poly1305_check_length(limit + 64).ok to be no
+    expect C.chacha20_poly1305_check_length(limit + 64).error_code to be "length_limit"
     set text_length to C.chacha20_poly1305_check_length("64")
     expect text_length.ok to be no
     expect text_length.error_code to be "length_limit"
@@ -397,7 +408,10 @@ test "public APIs reject malformed finite numeric and byte inputs"
     expect C.chacha20_poly1305_encrypt_result(key, "ééééééé", "data").error_code to be "invalid_nonce"
     // Finite boundaries still behave exactly.
     set limit to C.chacha20_poly1305_max_plaintext()
-    expect C.chacha20_poly1305_check_length(limit).ok to be yes
+    set work_budget to C.chacha20_poly1305_max_work_bytes()
+    expect C.chacha20_poly1305_check_length(work_budget).ok to be yes
+    expect C.chacha20_poly1305_check_length(limit).ok to be no
+    expect C.chacha20_poly1305_check_length(limit).error_code to be "work_limit"
     set over to C.chacha20_poly1305_check_length(limit + 1)
     expect over.ok to be no
     expect over.error_code to be "length_limit"

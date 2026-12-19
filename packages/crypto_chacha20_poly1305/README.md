@@ -50,6 +50,14 @@ Returns one 64-byte ChaCha20 keystream block for a 32-byte key, a 12-byte
 nonce, and a 32-bit counter from `0` to `4294967295`. Counters outside that
 range raise `counter_overflow` or `invalid_counter`.
 
+### `chacha20_xor(key, counter, nonce, data)`
+
+XORs `data` with the ChaCha20 keystream starting at the supplied 32-bit
+`counter` and returns a byte list. The whole message must fit in the remaining
+counter space; otherwise it raises `counter_overflow`. `chacha20_xor_result`
+exposes the same operation as a non-throwing `{ok, bytes, error_code, error}`
+record.
+
 ### `poly1305_mac(key, message)`
 
 Returns the 16-byte Poly1305 tag for a 32-byte one-time key and a text or byte
@@ -62,38 +70,71 @@ list message.
 - `chacha20_poly1305_seal` returns `ciphertext || tag` as one byte list.
 - `chacha20_poly1305_open` splits the final 16 bytes as the tag, verifies it,
   and returns the plaintext.
+- `chacha20_poly1305_seal_result` and `chacha20_poly1305_open_result` are the
+  non-throwing combined companions; they preserve distinct `invalid_tag`
+  framing errors and `authentication_failed` MAC errors.
 
 ### Non-throwing result companions
 
 Each operation has a `*_result` variant:
 
 - `chacha20_block_result`
+- `chacha20_xor_result`
 - `poly1305_mac_result`
 - `chacha20_poly1305_encrypt_result`
 - `chacha20_poly1305_decrypt_result`
 - `chacha20_poly1305_seal_detached_result`
 - `chacha20_poly1305_open_detached_result`
+- `chacha20_poly1305_seal_result`
+- `chacha20_poly1305_open_result`
 
 Results use `{ok: yes|no, error_code: "...", error: "..."}` plus the operation's
 normal output fields. On failure the output field is an empty list. Codes include
-`authentication_failed`, `counter_overflow`, `length_limit`, `invalid_key`,
-`invalid_nonce`, `invalid_tag`, `invalid_counter`, `invalid_data`, and
-`invalid_input`. Malformed key, nonce, and tag values (including wrong types
-or oversized text) report `invalid_key`, `invalid_nonce`, and `invalid_tag`
-respectively rather than a generic `invalid_data`. Unexpected/internal
-exceptions are also reported with a non-empty `error_code` (`invalid_input`)
-and a non-empty `error` detail rather than an empty code.
+`authentication_failed`, `counter_overflow`, `length_limit`, `work_limit`,
+`invalid_key`, `invalid_nonce`, `invalid_tag`, `invalid_counter`, `invalid_data`,
+`invalid_input`, and `internal_error`. Malformed key, nonce, and tag values
+(including wrong types or oversized text) report `invalid_key`, `invalid_nonce`,
+and `invalid_tag` respectively rather than a generic `invalid_data`.
+Unexpected/internal exceptions are reported distinctly as `internal_error`
+with a non-empty detail rather than being mislabeled as invalid input.
 
-`chacha20_poly1305_max_plaintext()` returns the practical package input limit
-`65536` bytes (64 KiB) for plaintext, ciphertext, and AAD. Inputs above this
-bound are rejected with `length_limit` before any MAC or stream work begins.
-`chacha20_poly1305_check_length(n)` returns a typed success or `length_limit`
-error record without allocating or processing `n` bytes. The internal Poly1305
-message limit covers the maximum padded AEAD MAC input
-(`2 * CP_MAX_PLAINTEXT + 32` bytes), so accepting the boundary length from
-`chacha20_poly1305_check_length` remains internally consistent for AAD and
-ciphertext together. The ChaCha20 block counter itself still accepts the full
-32-bit range.
+`chacha20_poly1305_max_plaintext()` returns the package framing/validation
+ceiling `65536` bytes (64 KiB) for plaintext, ciphertext, and AAD. Inputs above
+this bound are rejected with `length_limit` before any MAC or stream work
+begins. `chacha20_poly1305_check_length(n)` enforces the actual operational
+contract: whole non-negative lengths up to `chacha20_poly1305_max_work_bytes()`
+(`4096` bytes) return `ok: yes`; lengths from `4097` through `65536` return
+`ok: no` with `error_code: "work_limit"`; lengths above `65536` (or malformed
+values) return `length_limit`. It never allocates or processes `n` bytes. The
+internal Poly1305 message validation limit covers the maximum padded AEAD MAC
+input (`2 * CP_MAX_PLAINTEXT + 32` bytes), while the same `4096`-byte work
+budget is also enforced on standalone `poly1305_mac` and `chacha20_xor`/`_result`
+inputs.
+
+Text inputs are UTF-8 measured in bounded code-point chunks against these byte
+limits before any full-size byte list is constructed, so multibyte text that
+would exceed a limit fails closed with `length_limit` without triggering an
+unbounded conversion. Invalid text conversions are caught and returned as typed
+`invalid_data`/`invalid_key`/`invalid_nonce`/`invalid_tag` errors rather than raw
+runtime failures.
+
+Pure-Redblue Poly1305 processing is resource-intensive, so each call is also
+bounded by an explicit work budget: at most 256 padded 16-byte Poly1305 data
+blocks (`chacha20_poly1305_max_work_bytes()` returns the corresponding `4096`
+bytes) across AAD plus ciphertext, plus one fixed 16-byte AEAD length block
+(so an accepted AEAD call performs at most 257 Poly1305 block absorptions in
+total). List inputs enforce the framing and work budgets before byte-by-byte
+validation/conversion, matching text inputs; validation precedence is key,
+nonce, primary payload framing, tag framing, AAD framing, combined work budget,
+then byte values. The same
+`4096`-byte ceiling bounds `chacha20_xor`/`chacha20_xor_result` stream data and
+`poly1305_mac`/`poly1305_mac_result` messages. Inputs within the 64 KiB framing
+ceiling but above that per-call budget fail closed with `work_limit` before
+stream encryption or MAC reduction begins. For AEAD text inputs (AAD,
+plaintext, ciphertext, and sealed data), the individual and combined padded
+block budget is enforced after chunked byte measurement and before any
+full-size UTF-8 byte-list conversion. The ChaCha20 block counter itself still
+accepts the full 32-bit range.
 
 ## Behaviour and edge cases
 
@@ -101,38 +142,53 @@ ciphertext together. The ChaCha20 block counter itself still accepts the full
 - Tags are exactly 16 bytes.
 - Empty plaintext, empty AAD, and empty plaintext with non-empty AAD are
   supported; the tag still authenticates the AAD and the zero length fields.
-- The AEAD plaintext/ciphertext/AAD limit is 64 KiB (`65536` bytes). Larger
-  values and malformed lengths are rejected with `length_limit` instead of
-  wrapping or consuming unbounded CPU/memory.
+- The AEAD plaintext/ciphertext/AAD validation limit is 64 KiB (`65536`
+  bytes). Larger values and malformed lengths are rejected with `length_limit`
+  instead of wrapping or consuming unbounded CPU/memory; values above the
+  practical per-call Poly1305 work budget report `work_limit` before any
+  stream or MAC work starts.
 - The ChaCha20 counter is a full 32-bit value. A block request above
   `4294967295`, or a message that would run past the end of the counter space,
   raises `counter_overflow` rather than wrapping.
 - Byte lists are validated eagerly; negative, fractional, or out-of-range
-  values raise a catchable package error.
+  values raise a catchable package error. Negative zero (`-0`) is normalized
+  to positive zero everywhere it can enter a byte, counter, or length field.
 - Authentication failure covers modified ciphertext, tag, AAD, nonce, or key
   and never exposes a plaintext result.
 - Caller-supplied lists are copied and are not mutated.
 
 ## Side-channel and timing model
 
-This package is **not constant-time** and does not claim to be. The timing
-model is explicitly constrained as follows:
+This package does not make a formal constant-time guarantee, because Redblue is
+an interpreter over immutable runtime values. The cryptographic paths have
+nevertheless been hardened to remove secret-indexed lookup tables and
+secret-dependent loop counts/branches from byte XOR and Poly1305 limb
+arithmetic:
 
-- Tag comparison (`_cp_constant_equal`) does not exit early on differing tag
-  bytes for equal-length inputs; tag length is fixed and validated before the
-  comparison.
-- The XOR lookup table is an immutable module constant (no shared mutable lazy
-  cache), though indexing it is still secret-dependent.
-- All other secret-dependent work uses pure Redblue integer arithmetic and
-  control flow. In particular, ChaCha20 XOR table lookups indexed by state
-  bytes, Poly1305 limb extraction/normalization/reduction branches, and list
-  indexing may depend on key, nonce, plaintext, or ciphertext values. They must
-  not be assumed to execute in constant time.
-- Consequently, this package is suitable only where attackers cannot observe
-  fine-grained local timing, cache, power, or other microarchitectural
-  side channels (for example, remote network attackers or trusted runtimes).
-  If that threat model does not hold, run it behind a platform-hardened
-  constant-time implementation.
+- Tag comparison (`_cp_constant_equal`) iterates all bytes without early exit
+  for equal-length list inputs. Type checks and unequal-length inputs return
+  early, so the helper is not independently constant-time; decrypt callers
+  prevalidate the fixed 16-byte tag length before comparison.
+- Byte XOR no longer uses a lookup table. `_cp_xor8` / `_cp_xor32` decompose
+  operands bitwise with fixed-iteration arithmetic loops and combine bits with
+  branch-free arithmetic; no secret-indexed table lookups remain.
+- Poly1305 normalization and reduction use fixed-width (`CP_WIDE_LIMBS = 30`)
+  limb arrays, fixed iteration counts, fixed fold/normalize rounds, and a
+  branch-free final subtraction modulo `2^130 - 5`. Secret limb values do not
+  control loop iteration counts or comparison/subtraction branches.
+- Message/block loop counts depend on public input lengths, and validation
+  paths use public shape checks. Host interpreter and arithmetic implementation
+  details may still vary by platform.
+
+**Non-production security boundary:** this implementation is suitable for
+interoperability, RFC test vectors, and deployments where local
+microarchitectural side channels and process-memory inspection are outside the
+threat model (for example, remote network attackers or trusted runtimes). It is
+not a hardened production cryptographic backend for side-channel-sensitive or
+zeroization-sensitive deployments. **It MUST NOT be used with production secret
+keys or for production secret deployment.** Production secret use requires a
+platform-hardened constant-time cryptographic backend/binding with documented
+memory wiping.
 
 Callers must use a fresh, unpredictable nonce for every encryption under the
 same key. Reusing a nonce with ChaCha20-Poly1305 is catastrophic for both
@@ -145,8 +201,11 @@ than through shared mutable module-global error variables. A failed call cannot
 leave stale state that changes the result of a later call, including
 `chacha20_poly1305_check_length`, which never reads or mutates operation error
 state. Result companions always report their own non-empty `error_code` and
-`error` on failure and empty strings on success. Throwing entry points raise a
-catchable package assertion tagged with the same typed code and detail.
+`error` on failure and empty strings on success; unexpected caught exceptions
+map to the distinct code `internal_error`. Throwing entry points raise a
+catchable package assertion tagged with the same typed code and detail, with an
+assert-independent empty-list index fallback so a host that disables assertion
+checks still fails closed instead of returning an empty success sentinel.
 
 Malformed numeric lengths and counters (fractions, negatives, booleans, text,
 lists, and out-of-range values) fail closed with typed errors. Redblue v0.16.1
@@ -160,17 +219,23 @@ them.
 Keys, nonces, plaintexts, ciphertexts, tags, AAD, and message lists are copied
 into fresh byte lists for processing, and caller-supplied lists are never
 mutated. Failed decryption and authentication return or raise with no plaintext
-output. This pure Redblue package cannot perform guaranteed secure memory
-best-effort hygiene, internal key-derived temporaries built by this package
-(keyed ChaCha20 working blocks, the one-time Poly1305 key, the Poly1305 `r` and
-`s` schedules, accumulator/reduction limbs, and intermediate message copies)
-are overwritten with zero lists once they are no longer needed. Redblue values
-are immutable and runtime-managed, so this cannot guarantee secure memory
-zeroization: original backing allocations, VM/runtime memory, and
-garbage-collected values may still persist in process memory. Callers that
-require zeroization must clear or discard their own sensitive buffers promptly
-and use a runtime/hardware environment that provides memory-wiping guarantees.
-Do not rely on this package to scrub caller-held keys or plaintext.
+output.
+
+This pure Redblue package makes **no secure-memory overwrite or zeroization
+claim** and is **non-production for memory-remanence threats**. Redblue lists
+are immutable values managed by the runtime. The
+internal `_cp_wipe` helper returns a fresh zero-filled list; it does **not**
+mutate, overwrite, or scrub the original list or its backing memory. Rebinding
+internal locals (keyed ChaCha20 schedule/working blocks, the one-time Poly1305
+key, the Poly1305 `r`/`s` schedules, accumulator/reduction limbs, and
+intermediate message copies) to that fresh list is only reference-dropping
+hygiene and cannot erase runtime-retained values. Original backing allocations,
+VM/runtime memory, and garbage-collected values may still persist in process
+memory. Callers that require zeroization must clear or discard their own
+sensitive buffers promptly and use a runtime/hardware environment that provides
+memory-wiping guarantees. Do not rely on this package to scrub caller-held
+keys or plaintext. If key/plaintext zeroization is a requirement, deploy behind
+a runtime and cryptographic backend that provide documented memory wiping.
 
 ## Attribution
 

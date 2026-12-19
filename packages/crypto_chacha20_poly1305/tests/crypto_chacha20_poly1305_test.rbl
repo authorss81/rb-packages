@@ -177,9 +177,18 @@ test "counter overflow and AEAD length limits return typed errors"
     expect fractional.error_code to be "invalid_counter"
     set limit to C.chacha20_poly1305_max_plaintext()
     expect limit to be 65536
-    set allowed to C.chacha20_poly1305_check_length(limit)
+    set work_budget to C.chacha20_poly1305_max_work_bytes()
+    expect work_budget to be 4096
+    set allowed to C.chacha20_poly1305_check_length(work_budget)
     expect allowed.ok to be yes
-    expect allowed.length to be limit
+    expect allowed.length to be work_budget
+    expect allowed.max to be work_budget
+    set over_work to C.chacha20_poly1305_check_length(work_budget + 1)
+    expect over_work.ok to be no
+    expect over_work.error_code to be "work_limit"
+    set over_framing to C.chacha20_poly1305_check_length(limit)
+    expect over_framing.ok to be no
+    expect over_framing.error_code to be "work_limit"
     set too_long to C.chacha20_poly1305_check_length(limit + 1)
     expect too_long.ok to be no
     expect too_long.error_code to be "length_limit"

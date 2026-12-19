@@ -24,7 +24,9 @@ test "result companions return typed errors without plaintext"
     set sealed to C.chacha20_poly1305_encrypt_result(key, nonce, plaintext, "aad")
     expect sealed.ok to be yes
     expect sealed.error_code to be ""
-    expect sealed.ciphertext to be C.chacha20_poly1305_encrypt(key, nonce, plaintext, "aad").ciphertext
+    // Independent Python cryptography 46.0.5 reference for this exact input.
+    expect hex.encode(sealed.ciphertext) to be "fe0e9d35649334d37683fb9e52a17acfb8ace75e6d"
+    expect hex.encode(sealed.tag) to be "73b384d84c79249c3adb18c4085edeb9"
     set wrong_key to hex.decode("008182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
     set failed to C.chacha20_poly1305_decrypt_result(wrong_key, nonce, sealed.ciphertext, sealed.tag, "aad")
     expect failed.ok to be no
@@ -114,7 +116,13 @@ test "empty payload AAD shapes and maximum counter boundaries"
     expect overflow.error_code to be "counter_overflow"
     expect overflow.bytes to be []
     set limit to C.chacha20_poly1305_max_plaintext()
-    expect C.chacha20_poly1305_check_length(limit).ok to be yes
+    set work_limit to C.chacha20_poly1305_max_work_bytes()
+    expect limit to be 65536
+    expect work_limit to be 4096
+    expect C.chacha20_poly1305_check_length(work_limit).ok to be yes
+    set over_work to C.chacha20_poly1305_check_length(work_limit + 1)
+    expect over_work.ok to be no
+    expect over_work.error_code to be "work_limit"
     set over_limit to C.chacha20_poly1305_check_length(limit + 1)
     expect over_limit.ok to be no
     expect over_limit.error_code to be "length_limit"
