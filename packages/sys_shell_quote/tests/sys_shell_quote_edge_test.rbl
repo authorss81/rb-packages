@@ -11,7 +11,9 @@ test "split_shell_words handles continuations and non-space controls"
     import sys_shell_quote to Q
     expect Q.split_shell_words("echo a\\\n b") to be ["echo", "a", "b"]
     expect Q.split_shell_words("\\\n\\\nvalue") to be ["value"]
-    expect Q.split_shell_words("a\rb\tc\nd") to be ["a", "b", "c", "d"]
+    expect Q.split_shell_words("a\rb\tc") to be ["a\rb", "c"]
+    expect Q.split_shell_words("a\rb c") to be ["a\rb", "c"]
+    expect Q.split_shell_words("\r") to be ["\r"]
     expect Q.split_shell_words("a" + bytes.text([11]) + "b") to be ["a" + bytes.text([11]) + "b"]
     expect Q.split_shell_words("a" + bytes.text([12]) + "b") to be ["a" + bytes.text([12]) + "b"]
 end
@@ -59,7 +61,7 @@ test "quote_shell_arg blocks expansion, globbing and command injection"
     expect Q.split_shell_words("';'") to be [";"]
     expect Q.split_shell_words("'\\'") to be ["\\"]
     expect Q.split_shell_words("''") to be [""]
-    set hostile to ["$HOME", "$" + ssq_edge_brace_open + "HOME" + ssq_edge_brace_close, "$(id)", "`id`", "*.rb", "?", "[a-z]", ";rm -rf /", "&& true", "| cat", "> out", "< in", "a\\ b", "a'b", "a\"b", "line\nbreak", "tab\there", ""]
+    set hostile to ["$HOME", "$" + ssq_edge_brace_open + "HOME" + ssq_edge_brace_close, "$(id)", "`id`", "*.rb", "?", "[a-z]", ";rm -rf /", "&& true", "| cat", "> out", "< in", "^foo", "a!b", "a\\ b", "a'b", "a\"b", "line\nbreak", "tab\there", ""]
     expect Q.split_shell_words(Q.join_shell_args(hostile)) to be hostile
     for each value in hostile
         set quoted to Q.quote_shell_arg(value)

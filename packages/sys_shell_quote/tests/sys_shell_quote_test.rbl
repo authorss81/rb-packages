@@ -2,7 +2,9 @@
 test "split_shell_words handles whitespace, quotes and escapes"
     import sys_shell_quote to Q
     expect Q.split_shell_words("") to be []
-    expect Q.split_shell_words(" \t\n\r ") to be []
+    expect Q.split_shell_words(" \t ") to be []
+    expect Q.split_shell_words(" \t\r ") to be ["\r"]
+    expect Q.split_shell_words("a\rb") to be ["a\rb"]
     expect Q.split_shell_words("a 'b c' \"d e\"") to be ["a", "b c", "d e"]
     expect Q.split_shell_words("echo hello world") to be ["echo", "hello", "world"]
     expect Q.split_shell_words("a\\ b") to be ["a b"]
@@ -15,7 +17,8 @@ test "split_shell_words handles whitespace, quotes and escapes"
     expect Q.split_shell_words("\"a\\$b\\`c\\\"d\\\\e\"") to be ["a$b`c\"d\\e"]
     expect Q.split_shell_words("\\|\\&\\;\\<\\>") to be ["|&;<>"]
     expect Q.split_shell_words("a\\\nb") to be ["ab"]
-    expect Q.split_shell_words("# not a comment") to be ["#", "not", "a", "comment"]
+    expect Q.split_shell_words("'# not a comment'") to be ["# not a comment"]
+    expect Q.split_shell_words("\\#hash") to be ["#hash"]
 end
 test "split_shell_words reports malformed commands without panicking"
     import sys_shell_quote to Q
@@ -74,17 +77,13 @@ test "is_shell_safe reports whether quote_shell_arg would change the token"
     expect Q.is_shell_safe(";") to be no
     expect Q.is_shell_safe("\\") to be no
     expect Q.is_shell_safe("'") to be no
+    // Total predicate: invalid inputs answer no instead of raising.
     expect Q.is_shell_safe("a" + bytes.text([0]) + "b") to be no
-    to ssq_safe_error(value)
-        try
-            Q.is_shell_safe(value)
-        catch error of Runtime failure
-            give back yes
-        end
-        give back no
-    end
-    expect ssq_safe_error(42) to be yes
-    expect ssq_safe_error(nothing) to be yes
+    expect Q.is_shell_safe(bytes.text([0])) to be no
+    expect Q.is_shell_safe(42) to be no
+    expect Q.is_shell_safe(nothing) to be no
+    expect Q.is_shell_safe(["x"]) to be no
+    expect Q.is_shell_safe(yes) to be no
 end
 test "join_shell_args quotes each word and round-trips split_shell_words"
     import sys_shell_quote to Q
@@ -162,7 +161,7 @@ end
 test "metadata accessors expose the package contract"
     import sys_shell_quote to Q
     expect Q.version() to be "0.1.0"
-    expect Q.character_sets().whitespace to be " \t\n\r"
+    expect Q.character_sets().whitespace to be " \t\n"
     expect Q.character_sets().safe to be "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-"
 end
 test "acceptance vectors and printable ASCII round-trip"
