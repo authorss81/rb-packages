@@ -281,31 +281,48 @@ test "set_root_key supports the root convenience form"
     expect I.get_key(config, "", "global") to be "value"
     expect I.section_keys(config, "") to be ["a", "global"]
 end
-test "set_key three argument root form stays a root write with allow_no_value"
+test "set_key rejects the ambiguous three argument form even with allow_no_value"
     import data_ini_config to I
     set config to I.parse_ini("a = 1\n", {allow_no_value: yes})
-    set config to I.set_key(config, "global", "value")
+    set rejected to no
+    try
+        I.set_key(config, "global", "value")
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
     expect I.sections(config) to be []
-    expect I.get_key(config, "", "global") to be "value"
-    expect I.has_key(config, "global", "value") to be no
+    expect I.get_key(config, "", "global") is nothing to be yes
+    set updated to I.set_root_key(config, "global", "value")
+    expect I.sections(updated) to be []
+    expect I.get_key(updated, "", "global") to be "value"
 end
-test "set_key three argument root form wins over an existing section name"
+test "set_key rejects the ambiguous three argument form for an existing section name"
     import data_ini_config to I
     set config to I.parse_ini("[server]\nhost = x\n")
-    set config to I.set_key(config, "server", "on")
+    set rejected to no
+    try
+        I.set_key(config, "server", "on")
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
     expect I.sections(config) to be ["server"]
-    expect I.get_key(config, "", "server") to be "on"
+    expect I.get_key(config, "", "server") is nothing to be yes
     expect I.get_key(config, "server", "host") to be "x"
-    expect I.has_key(config, "server", "on") to be no
+    set updated to I.set_root_key(config, "server", "on")
+    expect I.sections(updated) to be ["server"]
+    expect I.get_key(updated, "", "server") to be "on"
+    expect I.get_key(updated, "server", "host") to be "x"
 end
-test "set_key three argument root form accepts non-text values"
+test "set_root_key accepts non-text values and writes them at the root"
     import data_ini_config to I
     set config to I.parse_ini("a = 1\n")
-    set config to I.set_key(config, "number", 42)
+    set config to I.set_root_key(config, "number", 42)
     expect I.get_key(config, "", "number") to be 42
-    set config to I.set_key(config, "flag", yes)
+    set config to I.set_root_key(config, "flag", yes)
     expect I.get_key(config, "", "flag") to be yes
-    set config to I.set_key(config, "items", [1, 2])
+    set config to I.set_root_key(config, "items", [1, 2])
     expect I.get_key(config, "", "items") to be [1, 2]
 end
 test "set_key rejects four argument no-value writes when allow_no_value is disabled"
@@ -598,7 +615,7 @@ test "set_key rejects no-value writes unless allow_no_value is enabled"
     expect rejected to be yes
     set options to {allow_no_value: yes}
     set config to I.parse_ini("a = 1\n", options)
-    set config to I.set_key(config, "", "flag", nothing)
+    set config to I.set_no_value(config, "", "flag")
     expect I.has_key(config, "", "flag") to be yes
     expect I.get_key(config, "", "flag") is nothing to be yes
     set rendered to I.stringify(config)
@@ -1060,7 +1077,7 @@ test "stringify rejects no-value keys truncated by inline comment prefixes"
     import data_ini_config to I
     set nv_options to {allow_no_value: yes, inline_comment_prefixes: [";"]}
     set nv_config to I.parse_ini("a = 1\n", nv_options)
-    set nv_config to I.set_key(nv_config, "", "b ;c", nothing)
+    set nv_config to I.set_no_value(nv_config, "", "b ;c")
     set nv_rejected to no
     try
         I.stringify(nv_config)
@@ -1070,7 +1087,7 @@ test "stringify rejects no-value keys truncated by inline comment prefixes"
     expect nv_rejected to be yes
     set nv_bare_options to {allow_no_value: yes, inline_comment_prefixes: [";"], comment_prefixes: []}
     set nv_bare to I.parse_ini("a = 1\n", nv_bare_options)
-    set nv_bare to I.set_key(nv_bare, "", ";flag", nothing)
+    set nv_bare to I.set_no_value(nv_bare, "", ";flag")
     set nv_rejected to no
     try
         I.stringify(nv_bare)
@@ -1078,7 +1095,7 @@ test "stringify rejects no-value keys truncated by inline comment prefixes"
         set nv_rejected to yes
     end
     expect nv_rejected to be yes
-    set nv_safe to I.set_key(I.parse_ini("a = 1\n", nv_options), "", "safe;key", nothing)
+    set nv_safe to I.set_no_value(I.parse_ini("a = 1\n", nv_options), "", "safe;key")
     set nv_rendered to I.stringify(nv_safe)
     set nv_again to I.parse_ini(nv_rendered, nv_options)
     expect I.has_key(nv_again, "", "safe;key") to be yes

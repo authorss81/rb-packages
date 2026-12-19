@@ -6,7 +6,7 @@
 // serialization options, stored no-value plain records, and malformed section
 // entries. All locals use the req_ prefix so they cannot collide.
 
-test "slice3 requeue: parse_ini coerces textual boolean options and empty comment text"
+test "slice3 requeue: parse_ini coerces textual boolean options and rejects non-boolean values"
     import data_ini_config to I
     set req_merged to I.parse_ini("a = 1\nA = 2\na = 3\n", {strict: "off", case_sensitive: "off"})
     expect I.section_keys(req_merged, "") to be ["a"]
@@ -20,7 +20,14 @@ test "slice3 requeue: parse_ini coerces textual boolean options and empty commen
     catch req_problem
         set req_rejected to yes
     end
-    expect req_rejected to be no
+    expect req_rejected to be yes
+    set req_rejected to no
+    try
+        I.parse_ini("a = 1\n", {case_sensitive: {x: 1}})
+    catch req_problem
+        set req_rejected to yes
+    end
+    expect req_rejected to be yes
 end
 
 test "slice3 requeue: get_key returns a stored no-value over an explicit fallback"
@@ -134,11 +141,23 @@ test "slice3 requeue: has_key sees stored no-value fields in plain records"
     expect req_rejected to be yes
 end
 
-test "slice3 requeue: section_keys tolerates a non-record section entry"
+test "slice3 requeue: section_keys rejects a non-record canonical section entry"
     import data_ini_config to I
     set req_config to {kind: "ini_config", order: ["s"], root: {}, sections: {s: "not a record"}, options: {}}
-    expect I.section_keys(req_config, "s") to be []
-    expect I.section_keys(req_config, "missing") to be []
+    set req_rejected to no
+    try
+        I.section_keys(req_config, "s")
+    catch req_problem
+        set req_rejected to yes
+    end
+    expect req_rejected to be yes
+    set req_rejected to no
+    try
+        I.section_keys(req_config, "missing")
+    catch req_problem
+        set req_rejected to yes
+    end
+    expect req_rejected to be yes
     set req_rejected to no
     try
         I.stringify(req_config)
@@ -146,4 +165,5 @@ test "slice3 requeue: section_keys tolerates a non-record section entry"
         set req_rejected to yes
     end
     expect req_rejected to be yes
+    expect I.section_keys(I.parse_ini("[s]\n"), "s") to be []
 end

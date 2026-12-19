@@ -70,8 +70,8 @@ test "slice3 roundtrip: no-value keys respect inline comment boundaries"
     import data_ini_config to I
     set d3r_opts to {allow_no_value: yes, inline_comment_prefixes: [";"], comment_prefixes: []}
     set d3r_config to I.parse_ini("seed = 1\n", d3r_opts)
-    set d3r_config to I.set_key(d3r_config, "", "safe;key", nothing)
-    set d3r_config to I.set_key(d3r_config, "", "plain", nothing)
+    set d3r_config to I.set_no_value(d3r_config, "", "safe;key")
+    set d3r_config to I.set_no_value(d3r_config, "", "plain")
     set d3r_rendered to I.stringify(d3r_config)
     expect text.index_of(d3r_rendered, "safe;key") is not nothing to be yes
     set d3r_again to I.parse_ini(d3r_rendered, d3r_opts)
@@ -83,7 +83,7 @@ test "slice3 roundtrip: no-value keys respect inline comment boundaries"
     set d3r_bad to ["a ;b", "a\t;b", ";flag"]
     set d3r_all_rejected to yes
     for each d3r_key in d3r_bad
-        set d3r_trial to I.set_key(d3r_config, "", d3r_key, nothing)
+        set d3r_trial to I.set_no_value(d3r_config, "", d3r_key)
         set d3r_rejected to no
         try
             I.stringify(d3r_trial)

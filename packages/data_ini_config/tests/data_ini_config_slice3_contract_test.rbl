@@ -149,8 +149,23 @@ test "slice3 contract: malformed option records fail mutations atomically"
         if d3c_rejected is no then
             set d3c_all_rejected to no
         end
-        expect I.sections(d3c_case) to be []
-        expect I.section_keys(d3c_case, "") to be []
+        set d3c_lookup_rejected to no
+        try
+            I.sections(d3c_case)
+        catch d3c_problem
+            set d3c_lookup_rejected to yes
+        end
+        expect d3c_lookup_rejected to be yes
+        set d3c_lookup_rejected to no
+        try
+            I.section_keys(d3c_case, "")
+        catch d3c_problem
+            set d3c_lookup_rejected to yes
+        end
+        expect d3c_lookup_rejected to be yes
+        expect collections.field(d3c_case, "order") to be []
+        expect collections.field(d3c_case, "root") to be {}
+        expect collections.field(d3c_case, "sections") to be {}
     end
     expect d3c_all_rejected to be yes
 end

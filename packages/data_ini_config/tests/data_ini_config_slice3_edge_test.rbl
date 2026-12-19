@@ -4,28 +4,65 @@
 // preserved untouched. Every local name is prefixed with d3_ so it cannot
 // collide with the module's internal working variables.
 
-test "slice3: plain records with reserved field names remain ordinary data"
+test "slice3: plain records with reserved field names remain ordinary data but partial canonical metadata is rejected"
     import data_ini_config to I
-    set d3_plain to {kind: "ini_config", a: "1"}
-    expect I.get_key(d3_plain, "", "kind") to be "ini_config"
+    set d3_partial to {kind: "ini_config", a: "1"}
+    set d3_rejected to no
+    try
+        I.get_key(d3_partial, "", "a")
+    catch d3_problem
+        set d3_rejected to yes
+    end
+    expect d3_rejected to be yes
+    set d3_rejected to no
+    try
+        I.sections(d3_partial)
+    catch d3_problem
+        set d3_rejected to yes
+    end
+    expect d3_rejected to be yes
+    set d3_rejected to no
+    try
+        I.section_keys(d3_partial, "")
+    catch d3_problem
+        set d3_rejected to yes
+    end
+    expect d3_rejected to be yes
+    set d3_rejected to no
+    try
+        I.stringify(d3_partial)
+    catch d3_problem
+        set d3_rejected to yes
+    end
+    expect d3_rejected to be yes
+    set d3_rejected to no
+    try
+        I.set_key(d3_partial, "", "b", "2")
+    catch d3_problem
+        set d3_rejected to yes
+    end
+    expect d3_rejected to be yes
+
+    set d3_plain to {kind: "other", a: "1"}
+    expect I.get_key(d3_plain, "", "kind") to be "other"
     expect I.get_key(d3_plain, "", "a") to be "1"
     expect I.has_key(d3_plain, "", "kind") to be yes
     expect I.sections(d3_plain) to be []
     expect I.section_keys(d3_plain, "") to be ["kind", "a"]
-    expect I.stringify(d3_plain) to be "kind = ini_config\na = 1\n"
+    expect I.stringify(d3_plain) to be "kind = other\na = 1\n"
 
-    set d3_nested to {kind: "ini_config", s: {x: "1"}}
+    set d3_nested to {kind: "other", s: {x: "1"}}
     expect I.sections(d3_nested) to be ["s"]
     expect I.get_key(d3_nested, "s", "x") to be "1"
-    expect I.stringify(d3_nested) to be "kind = ini_config\n\n[s]\nx = 1\n"
+    expect I.stringify(d3_nested) to be "kind = other\n\n[s]\nx = 1\n"
 
     set d3_grown to I.set_key(d3_plain, "", "b", "2")
-    expect I.get_key(d3_grown, "", "kind") to be "ini_config"
+    expect I.get_key(d3_grown, "", "kind") to be "other"
     expect I.get_key(d3_grown, "", "b") to be "2"
-    expect I.stringify(d3_grown) to be "kind = ini_config\na = 1\nb = 2\n"
+    expect I.stringify(d3_grown) to be "kind = other\na = 1\nb = 2\n"
 
     set d3_again to I.parse_ini(I.stringify(d3_grown))
-    expect I.get_key(d3_again, "", "kind") to be "ini_config"
+    expect I.get_key(d3_again, "", "kind") to be "other"
     expect I.get_key(d3_again, "", "a") to be "1"
 end
 
@@ -229,16 +266,31 @@ test "slice3: dotted lookup prefers root, then left-to-right section splits"
     expect I.has_key(d3_config, "a.b", "c") to be yes
 end
 
-test "slice3: set_key ambiguity boundaries remain deterministic"
+test "slice3: set_key ambiguity boundaries are fail-closed"
     import data_ini_config to I
     set d3_opts to {allow_no_value: yes}
     set d3_base to I.parse_ini("[server]\nhost = x\n", d3_opts)
-    set d3_config to I.set_key(d3_base, "server", "on")
-    expect I.get_key(d3_config, "", "server") to be "on"
-    expect I.get_key(d3_config, "server", "host") to be "x"
-    expect I.has_key(d3_config, "server", "on") to be no
+    set d3_rejected to no
+    try
+        I.set_key(d3_base, "server", "on")
+    catch d3_problem
+        set d3_rejected to yes
+    end
+    expect d3_rejected to be yes
+    expect I.get_key(d3_base, "", "server") is nothing to be yes
+    expect I.get_key(d3_base, "server", "host") to be "x"
+    expect I.has_key(d3_base, "server", "on") to be no
 
-    set d3_config to I.set_key(d3_config, "new", "flag")
+    set d3_rejected to no
+    try
+        I.set_key(d3_base, "new", "flag")
+    catch d3_problem
+        set d3_rejected to yes
+    end
+    expect d3_rejected to be yes
+    expect I.sections(d3_base) to be ["server"]
+
+    set d3_config to I.set_root_key(d3_base, "new", "flag")
     expect I.get_key(d3_config, "", "new") to be "flag"
     expect I.sections(d3_config) to be ["server"]
 

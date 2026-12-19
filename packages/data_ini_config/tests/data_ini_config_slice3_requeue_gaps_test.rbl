@@ -89,11 +89,23 @@ test "slice3 gaps: set_no_value rejects empty and non-text keys without creating
     expect I.section_keys(qcg_config, "") to be ["a"]
 end
 
-test "slice3 gaps: sections coerces record and list include_root values and is stable"
+test "slice3 gaps: sections rejects record and list include_root values and is stable"
     import data_ini_config to I
     set qcg_config to I.parse_ini("root = 1\n[a]\nk = 2\n")
-    expect I.sections(qcg_config, {}) to be ["", "a"]
-    expect I.sections(qcg_config, []) to be ["", "a"]
+    set qcg_rejected to no
+    try
+        I.sections(qcg_config, {})
+    catch qcg_problem
+        set qcg_rejected to yes
+    end
+    expect qcg_rejected to be yes
+    set qcg_rejected to no
+    try
+        I.sections(qcg_config, [])
+    catch qcg_problem
+        set qcg_rejected to yes
+    end
+    expect qcg_rejected to be yes
     set qcg_names to I.sections(qcg_config)
     set qcg_names to push(qcg_names, "injected")
     expect I.sections(qcg_config) to be ["a"]

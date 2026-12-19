@@ -74,15 +74,29 @@ test "slice3 new: set_no_value rejects plain records without allow_no_value"
     expect I.has_key(s3n_allowed, "", "flag") to be yes
     expect I.get_key(s3n_allowed, "", "flag") is nothing to be yes
 end
-test "slice3 new: sections returns an isolated snapshot and coerces unusual truthiness"
+test "slice3 new: sections returns an isolated snapshot and rejects non-boolean truthiness"
     import data_ini_config to I
     set s3n_config to I.parse_ini("r = 1\n[a]\nk = 2\n")
     set s3n_names to I.sections(s3n_config)
     set s3n_names to push(s3n_names, "ghost")
     expect I.sections(s3n_config) to be ["a"]
     expect s3n_names to be ["a", "ghost"]
-    expect I.sections(s3n_config, [1]) to be ["", "a"]
-    expect I.sections(s3n_config, -1) to be ["", "a"]
+    expect I.sections(s3n_config, 1) to be ["", "a"]
+    expect I.sections(s3n_config, 0) to be ["a"]
+    set s3n_rejected to no
+    try
+        I.sections(s3n_config, [1])
+    catch s3n_problem
+        set s3n_rejected to yes
+    end
+    expect s3n_rejected to be yes
+    set s3n_rejected to no
+    try
+        I.sections(s3n_config, -1)
+    catch s3n_problem
+        set s3n_rejected to yes
+    end
+    expect s3n_rejected to be yes
 end
 test "slice3 new: stringify follows config order instead of record field order"
     import data_ini_config to I
