@@ -10,13 +10,14 @@ test "maximum and oversized tag boundaries work on encode and hash"
     set max_tag_decoded to A.argon2_decode(max_tag_encoded)
     expect length(max_tag_decoded.tag) to be 4096
     set tag_too_long to push(tag4096, 0)
-    set encode_caught to no
+    set raised to 0
     try
         set ignored to A.argon2_encode("argon2id", 8, 1, 1, "saltsalt", tag_too_long)
-    catch problem
-        set encode_caught to yes
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: output_too_long: tag exceeds the maximum length of 4096 bytes") to be yes
+        set raised to raised + 1
     end
-    expect encode_caught to be yes
+    expect raised to be 1
     // Hash-path maximum tag boundary produces a 4096-byte tag and encoded PHC.
     set hash_record to A.argon2id_hash("password", "saltsalt", 8, 1, 1, 4096, nothing, nothing, "record")
     expect length(hash_record.tag) to be 4096

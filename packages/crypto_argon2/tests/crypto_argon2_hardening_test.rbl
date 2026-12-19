@@ -9,13 +9,14 @@ test "time cost is hard capped before hashing or decoding"
     set huge_time to A.argon2_params_validate(8, 4294967295, 1, "saltsalt", 32)
     expect huge_time.ok to be no
     expect huge_time.error_code to be "time_limit"
-    set caught to no
+    set raised to 0
     try
         set ignored to A.argon2id_hash_raw("password", "saltsalt", 8, 65, 1, 16)
-    catch problem
-        set caught to yes
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: time_limit:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
+    expect raised to be 1
     set max_encoded to "$argon2id$v=19$m=8,t=64,p=1$c2FsdHNhbHQ$YWJjZA"
     set decoded to A.argon2_decode(max_encoded)
     expect decoded.t_cost to be 64
@@ -29,7 +30,8 @@ test "time cost is hard capped before hashing or decoding"
     while index < length(malformed)
         try
             set ignored to A.argon2_decode(malformed[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: time_limit:") to be yes
             set failures to failures + 1
         end
         set index to index + 1
@@ -52,20 +54,20 @@ test "salt, tag, and encoded input lengths are hard capped"
     set long_salt to A.argon2_params_validate(8, 1, 1, salt1025, 32)
     expect long_salt.ok to be no
     expect long_salt.error_code to be "salt_too_long"
-    set caught to no
+    set raised to 0
     try
         set ignored to A.argon2id_hash_raw("password", salt1025, 8, 1, 1, 16)
-    catch problem
-        set caught to yes
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: salt_too_long:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
-    set caught to no
     try
         set ignored to A.argon2_encode("argon2id", 8, 1, 1, salt1025, [1, 2, 3, 4])
-    catch problem
-        set caught to yes
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: salt_too_long:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
+    expect raised to be 2
     set block2048 to "A"
     set rep to 0
     while rep < 11
@@ -89,12 +91,14 @@ test "salt, tag, and encoded input lengths are hard capped"
     set oversized_encoded to "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$" + block32768
     expect A.argon2_verify("password", oversized_encoded) to be no
     set malformed to [oversized_salt, oversized_tag, oversized_salt_field, oversized_encoded]
+    set malformed_codes to ["salt_too_long", "output_too_long", "salt_too_long", "bad_encoding"]
     set failures to 0
     set index to 0
     while index < length(malformed)
         try
             set ignored to A.argon2_decode(malformed[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: " + malformed_codes[index] + ":") to be yes
             set failures to failures + 1
         end
         set index to index + 1
@@ -120,7 +124,8 @@ test "non-canonical base64 is rejected in PHC fields"
         expect A.argon2_verify("password", noncanonical[index]) to be no
         try
             set ignored to A.argon2_decode(noncanonical[index])
-        catch problem
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: bad_encoding:") to be yes
             set failures to failures + 1
         end
         set index to index + 1

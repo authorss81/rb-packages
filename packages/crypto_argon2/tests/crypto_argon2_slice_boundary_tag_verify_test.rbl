@@ -4,5 +4,5 @@ test "maximum 4096-byte tag verifies on the verify path"
     expect length(A.argon2_decode(encoded).tag) to be 4096
     // One full verify hash at the maximum tag length fits in the per-file VM
     // step budget; the successful result proves the verify path accepts it.
-    expect A.argon2_verify("password", encoded) to be yes
+    expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 8, 1) to be yes
 end

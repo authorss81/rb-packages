@@ -4,5 +4,5 @@ test "encoded hashes decode and re-encode without changing the PHC string"
     set decoded to A.argon2_decode(record.encoded)
     set reencoded to A.argon2_encode(decoded.type, decoded.m_cost, decoded.t_cost, decoded.parallelism, decoded.salt, decoded.tag)
     expect reencoded to be record.encoded
-    expect A.argon2_verify("password", reencoded) to be yes
+    expect A.argon2_verify("password", reencoded, nothing, nothing, nothing, nothing, 8, 1) to be yes
 end

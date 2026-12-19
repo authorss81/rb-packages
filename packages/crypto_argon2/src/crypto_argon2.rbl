@@ -21,25 +21,34 @@ module crypto_argon2
     set _a2_type_i to 1
     set _a2_type_id to 2
     set _a2_version to 19
-    set _a2_max_memory_kib to 4096
+    // Allow modern RFC 9106 / OWASP configurations up to 64 MiB (including the
+    // 19 MiB Argon2id baseline). The pure-Redblue implementation is bounded by
+    // the combined work budgets below rather than a legacy 4 MiB ceiling.
+    set _a2_max_memory_kib to 65536
     set _a2_max_hash_length to 4096
     set _a2_max_time_cost to 64
-    set _a2_max_verify_memory_kib to 4096
+    set _a2_max_verify_memory_kib to 65536
     set _a2_max_verify_time_cost to 64
     // Combined memory-time work budget: m_cost * t_cost must not exceed this
     // constant bound for hashing, decoding, and verification.
-    set _a2_max_work_units to 4096
+    set _a2_max_work_units to 131072
     // Additional setup budget accounts for per-lane H'1024 block derivation
     // (two BLAKE2b-long outputs, roughly 62 compressions per lane) and H0
     // input hashing (password/salt/secret/associated data).
     set _a2_parallelism_work_cost to 64
-    set _a2_max_total_work_units to 8192
-    // Minimum floors enforced when verifying a stored PHC hash. Raised tag
-    // floor prevents silently accepting downgraded short tags; explicit
-    // memory/time floors document and enforce the package minimums at verify.
-    set _a2_min_verify_memory_kib to 8
-    set _a2_min_verify_time_cost to 1
+    set _a2_max_total_work_units to 262144
+    // Modern verification policy defaults (OWASP Argon2id baseline): reject
+    // stored hashes downgraded below 19 MiB, 2 iterations, or a 16-byte tag.
+    // Callers with legacy/interoperability needs can opt into explicit lower
+    // minimums through argon2_verify's optional min_m_cost/min_t_cost args.
+    set _a2_min_verify_memory_kib to 19456
+    set _a2_min_verify_time_cost to 2
     set _a2_min_verify_tag_length to 16
+    // Modern hashing defaults when optional cost arguments are omitted.
+    set _a2_default_memory_kib to 19456
+    set _a2_default_time_cost to 2
+    set _a2_default_parallelism to 1
+    set _a2_default_hash_length to 32
     // Historical PHC strings may decode for inspection with short tags, but
     // verification enforces the stronger _a2_min_verify_tag_length floor.
     set _a2_min_decode_tag_length to 4
@@ -52,13 +61,61 @@ module crypto_argon2
     set _a2_xor4_table_cache to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 5, 4, 7, 6, 1, 0, 3, 2, 13, 12, 15, 14, 9, 8, 11, 10, 6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2, 14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 
     to _a2_fail(kind, detail)
-        // Host-independent fail-closed abort: indexing an empty list always
-        // raises a catchable runtime failure even when assertions are disabled
-        // or stripped. The detail parameters document rejection call sites.
+        // Structured, catchable failure: every public rejection carries a
+        // stable error_code and detail in the runtime message. The empty-list
+        // indexing abort remains as a fail-closed guard for hosts that strip
+        // assertions.
+        set a2_fail_message to "crypto_argon2: " + to_text(kind) + ": " + to_text(detail)
+        assert(no, a2_fail_message)
         set a2_fail_empty to []
         set a2_fail_zero to 0
         set a2_fail_impossible to a2_fail_empty[a2_fail_zero]
         give back a2_fail_impossible
+    end
+
+    to _a2_error_code_from_message(message)
+        if not is_text(message) then
+            give back "bad_parameter"
+        end
+        set a2_ec_marker to "crypto_argon2: "
+        set a2_ec_pos to text.index_of(message, a2_ec_marker)
+        if a2_ec_pos is nothing then
+            give back "bad_parameter"
+        end
+        set a2_ec_start to a2_ec_pos + length(a2_ec_marker)
+        set a2_ec_rest to text.slice(message, a2_ec_start, length(message) - a2_ec_start)
+        set a2_ec_sep to text.index_of(a2_ec_rest, ": ")
+        if a2_ec_sep is nothing then
+            give back "bad_parameter"
+        end
+        set a2_ec_code to text.slice(a2_ec_rest, 0, a2_ec_sep)
+        if a2_ec_code is "" then
+            give back "bad_parameter"
+        end
+        give back a2_ec_code
+    end
+
+    to _a2_error_detail_from_message(message)
+        if not is_text(message) then
+            give back "parameter validation failed"
+        end
+        set a2_ed_marker to "crypto_argon2: "
+        set a2_ed_pos to text.index_of(message, a2_ed_marker)
+        if a2_ed_pos is nothing then
+            give back "parameter validation failed"
+        end
+        set a2_ed_start to a2_ed_pos + length(a2_ed_marker)
+        set a2_ed_rest to text.slice(message, a2_ed_start, length(message) - a2_ed_start)
+        set a2_ed_sep to text.index_of(a2_ed_rest, ": ")
+        if a2_ed_sep is nothing then
+            give back a2_ed_rest
+        end
+        set a2_ed_detail to text.slice(a2_ed_rest, a2_ed_sep + 2, length(a2_ed_rest) - a2_ed_sep - 2)
+        set a2_ed_end to text.index_of(a2_ed_detail, "\") vs")
+        if a2_ed_end is not nothing then
+            set a2_ed_detail to text.slice(a2_ed_detail, 0, a2_ed_end)
+        end
+        give back a2_ed_detail
     end
 
     to _a2_is_finite_number(value)
@@ -98,14 +155,24 @@ module crypto_argon2
         give back _a2_max_input_length
     end
 
+    to _a2_too_long_code(label)
+        if label is "salt" then
+            give back "salt_too_long"
+        end
+        if label is "tag" then
+            give back "output_too_long"
+        end
+        give back "bad_parameter"
+    end
+
     to _a2_check_byte_sequence(value, label, maximum)
         if is_text(value) then
             if length(value) > maximum then
-                give back _a2_fail("bad_parameter", label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
+                give back _a2_fail(_a2_too_long_code(label), label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
             end
             set a2_cbs_text_bytes to bytes.from_text(value)
             if length(a2_cbs_text_bytes) > maximum then
-                give back _a2_fail("bad_parameter", label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
+                give back _a2_fail(_a2_too_long_code(label), label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
             end
             give back a2_cbs_text_bytes
         end
@@ -113,13 +180,16 @@ module crypto_argon2
             give back _a2_fail("bad_type", label + " must be text or a list of byte values")
         end
         if length(value) > maximum then
-            give back _a2_fail("bad_parameter", label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
+            give back _a2_fail(_a2_too_long_code(label), label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
         end
         set a2_cbs_out to []
         set a2_cbs_i to 0
         while a2_cbs_i < length(value)
             set a2_cbs_item to value[a2_cbs_i]
-            if not _a2_is_finite_uint(a2_cbs_item) or a2_cbs_item > 255 then
+            if not _a2_is_finite_uint(a2_cbs_item) then
+                give back _a2_fail("bad_type", label + " byte at index " + to_text(a2_cbs_i) + " must be a whole number from 0 to 255")
+            end
+            if a2_cbs_item > 255 then
                 give back _a2_fail("bad_type", label + " byte at index " + to_text(a2_cbs_i) + " must be a whole number from 0 to 255")
             end
             // Normalize integral numeric values (e.g. 255.0) to exact
@@ -269,7 +339,10 @@ module crypto_argon2
         if not is_list(data) then
             give back _a2_fail("bad_type", "block data must be a list of byte values")
         end
-        if not _a2_is_finite_uint(offset) or offset + 8 > length(data) then
+        if not _a2_is_finite_uint(offset) then
+            give back _a2_fail("bad_parameter", "read offset is out of range")
+        end
+        if offset + 8 > length(data) then
             give back _a2_fail("bad_parameter", "read offset is out of range")
         end
         set a2_rd_lo to data[offset] + data[offset + 1] * 256 + data[offset + 2] * 65536 + data[offset + 3] * 16777216
@@ -299,7 +372,10 @@ module crypto_argon2
         if not is_list(values) then
             give back _a2_fail("bad_type", "list write target must be a list")
         end
-        if not _a2_is_finite_uint(index) or index >= length(values) then
+        if not _a2_is_finite_uint(index) then
+            give back _a2_fail("bad_parameter", "list write index is out of range")
+        end
+        if index >= length(values) then
             give back _a2_fail("bad_parameter", "list write index is out of range")
         end
         set a2_ls_out to []
@@ -319,7 +395,10 @@ module crypto_argon2
         if not is_list(lane_blocks) or not is_list(replacement) then
             give back _a2_fail("bad_type", "lane and replacement must be lists")
         end
-        if not _a2_is_finite_uint(start) or start + length(replacement) > length(lane_blocks) then
+        if not _a2_is_finite_uint(start) then
+            give back _a2_fail("bad_parameter", "segment replacement is out of range")
+        end
+        if start + length(replacement) > length(lane_blocks) then
             give back _a2_fail("bad_parameter", "segment replacement is out of range")
         end
         set a2_rs_out to []
@@ -661,10 +740,16 @@ module crypto_argon2
         if not is_list(data) or length(data) is not 128 then
             give back _a2_fail("bad_parameter", "BLAKE2b block must contain exactly 128 bytes")
         end
-        if not _a2_is_finite_uint(tlo) or tlo > 4294967295 then
+        if not _a2_is_finite_uint(tlo) then
             give back _a2_fail("bad_parameter", "BLAKE2b low counter must be a 32-bit unsigned integer")
         end
-        if not _a2_is_finite_uint(thi) or thi > 4294967295 then
+        if tlo > 4294967295 then
+            give back _a2_fail("bad_parameter", "BLAKE2b low counter must be a 32-bit unsigned integer")
+        end
+        if not _a2_is_finite_uint(thi) then
+            give back _a2_fail("bad_parameter", "BLAKE2b high counter must be a 32-bit unsigned integer")
+        end
+        if thi > 4294967295 then
             give back _a2_fail("bad_parameter", "BLAKE2b high counter must be a 32-bit unsigned integer")
         end
         if last is not yes and last is not no then
@@ -1645,7 +1730,10 @@ module crypto_argon2
     end
 
     to _a2_b2_hash(data, outlen)
-        if not _a2_is_finite_uint(outlen) or outlen < 1 or outlen > 64 then
+        if not _a2_is_finite_uint(outlen) then
+            give back _a2_fail("bad_parameter", "BLAKE2b output length must be a whole number from 1 to 64 bytes")
+        end
+        if outlen < 1 or outlen > 64 then
             give back _a2_fail("bad_parameter", "BLAKE2b output length must be a whole number from 1 to 64 bytes")
         end
         set data to _a2_check_byte_sequence(data, "BLAKE2b input", _a2_max_blake_input)
@@ -1693,7 +1781,10 @@ module crypto_argon2
     end
 
     to _a2_b2_long(data, outlen)
-        if not _a2_is_finite_uint(outlen) or outlen < 1 or outlen > _a2_max_hash_length then
+        if not _a2_is_finite_uint(outlen) then
+            give back _a2_fail("bad_parameter", "long hash output length must be a whole number from 1 to " + to_text(_a2_max_hash_length) + " bytes")
+        end
+        if outlen < 1 or outlen > _a2_max_hash_length then
             give back _a2_fail("bad_parameter", "long hash output length must be a whole number from 1 to " + to_text(_a2_max_hash_length) + " bytes")
         end
         set data to _a2_check_byte_sequence(data, "long hash input", _a2_max_blake_input)
@@ -1842,7 +1933,9 @@ module crypto_argon2
         if value > maximum then
             give back _a2_fail("bad_parameter", label + " is too large")
         end
-        give back value
+        // Normalize accepted integral floats (e.g. 8.0, 1.0, 64.0) to exact
+        // integers before they reach PHC formatting or arithmetic.
+        give back math.floor(value)
     end
 
     to _a2_type_value(value)
@@ -1890,7 +1983,13 @@ module crypto_argon2
     end
 
     to _a2_is_uint_value(value, maximum)
-        if not _a2_is_finite_uint(value) then
+        if not _a2_is_finite_number(value) then
+            give back no
+        end
+        if value is not math.floor(value) then
+            give back no
+        end
+        if value < 0 then
             give back no
         end
         if value > maximum then
@@ -1988,16 +2087,16 @@ module crypto_argon2
 
     to _a2_params_error(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
         if m_cost is nothing then
-            set m_cost to 32
+            set m_cost to _a2_default_memory_kib
         end
         if t_cost is nothing then
-            set t_cost to 3
+            set t_cost to _a2_default_time_cost
         end
         if parallelism is nothing then
-            set parallelism to 1
+            set parallelism to _a2_default_parallelism
         end
         if hash_length is nothing then
-            set hash_length to 32
+            set hash_length to _a2_default_hash_length
         end
         if not _a2_is_uint_value(m_cost, 4294967295) then
             give back ["bad_parameter", "memory cost must be a whole number from 0 to 4294967295"]
@@ -2011,6 +2110,10 @@ module crypto_argon2
         if not _a2_is_uint_value(hash_length, 4294967295) then
             give back ["bad_parameter", "hash length must be a whole number from 0 to 4294967295"]
         end
+        set m_cost to math.floor(m_cost)
+        set t_cost to math.floor(t_cost)
+        set parallelism to math.floor(parallelism)
+        set hash_length to math.floor(hash_length)
         if parallelism < 1 then
             give back ["lanes_too_few", "parallelism must be at least 1"]
         end
@@ -2098,16 +2201,16 @@ module crypto_argon2
 
     to _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length)
         if m_cost is nothing then
-            set m_cost to 32
+            set m_cost to _a2_default_memory_kib
         end
         if t_cost is nothing then
-            set t_cost to 3
+            set t_cost to _a2_default_time_cost
         end
         if parallelism is nothing then
-            set parallelism to 1
+            set parallelism to _a2_default_parallelism
         end
         if hash_length is nothing then
-            set hash_length to 32
+            set hash_length to _a2_default_hash_length
         end
         set a2_vr_m to _a2_uint(m_cost, "memory cost", 4294967295)
         set a2_vr_t to _a2_uint(t_cost, "time cost", 4294967295)
@@ -2193,7 +2296,7 @@ module crypto_argon2
             end
             give back _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length)
         catch problem
-            give back {ok: no, valid: no, m_cost: nothing, t_cost: nothing, parallelism: nothing, hash_length: nothing, memory_blocks: 0, lane_length: 0, segment_length: 0, salt: [], error_code: "bad_parameter", error: "parameter validation failed"}
+            give back {ok: no, valid: no, m_cost: nothing, t_cost: nothing, parallelism: nothing, hash_length: nothing, memory_blocks: 0, lane_length: 0, segment_length: 0, salt: [], error_code: _a2_error_code_from_message(problem.message), error: _a2_error_detail_from_message(problem.message)}
         end
         give back {ok: no, valid: no, m_cost: nothing, t_cost: nothing, parallelism: nothing, hash_length: nothing, memory_blocks: 0, lane_length: 0, segment_length: 0, salt: [], error_code: "bad_parameter", error: "parameter validation failed"}
     end
@@ -2211,16 +2314,16 @@ module crypto_argon2
         set a2_cp_salt to _a2_bytes(salt, "salt")
         set a2_cp_type to _a2_type_value(type)
         if m_cost is nothing then
-            set m_cost to 32
+            set m_cost to _a2_default_memory_kib
         end
         if t_cost is nothing then
-            set t_cost to 3
+            set t_cost to _a2_default_time_cost
         end
         if parallelism is nothing then
-            set parallelism to 1
+            set parallelism to _a2_default_parallelism
         end
         if hash_length is nothing then
-            set hash_length to 32
+            set hash_length to _a2_default_hash_length
         end
         set a2_cp_secret to []
         if secret is not nothing then
@@ -2450,7 +2553,12 @@ module crypto_argon2
     end
 
     to _a2_encode(type, m_cost, t_cost, parallelism, salt, tag)
-        give back "$" + _a2_type_name(type) + "$v=" + to_text(_a2_version) + "$m=" + to_text(m_cost) + ",t=" + to_text(t_cost) + ",p=" + to_text(parallelism) + "$" + _a2_b64_encode(salt) + "$" + _a2_b64_encode(tag)
+        // Defensive normalization: PHC fields must always be canonical
+        // integers even if an internal caller supplies integral floats.
+        set a2_en_norm_m to math.floor(m_cost)
+        set a2_en_norm_t to math.floor(t_cost)
+        set a2_en_norm_p to math.floor(parallelism)
+        give back "$" + _a2_type_name(type) + "$v=" + to_text(_a2_version) + "$m=" + to_text(a2_en_norm_m) + ",t=" + to_text(a2_en_norm_t) + ",p=" + to_text(a2_en_norm_p) + "$" + _a2_b64_encode(salt) + "$" + _a2_b64_encode(tag)
     end
 
     to _a2_hash_any(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data)
@@ -2556,7 +2664,10 @@ module crypto_argon2
                 give back _a2_fail("bad_encoding", "parameter field must not be empty")
             end
             set a2_pe_eq to text.index_of(a2_pe_item, "=")
-            if a2_pe_eq is nothing or a2_pe_eq <= 0 then
+            if a2_pe_eq is nothing then
+                give back _a2_fail("bad_encoding", "parameter must use name=value")
+            end
+            if a2_pe_eq <= 0 then
                 give back _a2_fail("bad_encoding", "parameter must use name=value")
             end
             set a2_pe_key to text.slice(a2_pe_item, 0, a2_pe_eq)
@@ -2648,7 +2759,11 @@ module crypto_argon2
         give back a2_ce_difference is 0
     end
 
-    to argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost)
+    to argon2_verify_policy()
+        give back {ok: yes, min_memory_kib: _a2_min_verify_memory_kib, min_time_cost: _a2_min_verify_time_cost, min_tag_length: _a2_min_verify_tag_length, max_memory_kib: _a2_max_verify_memory_kib, max_time_cost: _a2_max_verify_time_cost, default_memory_kib: _a2_default_memory_kib, default_time_cost: _a2_default_time_cost, default_parallelism: _a2_default_parallelism, default_hash_length: _a2_default_hash_length, max_work_units: _a2_max_work_units, max_total_work_units: _a2_max_total_work_units}
+    end
+
+    to argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost, min_m_cost, min_t_cost, min_tag_length)
         try
             set a2_ve_cap_m to _a2_max_verify_memory_kib
             if max_m_cost is not nothing then
@@ -2658,12 +2773,42 @@ module crypto_argon2
             if max_t_cost is not nothing then
                 set a2_ve_cap_t to max_t_cost
             end
-            // Caller ceilings are honoured exactly; values above the package
-            // limits are rejected rather than silently clamped.
+            set a2_ve_floor_m to _a2_min_verify_memory_kib
+            if min_m_cost is not nothing then
+                set a2_ve_floor_m to min_m_cost
+            end
+            set a2_ve_floor_t to _a2_min_verify_time_cost
+            if min_t_cost is not nothing then
+                set a2_ve_floor_t to min_t_cost
+            end
+            set a2_ve_floor_tag to _a2_min_verify_tag_length
+            if min_tag_length is not nothing then
+                set a2_ve_floor_tag to min_tag_length
+            end
+            // Caller ceilings and floors are honoured exactly; values above the
+            // package limits or non-integral values are rejected rather than
+            // silently clamped. Integral floats are normalized.
             if not _a2_is_uint_value(a2_ve_cap_m, _a2_max_verify_memory_kib) then
                 give back no
             end
             if not _a2_is_uint_value(a2_ve_cap_t, _a2_max_verify_time_cost) then
+                give back no
+            end
+            if not _a2_is_uint_value(a2_ve_floor_m, _a2_max_verify_memory_kib) then
+                give back no
+            end
+            if not _a2_is_uint_value(a2_ve_floor_t, _a2_max_verify_time_cost) then
+                give back no
+            end
+            if not _a2_is_uint_value(a2_ve_floor_tag, _a2_max_hash_length) then
+                give back no
+            end
+            set a2_ve_cap_m to math.floor(a2_ve_cap_m)
+            set a2_ve_cap_t to math.floor(a2_ve_cap_t)
+            set a2_ve_floor_m to math.floor(a2_ve_floor_m)
+            set a2_ve_floor_t to math.floor(a2_ve_floor_t)
+            set a2_ve_floor_tag to math.floor(a2_ve_floor_tag)
+            if a2_ve_floor_m > a2_ve_cap_m or a2_ve_floor_t > a2_ve_cap_t then
                 give back no
             end
             set a2_ve_parsed to _a2_parse_encoded(encoded)
@@ -2677,13 +2822,13 @@ module crypto_argon2
             end
             // Enforce minimum verification floors so a tampered stored PHC hash
             // cannot silently downgrade costs or the tag to a cheap verifier.
-            if a2_ve_parsed.m_cost < _a2_min_verify_memory_kib then
+            if a2_ve_parsed.m_cost < a2_ve_floor_m then
                 give back no
             end
-            if a2_ve_parsed.t_cost < _a2_min_verify_time_cost then
+            if a2_ve_parsed.t_cost < a2_ve_floor_t then
                 give back no
             end
-            if length(a2_ve_parsed.tag) < _a2_min_verify_tag_length then
+            if length(a2_ve_parsed.tag) < a2_ve_floor_tag then
                 give back no
             end
             if _a2_work_limit_exceeded(a2_ve_parsed.m_cost, a2_ve_parsed.t_cost, a2_ve_parsed.parallelism, _a2_h0_input_bytes(0, length(a2_ve_parsed.salt), 0, 0)) then
@@ -2719,5 +2864,5 @@ module crypto_argon2
         give back _a2_encode(a2_en_type, a2_en_m, a2_en_t, a2_en_p, a2_en_salt, a2_en_tag)
     end
 
-    export argon2_hash, argon2_hash_raw, argon2_hash_record, argon2id_hash, argon2id_hash_raw, argon2i_hash, argon2i_hash_raw, argon2d_hash, argon2d_hash_raw, argon2_verify, argon2_decode, argon2_encode, argon2_params_validate
+    export argon2_hash, argon2_hash_raw, argon2_hash_record, argon2id_hash, argon2id_hash_raw, argon2i_hash, argon2i_hash_raw, argon2d_hash, argon2d_hash_raw, argon2_verify, argon2_verify_policy, argon2_decode, argon2_encode, argon2_params_validate
 end

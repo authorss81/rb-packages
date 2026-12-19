@@ -36,15 +36,18 @@ test "UTF-8 byte caps are enforced for salt, secret, associated data, and passwo
 
     // Password byte cap is enforced before hashing: 32769 two-byte chars are
     // 65538 UTF-8 bytes even though the character count is below 65536.
-    set caught to no
+    set raised to 0
     try
         set ignored to A.argon2id_hash_raw(input_over, "saltsalt", 8, 1, 1, 16)
-    catch problem
-        set caught to yes
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: bad_parameter: password exceeds the maximum length") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
-    // Exact 65536-byte password is accepted by the byte-sequence validator.
-    expect length(A._a2_bytes(input_exact, "password")) to be 65536
+    expect raised to be 1
+    // Exact 65536-byte optional inputs are accepted through the public
+    // validation API.
+    expect secret_ok.ok to be yes
+    expect ad_ok.ok to be yes
 end
 
 test "unknown list element types are rejected without panicking"
@@ -62,13 +65,14 @@ test "unknown list element types are rejected without panicking"
         set ad_result to A.argon2_params_validate(32, 1, 1, "saltsalt", 16, nothing, bad_byte_list)
         expect ad_result.ok to be no
         expect ad_result.error_code to be "bad_type"
-        set caught to no
+        set raised to 0
         try
             set ignored to A.argon2id_hash_raw("password", bad_byte_list, 8, 1, 1, 16)
-        catch problem
-            set caught to yes
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: bad_type:") to be yes
+            set raised to raised + 1
         end
-        expect caught to be yes
+        expect raised to be 1
         set index to index + 1
     end
     set malformed_secret to "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$" + "AAAAAAAAAAAAAAAAAAAAAA"
@@ -83,57 +87,60 @@ test "verification enforces minimum tag floor and combined work accounting"
     set short_decoded to A.argon2_decode(legacy_short)
     expect length(short_decoded.tag) to be 4
     expect A.argon2_verify("password", legacy_short) to be no
-    set caught to no
+    expect A.argon2_verify("password", legacy_short, nothing, nothing, nothing, nothing, 8, 1, 16) to be no
+    set raised to 0
     try
         set ignored to A.argon2id_hash("password", "saltsalt", 8, 1, 1, 4)
-    catch problem
-        set caught to yes
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: output_too_short:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
-    set caught to no
     try
         set ignored to A.argon2id_hash("password", "saltsalt", 8, 1, 1, 15)
-    catch problem
-        set caught to yes
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: output_too_short:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
-    set caught to no
     try
         set ignored to A.argon2_encode("argon2id", 8, 1, 1, "saltsalt", [1, 2, 3, 4])
-    catch problem
-        set caught to yes
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: output_too_short:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
+    expect raised to be 3
     set ok_encoded to A.argon2id_hash("password", "saltsalt", 8, 1, 1, 16)
-    expect A.argon2_verify("password", ok_encoded) to be yes
+    expect A.argon2_verify("password", ok_encoded, nothing, nothing, nothing, nothing, 8, 1) to be yes
 
-    // Maximum memory and maximum budget-supported parallelism encode/decode.
+    // Maximum memory and a budget-supported parallelism encode/decode at the
+    // modern 64 MiB ceiling.
     set max_tag to [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
-    set max_encoded to A.argon2_encode("argon2id", 4096, 1, 64, "saltsalt", max_tag)
+    set max_encoded to A.argon2_encode("argon2id", 65536, 1, 64, "saltsalt", max_tag)
     set max_decoded to A.argon2_decode(max_encoded)
-    expect max_decoded.m_cost to be 4096
+    expect max_decoded.m_cost to be 65536
     expect max_decoded.parallelism to be 64
     expect length(max_decoded.tag) to be 16
-    expect A.argon2_verify("password", max_encoded, nothing, nothing, 4095, 1) to be no
+    expect A.argon2_verify("password", max_encoded, nothing, nothing, 65535, 1, 8, 1) to be no
 
     // Extreme parallelism is rejected before any setup work, both as raw
     // parameters and in attacker-supplied PHC input.
-    set p512_encoded to "$argon2id$v=19$m=4096,t=1,p=512$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA"
-    expect A.argon2_verify("password", p512_encoded) to be no
-    set caught to no
+    set p4096_encoded to "$argon2id$v=19$m=32768,t=1,p=4096$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA"
+    expect A.argon2_verify("password", p4096_encoded) to be no
+    set raised to 0
     try
-        set ignored to A.argon2_decode(p512_encoded)
-    catch problem
-        set caught to yes
+        set ignored to A.argon2_decode(p4096_encoded)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
-    set caught to no
+    expect raised to be 1
+    set raised to 0
     try
-        set ignored to A.argon2id_hash_raw("password", "saltsalt", 4096, 1, 512, 16)
-    catch problem
-        set caught to yes
+        set ignored to A.argon2id_hash_raw("password", "saltsalt", 32768, 1, 4096, 16)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
+    expect raised to be 1
 
     // High parallel setup plus a maximum-size secret exceeds the combined
     // work budget before any block allocation.
@@ -143,19 +150,22 @@ test "verification enforces minimum tag floor and combined work accounting"
         set big_secret to big_secret + big_secret
         set rep to rep + 1
     end
-    set over_parallel to A.argon2_params_validate(4096, 1, 64, "saltsalt", 16, big_secret, nothing)
+    set over_parallel to A.argon2_params_validate(65536, 2, 4096, "saltsalt", 16, big_secret, nothing)
     expect over_parallel.ok to be no
     expect over_parallel.error_code to be "work_limit"
-    set caught to no
+    set raised to 0
     try
-        set ignored to A.argon2id_hash_raw("password", "saltsalt", 4096, 1, 64, 16, big_secret)
-    catch problem
-        set caught to yes
+        set ignored to A.argon2id_hash_raw("password", "saltsalt", 65536, 2, 4096, 16, big_secret)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
-    // Verify rejects the same oversized H0 input budget without hashing.
-    expect A.argon2_verify(big_secret, max_encoded) to be no
-    expect A.argon2_params_validate(4096, 1, 64, "saltsalt", 16).ok to be yes
+    expect raised to be 1
+    // Verify rejects oversized H0 input work at the combined budget before
+    // hashing, using the largest parallelism that still fits with zero input.
+    set verify_budget_encoded to A.argon2_encode("argon2id", 65536, 1, 3072, "saltsalt", max_tag)
+    expect A.argon2_verify(big_secret, verify_budget_encoded, nothing, nothing, nothing, nothing, 8, 1) to be no
+    expect A.argon2_params_validate(65536, 2, 1, "saltsalt", 16).ok to be yes
 
     // A parallel configuration within the accepted budget validates and
     // produces a well-formed encoded hash (the expensive hashing itself lives
@@ -165,26 +175,47 @@ test "verification enforces minimum tag floor and combined work accounting"
     expect parallel_params.parallelism to be 2
 end
 
-test "list writes fail closed for invalid or out-of-range indices"
+test "public inputs reject invalid nested values and inconsistent PHC fields"
     import crypto_argon2 to A
-    expect A._a2_list_set([1, 2, 3], 1, 9) to be [1, 9, 3]
-    set bad_indices to [-1, 3, 4, 1.5, "1", nothing, yes]
+    // Drive malformed list and field handling exclusively through the
+    // exported API, asserting the exact error_code / message prefix.
+    set bad_lists to [[1, 2, 3], [1, 2, 300], [1, "x"], [nothing], [1, 2, -1], [1, 2, 1.5]]
     set index to 0
-    while index < length(bad_indices)
-        set caught to no
+    while index < length(bad_lists)
+        set pw_result to A.argon2_params_validate(32, 1, 1, "saltsalt", 16, nothing, nothing)
+        expect pw_result.ok to be yes
+        set raised to 0
         try
-            set ignored to A._a2_list_set([1, 2, 3], bad_indices[index], 9)
-        catch problem
-            set caught to yes
+            set ignored to A.argon2id_hash_raw(bad_lists[index], "saltsalt", 8, 1, 1, 16)
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: bad_type:") to be yes
+            set raised to raised + 1
         end
-        expect caught to be yes
+        // [1, 2, 3] is a valid short password; the rest are bad byte lists.
+        if index is 0 then
+            expect raised to be 0
+        else
+            expect raised to be 1
+        end
         set index to index + 1
     end
-    set caught to no
-    try
-        set ignored to A._a2_replace_segment([1, 2], 2, [3])
-    catch problem
-        set caught to yes
+    set valid_decoded to A.argon2_decode("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$YWJjZA")
+    expect valid_decoded.m_cost to be 8
+    set invalid_fields to [
+        "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$YWJjZA$",
+        "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ",
+        "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$YWJjZB",
+    ]
+    set index to 0
+    while index < length(invalid_fields)
+        set raised to 0
+        try
+            set ignored to A.argon2_decode(invalid_fields[index])
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: bad_encoding:") to be yes
+            set raised to raised + 1
+        end
+        expect raised to be 1
+        set index to index + 1
     end
-    expect caught to be yes
 end

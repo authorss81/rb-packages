@@ -13,6 +13,6 @@ test "maximum and oversized salt boundaries work on hash and verify"
     expect salt_bad.error_code to be "salt_too_long"
     set max_salt_encoded to A.argon2id_hash("password", salt1024, 8, 1, 1, 16)
     expect length(A.argon2_decode(max_salt_encoded).salt) to be 1024
-    expect A.argon2_verify("password", max_salt_encoded) to be yes
+    expect A.argon2_verify("password", max_salt_encoded, nothing, nothing, nothing, nothing, 8, 1) to be yes
     expect A.argon2_verify("password", salt_bad.ok, nothing, nothing, 8, 1) to be no
 end

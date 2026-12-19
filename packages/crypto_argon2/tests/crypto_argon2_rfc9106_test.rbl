@@ -34,16 +34,17 @@ test "Argon2id enforces work budget before hashing large memory configurations"
     import crypto_argon2 to A
     // Memory-time work above the package budget is rejected with a typed error
     // before any block allocation or compression work starts.
-    set over to A.argon2_params_validate(4096, 2, 1, "saltsalt", 32)
+    set over to A.argon2_params_validate(32768, 5, 1, "saltsalt", 32)
     expect over.ok to be no
     expect over.error_code to be "work_limit"
     set boundary to A.argon2_params_validate(64, 64, 1, "saltsalt", 16)
     expect boundary.ok to be yes
-    set caught to no
+    set raised to 0
     try
-        set ignored to A.argon2id_hash_raw("password", "saltsalt", 4096, 2, 1, 32)
-    catch problem
-        set caught to yes
+        set ignored to A.argon2id_hash_raw("password", "saltsalt", 32768, 5, 1, 32)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
+        set raised to raised + 1
     end
-    expect caught to be yes
+    expect raised to be 1
 end
