@@ -97,26 +97,29 @@ test "slice3 hardening8: empty-group expansion budget boundary"
     expect G.glob_is_match(g9_accepted, "ab") to be yes
     expect G.glob_is_match(g9_accepted, "a/x/y/b") to be yes
     set g9_rejected_pattern to "a*" + g9_groups + g9_empty + "*/b"
-    to g9_rejected(action)
+    to g9_rejected(action, needle)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, needle) is yes then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
     expect g9_rejected(to ()
         give back G.glob_compile(g9_rejected_pattern)
-    end) to be yes
+    end, "glob brace expansion exceeds the 10000 alternative limit") to be yes
     expect g9_rejected(to ()
         give back G.glob_to_regex(g9_rejected_pattern)
-    end) to be yes
+    end, "glob brace expansion exceeds the 10000 alternative limit") to be yes
     expect g9_rejected(to ()
         give back G.glob_is_match(g9_rejected_pattern, "ab")
-    end) to be yes
+    end, "glob brace expansion exceeds the 10000 alternative limit") to be yes
     expect g9_rejected(to ()
         give back G.glob_match_list(g9_rejected_pattern, [])
-    end) to be yes
+    end, "glob brace expansion exceeds the 10000 alternative limit") to be yes
 end
 test "slice3 hardening8: character classes, POSIX names and delimiters"
     import sys_glob_match to G
@@ -144,60 +147,63 @@ test "slice3 hardening8: character classes, POSIX names and delimiters"
 end
 test "slice3 hardening8: malformed arguments, records and NUL rejection"
     import sys_glob_match to G
-    to g9_bad(action)
+    to g9_bad(action, needle)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, needle) is yes then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
     set g9_nul to bytes.text([0])
     expect g9_bad(to ()
         give back G.glob_compile(42)
-    end) to be yes
+    end, "glob pattern must be text") to be yes
     expect g9_bad(to ()
         give back G.glob_is_match(42, "a")
-    end) to be yes
+    end, "glob_is_match first argument must be text") to be yes
     expect g9_bad(to ()
         give back G.glob_is_match("a", 42)
-    end) to be yes
+    end, "glob_is_match second argument must be text") to be yes
     expect g9_bad(to ()
         give back G.glob_match_list("*.rb", "a.rb")
-    end) to be yes
+    end, "glob_match_list items must be a list") to be yes
     expect g9_bad(to ()
         give back G.glob_escape(42)
-    end) to be yes
+    end, "glob_escape text must be text") to be yes
     expect g9_bad(to ()
         give back G.glob_is_pattern(42)
-    end) to be yes
+    end, "glob pattern must be text") to be yes
     expect g9_bad(to ()
         give back G.glob_is_match("a" + g9_nul, "a")
-    end) to be yes
+    end, "glob_is_match first argument must not contain a NUL character") to be yes
     expect g9_bad(to ()
         give back G.glob_is_match("a", "a" + g9_nul)
-    end) to be yes
+    end, "glob_is_match second argument must not contain a NUL character") to be yes
     expect g9_bad(to ()
         give back G.glob_match_list("*.rb", ["a.rb" + g9_nul])
-    end) to be yes
+    end, "glob_match_list item must not contain a NUL character") to be yes
     expect g9_bad(to ()
         give back G.glob_escape("a" + g9_nul)
-    end) to be yes
+    end, "glob_escape text must not contain a NUL character") to be yes
     expect g9_bad(to ()
         give back G.glob_compile({regex: ".*"})
-    end) to be yes
+    end, "glob_compile record must contain a pattern field") to be yes
     expect g9_bad(to ()
         give back G.glob_compile({pattern: "*.rb", regex: ".*"})
-    end) to be yes
+    end, "glob_compile record regex does not agree with its pattern") to be yes
     expect g9_bad(to ()
         give back G.glob_compile({pattern: 42})
-    end) to be yes
+    end, "glob_compile record pattern must be text") to be yes
     expect g9_bad(to ()
         give back G.glob_is_match(G.glob_compile("*.rb"), G.glob_compile("*.rb"))
-    end) to be yes
+    end, "glob subject must be text") to be yes
     expect g9_bad(to ()
         give back G.glob_match_list([G.glob_compile("*.rb")], [["a.rb"]])
-    end) to be yes
+    end, "glob_match_list item must be text") to be yes
     set g9_record to G.glob_compile("*.rb")
     expect G.glob_is_match(g9_record, "main.rb") to be yes
     expect G.glob_is_match(g9_record, "main.txt") to be no

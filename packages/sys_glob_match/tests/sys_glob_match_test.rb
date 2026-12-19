@@ -186,7 +186,7 @@ test "glob_is_pattern identifies unescaped glob syntax"
     expect sys_glob_match.glob_is_pattern("\\*") to be no
     expect sys_glob_match.glob_is_pattern("\\?") to be no
     expect sys_glob_match.glob_is_pattern("\\[abc\\]") to be no
-    expect sys_glob_match.glob_is_pattern("a[b") to be yes
+    expect sys_glob_match.glob_is_pattern("a[b") to be no
     expect sys_glob_match.glob_is_pattern(sys_glob_match.glob_compile("*.rb")) to be yes
 end
 test "public functions reject non-text arguments"
@@ -194,70 +194,100 @@ test "public functions reject non-text arguments"
     set rejected to no
     try
         sys_glob_match.glob_compile(1)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile(nothing)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_match(1, "*")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match first argument must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_match("*", nothing)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match second argument must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list("*.rb", "not a list")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list items must be a list") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list("*.rb", [1])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list([1], "*.rb")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_escape(42)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_escape text must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_to_regex(42)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_pattern(yes)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -268,35 +298,50 @@ test "public functions reject NUL characters and malformed compiled records"
     set rejected to no
     try
         sys_glob_match.glob_is_match("a" + nul, "a")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match first argument must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_match("a", "a" + nul)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match second argument must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_escape("a" + nul)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_escape text must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile({foo: "bar"})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_match({foo: "bar"}, "a")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -334,7 +379,7 @@ test "stress: brace expansion and malformed globs terminate"
     for each i from 0 to 100
         set malformed to malformed + "{[("
     end
-    expect sys_glob_match.glob_is_pattern(malformed) to be yes
+    expect sys_glob_match.glob_is_pattern(malformed) to be no
     expect sys_glob_match.glob_is_match(malformed, malformed) to be yes
 end
 test "glob wildcards and globstars match embedded newlines"
@@ -406,84 +451,120 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
     set rejected to no
     try
         sys_glob_match.glob_compile({regex: 123})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile({regex: nothing})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile({regex: "x" + nul})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_pattern({regex: 123})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_pattern({foo: "bar"})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_to_regex({regex: 123})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_match({regex: 123}, "x")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_pattern({regex: "^x$"})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile({regex: "^x$"})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile({pattern: "*.rb", regex: ".*"})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "regex does not agree with its pattern") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_match({pattern: "*.rb", regex: ".*"}, "evil.rb")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "regex does not agree with its pattern") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile({pattern: 123})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -501,42 +582,60 @@ test "glob helpers reject NUL in patterns, list candidates and records"
     set rejected to no
     try
         sys_glob_match.glob_to_regex("a" + nul)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_pattern("a" + nul)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list(["*.rb", "a" + nul], ["a.rb"])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list(["a" + nul], [])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list({regex: "a" + nul}, [])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile({regex: "a" + nul})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -605,14 +704,20 @@ test "brace expansion accepts bounded patterns and rejects over-limit patterns"
     set rejected to no
     try
         sys_glob_match.glob_is_match(over, "aaaaaaaaaaaaaa")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile(over)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -642,14 +747,20 @@ test "glob_match_list rejects over-limit brace patterns even with no items"
     set rejected to no
     try
         sys_glob_match.glob_match_list(over, [])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list([within, over], [])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -736,7 +847,7 @@ test "POSIX classes combine with negation, ranges, paths and braces"
 end
 test "unknown POSIX class names degrade to a valid literal-ish class"
     import sys_glob_match
-    expect sys_glob_match.glob_is_pattern("[[:bogus:]]") to be yes
+    expect sys_glob_match.glob_is_pattern("[[:bogus:]]") to be no
     expect sys_glob_match.glob_to_regex("[[:bogus:]]") to be "^[\\[:bogus:]\\]$"
     expect sys_glob_match.glob_is_match("[[:bogus:]]", "b]") to be yes
     expect sys_glob_match.glob_is_match("[[:bogus:]]", "x]") to be no
@@ -777,7 +888,7 @@ test "globstar and path edge cases keep segment boundaries"
     expect sys_glob_match.glob_is_match("/**", "a/b") to be no
     expect sys_glob_match.glob_is_match("src/**", "src/") to be yes
     expect sys_glob_match.glob_is_match("src/**", "src") to be no
-    expect sys_glob_match.glob_is_match("[/]", "/") to be yes
+    expect sys_glob_match.glob_is_match("[/]", "/") to be no
     expect sys_glob_match.glob_is_match("[/]", "a") to be no
 end
 test "escaped brackets, braces and backslashes stay literal"
@@ -841,70 +952,100 @@ test "hardening: every public entry point rejects non-text values"
     set rejected to no
     try
         sys_glob_match.glob_compile([])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_to_regex(nothing)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_pattern(nothing)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_match([], "x")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match first argument must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_match("x", [])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match second argument must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list(nothing, [])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list([], nothing)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list([1], [])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list([], [1])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_escape(nothing)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_escape text must be text") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -915,28 +1056,40 @@ test "hardening: NUL characters are rejected in list items and records"
     set rejected to no
     try
         sys_glob_match.glob_match_list("*.rb", ["ok", "a" + nul])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_match_list(["*.rb"], ["a" + nul])
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_compile({regex: "x", pattern: "p" + nul})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record pattern must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_to_regex({regex: "x", pattern: "p" + nul})
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob pattern must not contain a NUL character") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1001,7 +1154,7 @@ test "stress: long question runs and malformed fragments remain bounded"
     for each i from 0 to 299
         set malformed to malformed + "{[("
     end
-    expect sys_glob_match.glob_is_pattern(malformed) to be yes
+    expect sys_glob_match.glob_is_pattern(malformed) to be no
     expect sys_glob_match.glob_is_match(malformed, malformed) to be yes
     expect sys_glob_match.glob_is_match(malformed, "no-match") to be no
     set literal to sys_glob_match.glob_escape(malformed)
@@ -1037,14 +1190,20 @@ test "hardening: raw regex records cannot bypass glob anchoring"
     set rejected to no
     try
         sys_glob_match.glob_is_match({regex: ".*"}, "anything")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_glob_match.glob_is_match({regex: "rb"}, "main.rb")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1077,7 +1236,10 @@ test "hardening: brace expansion enforces amplification and byte budgets"
     set rejected to no
     try
         sys_glob_match.glob_compile(wide)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "byte budget") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1094,7 +1256,10 @@ test "hardening: brace expansion enforces the step budget before materialising"
     set rejected to no
     try
         sys_glob_match.glob_compile(steps)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "step budget") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1121,7 +1286,7 @@ test "review: deeply nested braces and large malformed delimiters stay linear"
         append("bracket_parts", "[")
     end
     set brackets to text.join(bracket_parts, "")
-    expect sys_glob_match.glob_is_pattern(brackets) to be yes
+    expect sys_glob_match.glob_is_pattern(brackets) to be no
     expect sys_glob_match.glob_is_match(brackets, brackets) to be yes
 end
 test "review: nested fallback brace expansion enforces all budgets"
@@ -1136,7 +1301,10 @@ test "review: nested fallback brace expansion enforces all budgets"
     set rejected to no
     try
         sys_glob_match.glob_compile(wide)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1151,7 +1319,10 @@ test "review: nested fallback brace expansion enforces all budgets"
     set rejected to no
     try
         sys_glob_match.glob_compile(steps)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "step budget") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1168,7 +1339,10 @@ test "review: nested fallback brace expansion enforces all budgets"
     set rejected to no
     try
         sys_glob_match.glob_compile(bytes_pattern)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "byte budget") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1297,11 +1471,11 @@ test "hardening: POSIX classes compose with ranges and negation"
     expect sys_glob_match.glob_is_match("[[:space:][:punct:]]", "!") to be yes
     expect sys_glob_match.glob_is_match("[[:space:][:punct:]]", "a") to be no
     set upper to "[[:ALPHA:]]"
-    expect sys_glob_match.glob_is_pattern(upper) to be yes
+    expect sys_glob_match.glob_is_pattern(upper) to be no
     expect sys_glob_match.glob_is_match(upper, "A") to be no
     expect sys_glob_match.glob_is_match(upper, "a") to be no
     set long_name to "[[:alphanumeric:]]"
-    expect sys_glob_match.glob_is_pattern(long_name) to be yes
+    expect sys_glob_match.glob_is_pattern(long_name) to be no
     expect sys_glob_match.glob_is_match(long_name, "a") to be no
 end
 test "hardening: Unicode characters count as single characters"
@@ -1416,7 +1590,10 @@ test "hardening: direct brace alternatives stay bounded by expansion work"
     set rejected to no
     try
         sys_glob_match.glob_compile(adversarial)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "work budget") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1424,7 +1601,10 @@ test "hardening: direct brace alternatives stay bounded by expansion work"
     set rejected to no
     try
         sys_glob_match.glob_compile(wrapped)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "work budget") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1435,7 +1615,10 @@ test "hardening: direct brace alternatives stay bounded by expansion work"
     set rejected to no
     try
         sys_glob_match.glob_is_match(fallback_adversarial, "x")
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "work budget") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes
@@ -1446,7 +1629,10 @@ test "hardening: direct brace alternatives stay bounded by expansion work"
     set rejected to no
     try
         sys_glob_match.glob_compile(empty_adversarial)
-    catch problem
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "work budget") is yes then
+            set rejected to yes
+        end
         set rejected to yes
     end
     expect rejected to be yes

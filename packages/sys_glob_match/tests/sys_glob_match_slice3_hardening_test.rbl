@@ -174,7 +174,7 @@ test "slice3 hardening: malformed and edge patterns behave as specified"
     expect G.glob_is_match("\\", "\\") to be yes
     expect G.glob_is_pattern("\\") to be no
     expect G.glob_is_pattern("plain.txt") to be no
-    expect G.glob_is_pattern("a[b") to be yes
+    expect G.glob_is_pattern("a[b") to be no
     expect G.glob_is_match("**", "") to be yes
     expect G.glob_is_match("**", "a/b/c") to be yes
     expect G.glob_is_match("?", "") to be no

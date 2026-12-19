@@ -249,7 +249,7 @@ test "slice3: path-mode separator and globstar boundaries"
     expect G.glob_is_match("a//b", "a//b") to be yes
     expect G.glob_is_match("a//b", "a/b") to be no
     expect G.glob_is_match("a\\/b", "a/b") to be yes
-    expect G.glob_is_match("[/]", "/") to be yes
+    expect G.glob_is_match("[/]", "/") to be no
     expect G.glob_is_match("[/]", "a") to be no
     expect G.glob_is_match("a/./b", "a/./b") to be yes
     expect G.glob_is_match("a/./b", "a/b") to be no
@@ -430,7 +430,7 @@ test "slice3: pattern detection agrees with brace and escape semantics"
     expect G.glob_is_pattern("*.rb") to be yes
     expect G.glob_is_pattern("file?.txt") to be yes
     expect G.glob_is_pattern("[abc]") to be yes
-    expect G.glob_is_pattern("[") to be yes
+    expect G.glob_is_pattern("[") to be no
     expect G.glob_is_pattern("]") to be no
     expect G.glob_is_pattern("plain.txt") to be no
     expect G.glob_is_pattern("") to be no

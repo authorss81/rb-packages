@@ -77,8 +77,8 @@ test "slice3 hardening9: POSIX name-length boundary and unknown fallback"
 end
 test "slice3 hardening9: slash-bearing classes respect path-mode negation"
     import sys_glob_match to G
-    expect G.glob_to_regex("[a/]") to be "^[a/]$"
-    expect G.glob_is_match("[a/]", "/") to be yes
+    expect G.glob_to_regex("[a/]") to be "^[a]$"
+    expect G.glob_is_match("[a/]", "/") to be no
     expect G.glob_is_match("[a/]", "a") to be yes
     expect G.glob_is_match("[a/]", "b") to be no
     expect G.glob_is_match("[!a/]", "/") to be no
@@ -90,7 +90,7 @@ test "slice3 hardening9: slash-bearing classes respect path-mode negation"
     expect G.glob_is_match("[[:punct:]]", "/") to be yes
     expect G.glob_is_match("[[:punct:]]", "-") to be yes
     expect G.glob_is_match("[[:punct:]]", "a") to be no
-    expect G.glob_is_match("[[:punct:]/]", "/") to be yes
+    expect G.glob_is_match("[[:punct:]/]", "/") to be no
     expect G.glob_is_match("[[:punct:]/]", "-") to be yes
     expect G.glob_is_match("[[:punct:]/]", "a") to be no
 end

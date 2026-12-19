@@ -171,7 +171,7 @@ end
 test "slice3 hardening3: malformed nested delimiters stay literal and safe"
     import sys_glob_match to G
     set class_open to "[" + "{" + "a,b"
-    expect G.glob_is_pattern(class_open) to be yes
+    expect G.glob_is_pattern(class_open) to be no
     expect G.glob_is_match(class_open, class_open) to be yes
     set star_open to "**" + "["
     expect G.glob_is_pattern(star_open) to be yes

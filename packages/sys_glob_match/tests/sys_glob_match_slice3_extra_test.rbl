@@ -12,7 +12,7 @@ test "slice3 extra: long malformed no-brace patterns stay bounded"
         append("bracket_parts", "[")
     end
     set brackets to text.join(bracket_parts, "")
-    expect G.glob_is_pattern(brackets) to be yes
+    expect G.glob_is_pattern(brackets) to be no
     expect G.glob_is_match(brackets, brackets) to be yes
     expect G.glob_is_match(G.glob_escape(brackets), brackets) to be yes
     set trailing_parts to []

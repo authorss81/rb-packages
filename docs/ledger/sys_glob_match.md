@@ -294,6 +294,72 @@ extra fields, nil regex metadata and non-text list entries.
 No public API, manifest, module symlink or existing test was removed or
 rewritten. No `[BLOCKED_BY_CORE]` issue was found.
 
+## Review round 14 changes
+
+The review audit reported four classes of issue: unbounded match work and
+catastrophic backtracking exposure, quadratic fallback brace accumulation,
+malformed UTF-8 acceptance, and unsafe path-mode/positive-class semantics. All
+four were corrected without removing the existing legacy default contract.
+
+Source (`src/sys_glob_match.rb`):
+
+- **Bounded match work.** Added `SGM_MAX_PATTERN_BYTES` (65536),
+  `SGM_MAX_SUBJECT_BYTES` (65536), `SGM_MAX_REGEX_BYTES` (262144), and
+  `SGM_MAX_MATCH_WORK` (1000000). `_sgm_check_match_work()` estimates work from
+  the compiled expression's star and alternation tokens multiplied by subject
+  bytes and rejects over-budget work before `regex.is_match()` is called.
+  `_sgm_regex_complexity()` now counts star tokens per branch on a nesting stack
+  and again rejects sequential unbounded wildcard ambiguity. Generated regexes
+  are size-checked incrementally during direct and fallback compilation and
+  checked after both paths.
+- **Linear fallback accumulation.** `_sgm_expand_braces()` now accumulates
+  literal chunks in a list and joins once at chunk boundaries instead of
+  repeatedly concatenating immutable strings; all cross-product paths remain
+  covered by the expansion work/step/byte/node budgets. Existing malformed
+  no-brace and long-literal fast paths remain linear.
+- **UTF-8 validation.** `_sgm_require_text()` now validates the byte structure
+  of every text argument with `_sgm_utf8_valid()`, rejecting truncated,
+  overlong, surrogate, out-of-range, and stray-continuation sequences as well as
+  NUL. `_sgm_char_stop()` validates continuation bytes, overlong prefixes, and
+  scalar limits before returning a character width; all parser callers receive
+  validated text and remain safe if invoked directly.
+- **Explicit separator-safe path mode.** Added `glob_compile_path()`,
+  `glob_to_regex_path()`, `glob_is_match_path()`, and
+  `glob_match_list_path()`. Compiled records now carry `path_safe: yes/no`.
+  Path-safe patterns force path mode even without `/`, reject absolute paths,
+  empty interior segments, and `.`/`..` segments (including escaped dot segments
+  and brace expansions), and unsafe subjects return `no`. Positive character
+  classes, POSIX classes, and ranges crossing `/` exclude the separator without
+  lookaround; slash ranges are split around `/`, and empty positive path
+  classes become never-match. Default APIs keep legacy slashless basename and
+  permissive traversal semantics for compatibility and document the opt-in safe
+  API. Updated prior slash-bearing class expectations in `hardening9`,
+  `sys_glob_match_slice3_test.rbl`, and `sys_glob_match_test.rb` to the safe
+  path-mode result (`no` for `/`).
+
+Tests:
+
+- `tests/sys_glob_match_slice3_hardening13_test.rbl` — 7 additive tests covering
+  explicit path APIs, forced path mode for slashless globs, path-safe record
+  propagation/promotion and tamper rejection, positive/POSIX/range slash
+  exclusion, absolute/empty/traversal/dot/escaped-dot pattern and subject
+  policy, valid UTF-8 boundary characters plus malformed byte rejection, NUL
+  rejection, linear long-literal fallback brace expansion, and default versus
+  path-safe agreement on safe subjects.
+- `tests/sys_glob_match_slice3_hardening14_test.rbl` — 2 additive adversarial
+  budget tests covering oversized pattern/subject/list rejection across compile,
+  escape, match, and list entry points, repeated-wildcard match-work rejection,
+  and early generated regex-size rejection under the expansion budgets.
+- `tests/sys_glob_match_slice3_hardening15_test.rbl` — 4 additive tests covering
+  aggregate list item/pattern/pair/byte/work caps, pre-validation size rejection
+  before NUL scans, repeated-globstar match-work rejection, and escaped-slash
+  path-safe validation and matching.
+- Rejection helpers across the hardening8/13/14/15 suites now catch typed
+  `Runtime failure` errors and assert the expected failure-cause substring
+  rather than accepting any exception.
+- The previous hardening11/12 suites remain included, bringing the package to
+  190 tests across 18 test files.
+
 ## Slice 2 changes
 
 Source (`src/sys_glob_match.rb`, exposed through the `modules/` symlink):
@@ -410,9 +476,14 @@ Tests:
 `tests/sys_glob_match_slice3_hardening6_test.rbl` adds 9 tests,
 `tests/sys_glob_match_slice3_hardening7_test.rbl` adds 7 round-8 tests,
 `tests/sys_glob_match_test.rbl` adds 10 round-9 tests,
-`tests/sys_glob_match_slice3_hardening9_test.rbl` adds 6 round-10 tests, and
-`tests/sys_glob_match_slice3_hardening10_test.rbl` adds 8 round-11 tests, so the
-package now runs 165 canonical tests across all suites. The original suite
+`tests/sys_glob_match_slice3_hardening9_test.rbl` adds 6 round-10 tests,
+`tests/sys_glob_match_slice3_hardening10_test.rbl` adds 8 round-11 tests,
+`tests/sys_glob_match_slice3_hardening11_test.rbl` adds 6 round-12 tests,
+`tests/sys_glob_match_slice3_hardening12_test.rbl` adds 6 round-13 tests,
+`tests/sys_glob_match_slice3_hardening13_test.rbl` adds 7 review tests,
+`tests/sys_glob_match_slice3_hardening14_test.rbl` adds 2 adversarial budget
+tests, and `tests/sys_glob_match_slice3_hardening15_test.rbl` adds 4 review
+tests, so the package now runs 190 canonical tests across all suites. The original suite
 includes the original coverage plus 32 hardening/stress tests added across Slice
 2 and review rounds 2-4:
 
@@ -483,6 +554,11 @@ includes the original coverage plus 32 hardening/stress tests added across Slice
 - `rb test tests/sys_glob_match_test.rbl`: 10/10 passing, exit 0.
 - `rb test tests/sys_glob_match_slice3_hardening9_test.rbl`: 6/6 passing, exit 0.
 - `rb test tests/sys_glob_match_slice3_hardening10_test.rbl`: 8/8 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening11_test.rbl`: 6/6 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening12_test.rbl`: 6/6 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening13_test.rbl`: 7/7 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening14_test.rbl`: 2/2 passing, exit 0.
+- `rb test tests/sys_glob_match_slice3_hardening15_test.rbl`: 4/4 passing, exit 0.
 - `rb lint src/sys_glob_match.rb`: exit 0.
 - `rb lint tests/sys_glob_match_test.rb`: exit 0.
 - `rb lint tests/sys_glob_match_test.rbl`: exit 0.
@@ -492,6 +568,11 @@ includes the original coverage plus 32 hardening/stress tests added across Slice
 - `rb lint tests/sys_glob_match_slice3_hardening7_test.rbl`: exit 0.
 - `rb lint tests/sys_glob_match_slice3_hardening9_test.rbl`: exit 0.
 - `rb lint tests/sys_glob_match_slice3_hardening10_test.rbl`: exit 0.
+- `rb lint tests/sys_glob_match_slice3_hardening11_test.rbl`: exit 0.
+- `rb lint tests/sys_glob_match_slice3_hardening12_test.rbl`: exit 0.
+- `rb lint tests/sys_glob_match_slice3_hardening13_test.rbl`: exit 0.
+- `rb lint tests/sys_glob_match_slice3_hardening14_test.rbl`: exit 0.
+- `rb lint tests/sys_glob_match_slice3_hardening15_test.rbl`: exit 0.
 - `rb format --check src/sys_glob_match.rb`: exit 0.
 - `rb format --check tests/sys_glob_match_test.rb`: exit 0.
 - `rb format --check tests/sys_glob_match_test.rbl`: exit 0.
@@ -501,8 +582,14 @@ includes the original coverage plus 32 hardening/stress tests added across Slice
 - `rb format --check tests/sys_glob_match_slice3_hardening7_test.rbl`: exit 0.
 - `rb format --check tests/sys_glob_match_slice3_hardening9_test.rbl`: exit 0.
 - `rb format --check tests/sys_glob_match_slice3_hardening10_test.rbl`: exit 0.
+- `rb format --check tests/sys_glob_match_slice3_hardening11_test.rbl`: exit 0.
+- `rb format --check tests/sys_glob_match_slice3_hardening12_test.rbl`: exit 0.
+- `rb format --check tests/sys_glob_match_slice3_hardening13_test.rbl`: exit 0.
+- `rb format --check tests/sys_glob_match_slice3_hardening14_test.rbl`: exit 0.
+- `rb format --check tests/sys_glob_match_slice3_hardening15_test.rbl`: exit 0.
+- `rb format --check tests/sys_glob_match_slice3_hardening9_test.rbl`: exit 0.
 - `ops-core/verify.sh sys_glob_match target-repo`: exit 0,
-  `[PASS] Package 'sys_glob_match' passed delta verification (17 test file(s)).`
+  `[PASS] Package 'sys_glob_match' passed delta verification (18 test file(s)).`
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
