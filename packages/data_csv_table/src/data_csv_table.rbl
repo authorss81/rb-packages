@@ -418,6 +418,39 @@ module data_csv_table
         end
         give back yes
     end
+    to _dct_reject_syntax_text(value, label)
+        set dct_rst_pos to 0
+        while dct_rst_pos < length(value)
+            set dct_rst_char to text.slice(value, dct_rst_pos, 1)
+            set dct_rst_code to _dct_char_code(dct_rst_char)
+            if dct_rst_code is not 9 then
+                if _dct_is_control_code(dct_rst_code) then
+                    _dct_fail(label + " must not contain control or line-separator characters")
+                end
+                if dct_rst_code is 8232 or dct_rst_code is 8233 then
+                    _dct_fail(label + " must not contain control or line-separator characters")
+                end
+            end
+            set dct_rst_pos to dct_rst_pos + 1
+        end
+        give back nothing
+    end
+    to _dct_number_text(value)
+        if not is_number(value) then
+            _dct_fail("value must be a number")
+        end
+        if value is not value or value - value is not 0 then
+            _dct_fail("value must be a finite number")
+        end
+        if value > DCT_MAX_SAFE_INTEGER or value < 0 - DCT_MAX_SAFE_INTEGER then
+            _dct_fail("numeric value " + to_text(value) + " exceeds safe integer range")
+        end
+        set dct_nt_text to to_text(value)
+        if dct_nt_text is "-0" or dct_nt_text is "-0.0" then
+            give back "0"
+        end
+        give back dct_nt_text
+    end
     to _dct_optional_char(value, label)
         if value is nothing then
             give back nothing
@@ -431,12 +464,7 @@ module data_csv_table
         if length(value) is not 1 then
             _dct_fail(label + " must be a single character")
         end
-        if value is "\r" or value is "\n" then
-            _dct_fail(label + " must not be a line break")
-        end
-        if value is DCT_BOM then
-            _dct_fail(label + " must not be the UTF-8 BOM")
-        end
+        _dct_reject_syntax_text(value, label)
         give back value
     end
     to _dct_is_formula_ignorable_char(character)
@@ -499,10 +527,7 @@ module data_csv_table
             give back "false"
         end
         if is_number(value) then
-            if value is not value or value - value is not 0 then
-                _dct_fail("value must be a finite number")
-            end
-            give back to_text(value)
+            give back _dct_number_text(value)
         end
         _dct_fail("value must be a scalar value")
         give back ""
@@ -521,10 +546,7 @@ module data_csv_table
             give back "b:false"
         end
         if is_number(value) then
-            if value is not value or value - value is not 0 then
-                _dct_fail("value must be a finite number")
-            end
-            give back "n:" + to_text(value)
+            give back "n:" + _dct_number_text(value)
         end
         give back "o:" + to_text(value)
     end
@@ -701,12 +723,7 @@ module data_csv_table
         if length(dct_settings_delimiter) is not 1 then
             _dct_fail("delimiter must be a single character")
         end
-        if dct_settings_delimiter is "\r" or dct_settings_delimiter is "\n" then
-            _dct_fail("delimiter must not be a line break")
-        end
-        if dct_settings_delimiter is DCT_BOM then
-            _dct_fail("delimiter must not be the UTF-8 BOM")
-        end
+        _dct_reject_syntax_text(dct_settings_delimiter, "delimiter")
         set dct_settings_quote to _dct_optional_char(_dct_option_alias(dct_settings_source, "quote", "quote_char", "\""), "quote")
         if dct_settings_quote is dct_settings_delimiter then
             _dct_fail("quote and delimiter must differ")
@@ -733,6 +750,7 @@ module data_csv_table
             end
         end
         if dct_settings_comment is not nothing then
+            _dct_reject_syntax_text(dct_settings_comment, "comment")
             if starts_with(dct_settings_comment, DCT_BOM) then
                 _dct_fail("comment must not begin with the UTF-8 BOM")
             end
@@ -932,6 +950,21 @@ module data_csv_table
         give back text.join(chunks, "")
     end
     to _dct_parse_field_value(chunks, field_quoted, settings)
+        // Bound joined chunk memory before allocating the final string. The
+        // parser already enforces this incrementally; this guard protects the
+        // invariant if chunks are supplied directly with a smaller budget.
+        set dct_pfv_chars to 0
+        for each dct_pfv_chunk in chunks
+            set dct_pfv_chars to dct_pfv_chars + length(dct_pfv_chunk)
+            if dct_pfv_chars > settings.max_field_chars + settings.max_input_chars then
+                _dct_fail("field length " + to_text(dct_pfv_chars) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+            end
+        end
+        if not (settings.trim_fields and not field_quoted) then
+            if dct_pfv_chars > settings.max_field_chars then
+                _dct_fail("field length " + to_text(dct_pfv_chars) + " exceeds max_field_chars " + to_text(settings.max_field_chars))
+            end
+        end
         set dct_field_value to _dct_parse_field_text(chunks)
         if settings.trim_fields and not field_quoted then
             give back text.trim(dct_field_value)
@@ -1602,7 +1635,20 @@ module data_csv_table
         try
             give back collections.namedtuple(names, values)
         catch error of Runtime failure
-            _dct_fail(label + " field names contain an unsupported record key")
+            // Fall back to deterministic synthetic field names instead of
+            // aborting on hosts that reject arbitrary CSV values as record
+            // keys. group_counts/value_counts remain the lossless mapping API.
+            set dct_snt_safe_names to []
+            set dct_snt_pos to 0
+            while dct_snt_pos < length(names)
+                set dct_snt_safe_names to push(dct_snt_safe_names, "dct_field_" + to_text(dct_snt_pos))
+                set dct_snt_pos to dct_snt_pos + 1
+            end
+            try
+                give back collections.namedtuple(dct_snt_safe_names, values)
+            catch error of Runtime failure
+                _dct_fail(label + " field names contain an unsupported record key")
+            end
         end
         give back collections.namedtuple([], [])
     end
@@ -1611,7 +1657,13 @@ module data_csv_table
         try
             give back collections.namedtuple(dct_make_info.names, dct_make_info.values)
         catch error of Runtime failure
-            give back {dct_index_fallback: yes, names: dct_make_info.names, positions: dct_make_info.values}
+            set dct_make_lookup to collections.defaultdict(-1)
+            set dct_make_lookup_pos to 0
+            while dct_make_lookup_pos < length(dct_make_info.names)
+                set dct_make_lookup to collections.put(dct_make_lookup, dct_make_info.names[dct_make_lookup_pos], dct_make_info.values[dct_make_lookup_pos])
+                set dct_make_lookup_pos to dct_make_lookup_pos + 1
+            end
+            give back {dct_index_fallback: yes, names: dct_make_info.names, positions: dct_make_info.values, lookup: dct_make_lookup}
         end
         give back collections.namedtuple([], [])
     end
@@ -1803,51 +1855,73 @@ module data_csv_table
         end
         set dct_tim_info to _dct_header_info(header)
         set dct_tim_keys to keys(actual_index)
-        if length(dct_tim_keys) is 3 then
+        if length(dct_tim_keys) is 3 or length(dct_tim_keys) is 4 then
             if DCT_INDEX_FALLBACK_KEY is in dct_tim_keys and "names" is in dct_tim_keys and "positions" is in dct_tim_keys then
-                if collections.field(actual_index, DCT_INDEX_FALLBACK_KEY) is not yes then
-                    give back no
-                end
-                set dct_tim_names to collections.field(actual_index, "names")
-                set dct_tim_positions to collections.field(actual_index, "positions")
-                if not is_list(dct_tim_names) or not is_list(dct_tim_positions) then
-                    give back no
-                end
-                if length(dct_tim_names) is not length(dct_tim_info.names) or length(dct_tim_positions) is not length(dct_tim_info.values) then
-                    give back no
-                end
-                set dct_tim_fb_pos to 0
-                while dct_tim_fb_pos < length(dct_tim_names)
-                    if dct_tim_names[dct_tim_fb_pos] is not dct_tim_info.names[dct_tim_fb_pos] then
+                set dct_tim_marker to collections.field(actual_index, DCT_INDEX_FALLBACK_KEY)
+                if dct_tim_marker is yes then
+                    if length(dct_tim_keys) is 4 and not ("lookup" is in dct_tim_keys) then
                         give back no
                     end
-                    if dct_tim_positions[dct_tim_fb_pos] is not dct_tim_info.values[dct_tim_fb_pos] then
+                    if length(dct_tim_keys) is 3 and ("lookup" is in dct_tim_keys) then
                         give back no
                     end
-                    set dct_tim_fb_pos to dct_tim_fb_pos + 1
+                    set dct_tim_names to collections.field(actual_index, "names")
+                    set dct_tim_positions to collections.field(actual_index, "positions")
+                    if not is_list(dct_tim_names) or not is_list(dct_tim_positions) then
+                        give back no
+                    end
+                    if length(dct_tim_names) is not length(dct_tim_info.names) or length(dct_tim_positions) is not length(dct_tim_info.values) then
+                        give back no
+                    end
+                    set dct_tim_lookup to nothing
+                    if length(dct_tim_keys) is 4 then
+                        set dct_tim_lookup to collections.field(actual_index, "lookup")
+                        if not is_record(dct_tim_lookup) then
+                            give back no
+                        end
+                    end
+                    set dct_tim_fb_pos to 0
+                    while dct_tim_fb_pos < length(dct_tim_names)
+                        if dct_tim_names[dct_tim_fb_pos] is not dct_tim_info.names[dct_tim_fb_pos] then
+                            give back no
+                        end
+                        if dct_tim_positions[dct_tim_fb_pos] is not dct_tim_info.values[dct_tim_fb_pos] then
+                            give back no
+                        end
+                        if dct_tim_lookup is not nothing then
+                            set dct_tim_lookup_entry to collections.get(dct_tim_lookup, dct_tim_names[dct_tim_fb_pos])
+                            if not _dct_is_whole_number(dct_tim_lookup_entry.value) then
+                                give back no
+                            end
+                            if dct_tim_lookup_entry.value is not dct_tim_positions[dct_tim_fb_pos] then
+                                give back no
+                            end
+                        end
+                        set dct_tim_fb_pos to dct_tim_fb_pos + 1
+                    end
+                    give back yes
                 end
-                give back yes
             end
         end
         if length(dct_tim_keys) is not length(dct_tim_info.names) then
             give back no
         end
+        set dct_tim_values to values(actual_index)
+        if not is_list(dct_tim_values) then
+            give back no
+        end
+        if length(dct_tim_values) is not length(dct_tim_info.values) then
+            give back no
+        end
         set dct_tim_pos to 0
         while dct_tim_pos < length(dct_tim_info.names)
-            set dct_tim_name to dct_tim_info.names[dct_tim_pos]
-            if not (dct_tim_name is in dct_tim_keys) then
+            if dct_tim_keys[dct_tim_pos] is not dct_tim_info.names[dct_tim_pos] then
                 give back no
             end
-            set dct_tim_value to nothing
-            try
-                set dct_tim_value to collections.field(actual_index, dct_tim_name)
-            catch error of Runtime failure
+            if not _dct_is_whole_number(dct_tim_values[dct_tim_pos]) then
                 give back no
             end
-            if not _dct_is_whole_number(dct_tim_value) then
-                give back no
-            end
-            if dct_tim_value is not dct_tim_info.values[dct_tim_pos] then
+            if dct_tim_values[dct_tim_pos] is not dct_tim_info.values[dct_tim_pos] then
                 give back no
             end
             set dct_tim_pos to dct_tim_pos + 1
@@ -2165,13 +2239,50 @@ module data_csv_table
     end
     to _dct_header_index_lookup(header_map, column)
         set dct_hil_found to -1
-        try
-            set dct_hil_value to collections.field(header_map, column)
-            if _dct_is_whole_number(dct_hil_value) then
-                set dct_hil_found to dct_hil_value
+        if is_record(header_map) then
+            set dct_hil_fallback to no
+            try
+                set dct_hil_marker to collections.field(header_map, DCT_INDEX_FALLBACK_KEY)
+                if dct_hil_marker is yes then
+                    set dct_hil_fallback to yes
+                end
+            catch error of Runtime failure
+                set dct_hil_fallback to no
             end
-        catch error of Runtime failure
-            set dct_hil_found to -1
+            if dct_hil_fallback then
+                try
+                    set dct_hil_lookup to collections.field(header_map, "lookup")
+                    set dct_hil_entry to collections.get(dct_hil_lookup, column)
+                    if _dct_is_whole_number(dct_hil_entry.value) and dct_hil_entry.value >= 0 then
+                        give back dct_hil_entry.value
+                    end
+                catch error of Runtime failure
+                    set dct_hil_found to -1
+                end
+                try
+                    set dct_hil_names to collections.field(header_map, "names")
+                    if is_list(dct_hil_names) then
+                        set dct_hil_pos to 0
+                        while dct_hil_pos < length(dct_hil_names)
+                            if dct_hil_names[dct_hil_pos] is column then
+                                give back dct_hil_pos
+                            end
+                            set dct_hil_pos to dct_hil_pos + 1
+                        end
+                    end
+                catch error of Runtime failure
+                    set dct_hil_found to -1
+                end
+                give back -1
+            end
+            try
+                set dct_hil_value to collections.field(header_map, column)
+                if _dct_is_whole_number(dct_hil_value) then
+                    set dct_hil_found to dct_hil_value
+                end
+            catch error of Runtime failure
+                set dct_hil_found to -1
+            end
         end
         give back dct_hil_found
     end
