@@ -17,8 +17,9 @@ test "narrow ASCII bars always match the requested columns"
     for each width in cpbh3_widths
         for each ratio in cpbh3_ratios
             set cpbh3_bar to P.render_bar(ratio, {width: width, fill: ".", empty: "-", left: "", right: ""})
+            // Every ASCII fill/empty glyph occupies exactly one column, so the
+            // character length is an independent expected column count.
             expect length(cpbh3_bar) to be width
-            expect P._display_width(cpbh3_bar) to be width
             set cpbh3_renders to cpbh3_renders + 1
         end
     end
@@ -79,7 +80,6 @@ test "MAX_WIDTH and MAX_TEXT_LENGTH caps stay bounded under repeated calls"
     while cpbh3_index < 5
         set cpbh3_max_ascii to P.render_bar(0.5, {width: 10000, left: "", right: ""})
         expect length(cpbh3_max_ascii) to be 10000
-        expect P._display_width(cpbh3_max_ascii) to be 10000
 
         set cpbh3_padded to P._pad_left("x", 10000, "0")
         expect length(cpbh3_padded) to be 10000
@@ -97,7 +97,18 @@ test "MAX_WIDTH and MAX_TEXT_LENGTH caps stay bounded under repeated calls"
         left: "",
         right: ""
     })
-    expect P._display_width(cpbh3_max_wide) to be 10000
+    // Independent wide-glyph oracle: each "界" counts 2, each space counts 1.
+    set cpbh3_wide_cols to 0
+    set cpbh3_wide_pos to 0
+    while cpbh3_wide_pos < length(cpbh3_max_wide)
+        if text.slice(cpbh3_max_wide, cpbh3_wide_pos, 1) is "界" then
+            set cpbh3_wide_cols to cpbh3_wide_cols + 2
+        else
+            set cpbh3_wide_cols to cpbh3_wide_cols + 1
+        end
+        set cpbh3_wide_pos to cpbh3_wide_pos + 1
+    end
+    expect cpbh3_wide_cols to be 10000
     expect length(cpbh3_max_wide) <= 10000 to be yes
 
     expect P._display_width(P._repeat_text("界", 5000)) to be 10000

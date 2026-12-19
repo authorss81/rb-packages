@@ -431,10 +431,139 @@ module cli_progress_bar
         if cpb_wc_code >= 119552 and cpb_wc_code <= 119670 then
             give back yes
         end
+        if cpb_wc_code >= 126976 and cpb_wc_code <= 126979 then
+            give back yes
+        end
         if cpb_wc_code >= 126980 and cpb_wc_code <= 129784 then
             give back yes
         end
+        if cpb_wc_code >= 129785 and cpb_wc_code <= 129791 then
+            give back yes
+        end
         if cpb_wc_code >= 131072 and cpb_wc_code <= 262141 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _is_regional_indicator_code(cpb_ri_code)
+        if cpb_ri_code >= 127462 and cpb_ri_code <= 127487 then
+            give back yes
+        end
+        give back no
+    end
+
+    // Text-presentation emoji bases that become two-column emoji when followed
+    // by VS16 (U+FE0F). Bases already covered by the wide table are harmless
+    // here because VS16 never upgrades a glyph that already measures two.
+    // Text-presentation emoji bases that become two-column emoji when followed
+    // by VS16 (U+FE0F). Bases already covered by the wide table are harmless
+    // here because VS16 never upgrades a glyph that already measures two.
+    to _is_emoji_vs16_base(cpb_evb_code)
+        if _is_wide_code(cpb_evb_code) then
+            give back yes
+        end
+        if _is_keycap_base(cpb_evb_code) then
+            give back yes
+        end
+        if cpb_evb_code is 169 or cpb_evb_code is 174 then
+            give back yes
+        end
+        if cpb_evb_code is 8252 or cpb_evb_code is 8265 or cpb_evb_code is 8482 or cpb_evb_code is 8505 then
+            give back yes
+        end
+        if cpb_evb_code >= 8592 and cpb_evb_code <= 8599 then
+            give back yes
+        end
+        if cpb_evb_code is 8617 or cpb_evb_code is 8618 then
+            give back yes
+        end
+        if cpb_evb_code is 8984 or cpb_evb_code is 9167 then
+            give back yes
+        end
+        if cpb_evb_code >= 9193 and cpb_evb_code <= 9210 then
+            give back yes
+        end
+        if cpb_evb_code >= 9642 and cpb_evb_code <= 9643 then
+            give back yes
+        end
+        if cpb_evb_code is 9654 or cpb_evb_code is 9664 then
+            give back yes
+        end
+        if cpb_evb_code >= 9723 and cpb_evb_code <= 9732 then
+            give back yes
+        end
+        if cpb_evb_code >= 9748 and cpb_evb_code <= 9757 then
+            give back yes
+        end
+        if cpb_evb_code >= 9760 and cpb_evb_code <= 9775 then
+            give back yes
+        end
+        if cpb_evb_code >= 9784 and cpb_evb_code <= 9794 then
+            give back yes
+        end
+        if cpb_evb_code >= 9798 and cpb_evb_code <= 9832 then
+            give back yes
+        end
+        if cpb_evb_code >= 9851 and cpb_evb_code <= 9855 then
+            give back yes
+        end
+        if cpb_evb_code >= 9875 and cpb_evb_code <= 9889 then
+            give back yes
+        end
+        if cpb_evb_code >= 9898 and cpb_evb_code <= 9899 then
+            give back yes
+        end
+        if cpb_evb_code >= 9917 and cpb_evb_code <= 9940 then
+            give back yes
+        end
+        if cpb_evb_code >= 9961 and cpb_evb_code <= 9962 then
+            give back yes
+        end
+        if cpb_evb_code >= 9968 and cpb_evb_code <= 9981 then
+            give back yes
+        end
+        if cpb_evb_code >= 9986 and cpb_evb_code <= 9999 then
+            give back yes
+        end
+        if cpb_evb_code >= 10002 and cpb_evb_code <= 10071 then
+            give back yes
+        end
+        if cpb_evb_code >= 10083 and cpb_evb_code <= 10084 then
+            give back yes
+        end
+        if cpb_evb_code >= 10133 and cpb_evb_code <= 10135 then
+            give back yes
+        end
+        if cpb_evb_code is 10145 or cpb_evb_code is 10160 or cpb_evb_code is 10175 then
+            give back yes
+        end
+        if cpb_evb_code is 10548 or cpb_evb_code is 10549 then
+            give back yes
+        end
+        if cpb_evb_code >= 11013 and cpb_evb_code <= 11015 then
+            give back yes
+        end
+        if cpb_evb_code >= 11035 and cpb_evb_code <= 11036 then
+            give back yes
+        end
+        if cpb_evb_code is 11088 or cpb_evb_code is 11093 then
+            give back yes
+        end
+        if cpb_evb_code is 12336 or cpb_evb_code is 12349 then
+            give back yes
+        end
+        if cpb_evb_code is 12951 or cpb_evb_code is 12953 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _is_keycap_base(cpb_kb_code)
+        if cpb_kb_code >= 48 and cpb_kb_code <= 57 then
+            give back yes
+        end
+        if cpb_kb_code is 35 or cpb_kb_code is 42 then
             give back yes
         end
         give back no
@@ -549,7 +678,7 @@ module cli_progress_bar
             if cpb_hfc_code is 8232 or cpb_hfc_code is 8233 then
                 give back yes
             end
-            if _is_format_control(cpb_hfc_code) then
+            if _is_format_control(cpb_hfc_code) and cpb_hfc_code is not 8205 then
                 give back yes
             end
             set cpb_hfc_index to cpb_hfc_index + 1
@@ -581,13 +710,32 @@ module cli_progress_bar
         set cpb_rz_index to 0
         while cpb_rz_index < cpb_rz_len
             set cpb_rz_glyph to text.slice(cpb_rz_safe, cpb_rz_index, 1)
-            if _glyph_width(cpb_rz_glyph) < 1 then
-                set cpb_rz_code to _char_code(cpb_rz_glyph)
-                if _is_format_control(cpb_rz_code) then
-                    _fail(cpb_rz_label + " must not contain zero-width glyphs")
-                end
-                if not cpb_rz_has_base then
-                    _fail(cpb_rz_label + " must not contain zero-width glyphs")
+            set cpb_rz_code to _char_code(cpb_rz_glyph)
+            if cpb_rz_code >= 32 and cpb_rz_code <= 126 then
+                // Printable ASCII is always a single-column visible base.
+                set cpb_rz_has_base to yes
+            else if _glyph_width(cpb_rz_glyph) < 1 then
+                if cpb_rz_code is 8205 then
+                    // ZWJ is legal only inside an emoji cluster joining two
+                    // visible wide glyphs; ASCII or dangling joiners fail.
+                    set cpb_rz_join_ok to no
+                    if cpb_rz_index > 0 and cpb_rz_index + 1 < cpb_rz_len then
+                        set cpb_rz_prev to text.slice(cpb_rz_safe, cpb_rz_index - 1, 1)
+                        set cpb_rz_next to text.slice(cpb_rz_safe, cpb_rz_index + 1, 1)
+                        if _glyph_width(cpb_rz_prev) is 2 and _glyph_width(cpb_rz_next) is 2 then
+                            set cpb_rz_join_ok to yes
+                        end
+                    end
+                    if not cpb_rz_join_ok then
+                        _fail(cpb_rz_label + " must not contain zero-width glyphs")
+                    end
+                else
+                    if _is_format_control(cpb_rz_code) then
+                        _fail(cpb_rz_label + " must not contain zero-width glyphs")
+                    end
+                    if not cpb_rz_has_base then
+                        _fail(cpb_rz_label + " must not contain zero-width glyphs")
+                    end
                 end
             else
                 set cpb_rz_has_base to yes
@@ -629,12 +777,187 @@ module cli_progress_bar
         end
         set cpb_dw_total to 0
         set cpb_dw_index to 0
+        set cpb_dw_join_next to no
+        set cpb_dw_flag_pending to no
+        set cpb_dw_last_base to 0 - 1
+        set cpb_dw_last_width to 0
         while cpb_dw_index < cpb_dw_len
             set cpb_dw_glyph to text.slice(cpb_dw_safe, cpb_dw_index, 1)
-            set cpb_dw_total to cpb_dw_total + _glyph_width(cpb_dw_glyph)
+            set cpb_dw_code to _char_code(cpb_dw_glyph)
+            if cpb_dw_code is 8205 then
+                set cpb_dw_join_next to yes
+                set cpb_dw_flag_pending to no
+            else if cpb_dw_join_next then
+                set cpb_dw_join_next to no
+                set cpb_dw_flag_pending to no
+                // A ZWJ joins the next glyph into the cluster only when that
+                // glyph is wide (including regional indicators); a narrow
+                // glyph after a joiner still occupies its own column.
+                set cpb_dw_joined_width to _glyph_width(cpb_dw_glyph)
+                if cpb_dw_joined_width is not 2 then
+                    set cpb_dw_total to cpb_dw_total + cpb_dw_joined_width
+                end
+                set cpb_dw_last_base to cpb_dw_code
+                set cpb_dw_last_width to cpb_dw_joined_width
+            else if _is_regional_indicator_code(cpb_dw_code) then
+                if cpb_dw_flag_pending then
+                    set cpb_dw_flag_pending to no
+                else
+                    set cpb_dw_flag_pending to yes
+                    set cpb_dw_total to cpb_dw_total + 2
+                end
+                set cpb_dw_last_base to cpb_dw_code
+                set cpb_dw_last_width to 2
+            else if cpb_dw_code is 65039 then
+                // VS16 upgrades a text-presentation emoji base from one to two
+                // columns (for example U+2764 U+FE0F and keycap sequences).
+                set cpb_dw_flag_pending to no
+                if cpb_dw_last_width is 1 and _is_emoji_vs16_base(cpb_dw_last_base) then
+                    set cpb_dw_total to cpb_dw_total + 1
+                    set cpb_dw_last_width to 2
+                end
+            else if cpb_dw_code is 8419 then
+                // A keycap combining mark also upgrades a digit/#/* base to a
+                // two-column emoji cluster.
+                set cpb_dw_flag_pending to no
+                if _is_keycap_base(cpb_dw_last_base) and cpb_dw_last_width < 2 then
+                    set cpb_dw_total to cpb_dw_total + (2 - cpb_dw_last_width)
+                    set cpb_dw_last_width to 2
+                end
+            else
+                set cpb_dw_flag_pending to no
+                set cpb_dw_glyph_width to _glyph_width(cpb_dw_glyph)
+                set cpb_dw_total to cpb_dw_total + cpb_dw_glyph_width
+                if cpb_dw_glyph_width >= 1 then
+                    set cpb_dw_last_base to cpb_dw_code
+                    set cpb_dw_last_width to cpb_dw_glyph_width
+                end
+            end
             set cpb_dw_index to cpb_dw_index + 1
         end
         give back cpb_dw_total
+    end
+
+    to _truncate_columns(cpb_tc_text, cpb_tc_max_cols)
+        set cpb_tc_safe to _require_text(cpb_tc_text, "text")
+        set cpb_tc_max to _require_int(cpb_tc_max_cols, "max_cols")
+        if cpb_tc_max < 0 then
+            _fail("max_cols must not be negative")
+        end
+        set cpb_tc_len to length(cpb_tc_safe)
+        if cpb_tc_max is 0 or cpb_tc_len is 0 then
+            give back ""
+        end
+        set cpb_tc_out to ""
+        set cpb_tc_cols to 0
+        set cpb_tc_index to 0
+        set cpb_tc_flag_pending to no
+        set cpb_tc_pending_join to ""
+        set cpb_tc_truncated to no
+        set cpb_tc_last_base to 0 - 1
+        set cpb_tc_last_width to 0
+        while cpb_tc_index < cpb_tc_len
+            set cpb_tc_glyph to text.slice(cpb_tc_safe, cpb_tc_index, 1)
+            if cpb_tc_glyph is "\u001b" then
+                if cpb_tc_pending_join is not "" then
+                    set cpb_tc_pending_join to ""
+                end
+                if cpb_tc_index + 1 < cpb_tc_len and text.slice(cpb_tc_safe, cpb_tc_index + 1, 1) is "[" then
+                    set cpb_tc_scan to cpb_tc_index + 2
+                    set cpb_tc_closed to no
+                    while cpb_tc_scan < cpb_tc_len and not cpb_tc_closed
+                        if text.slice(cpb_tc_safe, cpb_tc_scan, 1) is "m" then
+                            set cpb_tc_closed to yes
+                        end
+                        set cpb_tc_scan to cpb_tc_scan + 1
+                    end
+                    if cpb_tc_closed then
+                        set cpb_tc_out to cpb_tc_out + text.slice(cpb_tc_safe, cpb_tc_index, cpb_tc_scan - cpb_tc_index)
+                        set cpb_tc_index to cpb_tc_scan
+                    else
+                        set cpb_tc_index to cpb_tc_len
+                    end
+                else
+                    set cpb_tc_index to cpb_tc_index + 1
+                end
+            else
+                set cpb_tc_code to _char_code(cpb_tc_glyph)
+                if cpb_tc_code is 8205 then
+                    // Defer emitting the joiner until the next glyph is known
+                    // to fit, so truncation never leaves a dangling ZWJ.
+                    set cpb_tc_pending_join to cpb_tc_pending_join + cpb_tc_glyph
+                    set cpb_tc_flag_pending to no
+                    set cpb_tc_index to cpb_tc_index + 1
+                else
+                    set cpb_tc_width to _glyph_width(cpb_tc_glyph)
+                    set cpb_tc_effective to cpb_tc_width
+                    if cpb_tc_code is 65039 then
+                        // VS16 upgrades a text-presentation emoji base to two
+                        // columns; charge the extra column here so truncation
+                        // never emits an over-budget cluster.
+                        if cpb_tc_pending_join is "" and cpb_tc_last_width is 1 and _is_emoji_vs16_base(cpb_tc_last_base) then
+                            set cpb_tc_effective to 1
+                        else
+                            set cpb_tc_effective to 0
+                        end
+                        set cpb_tc_flag_pending to no
+                    else if cpb_tc_code is 8419 then
+                        // Keycap combining marks upgrade digit/#/* bases.
+                        if cpb_tc_pending_join is "" and _is_keycap_base(cpb_tc_last_base) and cpb_tc_last_width < 2 then
+                            set cpb_tc_effective to 2 - cpb_tc_last_width
+                        else
+                            set cpb_tc_effective to 0
+                        end
+                        set cpb_tc_flag_pending to no
+                    else if cpb_tc_pending_join is not "" then
+                        // Joined wide glyphs (including regional indicators)
+                        // share the base cluster width; a narrow glyph after
+                        // a joiner still consumes its own column.
+                        if cpb_tc_width is 2 then
+                            set cpb_tc_effective to 0
+                        end
+                        set cpb_tc_flag_pending to no
+                        set cpb_tc_last_base to cpb_tc_code
+                        set cpb_tc_last_width to cpb_tc_width
+                    else if _is_regional_indicator_code(cpb_tc_code) then
+                        if cpb_tc_flag_pending then
+                            set cpb_tc_flag_pending to no
+                            set cpb_tc_effective to 0
+                        else
+                            set cpb_tc_flag_pending to yes
+                            set cpb_tc_effective to 2
+                        end
+                    else
+                        set cpb_tc_flag_pending to no
+                    end
+                    if cpb_tc_effective > 0 and cpb_tc_cols + cpb_tc_effective > cpb_tc_max then
+                        set cpb_tc_truncated to yes
+                        set cpb_tc_pending_join to ""
+                        set cpb_tc_index to cpb_tc_len
+                    else
+                        if cpb_tc_pending_join is not "" then
+                            set cpb_tc_out to cpb_tc_out + cpb_tc_pending_join
+                            set cpb_tc_pending_join to ""
+                        end
+                        set cpb_tc_out to cpb_tc_out + cpb_tc_glyph
+                        set cpb_tc_cols to cpb_tc_cols + cpb_tc_effective
+                        if cpb_tc_effective > 0 then
+                            if cpb_tc_code is 65039 or cpb_tc_code is 8419 then
+                                set cpb_tc_last_width to cpb_tc_last_width + cpb_tc_effective
+                            else
+                                set cpb_tc_last_base to cpb_tc_code
+                                set cpb_tc_last_width to cpb_tc_effective
+                            end
+                        end
+                        set cpb_tc_index to cpb_tc_index + 1
+                    end
+                end
+            end
+        end
+        if cpb_tc_truncated and _sgr_reset_state(cpb_tc_out) is "color" then
+            set cpb_tc_out to cpb_tc_out + "\u001b[0m"
+        end
+        give back cpb_tc_out
     end
 
     to _pad_left(cpb_pl_text, cpb_pl_width, cpb_pl_pad)
@@ -758,20 +1081,10 @@ module cli_progress_bar
         if not cpb_sap_closed then
             give back yes
         end
-        set cpb_sap_params to []
-        set cpb_sap_current to ""
-        set cpb_sap_i to 0
-        while cpb_sap_i < length(cpb_sap_body)
-            set cpb_sap_char to text.slice(cpb_sap_body, cpb_sap_i, 1)
-            if cpb_sap_char is ";" then
-                set cpb_sap_params to push(cpb_sap_params, cpb_sap_current)
-                set cpb_sap_current to ""
-            else
-                set cpb_sap_current to cpb_sap_current + cpb_sap_char
-            end
-            set cpb_sap_i to cpb_sap_i + 1
+        set cpb_sap_params to text.split(cpb_sap_body, ";")
+        if length(cpb_sap_params) < 1 then
+            set cpb_sap_params to [""]
         end
-        set cpb_sap_params to push(cpb_sap_params, cpb_sap_current)
 
         set cpb_sap_count to length(cpb_sap_params)
         set cpb_sap_i to 0
@@ -815,7 +1128,9 @@ module cli_progress_bar
     to _sgr_reset_state(cpb_srs_text)
         // Returns "none" when no SGR sequence is present, "reset" when the last
         // SGR sequence returns to default attributes, or "color" when terminal
-        // state remains modified after the decoration.
+        // state remains modified after the decoration. Scanning uses one
+        // forward cursor with no tail slicing, keeping total work linear in
+        // the decoration length even for thousands of SGR sequences.
         set cpb_srs_safe to _require_text(cpb_srs_text, "decoration")
         set cpb_srs_len to length(cpb_srs_safe)
         if cpb_srs_len > MAX_TEXT_LENGTH then
@@ -825,25 +1140,34 @@ module cli_progress_bar
         set cpb_srs_modified to no
         set cpb_srs_index to 0
         while cpb_srs_index < cpb_srs_len
-            if text.slice(cpb_srs_safe, cpb_srs_index, 1) is "\u001b" then
-                if cpb_srs_index + 1 < cpb_srs_len and text.slice(cpb_srs_safe, cpb_srs_index + 1, 1) is "[" then
-                    set cpb_srs_scan to cpb_srs_index + 2
-                    set cpb_srs_body to ""
-                    set cpb_srs_closed to no
-                    while cpb_srs_scan < cpb_srs_len and not cpb_srs_closed
-                        set cpb_srs_token to text.slice(cpb_srs_safe, cpb_srs_scan, 1)
-                        if cpb_srs_token is "m" then
-                            set cpb_srs_closed to yes
-                        else
-                            set cpb_srs_body to cpb_srs_body + cpb_srs_token
-                            set cpb_srs_scan to cpb_srs_scan + 1
-                        end
+            set cpb_srs_is_start to no
+            if cpb_srs_index + 1 < cpb_srs_len then
+                if text.slice(cpb_srs_safe, cpb_srs_index, 1) is "\u001b" then
+                    if text.slice(cpb_srs_safe, cpb_srs_index + 1, 1) is "[" then
+                        set cpb_srs_is_start to yes
                     end
-                    set cpb_srs_saw to yes
-                    set cpb_srs_modified to _sgr_apply_params(cpb_srs_body, cpb_srs_modified, cpb_srs_closed)
+                end
+            end
+            if cpb_srs_is_start then
+                set cpb_srs_saw to yes
+                set cpb_srs_body_start to cpb_srs_index + 2
+                set cpb_srs_scan to cpb_srs_body_start
+                set cpb_srs_closed to no
+                while cpb_srs_scan < cpb_srs_len and not cpb_srs_closed
+                    if text.slice(cpb_srs_safe, cpb_srs_scan, 1) is "m" then
+                        set cpb_srs_closed to yes
+                    else
+                        set cpb_srs_scan to cpb_srs_scan + 1
+                    end
+                end
+                if cpb_srs_closed then
+                    set cpb_srs_body to text.slice(cpb_srs_safe, cpb_srs_body_start, cpb_srs_scan - cpb_srs_body_start)
+                    set cpb_srs_modified to _sgr_apply_params(cpb_srs_body, cpb_srs_modified, yes)
                     set cpb_srs_index to cpb_srs_scan + 1
                 else
-                    set cpb_srs_index to cpb_srs_index + 1
+                    set cpb_srs_body_tail to text.slice(cpb_srs_safe, cpb_srs_body_start, cpb_srs_len - cpb_srs_body_start)
+                    set cpb_srs_modified to _sgr_apply_params(cpb_srs_body_tail, cpb_srs_modified, no)
+                    set cpb_srs_index to cpb_srs_len
                 end
             else
                 set cpb_srs_index to cpb_srs_index + 1
@@ -1365,7 +1689,7 @@ module cli_progress_bar
         give back VERSION
     end
 
-    to clamp_ratio(cpb_cr_value)
+    to _clamp_ratio(cpb_cr_value)
         set cpb_cr_n to _require_number(cpb_cr_value, "ratio")
         if cpb_cr_n < 0 then
             give back 0.0
@@ -1376,7 +1700,13 @@ module cli_progress_bar
         give back cpb_cr_n + 0.0
     end
 
-    to format_percent(cpb_fp_value, cpb_fp_options)
+    // Public wrappers delegate to private helpers so co-imported modules that
+    // define the same flat public names cannot hijack internal composition.
+    to clamp_ratio(cpb_cr_value)
+        give back _clamp_ratio(cpb_cr_value)
+    end
+
+    to _format_percent(cpb_fp_value, cpb_fp_options)
         _require_options(cpb_fp_options)
         set cpb_fp_n to _require_number(cpb_fp_value, "value")
         if cpb_fp_n is 0 then
@@ -1429,7 +1759,32 @@ module cli_progress_bar
         give back cpb_fp_out + "%"
     end
 
-    to render_bar(cpb_rb_progress, cpb_rb_options)
+    to format_percent(cpb_fp_value, cpb_fp_options)
+        give back _format_percent(cpb_fp_value, cpb_fp_options)
+    end
+
+    to _repeat_glyph_fit(cpb_rgf_glyph, cpb_rgf_budget)
+        // Choose how many copies of one glyph fit in a column budget. Wide
+        // glyphs use their cell width; repeated regional indicators collapse
+        // in pairs into single two-column flag clusters, so an even run of
+        // N indicators occupies N columns, not 2N.
+        if cpb_rgf_budget <= 0 then
+            give back [0, 0]
+        end
+        set cpb_rgf_code to _char_code(cpb_rgf_glyph)
+        if _is_regional_indicator_code(cpb_rgf_code) then
+            if cpb_rgf_budget < 2 then
+                give back [0, 0]
+            end
+            set cpb_rgf_ri_count to cpb_rgf_budget - (cpb_rgf_budget % 2)
+            give back [cpb_rgf_ri_count, cpb_rgf_ri_count]
+        end
+        set cpb_rgf_width to _glyph_width(cpb_rgf_glyph)
+        set cpb_rgf_count to math.floor(cpb_rgf_budget / cpb_rgf_width)
+        give back [cpb_rgf_count, cpb_rgf_count * cpb_rgf_width]
+    end
+
+    to _render_bar(cpb_rb_progress, cpb_rb_options)
         _require_options(cpb_rb_options)
         set cpb_rb_p to _require_number(cpb_rb_progress, "progress")
         set cpb_rb_width to _require_width(_option_int(cpb_rb_options, "width", DEFAULT_WIDTH))
@@ -1480,15 +1835,17 @@ module cli_progress_bar
             set cpb_rb_head_width to 0
         end
 
+        set cpb_rb_positive to cpb_rb_p > 0
         set cpb_rb_ratio to cpb_rb_p
         if not cpb_rb_ratio_mode then
             set cpb_rb_ratio to cpb_rb_p / 100
         end
-        set cpb_rb_ratio to clamp_ratio(cpb_rb_ratio)
+        set cpb_rb_ratio to _clamp_ratio(cpb_rb_ratio)
 
         // Compute the cell count with plain floor semantics. IEEE underflow
-        // of a tiny positive ratio to zero is handled explicitly below rather
-        // than by adding an absolute epsilon that would mis-round near cells.
+        // of a tiny positive percentage ratio (p / 100) to zero preserves
+        // partial progress through the positive-input flag rather than by
+        // adding an absolute epsilon that would mis-round near cells.
         set cpb_rb_filled to math.floor(cpb_rb_ratio * cpb_rb_width)
         if cpb_rb_filled > cpb_rb_width then
             set cpb_rb_filled to cpb_rb_width
@@ -1496,7 +1853,7 @@ module cli_progress_bar
         if cpb_rb_filled < 0 then
             set cpb_rb_filled to 0
         end
-        if cpb_rb_ratio > 0 and cpb_rb_filled is 0 then
+        if cpb_rb_positive and cpb_rb_filled is 0 then
             set cpb_rb_filled to 1
         end
         if cpb_rb_ratio < 1 and cpb_rb_filled >= cpb_rb_width then
@@ -1505,13 +1862,13 @@ module cli_progress_bar
         if cpb_rb_filled < 0 then
             set cpb_rb_filled to 0
         end
-        if cpb_rb_width is 1 and cpb_rb_ratio > 0 then
+        if cpb_rb_width is 1 and cpb_rb_positive then
             set cpb_rb_filled to 1
         end
 
         set cpb_rb_head_text to ""
         set cpb_rb_fill_cols to cpb_rb_filled
-        if cpb_rb_head is not "" and cpb_rb_ratio > 0 and cpb_rb_ratio < 1 then
+        if cpb_rb_head is not "" and cpb_rb_positive and cpb_rb_ratio < 1 then
             set cpb_rb_fill_cols to cpb_rb_filled - cpb_rb_head_width
             if cpb_rb_fill_cols < 0 then
                 set cpb_rb_fill_cols to 0
@@ -1521,10 +1878,11 @@ module cli_progress_bar
 
         set cpb_rb_parts to []
         set cpb_rb_used to 0
-        set cpb_rb_fill_count to math.floor(cpb_rb_fill_cols / cpb_rb_fill_width)
+        set cpb_rb_fill_fit to _repeat_glyph_fit(cpb_rb_fill, cpb_rb_fill_cols)
+        set cpb_rb_fill_count to cpb_rb_fill_fit[0]
         if cpb_rb_fill_count > 0 then
             set cpb_rb_parts to push(cpb_rb_parts, _repeat_text(cpb_rb_fill, cpb_rb_fill_count))
-            set cpb_rb_used to cpb_rb_fill_count * cpb_rb_fill_width
+            set cpb_rb_used to cpb_rb_fill_fit[1]
         end
         // A wide fill glyph never overspends the requested fill budget: any
         // remainder that cannot hold another complete glyph is padded with
@@ -1538,10 +1896,11 @@ module cli_progress_bar
             set cpb_rb_used to cpb_rb_used + cpb_rb_head_width
         end
         if cpb_rb_ratio < 1 then
-            set cpb_rb_empty_count to math.floor((cpb_rb_width - cpb_rb_used) / cpb_rb_empty_width)
+            set cpb_rb_empty_fit to _repeat_glyph_fit(cpb_rb_empty, cpb_rb_width - cpb_rb_used)
+            set cpb_rb_empty_count to cpb_rb_empty_fit[0]
             if cpb_rb_empty_count > 0 then
                 set cpb_rb_parts to push(cpb_rb_parts, _repeat_text(cpb_rb_empty, cpb_rb_empty_count))
-                set cpb_rb_used to cpb_rb_used + cpb_rb_empty_count * cpb_rb_empty_width
+                set cpb_rb_used to cpb_rb_used + cpb_rb_empty_fit[1]
             end
         end
         if cpb_rb_used < cpb_rb_width then
@@ -1561,7 +1920,14 @@ module cli_progress_bar
         if cpb_rb_needs_reset then
             set cpb_rb_out to cpb_rb_out + "\u001b[0m"
         end
+        if length(cpb_rb_out) > MAX_TEXT_LENGTH then
+            _fail("progress output is too large")
+        end
         give back cpb_rb_out
+    end
+
+    to render_bar(cpb_rb_progress, cpb_rb_options)
+        give back _render_bar(cpb_rb_progress, cpb_rb_options)
     end
 
     to _spinner_frames(cpb_sf_name)
@@ -1626,6 +1992,9 @@ module cli_progress_bar
         set cpb_sp_pos to math.floor(cpb_sp_i % cpb_sp_total)
         if cpb_sp_pos < 0 then
             set cpb_sp_pos to cpb_sp_pos + cpb_sp_total
+        end
+        if cpb_sp_pos is 0 then
+            set cpb_sp_pos to 0
         end
         if cpb_sp_pos < 0 then
             set cpb_sp_pos to 0
@@ -1730,6 +2099,158 @@ module cli_progress_bar
         give back ""
     end
 
+    // Exact decimal-string long division used to format count-based
+    // percentages without discarding integer precision for large totals.
+    to _dec_cmp(cpb_dc_left, cpb_dc_right)
+        set cpb_dc_l to _strip_leading_zeros(cpb_dc_left)
+        set cpb_dc_r to _strip_leading_zeros(cpb_dc_right)
+        if length(cpb_dc_l) < length(cpb_dc_r) then
+            give back 0 - 1
+        end
+        if length(cpb_dc_l) > length(cpb_dc_r) then
+            give back 1
+        end
+        set cpb_dc_i to 0
+        while cpb_dc_i < length(cpb_dc_l)
+            set cpb_dc_a to _char_code(text.slice(cpb_dc_l, cpb_dc_i, 1))
+            set cpb_dc_b to _char_code(text.slice(cpb_dc_r, cpb_dc_i, 1))
+            if cpb_dc_a < cpb_dc_b then
+                give back 0 - 1
+            end
+            if cpb_dc_a > cpb_dc_b then
+                give back 1
+            end
+            set cpb_dc_i to cpb_dc_i + 1
+        end
+        give back 0
+    end
+
+    to _dec_mul_digit(cpb_dm_text, cpb_dm_digit)
+        set cpb_dm_d to _require_int(cpb_dm_digit, "digit")
+        if cpb_dm_d < 0 or cpb_dm_d > 9 then
+            _fail("digit must be between 0 and 9")
+        end
+        if cpb_dm_d is 0 then
+            give back "0"
+        end
+        set cpb_dm_safe to _strip_leading_zeros(_require_text(cpb_dm_text, "text"))
+        set cpb_dm_out to ""
+        set cpb_dm_carry to 0
+        set cpb_dm_i to length(cpb_dm_safe) - 1
+        while cpb_dm_i >= 0
+            set cpb_dm_v to (_char_code(text.slice(cpb_dm_safe, cpb_dm_i, 1)) - 48) * cpb_dm_d + cpb_dm_carry
+            set cpb_dm_out to to_text(cpb_dm_v - math.floor(cpb_dm_v / 10) * 10) + cpb_dm_out
+            set cpb_dm_carry to math.floor(cpb_dm_v / 10)
+            set cpb_dm_i to cpb_dm_i - 1
+        end
+        if cpb_dm_carry > 0 then
+            set cpb_dm_out to to_text(cpb_dm_carry) + cpb_dm_out
+        end
+        give back _strip_leading_zeros(cpb_dm_out)
+    end
+
+    to _dec_sub(cpb_ds_left, cpb_ds_right)
+        set cpb_ds_a to _strip_leading_zeros(cpb_ds_left)
+        set cpb_ds_b to _strip_leading_zeros(cpb_ds_right)
+        if _dec_cmp(cpb_ds_a, cpb_ds_b) < 0 then
+            _fail("decimal subtraction underflow")
+        end
+        set cpb_ds_out to ""
+        set cpb_ds_borrow to 0
+        set cpb_ds_i to length(cpb_ds_a) - 1
+        set cpb_ds_j to length(cpb_ds_b) - 1
+        while cpb_ds_i >= 0
+            set cpb_ds_da to _char_code(text.slice(cpb_ds_a, cpb_ds_i, 1)) - 48 - cpb_ds_borrow
+            set cpb_ds_db to 0
+            if cpb_ds_j >= 0 then
+                set cpb_ds_db to _char_code(text.slice(cpb_ds_b, cpb_ds_j, 1)) - 48
+            end
+            if cpb_ds_da < cpb_ds_db then
+                set cpb_ds_da to cpb_ds_da + 10
+                set cpb_ds_borrow to 1
+            else
+                set cpb_ds_borrow to 0
+            end
+            set cpb_ds_out to to_text(cpb_ds_da - cpb_ds_db) + cpb_ds_out
+            set cpb_ds_i to cpb_ds_i - 1
+            set cpb_ds_j to cpb_ds_j - 1
+        end
+        give back _strip_leading_zeros(cpb_ds_out)
+    end
+
+    to _dec_div_step(cpb_dd_rem, cpb_dd_den, cpb_dd_digit)
+        set cpb_dd_next to cpb_dd_rem + to_text(_require_int(cpb_dd_digit, "digit"))
+        if cpb_dd_rem is "0" then
+            set cpb_dd_next to to_text(_require_int(cpb_dd_digit, "digit"))
+        end
+        set cpb_dd_q to 9
+        while cpb_dd_q > 0 and _dec_cmp(_dec_mul_digit(cpb_dd_den, cpb_dd_q), cpb_dd_next) > 0
+            set cpb_dd_q to cpb_dd_q - 1
+        end
+        set cpb_dd_sub to _dec_mul_digit(cpb_dd_den, cpb_dd_q)
+        set cpb_dd_newrem to _dec_sub(cpb_dd_next, cpb_dd_sub)
+        give back [to_text(cpb_dd_q), cpb_dd_newrem]
+    end
+
+    to _percent_text_from_counts(cpb_pc_cur, cpb_pc_tot, cpb_pc_decimals)
+        set cpb_pc_cur_n to _require_int(cpb_pc_cur, "current")
+        set cpb_pc_tot_n to _require_int(cpb_pc_tot, "total")
+        set cpb_pc_places to _require_decimals(cpb_pc_decimals, "decimals")
+        if cpb_pc_tot_n < 1 then
+            _fail("total must be greater than 0")
+        end
+        if cpb_pc_cur_n < 0 then
+            set cpb_pc_cur_n to 0
+        end
+        if cpb_pc_cur_n > cpb_pc_tot_n then
+            set cpb_pc_cur_n to cpb_pc_tot_n
+        end
+        set cpb_pc_num to _decimal_text_from_number(cpb_pc_cur_n) + "00"
+        set cpb_pc_den to _decimal_text_from_number(cpb_pc_tot_n)
+        set cpb_pc_rem to "0"
+        set cpb_pc_int to ""
+        set cpb_pc_started to no
+        set cpb_pc_i to 0
+        while cpb_pc_i < length(cpb_pc_num)
+            set cpb_pc_digit to _char_code(text.slice(cpb_pc_num, cpb_pc_i, 1)) - 48
+            set cpb_pc_step to _dec_div_step(cpb_pc_rem, cpb_pc_den, cpb_pc_digit)
+            set cpb_pc_q to cpb_pc_step[0]
+            set cpb_pc_rem to cpb_pc_step[1]
+            if cpb_pc_q is not "0" or cpb_pc_started then
+                set cpb_pc_started to yes
+                set cpb_pc_int to cpb_pc_int + cpb_pc_q
+            end
+            set cpb_pc_i to cpb_pc_i + 1
+        end
+        if not cpb_pc_started then
+            set cpb_pc_int to "0"
+        end
+        set cpb_pc_frac to ""
+        set cpb_pc_fi to 0
+        while cpb_pc_fi < cpb_pc_places + 1
+            set cpb_pc_step to _dec_div_step(cpb_pc_rem, cpb_pc_den, 0)
+            set cpb_pc_frac to cpb_pc_frac + cpb_pc_step[0]
+            set cpb_pc_rem to cpb_pc_step[1]
+            set cpb_pc_fi to cpb_pc_fi + 1
+        end
+        set cpb_pc_kept to ""
+        if cpb_pc_places > 0 then
+            set cpb_pc_kept to text.slice(cpb_pc_frac, 0, cpb_pc_places)
+        end
+        set cpb_pc_combined to cpb_pc_int + cpb_pc_kept
+        set cpb_pc_round_digit to _char_code(text.slice(cpb_pc_frac, cpb_pc_places, 1)) - 48
+        if cpb_pc_round_digit >= 5 then
+            set cpb_pc_combined to _increment_digits(cpb_pc_combined)
+        end
+        if cpb_pc_places is 0 then
+            give back cpb_pc_combined
+        end
+        if length(cpb_pc_combined) <= cpb_pc_places then
+            give back "0." + _pad_left(cpb_pc_combined, cpb_pc_places, "0")
+        end
+        give back text.slice(cpb_pc_combined, 0, length(cpb_pc_combined) - cpb_pc_places) + "." + text.slice(cpb_pc_combined, length(cpb_pc_combined) - cpb_pc_places, cpb_pc_places)
+    end
+
     to format_progress(cpb_fp2_current, cpb_fp2_total, cpb_fp2_options)
         _require_options(cpb_fp2_options)
         set cpb_fp2_cur to _require_int(cpb_fp2_current, "current")
@@ -1745,7 +2266,7 @@ module cli_progress_bar
             set cpb_fp2_display_cur to cpb_fp2_tot
         end
         set cpb_fp2_ratio to cpb_fp2_cur / cpb_fp2_tot
-        set cpb_fp2_clamped to clamp_ratio(cpb_fp2_ratio)
+        set cpb_fp2_clamped to _clamp_ratio(cpb_fp2_ratio)
         set cpb_fp2_width to _require_width(_option_int(cpb_fp2_options, "width", DEFAULT_WIDTH))
         set cpb_fp2_percent_decimals to _require_decimals(_option_int(cpb_fp2_options, "decimals", 0), "decimals")
         set cpb_fp2_show_counts to _option_bool(cpb_fp2_options, "show_counts", yes)
@@ -1762,7 +2283,7 @@ module cli_progress_bar
             end
         end
         if cpb_fp2_custom_bar then
-            set cpb_fp2_bar to render_bar(cpb_fp2_clamped, {
+            set cpb_fp2_bar to _render_bar(cpb_fp2_clamped, {
                 width: cpb_fp2_width,
                 ratio: yes,
                 fill: _option_text(cpb_fp2_options, "fill", DEFAULT_FILL),
@@ -1772,7 +2293,7 @@ module cli_progress_bar
                 right: _option_text(cpb_fp2_options, "right", DEFAULT_RIGHT)
             })
         else
-            set cpb_fp2_bar to render_bar(cpb_fp2_clamped, {width: cpb_fp2_width, ratio: yes})
+            set cpb_fp2_bar to _render_bar(cpb_fp2_clamped, {width: cpb_fp2_width, ratio: yes})
         end
 
         set cpb_fp2_parts to []
@@ -1781,12 +2302,29 @@ module cli_progress_bar
         end
         set cpb_fp2_parts to push(cpb_fp2_parts, cpb_fp2_bar)
         if cpb_fp2_show_percent then
-            set cpb_fp2_parts to push(cpb_fp2_parts, format_percent(cpb_fp2_clamped, {ratio: yes, decimals: cpb_fp2_percent_decimals, clamp: yes}))
+            set cpb_fp2_parts to push(cpb_fp2_parts, _percent_text_from_counts(cpb_fp2_display_cur, cpb_fp2_tot, cpb_fp2_percent_decimals) + "%")
         end
         if cpb_fp2_show_counts then
             set cpb_fp2_parts to push(cpb_fp2_parts, to_text(math.floor(cpb_fp2_display_cur)) + "/" + to_text(math.floor(cpb_fp2_tot)))
         end
 
-        give back text.join(cpb_fp2_parts, " ")
+        set cpb_fp2_out to text.join(cpb_fp2_parts, " ")
+        if length(cpb_fp2_out) > MAX_TEXT_LENGTH then
+            _fail("progress output is too large")
+        end
+        if is_record(cpb_fp2_options) then
+            set cpb_fp2_final_keys to _record_keys_bounded(cpb_fp2_options, "options")
+            if contains(cpb_fp2_final_keys, "ncols") then
+                set cpb_fp2_ncols to _require_int(collections.field(cpb_fp2_options, "ncols"), "ncols")
+                if cpb_fp2_ncols < 0 or cpb_fp2_ncols > MAX_WIDTH then
+                    _fail("ncols must be between 0 and " + to_text(MAX_WIDTH))
+                end
+                set cpb_fp2_out to _truncate_columns(cpb_fp2_out, cpb_fp2_ncols)
+                if length(cpb_fp2_out) > MAX_TEXT_LENGTH then
+                    _fail("progress output is too large")
+                end
+            end
+        end
+        give back cpb_fp2_out
     end
 end

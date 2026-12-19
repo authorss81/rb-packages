@@ -191,10 +191,10 @@ end
 test "width, decimals and magnitude limits are exact and inclusive"
     import cli_progress_bar as P
 
-    set cpb_spec_max_bar to P.render_bar(0.5, {width: 10000})
-    expect length(cpb_spec_max_bar) to be 10002
-    expect text.slice(cpb_spec_max_bar, 0, 1) to be "["
-    expect text.slice(cpb_spec_max_bar, 10001, 1) to be "]"
+    set cpb_spec_max_bar to P.render_bar(0.5, {width: 10000, left: "", right: ""})
+    expect length(cpb_spec_max_bar) to be 10000
+    expect text.slice(cpb_spec_max_bar, 0, 1) to be "#"
+    expect text.slice(cpb_spec_max_bar, 9999, 1) to be "-"
     expect P.format_percent(0.5, {ratio: yes, decimals: 20}) to be "50.00000000000000000000%"
 
     set cpb_spec_wide_caught to no

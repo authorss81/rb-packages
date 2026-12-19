@@ -31,7 +31,7 @@ set line to P.format_progress(42, 100, {width: 20, label: "Build"})
 - `format_percent`: `decimals`, `clamp`, `ratio` (default `no`)
 - `spinner_frame`: style name (`classic`, `dots`, `line`, `bounce`, `arrows`) or `{frames: [...]}` 
 - `eta_label`: `compact` (default `no`), `unit_style` (`short` or `long`)
-- `format_progress`: `width`, `decimals`, `label`, `show_percent`, `show_counts`, plus bar glyph options
+- `format_progress`: `width`, `decimals`, `label`, `show_percent`, `show_counts`, `ncols` (optional total-column truncation budget), plus bar glyph options
 
 ## Notes
 
