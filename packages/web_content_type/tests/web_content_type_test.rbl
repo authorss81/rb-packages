@@ -45,11 +45,11 @@ end
 
 test "duplicate parameters keep the first value and are reported"
     import web_content_type as C
-    set ct to C.parse_content_type("text/plain; charset=utf-8; CHARSET=iso-8859-1; x=1")
+    set ct to C.parse_content_type("text/plain; x=1; X=2; charset=utf-8")
     expect C.get_charset(ct) to be "utf-8"
     expect C.get_parameter(ct, "x") to be "1"
-    expect ct.duplicates to be ["charset"]
-    expect C.format_content_type(ct) to be "text/plain; charset=utf-8; x=1"
+    expect ct.duplicates to be ["x"]
+    expect C.format_content_type(ct) to be "text/plain; x=1; charset=utf-8"
 end
 
 test "strict duplicate policy raises a typed duplicate error"
@@ -198,7 +198,7 @@ test "injection is rejected in formatted parameter names as well as values"
     catch error of Runtime failure
         set name_message to failure.message
     end
-    expect length(name_message) > 0 to be yes
+    expect contains(lowercase(name_message), "injection") to be yes
 end
 
 test "format rejects CRLF injection in media type and parameter name"
