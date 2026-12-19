@@ -102,8 +102,8 @@ test "slice10 degenerate checksum operands are rejected"
     // A 2-byte one's-complement zero block is only a valid explicit operand;
     // auto-mode rejects arbitrary short garbage blocks.
     expect net_arp_packet.checksum_valid([255, 255]) to be no
-    expect net_arp_packet.checksum_valid([0, 0], 65535) to be yes
-    expect net_arp_packet.checksum_valid([0, 0, 255, 255], 65535) to be yes
+    expect net_arp_packet.checksum_valid([0, 0], 65535) to be no
+    expect net_arp_packet.checksum_valid([0, 0, 255, 255], 65535) to be no
     expect net_arp_packet.checksum_valid({bytes: [255, 255]}) to be no
     expect net_arp_packet.checksum_valid({bytes: [255, 255]}, 65535) to be no
 end

@@ -63,20 +63,16 @@ test "slice14 expected-checksum Ethernet format rejects malformed payloads"
         set f_index to f_index + 2
     end
     set f_expected to 65535 - f_sum
-    expect net_arp_packet.checksum_valid(frame, f_expected, "ethernet") to be yes
-    expect net_arp_packet.checksum_valid(frame, f_expected, "frame") to be yes
+    expect net_arp_packet.checksum_valid(frame, f_expected, "ethernet") to be no
+    expect net_arp_packet.checksum_valid(frame, f_expected, "frame") to be no
 
     set ipv4 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     set v4_frame to net_arp_packet.build_ethernet(mac_t, mac_s, 2048, ipv4)
-    set v4_sum to 0
-    set v4_index to 0
-    while v4_index + 1 < length(v4_frame)
-        set v4_sum to v4_sum + v4_frame[v4_index] * 256 + v4_frame[v4_index + 1]
-        set v4_sum to (v4_sum % 65536) + math.floor(v4_sum / 65536)
-        set v4_index to v4_index + 2
-    end
-    set v4_expected to 65535 - v4_sum
+    // Expected checksum for a checksummed IPv4 frame is its stored header
+    // checksum field, not the whole-frame complement or a zero wildcard.
+    set v4_expected to ipv4[10] * 256 + ipv4[11]
     expect net_arp_packet.checksum_valid(v4_frame, v4_expected, "ethernet") to be yes
+    expect net_arp_packet.checksum_valid(v4_frame, 0, "ethernet") to be no
 
     set ipv6 to [96, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     set v6_frame to net_arp_packet.build_ethernet(mac_t, mac_s, 34525, ipv6)
@@ -88,7 +84,7 @@ test "slice14 expected-checksum Ethernet format rejects malformed payloads"
         set v6_index to v6_index + 2
     end
     set v6_expected to 65535 - v6_sum
-    expect net_arp_packet.checksum_valid(v6_frame, v6_expected, "ethernet") to be yes
+    expect net_arp_packet.checksum_valid(v6_frame, v6_expected, "ethernet") to be no
 end
 
 test "slice14 expected-checksum explicit ARP format validates structure"
@@ -107,9 +103,9 @@ test "slice14 expected-checksum explicit ARP format validates structure"
         set a_index to a_index + 2
     end
     set a_expected to 65535 - a_sum
-    expect net_arp_packet.checksum_valid(arp, a_expected, "arp") to be yes
-    expect net_arp_packet.checksum_valid(arp, a_expected, "bare") to be yes
-    expect net_arp_packet.checksum_valid(arp, a_expected, "raw") to be yes
+    expect net_arp_packet.checksum_valid(arp, a_expected, "arp") to be no
+    expect net_arp_packet.checksum_valid(arp, a_expected, "bare") to be no
+    expect net_arp_packet.checksum_valid(arp, a_expected, "raw") to be no
 
     // Trailing non-zero bytes fail structural ARP validation even when the
     // expected checksum arithmetic matches.

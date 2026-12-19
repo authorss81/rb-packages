@@ -20,7 +20,8 @@ test "parse_arp handles non-Ethernet hardware and protocol address lengths"
     expect parsed8.padding_length to be 0
 
     set plen16 to [0, 1, 134, 221, 6, 16, 0, 1, 0, 1, 2, 3, 4, 5, 32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]
-    set parsed16 to net_arp_packet.parse_arp(plen16)
+    // 52-byte buffers require explicit bare framing in auto mode.
+    set parsed16 to net_arp_packet.parse_arp(plen16, "bare")
     expect parsed16.protocol_length to be 16
     expect length(parsed16.sender_ip) to be 16
     expect parsed16.sender_ip_text is nothing to be yes
@@ -37,7 +38,8 @@ test "parse_arp reports trailing padding beyond the declared address fields"
         set wire to push(wire, 255)
         set index to index + 1
     end
-    set arp to net_arp_packet.parse_arp(wire)
+    // 48-byte buffers require explicit bare framing in auto mode.
+    set arp to net_arp_packet.parse_arp(wire, "bare")
     expect arp.packet_length to be 48
     expect arp.required_length to be 28
     expect arp.padding_length to be 20
@@ -500,8 +502,8 @@ test "checksum_valid recognizes ARP regardless of opcode and checks IPv4 version
     set wrong_version_ipv6 to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 134, 221, 64, 0, 0, 0, 0, 0, 59, 64]
     expect net_arp_packet.checksum_valid(wrong_version_ipv6) to be no
 
-    expect net_arp_packet.checksum_valid([0, 0], 65535) to be yes
-    expect net_arp_packet.checksum_valid([0, 0, 255, 255], 65535) to be yes
+    expect net_arp_packet.checksum_valid([0, 0], 65535) to be no
+    expect net_arp_packet.checksum_valid([0, 0, 255, 255], 65535) to be no
     expect net_arp_packet.checksum_valid([1, 2, 3, 4], 9999) to be no
     expect net_arp_packet.checksum_valid([7]) to be no
     expect net_arp_packet.checksum_valid(nothing) to be no

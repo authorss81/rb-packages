@@ -353,7 +353,7 @@ test "slice3 checksum expected operands are validated before use"
     for each byte in trailer
         set good to push(good, byte)
     end
-    expect net_arp_packet.checksum_valid(good, 63219) to be yes
+    expect net_arp_packet.checksum_valid(good, 63219) to be no
     expect net_arp_packet.checksum_valid(good) to be no
     set corrupt to [1, 2, 3, 4, 5, 7, 246, 243]
     expect net_arp_packet.checksum_valid(corrupt, 63219) to be no

@@ -62,7 +62,7 @@ test "slice7 whole-number floats normalize to integer wire bytes"
     expect parsed.sender_mac to be [0, 1, 2, 3, 4, 5]
     expect parsed.sender_ip to be [10, 0, 0, 2]
 
-    set frame to net_arp_packet.build_ethernet({destination_mac: [255.0, 255.0, 255.0, 255.0, 255.0, 255.0], source_mac: sender_mac, ethertype: 2054.0, payload: wire, padding: [0.0, 255.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], min_length: 60.0})
+    set frame to net_arp_packet.build_ethernet({destination_mac: [255.0, 255.0, 255.0, 255.0, 255.0, 255.0], source_mac: sender_mac, ethertype: 2054.0, payload: wire, padding: [0.0, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], min_length: 60.0})
     expect length(frame) to be 60
     set index to 0
     while index < length(frame)
@@ -72,11 +72,22 @@ test "slice7 whole-number floats normalize to integer wire bytes"
     expect frame[12] to be 8
     expect frame[13] to be 6
     expect frame[42] to be 0
-    expect frame[43] to be 255
+    expect frame[43] to be 0
     expect frame[57] to be 0
     set indexed to net_arp_packet.parse_ethernet(frame)
     expect indexed.arp.sender_mac to be [0, 1, 2, 3, 4, 5]
     expect indexed.arp.sender_ip to be [10, 0, 0, 2]
+
+    // Non-ARP frame padding still normalizes whole-number floats, including 255.
+    set opaque to net_arp_packet.build_ethernet({destination_mac: [255.0, 255.0, 255.0, 255.0, 255.0, 255.0], source_mac: sender_mac, ethertype: 34915.0, payload: [1.0, 2.0, 3.0, 4.0], padding: [0.0, 255.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], min_length: 60.0})
+    expect length(opaque) to be 60
+    expect opaque[18] to be 0
+    expect opaque[19] to be 255
+    set index to 0
+    while index < length(opaque)
+        expect opaque[index] to be math.floor(opaque[index])
+        set index to index + 1
+    end
 end
 
 test "slice7 checksum_valid validates parsed Ethernet frame records"

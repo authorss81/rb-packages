@@ -101,7 +101,13 @@ EtherType defaults to ARP.
 
 A record may request padding with `padding` (a pad-byte count or explicit
 bytes), `min_length`/`pad_to`, or `pad: yes` to reach the 60-byte Ethernet
-minimum without the frame check sequence.
+minimum without the frame check sequence. For ARP/RARP EtherTypes the builder
+validates the full payload structure, declared lengths, EtherType/opcode
+consistency, and zero padding so it never emits a frame `parse_ethernet` marks
+invalid. For IPv4/IPv6 EtherTypes the builder contract only requires the
+minimum header size (20/40 bytes); malformed or truncated IPv4/IPv6 payloads
+are intentionally emittable for diagnostics and negative fixtures, and
+`parse_ethernet` reports them with `valid: no` / `truncated: yes`.
 
 ```redblue
 set frame_wire to net_arp_packet.build_ethernet({
@@ -126,8 +132,10 @@ packet or ARP frame returns `yes`. If the Ethernet payload is IPv4 (`0x0800`),
 the IPv4 header checksum is validated. IPv6 (`0x86DD`) requires a complete
 40-byte IPv6 header with version 6 and a payload length that fits the frame.
 Invalid byte lists, malformed records, and oversized inputs return `no` rather
-than raising. A two-argument form accepts an expected 16-bit Internet checksum
-for a raw byte block.
+than raising. A two-argument form accepts an expected 16-bit IPv4 header
+checksum and validates that it matches the stored IPv4 header checksum field;
+ARP/RARP, IPv6, unknown EtherTypes, and arbitrary short raw blocks have no such
+field and return `no` even when generic one's-complement arithmetic matches.
 
 ### Formatting helpers
 
@@ -257,6 +265,23 @@ for test_file in tests/*.rbl; do
     rb test "$test_file"
 done
 ```
+
+### Slice 28 review fixes
+
+- `checksum_valid` is protocol-specific: the expected-checksum form accepts
+  only a structurally valid IPv4 packet/frame whose expected operand matches
+  the stored IPv4 header checksum. ARP/RARP, IPv6, unknown EtherTypes, and
+  arbitrary short raw blocks return `no` even when a generic whole-buffer
+  one's-complement sum would match.
+- Records that simultaneously carry ARP address fields and Ethernet framing
+  fields are ambiguous and fail closed in `checksum_valid`.
+- `parse_ethernet` clamps diagnostic padding lengths to zero and negative
+  `padding_length` metadata is rejected by validators and builders.
+- Non-classic bare ARP packets remain explicit-format (`"bare"`/`"arp"`/
+  `"raw"`) inputs; conservative auto bare detection is pinned by tests.
+- `parse_ethernet` may accept an unknown EtherType frame as parseable framing,
+  while `checksum_valid` intentionally returns `no` because there is no known
+  protocol checksum contract for it.
 
 ## Attribution
 

@@ -244,5 +244,5 @@ test "slice16 build_arp rejects nonzero raw padding instead of dropping it"
         has_padding: yes
     }
     expect net_arp_packet.checksum_valid(good_padded) to be yes
-    expect net_arp_packet.build_arp(good_padded) to be arp
+    expect net_arp_packet.build_arp(good_padded) to be padded_zero
 end

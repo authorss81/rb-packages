@@ -30,14 +30,27 @@ test "slice25 raw ARP payload bytes must agree with declared EtherType"
     end
     expect caught_arp_bytes to be yes
 
-    // Same contradiction through text/record payload aliases is rejected.
+    // Same contradiction through an actual text payload alias is rejected,
+    // while the matching ARP text alias builds identically to byte list input.
+    set arp_text_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 3]})
+    set arp_text to bytes.text(arp_text_bytes)
     set caught_text to no
     try
-        set wire to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 32821, payload: arp_req})
+        set wire to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 32821, payload: arp_text})
     catch text_error
         set caught_text to yes
     end
     expect caught_text to be yes
+    expect net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_text}) to be net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_text_bytes})
+
+    // Conflicting payload/data aliases are also rejected.
+    set caught_conflict to no
+    try
+        set wire to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_req, data: rarp_req})
+    catch conflict_error
+        set caught_conflict to yes
+    end
+    expect caught_conflict to be yes
 end
 
 test "slice25 auto checksum rejects short zero-sum garbage blocks"
@@ -48,8 +61,25 @@ test "slice25 auto checksum rejects short zero-sum garbage blocks"
         expect net_arp_packet.checksum_valid({bytes: garbage}) to be no
     end
     // Explicit expected-value mode still accepts an exact short operand.
-    expect net_arp_packet.checksum_valid([255, 255], 0) to be yes
-    expect net_arp_packet.checksum_valid([0, 0], 65535) to be yes
+    expect net_arp_packet.checksum_valid([255, 255], 0) to be no
+    expect net_arp_packet.checksum_valid([0, 0], 65535) to be no
+    // Framed IPv4 expected-checksum validation compares against the stored
+    // header checksum field; zero is not a wildcard.
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ipv4 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
+    set stored to ipv4[10] * 256 + ipv4[11]
+    set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ipv4})
+    expect net_arp_packet.checksum_valid(ipv4, stored) to be yes
+    expect net_arp_packet.checksum_valid(ipv4, 0) to be no
+    expect net_arp_packet.checksum_valid(ipv4, stored, "ipv4") to be yes
+    expect net_arp_packet.checksum_valid(ipv4, stored, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(frame, stored) to be yes
+    expect net_arp_packet.checksum_valid(frame, stored, "ethernet") to be yes
+    expect net_arp_packet.checksum_valid(frame, stored, "frame") to be yes
+    expect net_arp_packet.checksum_valid(frame, 0) to be no
+    expect net_arp_packet.checksum_valid(frame, 0, "ethernet") to be no
+    expect net_arp_packet.checksum_valid(frame, stored + 1) to be no
 end
 
 test "slice25 contradictory pad:no and min_length controls are rejected"

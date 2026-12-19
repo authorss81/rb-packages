@@ -114,7 +114,7 @@ end
 test "slice3 extra checksum_valid expected-operand totality"
     import net_arp_packet
     set data to [1, 2, 3, 4]
-    expect net_arp_packet.checksum_valid(data, 64505) to be yes
+    expect net_arp_packet.checksum_valid(data, 64505) to be no
     expect net_arp_packet.checksum_valid(data, 64506) to be no
     expect net_arp_packet.checksum_valid(data, nothing) to be no
     expect net_arp_packet.checksum_valid(data, yes) to be no

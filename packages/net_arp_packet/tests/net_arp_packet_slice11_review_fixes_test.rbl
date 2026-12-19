@@ -415,20 +415,20 @@ test "slice11 checksum expected operand honors the explicit format contract"
     end
     set frame_expected to 65535 - frame_sum
 
-    expect net_arp_packet.checksum_valid(arp, bare_expected, "arp") to be yes
-    expect net_arp_packet.checksum_valid(arp, bare_expected, "bare") to be yes
-    expect net_arp_packet.checksum_valid(arp, bare_expected, "raw") to be yes
+    expect net_arp_packet.checksum_valid(arp, bare_expected, "arp") to be no
+    expect net_arp_packet.checksum_valid(arp, bare_expected, "bare") to be no
+    expect net_arp_packet.checksum_valid(arp, bare_expected, "raw") to be no
     expect net_arp_packet.checksum_valid(arp, bare_expected, "ethernet") to be no
     expect net_arp_packet.checksum_valid(arp, bare_expected, "frame") to be no
-    expect net_arp_packet.checksum_valid(frame, frame_expected, "ethernet") to be yes
-    expect net_arp_packet.checksum_valid(frame, frame_expected, "frame") to be yes
+    expect net_arp_packet.checksum_valid(frame, frame_expected, "ethernet") to be no
+    expect net_arp_packet.checksum_valid(frame, frame_expected, "frame") to be no
     expect net_arp_packet.checksum_valid(frame, frame_expected, "arp") to be no
     expect net_arp_packet.checksum_valid(frame, frame_expected, "bare") to be no
     expect net_arp_packet.checksum_valid(frame, frame_expected, "raw") to be no
     expect net_arp_packet.checksum_valid(frame, frame_expected, "bogus") to be no
     expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219, "arp") to be no
     expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219, "ethernet") to be no
-    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219) to be yes
+    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219) to be no
 end
 
 test "slice11 parse_arp auto mode rejects all Ethernet framing"

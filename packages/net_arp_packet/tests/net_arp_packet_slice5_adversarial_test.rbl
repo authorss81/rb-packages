@@ -26,7 +26,7 @@ test "slice5 exact 2-byte checksum block boundaries are honored"
     // A 2-byte all-ones block is one's-complement zero only as an explicit
     // expected-value operand; auto-mode structural telemetry must fail closed.
     expect net_arp_packet.checksum_valid([255, 255]) to be no
-    expect net_arp_packet.checksum_valid([255, 255], 0) to be yes
+    expect net_arp_packet.checksum_valid([255, 255], 0) to be no
     expect net_arp_packet.checksum_valid({bytes: [255, 255]}) to be no
     expect net_arp_packet.checksum_valid([0, 0]) to be no
     expect net_arp_packet.checksum_valid([255, 254]) to be no

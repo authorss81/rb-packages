@@ -190,8 +190,8 @@ test "slice15 auto plus expected checksum is structurally fail-closed"
     set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, payload: arp, min_length: 60})
 
     // Short generic checksum operands (< Ethernet header) remain supported.
-    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219) to be yes
-    expect net_arp_packet.checksum_valid({bytes: [1, 2, 3]}, 64509) to be yes
+    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219) to be no
+    expect net_arp_packet.checksum_valid({bytes: [1, 2, 3]}, 64509) to be no
 
     // Trailing garbage after a bare ARP must not pass auto+expected even when
     // the expected checksum matches the malformed byte sequence.
@@ -218,7 +218,7 @@ test "slice15 auto plus expected checksum is structurally fail-closed"
         set i to i + 2
     end
     set a_expected to 65535 - a_sum
-    expect net_arp_packet.checksum_valid(arp, a_expected) to be yes
+    expect net_arp_packet.checksum_valid(arp, a_expected) to be no
 
     // Valid ARP Ethernet frame with matching expected checksum passes auto.
     set f_sum to 0
@@ -229,8 +229,8 @@ test "slice15 auto plus expected checksum is structurally fail-closed"
         set i to i + 2
     end
     set f_expected to 65535 - f_sum
-    expect net_arp_packet.checksum_valid(frame, f_expected) to be yes
-    expect net_arp_packet.checksum_valid(frame, f_expected, "ethernet") to be yes
+    expect net_arp_packet.checksum_valid(frame, f_expected) to be no
+    expect net_arp_packet.checksum_valid(frame, f_expected, "ethernet") to be no
 
     // Nonzero middle ARP padding in an Ethernet frame fails auto+expected.
     set bad_frame to []
@@ -268,15 +268,10 @@ test "slice15 auto plus expected checksum is structurally fail-closed"
     expect net_arp_packet.checksum_valid(unknown, u_expected) to be no
     expect net_arp_packet.checksum_valid(unknown, u_expected, "ethernet") to be no
 
-    // Valid IPv4 header with expected checksum still passes auto.
+    // Valid IPv4 header with expected checksum still passes auto, where the
+    // expected operand is the stored IPv4 header checksum field.
     set ipv4 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
-    set v_sum to 0
-    set i to 0
-    while i + 1 < length(ipv4)
-        set v_sum to v_sum + ipv4[i] * 256 + ipv4[i + 1]
-        set v_sum to (v_sum % 65536) + math.floor(v_sum / 65536)
-        set i to i + 2
-    end
-    set v_expected to 65535 - v_sum
+    set v_expected to ipv4[10] * 256 + ipv4[11]
     expect net_arp_packet.checksum_valid(ipv4, v_expected) to be yes
+    expect net_arp_packet.checksum_valid(ipv4, 0) to be no
 end

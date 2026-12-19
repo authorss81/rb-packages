@@ -146,9 +146,9 @@ test "slice19 explicit expected checksum honors bare format parity"
     expect net_arp_packet.checksum_valid(dual, nothing, "bare") to be yes
     expect net_arp_packet.checksum_valid(dual, nothing, "arp") to be yes
     expect net_arp_packet.checksum_valid(dual, nothing, "raw") to be yes
-    expect net_arp_packet.checksum_valid(dual, dual_expected, "bare") to be yes
-    expect net_arp_packet.checksum_valid(dual, dual_expected, "arp") to be yes
-    expect net_arp_packet.checksum_valid(dual, dual_expected, "raw") to be yes
+    expect net_arp_packet.checksum_valid(dual, dual_expected, "bare") to be no
+    expect net_arp_packet.checksum_valid(dual, dual_expected, "arp") to be no
+    expect net_arp_packet.checksum_valid(dual, dual_expected, "raw") to be no
     expect net_arp_packet.parse_arp(dual, "bare").sender_mac to be [0, 1, 2, 3, 8, 6]
 end
 
@@ -174,15 +174,23 @@ test "slice19 42 and 43 byte padded bare ARP agree across auto APIs"
         end
         expect length(padded) to be 28 + pad_count
 
-        set parsed to net_arp_packet.parse_arp(padded)
+        // Auto mode fails closed for every >=42-byte buffer; explicit bare
+        // mode still accepts the padded packet.
+        set caught_auto to no
+        try
+            net_arp_packet.parse_arp(padded)
+        catch auto_error
+            set caught_auto to yes
+        end
+        expect caught_auto to be yes
+        set parsed to net_arp_packet.parse_arp(padded, "bare")
         expect parsed.valid to be yes
         expect parsed.sender_mac to be mac_s
         expect parsed.packet_length to be 28 + pad_count
         expect parsed.padding_length to be pad_count
-        expect net_arp_packet.parse_arp(padded, "bare").sender_mac to be mac_s
-        expect net_arp_packet.checksum_valid(padded) to be yes
-        expect net_arp_packet.is_gratuitous_arp(padded) to be yes
-        expect net_arp_packet.is_gratuitous_arp({raw: padded}) to be yes
+        expect net_arp_packet.checksum_valid(padded) to be no
+        expect net_arp_packet.is_gratuitous_arp(padded) to be no
+        expect net_arp_packet.is_gratuitous_arp({raw: padded}) to be no
         expect net_arp_packet.checksum_valid(padded, nothing, "bare") to be yes
 
         set padded_sum to 0
@@ -199,8 +207,8 @@ test "slice19 42 and 43 byte padded bare ARP agree across auto APIs"
             set padded_sum to (padded_sum % 65536) + math.floor(padded_sum / 65536)
         end
         set padded_expected to 65535 - padded_sum
-        expect net_arp_packet.checksum_valid(padded, padded_expected) to be yes
-        expect net_arp_packet.checksum_valid(padded, padded_expected, "bare") to be yes
+        expect net_arp_packet.checksum_valid(padded, padded_expected) to be no
+        expect net_arp_packet.checksum_valid(padded, padded_expected, "bare") to be no
         set pad_count to pad_count + 1
     end
 
@@ -216,7 +224,14 @@ test "slice19 42 and 43 byte padded bare ARP agree across auto APIs"
     end
     set bad_padded to push(bad_padded, 1)
     expect length(bad_padded) to be 42
-    expect net_arp_packet.parse_arp(bad_padded).valid to be no
+    set caught_bad_auto to no
+    try
+        net_arp_packet.parse_arp(bad_padded)
+    catch bad_auto_error
+        set caught_bad_auto to yes
+    end
+    expect caught_bad_auto to be yes
+    expect net_arp_packet.parse_arp(bad_padded, "bare").valid to be no
     expect net_arp_packet.checksum_valid(bad_padded) to be no
     expect net_arp_packet.is_gratuitous_arp(bad_padded) to be no
 end

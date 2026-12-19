@@ -129,12 +129,16 @@ test "slice23 no-raw padding metadata must match min_length-expanded padding"
         min_length: 60
     }) to be frame60
 
-    // Non-zero caller padding is preserved exactly when it is fully declared.
+    // Non-zero caller padding on an ARP frame is rejected after final-frame
+    // validation, matching parse_ethernet's strict zero-padding rule.
     set nine_pad to [9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    set padded to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, padding: nine_pad, min_length: 60})
-    expect length(padded) to be 60
-    expect padded[42] to be 9
-    expect net_arp_packet.parse_ethernet(padded).padding_length to be 18
+    set caught_nonzero to no
+    try
+        set padded to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, padding: nine_pad, min_length: 60})
+    catch nonzero_pad_error
+        set caught_nonzero to yes
+    end
+    expect caught_nonzero to be yes
 
     // An unpadded frame with padding: 0 and no min_length remains valid.
     set unpadded to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, padding: 0})

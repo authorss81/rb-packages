@@ -51,9 +51,12 @@ test "slice18 long bare IPv4 headers with options require explicit IPv4 format"
     // auto mode fails closed rather than accepting it as bare IPv4.
     expect net_arp_packet.checksum_valid(header) to be no
     expect net_arp_packet.checksum_valid(header, 0) to be no
-    // Explicit bare-IPv4 format disambiguates the same bytes.
+    // Explicit bare-IPv4 format disambiguates the same bytes. The expected
+    // operand must match the stored IPv4 header checksum field.
+    set stored_checksum to header[10] * 256 + header[11]
     expect net_arp_packet.checksum_valid(header, nothing, "bare_ipv4") to be yes
-    expect net_arp_packet.checksum_valid(header, 0, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(header, stored_checksum, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(header, 0, "bare_ipv4") to be no
     expect net_arp_packet.checksum_valid(header, nothing, "ipv4") to be yes
     // A corrupted checksum byte must still fail.
     set bad to []
@@ -86,9 +89,12 @@ test "slice18 complete unknown-EtherType frames still fail closed"
     expect net_arp_packet.checksum_valid(frame, 0) to be no
     expect net_arp_packet.checksum_valid(frame, nothing, "ethernet") to be no
     expect net_arp_packet.is_gratuitous_arp(frame) to be no
-    // Explicit bare-IPv4 contract can still validate the same bytes.
+    // Explicit bare-IPv4 contract can still validate the same bytes against
+    // the stored header checksum field; zero is not accepted as a wildcard.
+    set frame_stored to frame[10] * 256 + frame[11]
     expect net_arp_packet.checksum_valid(frame, nothing, "bare_ipv4") to be yes
-    expect net_arp_packet.checksum_valid(frame, 0, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(frame, frame_stored, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(frame, 0, "bare_ipv4") to be no
 end
 
 test "slice18 short bare ARP sender MAC colliding with IPv4 or IPv6 EtherType"
@@ -101,7 +107,7 @@ test "slice18 short bare ARP sender MAC colliding with IPv4 or IPv6 EtherType"
     expect v4_arp[13] to be 0
     expect net_arp_packet.parse_arp(v4_arp).valid to be yes
     expect net_arp_packet.checksum_valid(v4_arp) to be yes
-    expect net_arp_packet.checksum_valid(v4_arp, 48086) to be yes
+    expect net_arp_packet.checksum_valid(v4_arp, 48086) to be no
     expect net_arp_packet.is_gratuitous_arp(v4_arp) to be yes
 
     set v6_sender to [0, 1, 2, 3, 134, 221]
@@ -111,7 +117,7 @@ test "slice18 short bare ARP sender MAC colliding with IPv4 or IPv6 EtherType"
     expect length(v6_arp) to be 28
     expect net_arp_packet.parse_arp(v6_arp).valid to be yes
     expect net_arp_packet.checksum_valid(v6_arp) to be yes
-    expect net_arp_packet.checksum_valid(v6_arp, 15609) to be yes
+    expect net_arp_packet.checksum_valid(v6_arp, 15609) to be no
     expect net_arp_packet.is_gratuitous_arp(v6_arp) to be yes
 
     // A non-ARP buffer with the same short collision framing stays rejected.
