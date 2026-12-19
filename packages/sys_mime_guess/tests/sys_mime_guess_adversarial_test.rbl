@@ -73,6 +73,34 @@ test "adversarial: both guards fail closed for unknown, octet-stream and executa
     end
 end
 
+test "adversarial: canonicalized path intent and Unicode component folding"
+    import sys_mime_guess as M
+    // Traversal normalization must not turn a path-shaped input into a bare
+    // extension lookup, nor drop the path bound for root-level long names.
+    set smg_adv_paths to ["dir/../png", "/png", "./png", "a/../html", "dir/../html"]
+    for each smg_adv_path in smg_adv_paths
+        expect M.guess_mime(smg_adv_path) to be M.unknown_mime()
+        expect M.mime_by_path(smg_adv_path) to be M.unknown_mime()
+        expect M.guess_mime_info(smg_adv_path) to be {known: no, mime: M.unknown_mime(), extension: ""}
+        expect M.extension_classification(smg_adv_path) to be "unknown"
+        expect M.is_active_extension(smg_adv_path) to be yes
+    end
+    set smg_adv_long to ""
+    set smg_adv_i to 0
+    while smg_adv_i < 300
+        set smg_adv_long to smg_adv_long + "a"
+        set smg_adv_i to smg_adv_i + 1
+    end
+    expect M.guess_mime("/" + smg_adv_long + ".html") to be "text/html"
+    expect M.mime_by_path("/" + smg_adv_long + ".html") to be "text/html"
+    expect M.guess_mime("/" + smg_adv_long + ".html?x=1") to be M.unknown_mime()
+    // Non-ASCII component lookalikes must not fold to ASCII extension names
+    // during active-component detection.
+    expect M.guess_mime("file.\u017f.png") to be "image/png"
+    expect M.extension_classification("file.\u017f.png") to be "passive"
+    expect M.is_active_extension("file.\u017f.png") to be no
+end
+
 test "adversarial: extension_of returns compound registry suffixes and round-trips"
     import sys_mime_guess as M
     expect M.extension_of("archive.tar.gz") to be "tar.gz"

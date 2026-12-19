@@ -107,6 +107,14 @@ test "printable non-ASCII filename stems are accepted while unsafe code points f
     expect M.guess_mime("caf\u00e9\u205f.html") to be M.unknown_mime()
     expect M.from_extension("html\u205f") to be M.unknown_mime()
     expect M.extension_of("caf\u00e9\u205f.html") to be ""
+    // Non-ASCII path components whose lowercase form is ASCII must not fold
+    // into a registered active extension during the component scan.
+    expect M.mime_by_path("file.\u017f.png") to be "image/png"
+    expect M.guess_mime("file.\u017f.png") to be "image/png"
+    expect M.extension_classification("file.\u017f.png") to be "passive"
+    expect M.is_active_extension("file.\u017f.png") to be no
+    expect M.extension_classification("file.s.png") to be "active"
+    expect M.is_active_extension("file.s.png") to be yes
     // The extension token policy remains explicitly ASCII alphanumeric.
     expect M.extension_of("file.caf\u00e9") to be ""
     // Malformed UTF-8 cannot even be constructed as text.
@@ -143,6 +151,22 @@ test "paths canonicalize non-escaping traversal and fail closed on escape"
     expect M.guess_mime("../secret.html") to be M.unknown_mime()
     expect M.guess_mime("a/../b.html") to be "text/html"
     expect M.guess_mime("a\\..\\b.html") to be "text/html"
+    // Canonicalization must not strip separators that keep an input in path
+    // mode and make it alias a bare extension token.
+    expect M.guess_mime("dir/../png") to be M.unknown_mime()
+    expect M.mime_by_path("dir/../png") to be M.unknown_mime()
+    expect M.extension_classification("dir/../png") to be "unknown"
+    expect M.is_active_extension("dir/../png") to be yes
+    expect M.guess_mime("/png") to be M.unknown_mime()
+    expect M.extension_classification("/png") to be "unknown"
+    expect M.is_active_extension("/png") to be yes
+    expect M.guess_mime("./png") to be M.unknown_mime()
+    expect M.extension_classification("./png") to be "unknown"
+    expect M.is_active_extension("./png") to be yes
+    expect M.guess_mime("a/../html") to be M.unknown_mime()
+    expect M.mime_by_path("a/../html") to be M.unknown_mime()
+    expect M.extension_classification("a/../html") to be "unknown"
+    expect M.is_active_extension("a/../html") to be yes
     expect M.extension_of("../secret.html") to be ""
     expect M.extension_of("a\\..\\b.html") to be "html"
     expect M.mime_by_path_info("a/../b.html") to be {known: yes, mime: "text/html", extension: "html"}

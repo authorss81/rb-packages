@@ -122,19 +122,52 @@ test "final: multi-extension names cannot bypass the active-content guard"
         expect M.is_active_extension("dir/" + smg_fh_m) to be yes
     end
     set smg_fh_safe_multi to [
-        "report.final.pdf.txt", "archive.tar.gz", "notes.v1.md",
+        "archive.tar.gz", "notes.v1.md",
         "image.backup.png", "data.2026.json"
     ]
     for each smg_fh_safe in smg_fh_safe_multi
-        if smg_fh_safe is not "report.final.pdf.txt" then
-            expect M.extension_classification(smg_fh_safe) to be "passive"
-            expect M.is_active_extension(smg_fh_safe) to be no
-        end
+        expect M.extension_classification(smg_fh_safe) to be "passive"
+        expect M.is_active_extension(smg_fh_safe) to be no
     end
-    // "report.final.pdf.txt" has no active component: final is unregistered,
-    // pdf is active only when it is the final document extension? pdf is
-    // registered active, so this name is treated as active fail-closed.
+    // "report.final.pdf.txt" embeds an active component ("pdf"), so it is
+    // active fail-closed and belongs outside the safe fixture.
     expect M.extension_classification("report.final.pdf.txt") to be "active"
+end
+
+test "final: semicolon path parameters fail closed in direct extension lookup"
+    import sys_mime_guess as M
+    set smg_fh_ext_semi to [
+        "file.php;.jpg", "file.jpg;.php", "payload.php;.jpeg",
+        "shell;p.html", "macro.docm;.txt", "a;b.png", "html;.pdf"
+    ]
+    for each smg_fh_es in smg_fh_ext_semi
+        expect M.from_extension(smg_fh_es) to be M.unknown_mime()
+        expect M.from_extension_info(smg_fh_es) to be {known: no, mime: M.unknown_mime(), extension: ""}
+        expect M.is_known_extension(smg_fh_es) to be no
+        expect M.guess_mime(smg_fh_es) to be M.unknown_mime()
+    end
+    // Direct tokens without semicolons still resolve normally.
+    expect M.from_extension("file.jpg") to be "image/jpeg"
+    expect M.from_extension("file.php") to be "application/x-httpd-php"
+end
+
+test "final: unknown terminal extension cannot hide an embedded active component"
+    import sys_mime_guess as M
+    set smg_fh_active_unknown to [
+        "shell.php.bogus", "payload.html.unknown", "macro.docm.unknown",
+        "evil.svg.unregistered", "code.js.weird", "setup.exe.v2unknown"
+    ]
+    for each smg_fh_au in smg_fh_active_unknown
+        expect M.extension_classification(smg_fh_au) to be "active"
+        expect M.extension_classification("dir/" + smg_fh_au) to be "active"
+        expect M.is_active_extension(smg_fh_au) to be yes
+        expect M.is_active_extension("dir/" + smg_fh_au) to be yes
+    end
+    // Hidden names and malformed names stay unknown, not active.
+    expect M.extension_classification(".php.bogus") to be "unknown"
+    expect M.extension_classification("shell.php;.bogus") to be "unknown"
+    expect M.extension_classification("report.final.bogus") to be "unknown"
+    expect M.is_active_extension("report.final.bogus") to be yes
 end
 
 test "final: percent-encoded literal percent works once without enabling double decoding"

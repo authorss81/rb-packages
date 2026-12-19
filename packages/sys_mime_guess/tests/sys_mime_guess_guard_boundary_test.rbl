@@ -70,6 +70,14 @@ test "mime: case folding is ASCII-only so Unicode lookalikes stay unknown"
     expect M.mime_classification("  TEXT/HTML ; charset=UTF-8  ") to be "active"
     expect M.mime_classification("text/html; charset=caf\u00e9") to be "active"
     expect M.mime_classification("IMAGE/PNG") to be "passive"
+    // Extension-component folding has the same ASCII-only guard: U+017F
+    // LONG S lowercases to ASCII "s" but must never trigger active ".s".
+    expect M.guess_mime("file.\u017f.png") to be "image/png"
+    expect M.mime_by_path("file.\u017f.png") to be "image/png"
+    expect M.extension_classification("file.\u017f.png") to be "passive"
+    expect M.is_active_extension("file.\u017f.png") to be no
+    expect M.extension_classification("file.s.png") to be "active"
+    expect M.is_active_extension("file.s.png") to be yes
 end
 
 test "bounds: multibyte input over a byte bound is rejected despite a smaller character count"
@@ -121,6 +129,42 @@ test "bounds: multibyte input over a byte bound is rejected despite a smaller ch
     // Multibyte suffix tokens are never reported as extensions.
     expect M.extension_of("file." + smg_g_e2) to be ""
     expect M.from_extension(smg_g_e2) to be M.unknown_mime()
+end
+
+test "bounds: path intent survives canonicalization and root paths keep basename bound"
+    import sys_mime_guess as M
+    // Raw path-shaped input that canonicalizes to a dotless token stays in
+    // path mode and never aliases a bare extension lookup.
+    expect M.guess_mime("dir/../png") to be M.unknown_mime()
+    expect M.mime_by_path("dir/../png") to be M.unknown_mime()
+    expect M.extension_classification("dir/../png") to be "unknown"
+    expect M.is_active_extension("dir/../png") to be yes
+    expect M.guess_mime("a/../html") to be M.unknown_mime()
+    expect M.extension_classification("a/../html") to be "unknown"
+    // A root-level long basename (300 characters, above the 256-byte
+    // extension-input bound but below the 1024-byte basename bound) must
+    // still resolve because the raw input was path-shaped.
+    set smg_g_long to ""
+    set smg_g_i to 0
+    while smg_g_i < 300
+        set smg_g_long to smg_g_long + "a"
+        set smg_g_i to smg_g_i + 1
+    end
+    expect M.mime_by_path("/" + smg_g_long + ".html") to be "text/html"
+    expect M.guess_mime("/" + smg_g_long + ".html") to be "text/html"
+    expect M.guess_mime("./" + smg_g_long + ".html") to be "text/html"
+    expect M.guess_mime_info("/" + smg_g_long + ".html") to be {known: yes, mime: "text/html", extension: "html"}
+    // The 1024-byte basename boundary itself remains valid for root paths.
+    set smg_g_max to ""
+    set smg_g_j to 0
+    while smg_g_j < 1019
+        set smg_g_max to smg_g_max + "b"
+        set smg_g_j to smg_g_j + 1
+    end
+    expect M.mime_by_path("/" + smg_g_max + ".html") to be "text/html"
+    expect M.guess_mime("/" + smg_g_max + ".html") to be "text/html"
+    expect M.mime_by_path("/" + smg_g_max + "c.html") to be M.unknown_mime()
+    expect M.guess_mime("/" + smg_g_max + "c.html") to be M.unknown_mime()
 end
 
 test "canonicalization: worst-case traversal shapes stay bounded and linear"

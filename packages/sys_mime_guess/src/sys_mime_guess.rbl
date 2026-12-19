@@ -98,6 +98,13 @@ module sys_mime_guess
         "application/x-elf",
         "application/x-mach-binary",
         "application/vnd.microsoft.portable-executable",
+        "application/x-pem-file",
+        "application/pkcs12",
+        "application/pgp-keys",
+        "application/gpg-keys",
+        "application/x-x509-ca-cert",
+        "application/pgp-signature",
+        "application/pkcs7-signature",
         "application/x-javascript",
         "application/ecmascript",
         "application/xhtml",
@@ -614,6 +621,12 @@ module sys_mime_guess
         end
         // U+205F MEDIUM MATHEMATICAL SPACE (White_Space gap).
         if cp is 8287 then
+            give back yes
+        end
+        // Unicode dot lookalikes that a normalizer or path parser may fold
+        // to ASCII ".": U+2024 ONE DOT LEADER, U+2026 HORIZONTAL ELLIPSIS,
+        // U+FE52 SMALL FULL STOP and U+FF0E FULLWIDTH FULL STOP.
+        if cp is 8228 or cp is 8230 or cp is 65106 or cp is 65294 then
             give back yes
         end
         // U+0600-U+0605 Arabic number signs, U+06DD, U+070F, U+0890-U+0891,
@@ -1243,6 +1256,13 @@ module sys_mime_guess
         if text.index_of(value, "#") is not nothing then
             give back nothing
         end
+        // Semicolon path parameters are a parser-differential delimiter
+        // ("file.php;.jpg" vs "file.jpg;.php"), so direct extension lookups
+        // fail closed exactly like paths instead of falling through to a
+        // later dot ("file.php;.jpg" must not resolve to image/jpeg).
+        if text.index_of(value, ";") is not nothing then
+            give back nothing
+        end
         // A colon anywhere in a bare extension token is a drive designator or
         // an NTFS ADS separator; neither is a valid extension name.
         if text.index_of(value, ":") is not nothing then
@@ -1450,8 +1470,45 @@ module sys_mime_guess
     // Strict DNS host validation for URL authorities: ASCII letters,
     // digits and "-" separated by single dots, non-empty labels of at most
     // 63 bytes, no leading/trailing hyphen, and no underscore. A host made
-    // only of digits and dots must be a valid four-octet IPv4 literal; numeric
-    // shorthand such as "1.2.3" or "999.999.999.999" fails closed.
+    // only of decimal or 0x-prefixed hexadecimal labels must be a valid
+    // four-octet decimal IPv4 literal; numeric shorthand, hex literals,
+    // octal/leading-zero octets such as "0x7f.0.0.1", "0177.0.0.1" or
+    // "1.2.3" fail closed.
+    to _smg_is_numeric_or_hex_label(label)
+        if label is "" then
+            give back no
+        end
+        set smg_nhl_bytes to nothing
+        try
+            set smg_nhl_bytes to bytes.from_text(label)
+        catch smg_nhl_problem
+            give back no
+        end
+        if length(smg_nhl_bytes) >= 2 then
+            if smg_nhl_bytes[0] is 48 and (smg_nhl_bytes[1] is 120 or smg_nhl_bytes[1] is 88) then
+                if length(smg_nhl_bytes) < 3 then
+                    give back no
+                end
+                set smg_nhl_i to 2
+                while smg_nhl_i < length(smg_nhl_bytes)
+                    set smg_nhl_b to smg_nhl_bytes[smg_nhl_i]
+                    set smg_nhl_ok to (smg_nhl_b >= 48 and smg_nhl_b <= 57) or (smg_nhl_b >= 65 and smg_nhl_b <= 70) or (smg_nhl_b >= 97 and smg_nhl_b <= 102)
+                    if not smg_nhl_ok then
+                        give back no
+                    end
+                    set smg_nhl_i to smg_nhl_i + 1
+                end
+                give back yes
+            end
+        end
+        for each smg_nhl_byte in smg_nhl_bytes
+            if smg_nhl_byte < 48 or smg_nhl_byte > 57 then
+                give back no
+            end
+        end
+        give back yes
+    end
+
     to _smg_is_valid_host(host)
         if host is "" then
             give back no
@@ -1467,7 +1524,6 @@ module sys_mime_guess
         end
         set smg_vh_label to 0
         set smg_vh_last to 0
-        set smg_vh_numeric_only to yes
         for each smg_vh_byte in smg_vh_bytes
             if smg_vh_byte is 46 then
                 if smg_vh_label is 0 then
@@ -1486,9 +1542,6 @@ module sys_mime_guess
                 if smg_vh_label is 0 and smg_vh_byte is 45 then
                     give back no
                 end
-                if not smg_vh_digit then
-                    set smg_vh_numeric_only to no
-                end
                 set smg_vh_label to smg_vh_label + 1
                 if smg_vh_label > 63 then
                     give back no
@@ -1499,7 +1552,14 @@ module sys_mime_guess
         if smg_vh_label is 0 or smg_vh_last is 45 then
             give back no
         end
-        if smg_vh_numeric_only is yes then
+        set smg_vh_ip_like to yes
+        set smg_vh_parts to text.split(host, ".")
+        for each smg_vh_part in smg_vh_parts
+            if not _smg_is_numeric_or_hex_label(smg_vh_part) then
+                set smg_vh_ip_like to no
+            end
+        end
+        if smg_vh_ip_like is yes then
             if not _smg_is_valid_ipv4_literal(host) then
                 give back no
             end
@@ -1518,6 +1578,12 @@ module sys_mime_guess
             give back no
         end
         if length(smg_vp_bytes) > 5 then
+            give back no
+        end
+        // Port 0 and leading-zero ports ("00", "0443") are a known URL
+        // parser differential (some parsers read them as octal) and fail
+        // closed; only canonical decimal ports 1..65535 are accepted.
+        if smg_vp_bytes[0] is 48 then
             give back no
         end
         set smg_vp_value to 0
@@ -1858,15 +1924,23 @@ module sys_mime_guess
     end
 
     to _smg_guess_row(value)
+        // Path-vs-extension intent is fixed by the raw input before
+        // canonicalization drops leading, current-directory or traversal
+        // separators. Otherwise "dir/../png" would alias bare "png" and a
+        // root-level long name would lose the separator that keeps it in
+        // path mode with path/basename bounds.
+        set smg_gm_has_sep to no
+        if type_of(value) is "text" then
+            set smg_gm_has_sep to text.index_of(value, "/") is not nothing or text.index_of(value, "\\") is not nothing
+        end
         set smg_gm_text to _smg_prepare_path(value)
         if smg_gm_text is nothing then
             give back nothing
         end
-        set smg_gm_has_sep to text.index_of(smg_gm_text, "/") is not nothing or text.index_of(smg_gm_text, "\\") is not nothing
         // A bare name is an extension input, so it uses the same
-        // MAX_EXTENSION_INPUT bound as from_extension. Only values with a
-        // separator get the larger path/basename bounds. This keeps
-        // guess_mime and from_extension in agreement for the same token.
+        // MAX_EXTENSION_INPUT bound as from_extension. Only inputs whose raw
+        // form had a separator get the larger path/basename bounds. This
+        // keeps guess_mime and from_extension in agreement for the same token.
         if not smg_gm_has_sep then
             if _smg_over_byte_limit(smg_gm_text, MAX_EXTENSION_INPUT) then
                 give back nothing
@@ -1876,13 +1950,15 @@ module sys_mime_guess
         if smg_gm_hit is not nothing then
             give back smg_gm_hit
         end
+        // Path-shaped inputs never fall back to bare-extension lookup after
+        // canonicalization removes their separators.
+        if smg_gm_has_sep then
+            give back nothing
+        end
         // A leading-dot bare name is a hidden filename, matching
         // mime_by_path: ".bashrc", ".json", ".html" and compound dotfiles
         // such as ".config.json" all fail closed.
         if starts_with(smg_gm_text, ".") then
-            give back nothing
-        end
-        if smg_gm_has_sep then
             give back nothing
         end
         give back _smg_find_extension_clean(smg_gm_text)
@@ -2114,29 +2190,46 @@ module sys_mime_guess
     end
 
     // Detects an active registered extension in any dot-separated component
-    // of the basename, so multi-extension names such as "shell.php.jpg",
-    // "payload.html.png" or "macro.docm.txt" are never reported passive.
+    // of every path segment, so multi-extension names such as
+    // "shell.php.jpg", "payload.html.png" or "macro.docm.txt" and active
+    // path-info segments such as "dir/file.php/x.png" are never reported
+    // passive.
     to _smg_has_active_component(value)
         set smg_hac_path to _smg_prepare_path(value)
         if smg_hac_path is nothing then
             give back no
         end
-        set smg_hac_name to _smg_basename(smg_hac_path)
+        set smg_hac_segments to text.split(smg_hac_path, "/")
+        set smg_hac_last_i to length(smg_hac_segments) - 1
+        if smg_hac_last_i < 0 then
+            give back no
+        end
+        set smg_hac_name to smg_hac_segments[smg_hac_last_i]
         if smg_hac_name is "" then
             give back no
         end
-        set smg_hac_parts to text.split(smg_hac_name, ".")
-        for each smg_hac_part in smg_hac_parts
-            if smg_hac_part is not "" then
-                if not starts_with(smg_hac_part, ".") then
-                    set smg_hac_hit to _smg_lookup_lower(lowercase(smg_hac_part))
-                    if smg_hac_hit is not nothing then
-                        if mime_classification(smg_hac_hit.mime) is "active" then
-                            give back yes
+        // Hidden dotfiles such as ".secret.html" are blocked even though
+        // their trailing component is active.
+        if starts_with(smg_hac_name, ".") then
+            give back no
+        end
+        set smg_hac_si to 0
+        while smg_hac_si <= smg_hac_last_i
+            set smg_hac_seg to smg_hac_segments[smg_hac_si]
+            set smg_hac_parts to text.split(smg_hac_seg, ".")
+            for each smg_hac_part in smg_hac_parts
+                if smg_hac_part is not "" then
+                    if _smg_is_ascii_token(smg_hac_part) then
+                        set smg_hac_hit to _smg_lookup_lower(lowercase(smg_hac_part))
+                        if smg_hac_hit is not nothing then
+                            if mime_classification(smg_hac_hit.mime) is "active" then
+                                give back yes
+                            end
                         end
                     end
                 end
             end
+            set smg_hac_si to smg_hac_si + 1
         end
         give back no
     end
@@ -2146,9 +2239,70 @@ module sys_mime_guess
     // of collapsing them into a boolean, so callers can apply their own
     // policy. Path semantics run first, so hidden dotfiles such as ".env"
     // are unknown; bare extension tokens and paths are both accepted.
+    // Rejects path spellings whose canonical form would drop or alias
+    // segments: leading separators, empty segments, "." and "..". Used to
+    // keep path-intent inputs such as "./x" or "dir/../x" from being
+    // reinterpreted as bare names when the terminal extension is unknown.
+    to _smg_clean_path_intent(value)
+        if type_of(value) is not "text" then
+            give back no
+        end
+        if value is "" then
+            give back no
+        end
+        // Bound path-intent scanning in UTF-8 bytes before any segment walk.
+        // Bare names use the direct-extension bound; path-shaped inputs use
+        // the path bound, matching _smg_guess_row so oversized inputs cannot
+        // bypass the bounds through the embedded-active fallback.
+        set smg_cpi_has_sep to text.index_of(value, "/") is not nothing or text.index_of(value, "\\") is not nothing
+        if smg_cpi_has_sep then
+            if _smg_over_byte_limit(value, MAX_PATH_INPUT) then
+                give back no
+            end
+        else
+            if _smg_over_byte_limit(value, MAX_EXTENSION_INPUT) then
+                give back no
+            end
+        end
+        if starts_with(value, "/") or starts_with(value, "\\") then
+            give back no
+        end
+        set smg_cpi_total to length(value)
+        set smg_cpi_start to 0
+        set smg_cpi_i to 0
+        while smg_cpi_i <= smg_cpi_total
+            set smg_cpi_is_sep to no
+            if smg_cpi_i is smg_cpi_total then
+                set smg_cpi_is_sep to yes
+            else
+                set smg_cpi_char to text.slice(value, smg_cpi_i, 1)
+                if smg_cpi_char is "/" or smg_cpi_char is "\\" then
+                    set smg_cpi_is_sep to yes
+                end
+            end
+            if smg_cpi_is_sep then
+                set smg_cpi_seg to text.slice(value, smg_cpi_start, smg_cpi_i - smg_cpi_start)
+                if smg_cpi_seg is "" or smg_cpi_seg is "." or smg_cpi_seg is ".." then
+                    give back no
+                end
+                set smg_cpi_start to smg_cpi_i + 1
+            end
+            set smg_cpi_i to smg_cpi_i + 1
+        end
+        give back yes
+    end
+
     to extension_classification(value)
         set smg_ecx_row to _smg_guess_row(value)
         if smg_ecx_row is nothing then
+            // A miss on the terminal extension must not hide an embedded
+            // active component: "shell.php.bogus" and "macro.docm.unknown"
+            // stay active even though their last dot is unregistered.
+            // Hidden dotfiles fail _smg_has_active_component's path guard,
+            // and malformed/traversal path spellings keep reporting unknown.
+            if _smg_clean_path_intent(value) and _smg_has_active_component(value) then
+                give back "active"
+            end
             give back "unknown"
         end
         set smg_ecx_cls to mime_classification(smg_ecx_row.mime)
