@@ -42,16 +42,13 @@ test "hostile fractional scale and exponent values are rejected before text conv
     import sys_macaddr to M
     set tiny to decimal.from_text("0.000000000000000001")
     expect M._sm_decimal_text(tiny) to be nothing
-    set parsed_hostile to no
-    set caught_hostile to no
-    try
-        set hostile to decimal.from_text("0." + "1" + "000000000000000000")
-        set parsed_hostile to yes
-        expect M._sm_decimal_text(hostile) to be nothing
-    catch problem
-        set caught_hostile to yes
-    end
-    expect parsed_hostile or caught_hostile to be yes
+    // Deterministic package-path coverage: use a runtime-accepted decimal and
+    // prove every public path rejects it without relying on a conditional.
+    set hostile to decimal.from_text("0.000000000000000001")
+    expect M._sm_decimal_text(hostile) to be nothing
+    expect M._sm_decimal_is_whole(hostile) to be no
+    expect M.parse_result([hostile, 0, 0, 0, 0, 0]).code to be "invalid_byte"
+    expect M._sm_try_bytes([hostile, 0, 0, 0, 0, 0]) to be nothing
     set fraction_message to ""
     set caught_fraction to no
     try
@@ -190,9 +187,19 @@ test "escape escapes cross-format delimiter bytes and preserves safe text"
     end
 end
 
-test "fail-closed indexing guard and negative-zero normalization are verified"
+test "fail-closed primitive and negative-zero normalization are verified"
     import sys_macaddr to M
-    expect M._sm_fail_guard_raises() to be yes
+    set closed_caught to no
+    set closed_message to ""
+    try
+        set closed_probe to M._sm_fail_closed()
+        set closed_message to "returned:" + to_text(closed_probe)
+    catch error of Runtime problem
+        set closed_caught to yes
+        set closed_message to to_text(problem.message)
+    end
+    expect closed_caught to be yes
+    expect length(closed_message) > 0 to be yes
     set message to ""
     set caught to no
     set probe to nothing

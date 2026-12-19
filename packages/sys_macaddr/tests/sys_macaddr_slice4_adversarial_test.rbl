@@ -14,16 +14,21 @@ test "parse_mac rejects unicode lookalikes and non-text containers with structur
         expect text.contains(message, "sys_macaddr: ") to be yes
         expect text.contains(message, "invalid_") to be yes
     end
-    set message to ""
-    set caught to no
-    try
-        M.parse_mac([0, 26, 43, 60, 77, 94])
-    catch error of Runtime
-        set caught to yes
-        set message to to_text(error.message)
+    expect M.parse_mac([0, 26, 43, 60, 77, 94]) to be "00:1a:2b:3c:4d:5e"
+    expect M.parse_mac([0, 26, 43, 60, 77, 94, 111, 112]) to be "00:1a:2b:3c:4d:5e:6f:70"
+    set non_text to [nothing, yes, 42, {}]
+    for each candidate in non_text
+        set message to ""
+        set caught to no
+        try
+            M.parse_mac(candidate)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error.message)
+        end
+        expect caught to be yes
+        expect text.contains(message, "invalid_type") to be yes
     end
-    expect caught to be yes
-    expect text.contains(message, "invalid_type") to be yes
 end
 
 test "format_mac rejects fractional and huge octets without mutating input"
@@ -50,9 +55,11 @@ test "format_mac rejects fractional and huge octets without mutating input"
     expect M.format_mac([0.0 * (0 - 1), 0, 0, 0, 0, 0]) to be "00:00:00:00:00:00"
 end
 
-test "normalize_mac rejects containers and separator mixtures with explicit codes"
+test "normalize_mac accepts octet lists and rejects non-representation containers with explicit codes"
     import sys_macaddr to M
-    set invalid to [[0, 26, 43, 60, 77, 94], nothing, yes, {}]
+    expect M.normalize_mac([0, 26, 43, 60, 77, 94]) to be "00:1a:2b:3c:4d:5e"
+    expect M.normalize_mac([0, 26, 43, 60, 77, 94, 111, 112]) to be "00:1a:2b:3c:4d:5e:6f:70"
+    set invalid to [nothing, yes, 42, {}]
     for each candidate in invalid
         set message to ""
         set caught to no
@@ -65,6 +72,16 @@ test "normalize_mac rejects containers and separator mixtures with explicit code
         expect caught to be yes
         expect text.contains(message, "invalid_type") to be yes
     end
+    set length_message to ""
+    set length_caught to no
+    try
+        M.normalize_mac([0, 26, 43, 60, 77])
+    catch error of Runtime
+        set length_caught to yes
+        set length_message to to_text(error.message)
+    end
+    expect length_caught to be yes
+    expect text.contains(length_message, "invalid_length") to be yes
     set message to ""
     set caught to no
     try

@@ -15,8 +15,9 @@ test "length boundary accepts 23 characters and rejects 24 in constant time"
     end
     expect caught to be yes
     expect text.contains(message, "sys_macaddr: invalid_length") to be yes
-    expect text.contains(message, "at most 23") to be yes
-    expect text.contains(message, "got 24") to be yes
+    expect text.contains(message, "x20most") to be yes
+    expect text.contains(message, "x2023") to be yes
+    expect text.contains(message, "x2024") to be yes
     expect M.try_parse(over) to be nothing
     set result to M.parse_result(over)
     expect result.ok to be no

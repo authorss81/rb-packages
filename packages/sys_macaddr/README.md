@@ -20,24 +20,29 @@ two-digit octet groups; dot notation is restricted to Cisco four-digit groups.
 
 ### `parse_mac(value)`
 
-Parses a textual MAC/EUI address and returns its canonical lowercase
-colon-separated form. Raises a catchable runtime error for invalid input.
+Parses a textual MAC/EUI address or a list of 6 or 8 octets and returns its
+canonical lowercase colon-separated form. Raises a catchable runtime error for
+invalid input.
 
 ```redblue
 expect M.parse_mac("00:1A:2B:3C:4D:5E") to be "00:1a:2b:3c:4d:5e"
+expect M.parse_mac([0, 26, 43, 60, 77, 94]) to be "00:1a:2b:3c:4d:5e"
 ```
 
 ### `normalize_mac(value)`
 
-Alias for `parse_mac`; returns canonical text.
+Alias for `parse_mac`; returns canonical text. Like `parse_mac`, it accepts
+either textual notation or a list of octets.
 
 ### `try_parse(value)` and `parse_result(value)`
 
 `try_parse` returns canonical text for valid input and `nothing` for invalid
-input. Both accept text or lists of octets. `parse_result` never raises: it
-catches every failure class (`Error`, `Runtime`, `Io`, `Limit`), normalizes
-unexpected failures to `code: "internal_error"`, and returns a structured
-record so malformed input is never conflated with a false or missing value:
+input. Both accept the same text or octet-list representations as every other
+parser, formatter, byte converter, classifier, and equality helper in this
+package. `parse_result` never raises: it catches every failure class (`Error`,
+`Runtime`, `Io`, `Limit`), normalizes unexpected failures to
+`code: "internal_error"`, and returns a structured record so malformed input is
+never conflated with a false or missing value:
 
 - success: `{ok: yes, value: "00:1a:2b:3c:4d:5e", code: nothing, detail: nothing, error: nothing}`
 - failure: `{ok: no, value: nothing, code: "invalid_hex", detail: "...", error: "..."}`
@@ -152,11 +157,16 @@ and `._-+/` remain literal, while every other byte — including space, controls
 backslash, quotes, colons, shell metacharacters, and the cross-format
 delimiters ``% [ ] { } , = | ; ' ` $`` — is escaped as a printable `\xNN`
 sequence and the payload is truncated to a bounded prefix before byte
-allocation. Parsed error records additionally require the `sys_macaddr: `
-prefix at offset zero, accept only known error codes, and sanitize both
-`detail` and `error` fields, so error/detail fields are safe for JSON, line
-logs, CSV, logfmt, and shell-delimited output; consumers should still prefer
-structured JSON fields and avoid raw shell evaluation. Decimal octets are
+allocation. Structured error details are additionally truncated only at whole
+escape-token boundaries, so a bounded detail can never end in a dangling
+backslash or partial `\xNN` token; safe placeholder detail strings are
+delimiter-free. Parsed error records require the `sys_macaddr: ` prefix at
+offset zero, accept only package-known error codes (unknown or injected codes
+normalize to `internal_error`), and sanitize both `detail` and `error` fields.
+Direct failure messages enforce the same known-code allowlist and escape their
+details identically, so error/detail fields are safe for JSON, line logs, CSV,
+logfmt, and shell-delimited output; consumers should still prefer structured
+JSON fields and avoid raw shell evaluation. Decimal octets are
 validated from exact whole-number comparisons rather than a rounded host float,
 so high-precision values such as `255.000000000000000001` are rejected instead
 of silently accepted. Decimal magnitude (`0..255`), tiny nonzero fractions, and
@@ -170,11 +180,12 @@ the length and 38-digit significant caps, so exact whole values with more than
 normalize to integer `0`. Numeric (IEEE-754 double) octets are accepted only
 when the represented double is already an exact whole number; use decimal
 inputs for exact high-precision validation.
-Rejection paths use a guaranteed fail-closed runtime raise (assertion plus an
-always-trapping empty-list index with independent numeric/decimal fallbacks),
-and internal conversion helpers enforce post-condition checks on octet counts,
-octet ranges, and that every canonical octet is lowercase hexadecimal. All
-module-level state is declared `constant`.
+Rejection paths use a guaranteed fail-closed runtime raise (an assertion that
+carries the structured message plus an unconditional runtime division-by-zero
+primitive that traps regardless of assertion support), with no fail-open
+fallback or load-time self-test path. Internal conversion helpers enforce
+post-condition checks on octet counts, octet ranges, and that every canonical
+octet is lowercase hexadecimal. All module-level state is declared `constant`.
 
 ## Verification
 

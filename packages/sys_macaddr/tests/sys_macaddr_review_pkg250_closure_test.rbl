@@ -1,0 +1,191 @@
+test "decimal conversion requires explicit equality and rejects boundary drift"
+    import sys_macaddr to M
+    // Every byte value must round-trip through the ordered comparison proof.
+    set value to 0
+    while value <= 255
+        set d to decimal.from_text(to_text(value))
+        expect M._sm_decimal_integer_text(d) to be to_text(value)
+        expect M._sm_decimal_text(d) to be to_text(value)
+        expect M.format_mac([d, 0, 0, 0, 0, 0]) to be M.format_mac([value, 0, 0, 0, 0, 0])
+        set value to value + 1
+    end
+    // Negative zero is equal to zero and accepted as 0.
+    set neg_zero to decimal.from_text("-0.0")
+    expect M._sm_decimal_text(neg_zero) to be "0"
+    // Values just under or over a binary-search midpoint must never round or
+    // be accepted as the midpoint.
+    set below_128 to decimal.from_text("127.999999999999999999")
+    set above_128 to decimal.from_text("128.000000000000000001")
+    expect M._sm_decimal_integer_text(below_128) to be nothing
+    expect M._sm_decimal_integer_text(above_128) to be nothing
+    expect M._sm_decimal_is_whole(below_128) to be no
+    expect M._sm_decimal_is_whole(above_128) to be no
+    set below_zero to decimal.from_text("-0.000000000000000001")
+    set above_255 to decimal.from_text("255.000000000000000001")
+    expect M._sm_decimal_integer_text(below_zero) to be nothing
+    expect M._sm_decimal_integer_text(above_255) to be nothing
+    set code_below to M.parse_result([below_zero, 0, 0, 0, 0, 0]).code
+    set code_above to M.parse_result([above_255, 0, 0, 0, 0, 0]).code
+    expect code_below to be "out_of_range"
+    expect code_above to be "out_of_range"
+end
+
+test "unordered or NaN decimal is rejected by every package path if constructible"
+    import sys_macaddr to M
+    // Deterministic regression: probe several runtime routes that could
+    // produce an unordered decimal. Whether or not this host can construct
+    // one, the probe itself must not throw and every constructible unordered
+    // value must be rejected fail-closed (never accepted as octet 128).
+    set candidates to []
+    set spellings to ["NaN", "nan", "sNaN", "Infinity", "-Infinity", "1e3", "0x10"]
+    for each spelling in spellings
+        set parsed to nothing
+        try
+            set parsed to decimal.from_text(spelling)
+        catch error of Runtime
+            set parsed to nothing
+        end
+        if parsed is not nothing then
+            set candidates to push(candidates, parsed)
+        end
+    end
+    set probes to []
+    set probes to push(probes, "0/0")
+    set probes to push(probes, "sqrt-1")
+    set zero_decimal to decimal.from_text("0")
+    try
+        set quotient to zero_decimal / zero_decimal
+        set probes to push(probes, "zero_div")
+        set candidates to push(candidates, quotient)
+    catch error of Runtime
+        set probes to push(probes, "zero_div_rejected")
+    end
+    try
+        set root to math.sqrt(-1)
+        set probes to push(probes, "sqrt_accepted")
+        set candidates to push(candidates, root)
+    catch error of Runtime
+        set probes to push(probes, "sqrt_rejected")
+    end
+    for each candidate in candidates
+        expect M._sm_decimal_integer_text(candidate) to be nothing
+        expect M._sm_decimal_text(candidate) to be nothing
+        expect M._sm_decimal_is_whole(candidate) to be no
+        expect M._sm_try_bytes([candidate, 0, 0, 0, 0, 0]) to be nothing
+        expect M.parse_result([candidate, 0, 0, 0, 0, 0]).ok to be no
+        expect M.classify([candidate, 0, 0, 0, 0, 0]) to be nothing
+    end
+    // The package's decimal conversion must always be guarded: even if no
+    // unordered decimal could be built above, non-decimals fail closed.
+    expect M._sm_decimal_integer_text(nothing) to be nothing
+    expect M._sm_decimal_integer_text("128") to be nothing
+    expect M._sm_decimal_integer_text({}) to be nothing
+end
+
+test "non-throwing parser maintains canonical post-condition parity"
+    import sys_macaddr to M
+    set valid to ["00:1a:2b:3c:4d:5e", "00-1A-2B-3C-4D-5E", "001A.2B3C.4D5E", "001a2b3c4d5e", "ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00:00:00", "0123.4567.89ab.cdef", "0123456789ABCDEF"]
+    for each candidate in valid
+        set result to M._sm_text_validate(candidate, "MAC address")
+        expect result.ok to be yes
+        expect result.value to be M.parse_mac(candidate)
+        expect length(result.value) is 17 or length(result.value) is 23 to be yes
+        expect result.value to be text.lowercase(result.value)
+    end
+    set malformed to ["", "zz:zz:zz:zz:zz:zz", "00:1a:2b:3c:4d", "00:1a:2b:3c:4d:5e:6f", "00:1a-2b:3c:4d:5e", "00::1a:2b:3c:4d:5e", " 00:1a:2b:3c:4d:5e", "00:1a:2b:3c:4d:5e "]
+    for each candidate in malformed
+        set result to M._sm_text_validate(candidate, "MAC address")
+        expect result.ok to be no
+        expect result.value to be nothing
+        expect is_text(result.code) to be yes
+        expect is_text(result.detail) to be yes
+    end
+end
+
+test "constant-time octet comparator is branchless on prevalidated octets and rejects bad shapes"
+    import sys_macaddr to M
+    set base48 to [0, 26, 43, 60, 77, 94]
+    set base64 to [0, 26, 43, 60, 77, 94, 111, 112]
+    expect M.equal_octets_constant_time(base48, base48) to be yes
+    expect M.equal_octets_constant_time(base64, base64) to be yes
+    set position to 0
+    while position < 6
+        set changed to []
+        set index to 0
+        while index < 6
+            if index is position then
+                set changed to push(changed, (base48[index] + 1) % 256)
+            else
+                set changed to push(changed, base48[index])
+            end
+            set index to index + 1
+        end
+        expect M.equal_octets_constant_time(base48, changed) to be no
+        expect M.equal_octets_constant_time(changed, base48) to be no
+        set position to position + 1
+    end
+    set position to 0
+    while position < 8
+        set changed to []
+        set index to 0
+        while index < 8
+            if index is position then
+                set changed to push(changed, (base64[index] + 1) % 256)
+            else
+                set changed to push(changed, base64[index])
+            end
+            set index to index + 1
+        end
+        expect M.equal_octets_constant_time(base64, changed) to be no
+        expect M.equal_octets_constant_time(changed, base64) to be no
+        set position to position + 1
+    end
+    expect M.equal_octets_constant_time(base48, base64) to be no
+    expect M.equal_octets_constant_time(base64, base48) to be no
+    expect M.equal_octets_constant_time(base48, [0, 26, 43, 60, 77, 95]) to be no
+    // Non-list, wrong-width, and malformed element inputs fail closed.
+    expect M.equal_octets_constant_time("00:1a:2b:3c:4d:5e", base48) to be no
+    expect M.equal_octets_constant_time(base48, "00:1a:2b:3c:4d:5e") to be no
+    expect M.equal_octets_constant_time([0, 1, 2, 3, 4], [0, 1, 2, 3, 4]) to be no
+    expect M.equal_octets_constant_time([0, 1, 2, 3, 4, 5, 6, 7, 8], [0, 1, 2, 3, 4, 5, 6, 7, 8]) to be no
+    expect M.equal_octets_constant_time(nothing, base48) to be no
+    expect M.equal_octets_constant_time([0, 1, 2, 3, 4, {}], base48) to be no
+    // Text wrapper still delegates after parsing the canonical forms.
+    expect M.equal_constant_time("00:1a:2b:3c:4d:5e", base48) to be yes
+    expect M.equal_constant_time("00:1a:2b:3c:4d:5e", [0, 26, 43, 60, 77, 95]) to be no
+    expect M.equal_constant_time({}, base48) to be no
+end
+
+test "oversized direct-call labels are bounded before concatenation"
+    import sys_macaddr to M
+    set huge_parts to []
+    set index to 0
+    while index < 2000
+        set huge_parts to push(huge_parts, "A")
+        set index to index + 1
+    end
+    set huge_label to text.join(huge_parts, "")
+    set too_long to "00:1a:2b:3c:4d:5e:6f:70:80"
+    set result to M._sm_text_validate(too_long, huge_label)
+    expect result.ok to be no
+    expect result.code to be "invalid_length"
+    expect text.contains(result.detail, "must") to be yes
+    expect text.contains(result.detail, "got") to be yes
+    expect text.contains(result.detail, "AAAA") to be no
+    expect length(result.detail) < 200 to be yes
+    set bytes_result to M._sm_bytes_validate([], huge_label)
+    expect bytes_result.ok to be no
+    expect bytes_result.code to be "invalid_length"
+    expect length(bytes_result.detail) < 200 to be yes
+    set typed_result to M._sm_text_validate(123, huge_label)
+    expect typed_result.ok to be no
+    expect typed_result.code to be "invalid_type"
+    expect length(typed_result.detail) < 200 to be yes
+    // Hostile non-safe label characters are replaced before concatenation.
+    set hostile_label to "MAC;address" + huge_label
+    set hostile_result to M._sm_text_validate(too_long, hostile_label)
+    expect hostile_result.ok to be no
+    expect length(hostile_result.detail) < 200 to be yes
+    expect text.slice(hostile_result.detail, 0, 5) to be "value"
+    expect text.contains(hostile_result.detail, "MAC") to be no
+end

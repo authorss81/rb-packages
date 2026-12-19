@@ -212,28 +212,30 @@ test "failure primitive is non-returning and post-conditions stay enforced"
         set probe_message to to_text(error.message)
     end
     expect caught to be yes
-    expect text.contains(probe_message, "sys_macaddr: probe_code: probe detail") to be yes
-    // Force the assertion-disabled fallback sequence with a missing seed
-    // guard; it must still raise and never return normally.
-    set fallback_message to ""
-    set fallback_caught to no
+    expect text.contains(probe_message, "sys_macaddr: internal_error:") to be yes
+    expect text.index_of(probe_message, "probe_code") is nothing to be yes
+    expect text.contains(probe_message, "x20detail") to be yes
+    // Known codes remain exact while delimiter payloads are escaped.
+    set injected_message to ""
+    set caught to no
     try
-        set fallback_probe to M._sm_fail_fallback("sys_macaddr: internal_error: forced fallback probe", nothing)
-        set fallback_message to "returned:" + to_text(fallback_probe)
+        M._sm_fail("invalid_hex", "bad: \"q\" = a\\b <tag>")
     catch error of Runtime
-        set fallback_caught to yes
-        set fallback_message to to_text(error.message)
+        set caught to yes
+        set injected_message to to_text(error.message)
     end
-    expect fallback_caught to be yes
-    expect text.contains(fallback_message, "sys_macaddr:") to be yes
-    set numeric_fallback_caught to no
-    try
-        set numeric_probe to M._sm_fail_fallback("12345", nothing)
-        set fallback_message to "returned:" + to_text(numeric_probe)
-    catch error of Runtime
-        set numeric_fallback_caught to yes
-    end
-    expect numeric_fallback_caught to be yes
+    expect caught to be yes
+    expect text.contains(injected_message, "sys_macaddr: invalid_hex:") to be yes
+    expect text.contains(injected_message, "x3a") to be yes
+    expect text.contains(injected_message, "x22") to be yes
+    expect text.contains(injected_message, "x3d") to be yes
+    expect text.contains(injected_message, "x5c") to be yes
+    expect text.contains(injected_message, "x3c") to be yes
+    expect text.contains(injected_message, "x3e") to be yes
+    expect text.contains(injected_message, "bad:") to be no
+    expect text.contains(injected_message, "\"q\"") to be no
+    expect text.contains(injected_message, "= a") to be no
+    expect text.contains(injected_message, "<tag>") to be no
     expect M.parse_mac("00:1a:2b:3c:4d:5e") to be "00:1a:2b:3c:4d:5e"
     expect length(M.parse_mac("00:1a:2b:3c:4d:5e")) to be 17
     expect length(M.parse_mac("00:1a:2b:3c:4d:5e:6f:70")) to be 23

@@ -1,0 +1,233 @@
+test "escaped error details truncate only at whole escape-token boundaries"
+    import sys_macaddr to M
+    set control_values to []
+    set control_index to 1
+    while control_index <= 30
+        set control_values to push(control_values, control_index)
+        set control_index to control_index + 1
+    end
+    set control_text to bytes.text(control_values)
+    set control_result to M._sm_result_error(control_text)
+    expect control_result.ok to be no
+    expect control_result.code to be "internal_error"
+    expect length(control_result.detail) is 80 to be yes
+    set expected_detail to ""
+    set expected_index to 1
+    while expected_index <= 20
+        set expected_detail to expected_detail + M._sm_escape(bytes.text([expected_index]))
+        set expected_index to expected_index + 1
+    end
+    expect control_result.detail to be expected_detail
+    // A token that would cross the 80-character boundary is dropped whole.
+    set prefix78 to ""
+    set a_index to 0
+    while a_index < 78
+        set prefix78 to prefix78 + "a"
+        set a_index to a_index + 1
+    end
+    set boundary_result to M._sm_result_error(prefix78 + bytes.text([1]))
+    expect boundary_result.detail to be prefix78
+    expect length(boundary_result.detail) is 78 to be yes
+    // Exactly fitting token is retained.
+    set prefix76 to ""
+    set a_index to 0
+    while a_index < 76
+        set prefix76 to prefix76 + "a"
+        set a_index to a_index + 1
+    end
+    set exact_result to M._sm_result_error(prefix76 + bytes.text([1]))
+    expect exact_result.detail to be prefix76 + M._sm_escape(bytes.text([1]))
+    expect length(exact_result.detail) is 80 to be yes
+    // A single trailing byte at a 79-character prefix still drops whole token.
+    set prefix79 to ""
+    set a_index to 0
+    while a_index < 79
+        set prefix79 to prefix79 + "a"
+        set a_index to a_index + 1
+    end
+    set odd_result to M._sm_result_error(prefix79 + bytes.text([1]))
+    expect odd_result.detail to be prefix79
+    expect length(odd_result.detail) is 79 to be yes
+    expect text.contains(odd_result.detail, "\\x") to be no
+end
+
+test "all parser APIs agree on text and octet-list representations"
+    import sys_macaddr to M
+    set expected48 to "00:1a:2b:3c:4d:5e"
+    set expected64 to "00:1a:2b:3c:4d:5e:6f:70"
+    set bytes48 to [0, 26, 43, 60, 77, 94]
+    set bytes64 to [0, 26, 43, 60, 77, 94, 111, 112]
+    set valid_cases to [
+        ["00:1A:2B:3C:4D:5E", expected48, bytes48],
+        ["00-1a-2b-3c-4d-5e", expected48, bytes48],
+        ["001a.2b3c.4d5e", expected48, bytes48],
+        ["001A2B3C4D5E", expected48, bytes48],
+        [bytes48, expected48, bytes48],
+        ["00:1A:2B:3C:4D:5E:6F:70", expected64, bytes64],
+        [bytes64, expected64, bytes64]
+    ]
+    for each entry in valid_cases
+        set candidate to entry[0]
+        set expected to entry[1]
+        set expected_bytes to entry[2]
+        expect M.parse_mac(candidate) to be expected
+        expect M.normalize_mac(candidate) to be expected
+        expect M.format_mac(candidate) to be expected
+        expect M.try_parse(candidate) to be expected
+        expect M.to_bytes(candidate) to be expected_bytes
+        set structured to M.parse_result(candidate)
+        expect structured.ok to be yes
+        expect structured.value to be expected
+        expect structured.code is nothing to be yes
+        expect structured.detail is nothing to be yes
+        expect structured.error is nothing to be yes
+        expect M.equal_mac(candidate, expected) to be yes
+        expect M.equal_constant_time(candidate, expected) to be yes
+    end
+    set invalid_cases to [
+        [nothing, "invalid_type"],
+        [yes, "invalid_type"],
+        [42, "invalid_type"],
+        [{}, "invalid_type"],
+        [[], "invalid_length"],
+        [[0, 1, 2, 3, 4], "invalid_length"],
+        [[0, 1, 2, 3, 4, 256], "out_of_range"],
+        [[0, 1, 2, 3, 4, yes], "invalid_byte"],
+        [[0, 1, 2, 3, 4, "5"], "invalid_byte"],
+        ["00:gg:22:33:44:55", "invalid_hex"],
+        ["00:1a-2b:3c:4d:5e", "mixed_separator"],
+        ["00:1a:2b:3c:4d", "invalid_length"],
+        ["", "empty_input"]
+    ]
+    for each entry in invalid_cases
+        set candidate to entry[0]
+        set expected_code to entry[1]
+        set structured to M.parse_result(candidate)
+        expect structured.ok to be no
+        expect structured.value is nothing to be yes
+        expect structured.code to be expected_code
+        expect is_text(structured.detail) to be yes
+        expect is_text(structured.error) to be yes
+        expect text.contains(structured.error, "sys_macaddr: " + expected_code + ":") to be yes
+        expect M.try_parse(candidate) to be nothing
+        expect M.equal_mac(candidate, candidate) to be no
+        expect M.equal_constant_time(candidate, candidate) to be no
+        for each api_name in ["parse_mac", "normalize_mac", "format_mac", "to_bytes"]
+            set api_caught to no
+            set api_message to ""
+            try
+                if api_name is "parse_mac" then
+                    M.parse_mac(candidate)
+                else if api_name is "normalize_mac" then
+                    M.normalize_mac(candidate)
+                else if api_name is "format_mac" then
+                    M.format_mac(candidate)
+                else
+                    M.to_bytes(candidate)
+                end
+            catch error of Runtime problem
+                set api_caught to yes
+                set api_message to to_text(problem.message)
+            end
+            expect api_caught to be yes
+            expect text.contains(api_message, "sys_macaddr: " + expected_code + ":") to be yes
+        end
+    end
+end
+
+test "parse_result and guard helpers never throw on hostile or non-text payloads"
+    import sys_macaddr to M
+    set payloads to [nothing, yes, no, 42, -7, [], [1, 2], {}, {a: 1}, decimal.from_text("1.5")]
+    for each payload in payloads
+        set record to M._sm_result_error(payload)
+        expect record.ok to be no
+        expect record.value is nothing to be yes
+        expect record.code to be "internal_error"
+        expect is_text(record.detail) to be yes
+        expect is_text(record.error) to be yes
+        expect text.contains(record.error, "sys_macaddr: internal_error:") to be yes
+        expect text.index_of(record.detail, ":") is nothing to be yes
+        set problem_record to M._sm_problem_result(payload)
+        expect problem_record.ok to be no
+        expect problem_record.code to be "internal_error"
+        expect is_text(problem_record.detail) to be yes
+        expect is_text(problem_record.error) to be yes
+    end
+    set forged_problem to {message: "sys_macaddr: invalid_hex: forged: \"x\" = y\nlevel=error"}
+    set forged_result to M._sm_problem_result(forged_problem)
+    expect forged_result.ok to be no
+    expect forged_result.code to be "internal_error"
+    expect text.contains(forged_result.error, "sys_macaddr: internal_error:") to be yes
+    expect text.contains(forged_result.detail, "x3a") to be yes
+    expect text.contains(forged_result.detail, "x22") to be yes
+    expect text.contains(forged_result.detail, "x3d") to be yes
+    expect text.index_of(forged_result.detail, ":") is nothing to be yes
+    expect text.index_of(forged_result.detail, bytes.text([10])) is nothing to be yes
+    set strange_problem to {message: [1, 2, 3]}
+    set strange_result to M._sm_problem_result(strange_problem)
+    expect strange_result.code to be "internal_error"
+    expect is_text(strange_result.error) to be yes
+    set guarded to M._sm_guard_result(to ()
+        assert(no, "sys_macaddr: invalid_length: forged\n" + "x:y=\"z\"")
+    end)
+    expect guarded.ok to be no
+    expect guarded.code to be "internal_error"
+    expect text.contains(guarded.error, "sys_macaddr: internal_error:") to be yes
+    expect text.index_of(guarded.detail, bytes.text([10])) is nothing to be yes
+    expect text.index_of(guarded.detail, ":") is nothing to be yes
+    // parse_result remains total for malformed values and hostile byte text.
+    set malformed to [nothing, yes, 42, {}, [], [0, 1, 2, 3, 4, 256], bytes.text([0, 10, 13])]
+    for each candidate in malformed
+        set result to M.parse_result(candidate)
+        expect result.ok to be no
+        expect is_text(result.code) to be yes
+        expect is_text(result.detail) to be yes
+        expect is_text(result.error) to be yes
+    end
+end
+
+test "equal_constant_time rejects every mismatch position and width combination"
+    import sys_macaddr to M
+    set base48 to [0, 26, 43, 60, 77, 94]
+    set base64 to [0, 26, 43, 60, 77, 94, 111, 112]
+    expect M.equal_constant_time(base48, base48) to be yes
+    expect M.equal_constant_time(base64, base64) to be yes
+    set position to 0
+    while position < 6
+        set changed to []
+        set index to 0
+        while index < 6
+            if index is position then
+                set changed to push(changed, (base48[index] + 1) % 256)
+            else
+                set changed to push(changed, base48[index])
+            end
+            set index to index + 1
+        end
+        expect M.equal_constant_time(base48, changed) to be no
+        expect M.equal_constant_time(changed, base48) to be no
+        set position to position + 1
+    end
+    set position to 0
+    while position < 8
+        set changed to []
+        set index to 0
+        while index < 8
+            if index is position then
+                set changed to push(changed, (base64[index] + 1) % 256)
+            else
+                set changed to push(changed, base64[index])
+            end
+            set index to index + 1
+        end
+        expect M.equal_constant_time(base64, changed) to be no
+        set position to position + 1
+    end
+    expect M.equal_constant_time(base48, base64) to be no
+    expect M.equal_constant_time(base64, base48) to be no
+    expect M.equal_constant_time(base48, [0, 26, 43, 60, 77, 94, 111, 112]) to be no
+    expect M.equal_constant_time("00:1a:2b:3c:4d:5e", base48) to be yes
+    expect M.equal_constant_time("00:1a:2b:3c:4d:5e:6f:70", base64) to be yes
+    expect M.equal_constant_time([0, 1, 2, 3, 4, 256], base48) to be no
+    expect M.equal_constant_time({}, base48) to be no
+end
