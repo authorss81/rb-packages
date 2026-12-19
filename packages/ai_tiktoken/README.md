@@ -108,7 +108,13 @@ Options:
   including list-of-pairs and list-of-record shapes.
 
 Options must be a record (or, for convenience, a pattern string). Other values
-raise a catchable error instead of being silently ignored.
+raise a catchable error instead of being silently ignored. Option keys are
+validated per entry point: `pattern` / `split_pattern` / `token_pattern` are
+accepted by `split_pattern`, `encode_bpe`, and `count_tokens`; `split` /
+`pre_tokenize` by `encode_bpe` and `count_tokens`; `mode` / `by` by
+`split_pattern`; and `decode_bpe` accepts only `byte_level` / `bytes`. Text and
+token-text inputs are bounded by both a 1,000,000 code point limit and a
+4,000,000 byte UTF-8 budget.
 
 ```redblue
 set vocab to {a: 0, b: 1, c: 2, ab: 3}
@@ -155,11 +161,19 @@ are easy to get wrong:
 - Pattern lists in `encode_bpe` options, with entries validated as text.
 - Malformed options, mode names, patterns, numeric ids, merge ranks, and merge
   key shapes raise catchable errors instead of being ignored.
-- Vocabulary token text may contain spaces, tabs, NULs, or be empty; duplicate
-  ids keep the last mapping.
-- Merge pair records accept space, tab, or NUL separators between the two
-  tokens. A key with more than two components is refused instead of silently
-  truncating it.
+- Vocabulary token text may contain spaces, tabs, NULs, or be empty.
+- Duplicate vocabulary ids or duplicate token texts are rejected with a
+  catchable error across list, pair, and record vocabulary shapes; ambiguous
+  vocabularies are never silently collapsed with last-wins semantics.
+- Duplicate merge ranks in record-shaped merge tables are rejected. Each heap
+  entry also carries its pair key so a stale entry cannot merge a different
+  pair that happens to share a rank.
+- Record-form merge keys and text merge entries split on one separator kind
+  (NUL, tab, or space) into exactly two tokens; ambiguous mixed separators and
+  keys with more than two components are refused. Text keys cannot express
+  tokens that themselves contain the separator, so whitespace-bearing tokens
+  such as `"a "` must use explicit pair entries (`["a ", "b"]`) or record
+  fields (`{first: "a ", second: "b"}`) rather than `"a  b"`-style text keys.
 - Pair keys are length-prefixed, so tokens that themselves contain NUL bytes
   cannot collide with a different token pair.
 - Byte-level detection recognizes a complete 256-token alphabet in list, pair,
@@ -173,7 +187,8 @@ are easy to get wrong:
 - Text-valued options are accepted only by `encode_bpe`; `split_pattern`,
   `decode_bpe`, and `count_tokens` require a record or `nothing`.
 - Invalid, overlong, surrogate, out-of-range, and truncated UTF-8 byte
-  sequences decode to `U+FFFD` without raising.
+  sequences decode to `U+FFFD` using maximal-subpart replacement without
+  dropping bytes.
 - Stress tests cover long text round trips, large invalid-byte runs, and
   iterative merge chains of 2,000 merges without quadratic map copies.
 - `split_pattern`, `encode_bpe`, and text input to `count_tokens` validate
@@ -192,19 +207,50 @@ are easy to get wrong:
   CRLF, vertical tab, form feed, NEL, NBSP, ogham space, en/em and other
   typographic spaces, line/paragraph separators, narrow and medium no-break
   spaces, ideographic space), so longer quantifiers such as `\s{5,}`,
-  `\u202f{2,}`, and `\u3000{3,}` also work.
+  `\u202f{2,}`, and `\u3000{3,}` also work. Probe runs are built with a
+  doubling repeat helper and capped at 4,096 characters so large quantifier
+  probes stay bounded.
+- Pattern lists are capped at 64 entries and at 1,024 characters after
+  joining wrapped alternatives.
 - When an option record supplies several aliases, `split` wins over
   `pre_tokenize`, `byte_level` wins over `bytes`, and `pattern` wins over
   `split_pattern` and then `token_pattern`.
 - Tokens that contain NUL bytes can be merged safely because pair keys are
   length-prefixed; numeric-key records and list-of-record vocabularies round
   trip through encode and decode.
+- Custom regular-expression matches enforce a 100,000-character per-match
+  budget, token/zero-width/step caps, and linear marked-text streaming over the
+  input cap, so dense and sparse matches up to 1,000,000 characters stay fast
+  without cumulative substring rescans. Split-mode result arrays are pre-capped
+  for both default and custom patterns before materializing more than 250,000
+  entries. Catastrophic nested/alternating quantifier shapes, sequential
+  overlapping quantifiers such as `a*a*a*b`, ambiguous unquantified alternation
+  (including concatenated groups such as `(a|aa)(a|aa)`), misplaced anchors,
+  backreferences, and lookarounds are rejected. The built-in GPT-2 path remains
+  a linear scan.
+- Text-form merge keys are capped at 200,001 characters before splitting, so
+  separator floods cannot allocate unbounded part lists. Numeric ids are capped
+  at 16 decimal digits before host conversion, internal misses avoid full key
+  list scans, and lossy decoding bounds both input bytes and output characters.
+- Vocabulary tables are capped at 250,000 entries, merge tables at 250,000
+  entries, merge temporaries enforce hard push/step budgets, and token pieces
+  enforce a 100,000-symbol budget (`MAX_PIECE_SYMBOLS`) so huge single-piece
+  `{split: no}` inputs fail early.
+- Validation failures abort through one `_tk_fail` helper and are catchable
+  Redblue runtime errors with deterministic `ai_tiktoken:` message prefixes;
+  messages never echo caller token text. Decode and count validate text tokens
+  and the aggregate token-text byte budget.
+- Anchors (`^` and `\A`) match only at the absolute input start; `$`, `\z`,
+  and `\Z` are only accepted at the end of a pattern. Reference whitespace-carry
+  vectors cover CRLF runs, NBSP, and every Unicode whitespace family, and
+  whitespace classification avoids a `\z`-dependent whole-string regex.
 
 ## Error behavior
 
 Passing a non-text value where text is required, an invalid vocabulary or merge
 shape, an unknown token id, or a token that is missing from the vocabulary
-raises a catchable Redblue runtime error. Use `try`/`catch` when input is
+raises a catchable Redblue runtime error with an `ai_tiktoken:` message prefix.
+Error messages do not include token text. Use `try`/`catch` when input is
 untrusted.
 
 ```redblue
@@ -222,23 +268,12 @@ expect caught to be yes
 Run the package tests from this directory:
 
 ```sh
-rb test tests/ai_tiktoken_test.rb
-rb test tests/ai_tiktoken_test.rbl
-rb test tests/ai_tiktoken_slice3_hardening_test.rbl
-rb test tests/ai_tiktoken_slice3_edgecases_test.rbl
-rb test tests/ai_tiktoken_slice3_stress_test.rbl
-rb test tests/ai_tiktoken_slice3_spec_test.rbl
-rb test tests/ai_tiktoken_slice3_contract_test.rbl
-rb test tests/ai_tiktoken_slice3_extra_test.rbl
-rb test tests/ai_tiktoken_slice3_bpe_algorithm_test.rbl
-rb test tests/ai_tiktoken_slice3_edges_extra_test.rbl
-rb test tests/ai_tiktoken_slice3_final_edge_test.rbl
-rb test tests/ai_tiktoken_slice3_requeue_test.rbl
-rb test tests/ai_tiktoken_slice3_requeue_extra_test.rbl
-rb test tests/ai_tiktoken_slice3_requeue_hardening_test.rbl
+for f in tests/*.rbl; do rb test "$f" || exit 1; done
 ```
 
-The suite includes the original `.rb` contract tests plus canonical `.rbl`
-pre-tokenization, hardening, stress, edge-case, spec-compliance, extended
-contract, invalid-input, BPE-algorithm, final gap-coverage, and requeue tests
-(129 tests total).
+The suite includes 170 canonical `.rbl` tests across 25 files: the
+pre-tokenization contract, hardening, stress, edge-case, spec-compliance,
+extended contract, invalid-input, BPE-algorithm, final gap-coverage, requeue,
+adversarial, review-hardening, and review-followup harness tests. The dead
+duplicate `tests/ai_tiktoken_test.rb` file was removed because it was not
+executed by `rb test` and duplicated the `.rbl` suite.

@@ -112,7 +112,7 @@ test "split_pattern rejects text where an options record is required"
     expect T.split_pattern("abc", "b") to be ["a", "c"]
 end
 
-test "byte-level detection tolerates reordered and duplicate sentinels"
+test "byte-level detection tolerates reordered sentinels and rejects duplicates"
     import ai_tiktoken to T
     set sentinels to []
     set b to 0
@@ -120,12 +120,17 @@ test "byte-level detection tolerates reordered and duplicate sentinels"
         append("sentinels", T.decode_bpe([b], nothing, {byte_level: no}))
         set b to b + 1
     end
+    set duplicate_rejected to no
     set extra to sentinels
     append("extra", sentinels[0])
     append("extra", sentinels[255])
-    expect T._tk_looks_byte_level(extra) to be yes
+    try
+        T.decode_bpe([sentinels[0]], extra)
+    catch problem
+        set duplicate_rejected to yes
+    end
+    expect duplicate_rejected to be yes
     set reordered to reverse(sentinels)
-    expect T._tk_looks_byte_level(reordered) to be yes
     expect T.decode_bpe([0], reordered) to be "\uFFFD"
     expect T.decode_bpe([255], reordered) to be "\u0000"
 end

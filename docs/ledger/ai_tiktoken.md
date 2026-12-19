@@ -5,9 +5,10 @@ Concept: `ai_ai_tiktoken`
 
 Scope: harden the existing pure-Redblue BPE tokenizer with edge-case and
 failure-path validation, spec-compliance coverage, and bounded stress tests.
-All existing public functions, signatures, manifests, the original 35-test
-suite, and README contracts are preserved. No C/Rust FFI, host process,
-placeholder, or TODO was introduced.
+All existing public functions, signatures, manifests, and README contracts are
+preserved; the dead duplicate `tests/ai_tiktoken_test.rb` was removed after its
+unique coverage moved into the canonical `.rbl` suite. No C/Rust FFI, host
+process, placeholder, or TODO was introduced.
 
 ## Public API (unchanged)
 
@@ -93,9 +94,8 @@ Unicode-vs-ECMAScript semantics, not tokenizer defects.
 
 ## Tests
 
-Existing `tests/ai_tiktoken_test.rb` remains unchanged and passes 35/35.
-
-Added canonical `.rbl` suites:
+Added canonical `.rbl` suites (the dead duplicate `tests/ai_tiktoken_test.rb`
+was later removed in the review follow-up):
 
 - `tests/ai_tiktoken_test.rbl` (10 tests) — reference-checked pre-tokenization
   cases for contractions, all Unicode whitespace families, combining marks, NUL,
@@ -150,7 +150,7 @@ Added canonical `.rbl` suites:
   validation in `encode_bpe` and `count_tokens`, scalar-vocabulary rejection on
   empty decode lists, whole-number float token ids, and empty-list validation.
 
-- `tests/ai_tiktoken_slice3_requeue_extra_test.rbl` (4 tests) — options-only
+- `tests/ai_tiktoken_slice3_requeue_extra_test.rbl` (5 tests) — options-only
   `split_pattern` records, explicit-pattern precedence over malformed option
   patterns, higher-priority alias precedence with ignored malformed aliases,
   alternate merge-record field names (`left`/`right`, `prefix`/`suffix`,
@@ -158,7 +158,95 @@ Added canonical `.rbl` suites:
   reverse-oriented text-id vocabularies, and fresh failure paths for all four
   public entry points.
 
-Total: 124 tests across the original and new suites.
+- `tests/ai_tiktoken_slice3_requeue2_test.rbl` (4 tests) — leading anchor
+  enforcement and rejection of interior anchors, backreferences, and lookahead
+  in `split_pattern`; duplicate merge pairs from mixed list/text forms and
+  rejection of conflicting separator keys or ambiguous merge text in
+  `encode_bpe`; mixed numeric-id/byte-sentinel and empty-token decoding plus
+  boolean and astral-character rejection in `decode_bpe`; and empty-token list
+  counting with boolean and malformed-merge rejection in `count_tokens`.
+
+In `_tk_merge_ranks` list handling, duplicate merge pairs are now ignored
+instead of raising, preserving the first (lowest) rank, while record-form merge
+specifications that normalize to the same pair still raise.
+
+Total after this slice: 141 `.rbl` tests across 21 files. Later review passes
+below add further `.rbl` suites; the final count is 170 `.rbl` tests across 25
+files with no duplicate `.rb` test file.
+
+## Review hardening pass
+
+- `_tk_fail` now raises through a single helper with deterministic
+  `ai_tiktoken:` message prefixes instead of abusing missing-field lookup.
+- Replaced the `\z`-dependent whole-string whitespace test with an ASCII byte
+  fast path plus a bounded regex check for non-ASCII whitespace.
+- Removed caller token text from error messages in encode, decode, and count
+  paths; duplicate-key errors also no longer echo the key.
+- Regex safety now rejects sequential overlapping quantifiers such as
+  `a*a*a*b` in addition to nested/alternating shapes. Custom match scanning
+  uses a linear marked-text streaming parser with per-match, token, zero-width,
+  and step budgets rather than a cumulative substring-scan budget.
+- Whitespace pattern probes use a doubling repeat helper and clamp quantifier
+  probes to 4,096 characters, avoiding quadratic probe construction.
+- Pattern lists are capped at 64 entries and at the 1,024-character joined
+  limit, with entries validated while joining.
+- Lowered `MAX_PIECE_SYMBOLS` to 100,000 and tightened merge heap push/step
+  budgets so oversized single-piece `{split: no}` inputs fail early.
+- Precomputed byte sentinel maps/lists and reused them across byte-level
+  detection, piece symbol construction, decode, and count validation.
+- Decode and count now validate scalar text tokens and the aggregate token-text
+  byte budget; lossy UTF-8 maximal-subpart behavior is covered by explicit
+  no-byte-dropping vectors.
+- Duplicate vocabulary ids/tokens are documented as accepted last-wins
+  ambiguity (`decode_bpe(encode_bpe(x))` is not invertible for such vocabularies).
+- Added `tests/ai_tiktoken_slice3_adversarial_fix_test.rbl` (8 tests) asserting
+  named error identity/content for sequential-quantifier rejection, large
+  whitespace probes, single-piece symbol budgets, pattern-list limits,
+  linear dense/sparse custom scans, sanitized error messages, lossy UTF-8
+  vectors, decode/count text-token validation, and documented duplicate-vocab
+  ambiguity.
+
+## Adversarial review follow-up (pkg-ai-167 review.1)
+
+- Fixed all four missing label arguments on `_tk_chars`/`_tk_gpt2_matches`
+  calls so token-budget overflows raise deterministic `ai_tiktoken:` errors;
+  added catch-and-assert-message tests for default and empty-pattern token
+  budgets.
+- Replaced the O(n²) substring-scanning custom matcher with a sentinel-marked
+  `regex.replace` plus chunked streaming state machine. Dense 10k matches,
+  sparse 200k inputs, 1M-character inputs, and matches straddling the 32k scan
+  chunk boundary now succeed in linear time while retaining pattern validation,
+  100,000-character per-match limits, token/zero-width/step caps, and ReDoS
+  rejection.
+- Pre-capped default and custom split-mode match counts before `regex.split`,
+  so oversized result arrays fail before materialization at the 1M input cap.
+- Unified ASCII, non-ASCII, and whole-string whitespace classification through
+  the canonical `WHITESPACE_CHARS` predicate; added mixed U+001C/U+0085/U+00A0
+  tests.
+- Documented record-form merge-key separator semantics and the need to use
+  explicit pair or field entries for whitespace-bearing tokens; added tests.
+- Removed the dead duplicate `tests/ai_tiktoken_test.rb` and updated README
+  test lists and counts.
+- Narrowed `export all` to the four public entry points and added an
+  internals-not-exported test.
+- Added `tests/ai_tiktoken_slice3_review_followup_test.rbl` (6 tests) covering
+  the follow-up items above.
+
+Final gap coverage (post-review requeue):
+
+- `tests/ai_tiktoken_slice3_final_gap_test.rbl` (4 tests) — end-anchored
+  custom patterns accepted at the end of a pattern while interior and
+  quantifier-adjacent anchors still fail closed (`a$b`, `$a`, `a+$`, `a*$`,
+  `a?$`, `a{2}$`), escaped literal dollars, leading-zero numeric-string
+  vocabulary ids normalized consistently across encode/decode with duplicate
+  normalized ids rejected, non-alphabet byte-level token rejection (`€`), and
+  end-anchor/malformed-list validation in `count_tokens`.
+- `_tk_pattern_risk` now accepts a trailing `$` end anchor except directly
+  after a quantifier, matching the documented end-anchor support without
+  weakening the fail-closed risky-suffix policy.
+
+Final test count: 170 `.rbl` tests across 25 files, all passing under
+`ops-core/verify.sh ai_tiktoken`.
 
 ## Known limitation
 

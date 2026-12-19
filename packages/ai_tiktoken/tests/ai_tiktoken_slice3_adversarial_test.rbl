@@ -167,13 +167,26 @@ test "unknown option keys raise across every public entry point"
     expect T.encode_bpe("hi") to be [104, 105]
 end
 
-test "duplicate token ids encode deterministically and decode last wins"
+test "duplicate token ids are rejected instead of silently shadowing ids"
     import ai_tiktoken to T
     set vocab to [{token: "a", id: 0}, {token: "b", id: 0}, {token: "c", id: 1}]
-    expect T.encode_bpe("ab", vocab, [], {split: no, byte_level: no}) to be [0, 0]
-    expect T.encode_bpe("ac", vocab, [], {split: no, byte_level: no}) to be [0, 1]
-    expect T.decode_bpe([0], vocab, {byte_level: no}) to be "b"
-    expect T.decode_bpe([1], vocab, {byte_level: no}) to be "c"
+    set encode_rejected to no
+    try
+        T.encode_bpe("ab", vocab, [], {split: no, byte_level: no})
+    catch problem
+        set encode_rejected to yes
+    end
+    set decode_rejected to no
+    try
+        T.decode_bpe([0], vocab, {byte_level: no})
+    catch problem
+        set decode_rejected to yes
+    end
+    expect encode_rejected to be yes
+    expect decode_rejected to be yes
+    set unique to [{token: "a", id: 0}, {token: "b", id: 1}, {token: "c", id: 2}]
+    expect T.encode_bpe("ab", unique, [], {split: no, byte_level: no}) to be [0, 1]
+    expect T.decode_bpe([1], unique, {byte_level: no}) to be "b"
 end
 
 test "text tokens under byte level interpret the byte alphabet"
@@ -199,4 +212,143 @@ test "text tokens under byte level interpret the byte alphabet"
         set count_rejected to yes
     end
     expect count_rejected to be yes
+end
+
+test "escaped class quantifier chains fail closed before regex execution"
+    import ai_tiktoken to T
+    for each bad in ["\\w+\\d+", "\\w?\\pL?", "\\s+\\w+", "\\pL+\\pN+"]
+        set split_rejected to no
+        try
+            T.split_pattern("aaaa1111", bad, {mode: "match"})
+        catch problem
+            set split_rejected to yes
+        end
+        expect split_rejected to be yes
+        set count_rejected to no
+        try
+            T.count_tokens("aaaa1111", nothing, [], {pattern: bad})
+        catch problem
+            set count_rejected to yes
+        end
+        expect count_rejected to be yes
+    end
+end
+
+test "literal-escaping quantifier chains and end anchors fail closed"
+    import ai_tiktoken to T
+    for each bad in ["\\x61+a+b", "\\u0061+a+b", "\\n+\\n+", "a+$", "a+a+"]
+        set split_rejected to no
+        try
+            T.split_pattern("aaaaaab", bad, {mode: "match"})
+        catch problem
+            set split_rejected to yes
+        end
+        expect split_rejected to be yes
+        set encode_rejected to no
+        try
+            T.encode_bpe("aaaaaab", nothing, [], {pattern: bad})
+        catch problem
+            set encode_rejected to yes
+        end
+        expect encode_rejected to be yes
+        set count_rejected to no
+        try
+            T.count_tokens([1], nothing, [], {pattern: bad})
+        catch problem
+            set count_rejected to yes
+        end
+        expect count_rejected to be yes
+    end
+    // The unbounded-quantifier input guard rejects long failing inputs for
+    // patterns like a+b without invoking quadratic host regex scanning.
+    to tk_repeat_safe(ch, count)
+        set out to ""
+        set chunk to ch
+        set n to count
+        while n > 0
+            if n % 2 is 1 then
+                set out to out + chunk
+            end
+            set n to floor(n / 2)
+            if n > 0 then
+                set chunk to chunk + chunk
+            end
+        end
+        give back out
+    end
+    set long_fail to tk_repeat_safe("a", 10000) + "c"
+    set guarded to no
+    try
+        T.split_pattern(long_fail, "a+b", {mode: "match"})
+    catch problem
+        set guarded to yes
+    end
+    expect guarded to be yes
+end
+
+test "large zero-width match scans rely on zero-width budget"
+    import ai_tiktoken to T
+    to tk_repeat_alt(ch, count)
+        set out to ""
+        set chunk to ch
+        set n to count
+        while n > 0
+            if n % 2 is 1 then
+                set out to out + chunk
+            end
+            set n to floor(n / 2)
+            if n > 0 then
+                set chunk to chunk + chunk
+            end
+        end
+        give back out
+    end
+    set alt to tk_repeat_alt("ab", 250000)
+    expect length(alt) to be 500000
+    expect T.split_pattern(alt, "\\b", {mode: "match"}) to be []
+    expect T.split_pattern("abc", "x?", {mode: "match"}) to be []
+    set short_alt to tk_repeat_alt("ab", 1000)
+    expect T.split_pattern(short_alt, "x?", {mode: "match"}) to be []
+end
+
+test "chunk-boundary sentinels and long matches preserve output"
+    import ai_tiktoken to T
+    to tk_repeat_chunk(ch, count)
+        set out to ""
+        set chunk to ch
+        set n to count
+        while n > 0
+            if n % 2 is 1 then
+                set out to out + chunk
+            end
+            set n to floor(n / 2)
+            if n > 0 then
+                set chunk to chunk + chunk
+            end
+        end
+        give back out
+    end
+    to tk_count_matches(parts)
+        set count to 0
+        for each part in parts
+            if part is "x" then
+                set count to count + 1
+            end
+        end
+        give back count
+    end
+    set offset to 0
+    while offset < 8
+        set size to 32764 + offset
+        set body to tk_repeat_chunk("x", size)
+        set result to T.split_pattern(body, "x", {mode: "match"})
+        expect length(result) to be size
+        expect tk_count_matches(result) to be size
+        set offset to offset + 1
+    end
+    set gap to tk_repeat_chunk("b", 32765)
+    expect T.split_pattern("a" + gap + "a", "a", {mode: "match"}) to be ["a", "a"]
+    set long_match to tk_repeat_chunk("a", 40000)
+    expect T.split_pattern(long_match, "a+", {mode: "match"}) to be [long_match]
+    expect T.split_pattern(long_match + "b", "a+", {mode: "match"}) to be [long_match]
 end

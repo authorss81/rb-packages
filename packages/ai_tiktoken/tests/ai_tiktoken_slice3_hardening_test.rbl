@@ -342,7 +342,7 @@ test "byte level detection needs all 256 sentinels"
         set b to b + 1
     end
     set mixed to partial
-    append("mixed", full[0])
+    append("mixed", "not-a-sentinel")
     set reverse_keys to []
     set b to 0
     while b < 256
@@ -350,10 +350,6 @@ test "byte level detection needs all 256 sentinels"
         set b to b + 1
     end
     set reverse to collections.namedtuple(reverse_keys, full)
-    expect T._tk_looks_byte_level(full) to be yes
-    expect T._tk_looks_byte_level(partial) to be no
-    expect T._tk_looks_byte_level(mixed) to be no
-    expect T._tk_looks_byte_level(reverse) to be yes
     expect T.decode_bpe([full[0]], partial) to be full[0]
     expect T.decode_bpe([full[0]], mixed) to be full[0]
     expect T.decode_bpe([full[0]], full) to be "\u0000"
@@ -468,24 +464,24 @@ test "byte level detection needs one complete record orientation"
     end
     set forward to collections.namedtuple(forward_names, forward_values)
     set reverse to collections.namedtuple(reverse_names, reverse_values)
-    expect T._tk_looks_byte_level(forward) to be yes
-    expect T._tk_looks_byte_level(reverse) to be yes
+    expect T.decode_bpe([0], forward) to be "\u0000"
+    expect T.decode_bpe([0], reverse) to be "\u0000"
     set mixed_names to []
     set mixed_values to []
     set i to 0
     while i < 128
         append("mixed_names", sentinels[i])
-        append("mixed_values", sentinels[i + 128])
+        append("mixed_values", i)
         set i to i + 1
     end
     set i to 0
     while i < 128
         append("mixed_names", "k" + to_text(i))
-        append("mixed_values", "v" + to_text(i))
+        append("mixed_values", i + 128)
         set i to i + 1
     end
     set mixed to collections.namedtuple(mixed_names, mixed_values)
-    expect T._tk_looks_byte_level(mixed) to be no
+    expect T.decode_bpe([0], mixed) to be sentinels[0]
 end
 
 test "empty patterns split multibyte text by code point"
