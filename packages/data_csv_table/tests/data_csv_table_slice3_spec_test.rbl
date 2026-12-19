@@ -140,6 +140,34 @@ test "slice3 spec: structural option conflicts are rejected on every entry point
             C.filter_eq(s3e_table, "a", "1", s3e_option)
         end) to be yes
     end
+    set s3e_alias_conflicts to [{max_total_field_chars: 9, max_total_cell_chars: 10}, {max_total_cell_chars: 9, max_total_field_chars: 10}, {max_total_chars: 10, max_total_field_chars: 9}, {max_total_chars: 10, max_total_cell_chars: 9}, {max_total_chars: 4, max_total_field_chars: 4, max_total_cell_chars: 5}, {max_cells: 4, max_total_cells: 5}]
+    for each s3e_alias_conflict in s3e_alias_conflicts
+        expect s3e_raises(to
+            C.parse_csv("a,b\n1,2\n", s3e_alias_conflict)
+        end) to be yes
+        expect s3e_raises(to
+            C.parse_rows("a,b\n1,2\n", s3e_alias_conflict)
+        end) to be yes
+        expect s3e_raises(to
+            C.from_rows([["a", "b"], ["1", "2"]], s3e_alias_conflict)
+        end) to be yes
+        expect s3e_raises(to
+            C.to_csv(s3e_table, s3e_alias_conflict)
+        end) to be yes
+        expect s3e_raises(to
+            C.filter_eq(s3e_table, "a", "1", s3e_alias_conflict)
+        end) to be yes
+        expect s3e_raises(to
+            C.filter_contains(s3e_table, "a", "1", s3e_alias_conflict)
+        end) to be yes
+        expect s3e_raises(to
+            C.group_count(s3e_table, "a", s3e_alias_conflict)
+        end) to be yes
+    end
+    expect C.to_csv(s3e_table, {max_total_field_chars: 4, max_total_cell_chars: 4, line_ending: "lf"}) to be "a,b\n1,2\n"
+    expect s3e_raises(to
+        C.to_csv(s3e_table, {max_total_field_chars: 4, max_total_cell_chars: 3, line_ending: "lf"})
+    end) to be yes
 end
 
 test "slice3 spec: BOM and comment recognition stay at record boundaries"

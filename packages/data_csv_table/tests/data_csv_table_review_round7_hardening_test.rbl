@@ -165,7 +165,7 @@ test "review7: from_records rejects unknown keys unless lossy projection is expl
     expect C.from_records([{a: "1"}, {}], {header: ["a"]}).rows to be [["1"], [""]]
 end
 
-test "review7: raw-list max_rows counts data rows excluding the header"
+test "review7: raw-list max_rows counts every emitted row"
     import data_csv_table to C
     to raises(action)
         try
@@ -177,15 +177,23 @@ test "review7: raw-list max_rows counts data rows excluding the header"
         give back no
     end
     set raw to [["a"], ["1"], ["2"]]
-    expect C.to_csv(raw, {max_rows: 2, line_ending: "lf"}) to be "a\n1\n2\n"
+    expect C.to_csv(raw, {max_rows: 3, line_ending: "lf"}) to be "a\n1\n2\n"
     expect raises(to ()
-        C.to_csv(raw, {max_rows: 1, line_ending: "lf"})
+        C.to_csv(raw, {max_rows: 2, line_ending: "lf"})
     end) to be yes
-    expect C.to_csv([["a"]], {max_rows: 0, line_ending: "lf"}) to be "a\n"
+    expect raises(to ()
+        C.to_csv(raw, {max_rows: 2, include_header: no, line_ending: "lf"})
+    end) to be yes
+    expect raises(to ()
+        C.to_csv([["a"]], {max_rows: 0, line_ending: "lf"})
+    end) to be yes
+    expect C.to_csv([["a"]], {max_rows: 1, line_ending: "lf"}) to be "a\n"
     expect C.to_csv([], {max_rows: 0}) to be ""
+    expect C.to_csv([["a"], ["1"]], {max_rows: 2, line_ending: "lf"}) to be "a\n1\n"
     expect raises(to ()
-        C.to_csv([["a"], ["1"]], {max_rows: 0, line_ending: "lf"})
+        C.to_csv([["a"], ["1"]], {header: ["h"], max_rows: 1, line_ending: "lf"})
     end) to be yes
+    expect C.to_csv([["a"], ["1"]], {header: ["h"], max_rows: 2, line_ending: "lf"}) to be "h\na\n1\n"
     expect C.from_rows(raw, {max_rows: 2}).rows to be [["1"], ["2"]]
     expect raises(to ()
         C.from_rows(raw, {max_rows: 1})

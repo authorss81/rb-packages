@@ -195,4 +195,15 @@ test "review9: set_cell validates field length early and filter_contains bounds 
         C.filter_contains(folded, "a", "i", {case_sensitive: no})
     end, "max_field_chars") to be yes
     expect C.filter_contains(folded, "a", "İ", {case_sensitive: yes}).rows to be [["İ"]]
+    expect raises_with(to ()
+        C.filter_eq(folded, "a", "i", {case_sensitive: no})
+    end, "max_field_chars") to be yes
+    expect C.filter_eq(folded, "a", "İ", {case_sensitive: yes}).rows to be [["İ"]]
+    set folded_empty to C.from_rows([["a"]], {max_field_chars: 1})
+    expect raises_with(to ()
+        C.filter_eq(folded_empty, "a", "İ", {case_sensitive: no})
+    end, "max_field_chars") to be yes
+    expect raises_with(to ()
+        C.filter_contains(folded_empty, "a", "İ", {case_sensitive: no})
+    end, "max_field_chars") to be yes
 end

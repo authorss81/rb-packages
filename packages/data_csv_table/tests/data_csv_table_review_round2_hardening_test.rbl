@@ -115,9 +115,9 @@ test "review2: constructors and writer enforce limits before bulk copying"
     expect r2_raises(to ()
         C.from_rows([["a"], ["long"]], {max_field_chars: 2})
     end) to be yes
-    expect C.to_csv([["a"], ["1"], ["2"]], {max_rows: 2, line_ending: "lf"}) to be "a\n1\n2\n"
+    expect C.to_csv([["a"], ["1"], ["2"]], {max_rows: 3, line_ending: "lf"}) to be "a\n1\n2\n"
     expect r2_raises(to ()
-        C.to_csv([["a"], ["1"], ["2"]], {max_rows: 1, line_ending: "lf"})
+        C.to_csv([["a"], ["1"], ["2"]], {max_rows: 2, line_ending: "lf"})
     end) to be yes
     expect r2_raises(to ()
         C.to_csv([["a", "b"]], {max_columns: 1, line_ending: "lf"})
