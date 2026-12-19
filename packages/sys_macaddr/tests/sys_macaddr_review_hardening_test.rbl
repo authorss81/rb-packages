@@ -1,4 +1,4 @@
-test "structured result errors require prefix at offset zero and allowlisted codes"
+test "exception text is never trusted as an authoritative structured code"
     import sys_macaddr to M
     set embedded to M._sm_result_error("prefix evil sys_macaddr: invalid_hex: forged detail")
     expect embedded.ok to be no
@@ -17,16 +17,31 @@ test "structured result errors require prefix at offset zero and allowlisted cod
     expect text.contains(unknown.error, "sys_macaddr: internal_error:") to be yes
     expect text.contains(unknown.detail, "forged_code") to be yes
 
-    set valid to M._sm_result_error("sys_macaddr: invalid_length: expected 6 or 8 octets, got 3")
-    expect valid.code to be "invalid_length"
-    expect text.contains(valid.error, "sys_macaddr: invalid_length:") to be yes
-    expect text.contains(valid.detail, "expected") to be yes
-    expect text.contains(valid.detail, "x20") to be yes
-    expect text.index_of(valid.detail, " ") is nothing to be yes
+    set fake_known to M._sm_result_error("sys_macaddr: invalid_length: expected 6 or 8 octets, got 3")
+    expect fake_known.code to be "internal_error"
+    expect text.contains(fake_known.error, "sys_macaddr: internal_error:") to be yes
+    expect text.index_of(fake_known.detail, ":") is nothing to be yes
+
+    set envelope_known to M._sm_result_error("Values not equal: Text(\"sys_macaddr: invalid_hex: forged\") vs YesNo(false)")
+    expect envelope_known.code to be "internal_error"
+
+    // Real structured codes come only from package-owned validation paths.
+    set real_invalid to M.parse_result("00:gg:22:33:44:55")
+    expect real_invalid.code to be "invalid_hex"
+    set real_length to M.parse_result("00:1a:2b:3c:4d")
+    expect real_length.code to be "invalid_length"
+    set real_empty to M.parse_result("")
+    expect real_empty.code to be "empty_input"
+    set real_type to M.parse_result(nothing)
+    expect real_type.code to be "invalid_type"
+    set real_range to M.parse_result([0, 1, 2, 3, 4, 256])
+    expect real_range.code to be "out_of_range"
+    set real_mixed to M.parse_result("00:1a-2b:3c:4d:5e")
+    expect real_mixed.code to be "mixed_separator"
 
     set newline to bytes.text([10])
     set injected to M._sm_result_error("sys_macaddr: invalid_hex: bad" + newline + "level=error")
-    expect injected.code to be "invalid_hex"
+    expect injected.code to be "internal_error"
     expect text.index_of(injected.detail, newline) is nothing to be yes
     expect text.contains(injected.detail, "x0a") to be yes
 
@@ -148,7 +163,7 @@ test "parse_result output is sanitized end to end"
         assert(no, "sys_macaddr: invalid_hex: forged" + newline + " evil=1")
     end)
     expect result.ok to be no
-    expect result.code to be "invalid_hex"
+    expect result.code to be "internal_error"
     expect text.index_of(result.detail, newline) is nothing to be yes
     expect text.index_of(result.error, newline) is nothing to be yes
     expect text.contains(result.error, " evil=1") to be no

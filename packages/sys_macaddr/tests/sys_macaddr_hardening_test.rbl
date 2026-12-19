@@ -85,6 +85,43 @@ test "wrong bare lengths and wrong separated group counts report invalid_length"
     end
 end
 
+test "leading trailing repeated and empty-group separators are rejected"
+    import sys_macaddr to M
+    set invalid to [
+        ":00:1a:2b:3c:4d:5e",
+        "00:1a:2b:3c:4d:5e:",
+        "00::1a:2b:3c:4d:5e",
+        "00:1a:2b:3c:4d::5e",
+        "-00-1a-2b-3c-4d-5e",
+        "00-1a-2b-3c-4d-5e-",
+        "00--1a-2b-3c-4d-5e",
+        "001a..2b3c.4d5e",
+        ".001a.2b3c.4d5e",
+        "001a.2b3c.4d5e.",
+        "001a.2b3c..4d5e",
+        "::",
+        "--",
+        "..",
+        ":",
+        "-",
+        "."
+    ]
+    for each candidate in invalid
+        set message to ""
+        set caught to no
+        try
+            M.parse_mac(candidate)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error.message)
+        end
+        expect caught to be yes
+        expect text.contains(message, "sys_macaddr: ") to be yes
+        expect M.try_parse(candidate) to be nothing
+        expect M.parse_result(candidate).ok to be no
+    end
+end
+
 test "every separator mixture is rejected before hexadecimal parsing"
     import sys_macaddr to M
     set invalid to ["00:1a-2b:3c:4d:5e", "00:1a.2b:3c:4d:5e", "00-1a.2b-3c-4d-5e", "001a.2b3c-4d5e", "001a-2b3c.4d5e", "de:ad-be:ef:00:01:02:03", "de.ad-be.ef.00.01"]

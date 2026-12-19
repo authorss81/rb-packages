@@ -62,15 +62,36 @@ test "hostile fractional scale and exponent values are rejected before text conv
     end
     expect caught_fraction to be yes
     expect text.contains(fraction_message, "sys_macaddr: invalid_byte") to be yes
-    set long_fraction_rejected to no
+    // Deterministic package-path coverage using a runtime-accepted scale.
+    set long_fraction to decimal.from_text("0." + "000000000000000001")
+    expect M._sm_try_bytes([long_fraction, 0, 0, 0, 0, 0]) to be nothing
+    expect M.parse_result([long_fraction, 0, 0, 0, 0, 0]).code to be "invalid_byte"
+    set long_fraction_message to ""
+    set long_fraction_caught to no
     try
-        set long_fraction to decimal.from_text("0." + "000000000000000000000000000000000000000000000000001")
-        expect M._sm_try_bytes([long_fraction, 0, 0, 0, 0, 0]) to be nothing
-        set long_fraction_rejected to yes
-    catch problem
-        set long_fraction_rejected to yes
+        M.format_mac([long_fraction, 0, 0, 0, 0, 0])
+    catch error of Runtime
+        set long_fraction_caught to yes
+        set long_fraction_message to to_text(error.message)
     end
-    expect long_fraction_rejected to be yes
+    expect long_fraction_caught to be yes
+    expect text.contains(long_fraction_message, "sys_macaddr: invalid_byte") to be yes
+    // If the runtime accepts a still longer fractional scale, the package
+    // must still reject it via its validation path.
+    set longer_parsed to no
+    set longer_fraction to nothing
+    try
+        set longer_fraction to decimal.from_text("0." + "000000000000000000000000000000000000000000000000001")
+        set longer_parsed to yes
+    catch problem
+        set longer_parsed to no
+    end
+    if longer_parsed is yes then
+        expect M._sm_try_bytes([longer_fraction, 0, 0, 0, 0, 0]) to be nothing
+        expect M.parse_result([longer_fraction, 0, 0, 0, 0, 0]).code to be "invalid_byte"
+    else
+        expect M.parse_result([long_fraction, 0, 0, 0, 0, 0]).ok to be no
+    end
     expect M._sm_byte_value(decimal.from_text("-0.000000000000000000"), 0) to be 0
 end
 

@@ -25,37 +25,52 @@ module sys_macaddr
     // Structured results may only report codes this package actually raises.
     constant _sm_known_codes to "invalid_type empty_input invalid_length invalid_group mixed_separator invalid_hex invalid_byte out_of_range internal_error"
 
+    to _sm_fail_fallback(message, seed_guard)
+        // Non-returning fallback path used only after assert() has been
+        // compiled out. Every primitive result is re-checked and the whole
+        // sequence loops forever if an engine returns nothing instead of
+        // raising, so this helper can never return normally.
+        set sm_ff_guard to seed_guard
+        if sm_ff_guard is nothing then
+            set sm_ff_guard to to_number(message)
+        end
+        if sm_ff_guard is nothing then
+            set sm_ff_guard to decimal.from_text(message)
+        end
+        if sm_ff_guard is nothing then
+            set sm_ff_guard to [][0]
+        end
+        while yes
+            assert(no, message)
+            set sm_ff_guard to [][0]
+            if sm_ff_guard is nothing then
+                set sm_ff_guard to to_number(message)
+            end
+            if sm_ff_guard is nothing then
+                set sm_ff_guard to decimal.from_text(message)
+            end
+        end
+        give back sm_ff_guard
+    end
+
     to _sm_fail(code, detail)
         set sm_fail_message to "sys_macaddr: " + code + ": " + detail
         // Fail closed with a guaranteed runtime raise: assertions carry the
         // structured message, and indexing an empty list aborts even when a
-        // host disables assertion checks. There is no reachable normal return.
+        // host disables assertion checks. The helper re-checks every fallback
+        // result and never returns normally.
         assert(no, sm_fail_message)
-        // Fallback for hosts that compile assertions out: list indexing is
-        // out of bounds, and each following primitive independently raises if
-        // an engine returns nothing instead of raising.
         set sm_fail_guard to [][0]
-        if sm_fail_guard is nothing then
-            set sm_fail_guard to to_number(sm_fail_message)
-        end
-        if sm_fail_guard is nothing then
-            set sm_fail_guard to decimal.from_text(sm_fail_message)
-        end
-        give back sm_fail_guard
+        give back _sm_fail_fallback(sm_fail_message, sm_fail_guard)
     end
 
     to _sm_fail_closed()
-        // Explicit fail-closed primitive for direct probing. It is
-        // non-returning for the same reason as _sm_fail.
-        assert(no, "sys_macaddr: internal_error: fail-closed guard")
+        // Explicit fail-closed primitive for direct probing. Non-returning for
+        // the same reason as _sm_fail.
+        set sm_fc_message to "sys_macaddr: internal_error: fail-closed guard"
+        assert(no, sm_fc_message)
         set sm_fc_guard to [][0]
-        if sm_fc_guard is nothing then
-            set sm_fc_guard to to_number("sys_macaddr: internal_error: fail-closed guard")
-        end
-        if sm_fc_guard is nothing then
-            set sm_fc_guard to decimal.from_text("sys_macaddr: internal_error: fail-closed guard")
-        end
-        give back sm_fc_guard
+        give back _sm_fail_fallback(sm_fc_message, sm_fc_guard)
     end
 
     to _sm_fail_guard_raises()
@@ -71,6 +86,27 @@ module sys_macaddr
             set sm_fg_raised to yes
         end
         give back sm_fg_raised
+    end
+
+    to _sm_verify_fail_closed_load()
+        // Confirm both failure entry points are non-returning before any
+        // validation API can be called.
+        set sm_vfl_closed to no
+        try
+            _sm_fail_closed()
+        catch error of Runtime
+            set sm_vfl_closed to yes
+        end
+        set sm_vfl_fail to no
+        try
+            _sm_fail("internal_error", "load-time fail primitive probe")
+        catch error of Runtime
+            set sm_vfl_fail to yes
+        end
+        if sm_vfl_closed is yes and sm_vfl_fail is yes then
+            give back yes
+        end
+        give back no
     end
 
     to _sm_escape(value)
@@ -126,6 +162,19 @@ module sys_macaddr
         give back bytes.text(sm_e_out)
     end
 
+    to _sm_error_record(code, detail)
+        // Construct package-owned structured errors only from internal
+        // validation paths, never by parsing arbitrary exception text.
+        set sm_er_detail to _sm_escape(detail)
+        if length(sm_er_detail) > _SM_MAX_ESCAPE_BYTES then
+            set sm_er_detail to text.slice(sm_er_detail, 0, _SM_MAX_ESCAPE_BYTES)
+        end
+        if sm_er_detail is "" then
+            set sm_er_detail to "<empty>"
+        end
+        give back {ok: no, value: nothing, code: code, detail: sm_er_detail, error: "sys_macaddr: " + code + ": " + sm_er_detail}
+    end
+
     to _sm_nibble(character)
         if length(character) is not 1 then
             _sm_fail("invalid_hex", "expected exactly one hexadecimal digit")
@@ -177,6 +226,19 @@ module sys_macaddr
             _sm_fail("mixed_separator", "use exactly one of colon, hyphen, or dot separators")
         end
         give back sm_s_found
+    end
+
+    to _sm_validate_separator_positions(value, separator)
+        if text.slice(value, 0, 1) is separator then
+            _sm_fail("invalid_group", "address must not start with a separator")
+        end
+        if text.slice(value, length(value) - 1, 1) is separator then
+            _sm_fail("invalid_group", "address must not end with a separator")
+        end
+        if text.contains(value, separator + separator) then
+            _sm_fail("invalid_group", "address must not contain an empty group between separators")
+        end
+        give back yes
     end
 
     to _sm_parts_from_groups(groups, separator)
@@ -257,6 +319,7 @@ module sys_macaddr
         if sm_c_separator is "" then
             set sm_c_parts to _sm_parts_from_bare(value)
         else
+            _sm_validate_separator_positions(value, sm_c_separator)
             set sm_c_parts to _sm_parts_from_groups(text.split(value, sm_c_separator), sm_c_separator)
         end
         // Post-condition guard: never return a non-canonical value even if a
@@ -494,60 +557,75 @@ module sys_macaddr
         give back sm_dt_text
     end
 
-    to _sm_byte_value(value, index)
+    to _sm_byte_value_result(value, index)
+        // Non-throwing validation used by parse_result and the throwing byte
+        // wrapper. Decimal comparisons are guarded so a hostile decimal that
+        // raises from < or > becomes a structured invalid_byte error.
         if value is yes or value is no then
-            _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
+            give back _sm_error_record("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
         end
         if type_of(value) is "decimal" then
-            if value < _sm_zero_decimal or value > _sm_255_decimal then
-                _sm_fail("out_of_range", "octet " + to_text(index + 1) + " must be in the range 0 to 255")
+            set sm_bvr_in_range to yes
+            set sm_bvr_compare_ok to yes
+            try
+                if value < _sm_zero_decimal or value > _sm_255_decimal then
+                    set sm_bvr_in_range to no
+                end
+            catch sm_bvr_range_problem
+                set sm_bvr_compare_ok to no
+            end
+            if sm_bvr_compare_ok is no then
+                give back _sm_error_record("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
+            end
+            if sm_bvr_in_range is no then
+                give back _sm_error_record("out_of_range", "octet " + to_text(index + 1) + " must be in the range 0 to 255")
             end
             if not _sm_decimal_is_whole(value) then
-                _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
+                give back _sm_error_record("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
             end
-            set sm_bv_text to _sm_decimal_text(value)
-            if sm_bv_text is nothing then
-                _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
+            set sm_bvr_text to _sm_decimal_text(value)
+            if sm_bvr_text is nothing then
+                give back _sm_error_record("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
             end
-            // Convert only the already-validated normalized integer text; the
-            // original decimal's fractional scale is never handed to a float
-            // conversion.
-            set sm_bv_number to to_number(sm_bv_text)
-            if not is_number(sm_bv_number) then
-                _sm_fail("internal_error", "decimal octet conversion produced an invalid value")
+            set sm_bvr_number to to_number(sm_bvr_text)
+            if not is_number(sm_bvr_number) then
+                give back _sm_error_record("internal_error", "decimal octet conversion produced an invalid value")
             end
-            if sm_bv_number < 0 or sm_bv_number > 255 then
-                _sm_fail("internal_error", "decimal octet conversion produced an invalid value")
+            if sm_bvr_number < 0 or sm_bvr_number > 255 then
+                give back _sm_error_record("internal_error", "decimal octet conversion produced an invalid value")
             end
-            if sm_bv_number is not math.floor(sm_bv_number) then
-                _sm_fail("internal_error", "decimal octet conversion produced an invalid value")
+            if sm_bvr_number is not math.floor(sm_bvr_number) then
+                give back _sm_error_record("internal_error", "decimal octet conversion produced an invalid value")
             end
-            // Normalize negative zero to the canonical integer zero before any
-            // value is used as a byte or index.
-            if sm_bv_number <= 0 then
-                give back 0
+            if sm_bvr_number <= 0 then
+                give back {ok: yes, value: 0}
             end
-            give back math.floor(sm_bv_number)
+            give back {ok: yes, value: math.floor(sm_bvr_number)}
         end
         if not is_number(value) then
-            _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
+            give back _sm_error_record("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
         end
-        // Numeric octets are IEEE-754 doubles; values that survive parsing are
-        // accepted only when the represented double is already an exact whole
-        // number. Use decimal inputs for exact high-precision validation.
         if value is not value then
-            _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
+            give back _sm_error_record("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
         end
         if value < 0 or value > 255 then
-            _sm_fail("out_of_range", "octet " + to_text(index + 1) + " must be in the range 0 to 255")
+            give back _sm_error_record("out_of_range", "octet " + to_text(index + 1) + " must be in the range 0 to 255")
         end
         if value is not math.floor(value) then
-            _sm_fail("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
+            give back _sm_error_record("invalid_byte", "octet " + to_text(index + 1) + " must be a whole number from 0 to 255")
         end
         if value is 0 then
-            give back 0
+            give back {ok: yes, value: 0}
         end
-        give back math.floor(value)
+        give back {ok: yes, value: math.floor(value)}
+    end
+
+    to _sm_byte_value(value, index)
+        set sm_bv_result to _sm_byte_value_result(value, index)
+        if not sm_bv_result.ok then
+            _sm_fail(sm_bv_result.code, sm_bv_result.detail)
+        end
+        give back sm_bv_result.value
     end
 
     to _sm_canonical_from_bytes(values, label)
@@ -733,61 +811,164 @@ module sys_macaddr
     end
 
     to _sm_result_error(message)
-        set sm_re_code to "internal_error"
-        set sm_re_detail to ""
+        // Exception text is untrusted. It is sanitized into the detail field
+        // but can never select a structured error code; only package-owned
+        // validation paths may produce codes other than internal_error.
         set sm_re_text to ""
         if is_text(message) then
             set sm_re_text to message
         else
             set sm_re_text to to_text(message)
         end
-        // The runtime wraps assertion failures in a fixed envelope. Unwrap
-        // only that exact anchored envelope before enforcing offset zero, so an
-        // arbitrary message merely containing the package prefix is not
-        // authoritative.
-        set sm_re_env_prefix to "Values not equal: Text(\""
-        set sm_re_env_suffix to "\") vs YesNo(false)"
-        set sm_re_env_pre_len to length(sm_re_env_prefix)
-        set sm_re_env_suf_len to length(sm_re_env_suffix)
-        if length(sm_re_text) >= sm_re_env_pre_len + sm_re_env_suf_len then
-            if text.slice(sm_re_text, 0, sm_re_env_pre_len) is sm_re_env_prefix and text.slice(sm_re_text, length(sm_re_text) - sm_re_env_suf_len, sm_re_env_suf_len) is sm_re_env_suffix then
-                set sm_re_text to text.slice(sm_re_text, sm_re_env_pre_len, length(sm_re_text) - sm_re_env_pre_len - sm_re_env_suf_len)
-            end
+        give back _sm_error_record("internal_error", sm_re_text)
+    end
+
+    to _sm_separator_result(value)
+        set sm_sr_colon to text.contains(value, _sm_colon)
+        set sm_sr_hyphen to text.contains(value, _sm_hyphen)
+        set sm_sr_dot to text.contains(value, _sm_dot)
+        set sm_sr_count to 0
+        set sm_sr_found to ""
+        if sm_sr_colon then
+            set sm_sr_count to sm_sr_count + 1
+            set sm_sr_found to _sm_colon
         end
-        set sm_re_prefix to "sys_macaddr: "
-        // The package prefix must start at offset 0; a prefix embedded later
-        // in arbitrary exception text is not authoritative.
-        set sm_re_has_prefix to no
-        if length(sm_re_text) >= length(sm_re_prefix) then
-            if text.slice(sm_re_text, 0, length(sm_re_prefix)) is sm_re_prefix then
-                set sm_re_has_prefix to yes
-            end
+        if sm_sr_hyphen then
+            set sm_sr_count to sm_sr_count + 1
+            set sm_sr_found to _sm_hyphen
         end
-        if sm_re_has_prefix is yes then
-            set sm_re_rest to text.slice(sm_re_text, length(sm_re_prefix), length(sm_re_text) - length(sm_re_prefix))
-            set sm_re_sep to text.index_of(sm_re_rest, ": ")
-            if sm_re_sep is not nothing then
-                set sm_re_candidate to text.slice(sm_re_rest, 0, sm_re_sep)
-                if _sm_known_code(sm_re_candidate) then
-                    set sm_re_code to sm_re_candidate
-                    set sm_re_detail to text.slice(sm_re_rest, sm_re_sep + 2, length(sm_re_rest) - sm_re_sep - 2)
-                else
-                    // Unknown/forged codes collapse to internal_error and the
-                    // entire tail is sanitized as untrusted detail.
-                    set sm_re_detail to sm_re_rest
+        if sm_sr_dot then
+            set sm_sr_count to sm_sr_count + 1
+            set sm_sr_found to _sm_dot
+        end
+        if sm_sr_count > 1 then
+            give back _sm_error_record("mixed_separator", "use exactly one of colon, hyphen, or dot separators")
+        end
+        give back {ok: yes, value: sm_sr_found}
+    end
+
+    to _sm_text_validate(value, label)
+        if not is_text(value) then
+            give back _sm_error_record("invalid_type", label + " must be text")
+        end
+        if length(value) is 0 then
+            give back _sm_error_record("empty_input", label + " must not be empty")
+        end
+        if length(value) > _SM_MAX_TEXT_LENGTH then
+            give back _sm_error_record("invalid_length", _sm_length_detail(label, length(value)))
+        end
+        set sm_tv_sep_result to _sm_separator_result(value)
+        if not sm_tv_sep_result.ok then
+            give back sm_tv_sep_result
+        end
+        set sm_tv_separator to sm_tv_sep_result.value
+        set sm_tv_parts to []
+        if sm_tv_separator is "" then
+            if length(value) is not 12 and length(value) is not 16 then
+                give back _sm_error_record("invalid_length", "expected 12 or 16 hexadecimal digits, got " + to_text(length(value)))
+            end
+            set sm_tv_index to 0
+            while sm_tv_index < length(value)
+                set sm_tv_char to text.slice(value, sm_tv_index, 1)
+                if text.index_of("0123456789abcdefABCDEF", sm_tv_char) is nothing then
+                    give back _sm_error_record("invalid_hex", "character \"" + _sm_escape(sm_tv_char) + "\" is not a hexadecimal digit")
                 end
-            else
-                set sm_re_detail to sm_re_rest
+                set sm_tv_index to sm_tv_index + 1
+            end
+            set sm_tv_index to 0
+            while sm_tv_index < length(value)
+                set sm_tv_parts to push(sm_tv_parts, text.lowercase(text.slice(value, sm_tv_index, 2)))
+                set sm_tv_index to sm_tv_index + 2
             end
         else
-            set sm_re_detail to sm_re_text
+            if text.slice(value, 0, 1) is sm_tv_separator then
+                give back _sm_error_record("invalid_group", "address must not start with a separator")
+            end
+            if text.slice(value, length(value) - 1, 1) is sm_tv_separator then
+                give back _sm_error_record("invalid_group", "address must not end with a separator")
+            end
+            if text.contains(value, sm_tv_separator + sm_tv_separator) then
+                give back _sm_error_record("invalid_group", "address must not contain an empty group between separators")
+            end
+            set sm_tv_groups to text.split(value, sm_tv_separator)
+            if length(sm_tv_groups) < 1 then
+                give back _sm_error_record("invalid_group", "separated address must contain at least one group")
+            end
+            set sm_tv_group_length to length(sm_tv_groups[0])
+            if sm_tv_separator is _sm_dot then
+                if sm_tv_group_length is not 4 then
+                    give back _sm_error_record("invalid_group", "dot-separated addresses must use four hexadecimal digits per group")
+                end
+            else
+                if sm_tv_group_length is not 2 then
+                    give back _sm_error_record("invalid_group", sm_tv_separator + "-separated addresses must use two hexadecimal digits per group")
+                end
+            end
+            set sm_tv_group_count to length(sm_tv_groups)
+            set sm_tv_octets to sm_tv_group_count * sm_tv_group_length / 2
+            if sm_tv_group_length is 2 then
+                if sm_tv_group_count is not 6 and sm_tv_group_count is not 8 then
+                    give back _sm_error_record("invalid_length", "expected 6 or 8 octets, got " + to_text(sm_tv_octets))
+                end
+            else
+                if sm_tv_group_count is not 3 and sm_tv_group_count is not 4 then
+                    give back _sm_error_record("invalid_length", "expected 6 or 8 octets, got " + to_text(sm_tv_octets))
+                end
+            end
+            set sm_tv_index to 0
+            while sm_tv_index < sm_tv_group_count
+                if length(sm_tv_groups[sm_tv_index]) is not sm_tv_group_length then
+                    give back _sm_error_record("invalid_group", "separated groups must all have the same length")
+                end
+                set sm_tv_index to sm_tv_index + 1
+            end
+            for each sm_tv_group in sm_tv_groups
+                set sm_tv_offset to 0
+                while sm_tv_offset < sm_tv_group_length
+                    set sm_tv_char to text.slice(sm_tv_group, sm_tv_offset, 1)
+                    if text.index_of("0123456789abcdefABCDEF", sm_tv_char) is nothing then
+                        give back _sm_error_record("invalid_hex", "character \"" + _sm_escape(sm_tv_char) + "\" is not a hexadecimal digit")
+                    end
+                    set sm_tv_offset to sm_tv_offset + 1
+                end
+            end
+            for each sm_tv_group in sm_tv_groups
+                set sm_tv_offset to 0
+                while sm_tv_offset < sm_tv_group_length
+                    set sm_tv_parts to push(sm_tv_parts, text.lowercase(text.slice(sm_tv_group, sm_tv_offset, 2)))
+                    set sm_tv_offset to sm_tv_offset + 2
+                end
+            end
         end
-        set sm_re_detail to _sm_escape(sm_re_detail)
-        if sm_re_detail is "" then
-            set sm_re_detail to "<empty>"
+        if length(sm_tv_parts) is not 6 and length(sm_tv_parts) is not 8 then
+            give back _sm_error_record("internal_error", "canonical parser produced an invalid octet count")
         end
-        set sm_re_error to "sys_macaddr: " + sm_re_code + ": " + sm_re_detail
-        give back {ok: no, value: nothing, code: sm_re_code, detail: sm_re_detail, error: sm_re_error}
+        give back {ok: yes, value: text.join(sm_tv_parts, _sm_colon)}
+    end
+
+    to _sm_bytes_validate(values, label)
+        if not is_list(values) then
+            give back _sm_error_record("invalid_type", label + " must be text or a list of octets")
+        end
+        if length(values) is not 6 and length(values) is not 8 then
+            give back _sm_error_record("invalid_length", "expected 6 or 8 octets, got " + to_text(length(values)))
+        end
+        set sm_bvl_parts to []
+        set sm_bvl_index to 0
+        while sm_bvl_index < length(values)
+            set sm_bvl_result to _sm_byte_value_result(values[sm_bvl_index], sm_bvl_index)
+            if not sm_bvl_result.ok then
+                give back sm_bvl_result
+            end
+            set sm_bvl_byte to sm_bvl_result.value
+            set sm_bvl_hex to text.slice(_sm_hex, math.floor(sm_bvl_byte / 16), 1) + text.slice(_sm_hex, sm_bvl_byte % 16, 1)
+            set sm_bvl_parts to push(sm_bvl_parts, sm_bvl_hex)
+            set sm_bvl_index to sm_bvl_index + 1
+        end
+        if length(sm_bvl_parts) is not length(values) or (length(sm_bvl_parts) is not 6 and length(sm_bvl_parts) is not 8) then
+            give back _sm_error_record("internal_error", "byte conversion produced an invalid octet count")
+        end
+        give back {ok: yes, value: text.join(sm_bvl_parts, _sm_colon)}
     end
 
     to _sm_guard_result(action)
@@ -828,9 +1009,18 @@ module sys_macaddr
     // or {ok: no, value: nothing, code, detail, error}. Callers can distinguish
     // malformed input from a missing/false value without relying on exceptions.
     to parse_result(value)
-        give back _sm_guard_result(to ()
-            give back {ok: yes, value: _sm_canonical_or_bytes(value), code: nothing, detail: nothing, error: nothing}
-        end)
+        set sm_pr_result to nothing
+        if is_text(value) then
+            set sm_pr_result to _sm_text_validate(value, "MAC address")
+        else if is_list(value) then
+            set sm_pr_result to _sm_bytes_validate(value, "MAC address")
+        else
+            set sm_pr_result to _sm_error_record("invalid_type", "MAC address must be text or a list of octets")
+        end
+        if not sm_pr_result.ok then
+            give back sm_pr_result
+        end
+        give back {ok: yes, value: sm_pr_result.value, code: nothing, detail: nothing, error: nothing}
     end
 
     // Returns canonical text or nothing when the input is invalid.
@@ -952,6 +1142,10 @@ module sys_macaddr
     // use equal_constant_time for security-sensitive comparisons.
     to equal(left, right)
         give back equal_mac(left, right)
+    end
+
+    if not _sm_fail_guard_raises() or not _sm_verify_fail_closed_load() then
+        _sm_fail("internal_error", "fail-closed primitive did not raise during load verification")
     end
 
     export parse_mac, format_mac, is_multicast, is_local, is_unicast, normalize_mac, to_bytes, is_broadcast, is_zero, is_eui64, is_eui48, equal, equal_mac, equal_constant_time, classify, try_parse, parse_result

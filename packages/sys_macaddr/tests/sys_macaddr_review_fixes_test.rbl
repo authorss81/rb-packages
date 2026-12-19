@@ -213,6 +213,27 @@ test "failure primitive is non-returning and post-conditions stay enforced"
     end
     expect caught to be yes
     expect text.contains(probe_message, "sys_macaddr: probe_code: probe detail") to be yes
+    // Force the assertion-disabled fallback sequence with a missing seed
+    // guard; it must still raise and never return normally.
+    set fallback_message to ""
+    set fallback_caught to no
+    try
+        set fallback_probe to M._sm_fail_fallback("sys_macaddr: internal_error: forced fallback probe", nothing)
+        set fallback_message to "returned:" + to_text(fallback_probe)
+    catch error of Runtime
+        set fallback_caught to yes
+        set fallback_message to to_text(error.message)
+    end
+    expect fallback_caught to be yes
+    expect text.contains(fallback_message, "sys_macaddr:") to be yes
+    set numeric_fallback_caught to no
+    try
+        set numeric_probe to M._sm_fail_fallback("12345", nothing)
+        set fallback_message to "returned:" + to_text(numeric_probe)
+    catch error of Runtime
+        set numeric_fallback_caught to yes
+    end
+    expect numeric_fallback_caught to be yes
     expect M.parse_mac("00:1a:2b:3c:4d:5e") to be "00:1a:2b:3c:4d:5e"
     expect length(M.parse_mac("00:1a:2b:3c:4d:5e")) to be 17
     expect length(M.parse_mac("00:1a:2b:3c:4d:5e:6f:70")) to be 23
@@ -485,6 +506,26 @@ test "non-finite float octets are rejected when the runtime can produce them"
     end
     expect boolean_caught to be yes
     expect text.contains(boolean_message, "sys_macaddr: invalid_byte") to be yes
+    // Deterministic package-path assertions always execute, even when this
+    // runtime cannot manufacture IEEE NaN or infinity values.
+    set deterministic_bad to [yes, no, nothing, "0", [0], {}]
+    for each bad_value in deterministic_bad
+        set deterministic_message to ""
+        set deterministic_caught to no
+        try
+            M.format_mac([bad_value, 0, 0, 0, 0, 0])
+        catch error of Runtime
+            set deterministic_caught to yes
+            set deterministic_message to to_text(error.message)
+        end
+        expect deterministic_caught to be yes
+        expect text.contains(deterministic_message, "sys_macaddr: invalid_byte") to be yes
+        expect M.is_multicast([bad_value, 0, 0, 0, 0, 0]) to be no
+        expect M.is_eui48([0, 1, 2, 3, 4, bad_value]) to be no
+        expect M.parse_result([bad_value, 0, 0, 0, 0, 0]).code to be "invalid_byte"
+    end
+    set deterministic_range to M.parse_result([0, 1, 2, 3, 4, 256])
+    expect deterministic_range.code to be "out_of_range"
 end
 
 test "double quotes are escaped in structured error messages"
