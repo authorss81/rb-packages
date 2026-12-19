@@ -85,6 +85,37 @@ test "resample_linear rejects invalid samples and rates"
         [[1, "two"], 8000, 48000, "input must contain only numbers"],
         ["not samples", 8000, 48000, "input must be a list"]
     ]
+    // Adversarial NaN/Infinity sample probes. The Redblue VM traps non-finite
+    // arithmetic/literals at construction, so only values a host/runtime could
+    // construct are appended; on this VM every builder must trap.
+    set nonfinite_builders to [
+        to () give back 0 / 0 end,
+        to () give back 1.0 / 0.0 end,
+        to () give back (0 - 1.0) / 0.0 end,
+        to () give back 1e308 * 10 end,
+        to () give back 0 - (1e308 * 10) end,
+        to () give back 1e308 + 1e308 end,
+        to () give back to_number("NaN") end,
+        to () give back to_number("Infinity") end,
+        to () give back to_number("-Infinity") end
+    ]
+    for each build in nonfinite_builders
+        set constructed to no
+        set candidate to 0
+        set probe_message to ""
+        try
+            set candidate to build()
+            set constructed to yes
+        catch error of Runtime
+            set probe_message to to_text(error)
+        end
+        if constructed then
+            set bad_calls to push(bad_calls, [[candidate], 1, 2, "input must contain only numbers"])
+            set bad_calls to push(bad_calls, [[[candidate, 1]], 1, 2, "samples must contain only numbers"])
+        else
+            expect length(probe_message) > 0 to be yes
+        end
+    end
     for each call in bad_calls
         set rejected to no
         set message to ""

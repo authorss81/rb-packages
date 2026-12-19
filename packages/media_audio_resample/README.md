@@ -107,7 +107,12 @@ large allocation or kernel loop:
 - `MAR_MAX_KERNEL_RADIUS` = `128`: sinc `zero_crossings` must not exceed this
   value.
 - `MAR_MAX_SAMPLE_MAGNITUDE` = `1e300`: sample magnitudes must not exceed this
-  value, keeping intermediate sums finite.
+  value, keeping intermediate sums finite. This is an explicit input cap with
+  seven orders of magnitude of headroom below `MAR_MAX_OUTPUT_MAGNITUDE`
+  (`1e306`) and the IEEE-754 finite limit: even the largest supported kernel
+  (`2 * MAR_MAX_KERNEL_RADIUS + 1 = 257` taps) or channel frame
+  (`256` channels) cannot overflow into `Inf`/`NaN` during weighted sums,
+  interpolation, or averaging.
 - `MAR_MAX_OUTPUT` = `1000000`: resampling and channel conversion may not
   produce more output samples than this. For frame lists the cap covers every
   channel, so `output frames * frame width` must stay within the limit.
@@ -119,7 +124,9 @@ large allocation or kernel loop:
   all channels.
 - `MAR_SINC_TAP_COST` = `2` and `MAR_MAX_SINC_TRIG_OPS` = `100000000`: each
   sinc tap evaluates one sine and one cosine, so the implied transcendental
-  work (`taps * 2`) is bounded explicitly in addition to the tap count.
+  work (`taps * tap_cost`) is bounded explicitly in addition to the tap count
+  via `_mar_check_sinc_trig_ops`, allowing the trig budget to reject calls
+  independently when a higher per-tap cost applies.
 - `MAR_MAX_OUTPUT_MAGNITUDE` = `1e306`: every resampler and channel converter
   validates its own output, so a non-finite sample or one above this magnitude
   raises a package-prefixed runtime error instead of escaping as `inf`/`nan`.
@@ -168,20 +175,30 @@ or over-cap radii raise package-prefixed runtime errors instead of producing
 degenerate output.
 
 The remaining exported validation helpers are also self-checking. Frame counts
-reject zero, fractional, or over-cap channel widths; output-length and
+reject zero, fractional, or over-cap channel widths, and `_mar_bounded_count`
+caps its caller-supplied maximum at `MAR_MAX_CHANNELS` so direct callers cannot
+defeat the bounded-count contract with a huge limit. Output-length and
 total-output helpers reject malformed counts, rates, and widths (including
 oversized whole counts that would overflow intermediate rate arithmetic);
 sinc-work checks reject malformed output counts, radii, and widths and compare
 against the cap by division so huge counts fail with a package-prefixed error
 instead of raw float overflow; and the sinc kernel helpers reject non-numeric
 arguments, invalid radii, and magnitudes above `5e307` that would overflow the
-angle product. The exported `_mar_min` helper validates both operands as
-finite numbers before comparing them. The exported `_mar_copy` helper
-validates that its argument is a list of finite numeric samples within the
-magnitude cap before returning an independent copy, so direct calls can no
-longer copy arbitrary values or non-finite magnitudes.
-This keeps every reachable helper from surfacing a raw VM arithmetic or
-indexing error.
+angle product. The windowed-sinc inner loop accumulates its signal and weight
+denominators with compensated summation and decides the degenerate-weight
+fallback relative to the accumulated absolute weight scale, so tiny cutoffs
+normalize normally instead of tripping an absolute epsilon. The direct
+`_mar_priv_convert_frame_values` helper runs the same output finiteness and
+magnitude guard on every channel-conversion path as its wrapper. The exported
+`_mar_min` helper validates both operands as finite numbers before comparing
+them. The exported `_mar_copy` helper validates that its argument is a list of
+finite numeric samples within the magnitude cap before returning an independent
+copy, so direct calls can no longer copy arbitrary values or non-finite
+magnitudes. `_mar_fail` relies on both `assert` and an unconditional
+out-of-bounds list read as a non-numeric runtime trap so it cannot return
+normally even if assertions are compiled out; that dependency is documented in
+the source and locked by regression tests. This keeps every reachable helper
+from surfacing a raw VM arithmetic or indexing error.
 
 ## Attribution
 

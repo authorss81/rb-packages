@@ -45,13 +45,45 @@ test "resampler outputs stay finite and bounded at extreme input magnitudes"
         set index to index + 1
     end
 end
-test "sinc work accounting includes the transcendental per-tap cost"
+test "sinc work accounting enforces an independent transcendental budget"
     import media_audio_resample to A
-    // Two transcendentals (sin and cos) per tap, with the derived budget
-    // exactly twice the 50000000 sample-tap cap.
-    expect 100000000 to be 50000000 * 2
     expect A._mar_check_sinc_work(25000000, 1, 1) to be nothing
     expect A._mar_check_sinc_work(12500000, 1, 2) to be nothing
+    // The trig budget can bind before the sample-tap budget when more trig
+    // operations per tap are supplied (3 * 40000000 = 120000000 > 100000000
+    // even though 40000000 sample taps are below the 50000000 tap cap).
+    expect A._mar_check_sinc_trig_ops(40000000, 2) to be nothing
+    set trig_caught to no
+    set trig_message to ""
+    try
+        A._mar_check_sinc_trig_ops(40000000, 3)
+    catch error of Runtime
+        set trig_caught to yes
+        set trig_message to to_text(error)
+    end
+    expect trig_caught to be yes
+    expect text.contains(trig_message, "media_audio_resample: sinc kernel work must be at most 100000000 transcendental operations") to be yes
+    expect text.contains(trig_message, "sample taps") to be no
+    set bad_costs to [0, 0 - 1, 1.5, 257, "2", [2], nothing, yes]
+    for each bad in bad_costs
+        set bad_cost_caught to no
+        try
+            A._mar_check_sinc_trig_ops(1, bad)
+        catch error of Runtime
+            set bad_cost_caught to yes
+        end
+        expect bad_cost_caught to be yes
+    end
+    set bad_work to [0 - 1, 1.5, "1", [1], nothing, yes]
+    for each bad in bad_work
+        set bad_work_caught to no
+        try
+            A._mar_check_sinc_trig_ops(bad, 2)
+        catch error of Runtime
+            set bad_work_caught to yes
+        end
+        expect bad_work_caught to be yes
+    end
     set tap_caught to no
     set tap_message to ""
     try
