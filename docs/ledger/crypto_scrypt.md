@@ -38,10 +38,12 @@ validation, overflow guards, and a non-throwing result companion.
 - Mixing work uses an explicit interpreter-operation cost model instead of a
   bare `N * r * p` heuristic: one `N * r * p` work unit expands to `4 * N * r
   * p` Salsa20/8 calls, 32 quarter-rounds per Salsa20/8 call, and 16 estimated
-  interpreter operations per quarter-round. The mixing budget is 134,217,728
-  modeled operations (equivalent to 65,536 work units), and
-  `scrypt_params_validate` reports `work_factor`, `salsa_calls`,
-  `quarter_rounds`, and `mixing_ops`.
+  interpreter operations per quarter-round. The mixing budget is 524,288
+  modeled operations (equivalent to 256 work units and measured at roughly
+  10 seconds on the reference host), and `scrypt_params_validate` reports
+  `work_factor`, `salsa_calls`, `quarter_rounds`, and `mixing_ops`. A real
+  derivation at the maximum accepted work factor and a BlockMix at the
+  maximum accepted parameter `r=128` are covered by regression tests.
 - PBKDF2 budgets: first PBKDF2 byte work
   `salt_bytes * (4 * p * r) <= 131,072`, final derived-salt byte work
   `(p * r * 128) * ceil(output_length / 32) <= 131,072`, and PBKDF2 byte work
@@ -58,7 +60,16 @@ validation, overflow guards, and a non-throwing result companion.
 - Base64 helpers use `push`-based chunks for encoding and byte-indexed
   `push`-based decoding with strict standard alphabet and canonical trailing
   bit validation. No per-character quadratic text slicing is used for input
-  scanning.
+  scanning. Import-reachable internal base64 helpers share the 32,768-byte /
+  43,691-character ceilings so direct helper calls cannot decode or encode
+  multi-megabyte inputs.
+- Import-reachable CPU/work ceilings are explicit: `_s2_split_bounded` accepts
+  at most five fields, and PBKDF2 accepts at most 1,024 output blocks (32 KiB)
+  and 1,024 block-iterations per call, rejecting oversized helper requests
+  before entering HMAC, XOR, or splitting loops. `scrypt_encode_phc` checks
+  `output_length` with `_s2_is_finite_number` before `math.floor` and the PHC
+  minimum-hash precheck; non-finite expressions raise catchable core errors,
+  and huge finite values reject through the typed parameter path.
 - `scrypt_equal_bytes` rejects non-lists, empty inputs, non-byte elements, and
   length mismatches with `no`; equal-length byte comparisons use fixed-count
   integer arithmetic without early exit on byte values.
@@ -75,8 +86,9 @@ validation, overflow guards, and a non-throwing result companion.
 
 ## Tests
 
-`tests/crypto_scrypt_test.rbl` has 21 tests and
-`tests/crypto_scrypt_hardening_test.rbl` has 34 tests covering:
+`tests/crypto_scrypt_test.rbl` has 21 tests,
+`tests/crypto_scrypt_edge_test.rbl` has 16 tests, and
+`tests/crypto_scrypt_hardening_test.rbl` has 45 tests covering:
 
 - RFC 7914 vector 1 and its 32-byte prefix;
 - empty passwords, empty salts, and non-empty salts;
@@ -85,10 +97,18 @@ validation, overflow guards, and a non-throwing result companion.
 - byte-list passwords and salts, including arbitrary binary values;
 - typed validation success fields and typed failure codes;
 - excessive-parameter rejection before allocation, mixing cost model fields,
-  and the max-output 32,768-byte derivation versus 32,769-byte rejection;
+  real derivation at the accepted 256-work mixing ceiling and rejection one
+  step above, real BlockMix at `r=128` and rejection at `r=129`, and the
+  max-output 32,768-byte derivation versus 32,769-byte rejection;
 - catchable `scrypt_kdf` failures, `scrypt_kdf_result` error records,
-  structural error-provenance masking, and UTF-8 character/byte limit
-  reporting;
+  stateless token-authenticated error-provenance masking, and UTF-8
+  character/byte limit reporting;
+- multi-character separator split boundaries and non-ASCII/NUL/astral/
+  combining UTF-8 handling in PHC and base64 helpers;
+- numeric finiteness and huge finite/overflow rejection across public and
+  internal helpers, including non-finite PHC encode expressions, oversized
+  split field limits, internal base64 input ceilings, and PBKDF2 block and
+  block-iteration boundary rejection before loops;
 - push-based base64 encoder/decoder round-trips, malformed input rejection,
   and boundary sizes;
 - PHC encode/decode/verify round-trips, canonical base64 rules, derived PHC
@@ -102,11 +122,14 @@ validation, overflow guards, and a non-throwing result companion.
 - `rb test packages/crypto_scrypt/tests/crypto_scrypt_test.rbl`: 21/21
   passing.
 - `rb test packages/crypto_scrypt/tests/crypto_scrypt_hardening_test.rbl`:
-  34/34 passing.
+  all hardening tests passing (including token-scoped error provenance,
+  real work/BlockMix ceiling derivation, multi-character separator splitting,
+  UTF-8/NUL PHC and base64 boundaries, and numeric finiteness guards).
 - `bash ops-core/verify.sh crypto_scrypt target-repo` from the ops workspace
   root: exit 0, `[PASS] Package 'crypto_scrypt' passed delta verification`.
 - `rb lint packages/crypto_scrypt/src/crypto_scrypt.rbl` and the test files:
-  exit 0.
+  exit 0 (the `_s2_error_token` parameter shadows the module default name and
+  triggers only an informational shadow warning).
 
 ## Core limitation
 

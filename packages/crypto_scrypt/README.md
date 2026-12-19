@@ -90,7 +90,8 @@ On failure it returns `ok: no`, `valid: no`, and a typed `error_code`/`kind`:
 
 An optional sixth argument `min_work_factor` rejects weak parameter sets with
 `weak_parameters`; the helper `scrypt_recommended_params()` returns a profile
-with `N=8192, r=4, p=1, dk_len=32` and `min_work_factor=32768`. Successful
+with `N=256, r=1, p=1, dk_len=32` and `min_work_factor=256`, the strongest
+profile inside the mixing budget. Successful
 result records also carry a `weak` flag so callers can detect low-work
 parameters without passing a guard.
 
@@ -191,9 +192,11 @@ cost model rather than a bare `N * r * p` count: one `N * r * p` work unit
 expands to `4 * N * r * p` Salsa20/8 calls (`2 * N` BlockMix calls per lane,
 `2 * r` Salsa calls per BlockMix, and `p` lanes), each Salsa20/8 call performs
 32 quarter-rounds, and each quarter-round is estimated at 16 interpreter
-operations. The mixing budget is 134,217,728 modeled operations, equivalent
-to 65,536 work units, and `scrypt_params_validate` reports the resulting
-`work_factor`, `salsa_calls`, `quarter_rounds`, and `mixing_ops` fields.
+operations. The mixing budget is 524,288 modeled operations, equivalent to
+256 work units (about 10 seconds on the reference host for a real
+derivation), and `scrypt_params_validate` reports the resulting `work_factor`,
+`salsa_calls`, `quarter_rounds`, and `mixing_ops` fields. The internal
+`scrypt_blockmix` ceiling matches the modeled budget at `r <= 128`.
 
 The final PBKDF2 budget requires
 `(p * r * 128) * ceil(output_length / 32) <= 131,072`. Since `p * r >= 1`
@@ -245,13 +248,17 @@ The test suite covers:
 - multi-byte UTF-8, non-BMP, embedded-NUL, and high-byte password/salt inputs;
 - word-list and byte-list primitive inputs for BlockMix and ROMix;
 - work-factor budget rejection, explicit mixing cost model fields and boundary,
-  memory cap recalibration, minimum-work guard, PHC encode/decode/verify
-  round-trips, and constant-time equality checks including empty-input
-  rejection;
+  real derivation at the accepted maximum work factor, real BlockMix at the
+  maximum accepted `r=128`, one-above rejection, memory cap recalibration,
+  minimum-work guard, PHC encode/decode/verify round-trips, and
+  constant-time equality checks including empty-input rejection;
 - the real 32,768-byte output ceiling with successful maximum-output
   derivation and typed rejection at 32,769 bytes;
-- structural error provenance masking forged `crypto_scrypt:` markers and
-  UTF-8 character/byte limit reporting;
+- stateless per-call token-authenticated error provenance masking forged or
+  replayed `crypto_scrypt:` markers, nested/shadowed-token calls, and UTF-8
+  character/byte limit reporting across PHC, base64, and split helpers;
+- multi-character separator splitting, non-ASCII/astral/combining/NUL inputs,
+  and finite/overflow numeric validation across public and internal helpers;
 - push-based base64 encoder/decoder round-trips at chunk and maximum-output
   boundaries with malformed alphabet/length/trailing-bit rejection;
 - power-of-two rejection, type errors, zero and negative sizes, overflow

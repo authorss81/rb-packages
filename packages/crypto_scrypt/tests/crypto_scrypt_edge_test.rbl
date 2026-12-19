@@ -257,8 +257,9 @@ end
 test "edge: scrypt_recommended_params reports caps and fails a one-above guard"
     import crypto_scrypt to S
     set recommended to S.scrypt_recommended_params()
-    expect recommended.memory_bytes to be 4194304
-    expect recommended.v_words to be 1048576
+    expect recommended.memory_bytes to be 32768
+    expect recommended.v_words to be 8192
+    expect recommended.work_factor to be 256
     expect recommended.min_work_factor to be recommended.work_factor
     set strict to S.scrypt_params_validate(recommended.n, recommended.r, recommended.p, recommended.dk_len, nothing, recommended.min_work_factor + 1)
     expect strict.ok to be no

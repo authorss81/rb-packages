@@ -39,10 +39,10 @@ test "work factor budget rejects expensive parameters before derivation"
     set edge_default to S.scrypt_params_validate(256, 16, 16, 16)
     expect edge_default.ok to be no
     expect edge_default.error_code to be "work_limit"
-    set edge_ok to S.scrypt_params_validate(256, 16, 16, 16, 4)
+    set edge_ok to S.scrypt_params_validate(16, 2, 8, 16, 4)
     expect edge_ok.ok to be yes
-    expect edge_ok.work_factor to be 65536
-    set edge_over to S.scrypt_params_validate(512, 16, 16, 16, 4)
+    expect edge_ok.work_factor to be 256
+    set edge_over to S.scrypt_params_validate(16, 2, 9, 16, 4)
     expect edge_over.ok to be no
     expect edge_over.error_code to be "work_limit"
     set result_over to S.scrypt_kdf_result("password", "salt", 1024, 8, 16, 16)
@@ -908,11 +908,11 @@ test "minimum work guard and recommended parameter profile reject weak requests"
     import crypto_scrypt to S
     set recommended to S.scrypt_recommended_params()
     expect recommended.ok to be yes
-    expect recommended.n to be 8192
-    expect recommended.N to be 8192
-    expect recommended.r to be 4
+    expect recommended.n to be 256
+    expect recommended.N to be 256
+    expect recommended.r to be 1
     expect recommended.p to be 1
-    expect recommended.work_factor to be 32768
+    expect recommended.work_factor to be 256
     expect S.scrypt_params_validate(recommended.n, recommended.r, recommended.p, recommended.dk_len, nothing, recommended.min_work_factor).ok to be yes
     set weak_params to S.scrypt_params_validate(16, 1, 1, 16, 4, 32768)
     expect weak_params.ok to be no
@@ -945,8 +945,8 @@ test "parameter validation reconciles salt assumptions and memory caps"
     expect explicit_short.salt_assumed to be no
     expect S.scrypt_params_validate(1024, 8, 16, 16).error_code to be "work_limit"
     expect S.scrypt_params_validate(65536, 1, 1, 16).error_code to be "memory_limit"
-    expect S.scrypt_params_validate(32768, 1, 1, 16).memory_bytes to be 4194304
-    expect S.scrypt_params_validate(32768, 1, 1, 16).v_words to be 1048576
+    expect S.scrypt_params_validate(256, 1, 1, 16).memory_bytes to be 32768
+    expect S.scrypt_params_validate(256, 1, 1, 16).v_words to be 8192
     set over_v to S.scrypt_kdf_result("password", "salt", 65536, 1, 1, 16)
     expect over_v.ok to be no
     expect over_v.error_code to be "memory_limit"
@@ -1514,21 +1514,21 @@ test "mixing cost model reports Salsa and quarter-round operations at the budget
     expect small.salsa_calls to be 16
     expect small.quarter_rounds to be 512
     expect small.mixing_ops to be 8192
-    set max_accepted to S.scrypt_params_validate(32768, 1, 2, 16)
+    set max_accepted to S.scrypt_params_validate(16, 2, 8, 16)
     expect max_accepted.ok to be yes
-    expect max_accepted.work_factor to be 65536
-    expect max_accepted.salsa_calls to be 262144
-    expect max_accepted.quarter_rounds to be 8388608
-    expect max_accepted.mixing_ops to be 134217728
-    set over_budget to S.scrypt_params_validate(32768, 1, 3, 16)
+    expect max_accepted.work_factor to be 256
+    expect max_accepted.salsa_calls to be 1024
+    expect max_accepted.quarter_rounds to be 32768
+    expect max_accepted.mixing_ops to be 524288
+    set over_budget to S.scrypt_params_validate(16, 2, 9, 16)
     expect over_budget.ok to be no
     expect over_budget.error_code to be "work_limit"
     expect over_budget.mixing_ops to be 0
-    set over_work to S.scrypt_params_validate(256, 16, 16, 16, 4)
+    set over_work to S.scrypt_params_validate(16, 16, 1, 16, 4)
     expect over_work.ok to be yes
-    expect over_work.work_factor to be 65536
-    expect over_work.mixing_ops to be 134217728
-    set over_work_next to S.scrypt_params_validate(512, 16, 16, 16, 4)
+    expect over_work.work_factor to be 256
+    expect over_work.mixing_ops to be 524288
+    set over_work_next to S.scrypt_params_validate(16, 16, 2, 16, 4)
     expect over_work_next.ok to be no
     expect over_work_next.error_code to be "work_limit"
 end
@@ -1611,10 +1611,10 @@ end
 
 test "PHC encode rejects short salts and outputs before expensive derivation"
     import crypto_scrypt to S
-    expect S.scrypt_params_validate(32768, 1, 2, 16).work_factor to be 65536
+    expect S.scrypt_params_validate(256, 1, 1, 16).work_factor to be 256
     set caught to no
     try
-        S.scrypt_encode_phc("password", "abc", 32768, 1, 2, 16, 0)
+        S.scrypt_encode_phc("password", "abc", 256, 1, 1, 16, 0)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: bad_format:") to be yes
@@ -1622,7 +1622,7 @@ test "PHC encode rejects short salts and outputs before expensive derivation"
     expect caught to be yes
     set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 32768, 1, 2, 8, 0)
+        S.scrypt_encode_phc("password", "NaCl", 256, 1, 1, 8, 0)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: output_too_short:") to be yes
@@ -1630,7 +1630,7 @@ test "PHC encode rejects short salts and outputs before expensive derivation"
     expect caught to be yes
     set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 32768, 1, 2, 16, 65537)
+        S.scrypt_encode_phc("password", "NaCl", 256, 1, 1, 16, 257)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: weak_parameters:") to be yes
@@ -1698,6 +1698,369 @@ test "public base64 helpers enforce explicit byte and character ceilings"
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: bad_type:") to be yes
+    end
+    expect caught to be yes
+end
+
+test "work ceiling real derivation and maximum accepted BlockMix succeed inside budget"
+    import crypto_scrypt to S
+    set boundary to S.scrypt_params_validate(256, 1, 1, 16)
+    expect boundary.ok to be yes
+    expect boundary.work_factor to be 256
+    expect boundary.mixing_ops to be 524288
+    set over_boundary to S.scrypt_params_validate(512, 1, 1, 16)
+    expect over_boundary.ok to be no
+    expect over_boundary.error_code to be "work_limit"
+    set boundary_result to S.scrypt_kdf_result("password", "salt", 256, 1, 1, 16)
+    expect boundary_result.ok to be yes
+    expect boundary_result.weak to be no
+    expect hex.encode(boundary_result.key) to be "e904d229d6d0cc938b785e490f0cbb7e"
+    set bm_input to []
+    set index to 0
+    while index < 16384
+        set bm_input to push(bm_input, index % 256)
+        set index to index + 1
+    end
+    set bm_out to S.scrypt_blockmix(bm_input, 128)
+    expect length(bm_out) to be 16384
+    set caught to no
+    try
+        S.scrypt_blockmix([], 129)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
+    end
+    expect caught to be yes
+end
+
+test "split bounded handles multi-character separators and boundary shapes"
+    import crypto_scrypt to S
+    expect S._s2_split_bounded("a::b::c", "::", 3) to be ["a", "b", "c"]
+    expect S._s2_split_bounded("a::b::::c", "::", 5) to be ["a", "b", "", "c"]
+    expect S._s2_split_bounded("a:::b", "::", 2) to be ["a", ":b"]
+    expect S._s2_split_bounded("::a", "::", 2) to be ["", "a"]
+    expect S._s2_split_bounded("a::", "::", 2) to be ["a", ""]
+    expect S._s2_split_bounded("abc", "::", 2) to be ["abc"]
+    expect S._s2_split_bounded("a::b::c", "::", 2) to be nothing
+    expect S._s2_split_bounded("😀$é", "$", 2) to be ["😀", "é"]
+    expect S._s2_split_bounded("e\u0301,x", ",", 2) to be ["e\u0301", "x"]
+    expect S._s2_split_bounded("a\u0000,b", ",", 2) to be ["a\u0000", "b"]
+    set caught to no
+    try
+        S._s2_split_bounded("a$b", "$", 1.5)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_parameter:") to be yes
+    end
+    expect caught to be yes
+    set astral_split to "😀"
+    while length(astral_split) < 11290
+        set astral_split to astral_split + astral_split
+    end
+    set astral_split to text.slice(astral_split, 0, 11290)
+    expect length(astral_split) < 45132 to be yes
+    expect length(bytes.from_text(astral_split)) > 45131 to be yes
+    set caught to no
+    try
+        S._s2_split_bounded(astral_split, "$", 2)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect caught to be yes
+end
+
+test "PHC and base64 unicode NUL astral and combining inputs stay byte-bounded"
+    import crypto_scrypt to S
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA😀$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoAé").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$e\u0301$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1\u0000$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA\u0000").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA" + "😀").error_code to be "bad_format"
+    set astral_suffix to "😀"
+    while length(astral_suffix) < 11300
+        set astral_suffix to astral_suffix + astral_suffix
+    end
+    set astral_suffix to text.slice(astral_suffix, 0, 11300)
+    set astral_phc to "$scrypt$ln=4,r=1,p=1$" + astral_suffix
+    expect length(astral_phc) < 45132 to be yes
+    expect S.scrypt_decode_phc(astral_phc).error_code to be "input_too_large"
+    expect S.scrypt_verify_phc("password", astral_phc) to be no
+    expect S._s2_b64_decode(S._s2_b64_encode("é😀")) to be bytes.from_text("é😀")
+    expect S._s2_b64_decode(S._s2_b64_encode("e\u0301\u0000")) to be bytes.from_text("e\u0301\u0000")
+    set bad_internal_b64 to ["é", "😀", "A\u0000", "e\u0301"]
+    set index to 0
+    while index < length(bad_internal_b64)
+        set caught to no
+        try
+            S._s2_b64_decode(bad_internal_b64[index])
+        catch error of Runtime failure
+            set caught to yes
+            expect contains(failure.message, "crypto_scrypt: bad_type:") to be yes
+        end
+        expect caught to be yes
+        set index to index + 1
+    end
+    set emoji_ok to "😀"
+    while length(emoji_ok) < 8192
+        set emoji_ok to emoji_ok + emoji_ok
+    end
+    set emoji_ok to text.slice(emoji_ok, 0, 8192)
+    set emoji_encoded to S.scrypt_base64_encode(emoji_ok)
+    expect length(emoji_encoded) to be 43691
+    expect S.scrypt_base64_decode(emoji_encoded) to be bytes.from_text(emoji_ok)
+    set caught to no
+    try
+        S.scrypt_base64_encode(emoji_ok + "😀")
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect caught to be yes
+    set combining_ok to "e\u0301"
+    set index to 0
+    while index < 10
+        set combining_ok to combining_ok + combining_ok
+        set index to index + 1
+    end
+    expect S.scrypt_base64_decode(S.scrypt_base64_encode(combining_ok)) to be bytes.from_text(combining_ok)
+    expect S.scrypt_base64_encode("a\u0000b") to be "YQBi"
+    expect S.scrypt_base64_decode("YQBi") to be [97, 0, 98]
+    set astral_decode to "😀"
+    while length(astral_decode) < 11000
+        set astral_decode to astral_decode + astral_decode
+    end
+    set astral_decode to text.slice(astral_decode, 0, 11000)
+    set caught to no
+    try
+        S.scrypt_base64_decode(astral_decode)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect caught to be yes
+end
+
+test "huge finite numeric values reject cleanly while provenance stays local"
+    import crypto_scrypt to S
+    to s2pv_shadowed_call(_s2_error_token)
+        set out_bad to S.scrypt_kdf_result("password", "salt", 3, 1, 1, 16)
+        set out_weak to S.scrypt_kdf_result("password", "NaCl", 16, 1, 1, 16, 257)
+        give back [out_bad, out_weak]
+    end
+    to s2pv_direct_shadow(_s2_error_token)
+        set captured to ""
+        try
+            S._s2_fail("bad_input", "caller-shadowed")
+        catch error of Runtime failure
+            set captured to failure.message
+        end
+        give back [captured, S._s2_error_result(captured)]
+    end
+    expect S.scrypt_params_validate(1e308, 1, 1, 16).error_code to be "n_overflow"
+    expect S.scrypt_params_validate(16, 1e308, 1, 16).error_code to be "size_overflow"
+    expect S.scrypt_params_validate(16, 1, 1e308, 16).error_code to be "size_overflow"
+    expect S.scrypt_params_validate(16, 1, 1, 1e308).error_code to be "output_overflow"
+    expect S.scrypt_params_validate(16, 1, 1, 16, nothing, 1e308).error_code to be "weak_parameters"
+    expect S.scrypt_kdf_result("password", "salt", 16, 1, 1, 16, 1e308).error_code to be "weak_parameters"
+    set caught to no
+    try
+        S._s2_pbkdf2("password", "salt", 1e308, 32)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_blockmix([], 1e308)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: size_overflow:") to be yes
+    end
+    expect caught to be yes
+    set nested to s2pv_shadowed_call("outer-shadow-token")
+    expect nested[0].ok to be no
+    expect nested[0].kind to be "n_not_power_of_two"
+    expect nested[0].detail to be "N must be a power of two"
+    expect nested[1].ok to be no
+    expect nested[1].kind to be "weak_parameters"
+    set shadow_result to s2pv_direct_shadow("caller-token")
+    expect contains(shadow_result[0], "caller-shadowed") to be yes
+    expect shadow_result[1].ok to be no
+    expect shadow_result[1].kind to be "internal_error"
+    expect shadow_result[1].detail to be "unexpected internal failure"
+    expect contains(shadow_result[1].detail, "caller-shadowed") to be no
+    set spoofed_param to S.scrypt_kdf_result("password", "salt", 3, 1, 1, 16, nothing, "fixed-attacker-token")
+    expect spoofed_param.kind to be "n_not_power_of_two"
+    expect spoofed_param.detail to be "N must be a power of two"
+    set replay_spoof to S._s2_error_result("crypto_scrypt: n_not_power_of_two: leaked-replay [scope-fixed-attacker-token]")
+    expect replay_spoof.kind to be "internal_error"
+    expect contains(replay_spoof.detail, "leaked") to be no
+end
+
+test "PHC encode rejects non-finite output length expressions and huge finite values cleanly"
+    import crypto_scrypt to S
+    // The core runtime raises catchable errors for non-finite expressions
+    // before they can become values; verify none escape untyped and the
+    // finite precheck still rejects huge finite values with package errors.
+    set nan_caught to no
+    try
+        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 0 / 0)
+    catch problem
+        set nan_caught to yes
+    end
+    expect nan_caught to be yes
+    set inf_caught to no
+    try
+        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 1.0 / 0.0)
+    catch problem
+        set inf_caught to yes
+    end
+    expect inf_caught to be yes
+    set literal_inf_caught to no
+    try
+        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 1e309)
+    catch problem
+        set literal_inf_caught to yes
+    end
+    expect literal_inf_caught to be yes
+    expect S._s2_is_finite_number(0) to be yes
+    expect S._s2_is_finite_number(1e308) to be yes
+    expect S._s2_is_finite_number("16") to be no
+    expect S._s2_is_finite_number(nothing) to be no
+    set caught to no
+    try
+        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 1e308)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: output_overflow:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 0)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: output_too_short:") to be yes
+    end
+    expect caught to be yes
+end
+
+test "import-reachable helpers reject split base64 and PBKDF2 budget abuse before loops"
+    import crypto_scrypt to S
+    expect S._s2_split_bounded("a$b$c$d$e", "$", 5) to be ["a", "b", "c", "d", "e"]
+    set caught to no
+    try
+        S._s2_split_bounded("a$b", "$", 6)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_parameter:") to be yes
+        expect contains(failure.message, "5") to be yes
+    end
+    expect caught to be yes
+    set separators to "$"
+    while length(separators) < 45131
+        set separators to separators + separators
+    end
+    set separators to text.slice(separators, 0, 45131)
+    set caught to no
+    try
+        S._s2_split_bounded(separators, "$", 45131)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_parameter:") to be yes
+    end
+    expect caught to be yes
+    set nan_caught to no
+    try
+        S._s2_split_bounded("a$b", "$", 0 / 0)
+    catch problem
+        set nan_caught to yes
+    end
+    expect nan_caught to be yes
+    set inf_caught to no
+    try
+        S._s2_split_bounded("a$b", "$", 1.0 / 0.0)
+    catch problem
+        set inf_caught to yes
+    end
+    expect inf_caught to be yes
+
+    set over_b64 to "A"
+    while length(over_b64) < 43692
+        set over_b64 to over_b64 + over_b64
+    end
+    set over_b64 to text.slice(over_b64, 0, 43692)
+    set caught to no
+    try
+        S._s2_b64_decode(over_b64)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S._s2_b64_encode(over_b64)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+        expect contains(failure.message, "32768") to be yes
+    end
+    expect caught to be yes
+    set over_emoji to "😀"
+    while length(over_emoji) < 8193
+        set over_emoji to over_emoji + over_emoji
+    end
+    set over_emoji to text.slice(over_emoji, 0, 8193)
+    expect length(over_emoji) to be 8193
+    expect length(bytes.from_text(over_emoji)) to be 32772
+    set caught to no
+    try
+        S._s2_b64_encode(over_emoji)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+        expect contains(failure.message, "32768") to be yes
+    end
+    expect caught to be yes
+    set over_list to []
+    set index to 0
+    while index < 32769
+        set over_list to push(over_list, 0)
+        set index to index + 1
+    end
+    set caught to no
+    try
+        S._s2_b64_encode(over_list)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect caught to be yes
+
+    expect S._s2_pbkdf2_params_error(1, 32768, 0) to be []
+    set block_over to S._s2_pbkdf2_params_error(1, 32769, 0)
+    expect block_over[0] to be "work_limit"
+    expect S._s2_pbkdf2_params_error(1024, 32, 0) to be []
+    set iter_over to S._s2_pbkdf2_params_error(1025, 32, 0)
+    expect iter_over[0] to be "work_limit"
+    set caught to no
+    try
+        S._s2_pbkdf2("", [], 1, 4194304)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S._s2_pbkdf2("", [], 1025, 32)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
     end
     expect caught to be yes
 end
