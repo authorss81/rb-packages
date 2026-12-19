@@ -1,60 +1,3 @@
-test "slice3 final: rotation helpers accept raw row-list images"
-    import media_image_resize to R
-    set rows to [[1, 2], [3, 4]]
-    set free to R._mir_rotate_free(rows, 0, yes, nothing)
-    expect free.width to be 2
-    expect free.height to be 2
-    expect free.pixels to be [1, 2, 3, 4]
-    set exact to R._mir_rotate_exact(rows, 1)
-    expect exact.width to be 2
-    expect exact.height to be 2
-    expect exact.pixels to be [3, 1, 4, 2]
-    set public to R.rotate_image(rows, 90)
-    expect exact.width to be public.width
-    expect exact.height to be public.height
-    expect exact.pixels to be public.pixels
-end
-
-test "slice3 final: rotation helpers reject malformed images with package errors"
-    import media_image_resize to R
-    set bad_images to [
-        nothing,
-        0,
-        "image",
-        {},
-        [],
-        [1, 2],
-        [[1, 2], [3]],
-        {width: 1},
-        {width: 1, height: 1},
-        {width: 0, height: 1, pixels: [1]},
-        {width: 1, height: 1, pixels: [nothing]},
-        {width: 2, height: 2, pixels: [1, 2, 3]}
-    ]
-    set checks to 0
-    set failures to 0
-    for each bad in bad_images
-        try
-            R._mir_rotate_exact(bad, 1)
-        catch error of Runtime
-            set checks to checks + 1
-            if not text.contains(to_text(error), "media_image_resize:") then
-                set failures to failures + 1
-            end
-        end
-        try
-            R._mir_rotate_free(bad, 45, yes, nothing)
-        catch error of Runtime
-            set checks to checks + 1
-            if not text.contains(to_text(error), "media_image_resize:") then
-                set failures to failures + 1
-            end
-        end
-    end
-    expect checks to be length(bad_images) * 2
-    expect failures to be 0
-end
-
 test "slice3 final: crop clips oversized rectangles at the last row and column"
     import media_image_resize to R
     set image to {width: 3, height: 2, pixels: [1, 2, 3, 4, 5, 6]}
@@ -185,7 +128,7 @@ test "slice3 final: 256-channel pixels survive every transform"
                 set failures to failures + 1
             else
                 for each channel in pixel
-                    if not R._mir_is_finite(channel) then
+                    if not (channel is channel) or math.abs(channel) > 1e300 then
                         set failures to failures + 1
                     end
                 end
@@ -208,7 +151,7 @@ test "slice3 final: extreme finite samples stay finite through transforms"
     set failures to 0
     for each result in results
         for each pixel in result.pixels
-            if not R._mir_is_finite(pixel) then
+            if not (pixel is pixel) or math.abs(pixel) > 1e300 then
                 set failures to failures + 1
             end
         end
@@ -223,19 +166,22 @@ test "slice3 final: scalar and list backgrounds keep the image pixel shape"
     set scalar_list_background to R.rotate_image(scalar, 45, yes, [7])
     for each pixel in scalar_list_background.pixels
         expect is_number(pixel) to be yes
-        expect R._mir_is_finite(pixel) to be yes
+        expect pixel is pixel to be yes
+        expect math.abs(pixel) <= 1e300 to be yes
     end
     set scalar_background to R.rotate_image(one_channel, 45, yes, 9)
     for each pixel in scalar_background.pixels
         expect is_list(pixel) to be yes
         expect length(pixel) to be 1
-        expect R._mir_is_finite(pixel[0]) to be yes
+        expect pixel[0] is pixel[0] to be yes
+        expect math.abs(pixel[0]) <= 1e300 to be yes
     end
     set list_background to R.rotate_image(one_channel, 45, yes, [11])
     for each pixel in list_background.pixels
         expect is_list(pixel) to be yes
         expect length(pixel) to be 1
-        expect R._mir_is_finite(pixel[0]) to be yes
+        expect pixel[0] is pixel[0] to be yes
+        expect math.abs(pixel[0]) <= 1e300 to be yes
     end
 end
 

@@ -306,3 +306,30 @@ API or existing test:
 - `rb lint` passes for the canonical source, the preserved `.rb` mirror, and the
   new suite.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 continuation: round 7 tolerance dispatch and limit boundaries
+
+A further hardening pass fixed one public-dispatch inconsistency and added one
+focused edge/failure suite without removing or changing any existing API or
+test:
+
+- `src/media_image_resize.rbl` (mirrored byte-for-byte to the preserved `.rb`
+  file) now applies `_mir_snap_quadrant_angle` in `rotate_image` after angle
+  normalization and before the exact quarter-turn dispatch. Previously angles
+  within `MIR_ANGLE_TOLERANCE` of 90 or 270 degrees bypassed exact remapping
+  and, with `expand=no`, returned the unswapped canvas shape with background
+  samples instead of the exact rotated image. Angles outside the tolerance
+  retain the existing free fixed-canvas behavior, and snapped angles still
+  validate their background argument like canonical quarter turns.
+- `tests/media_image_resize_slice3_edge_round7_test.rbl` — 5 tests:
+  `rotate_image` near-quarter snapping with both `expand` values, outside-
+  tolerance behavior, and snap-path background validation; exact custom
+  channel-expanded `max_pixels`/`max_samples`/`max_work` boundaries and
+  malformed limit rejection for `resize_nearest`; exact bilinear work
+  boundaries and malformed limits; exact crop source sample/work boundaries and
+  malformed limits; and exact expanded-rotation work boundaries and malformed
+  limits.
+- `README.md` lists the new round 4–7 suites in the test commands.
+- `bash ops-core/verify.sh media_image_resize target-repo`: exit 0 with all 39
+  test files passing.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

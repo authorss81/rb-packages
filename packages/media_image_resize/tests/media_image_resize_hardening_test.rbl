@@ -640,3 +640,368 @@ test "all public operations return canonical image records"
         expect length(result.pixels) to be result.width * result.height
     end
 end
+test "non-finite arithmetic and parsed non-finite numbers are rejected by the runtime"
+    import media_image_resize to R
+    set caught to 0
+    try
+        set probe to 0 / 0
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        set probe to 1.0 / 0.0
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        set probe to (0 - 1.0) / 0.0
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        set probe to to_number("NaN")
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        set probe to to_number("Infinity")
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        set probe to to_number("-Infinity")
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    expect caught to be 6
+end
+
+test "NaN and infinities are rejected across every numeric input position"
+    import media_image_resize to R
+    set source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
+    set rgb to {width: 1, height: 1, pixels: [[1, 2, 3]]}
+    // NaN
+    set caught to 0
+    try
+        R.resize_nearest({width: 1, height: 1, pixels: [0 / 0]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest({width: 1, height: 1, pixels: [[0 / 0]]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear({width: 1, height: 1, pixels: [0 / 0]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear({width: 1, height: 1, pixels: [[1, 0 / 0, 3]]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image({width: 1, height: 1, pixels: [0 / 0]}, 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image({width: 1, height: 1, pixels: [[0 / 0]]}, 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image({width: 1, height: 1, pixels: [0 / 0]}, 90)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image({width: 1, height: 1, pixels: [[0 / 0]]}, 90)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest({width: 0 / 0, height: 1, pixels: [1]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image({width: 1, height: 0 / 0, pixels: [1]}, 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest(source, 0 / 0, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest(source, 1, 0 / 0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear(source, 0 / 0, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear(source, 1, 0 / 0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0 / 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0, 0 / 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0, 0, 0 / 0, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0, 0, 1, 0 / 0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image(source, 0 / 0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image(source, 45, yes, 0 / 0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image(rgb, 45, yes, [0 / 0, 0, 0])
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    expect caught to be 21
+    // positive infinity
+    set caught to 0
+    try
+        R.resize_nearest({width: 1, height: 1, pixels: [1.0 / 0.0]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest({width: 1, height: 1, pixels: [[1.0 / 0.0]]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear({width: 1, height: 1, pixels: [1.0 / 0.0]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear({width: 1, height: 1, pixels: [[1, 1.0 / 0.0, 3]]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image({width: 1, height: 1, pixels: [1.0 / 0.0]}, 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image({width: 1, height: 1, pixels: [[1.0 / 0.0]]}, 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image({width: 1, height: 1, pixels: [1.0 / 0.0]}, 90)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image({width: 1, height: 1, pixels: [[1.0 / 0.0]]}, 90)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest({width: 1.0 / 0.0, height: 1, pixels: [1]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image({width: 1, height: 1.0 / 0.0, pixels: [1]}, 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest(source, 1.0 / 0.0, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest(source, 1, 1.0 / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear(source, 1.0 / 0.0, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear(source, 1, 1.0 / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 1.0 / 0.0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0, 1.0 / 0.0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0, 0, 1.0 / 0.0, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0, 0, 1, 1.0 / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image(source, 1.0 / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image(source, 45, yes, 1.0 / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image(rgb, 45, yes, [1.0 / 0.0, 0, 0])
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    expect caught to be 21
+    // negative infinity
+    set caught to 0
+    try
+        R.resize_nearest({width: 1, height: 1, pixels: [(0 - 1.0) / 0.0]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest({width: 1, height: 1, pixels: [[(0 - 1.0) / 0.0]]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear({width: 1, height: 1, pixels: [(0 - 1.0) / 0.0]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear({width: 1, height: 1, pixels: [[1, (0 - 1.0) / 0.0, 3]]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image({width: 1, height: 1, pixels: [(0 - 1.0) / 0.0]}, 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image({width: 1, height: 1, pixels: [[(0 - 1.0) / 0.0]]}, 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image({width: 1, height: 1, pixels: [(0 - 1.0) / 0.0]}, 90)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image({width: 1, height: 1, pixels: [[(0 - 1.0) / 0.0]]}, 90)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest({width: (0 - 1.0) / 0.0, height: 1, pixels: [1]}, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image({width: 1, height: (0 - 1.0) / 0.0, pixels: [1]}, 0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest(source, (0 - 1.0) / 0.0, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_nearest(source, 1, (0 - 1.0) / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear(source, (0 - 1.0) / 0.0, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.resize_bilinear(source, 1, (0 - 1.0) / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, (0 - 1.0) / 0.0, 0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0, (0 - 1.0) / 0.0, 1, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0, 0, (0 - 1.0) / 0.0, 1)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.crop_image(source, 0, 0, 1, (0 - 1.0) / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image(source, (0 - 1.0) / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image(source, 45, yes, (0 - 1.0) / 0.0)
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    try
+        R.rotate_image(rgb, 45, yes, [(0 - 1.0) / 0.0, 0, 0])
+    catch error of Runtime
+        set caught to caught + 1
+    end
+    expect caught to be 21
+end

@@ -6,7 +6,8 @@
 // expansion, extreme finite angles, maximum channel counts, one-row and
 // one-column images, row-list immutability, and normalized rotation
 // backgrounds. Every assertion uses only the public API plus the documented
-// package prefix on errors.
+// package prefix on errors; internal-helper coverage lives in the dedicated
+// internal-helpers suite.
 
 test "slice3 contract: whole-number float dimensions and offsets match integer calls"
     import media_image_resize to R
@@ -51,7 +52,8 @@ test "slice3 contract: extreme finite angles stay finite and bounded"
         expect result.width <= 1000000 to be yes
         expect result.height <= 1000000 to be yes
         for each pixel in result.pixels
-            expect R._mir_is_finite(pixel) to be yes
+            expect pixel is pixel to be yes
+            expect math.abs(pixel) <= 1e300 to be yes
         end
     end
 end
@@ -140,12 +142,46 @@ end
 test "slice3 contract: flat pixel lists win when counts match dimensions"
     import media_image_resize to R
     set flat to {width: 1, height: 2, pixels: [[7], [8]]}
-    set as_rows to R._mir_image_from_rows([[7], [8]])
-    expect as_rows.pixels to be [7, 8]
     set result to R.crop_image(flat, 0, 0, 1, 2)
     expect result.pixels to be [[7], [8]]
     for each pixel in result.pixels
         expect is_list(pixel) to be yes
         expect length(pixel) to be 1
     end
+end
+
+test "slice3 contract: whole-number float source dimensions match integer sources"
+    import media_image_resize to R
+    set float_source to {width: 2.0, height: 1.0, pixels: [[1, 2, 3], [4, 5, 6]]}
+    set int_source to {width: 2, height: 1, pixels: [[1, 2, 3], [4, 5, 6]]}
+    set float_nearest to R.resize_nearest(float_source, 3, 2)
+    set int_nearest to R.resize_nearest(int_source, 3, 2)
+    expect float_nearest.pixels to be int_nearest.pixels
+    expect to_text(float_nearest.width) to be "3"
+    expect to_text(float_nearest.height) to be "2"
+    set float_bilinear to R.resize_bilinear(float_source, 3, 2)
+    set int_bilinear to R.resize_bilinear(int_source, 3, 2)
+    expect float_bilinear.pixels to be int_bilinear.pixels
+    expect to_text(float_bilinear.width) to be "3"
+    expect to_text(float_bilinear.height) to be "2"
+    set float_crop to R.crop_image(float_source, 0, 0, 2, 1)
+    set int_crop to R.crop_image(int_source, 0, 0, 2, 1)
+    expect float_crop.pixels to be int_crop.pixels
+    expect to_text(float_crop.width) to be "2"
+    expect to_text(float_crop.height) to be "1"
+    set float_rotate to R.rotate_image(float_source, 90)
+    set int_rotate to R.rotate_image(int_source, 90)
+    expect float_rotate.pixels to be int_rotate.pixels
+    expect to_text(float_rotate.width) to be "1"
+    expect to_text(float_rotate.height) to be "2"
+    set float_free to R.rotate_image(float_source, 90.0)
+    set int_free to R.rotate_image(int_source, 90)
+    expect float_free.pixels to be int_free.pixels
+    expect to_text(float_free.width) to be "1"
+    expect to_text(float_free.height) to be "2"
+    set float_tilt to R.rotate_image(float_source, 45.0)
+    set int_tilt to R.rotate_image(int_source, 45)
+    expect float_tilt.pixels to be int_tilt.pixels
+    expect to_text(float_tilt.width) to be to_text(int_tilt.width)
+    expect to_text(float_tilt.height) to be to_text(int_tilt.height)
 end

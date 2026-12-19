@@ -161,16 +161,25 @@ enforces the following limits before allocating output:
 
 - Each image dimension, target dimension, crop size, and crop origin must be at
   most `1,000,000`.
-- An image, target image, or expanded rotation must contain at most `4,000,000`
-  pixels.
+- Hard ceilings allow at most `4,000,000` pixels, `16,000,000` samples, and
+  `64,000,000` work units per call. The default per-call budgets are lower:
+  `1,000,000` pixels, `4,000,000` samples, and `16,000,000` work units.
 - Every pixel must use at most `256` channels.
 - Every channel value must be finite and have magnitude at most `1e300`.
   This prevents extreme finite inputs from overflowing during bilinear
   interpolation or rotation sampling.
 - Rotation angles must be finite and are normalized modulo 360 degrees.
+- Internal exact-rotation helpers require `turns` to be an integer in `0..3`.
+- Row-list and record inputs are validated before flattened payload lists are
+  allocated, and free rotation treats out-of-bounds samples as background
+  instead of tolerance-clamping them to image edges.
 
-The limits are far above normal image sizes and apply equally to reference and
-fractional inputs. Existing behavior for values inside the limits is unchanged.
+Every public function accepts an optional trailing `limits` record, for
+example `{max_pixels: 100000, max_samples: 400000, max_work: 1000000}`.
+Omitted fields use the defaults, and values can be lowered freely or raised up
+to the hard ceilings when a host explicitly trusts larger inputs: `resize_nearest(..., limits)`,
+`resize_bilinear(..., limits)`, `crop_image(..., limits)`, and
+`rotate_image(..., limits)`.
 
 ## Attribution
 
@@ -199,6 +208,10 @@ rb test tests/media_image_resize_slice3_final_edge_test.rbl
 rb test tests/media_image_resize_slice3_hardening2_test.rbl
 rb test tests/media_image_resize_slice3_edge_round2_test.rbl
 rb test tests/media_image_resize_slice3_edge_round3_test.rbl
+rb test tests/media_image_resize_slice3_edge_round4_test.rbl
+rb test tests/media_image_resize_slice3_edge_round5_test.rbl
+rb test tests/media_image_resize_slice3_edge_round6_test.rbl
+rb test tests/media_image_resize_slice3_edge_round7_test.rbl
 ```
 
 The original `.rb` suites are preserved and remain runnable with the same
