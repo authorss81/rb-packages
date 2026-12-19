@@ -295,7 +295,8 @@ test "validate_crc and validate_crc_chunks raise on bad types like the other cod
         set caught to yes
     end
     expect caught to be yes
-    expect P.validate_crc_chunks([page, []]) to be no
+    expect P.validate_crc_chunks([page, []]) to be yes
+    expect P.validate_crc_chunks([[], ""]) to be no
     expect P.validate_crc_chunks([page, "not an ogg page"]) to be no
 end
 

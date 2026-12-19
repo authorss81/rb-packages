@@ -146,7 +146,7 @@ test "stream validation enforces serial, sequence, BOS, EOS, and continued invar
     while length(body255) < 255
         append("body255", 1)
     end
-    set open_page to P.build_page({body: body255, segments: [255], bos: yes, sequence: 0, serial: 9})
+    set open_page to P.build_page({body: body255, segments: [255], granule_position: -1, bos: yes, sequence: 0, serial: 9})
     set cont_page to P.build_page({body: [1], segments: [1], continued: yes, eos: yes, sequence: 1, serial: 9})
     expect P.validate_stream([open_page, cont_page]) to be yes
     set bad_cont to P.build_page({body: [1], segments: [1], continued: no, eos: yes, sequence: 1, serial: 9})
@@ -245,6 +245,203 @@ test "reachable internal helpers validate their inputs with catchable errors"
     expect P._mop_derive_segments([], yes) to be [0]
     expect P._mop_is_byte(1.0) to be yes
     expect P._mop_is_byte(1.5) to be no
+end
+
+test "reachable CRC table helpers reject forged tables and bad ranges"
+    import media_ogg_page to P
+    set tables to P._mop_crc_tables()
+    expect P._mop_crc_update(0, "123456789", tables) to be P.compute_crc32("123456789", no)
+
+    // Missing fields and non-list records fail with package errors.
+    set bad_records to [
+        "not a record",
+        {},
+        {nibble: []}
+    ]
+    for each bad_tables in bad_records
+        set caught to no
+        set message to ""
+        try
+            P._mop_crc_update(0, [1, 2, 3], bad_tables)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_ogg_page") to be yes
+    end
+
+    // Forged nibble and layer table entries are rejected before use.
+    set bad_nibble to []
+    set index to 0
+    while index < 256
+        if index is 0 then
+            append("bad_nibble", 16)
+        else
+            append("bad_nibble", tables.nibble[index])
+        end
+        set index to index + 1
+    end
+    set nibble_record to tables
+    set nibble_record.nibble to bad_nibble
+    set caught to no
+    try
+        P._mop_crc_update(0, [1], nibble_record)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        P._mop_crc_range(0, [1], 0, 1, nibble_record, -1, -1)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set bad_layer to []
+    set index to 0
+    while index < 256
+        if index is 0 then
+            append("bad_layer", 300)
+        else
+            append("bad_layer", 0)
+        end
+        set index to index + 1
+    end
+    set layer_record to P._mop_crc_tables()
+    set layer_record.m00 to bad_layer
+    set caught to no
+    try
+        P._mop_crc_update(0, [1], layer_record)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set short_record to P._mop_crc_tables()
+    set short_record.m33 to [1, 2]
+    set caught to no
+    try
+        P._mop_crc_update(0, [1], short_record)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Direct CRC range calls validate data bytes and every bound.
+    set range_cases to [
+        {crc: -1, data: [1], start: 0, stop: 1, zero_from: -1, zero_to: -1},
+        {crc: 0, data: [256], start: 0, stop: 1, zero_from: -1, zero_to: -1},
+        {crc: 0, data: 1, start: 0, stop: 1, zero_from: -1, zero_to: -1},
+        {crc: 0, data: [1], start: -1, stop: 1, zero_from: -1, zero_to: -1},
+        {crc: 0, data: [1], start: 0, stop: 2, zero_from: -1, zero_to: -1},
+        {crc: 0, data: [1], start: 1, stop: 0, zero_from: -1, zero_to: -1},
+        {crc: 0, data: [1], start: 0, stop: 1, zero_from: 0, zero_to: 2},
+        {crc: 0, data: [1], start: 0, stop: 1, zero_from: 1, zero_to: 0}
+    ]
+    for each case in range_cases
+        set caught to no
+        try
+            P._mop_crc_range(case.crc, case.data, case.start, case.stop, tables, case.zero_from, case.zero_to)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "reachable nibble XOR and checksum splice helpers validate table and page bytes"
+    import media_ogg_page to P
+    set nibble to P._mop_nibble_table()
+    expect length(nibble) to be 256
+    expect P._mop_xor8_with_table(nibble, 171, 205) to be P._mop_xor8(171, 205)
+
+    set short_table to []
+    set index to 0
+    while index < 255
+        append("short_table", nibble[index])
+        set index to index + 1
+    end
+    set bad_table to []
+    set index to 0
+    while index < 256
+        if index is 0 then
+            append("bad_table", 16)
+        else
+            append("bad_table", nibble[index])
+        end
+        set index to index + 1
+    end
+    set table_cases to [short_table, bad_table, [1.5]]
+    for each table in table_cases
+        set caught to no
+        try
+            P._mop_xor8_with_table(table, 1, 2)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+
+    set page to P.build_page({body: [1], segments: [1]})
+    set spliced to P._mop_splice_checksum(page, 0)
+    expect length(spliced) to be length(page)
+    expect spliced[22] to be 0
+    expect spliced[25] to be 0
+    set bad_page to []
+    set index to 0
+    while index < length(page)
+        if index is 5 then
+            append("bad_page", 300)
+        else
+            append("bad_page", page[index])
+        end
+        set index to index + 1
+    end
+    set caught to no
+    try
+        P._mop_splice_checksum(bad_page, 0)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "parse_page validates verify_crc before input and offset options"
+    import media_ogg_page to P
+    set page to P.build_page({body: [1], segments: [1]})
+    expect P.parse_page(123, -5, "bad").error_code to be "bad_verify"
+    expect P.parse_page(page, -1, 7).error_code to be "bad_verify"
+    expect P.parse_page(page, 999999, no).error_code to be "truncated_header"
+    expect P.parse_page(page, -1, yes).error_code to be "bad_offset"
+    expect P.parse_page_header(nothing, "bad").error_code to be "bad_verify"
+
+    set caught to no
+    try
+        P._mop_parse_at("not a list", -1, "bad")
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "text byte-budget precheck is capped and handles multibyte text"
+    import media_ogg_page to P
+    expect P._mop_text_utf8_len_capped("abc", 3) to be 3
+    expect P._mop_text_utf8_len_capped("abc", 2) to be -1
+    set unit to "😀"
+    set big to unit
+    set index to 0
+    while index < 18
+        set big to big + big
+        set index to index + 1
+    end
+    // 262144 4-byte code points = 1048576 bytes, crossing the 32768-char slice path.
+    expect length(big) to be 262144
+    expect P._mop_text_utf8_len_capped(big, 1048576) to be 1048576
+    expect P._mop_text_utf8_len_capped(big + unit, 1048576) to be -1
+    expect P._mop_text_utf8_len_capped("", 0) to be 0
 end
 
 test "documented budgets complete for many minimal pages and at-cap text"

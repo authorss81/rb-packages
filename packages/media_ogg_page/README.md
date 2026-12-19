@@ -9,10 +9,12 @@ dependencies.
 
 Concept id: `media_media_ogg_page`
 
-Canonical source: `src/media_ogg_page.rbl`. `src/media_ogg_page.rb` is kept as
-an identical synced copy for compatibility, and both the package-local and
-repository-root `modules/` trees expose the module through `.rbl` and `.rb`
-symlinks.
+Canonical source: `src/media_ogg_page.rbl`. `src/media_ogg_page.rb` is a
+compatibility symlink to the canonical source, so the two paths can never
+drift; both the package-local and repository-root `modules/` trees expose the
+module through `.rbl` and `.rb` symlinks. The compatibility test path
+`tests/media_ogg_page_test.rb` is likewise a symlink to
+`tests/media_ogg_page_test.rbl` to avoid duplicated suites.
 
 The wire format follows RFC 3533 and the Xiph.Org libogg reference
 implementation (BSD-3-Clause).
@@ -157,7 +159,9 @@ maximum-size page) per call.
 
 Validates a non-empty list of page-aligned byte buffers by applying
 `validate_crc` semantics to each one and returning `yes` only when every chunk
-passes. The optional `single_page` flag is passed through to each chunk, so
+passes. Empty (`[]` or `""`) chunks are harmless no-ops, matching
+`validate_stream_chunks`; a list containing only empty chunks returns `no`.
+The optional `single_page` flag is passed through to each chunk, so
 `validate_crc_chunks(chunks, yes)` can be used when each chunk must contain
 exactly one page. This keeps each individual CRC computation within the one-page budget
 while allowing streams to be checked in caller-controlled slices. To bound total
@@ -182,7 +186,11 @@ serial must set `bos`, must start at sequence `0`, and must not be continued;
 subsequent pages must not set `bos`, must increment the sequence number
 modulo `2^32`, must match the previous page's open-packet state
 (`continued` is expected exactly when the previous page ended with a `255`
-lacing value), and must not follow an `eos` page for the same serial. Every
+lacing value), and must not follow an `eos` page for the same serial. Granule
+positions follow the RFC 3533 sentinel contract: a page completing no packet
+must carry `-1`, a page completing packets must carry a real position, an
+`eos` page may not leave the granule at `-1`, and non-sentinel positions must
+be non-decreasing per serial when compared as unsigned 64-bit values. Every
 page must pass full structural and CRC validation. By default every serial
 must end with an `eos` page; pass `{require_eos: no}` (or `no`) to allow open
 streams. Option records accept only `require_eos` and its alias

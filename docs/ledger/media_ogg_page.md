@@ -5,10 +5,11 @@ Concept id: `media_media_ogg_page`
 
 ## Implementation
 
-Canonical source: `src/media_ogg_page.rbl`. The original
-`src/media_ogg_page.rb` is preserved unchanged for compatibility. Both the
-package-local and repository-root `modules/` trees expose the module through
-`.rbl` and `.rb` symlinks, with `.rbl` preferred by the package metadata.
+Canonical source: `src/media_ogg_page.rbl`. The compatibility path
+`src/media_ogg_page.rb` is a symlink to the canonical source so the two paths
+can never drift. Both the package-local and repository-root `modules/` trees
+expose the module through `.rbl` and `.rb` symlinks, with `.rbl` preferred by
+the package metadata.
 
 Exports:
 
@@ -36,12 +37,13 @@ Attribution and upstream references live in `rb.toml`.
 
 ## Tests
 
-- `tests/media_ogg_page_test.rbl` — canonical preserved suite.
+- `tests/media_ogg_page_test.rbl` — canonical preserved suite;
+  `tests/media_ogg_page_test.rb` is a symlink to it so the compatibility path
+  cannot duplicate or drift from the canonical suite.
 - `tests/media_ogg_page_acceptance_test.rbl` — focused acceptance coverage for
   the known Opus fixture CRC, `255` lacing continuation, continued-flag and
   sequence round-trips, flipped-body checksum rejection, structured header
   errors, and lacing/body mismatch rejection.
-- `tests/media_ogg_page_test.rb` — preserved original suite.
 - `tests/media_ogg_page_stream_test.rb` — real OpusHead fixture with a golden
   Ogg CRC, continued-page flags, lacing derivation, truncation at every byte,
   and offset parsing.
@@ -50,9 +52,18 @@ Attribution and upstream references live in `rb.toml`.
   errors.
 - `tests/media_ogg_page_review_test.rb` — lacing/page disambiguation, unsafe
   bare-number granule positions, structural CRC validation, and CRC caps.
-- `tests/media_ogg_page_round2_test.rb` — chunk-budget limits, impossible
-  `end_packet` derivations, absolute offsets, `nothing` option fallbacks, and
-  UTF-8 expansion limits.
+- `tests/media_ogg_page_review2_test.rb` through
+  `tests/media_ogg_page_review5_test.rb` — empty-lacing edge cases, hardened
+  internal helper inputs, linear fragmented stream validation, immutable
+  capture/build whitelists, and stream option alias validation.
+- `tests/media_ogg_page_round2_test.rb` through
+  `tests/media_ogg_page_round6_test.rb` — documented chunk/stream budgets, UTF-8
+  byte accounting, absolute offsets, option aliases, and boundary inputs.
+- `tests/media_ogg_page_edges_test.rbl` — edge-case coverage for lacing, CRC,
+  chunk emptiness, and conversion behavior.
+- `tests/media_ogg_page_slice2_hardening_test.rbl` — granule sentinel/EOS and
+  unsigned monotonicity invariants, unified empty-chunk semantics, pending
+  buffer immutability, and independent correctness-checked CRC table views.
 
 Acceptance coverage includes the known Ogg fixture, lacing values containing
 `255`, a single flipped body byte failing CRC validation, and structured errors
