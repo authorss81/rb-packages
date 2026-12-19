@@ -89,17 +89,25 @@ test "hardening: Windows drives, mixed separators and UNC roots stay clamps"
     expect P.split_path("\\\\server\\share\\a", yes) to be ["server", "share", "a"]
 end
 
-test "hardening: cleaning is idempotent across POSIX and Windows samples"
+test "hardening: cleaning is idempotent across POSIX and Windows samples with concrete forms"
     import sys_path_clean as P
     set posix_samples to ["", ".", "./", "..", "../..", "a//b/", "/a/../..", "/../../x", "a/../../b", ".../..", "/a/./b/../c/", "link/../target", "a/./../b/../../c"]
+    set posix_expected to [".", ".", ".", "..", "../..", "a/b", "/", "/x", "../b", ".", "/a/c", "target", "../c"]
+    set posix_index to 0
     for each sample in posix_samples
         set once to P.clean_path(sample)
+        expect once to be posix_expected[posix_index]
         expect P.clean_path(once) to be once
+        set posix_index to posix_index + 1
     end
     set windows_samples to ["C:\\", "C:", "C:foo\\..\\bar", "\\\\server\\share\\a\\..\\b", "\\a\\..\\b", "a\\b\\..\\c"]
+    set windows_expected to ["C:\\", "C:", "C:bar", "\\\\server\\share\\b", "\\b", "a\\c"]
+    set windows_index to 0
     for each sample in windows_samples
         set once to P.clean_path(sample, yes)
+        expect once to be windows_expected[windows_index]
         expect P.clean_path(once, yes) to be once
+        set windows_index to windows_index + 1
     end
 end
 
@@ -212,4 +220,34 @@ test "hardening: deep parent chains within the bound remain stable"
     set rooted to "/" + text.join(rooted_parts, "/")
     expect P.clean_path(rooted) to be "/"
     expect P.path_components(rooted) to be []
+end
+
+test "hardening: Windows separator floods and mixed-case extended UNC stay linear"
+    import sys_path_clean as P
+    set flood to "\\"
+    repeat 23 times
+        set flood to flood + flood
+    end
+    expect length(flood) to be 8388608
+    set safe_flood to P.clean_path_safe(flood, yes)
+    expect safe_flood.ok to be no
+    expect safe_flood.error.code to be "invalid_path"
+    set mixed to "a/"
+    repeat 22 times
+        set mixed to mixed + mixed
+    end
+    expect length(mixed) to be 8388608
+    set win_components to text.replace(mixed, "/", "\\")
+    set safe_components to P.clean_path_safe(win_components, yes)
+    expect safe_components.ok to be no
+    expect safe_components.error.code to be "component_limit"
+    set slash_flood to "/"
+    repeat 22 times
+        set slash_flood to slash_flood + slash_flood
+    end
+    set ext_flood to "\\\\?\\UnC\\server\\share\\" + slash_flood
+    set safe_ext to P.clean_path_safe(ext_flood, yes)
+    expect safe_ext.ok to be no
+    expect safe_ext.error.code to be "component_limit"
+    expect P.clean_path("\\\\?\\uNc\\server\\share\\a\\..\\b", yes) to be "\\\\?\\UNC\\server\\share\\b"
 end
