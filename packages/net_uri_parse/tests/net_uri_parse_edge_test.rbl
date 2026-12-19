@@ -136,7 +136,14 @@ test "net_uri_parse edge: raw delimiters and controls are rejected where spec fo
     expect U.parse_uri("http://example.com/a@b?x=@#@").path to be "/a@b"
     expect U.parse_uri("http://example.com/a@b?x=@#@").query to be "x=@"
 
-    expect U.parse_uri("http://example.com/#a#b").fragment to be "a#b"
+    set fragment_caught to no
+    try
+        U.parse_uri("http://example.com/#a#b")
+    catch error of Runtime
+        set fragment_caught to yes
+    end
+    expect fragment_caught to be yes
+    expect U.parse_uri("http://example.com/#a%23b").fragment to be "a%23b"
 
     expect U.parse_uri("http://user%40name@example.com/a%23b?x=%5B%5D#%60").href to be "http://user%40name@example.com/a%23b?x=%5B%5D#%60"
     expect U.parse_uri("http://example.com/%5B%5D").path to be "/%5B%5D"
@@ -149,11 +156,15 @@ test "net_uri_parse edge: authority empty parts and port boundaries"
     expect bare.host to be ""
     set root to U.parse_uri("///")
     expect root.path to be "/"
-    set empty_port_host to U.parse_uri("//:8080")
-    expect empty_port_host.host to be ""
-    expect empty_port_host.port to be 8080
-    expect U.parse_uri("http://user:pw@/x").username to be "user"
-    expect U.parse_uri("http://user@:99/x").port to be 99
+    for each bad_authority in ["//:8080", "http://user:pw@/x", "http://user@:99/x", "http://:/x", "http://:80/x"]
+        set caught to no
+        try
+            U.parse_uri(bad_authority)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
     expect U.parse_uri("http://[::1]:/x").port is nothing to be yes
     expect U.parse_uri("http://example.com:0/").port to be 0
     expect U.parse_uri("http://example.com:65535/").port to be 65535
@@ -317,7 +328,7 @@ test "net_uri_parse edge: join handles spec matrix and authority guards"
     end
     expect U.join_uri("a/b/c", "../..") to be "/"
     expect U.join_uri("a/b/c", "../../g") to be "g"
-    expect U.join_uri("a/b/c", "/../g") to be "g"
+    expect U.join_uri("a/b/c", "/../g") to be "/g"
     expect U.join_uri("", "a/../b") to be "/b"
     expect U.join_uri("urn:a", "//evil") to be "urn://evil"
     expect U.parse_uri(U.join_uri("urn:a", "//evil")).host to be "evil"
@@ -350,11 +361,7 @@ test "net_uri_parse edge: format_uri round trips parsed edge references"
         "//",
         "///",
         "////",
-        "//:8080",
         "//[::1]:8080/x",
-        "http://user@/x",
-        "http://:/x",
-        "http://:80/x",
         "http://example.com:",
         "http://example.com?#",
         "?",

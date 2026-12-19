@@ -525,7 +525,7 @@ end
 test "net_uri_parse: join resolves relative bases with absolute references"
     import net_uri_parse as U
     expect U.join_uri("a/b/c", "/./g") to be "/g"
-    expect U.join_uri("a/b/c", "/../g") to be "g"
+    expect U.join_uri("a/b/c", "/../g") to be "/g"
     expect U.join_uri("a/b/", "../c") to be "a/c"
     expect U.join_uri("a//b/c", "../d") to be "a/d"
     expect U.join_uri("a/b/c", "../../g?x=1#f") to be "g?x=1#f"
@@ -1095,7 +1095,14 @@ end
 
 test "net_uri_parse: parse rejects raw URI delimiters in wrong components"
     import net_uri_parse as U
-    expect U.parse_uri("http://x/#a#b").fragment to be "a#b"
+    set fragment_caught to no
+    try
+        U.parse_uri("http://x/#a#b")
+    catch error of Runtime
+        set fragment_caught to yes
+    end
+    expect fragment_caught to be yes
+    expect U.parse_uri("http://x/#a%23b").fragment to be "a%23b"
     expect U.parse_uri("http://x/a[b]c").path to be "/a[b]c"
     expect U.parse_uri("http://x/a]b").path to be "/a]b"
     expect U.parse_uri("http://x/?a[b]").query to be "a[b]"
@@ -1280,23 +1287,36 @@ test "net_uri_parse: parse handles empty authorities ports and IPv6 network refe
     expect double_root.path to be "//"
     expect double_root.href to be "////"
 
-    set empty_host to U.parse_uri("//:8080")
-    expect empty_host.authority to be ":8080"
-    expect empty_host.host to be ""
-    expect empty_host.port to be 8080
-    expect empty_host.href to be "//:8080"
-
     set ipv6 to U.parse_uri("//[::1]:8080/x")
     expect ipv6.scheme is nothing to be yes
     expect ipv6.host to be "[::1]"
     expect ipv6.port to be 8080
     expect ipv6.href to be "//[::1]:8080/x"
 
-    set user_only to U.parse_uri("http://user@/x")
-    expect user_only.authority to be "user@"
-    expect user_only.username to be "user"
-    expect user_only.host to be ""
-    expect user_only.href to be "http://user@/x"
+    for each bad_authority in ["//:8080", "http://user@/x", "http://user:pw@/x", "http://:/x", "http://:80/x", "http://@", "http://:@"]
+        set caught to no
+        try
+            U.parse_uri(bad_authority)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    for each bad_format in [
+        {username: "u", path: "/"},
+        {userinfo: "u:p", path: "/"},
+        {port: 80, path: "/"},
+        {scheme: "http", username: "u", path: "/"},
+        {scheme: "http", port: 80, path: "/"}
+    ]
+        set caught to no
+        try
+            U.format_uri(bad_format)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
 end
 
 test "net_uri_parse: parse canonicalizes reg-name hosts consistently"
@@ -1627,7 +1647,7 @@ test "net_uri_parse: join preserves the root for rooted relative bases"
     expect U.join_uri("/a/b", "/../d") to be "/d"
     expect U.join_uri("/a/b/c", "../../../g") to be "/g"
     expect U.join_uri("/a/b/", "../../d") to be "/d"
-    expect U.join_uri("a/b/c", "/../g") to be "g"
+    expect U.join_uri("a/b/c", "/../g") to be "/g"
     expect U.join_uri("a/b/c", "../../g") to be "g"
 end
 
@@ -1639,7 +1659,13 @@ test "net_uri_parse: join handles authorities queries and fragments precisely"
     expect U.join_uri(base, "http://u:p@x:80/y?z#f") to be "http://u:p@x:80/y?z#f"
     expect U.join_uri(base, "//u:p@x:8080") to be "http://u:p@x:8080"
     expect U.join_uri(base, "//") to be "http://"
-    expect U.join_uri(base, "//@") to be "http://@"
+    set join_at_caught to no
+    try
+        U.join_uri(base, "//@")
+    catch error of Runtime
+        set join_at_caught to yes
+    end
+    expect join_at_caught to be yes
     expect U.join_uri("http://a/b", "http://x/y/../z?") to be "http://x/z?"
     expect U.join_uri("http://a/b", "?") to be "http://a/b?"
     expect U.join_uri("http://a/b?old", "#") to be "http://a/b?old#"
@@ -1815,19 +1841,54 @@ test "net_uri_parse: query records handle thousands of duplicate keys"
     expect uri.query_params.other to be "x"
 end
 
-test "net_uri_parse: normalize handles a long reg-name host"
+test "net_uri_parse: enforce DNS host and label length limits"
     import net_uri_parse as U
-    set letters to []
+    set labels to []
     set index to 0
-    while index < 4096
-        append("letters", "a")
+    while index < 4
+        set letters to []
+        set letter_index to 0
+        while letter_index < 63
+            append("letters", "a")
+            set letter_index to letter_index + 1
+        end
+        append("labels", join(letters, ""))
         set index to index + 1
     end
-    set host to join(letters, "")
-    set uri to U.parse_uri("HTTP://" + host + ":80/x")
-    expect uri.host to be host
-    expect length(uri.host) to be 4096
-    expect U.normalize_uri(uri) to be "http://" + host + "/x"
+    // Four 63-byte labels plus three dots exceeds the 253-byte host cap.
+    set too_long_host to join(labels, ".")
+    expect length(too_long_host) to be 255
+    set host_caught to no
+    try
+        U.parse_uri("HTTP://" + too_long_host + ":80/x")
+    catch error of Runtime
+        set host_caught to yes
+    end
+    expect host_caught to be yes
+
+    // 253-byte host and 63-byte labels remain valid; 64-byte label and 254-byte host fail.
+    set valid_labels to [labels[0], labels[1], labels[2], text.slice(labels[3], 0, 61)]
+    set valid_host to join(valid_labels, ".")
+    expect length(valid_host) to be 253
+    expect U.parse_uri("HTTP://" + valid_host + ":80/x").host to be valid_host
+    expect U.normalize_uri("HTTP://" + valid_host + ":80/x") to be "http://" + valid_host + "/x"
+
+    set long_label to join(labels, "") + "a"
+    expect length(long_label) to be 253
+    set label_caught to no
+    try
+        U.parse_uri("http://" + long_label + ".com/")
+    catch error of Runtime
+        set label_caught to yes
+    end
+    expect label_caught to be yes
+    set format_caught to no
+    try
+        U.format_uri({scheme: "http", host: long_label + ".com", path: "/"})
+    catch error of Runtime
+        set format_caught to yes
+    end
+    expect format_caught to be yes
 end
 
 test "net_uri_parse: normalize keeps authority-less paths starting with double slashes unambiguous"

@@ -1,14 +1,32 @@
-test "net_uri_parse slice3 final: path escapes preserve encoded bytes and normalize stably"
+test "net_uri_parse slice3 final: path escapes preserve safe bytes and reject controls"
     import net_uri_parse as U
 
-    expect U.parse_uri("http://h/%00%1f%7f").path to be "/%00%1f%7f"
-    expect U.parse_uri("http://h/%00%1f%7f").href to be "http://h/%00%1f%7f"
-    expect U.normalize_uri("http://h/%00%1f%7f") to be "http://h/%00%1F%7F"
-    expect U.normalize_uri("http://h/%FF%C3") to be "http://h/%FF%C3"
-    expect U.normalize_uri(U.normalize_uri("http://h/%FF%C3")) to be "http://h/%FF%C3"
-    expect U.parse_uri("http://h/%FF%C3").path to be "/%FF%C3"
+    for each bad_path in ["/%00%1f%7f", "/%FF%C3", "/%7f", "/%C2%85", "/%E2%80%AE"]
+        set caught to no
+        try
+            U.parse_uri("http://h" + bad_path)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+        set caught to no
+        try
+            U.normalize_uri("http://h" + bad_path)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+        set caught to no
+        try
+            U.format_uri({scheme: "http", host: "h", path: bad_path})
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
     expect U.parse_uri("http://h/%7e%2d").path to be "/%7e%2d"
     expect U.normalize_uri("http://h/%7e%2d") to be "http://h/~-"
+    expect U.parse_uri("http://h/%2E%2E/a").path to be "/%2E%2E/a"
     expect U.normalize_uri("http://h/%2E%2E/a") to be "http://h/a"
 end
 

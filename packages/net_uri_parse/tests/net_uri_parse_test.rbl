@@ -90,7 +90,14 @@ test "net_uri_parse canonical: malformed inputs fail closed"
         expect caught to be yes
         expect text.contains(message, "net_uri_parse: ") to be yes
     end
-    expect U.parse_uri("http://example.com/#a#b").fragment to be "a#b"
+    set fragment_caught to no
+    try
+        U.parse_uri("http://example.com/#a#b")
+    catch error of Runtime
+        set fragment_caught to yes
+    end
+    expect fragment_caught to be yes
+    expect U.parse_uri("http://example.com/#a%23b").fragment to be "a%23b"
     expect U.parse_uri("http://example.com/[x]").path to be "/[x]"
     expect U.parse_uri("http://example.com/?x=[y]").query to be "x=[y]"
 

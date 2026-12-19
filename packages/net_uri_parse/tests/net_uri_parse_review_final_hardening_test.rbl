@@ -95,23 +95,31 @@ test "net_uri_parse review final: component-specific forbidden ASCII sets"
 
     expect U.parse_uri("http://h/a[b]c").path to be "/a[b]c"
     expect U.parse_uri("http://h/?a[]=1").query_pairs to be [["a[]", "1"]]
-    expect U.parse_uri("http://h/#a[b]#c").fragment to be "a[b]#c"
-    expect U.normalize_uri("http://h/?a[]=1#a[b]#c") to be "http://h/?a[]=1#a[b]#c"
-    expect U.format_uri({scheme: "http", host: "h", path: "/a[b]", query: "a[]=1", fragment: "a[b]#c"}) to be "http://h/a[b]?a[]=1#a[b]#c"
+    expect U.parse_uri("http://h/#a[b]").fragment to be "a[b]"
+    expect U.normalize_uri("http://h/?a[]=1#a[b]") to be "http://h/?a[]=1#a[b]"
+    expect U.format_uri({scheme: "http", host: "h", path: "/a[b]", query: "a[]=1", fragment: "a[b]"}) to be "http://h/a[b]?a[]=1#a[b]"
 
-    // Raw '#' is a structural delimiter in parsed URIs; once split it is
-    // rejected in path, query, and userinfo records because those components
-    // forbid it, while fragments allow raw '#'.
-    set parsed_fragment to U.parse_uri("http://h/a#b#c")
-    expect parsed_fragment.path to be "/a"
-    expect parsed_fragment.fragment to be "b#c"
+    // Raw '#' is a structural delimiter and is rejected in every component,
+    // including fragments; a literal '#' inside a fragment must be escaped.
+    for each bad_fragment_uri in ["http://h/a#b#c", "http://h/#a[b]#c"]
+        set fragment_caught to no
+        try
+            U.parse_uri(bad_fragment_uri)
+        catch error of Runtime
+            set fragment_caught to yes
+        end
+        expect fragment_caught to be yes
+    end
     expect U.parse_uri("http://u#name@h/").authority to be "u"
     expect U.parse_uri("http://h/?a%23b").query to be "a%23b"
+    expect U.parse_uri("http://h/#a%23b").fragment to be "a%23b"
+    expect U.normalize_uri("http://h/#a%23b") to be "http://h/#a%23b"
 
     set format_bads to [
         [{scheme: "http", host: "h", path: "/a#b"}, "invalid character in path"],
         [{scheme: "http", host: "h", query: "a#b"}, "invalid character in query"],
-        [{scheme: "http", host: "h", userinfo: "u#x"}, "invalid character in userinfo"]
+        [{scheme: "http", host: "h", userinfo: "u#x"}, "invalid character in userinfo"],
+        [{scheme: "http", host: "h", path: "/", fragment: "a[b]#c"}, "invalid character in fragment"]
     ]
     for each item in format_bads
         set caught to no
@@ -156,20 +164,29 @@ test "net_uri_parse review final: query record keys are escaped injectively"
     expect keys(U.parse_uri("/?=x").query_params) to be ["%"]
     expect collections.field(U.parse_uri("/?=x").query_params, "%") to be "x"
 
-    set nul_uri to U.parse_uri("/?a%00b=x")
-    expect nul_uri.query_pairs to be [["a" + nul + "b", "x"]]
-    expect keys(nul_uri.query_params) to be ["a%00b"]
-    expect collections.field(nul_uri.query_params, "a%00b") to be "x"
+    // parse_uri rejects decoded controls; the legacy record builder still
+    // sanitizes them injectively for callers of query_pairs/query_record.
+    set parse_nul_caught to no
+    try
+        U.parse_uri("/?a%00b=x")
+    catch error of Runtime
+        set parse_nul_caught to yes
+    end
+    expect parse_nul_caught to be yes
 
-    set tab_uri to U.parse_uri("/?a%09b=y")
-    expect keys(tab_uri.query_params) to be ["a%09b"]
-    expect collections.field(tab_uri.query_params, "a%09b") to be "y"
+    set nul_record to U.query_record("a%00b=x")
+    expect keys(nul_record) to be ["a%00b"]
+    expect collections.field(nul_record, "a%00b") to be "x"
+
+    set tab_record to U.query_record("a%09b=y")
+    expect keys(tab_record) to be ["a%09b"]
+    expect collections.field(tab_record, "a%09b") to be "y"
 
     // A literal raw key containing a percent escape-like spelling must not
     // collide with the sanitized control-character key.
     set literal_percent to U.parse_uri("/?a%2500b=literal")
     expect keys(literal_percent.query_params) to be ["a%2500b"]
-    expect keys(literal_percent.query_params) is not keys(nul_uri.query_params) to be yes
+    expect keys(literal_percent.query_params) is not keys(nul_record) to be yes
 
     set empty_uri to U.parse_uri("/?=empty&%25=percent")
     expect keys(empty_uri.query_params) to be ["%", "%25"]

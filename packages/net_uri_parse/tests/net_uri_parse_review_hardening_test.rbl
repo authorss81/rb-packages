@@ -91,7 +91,14 @@ test "net_uri_parse review hardening: format_uri rejects authority injection rec
 
     expect U.format_uri({scheme: "http", username: "u", password: "p:q", host: "h", path: "/"}) to be "http://u:p:q@h/"
     expect U.format_uri({scheme: "http", host: "h", path: "/a:b"}) to be "http://h/a:b"
-    expect U.format_uri({scheme: "http", host: "h", path: "/", fragment: "f#g"}) to be "http://h/#f#g"
+    set fragment_caught to no
+    try
+        U.format_uri({scheme: "http", host: "h", path: "/", fragment: "f#g"})
+    catch error of Runtime
+        set fragment_caught to yes
+    end
+    expect fragment_caught to be yes
+    expect U.format_uri({scheme: "http", host: "h", path: "/", fragment: "f%23g"}) to be "http://h/#f%23g"
     expect U.format_uri({scheme: "http", host: "h", port: 80.0, path: "/"}) to be "http://h:80/"
 end
 

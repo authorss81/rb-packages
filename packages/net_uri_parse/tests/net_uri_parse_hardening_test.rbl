@@ -292,10 +292,6 @@ test "net_uri_parse hardening: empty components round trip without gaining struc
         "/?",
         "/#",
         "http://",
-        "http://@",
-        "http://:@",
-        "http://:80",
-        "http://:/x",
         "//[::1]:0",
         "//[::1]:65535/x",
         "urn:",
@@ -315,6 +311,15 @@ test "net_uri_parse hardening: empty components round trip without gaining struc
         expect reparsed.href to be parsed.href
         set once to U.normalize_uri(raw)
         expect U.normalize_uri(once) to be once
+    end
+    for each bad_authority in ["http://@", "http://:@", "http://:80", "http://:/x", "//:8080", "http://user@/x"]
+        set caught to no
+        try
+            U.parse_uri(bad_authority)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
     end
     set guarded to {scheme: "http", authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "//evil", query: nothing, fragment: nothing}
     expect U.format_uri(guarded) to be "http:/.//evil"

@@ -235,7 +235,14 @@ test "net_uri_parse format hardening: rejects non-text optional fields and non-i
 
     expect U.format_uri({scheme: "http", host: "h", port: 80, path: "/"}) to be "http://h:80/"
     expect U.format_uri({scheme: "http", host: "h", port: 80.0, path: "/"}) to be "http://h:80/"
-    expect U.format_uri({scheme: "http", host: "h", path: "/", fragment: "f#g"}) to be "http://h/#f#g"
+    expect U.format_uri({scheme: "http", host: "h", path: "/", fragment: "f%23g"}) to be "http://h/#f%23g"
+    set fragment_caught to no
+    try
+        U.format_uri({scheme: "http", host: "h", path: "/", fragment: "f#g"})
+    catch error of Runtime
+        set fragment_caught to yes
+    end
+    expect fragment_caught to be yes
     expect U.format_uri({scheme: "http", host: "h", path: "/[x]"}) to be "http://h/[x]"
     expect U.format_uri({scheme: "http", host: "h", path: "/", query: "x=[y]"}) to be "http://h/?x=[y]"
 end
