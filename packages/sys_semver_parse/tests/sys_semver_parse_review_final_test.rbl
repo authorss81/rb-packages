@@ -12,14 +12,17 @@ test "assertion-independent fail-closed primitive raises without assert"
     end
     expect primitive_caught to be yes
     expect text.index_of(primitive_message, "Division by zero") is not nothing to be yes
-    set assert_caught to no
+    // The caller-controlled error-forging helper has been removed entirely.
+    set forge_caught to no
+    set forge_message to ""
     try
         S._ssp_fail("direct fail probe")
     catch error of Runtime failure
-        set assert_caught to yes
-        expect text.index_of(failure.message, "sys_semver_parse: direct fail probe") is not nothing to be yes
+        set forge_caught to yes
+        set forge_message to failure.message
     end
-    expect assert_caught to be yes
+    expect forge_caught to be yes
+    expect text.index_of(forge_message, "has no function '_ssp_fail'") is not nothing to be yes
     set namespaced to no
     try
         S.semver_parse("bad version")
@@ -100,8 +103,17 @@ test "record text conflicts with structured fields fail closed"
         end
         expect caught to be yes
     end
-    set consistent to S.semver_parse({text: "v1.2.3-rc.1+build.5", major: 1, minor: 2, patch: 3, prerelease: ["rc", 1], build: ["build", 5]})
+    set consistent to S.semver_parse({text: "1.2.3-rc.1+build.5", major: 1, minor: 2, patch: 3, prerelease: ["rc", 1], build: ["build", 5]})
     expect consistent.text to be "1.2.3-rc.1+build.5"
+    expect S.semver_parse_lax({text: "v1.2.3-rc.1+build.5", major: 1, minor: 2, patch: 3, prerelease: ["rc", 1], build: ["build", 5]}).text to be "1.2.3-rc.1+build.5"
+    set strict_record_rejected to no
+    try
+        S.semver_parse({text: "v1.2.3-rc.1+build.5"})
+    catch error of Runtime failure
+        set strict_record_rejected to yes
+        expect text.index_of(failure.message, "sys_semver_parse: strict version must not contain a prefix") is not nothing to be yes
+    end
+    expect strict_record_rejected to be yes
     expect S.semver_parse_lax({text: "9.8.7", major: 1, minor: 2, patch: 3}).text to be "9.8.7"
 end
 

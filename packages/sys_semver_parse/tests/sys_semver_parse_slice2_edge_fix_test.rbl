@@ -57,7 +57,7 @@ test "semver_parse rejects malformed record text field types"
         end
         expect rejected to be yes
     end
-    expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["rc", 1]}).text to be "1.2.3-rc.1"
+    expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["rc", 1]}).text to be "1.2.3-rc.1"
 end
 
 test "semver_compare treats build metadata as inert at prerelease boundaries"

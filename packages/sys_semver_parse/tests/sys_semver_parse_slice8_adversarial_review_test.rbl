@@ -32,18 +32,19 @@ test "strict records reject mixed alias, version, and text conflicts together"
     // agreement and fallback cases remain accepted
     expect S.semver_parse({major: 1, minor: 2, patch: 3, version: "1.2.3"}).text to be "1.2.3"
     expect S.semver_parse({text: "1.2.3-alpha.1+one", version: "1.2.3-alpha.1+one", major: 1, minor: 2, patch: 3, prerelease_text: "alpha.1", prerelease: ["alpha", 1], build_text: "one", build: ["one"]}).text to be "1.2.3-alpha.1+one"
-    expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["beta"], build_text: "", build: ["two"]}).text to be "1.2.3-beta+two"
+    expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: "beta", prerelease: ["beta"], build_text: "two", build: ["two"]}).text to be "1.2.3-beta+two"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: "alpha", build_text: "one"}).text to be "1.2.3-alpha+one"
     // lax mode retains legacy precedence
+    expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["beta"], build_text: "", build: ["two"]}).text to be "1.2.3-beta+two"
     expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, version: "9.9.9", prerelease_text: "alpha", prerelease: ["beta"], build_text: "one", build: ["two"]}).text to be "1.2.3-alpha+one"
     expect S.semver_parse_lax({text: "", major: 1, minor: 2, patch: 3}).text to be "1.2.3"
 end
 
 test "assertion-independent fallback carries namespaced reasons"
     import sys_semver_parse to S
-    // Error-forging probes are no longer exported. Prove the private
-    // primitive itself faults without relying on assert, and prove public
-    // rejection paths still carry namespaced reasons.
+    // The caller-controlled error-forging helper has been removed. Prove the
+    // internal fail-closed helper still faults without relying on assert, and
+    // prove public rejection paths still carry namespaced reasons.
     set closed_caught to no
     set closed_message to ""
     try

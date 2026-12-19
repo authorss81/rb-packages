@@ -11,12 +11,13 @@ test "semver_satisfies strict unions collapse any-version branches"
         {v: "1.2.3-alpha", r: "1.2.3-alpha || >=0"},
         {v: "1.2.3-alpha", r: "^1.2.3-alpha || 0.0.0 - X"},
         {v: "1.2.3-alpha", r: "1.0.0 - 1.2.3-alpha || ^X"},
-        {v: "0.0.0-rc.1", r: "0.0.0-0 - 0.0.2 || 0.0.0 - *"},
-        {v: "1.2.3-beta", r: "<= * || < 1.2.3-alpha || >= 2.0.0"}
+        {v: "0.0.0-rc.1", r: "0.0.0-0 - 0.0.2 || 0.0.0 - *"}
     ]
-        expect S.semver_satisfies(row.v, row.r) to be no
-        expect S.semver_satisfies_lax(row.v, row.r) to be no
+        expect S.semver_satisfies(row.v, row.r) to be yes
+        expect S.semver_satisfies_lax(row.v, row.r) to be yes
     end
+    expect S.semver_satisfies("1.2.3-beta", "<= * || < 1.2.3-alpha || >= 2.0.0") to be no
+    expect S.semver_satisfies_lax("1.2.3-beta", "<= * || < 1.2.3-alpha || >= 2.0.0") to be no
     expect S.semver_satisfies("1.2.3", "1.2.3 || >=X") to be yes
     expect S.semver_satisfies("1.2.3", "1.2.3 || x") to be yes
     expect S.semver_satisfies("2.0.0", "0.0.0 - X") to be yes

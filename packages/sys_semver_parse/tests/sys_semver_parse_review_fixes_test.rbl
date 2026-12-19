@@ -147,11 +147,25 @@ test "semver_bump follows node-semver prerelease semantics"
     expect S.semver_bump("1.2.3-alpha.1+build.5", "breaking") to be "2.0.0"
 end
 
-test "version records document text precedence and derived prerelease_ids"
+test "version records document text precedence and validate derived prerelease_ids"
     import sys_semver_parse to S
     expect S.semver_parse_lax({text: "9.8.7", major: 1, minor: 2, patch: 3, prerelease: ["alpha"], build: ["x"]}).text to be "9.8.7"
-    expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_ids: ["beta", 2]}).text to be "1.2.3"
-    expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: ["beta", 2], prerelease_ids: ["wrong", 99]}).prerelease_ids to be ["beta", 2]
+    expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease: ["beta", 2], prerelease_ids: ["wrong", 99]}).prerelease_ids to be ["beta", 2]
+    expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: ["beta", 2], prerelease_ids: ["beta", 2]}).prerelease_ids to be ["beta", 2]
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_ids: ["beta", 2]})
+    catch error of Runtime failure
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: ["beta", 2], prerelease_ids: ["wrong", 99]})
+    catch error of Runtime failure
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 
 test "empty union branches explicitly collapse to any-version semantics"

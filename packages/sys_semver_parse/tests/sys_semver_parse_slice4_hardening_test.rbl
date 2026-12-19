@@ -29,14 +29,9 @@ test "semver_parse handles numeric boundaries and zero forms"
         set rejected to yes
     end
     expect rejected to be yes
-    set rejected to no
-    try
-        S.semver_parse("1.2.3-99999999999999999999")
-    catch error of Runtime failure
-        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
-        set rejected to yes
-    end
-    expect rejected to be yes
+    expect S.semver_parse("1.2.3-99999999999999999999").text to be "1.2.3-99999999999999999999"
+    expect S.semver_parse("1.2.3-99999999999999999999").prerelease_ids to be ["99999999999999999999"]
+    expect S.semver_compare("1.2.3-99999999999999999999", "1.2.3-9007199254740992") to be 1
 end
 
 test "semver_parse validates record fields and ignores unknown keys"

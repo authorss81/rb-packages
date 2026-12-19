@@ -1,21 +1,25 @@
 // Slice 9: review regressions for malformed UTF-8 boundaries, multibyte
-// error-token truncation, tightened byte guards, and non-exported probes.
-test "malformed utf-8 byte sequences are refused at the text boundary"
+// error-token truncation, tightened byte guards, and removal of forged failures.
+test "malformed utf-8 construction is refused and every entry point rejects non-ascii text with namespaced errors"
     import sys_semver_parse to S
+    // The runtime refuses to materialise malformed UTF-8 text from bytes.
+    // Verify that construction boundary independently so a failure here can
+    // never mask an untested parser entry point.
     for each bad_bytes in [[255], [129], [195], [226, 137], [240, 159, 152]]
-        set caught to no
+        set construct_caught to no
+        set construct_message to ""
         try
-            set bad_text to bytes.text(bad_bytes)
-            // If a host ever materialises malformed text despite the boundary
-            // check, every public entry point must still reject it.
-            S.semver_parse(bad_text)
-            S.semver_satisfies("1.2.3", bad_text)
+            set illegal_text to bytes.text(bad_bytes)
+            say illegal_text
         catch error of Runtime failure
-            set caught to yes
+            set construct_caught to yes
+            set construct_message to failure.message
         end
-        expect caught to be yes
+        expect construct_caught to be yes
+        expect length(construct_message) > 0 to be yes
     end
-    // Valid UTF-8 multibyte text is still outside the ASCII-only contract.
+    // Valid UTF-8 multibyte text can be materialised and is outside the
+    // ASCII-only contract. Exercise every public entry point independently.
     for each multibyte in [
         bytes.text([194, 128]),
         bytes.text([195, 169]),
@@ -23,22 +27,45 @@ test "malformed utf-8 byte sequences are refused at the text boundary"
         bytes.text([226, 137, 165]),
         bytes.text([240, 159, 152, 128])
     ]
-        set parse_caught to no
-        try
-            S.semver_parse("1.2.3-" + multibyte)
-        catch error of Runtime failure
-            set parse_caught to yes
-            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
+        set version_text to "1.2.3-" + multibyte
+        set range_text to ">=1.2.3 " + multibyte
+        for each entry in [
+            "semver_parse",
+            "semver_parse_strict",
+            "semver_parse_lax",
+            "semver_compare",
+            "semver_satisfies",
+            "semver_satisfies_strict",
+            "semver_satisfies_lax",
+            "semver_bump"
+        ]
+            set caught to no
+            set message to ""
+            try
+                if entry is "semver_parse" then
+                    S.semver_parse(version_text)
+                else if entry is "semver_parse_strict" then
+                    S.semver_parse_strict(version_text)
+                else if entry is "semver_parse_lax" then
+                    S.semver_parse_lax(version_text)
+                else if entry is "semver_compare" then
+                    S.semver_compare(version_text, "1.2.3")
+                else if entry is "semver_satisfies" then
+                    S.semver_satisfies("1.2.3", range_text)
+                else if entry is "semver_satisfies_strict" then
+                    S.semver_satisfies_strict("1.2.3", range_text)
+                else if entry is "semver_satisfies_lax" then
+                    S.semver_satisfies_lax("1.2.3", range_text)
+                else
+                    S.semver_bump("1.2.3", multibyte)
+                end
+            catch error of Runtime failure
+                set caught to yes
+                set message to failure.message
+            end
+            expect caught to be yes
+            expect text.index_of(message, "sys_semver_parse:") is not nothing to be yes
         end
-        expect parse_caught to be yes
-        set range_caught to no
-        try
-            S.semver_satisfies("1.2.3", ">=1.2.3 " + multibyte)
-        catch error of Runtime failure
-            set range_caught to yes
-            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
-        end
-        expect range_caught to be yes
     end
 end
 
@@ -143,7 +170,7 @@ test "byte guard rejects DEL and every high byte in ranges"
     end
 end
 
-test "error-forging probes are not exported and the fail primitive always faults"
+test "caller-controlled error-forging helper is removed and the fail-closed primitive faults"
     import sys_semver_parse to S
     set caught to no
     set message to ""
@@ -154,7 +181,8 @@ test "error-forging probes are not exported and the fail primitive always faults
         set message to failure.message
     end
     expect caught to be yes
-    expect text.index_of(message, "sys_semver_parse: probe") is not nothing to be yes
+    expect text.index_of(message, "has no function '_ssp_fail'") is not nothing to be yes
+    expect text.index_of(message, "sys_semver_parse: probe") to be nothing
     set direct_caught to no
     set direct_message to ""
     try

@@ -68,8 +68,8 @@ test "record text and list fields follow precedence and validation rules"
     end
     expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: ["beta"]}).text to be "1.2.3-alpha"
     expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, build_text: "one", build: ["two"]}).text to be "1.2.3+one"
-    expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["beta"]}).text to be "1.2.3-beta"
-    expect S.semver_parse({major: 1, minor: 2, patch: 3, build_text: "", build: ["two"]}).text to be "1.2.3+two"
+    expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["beta"]}).text to be "1.2.3-beta"
+    expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, build_text: "", build: ["two"]}).text to be "1.2.3+two"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: [0, "0"]}).text to be "1.2.3-0.0"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, build: [0, "007"]}).text to be "1.2.3+0.007"
     set parsed to S.semver_parse_lax({text: "1.2.3-alpha+build", prerelease: ["beta"], build: ["other"]})

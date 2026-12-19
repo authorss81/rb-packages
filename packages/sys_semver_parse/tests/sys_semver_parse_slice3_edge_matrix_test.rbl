@@ -56,7 +56,8 @@ test "partial caret tilde wildcard and hyphen bounds mirror npm"
 end
 test "malformed versions and ranges are rejected"
     import sys_semver_parse to S
-    for each bad_version in ["", " ", "\t\n", ".", "..", "1..2", "1.2.", ".1.2", "1.2.3.4.5", "1.2.-3", "1.2.3-+", "1.2.3-..", "1.2.3+..", "1.2.3-a..b", "1.2.3+a..b", "1.2.3-0..1", "1.2.3+0..1", "v", "=", "==", "1.2.3\n4.5.6", "0x10.0.0", "1e2.0.0", "1.2.3-α", "1.2.3+β", "999999999999999999999999.0.0", "1.2.3-999999999999999999999999"]
+    expect S.semver_parse("1.2.3-999999999999999999999999").prerelease to be ["999999999999999999999999"]
+    for each bad_version in ["", " ", "\t\n", ".", "..", "1..2", "1.2.", ".1.2", "1.2.3.4.5", "1.2.-3", "1.2.3-+", "1.2.3-..", "1.2.3+..", "1.2.3-a..b", "1.2.3+a..b", "1.2.3-0..1", "1.2.3+0..1", "v", "=", "==", "1.2.3\n4.5.6", "0x10.0.0", "1e2.0.0", "1.2.3-α", "1.2.3+β", "999999999999999999999999.0.0"]
         set rejected to no
         try
             S.semver_parse(bad_version)
@@ -102,7 +103,8 @@ test "record metadata normalizes values and keeps text precedence"
     import sys_semver_parse to S
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: [1, 0, "alpha", "beta"]}).text to be "1.2.3-1.0.alpha.beta"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, build: [1, 0, "001"]}).text to be "1.2.3+1.0.001"
-    expect S.semver_parse({text: "v1.2.3+build.01"}).text to be "1.2.3+build.01"
+    expect S.semver_parse({text: "1.2.3+build.01"}).text to be "1.2.3+build.01"
+    expect S.semver_parse_lax({text: "v1.2.3+build.01"}).text to be "1.2.3+build.01"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: ["Alpha", "BETA"]}).text to be "1.2.3-Alpha.BETA"
     set rejected to no
     try

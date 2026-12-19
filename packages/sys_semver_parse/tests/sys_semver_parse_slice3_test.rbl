@@ -3,8 +3,10 @@
 test "semver_parse uses and validates record text fields"
     import sys_semver_parse to S
     expect S.semver_parse({text: "1.2.3"}).text to be "1.2.3"
-    expect S.semver_parse({text: "v2.0.0-rc.1+build.7"}).text to be "2.0.0-rc.1+build.7"
-    expect S.semver_parse({text: "  =1.2.3  "}).text to be "1.2.3"
+    expect S.semver_parse({text: "2.0.0-rc.1+build.7"}).text to be "2.0.0-rc.1+build.7"
+    expect S.semver_parse({text: "1.2.3"}).text to be "1.2.3"
+    expect S.semver_parse_lax({text: "v2.0.0-rc.1+build.7"}).text to be "2.0.0-rc.1+build.7"
+    expect S.semver_parse_lax({text: "  =1.2.3  "}).text to be "1.2.3"
     expect S.semver_parse_lax({text: "1.2.3", major: 9, minor: 9, patch: 9}).text to be "1.2.3"
     set empty_text_rejected to no
     try

@@ -96,14 +96,11 @@ test "malformed version cores separators and identifiers are rejected"
             set rejected to yes
         end
         expect rejected to be yes
-        set rejected to no
-        try
-            S.semver_parse("1.2.3-" + unsafe)
-        catch error of Runtime failure
-            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
-            set rejected to yes
-        end
-        expect rejected to be yes
+        // Numeric prerelease identifiers are arbitrary-precision per SemVer.
+        set parsed_unsafe to S.semver_parse("1.2.3-" + unsafe)
+        expect parsed_unsafe.text to be "1.2.3-" + unsafe
+        expect parsed_unsafe.prerelease to be [unsafe]
+        expect parsed_unsafe.prerelease_ids to be [unsafe]
     end
 end
 
@@ -197,7 +194,15 @@ end
 test "record normalization validates fields and honours explicit text"
     import sys_semver_parse to S
     expect S.semver_parse_lax({text: "2.3.4", major: -1, minor: "bad", patch: nothing}).text to be "2.3.4"
-    expect S.semver_parse({text: "v1.2.3"}).text to be "1.2.3"
+    expect S.semver_parse_lax({text: "v1.2.3"}).text to be "1.2.3"
+    set strict_text_rejected to no
+    try
+        S.semver_parse({text: "v1.2.3"})
+    catch error of Runtime failure
+        set strict_text_rejected to yes
+        expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
+    end
+    expect strict_text_rejected to be yes
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: [0, "alpha", 1], build: [0, "x"]}).text to be "1.2.3-0.alpha.1+0.x"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: "alpha.1", build: "sha.001"}).text to be "1.2.3-alpha.1+sha.001"
     expect S.semver_parse({major: 1, minor: 2, patch: 3, prerelease: ["00a"], build: ["001"]}).text to be "1.2.3-00a+001"

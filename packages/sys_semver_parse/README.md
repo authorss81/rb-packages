@@ -14,11 +14,12 @@ import sys_semver_parse
 ```
 
 The module is resolved from `src/sys_semver_parse.rb` and exports
-`semver_parse`, `semver_parse_lax`, `semver_compare`, `semver_satisfies`,
-`semver_satisfies_lax`, `semver_satisfies_strict`, and `semver_bump`.
-The `*_lax` entry points preserve
-earlier lenient behaviour for callers that need it; the default entry points
-are strict and fail closed.
+`semver_parse`, `semver_parse_strict`, `semver_parse_lax`, `semver_compare`,
+`semver_satisfies`, `semver_satisfies_lax`, `semver_satisfies_strict`, and
+`semver_bump`. `semver_parse_strict` accepts only canonical SemVer 2.0.0 text
+with no surrounding whitespace and no `v`/`=` prefix. The `*_lax` entry points
+preserve earlier lenient behaviour for callers that need it; the default entry
+points are strict and fail closed.
 
 ## Parsed version records
 
@@ -30,7 +31,7 @@ are strict and fail closed.
 | `minor` | number | Minor component |
 | `patch` | number | Patch component |
 | `prerelease` | list of text | Pre-release identifiers in source order |
-| `prerelease_ids` | list | Pre-release identifiers with numeric ones as numbers |
+| `prerelease_ids` | list | Pre-release identifiers with safe numeric ones as numbers and larger numeric ones as canonical digit text |
 | `prerelease_text` | text | Raw pre-release text, or `""` |
 | `build` | list of text | Build metadata identifiers |
 | `build_text` | text | Raw build metadata, or `""` |
@@ -131,12 +132,13 @@ every non-pre-release version. Ranges receive one up-front ASCII byte pass so
 non-ASCII bytes, invalid UTF-8, and embedded separators are rejected before
 normalization; control bytes are still included in sanitized error tokens.
 
-All rejection paths use the private `_ssp_fail` helper. Its descriptive
-message comes from an assertion, backed by the private fail-closed primitive
-`_ssp_fail_closed` (an unconditional division by zero), so rejection still
-raises even when assertion checks are disabled. Error-forging probes are not
-exported; tests exercise the primitive directly and verify public rejection
-paths carry namespaced reasons.
+All rejection paths emit namespaced `sys_semver_parse:` assertion messages
+backed by the fail-closed primitive `_ssp_fail_closed` (an unconditional
+division by zero), so rejection still raises even when assertion checks are
+disabled. There is no caller-controlled failure helper that can accept an
+arbitrary reason and forge a namespaced message. Range parsing holds no shared
+mutable cache; every request parses independently and safely for concurrent
+hosts.
 
 ### `semver_bump(version, part)`
 
@@ -167,10 +169,14 @@ expect sys_semver_parse.semver_bump("1.2.3-alpha.1+build.5", "release") to be "1
 ## Behaviour and edge cases
 
 - Core components must be non-negative integers without leading zeros.
-- Core components and numeric pre-release identifiers must be within the
-  IEEE-754 safe integer range (`9007199254740991`). Larger values raise an
-  error instead of being silently rounded, and bumping past the ceiling also
-  raises an error.
+- Core components must be within the IEEE-754 safe integer range
+  (`9007199254740991`). Larger core values raise an error instead of being
+  silently rounded, and bumping past the ceiling also raises an error.
+- Numeric pre-release identifiers follow SemVer 2.0.0 arbitrary precision:
+  all-digit identifiers above `9007199254740991` are accepted, compared by
+  canonical digit length then lexicographic order, and exposed in
+  `prerelease_ids` as canonical digit text when they cannot be represented
+  exactly as a safe runtime number. Input length caps still apply.
 - Exactly three core components are required for a version; ranges accept
   partial versions and wildcard components.
 - Pre-release identifiers may contain ASCII letters, digits, and hyphens, but

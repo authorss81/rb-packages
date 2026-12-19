@@ -507,7 +507,7 @@ test "satisfaction agrees with direct precedence checks"
         expect S.semver_satisfies(version, "~1.2.3") to be S.semver_compare(version, "1.2.3") >= 0 and S.semver_compare(version, "1.3.0") < 0
     end
 end
-test "semver_parse preserves safe integer boundaries and rejects larger values"
+test "semver_parse preserves safe integer boundaries for core and arbitrary precision prerelease"
     import sys_semver_parse to S
     set max_text to "9007199254740991"
     set max_release to S.semver_parse(max_text + ".2.3")
@@ -525,22 +525,12 @@ test "semver_parse preserves safe integer boundaries and rejects larger values"
             set rejected to yes
         end
         expect rejected to be yes
-        set rejected to no
-        try
-            S.semver_parse("1.2.3-" + unsafe)
-        catch error of Runtime failure
-            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
-            set rejected to yes
-        end
-        expect rejected to be yes
-        set rejected to no
-        try
-            S.semver_compare("1.2.3-" + unsafe, "1.2.3")
-        catch error of Runtime failure
-            expect text.index_of(failure.message, "sys_semver_parse:") is not nothing to be yes
-            set rejected to yes
-        end
-        expect rejected to be yes
+        set parsed_unsafe to S.semver_parse("1.2.3-" + unsafe)
+        expect parsed_unsafe.text to be "1.2.3-" + unsafe
+        expect parsed_unsafe.prerelease to be [unsafe]
+        expect parsed_unsafe.prerelease_ids to be [unsafe]
+        expect S.semver_compare("1.2.3-" + unsafe, "1.2.3") to be -1
+        expect S.semver_compare("1.2.3-" + unsafe, "1.2.3-" + max_text) to be 1
     end
     set rejected to no
     try
@@ -830,11 +820,11 @@ end
 test "semver_parse falls back to record lists when text fields are empty"
     import sys_semver_parse to S
     set prerelease_fallback to {major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["beta", 2]}
-    expect S.semver_parse(prerelease_fallback).text to be "1.2.3-beta.2"
+    expect S.semver_parse_lax(prerelease_fallback).text to be "1.2.3-beta.2"
     set build_fallback to {major: 1, minor: 2, patch: 3, build_text: "", build: ["sha", "abc"]}
-    expect S.semver_parse(build_fallback).text to be "1.2.3+sha.abc"
+    expect S.semver_parse_lax(build_fallback).text to be "1.2.3+sha.abc"
     set both_fallback to {major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["rc", 1], build_text: "", build: ["build", 5]}
-    expect S.semver_parse(both_fallback).text to be "1.2.3-rc.1+build.5"
+    expect S.semver_parse_lax(both_fallback).text to be "1.2.3-rc.1+build.5"
     set text_wins to {major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: ["beta"], build_text: "sha.1", build: ["build.2"]}
     set text_wins_rejected to no
     try
@@ -869,7 +859,7 @@ test "semver_parse rejects non-text and non-number record list elements"
         expect rejected to be yes
     end
     set null_text_fallback to {major: 1, minor: 2, patch: 3, prerelease_text: nothing, prerelease: ["beta"], build_text: nothing, build: ["sha"]}
-    expect S.semver_parse(null_text_fallback).text to be "1.2.3-beta+sha"
+    expect S.semver_parse_lax(null_text_fallback).text to be "1.2.3-beta+sha"
 end
 test "semver_satisfies rejects prefix-only range versions"
     import sys_semver_parse to S
@@ -1307,13 +1297,13 @@ test "semver_satisfies treats >=0.0.0 as unconstrained inside a set"
     expect S.semver_satisfies("0.0.0-8", ">=0.0.0-0 >=0.0") to be yes
     expect S.semver_satisfies("0.0.0-8", ">=0.0.0-0 <1.0.0") to be yes
 end
-test "semver_satisfies collapses unions containing an any-version branch"
+test "semver_satisfies preserves explicit prerelease branches beside any-version"
     import sys_semver_parse to S
-    expect S.semver_satisfies_lax("0.0.0-beta.0", "~> 0.0 || >= 0.0.0-16.0.8 || >= 0.0.X") to be no
-    expect S.semver_satisfies_lax("0.0.2-16.a-b", "<= * || < 0.0.2-beta.24.12 || ~> 0.0.*") to be no
-    expect S.semver_satisfies_lax("0.0.4-01a+meta-", "< 0.0.4-0a+sha.abc || >= 0.0.x || <= 0.0.0-8.16.0") to be no
-    expect S.semver_satisfies_lax("0.0.2-12.8.alpha", "<= * || 0.0.X || < 0.0.2-alpha.0") to be no
-    expect S.semver_satisfies_lax("0.0.2-01a", "^ 0.X || <= 0.0.2-beta.a-b || <= *") to be no
+    expect S.semver_satisfies_lax("0.0.0-beta.0", "~> 0.0 || >= 0.0.0-16.0.8 || >= 0.0.X") to be yes
+    expect S.semver_satisfies_lax("0.0.2-16.a-b", "<= * || < 0.0.2-beta.24.12 || ~> 0.0.*") to be yes
+    expect S.semver_satisfies_lax("0.0.4-01a+meta-", "< 0.0.4-0a+sha.abc || >= 0.0.x || <= 0.0.0-8.16.0") to be yes
+    expect S.semver_satisfies_lax("0.0.2-12.8.alpha", "<= * || 0.0.X || < 0.0.2-alpha.0") to be yes
+    expect S.semver_satisfies_lax("0.0.2-01a", "^ 0.X || <= 0.0.2-beta.a-b || <= *") to be yes
     expect S.semver_satisfies_lax("0.0.0-rc.1", ">=0.0.0 || <2.0.0-alpha") to be no
     expect S.semver_satisfies_lax("1.2.3", "<= * || < 0.0.2-beta.24.12") to be yes
     expect S.semver_satisfies_lax("1.2.3", ">=0.0.0 || >5.0.0") to be yes
