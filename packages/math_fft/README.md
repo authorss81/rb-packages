@@ -142,6 +142,7 @@ rb test tests/math_fft_slice3_postresume_test.rbl
 rb test tests/math_fft_slice3_resume_final_test.rbl
 rb test tests/math_fft_slice3_review_edge_test.rbl
 rb test tests/math_fft_review_fixes_test.rbl
+rb test tests/math_fft_slice3_final_invariants_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -219,3 +220,7 @@ review-fixes suite covers non-finite construction barriers, direct-budget
 rejection at `4095` without relabeling validation errors as overflow,
 `fft_shift` deep-copy/non-aliasing behavior, repeated `fft` result independence,
 numeric `is` equality semantics, and the reachable defensive helper guards.
+The final-invariants suite adds the even-length frequency-shift theorem through
+`fft` and `ifft`, deep-copied aliased records with unusual field names and
+signed-zero normalization in `fft_shift`, minimum-subnormal magnitude handling,
+and package-error rejection of deque samples for every transform entry point.
