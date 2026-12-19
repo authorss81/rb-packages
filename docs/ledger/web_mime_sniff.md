@@ -17,6 +17,18 @@
 - Added `tests/web_mime_sniff_slice3_final_hardening_test.rbl` covering malformed authority markers, spaced matrix parameters, vendor media subtype tokens, and structured suffix casing across all four public helpers.
 - Verified: `rb test` on all package test files via `ops-core/verify.sh web_mime_sniff .` → PASS (13 test files, 111 tests, 0 failed).
 
+## Slice 4 review hardening (pkg-web-177)
+
+- Replaced the ambiguous first-semicolon path-parameter heuristic with right-to-left trailing suffix stripping. POSIX filenames containing semicolons (`report;final.pdf`, `a;b;c.html`, `;.html`) are preserved; trailing `;param=value` and established-extension suffixes still strip, and extensionless names are not promoted.
+- Added a hard 4 KiB (4096-byte UTF-8) fail-closed input cap to extension, path, and media-type normalization, with exact-boundary tests.
+- Hoisted control characters and allowlists into prefixed module constants; expanded rejected controls to bidi and invisible format characters.
+- Introduced `is_registered_mime` (registry-validated) and `is_safe_to_inline` (allowlisted inert inline media types), keeping `is_text_mime` as the textual classifier for existing callers.
+- Converted hierarchical scheme handling to an allowlist and added rejection of percent-encoded schemes/delimiters.
+- Replaced quadratic char-array header splitting with an O(n) slice scan.
+- Deleted the stale `.rb` source and test mirrors; replaced no-oracle fuzz and oversized-success tests with canonical round-trip and cap assertions.
+- Documented ambiguous extensions (`ts`, `r`, `map`, `db`, `sig`), ASCII-only case folding/fullwidth behavior, and canonical duplicate-row ordering in README.
+- Added `tests/web_mime_sniff_slice4_review_hardening_test.rbl`.
+
 ## Status
 
 - No `[BLOCKED_BY_CORE]` items.

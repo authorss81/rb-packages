@@ -85,43 +85,106 @@ is_text_mime("image/png")                  // no
 is_text_mime("garbage")                    // no
 ```
 
+### `is_registered_mime(value)`
+
+Returns `yes` only when the normalized media type appears in the built-in
+registry. Generic `text/*` names and unregistered vendor structured suffixes
+return `no`. Parameters, whitespace, and case are normalized first.
+
+```redblue
+is_registered_mime("text/html")               // yes
+is_registered_mime("application/problem+json") // no
+is_registered_mime("text/whatever")           // no
+```
+
+### `is_safe_to_inline(value)`
+
+Returns `yes` only for a registry-validated media type on a small allowlist of
+inert inline payloads (plain text, CSV, JSON, PDF, non-SVG raster images, common
+audio/video, and web fonts). Textual formats that can execute or embed active
+content (`text/html`, `application/xhtml+xml`, `image/svg+xml`, XML, JavaScript,
+PHP, and unregistered structured suffixes) return `no`. `is_text_mime` remains
+the textual-family classifier; use `is_safe_to_inline` for a Content-Disposition
+inline decision.
+
+```redblue
+is_safe_to_inline("text/plain")      // yes
+is_safe_to_inline("image/png")       // yes
+is_safe_to_inline("text/html")       // no
+is_safe_to_inline("image/svg+xml")   // no
+```
+
 ## Edge-case handling
 
+- Every public helper applies a hard 4 KiB (4096-byte) fail-closed input cap.
+  Inputs at or below the cap are processed; inputs above it return `nothing`
+  or `no`. The cap counts UTF-8 bytes rather than characters.
 - Repeated dots resolve from the final component (`file..txt` is `text/plain`).
 - Hidden files keep their leading-dot semantics: `mime_from_path(".gitignore")`
   and `mime_from_path(".env")` return `nothing`, while an explicit extension such
   as `.hidden.txt` still resolves.
 - Windows separators, mixed case, trailing slashes, and extensionless URL paths
   are normalised consistently across both path helpers.
-- Matrix/path parameters are ignored only after the filename portion, so
-  `file.txt;v=1` resolves while `file;v=1.txt` does not. Parameters attached to
-  an extensionless name are never promoted to an extension: `html;v=1` and
-  `json;v=1.txt` return `nothing`, matching the path helpers.
-- Opaque and non-hierarchical URI schemes (`data:`, `javascript:`, `mailto:`,
-  `tel:`, `urn:`, `news:`, `sms:`, `cid:`, `mid:`, `blob:`, `about:`, `magnet:`,
-  `kerberos:`, and authority schemes missing `//` such as `http:` or `file:`)
-  fail closed even when their payload ends in a registered extension. Windows
-  drive letters, hierarchical URLs, protocol-relative URLs, and ordinary
-  colon-bearing filenames keep resolving normally.
+- Trailing matrix/path-parameter suffixes are removed from the right only, not
+  at the first semicolon. `report.pdf;v=1`, `report.pdf;v.1`, and
+  `report;final.pdf;v=1` resolve, while a semicolon inside a POSIX filename is
+  preserved (`report;final.pdf`, `a;b;c.html`, `;.html`). Parameter suffixes
+  attached to an extensionless name are never promoted to an extension:
+  `html;v=1` and `json;v=1.txt` return `nothing`, matching the path helpers.
+- Hierarchical URL schemes use an allowlist (`http`, `https`, `ftp`, `ftps`,
+  `file`, `ws`, `wss`, `git`, `git+ssh`, `ssh`, `sftp`, `svn`, `svn+ssh`,
+  `s3`). Unknown authority schemes and percent-encoded schemes or scheme
+  delimiters (`%6dailto:`, `http%3A//`, `%68ttp://`) fail closed. Opaque and
+  non-hierarchical URI schemes (`data:`, `javascript:`, `mailto:`, `tel`,
+  `urn:`, `cid:`, `mid:`, `blob:`, `about:`, `magnet:`, `kerberos:`,
+  `view-source:`, `jar:`, `filesystem:`, `chrome-extension:`, `moz-extension:`,
+  `resource:`, `ms-appx:`, and authority schemes missing `//` such as `http:`
+  or `file:`) also fail closed even when their payload ends in a registered
+  extension. Windows drive letters, protocol-relative URLs, `https://`-style
+  URLs, and ordinary colon-bearing filenames such as `report:2024.pdf` keep
+  resolving normally.
 - Structured media types such as `application/ld+json`,
   `application/manifest+json`, `application/geo+json`, and
   `application/vnd.google-earth.kml+xml` resolve to their registered extensions
   before falling back to generic `+json`/`+xml`/`+yaml`/`+toml`/`+zip` suffixes.
-- NUL, C0 control bytes, DEL, C1 controls (including NEL), and Unicode
-  line/paragraph separators are rejected in paths, extensions, and media types,
+- NUL, C0 control bytes, DEL, C1 controls (including NEL), Unicode line and
+  paragraph separators, bidi controls and invisible format characters
+  (`U+061C`, `U+200B`-`U+200F`, `U+202A`-`U+202E`, `U+2060`-`U+2064`,
+  `U+2066`-`U+2069`, `U+00AD`, `U+180E`, `U+FFF9`-`U+FFFB`), and UTF-8 BOM
+  (`U+FEFF`) are rejected in paths, extensions, and media types,
   so header/query injection attempts fail closed. This includes CR, LF, CRLF,
   vertical tab, and form feed at the edges of a value; ordinary surrounding
   whitespace such as spaces, non-breaking spaces, and horizontal tabs is still
   trimmed. Media type parsing additionally allows interior horizontal tab as
   RFC 9110 optional whitespace.
-- Semicolon parameters after an established filename extension are stripped even
-  when they contain dots (`report.pdf;v.1` resolves to `application/pdf`), while
-  `file;v=1.txt` remains extensionless.
+- Semicolon parameters after an established filename extension are stripped
+  from the right even when they contain dots (`report.pdf;v.1` resolves to
+  `application/pdf`), while `file;v=1.txt` remains extensionless.
 - URL authorities, userinfo, ports, IPv6 hosts, protocol-relative URLs,
   extensionless paths, and trailing separators are handled without treating the
   authority as a filename.
-- Unicode filenames keep ASCII extension semantics; percent-encoded dots and
-  extensions are intentionally not decoded.
+- Unicode filenames keep ASCII extension semantics; case folding is ASCII-only,
+  so fullwidth or homoglyph suffixes such as `file.ＨＴＭＬ` intentionally resolve
+  to `nothing` rather than being normalized to `html`. Percent-encoded dots,
+  extensions, and schemes are intentionally not decoded.
+
+## Ambiguous extensions
+
+Some extensions have common meanings outside their registered media type. The
+lookup is exact and deterministic; callers that need a different meaning should
+disambiguate before calling `web_mime_sniff`.
+
+- `ts` resolves to `video/mp2t` (MPEG transport stream), not TypeScript source.
+- `r` resolves to `text/x-r`, not a generic resource or Rust file.
+- `map` resolves to `application/json`.
+- `db` resolves to `application/vnd.sqlite3`.
+- `sig` resolves to `application/pgp-signature`.
+
+Duplicate or aliased rows are kept in canonical-first order so
+`extension_from_mime` is stable (`text/html` -> `html`, `application/rtf` ->
+`rtf`, `application/yaml` -> `yaml`, `image/jpeg` -> `jpg`,
+`application/vnd.sqlite3` -> `sqlite`). New aliases must be appended after the
+canonical row; the stress suite pins the canonical choices.
 
 ## Registry coverage
 
@@ -152,7 +215,6 @@ original pure Redblue.
 ## Tests
 
 ```sh
-rb test packages/web_mime_sniff/tests/web_mime_sniff_test.rb
 rb test packages/web_mime_sniff/tests/web_mime_sniff_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_edge_cases_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_additional_edge_test.rbl
@@ -164,12 +226,17 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_unicode_controls_tes
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_schemes_params_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_trim_injection_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_final_hardening_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_requeued_edge_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice4_review_hardening_test.rbl
 ```
 
-The original `.rb` test remains supported and is mirrored byte-for-byte by the
-canonical `.rbl` nominal suite. New Slice 3 tests use the canonical `.rbl`
-extension and cover edge cases, additional real-world URL/header shapes,
-malformed input, RFC-style specification compliance, deterministic bounded
-stress sweeps, Unicode control rejection, web payload formats, opaque URI
+All suites use the canonical `.rbl` extension with no `.rb` mirror. Slice 3
+tests cover edge cases, additional real-world URL/header shapes, malformed
+input, RFC-style specification compliance, bounded round-trip and cap sweeps,
+Unicode control rejection, web payload formats, opaque URI
 scheme/matrix-parameter boundaries, malformed authority markers, and spaced
-matrix parameters. See `docs/ledger/web_mime_sniff.md` for the hardening notes.
+matrix parameters. Slice 4 pins review findings: trailing semicolon suffix
+stripping, the 4 KiB cap, registry validation and safe-inline separation,
+scheme allowlisting, percent-encoded scheme rejection, bidi/format controls, and
+ambiguous-extension documentation. See `docs/ledger/web_mime_sniff.md` for the
+hardening notes.

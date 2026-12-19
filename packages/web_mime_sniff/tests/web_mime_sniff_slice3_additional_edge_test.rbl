@@ -89,13 +89,13 @@ test "slice3 additional: long names and quoted parameters remain deterministic"
         end
         give back wms3add_out
     end
-    set long_unicode_stem to wms3add_repeat("文件", 1000)
+    set long_unicode_stem to wms3add_repeat("文件", 600)
     expect W.mime_from_extension(long_unicode_stem + ".JSON") to be "application/json"
     expect W.mime_from_path("/" + long_unicode_stem + "/data.CSV?x=1") to be "text/csv"
-    set quoted_torture to "application/json" + wms3add_repeat("; a=\"x;y\\\";z\"", 300) + "; charset=utf-8"
+    set quoted_torture to "application/json" + wms3add_repeat("; a=\"x;y\\\";z\"", 150) + "; charset=utf-8"
     expect W.extension_from_mime(quoted_torture) to be "json"
     expect W.is_text_mime(quoted_torture) to be yes
-    set many_matrix to wms3add_repeat(";k=v", 3000)
-    expect W.mime_from_path("https://host/" + wms3add_repeat("a/", 1000) + "file.PDF" + many_matrix) to be "application/pdf"
+    set many_matrix to wms3add_repeat(";k=v", 400)
+    expect W.mime_from_path("https://host/" + wms3add_repeat("a/", 500) + "file.PDF" + many_matrix) to be "application/pdf"
     expect W.mime_from_extension("file.TXT" + many_matrix) to be "text/plain"
 end

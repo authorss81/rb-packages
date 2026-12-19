@@ -86,7 +86,7 @@ test "slice3 malformed: whitespace, quotes, and parameter torture"
     expect W.extension_from_mime("  TEXT/HTML  ;  charset=UTF-8  ") to be "html"
     expect W.extension_from_mime("\ttext/html\t;\tcharset=utf-8\t") to be "html"
     expect W.extension_from_mime("text/html; a=\"x;y\"; b=\"q\\\"r\"") to be "html"
-    expect W.extension_from_mime("text/html; a=\"unterminated") to be "html"
+    expect W.extension_from_mime("text/html; a=\"unterminated") to be nothing
     expect W.extension_from_mime("text/html;;;;") to be "html"
     expect W.extension_from_mime("text/html; ; ;") to be "html"
     expect W.extension_from_mime("text/html; a=\"\"") to be "html"
@@ -207,7 +207,7 @@ test "slice3 malformed: oversized tokens and header names are bounded"
     end
     set long_token to wms3m_repeat_text("a", 5000)
     expect W.extension_from_mime("text/" + long_token) to be nothing
-    expect W.is_text_mime("text/" + long_token) to be yes
+    expect W.is_text_mime("text/" + long_token) to be no
     expect W.extension_from_mime("application/" + long_token) to be nothing
     expect W.is_text_mime("application/" + long_token) to be no
     expect W.mime_from_extension(wms3m_repeat_text("a", 5000) + ".nope") to be nothing
