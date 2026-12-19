@@ -51,14 +51,14 @@ end
 
 test "slice8 edge parsed non-classic ARP packets rebuild through build_arp"
     import net_arp_packet
-    set tiny to [0, 1, 8, 0, 1, 1, 0, 1, 7, 9, 8, 10]
+    set tiny to [0, 2, 9, 0, 1, 1, 0, 1, 7, 9, 8, 10]
     set parsed_min to net_arp_packet.parse_arp(tiny)
     expect parsed_min.checksum_valid to be no
     set rebuilt_min to net_arp_packet.build_arp(parsed_min)
     expect rebuilt_min to be tiny
     expect net_arp_packet.parse_arp(rebuilt_min).hardware_length to be 1
 
-    set hlen8 to [0, 1, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 2]
+    set hlen8 to [0, 2, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 2]
     set parsed8 to net_arp_packet.parse_arp(hlen8)
     expect parsed8.checksum_valid to be no
     set rebuilt8 to net_arp_packet.build_arp(parsed8)
@@ -87,7 +87,11 @@ test "slice8 edge IPv4 trailing bytes are rejected while zero padding stays vali
 
     set frame_zero_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 2048, payload: good, min_length: 60})
     expect net_arp_packet.checksum_valid(frame_zero_pad) to be yes
-    set frame_bad_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 2048, payload: good, padding: [7], min_length: 60})
+    set bad_pad to [7]
+    while length(bad_pad) < 26
+        set bad_pad to push(bad_pad, 0)
+    end
+    set frame_bad_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 2048, payload: good, padding: bad_pad, min_length: 60})
     expect net_arp_packet.checksum_valid(frame_bad_pad) to be no
 end
 
@@ -109,7 +113,8 @@ test "slice8 edge checksum_valid rejects bare IPv6 and long generic sums"
         set index to index + 1
     end
     expect net_arp_packet.checksum_valid(generic14) to be no
-    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243]) to be yes
+    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243]) to be no
+    expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 6, 246, 243], 63219) to be yes
 end
 
 test "slice8 edge parse_ethernet and checksum_valid agree on trailing bytes"

@@ -9,11 +9,11 @@
 test "spec checksum accepts documented record wrappers and rejects unknowns"
     import net_arp_packet
     set good to [1, 2, 3, 4, 5, 6, 246, 243]
-    expect net_arp_packet.checksum_valid({bytes: good}) to be yes
-    expect net_arp_packet.checksum_valid({raw: good}) to be yes
-    expect net_arp_packet.checksum_valid({wire: good}) to be yes
-    expect net_arp_packet.checksum_valid({data: good}) to be yes
-    expect net_arp_packet.checksum_valid({payload: good}) to be yes
+    expect net_arp_packet.checksum_valid({bytes: good}, 63219) to be yes
+    expect net_arp_packet.checksum_valid({raw: good}, 63219) to be yes
+    expect net_arp_packet.checksum_valid({wire: good}, 63219) to be yes
+    expect net_arp_packet.checksum_valid({data: good}, 63219) to be yes
+    expect net_arp_packet.checksum_valid({payload: good}, 63219) to be yes
     expect net_arp_packet.checksum_valid({other: good}) to be no
     expect net_arp_packet.checksum_valid({bytes: nothing}) to be no
     expect net_arp_packet.checksum_valid({bytes: [1, 2, 3]}, 64509) to be yes

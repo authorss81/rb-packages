@@ -62,7 +62,7 @@ test "slice7 whole-number floats normalize to integer wire bytes"
     expect parsed.sender_mac to be [0, 1, 2, 3, 4, 5]
     expect parsed.sender_ip to be [10, 0, 0, 2]
 
-    set frame to net_arp_packet.build_ethernet({destination_mac: [255.0, 255.0, 255.0, 255.0, 255.0, 255.0], source_mac: sender_mac, ethertype: 2054.0, payload: wire, padding: [0.0, 255.0], min_length: 60.0})
+    set frame to net_arp_packet.build_ethernet({destination_mac: [255.0, 255.0, 255.0, 255.0, 255.0, 255.0], source_mac: sender_mac, ethertype: 2054.0, payload: wire, padding: [0.0, 255.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], min_length: 60.0})
     expect length(frame) to be 60
     set index to 0
     while index < length(frame)

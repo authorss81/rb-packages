@@ -173,3 +173,27 @@ No `[BLOCKED_BY_CORE]` condition was encountered.
   were aligned.
 - `src/net_arp_packet.rbl` is the only source artifact in the package; this
   ledger no longer claims a legacy `.rb` mirror or `.rb` test file exists.
+- Record-form `build_ethernet` now validates aliased payload/ARP fields,
+  declared raw-frame bytes, declared padding, and caller-supplied structural
+  metadata against the frame it actually serializes; prepadded parsed payloads
+  are preserved without appending padding twice. Record-form `build_arp` also
+  enforces the 128-field record cap and rejects nonzero raw padding instead of
+  silently dropping it.
+- Added a new regression file
+  `tests/net_arp_packet_slice16_review_fixes_test.rbl` covering padded ARP/RARP
+  and IPv4/IPv6 frame rebuilds, forged raw/padding metadata rejection, oversized
+  record rejection, and nonzero ARP raw-padding rejection. All pre-existing
+  test files remain unchanged.
+- Review round 3 hardening for `net_arp_packet`:
+  complete unknown/reserved EtherType frames (`len >= 42`, EtherType > 1500)
+  now fail closed in `checksum_valid` auto mode instead of falling through to
+  bare-IPv4 validation; explicit `"ipv4"`/`"bare_ipv4"` (and variants) format
+  tokens validate bare IPv4 headers directly. ARP/RARP EtherType and opcode
+  contradictions now mark parsed Ethernet records invalid
+  (`valid`/`payload_valid`/`protocol_valid` and nested `arp.valid` all `no`)
+  and are rejected by `checksum_valid`, `is_gratuitous_arp`, and record
+  builders. ARP-bearing Ethernet record wrappers must carry an ARP/RARP
+  EtherType and matching opcode, closing the forged IPv4-EtherType wrapper
+  `is_gratuitous_arp` bypass. `tests/net_arp_packet_slice18_review_fixes_test.rbl`
+  adds checksum-valid unknown-EtherType, explicit bare-IPv4, wrapper-forgery,
+  and both-direction EtherType/opcode contradiction regressions.

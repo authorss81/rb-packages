@@ -216,7 +216,7 @@ end
 
 test "slice3 parse_arp accepts minimum and maximum declared address lengths"
     import net_arp_packet
-    set tiny to [0, 1, 8, 0, 1, 1, 0, 1, 7, 9, 8, 10]
+    set tiny to [0, 2, 9, 0, 1, 1, 0, 1, 7, 9, 8, 10]
     set parsed_min to net_arp_packet.parse_arp(tiny)
     expect parsed_min.hardware_length to be 1
     expect parsed_min.protocol_length to be 1
@@ -229,7 +229,7 @@ test "slice3 parse_arp accepts minimum and maximum declared address lengths"
     expect parsed_min.sender_mac_text to be "07"
     expect parsed_min.sender_ip_text is nothing to be yes
 
-    set big to [0, 1, 8, 0, 64, 64, 0, 1]
+    set big to [0, 2, 9, 0, 64, 64, 0, 1]
     set index to 0
     while index < 64
         set big to push(big, index)
@@ -250,7 +250,7 @@ test "slice3 parse_arp accepts minimum and maximum declared address lengths"
         set big to push(big, 128 + (index % 64))
         set index to index + 1
     end
-    set parsed_max to net_arp_packet.parse_arp(big)
+    set parsed_max to net_arp_packet.parse_arp(big, "bare")
     expect parsed_max.hardware_length to be 64
     expect parsed_max.protocol_length to be 64
     expect parsed_max.required_length to be 264
@@ -268,7 +268,7 @@ end
 
 test "slice3 parse_ethernet decodes short non-classic ARP frames without auto-unwrap"
     import net_arp_packet
-    set inner to [0, 1, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 1]
+    set inner to [0, 2, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 1]
     set frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, inner)
     expect length(frame) to be 32
     set parsed to net_arp_packet.parse_ethernet(frame).arp
@@ -280,7 +280,7 @@ test "slice3 parse_ethernet decodes short non-classic ARP frames without auto-un
     expect parsed.required_length to be 18
     expect parsed.packet_length to be 18
 
-    set padded to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 32821, payload: inner, min_length: 60})
+    set padded to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2054, payload: inner, min_length: 60})
     expect length(padded) to be 60
     set padded_frame to net_arp_packet.parse_ethernet(padded)
     set padded_parsed to padded_frame.arp
@@ -333,7 +333,7 @@ test "slice3 builder padding and minimum frame boundaries are no-ops when empty"
     expect padded_text[19] to be 98
     expect padded_text[20] to be 99
     set already_long to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], pad: yes, min_length: 60})
-    set no_truncate to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: already_long, pad: yes})
+    set no_truncate to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: already_long, pad: yes})
     expect length(no_truncate) to be 74
 end
 
@@ -354,7 +354,7 @@ test "slice3 checksum expected operands are validated before use"
         set good to push(good, byte)
     end
     expect net_arp_packet.checksum_valid(good, 63219) to be yes
-    expect net_arp_packet.checksum_valid(good) to be yes
+    expect net_arp_packet.checksum_valid(good) to be no
     set corrupt to [1, 2, 3, 4, 5, 7, 246, 243]
     expect net_arp_packet.checksum_valid(corrupt, 63219) to be no
 end

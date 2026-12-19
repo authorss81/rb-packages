@@ -7,7 +7,7 @@
 
 test "parse_arp handles non-Ethernet hardware and protocol address lengths"
     import net_arp_packet
-    set hlen8 to [0, 1, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 1]
+    set hlen8 to [0, 2, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 1]
     set parsed8 to net_arp_packet.parse_arp(hlen8)
     expect parsed8.hardware_length to be 8
     expect parsed8.protocol_length to be 4
@@ -98,7 +98,7 @@ test "parse_arp unwraps Ethernet frames with extended and unknown opcodes"
     expect max_parsed.opcode to be 65535
     expect max_parsed.opcode_name to be "OPCODE_65535"
 
-    set hlen8_packet to [0, 1, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 1]
+    set hlen8_packet to [0, 2, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 1]
     set hlen8_frame to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], payload: hlen8_packet, min_length: 60})
     set hlen8_decoded to net_arp_packet.parse_ethernet(hlen8_frame)
     set hlen8_unwrapped to hlen8_decoded.arp
@@ -108,7 +108,7 @@ test "parse_arp unwraps Ethernet frames with extended and unknown opcodes"
     expect hlen8_decoded.padding_length to be 60 - 14 - 32
 
     set rarp to net_arp_packet.build_arp({opcode: 3, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 1]})
-    set rarp_frame to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], payload: rarp, min_length: 60})
+    set rarp_frame to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 32821, payload: rarp, min_length: 60})
     set rarp_decoded to net_arp_packet.parse_ethernet(rarp_frame)
     set rarp_unwrapped to rarp_decoded.arp
     expect rarp_unwrapped.opcode to be 3
@@ -224,14 +224,14 @@ end
 
 test "parse_ethernet accepts non-classic ARP frames consistent with parse_arp"
     import net_arp_packet
-    set bad_hlen to [0, 1, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1, 0, 0]
+    set bad_hlen to [0, 2, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1, 0, 0]
     set frame_hlen to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, bad_hlen)
     set parsed_hlen to net_arp_packet.parse_ethernet(frame_hlen)
     expect parsed_hlen.arp.hardware_length to be 8
     expect parsed_hlen.arp.protocol_length to be 4
     expect length(parsed_hlen.arp.sender_mac) to be 8
 
-    set bad_plen to [0, 1, 8, 0, 6, 8, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    set bad_plen to [0, 1, 9, 0, 6, 8, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
     set frame_plen to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, bad_plen)
     set parsed_plen to net_arp_packet.parse_ethernet(frame_plen)
     expect parsed_plen.arp.hardware_length to be 6
@@ -518,7 +518,11 @@ test "is_gratuitous_arp is total on malformed and non-IPv4 inputs"
     expect net_arp_packet.is_gratuitous_arp("192.168.1.50", "192.168.1.50") to be yes
     expect net_arp_packet.is_gratuitous_arp("192.168.1.50", "192.168.1.51") to be no
 
-    set bad_hlen_frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, [0, 1, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1, 0, 0])
+    set bad_hlen_payload to [0, 1, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1, 0, 0]
+    set bad_hlen_frame to [255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 8, 6]
+    for each b in bad_hlen_payload
+        set bad_hlen_frame to push(bad_hlen_frame, b)
+    end
     expect net_arp_packet.is_gratuitous_arp(bad_hlen_frame) to be no
     expect net_arp_packet.is_gratuitous_arp([1, 2, 3]) to be no
     expect net_arp_packet.is_gratuitous_arp([1, 2, 3], [1, 2, 3]) to be no
@@ -618,7 +622,8 @@ test "big-endian fields round-trip at zero and maximum boundaries"
     set arp_parsed to net_arp_packet.parse_ethernet(arp_frame)
     expect arp_parsed.ethertype to be 2054
     expect arp_parsed.payload_length to be 28
-    set rarp_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 32821, arp_payload)
+    set rarp_payload to net_arp_packet.build_arp({opcode: 3, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 1]})
+    set rarp_frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 32821, rarp_payload)
     set rarp_parsed to net_arp_packet.parse_ethernet(rarp_frame)
     expect rarp_parsed.ethertype to be 32821
     expect rarp_parsed.is_rarp to be yes
@@ -689,7 +694,11 @@ test "deterministic stress round-trips ARP packets and padded Ethernet frames"
 
         set lengths to [42, 60, 64, 100, 200, 500, 1518]
         set chosen to lengths[seed % 7]
-        set frame_wire to net_arp_packet.build_ethernet({destination_mac: target_mac, source_mac: sender_mac, payload: arp_wire, min_length: chosen})
+        set frame_type to 2054
+        if opcode is 3 or opcode is 4 then
+            set frame_type to 32821
+        end
+        set frame_wire to net_arp_packet.build_ethernet({destination_mac: target_mac, source_mac: sender_mac, ethertype: frame_type, payload: arp_wire, min_length: chosen})
         expect length(frame_wire) to be chosen
         set frame to net_arp_packet.parse_ethernet(frame_wire)
         expect frame.arp.opcode to be opcode

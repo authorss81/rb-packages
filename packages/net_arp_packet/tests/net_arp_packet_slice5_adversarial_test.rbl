@@ -23,11 +23,11 @@ end
 
 test "slice5 exact 2-byte checksum block boundaries are honored"
     import net_arp_packet
-    // A 2-byte all-ones block is one's-complement zero and therefore a valid
-    // single-argument checksum operand, matching the expected-operand path.
-    expect net_arp_packet.checksum_valid([255, 255]) to be yes
+    // A 2-byte all-ones block is one's-complement zero only as an explicit
+    // expected-value operand; auto-mode structural telemetry must fail closed.
+    expect net_arp_packet.checksum_valid([255, 255]) to be no
     expect net_arp_packet.checksum_valid([255, 255], 0) to be yes
-    expect net_arp_packet.checksum_valid({bytes: [255, 255]}) to be yes
+    expect net_arp_packet.checksum_valid({bytes: [255, 255]}) to be no
     expect net_arp_packet.checksum_valid([0, 0]) to be no
     expect net_arp_packet.checksum_valid([255, 254]) to be no
     expect net_arp_packet.checksum_valid([1, 2]) to be no
@@ -190,7 +190,7 @@ end
 
 test "slice5 non-classic ARP frames match between parse_arp and parse_ethernet"
     import net_arp_packet
-    set inner_min to [0, 1, 8, 0, 1, 1, 0, 1, 7, 9, 8, 10]
+    set inner_min to [0, 2, 9, 0, 1, 1, 0, 1, 7, 9, 8, 10]
     set frame_min to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, inner_min)
     set direct_min to net_arp_packet.parse_arp(inner_min)
     set framed_min to net_arp_packet.parse_ethernet(frame_min).arp

@@ -63,7 +63,7 @@ test "canonical parsers reject truncation and declared-length abuse"
     end
     expect caught to be yes
 
-    set short_arp_payload to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2054, [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0])
+    set short_arp_payload to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 8, 6, 0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0]
     set short_parsed to net_arp_packet.parse_ethernet(short_arp_payload)
     expect short_parsed.valid to be no
     expect short_parsed.truncated to be yes
@@ -137,7 +137,8 @@ test "canonical builder caps hostile padding and minimum lengths"
     expect length(at_limit) to be 65535
     expect at_limit[0] to be 0
     expect at_limit[65534] to be 0
-    expect net_arp_packet.build_ethernet(base) to be net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: 0, min_length: 0, pad: no})
+    expect net_arp_packet.build_ethernet(base) to be net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: 0, min_length: 0})
+    expect net_arp_packet.build_ethernet(base) to be net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no})
 end
 
 test "canonical checksum accepts validated expected operands and IPv4 options"
@@ -145,7 +146,7 @@ test "canonical checksum accepts validated expected operands and IPv4 options"
     set good to [1, 2, 3, 4, 5, 6, 246, 243]
     expect net_arp_packet.checksum_valid(good, 63219) to be yes
     expect net_arp_packet.checksum_valid(good, 63219.0) to be yes
-    expect net_arp_packet.checksum_valid(good) to be yes
+    expect net_arp_packet.checksum_valid(good) to be no
     expect net_arp_packet.checksum_valid(good, -1) to be no
     expect net_arp_packet.checksum_valid(good, 65536) to be no
     expect net_arp_packet.checksum_valid(good, 1.5) to be no

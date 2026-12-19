@@ -260,7 +260,7 @@ test "slice11 explicit format contract disambiguates ambiguous bare ARP"
     set bare to net_arp_packet.build_arp({
         opcode: 1,
         sender_mac: [0, 1, 2, 3, 8, 6],
-        sender_ip: [0, 1, 8, 0],
+        sender_ip: [0, 2, 8, 0],
         target_mac: [1, 4, 0, 1, 2, 3],
         target_ip: [10, 0, 0, 2]
     })
@@ -283,7 +283,7 @@ test "slice11 explicit format contract disambiguates ambiguous bare ARP"
     expect parsed_bare.hardware_length to be 6
     expect parsed_bare.protocol_length to be 4
     expect parsed_bare.sender_mac to be [0, 1, 2, 3, 8, 6]
-    expect parsed_bare.sender_ip to be [0, 1, 8, 0]
+    expect parsed_bare.sender_ip to be [0, 2, 8, 0]
     expect parsed_bare.target_mac to be [1, 4, 0, 1, 2, 3]
     expect parsed_bare.target_ip to be [10, 0, 0, 2]
     expect net_arp_packet.parse_arp(dual, "arp").sender_mac to be [0, 1, 2, 3, 8, 6]
@@ -332,10 +332,11 @@ test "slice11 bare ARP with sender MAC ending 08:00 agrees across explicit APIs"
     expect parsed_bare.sender_mac to be mac_s
     expect parsed_bare.target_ip to be same_ip
     expect net_arp_packet.checksum_valid(bare, nothing, "bare") to be yes
-    // Auto content sniffing treats 0x0800 as an IPv4 Ethernet frame and
-    // requires at least a 20-byte IPv4 header, so it rejects.
-    expect net_arp_packet.checksum_valid(bare) to be no
-    expect net_arp_packet.is_gratuitous_arp(bare) to be no
+    // Short bare ARP whose sender MAC tail collides with the IPv4 EtherType
+    // is accepted in auto mode because bytes after the header are not a
+    // plausible IPv4 payload, matching parse_arp auto.
+    expect net_arp_packet.checksum_valid(bare) to be yes
+    expect net_arp_packet.is_gratuitous_arp(bare) to be yes
     // A well-formed IPv4 Ethernet frame is accepted in explicit ethernet mode.
     set ipv4 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     set frame to net_arp_packet.build_ethernet(mac_t, mac_s, 2048, ipv4)

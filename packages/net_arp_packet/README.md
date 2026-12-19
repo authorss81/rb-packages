@@ -221,9 +221,20 @@ The Slice 5 adversarial suite closes the remaining review findings:
   disable content-sniffed auto-detection, so 30-41 byte bare ARP packets whose
   sender MAC tail is `08:06` are no longer ambiguous.
 - `checksum_valid(value, expected, format)` accepts the same optional format
-  tokens; `"bare"`/`"arp"`/`"raw"` validate raw ARP bytes directly and
-  `"ethernet"`/`"frame"` require a recognized Ethernet EtherType without bare
-  fallback.
+  tokens plus explicit bare-IPv4 tokens (`"ipv4"`/`"bare_ipv4"` and their
+  hyphen/underscore variants); `"bare"`/`"arp"`/`"raw"` validate raw ARP bytes
+  directly, `"ethernet"`/`"frame"` require a recognized Ethernet EtherType
+  without bare fallback, and complete unknown/reserved EtherType frames fail
+  closed in `"auto"` mode even when their bytes form a valid IPv4 header.
+  Explicit bare-IPv4 mode disambiguates long IPv4 option headers whose bytes
+  12-13 resemble an unknown EtherType.
+- Ethernet ARP/RARP payloads must agree with the wrapper EtherType: ARP
+  EtherType frames reject RARP opcodes 3/4, RARP EtherType frames reject ARP
+  opcodes 1/2, and contradictory frames/records report `valid: no`,
+  `payload_valid: no`, and fail `checksum_valid` and `is_gratuitous_arp`.
+  ARP-bearing Ethernet record wrappers likewise require an ARP/RARP EtherType
+  and consistent opcode, so a forged `{ethertype: 2048, arp: ...}` wrapper is
+  never unwrapped as gratuitous ARP.
 - `parse_ethernet` exposes `payload_valid`/`protocol_valid` and `truncated`
   alongside `valid`; known-protocol payloads that violate IPv4/IPv6 minimum
   sizes or declared header/total lengths report `valid: no` instead of `yes`.

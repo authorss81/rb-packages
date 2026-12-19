@@ -27,7 +27,7 @@ end
 test "slice4 parse_arp rejects Ethernet frame whose inner ARP is truncated by declared lengths"
     import net_arp_packet
     set bad_inner to [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0]
-    set frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, bad_inner)
+    set frame to [255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 8, 6, 0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0]
     set caught to no
     try
         net_arp_packet.parse_arp(frame)
@@ -40,7 +40,7 @@ end
 test "slice4 parse_ethernet reports ARP payload with truncated declared address fields as invalid"
     import net_arp_packet
     set bad_inner to [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0]
-    set frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, bad_inner)
+    set frame to [255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 8, 6, 0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0]
     set parsed to net_arp_packet.parse_ethernet(frame)
     expect parsed.valid to be no
     expect parsed.truncated to be yes

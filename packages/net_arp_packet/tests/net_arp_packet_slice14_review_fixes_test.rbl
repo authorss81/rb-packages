@@ -170,6 +170,62 @@ test "slice14 record-form build_ethernet rejects explicit nothing fields"
     expect inferred_addresses to be inline_arp
 end
 
+test "slice14 explicit ethernet checksum requires raw frame bytes and consistent ethertype"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_s to [10, 0, 0, 2]
+    set ip_t to [10, 0, 0, 1]
+    set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
+    set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp})
+
+    // Ethernet record without raw bytes must not fall back to ARP-only
+    // validation, even under explicit ethernet/frame formats or auto.
+    set inline_ipv4_etype to {
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2048,
+        opcode: 1,
+        sender_mac: mac_s,
+        sender_ip: ip_s,
+        target_mac: mac_t,
+        target_ip: ip_t
+    }
+    expect net_arp_packet.checksum_valid(inline_ipv4_etype) to be no
+    expect net_arp_packet.checksum_valid(inline_ipv4_etype, nothing, "ethernet") to be no
+    expect net_arp_packet.checksum_valid(inline_ipv4_etype, nothing, "frame") to be no
+    expect net_arp_packet.checksum_valid(inline_ipv4_etype, nothing, "auto") to be no
+    expect net_arp_packet.is_gratuitous_arp(inline_ipv4_etype) to be no
+
+    set inline_arp_etype to {
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2054,
+        opcode: 1,
+        sender_mac: mac_s,
+        sender_ip: ip_s,
+        target_mac: mac_t,
+        target_ip: ip_t
+    }
+    expect net_arp_packet.checksum_valid(inline_arp_etype) to be no
+    expect net_arp_packet.checksum_valid(inline_arp_etype, nothing, "ethernet") to be no
+    expect net_arp_packet.checksum_valid(inline_arp_etype, nothing, "frame") to be no
+    expect net_arp_packet.checksum_valid(inline_arp_etype, nothing, "arp") to be no
+
+    // ARP-like records carrying a contradicting Ethernet EtherType are
+    // rejected, while a matching ARP/RARP EtherType remains accepted.
+    set ethertype_ipv4_arp to {opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t, ethertype: 2048}
+    expect net_arp_packet.checksum_valid(ethertype_ipv4_arp) to be no
+    expect net_arp_packet.checksum_valid(ethertype_ipv4_arp, nothing, "arp") to be no
+    set ethertype_arp_arp to {opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t, ethertype: 2054}
+    expect net_arp_packet.checksum_valid(ethertype_arp_arp) to be yes
+
+    // A real framed record with raw bytes still validates.
+    set parsed to net_arp_packet.parse_ethernet(frame)
+    expect net_arp_packet.checksum_valid(parsed, nothing, "ethernet") to be yes
+    expect net_arp_packet.checksum_valid(parsed, nothing, "frame") to be yes
+end
+
 test "slice14 large hostile record is rejected with bounded field work"
     import net_arp_packet
     set mac_s to [0, 1, 2, 3, 4, 5]

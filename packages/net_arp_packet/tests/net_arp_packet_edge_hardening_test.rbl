@@ -8,20 +8,22 @@
 
 test "edge short non-classic ARP frames remain structurally valid"
     import net_arp_packet
-    set inner to [0, 1, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 2]
+    set inner to [0, 2, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 2]
     set frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, inner)
     expect length(frame) to be 32
     expect net_arp_packet.checksum_valid(frame) to be yes
     expect net_arp_packet.is_gratuitous_arp(frame) to be yes
 
-    set differing to [0, 1, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 3]
+    set differing to [0, 2, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 3]
     set differing_frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, differing)
     expect net_arp_packet.checksum_valid(differing_frame) to be yes
     expect net_arp_packet.is_gratuitous_arp(differing_frame) to be no
 
-    set rarp_frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 32821, inner)
+    set rarp_inner to [0, 2, 8, 0, 1, 4, 0, 3, 7, 10, 0, 0, 2, 8, 10, 0, 0, 2]
+    set rarp_frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 32821, rarp_inner)
     expect net_arp_packet.checksum_valid(rarp_frame) to be yes
-    expect net_arp_packet.is_gratuitous_arp(rarp_frame) to be yes
+    // RARP opcode 3/4 is never an ARP request/reply gratuitous probe.
+    expect net_arp_packet.is_gratuitous_arp(rarp_frame) to be no
 end
 
 test "edge malformed short ARP frames stay invalid and total"
@@ -30,8 +32,8 @@ test "edge malformed short ARP frames stay invalid and total"
     expect net_arp_packet.checksum_valid(header) to be no
     expect net_arp_packet.is_gratuitous_arp(header) to be no
 
-    set truncated_inner to [0, 1, 8, 0, 1, 4, 0, 1, 7]
-    set truncated_frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, truncated_inner)
+    set truncated_inner to [0, 2, 8, 0, 1, 4, 0, 1, 7]
+    set truncated_frame to [255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 8, 6, 0, 2, 8, 0, 1, 4, 0, 1, 7]
     expect length(truncated_frame) to be 23
     expect net_arp_packet.checksum_valid(truncated_frame) to be no
     expect net_arp_packet.is_gratuitous_arp(truncated_frame) to be no
@@ -43,7 +45,7 @@ end
 
 test "edge padded non-classic frames parse, checksum, and detect gratuitous"
     import net_arp_packet
-    set hlen1 to [0, 1, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 2]
+    set hlen1 to [0, 2, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 2]
     set padded to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], payload: hlen1, min_length: 60})
     set padded_frame to net_arp_packet.parse_ethernet(padded)
     set parsed to padded_frame.arp
@@ -58,12 +60,12 @@ test "edge padded non-classic frames parse, checksum, and detect gratuitous"
     expect net_arp_packet.checksum_valid(padded) to be yes
     expect net_arp_packet.is_gratuitous_arp(padded) to be yes
 
-    set hlen8 to [0, 1, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 2]
+    set hlen8 to [0, 2, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 2]
     set padded8 to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], payload: hlen8, min_length: 60})
     expect length(padded8) to be 60
     expect net_arp_packet.checksum_valid(padded8) to be yes
     expect net_arp_packet.is_gratuitous_arp(padded8) to be yes
-    set hlen8_diff to [0, 1, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 3]
+    set hlen8_diff to [0, 2, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 3]
     set padded8_diff to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], payload: hlen8_diff, min_length: 60})
     expect net_arp_packet.checksum_valid(padded8_diff) to be yes
     expect net_arp_packet.is_gratuitous_arp(padded8_diff) to be no
@@ -71,7 +73,7 @@ end
 
 test "edge parse_ethernet accepts short non-classic ARP payloads"
     import net_arp_packet
-    set inner to [0, 1, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 2]
+    set inner to [0, 2, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 2]
     set frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, inner)
     set parsed to net_arp_packet.parse_ethernet(frame)
     expect parsed.arp.hardware_length to be 1
