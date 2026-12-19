@@ -216,10 +216,12 @@ test "parse_frame_header can disable CRC-8 and CRC-16 verification independently
     end
     set bad_header to push(bad_header, math.floor(trailer / 256) % 256)
     set bad_header to push(bad_header, trailer % 256)
-    set unchecked to F.parse_frame_header(bad_header, {frame_size: length(bad_header), verify_crc8: no, verify_crc16: no})
+    // CRC-8 can be disabled while CRC-16 still guards a declared frame.
+    set bad_trailer to F.crc16(bad_header)
+    set unchecked to F.parse_frame_header(push(push(bad_header, math.floor(bad_trailer / 256) % 256), bad_trailer % 256), {frame_size: length(bad_header) + 2, verify_crc8: no})
     expect unchecked.ok to be yes
     expect unchecked.crc8_ok to be no
-    expect unchecked.crc16_ok to be no
+    expect unchecked.crc16_ok to be yes
     set header_only to F.parse_frame_header(frame, {verify_crc16: no})
     expect header_only.ok to be yes
     expect header_only.crc8_ok to be yes
@@ -230,9 +232,12 @@ test "parse_frame_header can disable CRC-8 and CRC-16 verification independently
     set bad_body to [255, 248, 201, 24, 0, 194, 1, 2, 3, 5]
     set bad_body to push(bad_body, math.floor(trailer / 256) % 256)
     set bad_body to push(bad_body, trailer % 256)
-    set skipped to F.parse_frame_header(bad_body, {frame_size: length(bad_body), verify_crc16: no})
+    // frame_size implies CRC-16 verification by default, but an explicit
+    // verify_crc16: no keeps the boundary while skipping the check.
+    set skipped to F.try_parse_frame_header(bad_body, {frame_size: length(bad_body), verify_crc16: no})
     expect skipped.ok to be yes
-    expect skipped.crc8_ok to be yes
+    expect skipped.frame_size to be length(bad_body)
+    expect skipped.crc16_verified to be no
     expect skipped.crc16_ok to be no
     expect F.try_parse_frame_header(bad_body, {verify_crc16: yes, frame_size: length(bad_body)}).error_code to be "bad_crc16"
 end
@@ -329,6 +334,119 @@ test "parse_frame_header reports truncated_frame when explicit frame_size exceed
     set verify_oversized to F.try_parse_frame_header(frame, {verify_crc16: yes, frame_size: length(frame) + 1})
     expect verify_oversized.ok to be no
     expect verify_oversized.error_code to be "truncated_frame"
+end
+test "oversized frame_size with a truncated header stays retryable truncation"
+    import media_flac_frame to F
+    // frame_size extends past the supplied input, so the declared end cannot
+    // prove the boundary is invalid: every incomplete field must surface a
+    // retryable truncation code instead of bad_frame_size.
+    set two_sync to F.try_parse_frame_header([255, 248], {frame_size: 100})
+    expect two_sync.ok to be no
+    expect two_sync.error_code to be "truncated_header"
+    expect two_sync.code to be "truncated_header"
+    expect two_sync.reason to be "FLAC frame header requires four bytes before the coded number"
+
+    set three_bytes to F.try_parse_frame_header([255, 248, 201], {frame_size: 100})
+    expect three_bytes.error_code to be "truncated_header"
+
+    set missing_number to F.try_parse_frame_header([255, 248, 201, 24], {frame_size: 100})
+    expect missing_number.error_code to be "truncated_number"
+
+    set partial_number to F.try_parse_frame_header([255, 248, 201, 24, 192], {frame_size: 100})
+    expect partial_number.ok to be no
+    expect partial_number.error_code to be "truncated_number"
+    expect partial_number.code to be "truncated_number"
+
+    set missing_crc8 to F.try_parse_frame_header([255, 248, 201, 24, 0], {frame_size: 100})
+    expect missing_crc8.ok to be no
+    expect missing_crc8.error_code to be "truncated_header"
+    expect missing_crc8.reason to be "FLAC frame header is missing its CRC-8 byte"
+
+    // Optional block-size and sample-rate payloads follow the same rule.
+    set short_block6 to F.try_parse_frame_header([255, 248, 105, 24, 0], {frame_size: 100})
+    expect short_block6.ok to be no
+    expect short_block6.error_code to be "truncated_block_size"
+    set short_block7 to F.try_parse_frame_header([255, 248, 121, 24, 0], {frame_size: 100})
+    expect short_block7.ok to be no
+    expect short_block7.error_code to be "truncated_block_size"
+    set short_rate12 to F.try_parse_frame_header([255, 248, 156, 24, 0], {frame_size: 100})
+    expect short_rate12.ok to be no
+    expect short_rate12.error_code to be "truncated_sample_rate"
+    set short_rate13 to F.try_parse_frame_header([255, 248, 157, 24, 0], {frame_size: 100})
+    expect short_rate13.ok to be no
+    expect short_rate13.error_code to be "truncated_sample_rate"
+    set short_rate14 to F.try_parse_frame_header([255, 248, 158, 24, 0], {frame_size: 100})
+    expect short_rate14.ok to be no
+    expect short_rate14.error_code to be "truncated_sample_rate"
+
+    // A nonzero frame offset must not change the classification.
+    set prefixed to [9, 9, 255, 248, 201, 24, 0]
+    set offset_missing_crc8 to F.try_parse_frame_header(prefixed, {offset: 2, frame_size: 100})
+    expect offset_missing_crc8.ok to be no
+    expect offset_missing_crc8.error_code to be "truncated_header"
+    expect offset_missing_crc8.reason to be "FLAC frame header is missing its CRC-8 byte"
+    set offset_two_sync to F.try_parse_frame_header([9, 9, 255, 248], {offset: 2, frame_size: 100})
+    expect offset_two_sync.ok to be no
+    expect offset_two_sync.error_code to be "truncated_header"
+end
+test "truncation classification is stable and becomes provable once enough input arrives"
+    import media_flac_frame to F
+    // Streaming callers must be able to retry: appending the missing bytes
+    // turns the same declared frame_size from a truncation error into either a
+    // clean parse or a provable frame-size fault.
+    set complete to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4]
+    set trailer to F.crc16(complete)
+    set complete to push(complete, math.floor(trailer / 256) % 256)
+    set complete to push(complete, trailer % 256)
+    set declared to length(complete) + 3
+
+    set growing to []
+    set truncation_codes to ["truncated_header", "truncated_header", "truncated_header", "truncated_number", "truncated_header"]
+    set index to 0
+    for each code in truncation_codes
+        set growing to push(growing, complete[index])
+        set partial to F.try_parse_frame_header(growing, {frame_size: declared})
+        expect partial.ok to be no
+        expect partial.error_code to be code
+        set index to index + 1
+    end
+
+    // The header now fits but the declared frame still extends past the input.
+    set header_only to F.try_parse_frame_header(complete, {frame_size: declared})
+    expect header_only.ok to be no
+    expect header_only.error_code to be "truncated_frame"
+
+    // Once the declared end is inside the input the boundary is provable.
+    set padded to complete
+    for each index in [0, 1, 2]
+        set padded to push(padded, 0)
+    end
+    set bounded to F.try_parse_frame_header(padded, {frame_size: length(complete)})
+    expect bounded.ok to be yes
+    expect bounded.header_size to be 6
+    expect bounded.frame_size to be length(complete)
+    expect bounded.remaining to be 9
+end
+test "provable declared boundaries still report bad_frame_size when too small"
+    import media_flac_frame to F
+    // When start + frame_size is inside the input the boundary is real, so a
+    // header that cannot fit is a genuine frame-size fault.
+    set frame to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4]
+    set trailer to F.crc16(frame)
+    set frame to push(frame, math.floor(trailer / 256) % 256)
+    set frame to push(frame, trailer % 256)
+    set tiny to F.try_parse_frame_header(frame, {frame_size: 2})
+    expect tiny.ok to be no
+    expect tiny.error_code to be "bad_frame_size"
+    expect tiny.reason to be "FLAC frame_size 2 is too small for the FLAC frame header"
+    set tiny_number to F.try_parse_frame_header(frame, {frame_size: 5})
+    expect tiny_number.ok to be no
+    expect tiny_number.error_code to be "bad_frame_size"
+    expect tiny_number.reason to be "FLAC frame_size 5 is too small for the FLAC frame header"
+    // Equal-length declared boundaries remain provable too.
+    set equal to F.try_parse_frame_header([255, 248], {frame_size: 2})
+    expect equal.ok to be no
+    expect equal.error_code to be "bad_frame_size"
 end
 test "frame_sample_count rejects payloads and unknown keys on fixed codes"
     import media_flac_frame to F

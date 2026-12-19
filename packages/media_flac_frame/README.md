@@ -30,7 +30,9 @@ and may also be supplied as an `offset` field in an options record. By default
 the header CRC-8 is verified. Pass `no` as the second or third argument, or
 `{verify_crc8: no}`, to inspect a header with a damaged checksum. When a
 `frame_size` option is supplied, the CRC-16 of the complete frame is also
-verified unless `verify_crc16: no` is given.
+verified unless `verify_crc16: no` is given. With `verify_crc16: no`, the
+declared `frame_size` still bounds header parsing and the result reports
+`crc16_verified: no`; it does not turn a CRC-16 mismatch into an error.
 
 Invalid input raises a catchable `media_flac_frame:` runtime error. Use
 `try_parse_frame_header` for the same parse with structured errors instead.
@@ -60,7 +62,8 @@ The successful record includes `ok`, `valid`, `sync_code`, `blocking_strategy`,
 `frame_end`, `stored_crc16`, `computed_crc16`, and `crc16_ok`.
 
 Structured failures contain `ok: no`, `valid: no`, `error_code`, `code`,
-`error`, `reason`, and `message`. Error codes include `bad_type`, `too_large`,
+`error`, `reason`, and `message`. Error codes include `bad_type`,
+`invalid_encoding`, `too_large`,
 `bad_offset`, `bad_count`, `bad_sync`, `reserved_bit`, `reserved_block_size`,
 `bad_block_size`, `bad_frame_size`, `missing_frame_size`, `missing_block_size`,
 `reserved_sample_rate`, `bad_sample_rate`, `reserved_channel`,
@@ -74,7 +77,9 @@ explicit `frame_size`; without one the parser fails with `missing_frame_size`
 instead of silently assuming the rest of the input is one frame. Unknown
 option and block-size record keys are sanitized in error messages: control,
 format, bidi, and Unicode separator characters are replaced with `?`, and keys
-are truncated at 64 UTF-8 bytes without splitting a code point.
+are truncated to at most 64 UTF-8 bytes including the `...(truncated)` marker,
+without splitting a code point. `frame_size` values above the 1 MiB
+(`1048576` byte) input cap are rejected with `bad_frame_size`.
 
 ### `try_parse_frame_header(value, offset, options)`
 
@@ -113,8 +118,10 @@ Returns the inter-channel sample count for a block-size code.
 
 A record such as `{code: 7, block_size_minus_one: 4095}` is also accepted.
 Codes `6` and `7` require the stored `extra` value; reserving code `0` is an
-error. Records that combine multiple code or extra aliases are rejected as
-ambiguous rather than resolved by precedence. A record with only
+error. Records that combine multiple non-`nothing` code or extra aliases are
+rejected as ambiguous rather than resolved by precedence. Explicit `nothing`
+aliases are treated as absent, matching positional `frame_sample_count(12,
+nothing)`. A record with only
 `{block_size: 4096}` is treated as the direct sample count and validated
 against the `1` to `65535` range (the FLAC maximum block size). Code `7`
 therefore accepts stored values `0` to `65534`; a stored value of `65535`
@@ -140,6 +147,12 @@ Whole-valued numbers (including `0.0`, `12.0`) are canonicalized to integers
 for offsets, counts, frame sizes, block-size codes/extras, and byte lists.
 `try_crc8` and `try_crc16` return a structured result (`ok`, `valid`, `value`,
 `crc`, `error_code`, `code`, `error`, `reason`, `message`) instead of raising.
+An explicit declared `frame_size` is treated as a hard classification
+boundary even when it extends past the input: a short header fails as
+`bad_frame_size`, while a complete header declaring an oversized frame fails
+as `truncated_frame`. Text that cannot be encoded to UTF-8 yields the
+structured `invalid_encoding` error instead of throwing from the `try_*`
+entry points.
 
 ### `verify_frame_crc16(value, frame_size, offset)` and `validate_frame_crc16(...)`
 

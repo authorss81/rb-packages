@@ -76,7 +76,7 @@ test "enforces the byte cap for multibyte UTF-8 text before encoding beyond the 
     expect over_four_result.error_code to be "too_large"
 end
 
-test "a valid max-size header with a declared frame beyond 1 MiB is rejected as truncated"
+test "a valid max-size header with a declared frame beyond 1 MiB is rejected by the frame_size cap"
     import media_flac_frame to F
 
     // Code-7 block size 65535 (stored 65534), 8 kHz mono 16-bit, sample 0.
@@ -89,19 +89,31 @@ test "a valid max-size header with a declared frame beyond 1 MiB is rejected as 
     expect parsed.crc8_ok to be yes
 
     // A max-size 8-channel 32-bit frame would be 2,097,120 bytes, well past
-    // the 1 MiB input cap. Declaring that size against a short input must
-    // report truncation rather than silently reading past the buffer.
+    // the 1 MiB input cap. Declaring that size must be rejected up front.
     set huge_size to 2097120
     set huge to F.try_parse_frame_header(header, {frame_size: huge_size})
     expect huge.ok to be no
-    expect huge.error_code to be "truncated_frame"
-    expect F.try_parse_frame_header(header, {frame_size: 1048577}).error_code to be "truncated_frame"
-    expect F.verify_frame_crc16(header, huge_size).error_code to be "truncated_frame"
-    set compute_raised to no
-    try
-        F.compute_frame_crc16(header, huge_size)
-    catch error
-        set compute_raised to yes
-    end
-    expect compute_raised to be yes
+    expect huge.error_code to be "bad_frame_size"
+    expect huge.code to be "bad_frame_size"
+    expect huge.reason to be "frame_size must be at most 1048576 bytes"
+    expect huge.message to be huge.reason
+    expect F.try_parse_frame_header(header, {frame_size: 1048577}).error_code to be "bad_frame_size"
+    // Exactly at the 1 MiB cap the size is accepted and checked against the
+    // input length, reporting truncation because the input is short.
+    expect F.try_parse_frame_header(header, {frame_size: 1048576}).error_code to be "truncated_frame"
+    set huge_result to F.verify_frame_crc16(header, huge_size)
+    expect huge_result.ok to be no
+    expect huge_result.error_code to be "bad_frame_size"
+    expect huge_result.code to be "bad_frame_size"
+    expect huge_result.reason to be "frame_size must be at most 1048576 bytes"
+    expect huge_result.message to be huge_result.reason
+end
+test "verify_frame_crc16 rejects a fractional or non-whole frame_size above the cap"
+    import media_flac_frame to F
+
+    set header to [255, 248, 201, 24, 0, 194]
+    expect F.verify_frame_crc16(header, 1048576).error_code to be "truncated_frame"
+    expect F.verify_frame_crc16(header, 1048577).error_code to be "bad_frame_size"
+    expect F.verify_frame_crc16(header, 1.5).error_code to be "bad_frame_size"
+    expect F.try_parse_frame_header(header, {verify_crc16: yes}).error_code to be "missing_frame_size"
 end

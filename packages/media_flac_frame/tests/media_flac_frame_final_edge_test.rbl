@@ -42,21 +42,18 @@ test "decode_utf8_number handles text bytes, negative offsets, and truncated sev
     import media_flac_frame to F
     expect F.decode_utf8_number("é") to be 233
     expect F.decode_utf8_number_at("é", 1).error_code to be "invalid_utf8"
-    set negative_rejected to no
-    try
-        F.decode_utf8_number([1], -1)
-    catch error
-        set negative_rejected to yes
-    end
-    expect negative_rejected to be yes
-    set truncated_rejected to no
-    try
-        F.decode_utf8_number([254, 128, 128, 128, 128, 128])
-    catch error
-        set truncated_rejected to yes
-    end
-    expect truncated_rejected to be yes
-    expect F.decode_utf8_number_at([254, 128, 128, 128, 128, 128]).error_code to be "truncated_number"
+    set negative_rejected to F.decode_utf8_number_at([1], -1)
+    expect negative_rejected.ok to be no
+    expect negative_rejected.error_code to be "bad_offset"
+    expect negative_rejected.code to be "bad_offset"
+    expect negative_rejected.reason to be "[offset] must not be negative"
+    expect negative_rejected.message to be negative_rejected.reason
+    set truncated_rejected to F.decode_utf8_number_at([254, 128, 128, 128, 128, 128])
+    expect truncated_rejected.ok to be no
+    expect truncated_rejected.error_code to be "truncated_number"
+    expect truncated_rejected.code to be "truncated_number"
+    expect truncated_rejected.reason to be "FLAC UTF-8 coded number needs 7 bytes at byte 0 but the input ends early"
+    expect truncated_rejected.message to be truncated_rejected.reason
 end
 test "decode_utf8_number_at validates boundaries, types, and the 31-bit six-byte maximum"
     import media_flac_frame to F
@@ -73,27 +70,24 @@ end
 test "frame_sample_count rejects zero direct counts and negative code-6 extras"
     import media_flac_frame to F
     expect F.frame_sample_count({block_size: 1}) to be 1
-    set zero_rejected to no
-    try
-        F.frame_sample_count({block_size: 0})
-    catch error
-        set zero_rejected to yes
-    end
-    expect zero_rejected to be yes
-    set negative_extra to no
-    try
-        F.frame_sample_count(6, -1)
-    catch error
-        set negative_extra to yes
-    end
-    expect negative_extra to be yes
-    set zero_code_rejected to no
-    try
-        F.frame_sample_count(0)
-    catch error
-        set zero_code_rejected to yes
-    end
-    expect zero_code_rejected to be yes
+    set zero_rejected to F.try_frame_sample_count({block_size: 0})
+    expect zero_rejected.ok to be no
+    expect zero_rejected.error_code to be "bad_block_size"
+    expect zero_rejected.code to be "bad_block_size"
+    expect zero_rejected.reason to be "block_size must be between 1 and 65535"
+    expect zero_rejected.message to be zero_rejected.reason
+    set negative_extra to F.try_frame_sample_count(6, -1)
+    expect negative_extra.ok to be no
+    expect negative_extra.error_code to be "bad_block_size"
+    expect negative_extra.code to be "bad_block_size"
+    expect negative_extra.reason to be "block size code 6 value must be between 0 and 255"
+    expect negative_extra.message to be negative_extra.reason
+    set zero_code_rejected to F.try_frame_sample_count(0)
+    expect zero_code_rejected.ok to be no
+    expect zero_code_rejected.error_code to be "reserved_block_size"
+    expect zero_code_rejected.code to be "reserved_block_size"
+    expect zero_code_rejected.reason to be "block size code 0 is reserved"
+    expect zero_code_rejected.message to be zero_code_rejected.reason
 end
 test "try_frame_sample_count reports minimum and maximum boundaries and invalid types"
     import media_flac_frame to F
@@ -110,33 +104,30 @@ test "crc8 treats text as UTF-8 bytes and handles end-of-input slices and bad of
     expect F.crc8("é", 1, 1) to be F.crc8([169])
     expect F.crc8([1, 2, 3], 3, 0) to be 0
     expect F.try_crc8([1, 2, 3], 4, 0).error_code to be "bad_offset"
-    set negative_offset_rejected to no
-    try
-        F.crc8("abc", -1)
-    catch error
-        set negative_offset_rejected to yes
-    end
-    expect negative_offset_rejected to be yes
+    set negative_offset_rejected to F.try_crc8("abc", -1)
+    expect negative_offset_rejected.ok to be no
+    expect negative_offset_rejected.error_code to be "bad_offset"
+    expect negative_offset_rejected.code to be "bad_offset"
+    expect negative_offset_rejected.reason to be "[offset] must not be negative"
+    expect negative_offset_rejected.message to be negative_offset_rejected.reason
 end
 test "crc16 treats text as UTF-8 bytes and rejects negative offsets and oversized slices"
     import media_flac_frame to F
     expect F.crc16("é") to be F.crc16([195, 169])
     expect F.crc16("é", 1, 1) to be F.crc16([169])
     expect F.crc16([1, 2, 3], 3, 0) to be 0
-    set negative_offset_rejected to no
-    try
-        F.crc16("abc", -1)
-    catch error
-        set negative_offset_rejected to yes
-    end
-    expect negative_offset_rejected to be yes
-    set oversized_rejected to no
-    try
-        F.crc16([1, 2, 3], 2, 2)
-    catch error
-        set oversized_rejected to yes
-    end
-    expect oversized_rejected to be yes
+    set negative_offset_rejected to F.try_crc16("abc", -1)
+    expect negative_offset_rejected.ok to be no
+    expect negative_offset_rejected.error_code to be "bad_offset"
+    expect negative_offset_rejected.code to be "bad_offset"
+    expect negative_offset_rejected.reason to be "[offset] must not be negative"
+    expect negative_offset_rejected.message to be negative_offset_rejected.reason
+    set oversized_rejected to F.try_crc16([1, 2, 3], 2, 2)
+    expect oversized_rejected.ok to be no
+    expect oversized_rejected.error_code to be "bad_count"
+    expect oversized_rejected.code to be "bad_count"
+    expect oversized_rejected.reason to be "count extends beyond the end of the input"
+    expect oversized_rejected.message to be oversized_rejected.reason
 end
 test "try_crc8 returns success metadata and structured failure codes"
     import media_flac_frame to F
@@ -212,26 +203,22 @@ test "compute_frame_crc16 rejects structurally invalid frames and supports non-z
     end
     expect F.compute_frame_crc16(stream, 12, 2) to be 10781
 
-    set bad_sync_raised to no
-    try
-        F.compute_frame_crc16([0, 0])
-    catch error
-        set bad_sync_raised to yes
-    end
-    expect bad_sync_raised to be yes
-    expect F.verify_frame_crc16([0, 0]).error_code to be "bad_sync"
-    set text_raised to no
-    try
-        F.compute_frame_crc16("é")
-    catch error
-        set text_raised to yes
-    end
-    expect text_raised to be yes
-    set bad_size_raised to no
-    try
-        F.compute_frame_crc16(frame, 1)
-    catch error
-        set bad_size_raised to yes
-    end
-    expect bad_size_raised to be yes
+    set bad_sync to F.verify_frame_crc16([0, 0])
+    expect bad_sync.ok to be no
+    expect bad_sync.error_code to be "bad_sync"
+    expect bad_sync.code to be "bad_sync"
+    expect bad_sync.reason to be "invalid FLAC frame sync code: first byte is 0 instead of 255"
+    expect bad_sync.message to be bad_sync.reason
+    set text_bad_sync to F.verify_frame_crc16("é")
+    expect text_bad_sync.ok to be no
+    expect text_bad_sync.error_code to be "bad_sync"
+    expect text_bad_sync.code to be "bad_sync"
+    expect text_bad_sync.reason to be "invalid FLAC frame sync code: first byte is 195 instead of 255"
+    expect text_bad_sync.message to be text_bad_sync.reason
+    set bad_size to F.verify_frame_crc16(frame, 1)
+    expect bad_size.ok to be no
+    expect bad_size.error_code to be "bad_frame_size"
+    expect bad_size.code to be "bad_frame_size"
+    expect bad_size.reason to be "frame_size must be at least two bytes"
+    expect bad_size.message to be bad_size.reason
 end
