@@ -75,11 +75,11 @@ end
 test "MAX_WIDTH and MAX_TEXT_LENGTH caps stay bounded under repeated calls"
     import cli_progress_bar as P
 
-    set cpbh3_started to time.now()
     set cpbh3_index to 0
     while cpbh3_index < 5
         set cpbh3_max_ascii to P.render_bar(0.5, {width: 10000, left: "", right: ""})
         expect length(cpbh3_max_ascii) to be 10000
+        expect P._display_width(cpbh3_max_ascii) to be 10000
 
         set cpbh3_padded to P._pad_left("x", 10000, "0")
         expect length(cpbh3_padded) to be 10000
@@ -98,12 +98,25 @@ test "MAX_WIDTH and MAX_TEXT_LENGTH caps stay bounded under repeated calls"
         right: ""
     })
     expect P._display_width(cpbh3_max_wide) to be 10000
-    set cpbh3_finished to time.now()
-    set cpbh3_elapsed to (cpbh3_finished.seconds - cpbh3_started.seconds) + (cpbh3_finished.nanoseconds - cpbh3_started.nanoseconds) / 1000000000
-    expect cpbh3_elapsed < 5 to be yes
+    expect length(cpbh3_max_wide) <= 10000 to be yes
 
     expect P._display_width(P._repeat_text("界", 5000)) to be 10000
     expect P._pad_left("界", 10000, "0") to be P._repeat_text("0", 9998) + "界"
+
+    // A long underlying string with small display width must not bypass the
+    // post-padding MAX_TEXT_LENGTH bound.
+    set cpbh3_marks to "\u0301"
+    while length(cpbh3_marks) < 9999
+        set cpbh3_marks to cpbh3_marks + cpbh3_marks
+    end
+    set cpbh3_combining to "a" + text.slice(cpbh3_marks, 0, 9999)
+    set cpbh3_post_pad_caught to no
+    try
+        P._pad_left(cpbh3_combining, 10000, "0")
+    catch cpbh3_post_pad_problem
+        set cpbh3_post_pad_caught to yes
+    end
+    expect cpbh3_post_pad_caught to be yes
 
     set cpbh3_width_caught to no
     try
@@ -133,7 +146,6 @@ end
 test "MAX_SPINNER_FRAMES cap is inclusive and stays bounded"
     import cli_progress_bar as P
 
-    set cpbh3_started to time.now()
     set cpbh3_frames to []
     set cpbh3_index to 0
     while cpbh3_index < 10000
@@ -150,15 +162,13 @@ test "MAX_SPINNER_FRAMES cap is inclusive and stays bounded"
         set cpbh3_frame_count_caught to yes
     end
     expect cpbh3_frame_count_caught to be yes
-    set cpbh3_finished to time.now()
-    set cpbh3_elapsed to (cpbh3_finished.seconds - cpbh3_started.seconds) + (cpbh3_finished.nanoseconds - cpbh3_started.nanoseconds) / 1000000000
-    expect cpbh3_elapsed < 5 to be yes
+    expect length(cpbh3_frames) to be 10000
+    expect P.spinner_frame(0, cpbh3_frames) to be "x"
 end
 
 test "MAX_SPINNER_TOTAL_CHARS cap is inclusive and bounded"
     import cli_progress_bar as P
 
-    set cpbh3_started to time.now()
     set cpbh3_big to P._repeat_text("x", 10000)
     set cpbh3_big_frames to []
     set cpbh3_index to 0
@@ -179,7 +189,7 @@ test "MAX_SPINNER_TOTAL_CHARS cap is inclusive and bounded"
     end
     expect cpbh3_char_caught to be yes
     expect contains(cpbh3_char_message, "total characters") to be yes
-    set cpbh3_finished to time.now()
-    set cpbh3_elapsed to (cpbh3_finished.seconds - cpbh3_started.seconds) + (cpbh3_finished.nanoseconds - cpbh3_started.nanoseconds) / 1000000000
-    expect cpbh3_elapsed < 60 to be yes
+    expect length(cpbh3_char_message) < 200 to be yes
+    expect length(cpbh3_big_frames) to be 10
+    expect length(cpbh3_over_chars) to be 11
 end

@@ -140,24 +140,36 @@ module cli_progress_bar
     end
 
     to _option_int(cpb_oi_options, cpb_oi_key, cpb_oi_fallback)
-        if not _has_field(cpb_oi_options, cpb_oi_key) then
+        if not is_record(cpb_oi_options) then
             give back cpb_oi_fallback
         end
-        give back _require_int(_field(cpb_oi_options, cpb_oi_key, cpb_oi_fallback), cpb_oi_key)
+        set cpb_oi_keys to _record_keys_bounded(cpb_oi_options, "options")
+        if not contains(cpb_oi_keys, cpb_oi_key) then
+            give back cpb_oi_fallback
+        end
+        give back _require_int(collections.field(cpb_oi_options, cpb_oi_key), cpb_oi_key)
     end
 
     to _option_text(cpb_ot_options, cpb_ot_key, cpb_ot_fallback)
-        if not _has_field(cpb_ot_options, cpb_ot_key) then
+        if not is_record(cpb_ot_options) then
             give back cpb_ot_fallback
         end
-        give back _require_text(_field(cpb_ot_options, cpb_ot_key, cpb_ot_fallback), cpb_ot_key)
+        set cpb_ot_keys to _record_keys_bounded(cpb_ot_options, "options")
+        if not contains(cpb_ot_keys, cpb_ot_key) then
+            give back cpb_ot_fallback
+        end
+        give back _require_text(collections.field(cpb_ot_options, cpb_ot_key), cpb_ot_key)
     end
 
     to _option_bool(cpb_ob_options, cpb_ob_key, cpb_ob_fallback)
-        if not _has_field(cpb_ob_options, cpb_ob_key) then
+        if not is_record(cpb_ob_options) then
             give back cpb_ob_fallback
         end
-        give back _require_bool(_field(cpb_ob_options, cpb_ob_key, cpb_ob_fallback), cpb_ob_key)
+        set cpb_ob_keys to _record_keys_bounded(cpb_ob_options, "options")
+        if not contains(cpb_ob_keys, cpb_ob_key) then
+            give back cpb_ob_fallback
+        end
+        give back _require_bool(collections.field(cpb_ob_options, cpb_ob_key), cpb_ob_key)
     end
 
     to _pow10(cpb_p10_count)
@@ -647,6 +659,9 @@ module cli_progress_bar
         set cpb_pl_cols to _display_width(cpb_pl_out)
         set cpb_pl_pad_count to cpb_pl_target - cpb_pl_cols
         if cpb_pl_pad_count > 0 then
+            if length(cpb_pl_out) + cpb_pl_pad_count > MAX_TEXT_LENGTH then
+                _fail("padded text is too large")
+            end
             set cpb_pl_pad_text to ""
             set cpb_pl_piece to cpb_pl_pad_char
             set cpb_pl_remaining to cpb_pl_pad_count
@@ -660,6 +675,9 @@ module cli_progress_bar
                 end
             end
             set cpb_pl_out to cpb_pl_pad_text + cpb_pl_out
+        end
+        if length(cpb_pl_out) > MAX_TEXT_LENGTH then
+            _fail("padded text is too large")
         end
         give back cpb_pl_out
     end
@@ -704,25 +722,60 @@ module cli_progress_bar
             _fail("decoration is too large")
         end
         set cpb_srs_saw to no
-        set cpb_srs_reset to no
+        set cpb_srs_modified to no
         set cpb_srs_index to 0
         while cpb_srs_index < cpb_srs_len
             if text.slice(cpb_srs_safe, cpb_srs_index, 1) is "\u001b" then
                 set cpb_srs_scan to cpb_srs_index + 2
-                set cpb_srs_all_reset to yes
-                while cpb_srs_scan < cpb_srs_len
+                set cpb_srs_param to ""
+                set cpb_srs_closed to no
+                while cpb_srs_scan < cpb_srs_len and not cpb_srs_closed
                     set cpb_srs_token to text.slice(cpb_srs_safe, cpb_srs_scan, 1)
-                    if cpb_srs_token is "m" then
-                        set cpb_srs_scan to cpb_srs_len
+                    if cpb_srs_token is "m" or cpb_srs_token is ";" then
+                        // Evaluate parameters in order: a zero resets all
+                        // attributes, and any later non-zero parameter
+                        // re-applies a decoration.
+                        if contains(cpb_srs_param, ":") then
+                            set cpb_srs_param to text.split(cpb_srs_param, ":")[0]
+                        end
+                        if cpb_srs_param is "" then
+                            set cpb_srs_modified to no
+                        else
+                            set cpb_srs_zero to yes
+                            set cpb_srs_pi to 0
+                            while cpb_srs_pi < length(cpb_srs_param)
+                                set cpb_srs_pc to text.slice(cpb_srs_param, cpb_srs_pi, 1)
+                                if cpb_srs_pc is not "0" then
+                                    set cpb_srs_zero to no
+                                end
+                                set cpb_srs_pi to cpb_srs_pi + 1
+                            end
+                            if cpb_srs_zero then
+                                set cpb_srs_modified to no
+                            else
+                                set cpb_srs_modified to yes
+                            end
+                        end
+                        set cpb_srs_param to ""
+                        if cpb_srs_token is "m" then
+                            set cpb_srs_closed to yes
+                        else
+                            set cpb_srs_scan to cpb_srs_scan + 1
+                        end
+                    else if cpb_srs_token is ":" then
+                        // Subparameters belong to the current parameter.
+                        set cpb_srs_param to cpb_srs_param + ":"
+                        set cpb_srs_scan to cpb_srs_scan + 1
                     else
-                        if cpb_srs_token is not "0" and cpb_srs_token is not ";" and cpb_srs_token is not ":" then
-                            set cpb_srs_all_reset to no
+                        // Only interrogate the leading numeric code (before any
+                        // colon subparameters) for zero/reset semantics.
+                        if not contains(cpb_srs_param, ":") then
+                            set cpb_srs_param to cpb_srs_param + cpb_srs_token
                         end
                         set cpb_srs_scan to cpb_srs_scan + 1
                     end
                 end
                 set cpb_srs_saw to yes
-                set cpb_srs_reset to cpb_srs_all_reset
                 set cpb_srs_index to cpb_srs_scan + 1
             else
                 set cpb_srs_index to cpb_srs_index + 1
@@ -731,7 +784,7 @@ module cli_progress_bar
         if not cpb_srs_saw then
             give back "none"
         end
-        if cpb_srs_reset then
+        if not cpb_srs_modified then
             give back "reset"
         end
         give back "color"
@@ -799,6 +852,17 @@ module cli_progress_bar
         set cpb_id_safe to _require_text(cpb_id_text, "text")
         if length(cpb_id_safe) > MAX_TEXT_LENGTH then
             _fail("text is too large")
+        end
+        if length(cpb_id_safe) < 1 then
+            _fail("text must contain only digits")
+        end
+        set cpb_id_check to 0
+        while cpb_id_check < length(cpb_id_safe)
+            set cpb_id_code to _char_code(text.slice(cpb_id_safe, cpb_id_check, 1))
+            if cpb_id_code < 48 or cpb_id_code > 57 then
+                _fail("text must contain only digits")
+            end
+            set cpb_id_check to cpb_id_check + 1
         end
         set cpb_id_len to length(cpb_id_safe)
         set cpb_id_index to cpb_id_len - 1
@@ -955,7 +1019,15 @@ module cli_progress_bar
             _fail("text is too large")
         end
         if length(cpb_slz_safe) < 1 then
-            give back "0"
+            _fail("text must contain only digits")
+        end
+        set cpb_slz_check to 0
+        while cpb_slz_check < length(cpb_slz_safe)
+            set cpb_slz_code to _char_code(text.slice(cpb_slz_safe, cpb_slz_check, 1))
+            if cpb_slz_code < 48 or cpb_slz_code > 57 then
+                _fail("text must contain only digits")
+            end
+            set cpb_slz_check to cpb_slz_check + 1
         end
         set cpb_slz_index to 0
         while cpb_slz_index < length(cpb_slz_safe) - 1 and text.slice(cpb_slz_safe, cpb_slz_index, 1) is "0"
@@ -1614,22 +1686,12 @@ module cli_progress_bar
         _reject_zero_width_glyphs(cpb_fp2_label, "label")
         _reject_invisible_text(cpb_fp2_label, "label")
 
-        set cpb_fp2_bar to render_bar(cpb_fp2_clamped, {width: cpb_fp2_width, ratio: yes})
         set cpb_fp2_custom_bar to no
-        if _has_field(cpb_fp2_options, "fill") then
-            set cpb_fp2_custom_bar to yes
-        end
-        if _has_field(cpb_fp2_options, "empty") then
-            set cpb_fp2_custom_bar to yes
-        end
-        if _has_field(cpb_fp2_options, "head") then
-            set cpb_fp2_custom_bar to yes
-        end
-        if _has_field(cpb_fp2_options, "left") then
-            set cpb_fp2_custom_bar to yes
-        end
-        if _has_field(cpb_fp2_options, "right") then
-            set cpb_fp2_custom_bar to yes
+        if is_record(cpb_fp2_options) then
+            set cpb_fp2_keys to _record_keys_bounded(cpb_fp2_options, "options")
+            if contains(cpb_fp2_keys, "fill") or contains(cpb_fp2_keys, "empty") or contains(cpb_fp2_keys, "head") or contains(cpb_fp2_keys, "left") or contains(cpb_fp2_keys, "right") then
+                set cpb_fp2_custom_bar to yes
+            end
         end
         if cpb_fp2_custom_bar then
             set cpb_fp2_bar to render_bar(cpb_fp2_clamped, {
@@ -1641,6 +1703,8 @@ module cli_progress_bar
                 left: _option_text(cpb_fp2_options, "left", DEFAULT_LEFT),
                 right: _option_text(cpb_fp2_options, "right", DEFAULT_RIGHT)
             })
+        else
+            set cpb_fp2_bar to render_bar(cpb_fp2_clamped, {width: cpb_fp2_width, ratio: yes})
         end
 
         set cpb_fp2_parts to []
