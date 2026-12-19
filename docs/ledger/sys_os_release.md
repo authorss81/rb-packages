@@ -116,3 +116,51 @@ provided everything needed for the pure implementation.
 - Hardened `parse_file` with a pre-read canonical re-resolution check, added
   symlink fixture coverage (valid symlink, broken symlink), explicit fixture
   resolution failures, and device/proc-fd rejection tests.
+
+## Final review-blocker slice (pkg-sys-249)
+
+- Control-character validation is now unconditional for blank and `#` comment
+  lines as well as assignments/values, while still reporting the exact
+  one-based line number; tab remains legal.
+- `parse_file` now uses the runtime's `path.lstat`, `path.realpath` and
+  `path.same_file` primitives: canonical targets must be regular files whose
+  pre-read size is within `MAX_INPUT_BYTES`, so FIFOs/devices/directories are
+  rejected before `files_read` can block and oversized files are rejected before
+  allocation. Post-read identity, realpath, kind and size checks detect target
+  replacement or growth during the read. The Redblue runtime still exposes no
+  fd-pinned open/fstat/read primitive, so the residual concurrent path-swap race
+  is documented as a trusted-directory caller requirement rather than claimed
+  as eliminated.
+
+## Review hardening: reserved namespace, allowlist, merge overflow
+
+- Reserved keys now cover `_fields`, `_field_defaults`, `_asdict`, `_replace`,
+  `_make`, `_tuplegetter`, `__class__` and Redblue language keywords, rejected
+  with line-numbered `invalid variable name` errors both in `parse_line`/
+  `parse_os_release` and defense-in-depth in `_osr_build_record`.
+- `parse_file` replaces the `/proc`/`/sys`/`/dev` denylist with an allowlist:
+  exact standard os-release locations, the current working directory tree, and
+  `/tmp`; arbitrary `/etc`, `/bin`, `/root` paths are rejected. Added a
+  byte-length/stat-size equality check and an independent second read with
+  final identity/type/size validation to narrow same-size replacement races.
+- Duplicate merge keeps the bounded chunk loop and adds a fast distinct-key
+  overflow precheck that reports the same first-occurrence line without a full
+  token scan; tests cover 256/257 unique-key switch, >100k-entry multi-chunk
+  overflow line reporting, `MAX_ENTRIES` rejection, and reserved keyword/
+  namedtuple shadowing.
+
+## Resumed verification slice (pkg-sys-249)
+
+- Added `tests/sys_os_release_uncovered_edges_test.rbl` with previously
+  uncovered edge/failure cases for every public function: NUL in comments and
+  last-wins empty values (`parse_os_release`), empty/reserved keys and malformed
+  list entries (`get_value`), tab trimming/empty keys/bare-CR blanks
+  (`parse_line`), non-text/NUL/CR rejection (`unquote_value`), non-text/empty/
+  Unicode-separator paths and NUL file content (`parse_file`), and duplicate/
+  extra-field list handling plus version (`ordered_keys`, `version`).
+- Fixed the `MAX_KEYS` exact-boundary regression under the interpreter step
+  budget: added a validated clean-content fast path for plain ASCII assignments
+  (with full fallback for all other lines), hoisted Unicode line-separator
+  detection to one content-level scan, and skipped the redundant reserved-name
+  rescan when `parse_os_release` builds a record from already-validated keys.
+  Direct `_osr_build_record` callers still get the defense-in-depth check.

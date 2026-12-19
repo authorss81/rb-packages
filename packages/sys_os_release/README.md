@@ -90,12 +90,24 @@ expect osr.unquote_value("a\\ b") to be "a b"
 ### `parse_file(path)`
 
 Reads a plain file with the Redblue `files_read` builtin and parses its content.
-The path is resolved with `path_resolve`, must not contain NUL/control
-characters, Unicode line separators, or `..` segments, and must not resolve
-inside `/proc`, `/sys`, or `/dev`. Missing paths, directories and read failures
-return sanitized errors that do not echo the supplied path. Callers should only
-pass trusted paths; non-regular special files cannot be stat'd with the pure
-Redblue builtins available to this package.
+The path is resolved with `path_resolve`/`path.realpath`, must not contain
+NUL/control characters, Unicode line separators, or `..` segments, and both the
+resolved and canonical paths must pass an allowlist policy: exact standard
+os-release paths (`/etc/os-release`, `/usr/lib/os-release`,
+`/usr/local/lib/os-release`, `/run/os-release`, `/etc/initrd-release`), the
+current working directory tree (relative fixtures), or `/tmp`. Paths outside
+those roots (including `/proc`, `/sys`, `/dev` and arbitrary `/etc` files) are
+rejected. Before reading, `path.lstat` requires the canonical target to be a
+regular file and bounds its size by the 8 MiB content limit, so directories,
+FIFOs, sockets and devices are rejected without blocking or loading bytes.
+After the first read, byte length is checked against the stat size and
+`path.realpath`/`path.same_file`/`path.lstat` checks detect target replacement;
+an independent second read requires identical content, followed by final
+identity/type/size checks. The runtime exposes no fd-pinned open/fstat/read
+primitive, so a concurrent path-swap race cannot be completely eliminated;
+callers must still only pass paths in trusted directories. Missing paths,
+non-regular files and read failures return sanitized errors that do not echo
+the supplied path.
 
 ```redblue
 set release to osr.parse_file("/etc/os-release")

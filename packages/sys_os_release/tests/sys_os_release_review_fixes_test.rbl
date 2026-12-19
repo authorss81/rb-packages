@@ -245,22 +245,15 @@ test "review: BOM offset math with multibyte content and malformed BOM fragments
     expect O.ordered_keys(osr_parsed) to be ["NAME", "ID"]
     expect O.get_value(osr_parsed, "NAME") to be "na" + osr_eacute + "ve"
     expect O.get_value(osr_parsed, "ID") to be "ok"
-    set osr_malformed_bom to no
+    set osr_interior_error to ""
     try
-        set osr_bad_bom to bytes.text([239, 187])
-        expect osr_bad_bom to be "unreachable"
+        O.parse_os_release("ID=ok\n" + osr_bom + "NAME=x\n")
     catch error of Runtime failure
-        set osr_malformed_bom to yes
+        set osr_interior_error to failure.message
     end
-    expect osr_malformed_bom to be yes
-    set osr_bad_utf8 to no
-    try
-        set osr_bad_text to bytes.text([255])
-        expect osr_bad_text to be "unreachable"
-    catch error of Runtime failure
-        set osr_bad_utf8 to yes
-    end
-    expect osr_bad_utf8 to be yes
+    expect contains(osr_interior_error, "sys_os_release:") to be yes
+    expect contains(osr_interior_error, "line 2") to be yes
+    expect contains(osr_interior_error, "invalid variable name") to be yes
 end
 
 test "review: reserved runtime names rejected and surrounding ASCII whitespace trimmed"
@@ -273,7 +266,7 @@ test "review: reserved runtime names rejected and surrounding ASCII whitespace t
         end
         give back ""
     end
-    set osr_reserved to ["count", "index", "keys", "values", "_", "_field", "entries", "factory"]
+    set osr_reserved to ["count", "index", "keys", "values", "_", "_field", "_fields", "_asdict", "_replace", "_make", "_field_defaults", "__class__", "entries", "factory", "if", "else", "for", "while", "to", "end", "set", "try", "catch", "import", "module", "as", "in", "is", "not", "and", "or", "yes", "no", "nothing"]
     for each osr_name in osr_reserved
         set osr_msg to osr_line_error(osr_name + "=v", 1)
         expect contains(osr_msg, "sys_os_release:") to be yes
@@ -288,6 +281,15 @@ test "review: reserved runtime names rejected and surrounding ASCII whitespace t
         expect contains(osr_parse_msg, "line 2") to be yes
         expect contains(osr_parse_msg, "invalid variable name") to be yes
     end
+    set osr_build_msg to ""
+    try
+        O._osr_build_record(["_fields", "ID"], ["shadow", "ok"], [7, 8])
+    catch error of Runtime failure
+        set osr_build_msg to failure.message
+    end
+    expect contains(osr_build_msg, "sys_os_release:") to be yes
+    expect contains(osr_build_msg, "line 7") to be yes
+    expect contains(osr_build_msg, "invalid variable name") to be yes
     expect O.parse_line("_A1=ok") to be {key: "_A1", value: "ok"}
     set osr_parsed_underscore to O.parse_os_release("_A1=x\nID=ok\n")
     expect O.ordered_keys(osr_parsed_underscore) to be ["_A1", "ID"]
@@ -477,4 +479,73 @@ test "review: rare control byte in large content reports exact line once"
     expect contains(osr_msg, "line 3") to be yes
     expect contains(osr_msg, "control characters") to be yes
     expect O.parse_os_release("ID=ok\n" + osr_big_line + "\nNAME=ok\n") is not nothing to be yes
+end
+
+test "review: control characters rejected in comments and blank lines"
+    import sys_os_release as O
+    to osr_line_error(line, line_number)
+        try
+            O.parse_line(line, line_number)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    to osr_parse_error(value)
+        try
+            O.parse_os_release(value)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set osr_esc to bytes.text([27])
+    set osr_bel to bytes.text([7])
+    set osr_del to bytes.text([127])
+    for each osr_control in [osr_esc, osr_bel, osr_del]
+        set osr_comment_msg to osr_line_error("#" + osr_control, 5)
+        expect contains(osr_comment_msg, "sys_os_release:") to be yes
+        expect contains(osr_comment_msg, "line 5") to be yes
+        expect contains(osr_comment_msg, "control characters") to be yes
+        set osr_indented_msg to osr_line_error("  # note" + osr_control, 6)
+        expect contains(osr_indented_msg, "line 6") to be yes
+        expect contains(osr_indented_msg, "control characters") to be yes
+        set osr_blank_msg to osr_line_error("   " + osr_control, 7)
+        expect contains(osr_blank_msg, "line 7") to be yes
+        expect contains(osr_blank_msg, "control characters") to be yes
+        set osr_parse_msg to osr_parse_error("ID=ok\n#" + osr_control + "\n")
+        expect contains(osr_parse_msg, "line 2") to be yes
+        expect contains(osr_parse_msg, "control characters") to be yes
+        set osr_parse_blank_msg to osr_parse_error("ID=ok\n " + osr_control + "\n")
+        expect contains(osr_parse_blank_msg, "line 2") to be yes
+        expect contains(osr_parse_blank_msg, "control characters") to be yes
+    end
+    // Tab-only blank lines and tab-bearing comments remain legal.
+    expect O.parse_line("\t") to be nothing
+    expect O.parse_line("  # comment\twith tab") to be nothing
+    expect O.ordered_keys(O.parse_os_release("\t\n# comment\t\nID=ok\n")) to be ["ID"]
+end
+
+test "review: parse_file rejects special files and bounds size before reading"
+    import sys_os_release as O
+    to osr_file_error(path)
+        try
+            O.parse_file(path)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set osr_dir_error to osr_file_error("/tmp")
+    expect contains(osr_dir_error, "directory") to be yes
+    set osr_dev_error to osr_file_error("/dev/null")
+    expect contains(osr_dev_error, "not an allowed regular file location") to be yes
+    set osr_proc_error to osr_file_error("/proc/self/environ")
+    expect contains(osr_proc_error, "not an allowed regular file location") to be yes
+    // Symlink resolvable to an allowed regular fixture still reads normally.
+    set osr_link to "tests/fixtures/os_release_link"
+    if not files_exists(osr_link) then
+        set osr_link to "packages/sys_os_release/tests/fixtures/os_release_link"
+    end
+    expect O.get_value(O.parse_file(osr_link), "NAME") to be "Ubuntu"
 end
