@@ -76,6 +76,13 @@ expect A.convert_channels([1, 3, 2, 4], 2, 1) to be [2, 3]
 Returns the duration in seconds. `channels` is optional and defaults to `1`
 for flat input; for frame list input it is inferred from the frame width.
 
+Flat input is strictly mono unless `channels` is supplied. A flat interleaved
+stream must always pass `channels`, even when its length is even: the helper
+cannot tell flat stereo from a longer mono list, so it does not guess. Ragged
+frame lists, flat lists whose length is not a multiple of `channels`, and
+containers that mix frame lists with bare samples are rejected instead of
+being silently reinterpreted.
+
 ```redblue
 expect A.audio_duration([1, 2, 3, 4], 2, 1) to be 2
 expect A.audio_duration([[1, 2], [3, 4], [5, 6]], 3) to be 1
@@ -110,13 +117,35 @@ large allocation or kernel loop:
 - `MAR_MAX_SINC_WORK` = `50000000`: estimated sinc sample taps
   (`output frames * frame width * 2 * radius`) may not exceed this value across
   all channels.
+- `MAR_SINC_TAP_COST` = `2` and `MAR_MAX_SINC_TRIG_OPS` = `100000000`: each
+  sinc tap evaluates one sine and one cosine, so the implied transcendental
+  work (`taps * 2`) is bounded explicitly in addition to the tap count.
+- `MAR_MAX_OUTPUT_MAGNITUDE` = `1e306`: every resampler and channel converter
+  validates its own output, so a non-finite sample or one above this magnitude
+  raises a package-prefixed runtime error instead of escaping as `inf`/`nan`.
+- `MAR_MAX_LABEL_LENGTH` = `32`: helper labels echoed into error messages are
+  restricted to short plain text; labels containing `:`, the package prefix,
+  control characters, or excessive length are replaced with `value` so callers
+  cannot inject arbitrary text into an error.
 
 Output, input, and sinc-work caps are checked before sample validation,
 copying, or result allocation. Inputs at or below the caps are unaffected.
+Channel conversion bounds the total input count before walking frame widths,
+matching `resample_linear`, so hostile oversized inputs fail on the cap rather
+than on frame shape.
+
+The sinc kernel is validated once per call and the inner loop uses unchecked
+kernel helpers, so per-tap work no longer re-validates its own arguments.
+Containers that mix frame lists with bare samples are rejected with an explicit
+`must not mix frames and flat samples` error by the resamplers, the channel
+converter, and the duration helpers.
 
 Malformed frame lists are rejected before their samples are traversed: frames
 must be non-empty lists of equal width, and every frame must contain exactly
-the declared channel count. The exported low-level helpers
+the declared channel count. The declared export list is limited to the four
+public entry points and the documented caps; Redblue's `export all` still makes
+the `_mar_*` helpers reachable, so they remain self-validating. The low-level
+helpers
 (`_mar_resample_linear_mono`, `_mar_resample_sinc_mono`, and
 `_mar_convert_frame`, reachable because Redblue `export all` is declarative
 only) apply the same finite-number, rate, channel, radius, and non-empty frame
@@ -169,8 +198,8 @@ Run the package tests from this directory:
 rb test tests/media_audio_resample_test.rbl
 ```
 
-The original `.rb` suites are preserved unchanged and mirrored into canonical
-`.rbl` suites:
+The canonical suites are `.rbl` files; the earlier duplicated `.rb` mirrors
+were removed so the runner exercises exactly one copy of each test:
 
 - `media_audio_resample_test.rbl` — nominal resampling, conversion, and
   duration behavior plus original error paths.
@@ -193,6 +222,11 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   rate, channel, and kernel arguments, whole-number float arguments, two-sample
   ratio boundaries, equal-rate frame identity, uniform frame-width mismatches,
   magnitude caps, and resampling/channel output caps.
+- `media_audio_resample_slice4_final_review_test.rbl` — output finiteness and
+  magnitude postconditions, sinc transcendental work accounting, sanitized
+  helper labels, mixed-container rejection, the strict flat-is-mono contract,
+  non-divisible downmix averages (`5->3`, `7->2`), and channel-conversion cap
+  ordering.
 - `media_audio_resample_slice3_residual_test.rbl` — raw frame-converter
   validation, uniform frame-width mismatch rejection, frame-list and flat
   channel-conversion output caps, one-over output-cap rejection before
@@ -245,3 +279,7 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   cap boundaries, output and sinc-work caps checked before frame shape/sample
   validation, malformed flat inputs rejected once caps pass, and self-checking
   guards for the new internal helpers.
+- `media_audio_resample_slice3_resumed_hardening_test.rbl` — equal-rate frame
+  magnitude rejection, extreme and fractional sinc radii on frames, maximum
+  radius finite single-sample sinc output, maximum-width channel grouping and
+  nested-frame rejection, and duration validation at the channel cap.

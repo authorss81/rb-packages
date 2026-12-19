@@ -8,21 +8,80 @@ module media_audio_resample
     constant MAR_MAX_OUTPUT to 1000000
     constant MAR_MAX_INPUT to 1000000
     constant MAR_MAX_SINC_WORK to 50000000
+    constant MAR_SINC_TAP_COST to 2
+    constant MAR_MAX_SINC_TRIG_OPS to 100000000
     constant MAR_MAX_SAMPLE_MAGNITUDE to 1e300
+    constant MAR_MAX_OUTPUT_MAGNITUDE to 1e306
+    constant MAR_MAX_LABEL_LENGTH to 32
     to _mar_fail(reason)
         set mar_f_message to "media_audio_resample: " + to_text(reason)
         assert(no, mar_f_message)
-        // Fail closed even if a future build compiles assertions out: dividing
-        // by the zero difference of two equal lengths cannot return normally,
-        // so invalid rates/counts/inputs can never fall through as no-ops.
-        set mar_f_zero to length(mar_f_message) - length(mar_f_message)
-        give back 1 / mar_f_zero
+        // Fail closed even if a future build compiles assertions out. An
+        // out-of-bounds list read is an unconditional runtime trap: it is not
+        // a numeric operation, so no IEEE Infinity/NaN mode can turn it into
+        // a normal return and let validation fall through as a no-op.
+        set mar_f_empty to []
+        give back mar_f_empty[0]
     end
     to _mar_label(label)
+        // Only short, plain identifier-style labels are echoed into error
+        // messages. Anything longer, containing message delimiters or control
+        // characters, or spoofing the package prefix is replaced so a caller
+        // cannot inject arbitrary text into a runtime error.
         if not is_text(label) then
             give back "value"
         end
+        if length(label) > MAR_MAX_LABEL_LENGTH then
+            give back "value"
+        end
+        if text.contains(label, ":") then
+            give back "value"
+        end
+        if text.contains(label, "media_audio_resample") then
+            give back "value"
+        end
+        if text.contains(label, "\n") then
+            give back "value"
+        end
+        if text.contains(label, "\r") then
+            give back "value"
+        end
+        if text.contains(label, "\t") then
+            give back "value"
+        end
         give back label
+    end
+    to _mar_layout(value)
+        if not is_list(value) then
+            give back "invalid"
+        end
+        set mar_ly_has_list to no
+        set mar_ly_has_scalar to no
+        for each mar_ly_item in value
+            if is_list(mar_ly_item) then
+                set mar_ly_has_list to yes
+            else
+                set mar_ly_has_scalar to yes
+            end
+        end
+        if mar_ly_has_list and mar_ly_has_scalar then
+            give back "mixed"
+        end
+        if mar_ly_has_list then
+            give back "frames"
+        end
+        give back "flat"
+    end
+    to _mar_check_layout(value, label)
+        set label to _mar_label(label)
+        set mar_cl_layout to _mar_layout(value)
+        if mar_cl_layout is "invalid" then
+            _mar_fail(label + " must be a list")
+        end
+        if mar_cl_layout is "mixed" then
+            _mar_fail(label + " must not mix frames and flat samples")
+        end
+        give back nothing
     end
     to _mar_is_finite(value)
         if not is_number(value) then
@@ -41,6 +100,24 @@ module media_audio_resample
             give back no
         end
         give back value is math.floor(value)
+    end
+    to _mar_priv_check_output(values, label)
+        set label to _mar_label(label)
+        if not is_list(values) then
+            _mar_fail(label + " must be a list")
+        end
+        if length(values) > MAR_MAX_OUTPUT then
+            _mar_fail(label + " must contain at most " + to_text(MAR_MAX_OUTPUT) + " samples")
+        end
+        for each mar_pco_item in values
+            if not _mar_is_finite(mar_pco_item) then
+                _mar_fail(label + " produced a non-finite sample")
+            end
+            if math.abs(mar_pco_item) > MAR_MAX_OUTPUT_MAGNITUDE then
+                _mar_fail(label + " produced a sample above the output magnitude cap")
+            end
+        end
+        give back nothing
     end
     to _mar_min(first, second)
         if not _mar_is_finite(first) then
@@ -107,6 +184,12 @@ module media_audio_resample
         give back nothing
     end
     to _mar_priv_clone(value)
+        if not is_list(value) then
+            _mar_fail("value must be a list")
+        end
+        if length(value) > MAR_MAX_INPUT then
+            _mar_fail("value must contain at most " + to_text(MAR_MAX_INPUT) + " samples")
+        end
         set mar_pc_out to []
         for each mar_pc_item in value
             set mar_pc_out to push(mar_pc_out, mar_pc_item)
@@ -155,15 +238,20 @@ module media_audio_resample
         give back mar_fwh_width
     end
     to _mar_priv_check_frame_columns(frames, width, label)
+        set label to _mar_label(label)
+        if not _mar_is_frames(frames) then
+            _mar_fail(label + " must be a non-empty list of frames")
+        end
+        set mar_pfc_width to _mar_bounded_count(width, "width", MAR_MAX_CHANNELS)
         for each mar_pfc_frame in frames
-            if length(mar_pfc_frame) is not width then
+            if length(mar_pfc_frame) is not mar_pfc_width then
                 _mar_fail(label + " must use frames of equal width")
             end
         end
         for each mar_pfc_frame_checked in frames
             _mar_validate_samples(mar_pfc_frame_checked, label)
         end
-        give back width
+        give back mar_pfc_width
     end
     to _mar_check_frame_columns(frames, width, label, validated)
         // Ignore the caller-controlled bypass flag and always validate.
@@ -252,6 +340,12 @@ module media_audio_resample
         if mar_csw_work > MAR_MAX_SINC_WORK then
             _mar_fail("sinc kernel work must be at most " + to_text(MAR_MAX_SINC_WORK) + " sample taps")
         end
+        // Each tap evaluates one sine and one cosine, so bound the implied
+        // transcendental work as well instead of counting only taps.
+        set mar_csw_trig to mar_csw_work * MAR_SINC_TAP_COST
+        if mar_csw_trig > MAR_MAX_SINC_TRIG_OPS then
+            _mar_fail("sinc kernel work must be at most " + to_text(MAR_MAX_SINC_TRIG_OPS) + " transcendental operations")
+        end
         give back nothing
     end
     to _mar_check_input_samples(count, width)
@@ -275,20 +369,45 @@ module media_audio_resample
         give back nothing
     end
     to _mar_priv_linear_core(input, source_rate, target_rate, output_count)
+        set mar_plc_source to _mar_rate(source_rate, "source_rate")
+        set mar_plc_target to _mar_rate(target_rate, "target_rate")
+        if not is_list(input) then
+            _mar_fail("input must be a list")
+        end
+        if not _mar_is_finite(output_count) then
+            _mar_fail("output_count must be a non-negative whole number")
+        end
+        if not _mar_is_whole(output_count) then
+            _mar_fail("output_count must be a non-negative whole number")
+        end
+        if output_count < 0 then
+            _mar_fail("output_count must be a non-negative whole number")
+        end
+        if output_count > MAR_MAX_OUTPUT then
+            _mar_fail("output_count must be at most " + to_text(MAR_MAX_OUTPUT))
+        end
+        _mar_check_input_samples(length(input), 1)
         if length(input) is 0 then
+            if output_count is not 0 then
+                _mar_fail("output count must match input length and rates")
+            end
             give back []
         end
-        if output_count is 0 then
-            give back []
+        set mar_plc_requested to _mar_output_length(length(input), mar_plc_source, mar_plc_target)
+        if output_count is not mar_plc_requested then
+            _mar_fail("output count must match input length and rates")
         end
-        if source_rate is target_rate then
-            give back _mar_priv_clone(input)
+        _mar_validate_samples(input, "input")
+        if mar_plc_source is mar_plc_target then
+            set mar_plc_same to _mar_priv_clone(input)
+            _mar_priv_check_output(mar_plc_same, "resample_linear")
+            give back mar_plc_same
         end
         set mar_plc_count to length(input)
         set mar_plc_out to []
         set mar_plc_index to 0
-        while mar_plc_index < output_count
-            set mar_plc_position to mar_plc_index * source_rate / target_rate
+        while mar_plc_index < mar_plc_requested
+            set mar_plc_position to mar_plc_index * mar_plc_source / mar_plc_target
             set mar_plc_left to math.floor(mar_plc_position)
             if mar_plc_left > mar_plc_count - 1 then
                 set mar_plc_left to mar_plc_count - 1
@@ -311,6 +430,7 @@ module media_audio_resample
             set mar_plc_out to push(mar_plc_out, mar_plc_value)
             set mar_plc_index to mar_plc_index + 1
         end
+        _mar_priv_check_output(mar_plc_out, "resample_linear")
         give back mar_plc_out
     end
     to _mar_resample_linear_mono_core(input, source_rate, target_rate, output_count, validated)
@@ -319,9 +439,6 @@ module media_audio_resample
         set mar_rlc_target to _mar_rate(target_rate, "target_rate")
         if not is_list(input) then
             _mar_fail("input must be a list")
-        end
-        if length(input) is 0 then
-            give back []
         end
         _mar_check_input_samples(length(input), 1)
         set mar_rlc_expected to _mar_output_length(length(input), mar_rlc_source, mar_rlc_target)
@@ -343,6 +460,7 @@ module media_audio_resample
         end
         set mar_rlr_out_count to _mar_output_length(mar_rlr_count, mar_rlr_source, mar_rlr_target)
         _mar_check_input_samples(mar_rlr_count, 1)
+        _mar_check_layout(input, "input")
         _mar_validate_samples(input, "input")
         give back _mar_priv_linear_core(input, mar_rlr_source, mar_rlr_target, mar_rlr_out_count)
     end
@@ -381,57 +499,102 @@ module media_audio_resample
         end
         give back _mar_resample_linear_mono_raw(samples, source_rate, target_rate)
     end
-    to _mar_sinc(value)
+    to _mar_priv_sinc_unchecked(value)
         if not _mar_is_finite(value) then
             _mar_fail("sinc argument must be a finite number")
-        end
-        if value is 0 then
-            give back 1
         end
         if math.abs(value) > 5e307 then
             _mar_fail("sinc argument magnitude must be at most 5e307")
         end
-        set mar_sc_angle to MAR_PI * value
-        give back math.sin(mar_sc_angle) / mar_sc_angle
+        if value is 0 then
+            give back 1
+        end
+        set mar_psu_angle to MAR_PI * value
+        give back math.sin(mar_psu_angle) / mar_psu_angle
+    end
+    to _mar_priv_sinc_window_unchecked(distance, radius)
+        if not _mar_is_finite(distance) then
+            _mar_fail("sinc distance must be a finite number")
+        end
+        set mar_psw_radius to _mar_bounded_count(radius, "zero_crossings", MAR_MAX_KERNEL_RADIUS)
+        set mar_psw_ratio to math.abs(distance) / mar_psw_radius
+        if mar_psw_ratio >= 1 then
+            give back 0
+        end
+        give back 0.5 + 0.5 * math.cos(MAR_PI * mar_psw_ratio)
+    end
+    to _mar_sinc(value)
+        if not _mar_is_finite(value) then
+            _mar_fail("sinc argument must be a finite number")
+        end
+        if math.abs(value) > 5e307 then
+            _mar_fail("sinc argument magnitude must be at most 5e307")
+        end
+        give back _mar_priv_sinc_unchecked(value)
     end
     to _mar_sinc_window(distance, radius)
         if not _mar_is_finite(distance) then
             _mar_fail("sinc distance must be a finite number")
         end
         set mar_sw_radius to _mar_bounded_count(radius, "zero_crossings", MAR_MAX_KERNEL_RADIUS)
-        set mar_sw_ratio to math.abs(distance) / mar_sw_radius
-        if mar_sw_ratio >= 1 then
-            give back 0
-        end
-        give back 0.5 + 0.5 * math.cos(MAR_PI * mar_sw_ratio)
+        give back _mar_priv_sinc_window_unchecked(distance, mar_sw_radius)
     end
     to _mar_priv_sinc_core(input, source_rate, target_rate, radius, output_count)
+        set mar_rsc_source to _mar_rate(source_rate, "source_rate")
+        set mar_rsc_target to _mar_rate(target_rate, "target_rate")
+        set mar_rsc_radius to _mar_bounded_count(radius, "zero_crossings", MAR_MAX_KERNEL_RADIUS)
+        if not is_list(input) then
+            _mar_fail("input must be a list")
+        end
+        if not _mar_is_finite(output_count) then
+            _mar_fail("output_count must be a non-negative whole number")
+        end
+        if not _mar_is_whole(output_count) then
+            _mar_fail("output_count must be a non-negative whole number")
+        end
+        if output_count < 0 then
+            _mar_fail("output_count must be a non-negative whole number")
+        end
+        if output_count > MAR_MAX_OUTPUT then
+            _mar_fail("output_count must be at most " + to_text(MAR_MAX_OUTPUT))
+        end
+        _mar_check_input_samples(length(input), 1)
         if length(input) is 0 then
+            if output_count is not 0 then
+                _mar_fail("output count must match input length and rates")
+            end
             give back []
         end
-        if output_count is 0 then
-            give back []
+        set mar_rsc_requested to _mar_output_length(length(input), mar_rsc_source, mar_rsc_target)
+        if output_count is not mar_rsc_requested then
+            _mar_fail("output count must match input length and rates")
         end
-        if source_rate is target_rate then
-            give back _mar_priv_clone(input)
+        _mar_validate_samples(input, "input")
+        if mar_rsc_source is mar_rsc_target then
+            set mar_rsc_same to _mar_priv_clone(input)
+            _mar_priv_check_output(mar_rsc_same, "resample_sinc")
+            give back mar_rsc_same
         end
+        _mar_check_sinc_work(mar_rsc_requested, mar_rsc_radius, 1)
+        // Validate the kernel arguments once per core call, then use the
+        // self-validating kernel helpers inside the tap loop.
         set mar_rsc_count to length(input)
-        set mar_rsc_cutoff to _mar_min(1, target_rate / source_rate)
+        set mar_rsc_cutoff to _mar_min(1, mar_rsc_target / mar_rsc_source)
         set mar_rsc_out to []
         set mar_rsc_index to 0
-        while mar_rsc_index < output_count
-            set mar_rsc_position to mar_rsc_index * source_rate / target_rate
+        while mar_rsc_index < mar_rsc_requested
+            set mar_rsc_position to mar_rsc_index * mar_rsc_source / mar_rsc_target
             set mar_rsc_center to math.floor(mar_rsc_position)
             set mar_rsc_sum to 0
             set mar_rsc_weights to 0
-            set mar_rsc_offset to 0 - radius + 1
-            while mar_rsc_offset <= radius
+            set mar_rsc_offset to 0 - mar_rsc_radius + 1
+            while mar_rsc_offset <= mar_rsc_radius
                 set mar_rsc_source_index to mar_rsc_center + mar_rsc_offset
                 if mar_rsc_source_index >= 0 and mar_rsc_source_index < mar_rsc_count then
                     set mar_rsc_distance to mar_rsc_position - mar_rsc_source_index
-                    set mar_rsc_window to _mar_sinc_window(mar_rsc_distance, radius)
+                    set mar_rsc_window to _mar_priv_sinc_window_unchecked(mar_rsc_distance, mar_rsc_radius)
                     if mar_rsc_window > 0 then
-                        set mar_rsc_weight to _mar_sinc(mar_rsc_distance * mar_rsc_cutoff) * mar_rsc_window
+                        set mar_rsc_weight to _mar_priv_sinc_unchecked(mar_rsc_distance * mar_rsc_cutoff) * mar_rsc_window
                         set mar_rsc_sum to mar_rsc_sum + input[mar_rsc_source_index] * mar_rsc_weight
                         set mar_rsc_weights to mar_rsc_weights + mar_rsc_weight
                     end
@@ -452,6 +615,7 @@ module media_audio_resample
             end
             set mar_rsc_index to mar_rsc_index + 1
         end
+        _mar_priv_check_output(mar_rsc_out, "resample_sinc")
         give back mar_rsc_out
     end
     to _mar_resample_sinc_mono_core(input, source_rate, target_rate, radius, output_count, validated)
@@ -461,9 +625,6 @@ module media_audio_resample
         set mar_rsc_radius_checked to _mar_bounded_count(radius, "zero_crossings", MAR_MAX_KERNEL_RADIUS)
         if not is_list(input) then
             _mar_fail("input must be a list")
-        end
-        if length(input) is 0 then
-            give back []
         end
         _mar_check_input_samples(length(input), 1)
         set mar_rsc_expected to _mar_output_length(length(input), mar_rsc_source, mar_rsc_target)
@@ -489,6 +650,7 @@ module media_audio_resample
         end
         set mar_rsr_out_count to _mar_output_length(mar_rsr_count, mar_rsr_source, mar_rsr_target)
         _mar_check_input_samples(mar_rsr_count, 1)
+        _mar_check_layout(input, "input")
         if mar_rsr_source is not mar_rsr_target then
             _mar_check_sinc_work(mar_rsr_out_count, mar_rsr_radius, 1)
         end
@@ -541,7 +703,19 @@ module media_audio_resample
         end
         give back _mar_resample_sinc_mono_raw(samples, source_rate, target_rate, mar_rs_radius)
     end
-    to _mar_priv_convert_frame(frame, source_channels, target_channels)
+    to _mar_priv_convert_frame_values(frame, source_channels, target_channels)
+        if not is_list(frame) then
+            _mar_fail("frame must be a list")
+        end
+        if length(frame) is 0 then
+            _mar_fail("frame must contain at least one sample")
+        end
+        set source_channels to _mar_bounded_count(source_channels, "source_channels", MAR_MAX_CHANNELS)
+        set target_channels to _mar_bounded_count(target_channels, "target_channels", MAR_MAX_CHANNELS)
+        if length(frame) is not source_channels then
+            _mar_fail("frame width must match source_channels")
+        end
+        _mar_validate_samples(frame, "frame")
         set mar_cfv_out to []
         if target_channels is source_channels then
             give back _mar_priv_clone(frame)
@@ -587,6 +761,11 @@ module media_audio_resample
         end
         give back mar_cfv_out
     end
+    to _mar_priv_convert_frame(frame, source_channels, target_channels)
+        set mar_cfv_checked to _mar_priv_convert_frame_values(frame, source_channels, target_channels)
+        _mar_priv_check_output(mar_cfv_checked, "convert_channels")
+        give back mar_cfv_checked
+    end
     to _mar_convert_frame_validated(frame, source_channels, target_channels, validated)
         // Ignore any caller-supplied bypass flag: revalidate every argument.
         if not is_list(frame) then
@@ -625,6 +804,9 @@ module media_audio_resample
         set mar_cc_source to _mar_bounded_count(from_channels, "from_channels", MAR_MAX_CHANNELS)
         set mar_cc_target to _mar_bounded_count(to_channels, "to_channels", MAR_MAX_CHANNELS)
         if _mar_is_frames(samples) then
+            // Bound the total input and output sample counts before walking
+            // frame widths or validating samples, matching resample_linear.
+            _mar_check_input_samples(length(samples), mar_cc_source)
             set mar_cc_scaled to length(samples) * mar_cc_target
             if not _mar_is_finite(mar_cc_scaled) or mar_cc_scaled > MAR_MAX_OUTPUT then
                 _mar_fail("output must contain at most " + to_text(MAR_MAX_OUTPUT) + " samples")
@@ -634,7 +816,6 @@ module media_audio_resample
                     _mar_fail("each frame must contain from_channels samples")
                 end
             end
-            _mar_check_input_samples(length(samples), mar_cc_source)
             for each mar_cc_frame_checked in samples
                 _mar_validate_samples(mar_cc_frame_checked, "each frame")
             end
@@ -656,6 +837,7 @@ module media_audio_resample
             _mar_fail("output must contain at most " + to_text(MAR_MAX_OUTPUT) + " samples")
         end
         _mar_check_input_samples(mar_cc_total, 1)
+        _mar_check_layout(samples, "samples")
         _mar_validate_samples(samples, "samples")
         if mar_cc_source is mar_cc_target then
             give back _mar_priv_clone(samples)
@@ -690,6 +872,7 @@ module media_audio_resample
             end
             give back length(samples)
         end
+        _mar_check_layout(samples, "samples")
         _mar_validate_samples(samples, "samples")
         if length(samples) % mar_fc_channels is not 0 then
             _mar_fail("samples length must be a multiple of channels")
@@ -708,15 +891,13 @@ module media_audio_resample
         end
         give back _mar_frame_count(samples, mar_ad_channels) / mar_ad_rate
     end
+    // Declared public surface: the four documented entry points plus their
+    // documented caps. Redblue's `export all` still makes the `_mar_*` helpers
+    // reachable, so every helper validates its own arguments and every
+    // resampling/conversion core validates its own output; the declared export
+    // list is intentionally limited to the supported API.
     export resample_linear, resample_sinc, convert_channels, audio_duration
-    export _mar_is_finite, _mar_is_whole, _mar_min, _mar_rate, _mar_count, _mar_bounded_count
-    export _mar_is_frames, _mar_frame_width_hint, _mar_check_frame_columns
-    export _mar_output_length, _mar_check_total_output, _mar_check_sinc_work, _mar_check_input_samples
-    export _mar_resample_linear_mono_core, _mar_resample_linear_mono_raw, _mar_resample_linear_mono
-    export _mar_sinc, _mar_sinc_window
-    export _mar_resample_sinc_mono_core, _mar_resample_sinc_mono_raw, _mar_resample_sinc_mono
-    export _mar_convert_frame_validated, _mar_convert_frame_raw, _mar_convert_frame
-    export _mar_copy, _mar_clone_samples, _mar_frame_count
     export MAR_PI, MAR_DEFAULT_ZERO_CROSSINGS, MAR_MIN_RATE, MAR_MAX_RATE, MAR_MAX_CHANNELS
     export MAR_MAX_KERNEL_RADIUS, MAR_MAX_OUTPUT, MAR_MAX_INPUT, MAR_MAX_SINC_WORK, MAR_MAX_SAMPLE_MAGNITUDE
+    export MAR_SINC_TAP_COST, MAR_MAX_SINC_TRIG_OPS, MAR_MAX_OUTPUT_MAGNITUDE, MAR_MAX_LABEL_LENGTH
 end
