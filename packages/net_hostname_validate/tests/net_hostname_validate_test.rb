@@ -196,37 +196,38 @@ test "hostname validation rejects invalid RTL numeral combinations"
     expect net_hostname_validate.hostname_split_labels("\u0645\u062B\u0627\u0644\u0966") to be nothing
 end
 
-test "hostname_to_ascii rejects non-IDNA Unicode labels"
+test "hostname_to_ascii applies UTS46 mapping and IDNA2008 validation"
     import net_hostname_validate
     expect net_hostname_validate.hostname_to_ascii("☃.net") to be nothing
     expect net_hostname_validate.hostname_to_ascii("😀.example") to be nothing
     expect net_hostname_validate.hostname_to_ascii("💩.example") to be nothing
-    expect net_hostname_validate.hostname_to_ascii("a\u00ADb.example") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("a\u00ADb.example") to be "ab.example"
     expect net_hostname_validate.hostname_to_ascii("a\u200Db.example") to be nothing
-    expect net_hostname_validate.hostname_to_ascii("\uFF21\uFF22\uFF23.example") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("\uFF21\uFF22\uFF23.example") to be "abc.example"
     expect net_hostname_validate.hostname_to_ascii("\u212B.example") to be "xn--5ca.example"
-    expect net_hostname_validate.hostname_to_ascii("\u2460.example") to be nothing
-    expect net_hostname_validate.hostname_to_ascii("\u2160.example") to be nothing
-    expect net_hostname_validate.hostname_to_ascii("\uFB01.example") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("\u2460.example") to be "1.example"
+    expect net_hostname_validate.hostname_to_ascii("\u2160.example") to be "i.example"
+    expect net_hostname_validate.hostname_to_ascii("\uFB01.example") to be "fi.example"
     expect net_hostname_validate.hostname_to_ascii("\u037A.example") to be nothing
-    expect net_hostname_validate.hostname_to_ascii("\u03F5.example") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("\u03F5.example") to be "xn--qxa.example"
     expect net_hostname_validate.hostname_to_ascii("a\u05D0.example") to be nothing
     expect net_hostname_validate.hostname_to_ascii("\u05D0a.example") to be nothing
     expect net_hostname_validate.hostname_to_ascii("e\u0301.example") to be "xn--9ca.example"
     expect net_hostname_validate.hostname_to_ascii("\u00E9.example") to be "xn--9ca.example"
     expect net_hostname_validate.hostname_is_valid("☃.net") to be no
     expect net_hostname_validate.hostname_is_valid("😀.example") to be no
-    expect net_hostname_validate.hostname_is_valid("a\u00ADb.example") to be no
+    expect net_hostname_validate.hostname_is_valid("a\u00ADb.example") to be yes
     expect net_hostname_validate.hostname_is_valid("a\u200Db.example") to be no
-    expect net_hostname_validate.hostname_is_valid("\uFF21\uFF22\uFF23.example") to be no
+    expect net_hostname_validate.hostname_is_valid("\uFF21\uFF22\uFF23.example") to be yes
     expect net_hostname_validate.hostname_is_valid("\u037A.example") to be no
-    expect net_hostname_validate.hostname_is_valid("\u03F5.example") to be no
+    expect net_hostname_validate.hostname_is_valid("\u03F5.example") to be yes
     expect net_hostname_validate.hostname_is_valid("e\u0301.example") to be yes
     expect net_hostname_validate.hostname_is_valid("\u00E9.example") to be yes
     expect net_hostname_validate.hostname_is_valid("\u05E9\u05DC\u05D5\u05DD.example") to be yes
     expect net_hostname_validate.hostname_split_labels("e\u0301.example") to be ["xn--9ca", "example"]
+    expect net_hostname_validate.hostname_split_labels("\uFF21\uFF22\uFF23.example") to be ["abc", "example"]
     expect net_hostname_validate.hostname_split_labels("\u037A.example") to be nothing
-    expect net_hostname_validate.hostname_split_labels("\u03F5.example") to be nothing
+    expect net_hostname_validate.hostname_split_labels("\u03F5.example") to be ["xn--qxa", "example"]
 end
 
 test "hostname_split_labels enforces the total 253-octet limit"

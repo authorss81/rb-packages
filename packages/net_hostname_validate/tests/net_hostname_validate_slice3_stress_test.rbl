@@ -129,9 +129,19 @@ test "slice3 stress international valid corpus keeps all API invariants"
     end
 end
 
-test "slice3 stress invalid Unicode corpus is rejected by every API"
+test "slice3 stress mixed Unicode corpus separates UTS46-mapped valid names from invalid names"
     import net_hostname_validate
-    set names to ["भारत.example", "தமிழ்.example", "বাংলা.example", "مَثَل.example", "𝕒.example", "😀.example", "👩‍👩.example", "½.example", "™.example", "①.example", "Ａ.example", "０.example", "\u2028.example", "\uE000.example", "\uFDD0.example", "\u0378.example", "\u05D0\u05B8.example", "\u0E01\u0E49.example"]
+    set valid_pairs to [["भारत.example", "xn--h2brj9c.example"], ["தமிழ்.example", "xn--rlcus7b3d.example"], ["বাংলা.example", "xn--54b7fta0cc.example"], ["مَثَل.example", "xn--qgb4cb0bb.example"], ["𝕒.example", "a.example"], ["™.example", "tm.example"], ["①.example", "1.example"], ["Ａ.example", "a.example"], ["０.example", "0.example"], ["\u05D0\u05B8.example", "xn--gdb1c.example"], ["\u0E01\u0E49.example", "xn--12c8l.example"]]
+    for each pair in valid_pairs
+        set name to pair[0]
+        set ascii to pair[1]
+        expect net_hostname_validate.hostname_to_ascii(name) to be ascii
+        expect net_hostname_validate.hostname_is_valid(name) to be yes
+        expect net_hostname_validate.hostname_split_labels(name) to be split(ascii, ".")
+        expect net_hostname_validate.hostname_normalize(name) to be ascii
+        expect net_hostname_validate.hostname_to_ascii(ascii) to be ascii
+    end
+    set names to ["😀.example", "👩‍👩.example", "½.example", "\u2028.example", "\uE000.example", "\uFDD0.example", "\u0378.example"]
     for each name in names
         expect net_hostname_validate.hostname_to_ascii(name) to be nothing
         expect net_hostname_validate.hostname_is_valid(name) to be no

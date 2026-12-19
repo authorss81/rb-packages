@@ -192,6 +192,8 @@ rb test tests/net_hostname_validate_slice3_12_test.rbl
 rb test tests/net_hostname_validate_slice3_requeue_test.rbl
 rb test tests/net_hostname_validate_slice3_hardening_final_test.rbl
 rb test tests/net_hostname_validate_slice4_review_hardening_test.rbl
+rb test tests/net_hostname_validate_slice2_resume_hardening_test.rbl
+rb test tests/net_hostname_validate_slice2_final_edges_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -308,6 +310,16 @@ pinned; and a deterministic 240-case cross-API property fuzz checks
 validity/normalization/label-splitting invariants. It also pins the documented
 non-goal that visually confusable homographs remain distinct because no
 confusables/skeleton pass is performed.
+
+The slice 2 resumed hardening suite adds Unicode 16.0 script coverage (Khmer,
+Myanmar, Sinhala, Tibetan, Ethiopic, Georgian, Armenian, Thaana, NKo, Syriac,
+Runic, Canadian Aboriginal, Mongolian, Tifinagh, Kannada, Telugu, Malayalam,
+Oriya, Gurmukhi, Gujarati, Tamil, and the Unicode 16.0 Tje, Todhri, Ol Onal,
+and Garay letters), rejects combining-mark script spellings and unassigned,
+format, modifier, and sign code points, pins the 1,023/1,024-octet padded
+normalization boundary, splits a 127-label absolute name while proving result
+isolation, checks the absolute 127-label and strict-whitespace validity
+boundaries, and verifies Unicode 16.0 version consistency.
 
 ## License
 

@@ -5,7 +5,7 @@
 // non-RTL Unicode decimal digits. These tests use only the public API and
 // preserve every earlier suite in this package.
 
-test "slice3.4 sharp-s case folding and dotted capital I error path"
+test "slice3.4 sharp-s case folding and dotted capital I UTS46 mapping"
     import net_hostname_validate
     expect net_hostname_validate.hostname_to_ascii("ß") to be "xn--zca"
     expect net_hostname_validate.hostname_to_ascii("ẞ") to be "xn--zca"
@@ -14,12 +14,12 @@ test "slice3.4 sharp-s case folding and dotted capital I error path"
     expect net_hostname_validate.hostname_split_labels("ẞ.DE.") to be ["xn--zca", "de"]
     expect net_hostname_validate.hostname_normalize("  ẞ.DE.  ") to be "xn--zca.de"
     expect net_hostname_validate.hostname_to_ascii("ẞ.example") to be net_hostname_validate.hostname_to_ascii("ß.example")
-    set bad_labels to ["İ", "İ.example", "aİb.example", "i\u0307", "I\u0307", "i\u0307.example"]
-    for each bad_label in bad_labels
-        expect net_hostname_validate.hostname_to_ascii(bad_label) to be nothing
-        expect net_hostname_validate.hostname_is_valid(bad_label) to be no
-        expect net_hostname_validate.hostname_split_labels(bad_label) to be nothing
-        expect net_hostname_validate.hostname_normalize(bad_label) to be nothing
+    set dotted_pairs to [["İ", "xn--i-9bb"], ["İ.example", "xn--i-9bb.example"], ["aİb.example", "xn--aib-9dc.example"], ["i\u0307", "xn--i-9bb"], ["I\u0307", "xn--i-9bb"], ["i\u0307.example", "xn--i-9bb.example"]]
+    for each pair in dotted_pairs
+        expect net_hostname_validate.hostname_to_ascii(pair[0]) to be pair[1]
+        expect net_hostname_validate.hostname_is_valid(pair[0]) to be yes
+        expect net_hostname_validate.hostname_split_labels(pair[0]) to be split(pair[1], ".")
+        expect net_hostname_validate.hostname_normalize(pair[0]) to be pair[1]
     end
 end
 
@@ -41,7 +41,7 @@ test "slice3.4 valid astral letters canonicalize while astral symbols do not"
         expect net_hostname_validate.hostname_normalize(name) to be ascii
         expect net_hostname_validate.hostname_split_labels(name) to be split(ascii, ".")
     end
-    set bad_astral to [bytes_text([240, 159, 152, 128]), bytes_text([240, 157, 144, 128]), bytes_text([244, 143, 191, 191]), bytes_text([243, 160, 128, 129]), bytes_text([243, 160, 128, 160]), bytes_text([239, 184, 143])]
+    set bad_astral to [bytes_text([240, 159, 152, 128]), bytes_text([244, 143, 191, 191]), bytes_text([243, 160, 128, 129]), bytes_text([243, 160, 128, 160]), bytes_text([239, 184, 143])]
     for each marker in bad_astral
         set bad_name to marker + ".example"
         expect net_hostname_validate.hostname_to_ascii(bad_name) to be nothing
@@ -49,16 +49,21 @@ test "slice3.4 valid astral letters canonicalize while astral symbols do not"
         expect net_hostname_validate.hostname_split_labels(bad_name) to be nothing
         expect net_hostname_validate.hostname_normalize(bad_name) to be nothing
     end
+    set math_a to bytes_text([240, 157, 144, 128])
+    expect net_hostname_validate.hostname_to_ascii(math_a + ".example") to be "a.example"
+    expect net_hostname_validate.hostname_is_valid(math_a + ".example") to be yes
+    expect net_hostname_validate.hostname_split_labels(math_a + ".example") to be ["a", "example"]
+    expect net_hostname_validate.hostname_normalize(math_a + ".example") to be "a.example"
 end
 
-test "slice3.4 compatibility and confusable code points are rejected after NFC normalization"
+test "slice3.4 compatibility and confusable code points map under UTS46 normalization"
     import net_hostname_validate
-    set bad_names to ["K.example", "µ.example", "ſ.example", "ᵃ.example", "ᵢ.example", "ﬀ.example", "Ⅳ.example", "②.example", "ＡＢＣ.example"]
-    for each bad_name in bad_names
-        expect net_hostname_validate.hostname_to_ascii(bad_name) to be nothing
-        expect net_hostname_validate.hostname_is_valid(bad_name) to be no
-        expect net_hostname_validate.hostname_split_labels(bad_name) to be nothing
-        expect net_hostname_validate.hostname_normalize(bad_name) to be nothing
+    set mapped_pairs to [["K.example", "k.example"], ["µ.example", "xn--xxa.example"], ["ſ.example", "s.example"], ["ᵃ.example", "a.example"], ["ᵢ.example", "i.example"], ["ﬀ.example", "ff.example"], ["Ⅳ.example", "iv.example"], ["②.example", "2.example"], ["ＡＢＣ.example", "abc.example"]]
+    for each pair in mapped_pairs
+        expect net_hostname_validate.hostname_to_ascii(pair[0]) to be pair[1]
+        expect net_hostname_validate.hostname_is_valid(pair[0]) to be yes
+        expect net_hostname_validate.hostname_split_labels(pair[0]) to be split(pair[1], ".")
+        expect net_hostname_validate.hostname_normalize(pair[0]) to be pair[1]
     end
     // Canonical NFC equivalents map to their composed letter before validation.
     expect net_hostname_validate.hostname_to_ascii("Ω.example") to be "xn--bya.example"

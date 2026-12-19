@@ -57,7 +57,7 @@ test "slice3.9 every C1 control is rejected at every label position"
 end
 test "slice3.9 astral symbols, tags, and noncharacters are rejected everywhere"
     import net_hostname_validate
-    set bad_markers to [bytes_text([240, 159, 152, 128]), bytes_text([240, 157, 144, 128]), bytes_text([240, 159, 135, 166]), bytes_text([240, 157, 132, 158]), bytes_text([243, 160, 128, 129]), bytes_text([243, 160, 128, 160]), bytes_text([244, 143, 191, 189]), bytes_text([244, 143, 191, 190]), bytes_text([244, 143, 191, 191]), bytes_text([239, 184, 128]), bytes_text([239, 184, 143])]
+    set bad_markers to [bytes_text([240, 159, 152, 128]), bytes_text([240, 159, 135, 166]), bytes_text([240, 157, 132, 158]), bytes_text([243, 160, 128, 129]), bytes_text([243, 160, 128, 160]), bytes_text([244, 143, 191, 189]), bytes_text([244, 143, 191, 190]), bytes_text([244, 143, 191, 191])]
     for each marker in bad_markers
         set bad_names to [marker, "a" + marker, marker + "a", "a" + marker + "b", marker + ".example", "example." + marker, "a." + marker + ".b", "xn--" + marker, "xn--a" + marker]
         for each bad_name in bad_names
@@ -67,6 +67,33 @@ test "slice3.9 astral symbols, tags, and noncharacters are rejected everywhere"
             expect net_hostname_validate.hostname_normalize(bad_name) to be nothing
         end
     end
+    set math_a to bytes_text([240, 157, 144, 128])
+    expect net_hostname_validate.hostname_to_ascii(math_a) to be "a"
+    expect net_hostname_validate.hostname_to_ascii(math_a + ".example") to be "a.example"
+    expect net_hostname_validate.hostname_to_ascii("a" + math_a) to be "aa"
+    expect net_hostname_validate.hostname_to_ascii(math_a + "a") to be "aa"
+    expect net_hostname_validate.hostname_to_ascii("a" + math_a + "b") to be "aab"
+    expect net_hostname_validate.hostname_to_ascii("a" + math_a + "b.example") to be "aab.example"
+    expect net_hostname_validate.hostname_is_valid("a" + math_a + "b.example") to be yes
+    expect net_hostname_validate.hostname_split_labels("a" + math_a + "b.example") to be ["aab", "example"]
+    expect net_hostname_validate.hostname_normalize("a" + math_a + "b.example") to be "aab.example"
+    expect net_hostname_validate.hostname_to_ascii("a." + math_a + ".b") to be "a.a.b"
+    expect net_hostname_validate.hostname_to_ascii("xn--" + math_a) to be nothing
+    expect net_hostname_validate.hostname_to_ascii("xn--a" + math_a) to be nothing
+    set selector to bytes_text([239, 184, 128])
+    expect net_hostname_validate.hostname_to_ascii(selector) to be nothing
+    expect net_hostname_validate.hostname_to_ascii(selector + ".example") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("a" + selector) to be "a"
+    expect net_hostname_validate.hostname_to_ascii(selector + "a") to be "a"
+    expect net_hostname_validate.hostname_to_ascii("a" + selector + "b") to be "ab"
+    expect net_hostname_validate.hostname_to_ascii("a" + selector + "b.example") to be "ab.example"
+    expect net_hostname_validate.hostname_is_valid("a" + selector + "b.example") to be yes
+    expect net_hostname_validate.hostname_split_labels("a" + selector + "b.example") to be ["ab", "example"]
+    expect net_hostname_validate.hostname_normalize("a" + selector + "b.example") to be "ab.example"
+    expect net_hostname_validate.hostname_to_ascii("a." + selector + ".b") to be nothing
+    set selector16 to bytes_text([239, 184, 143])
+    expect net_hostname_validate.hostname_to_ascii("a" + selector16 + "b.example") to be "ab.example"
+    expect net_hostname_validate.hostname_is_valid("a" + selector16 + "b.example") to be yes
     // CJK compatibility ideographs have a canonical NFC decomposition, so
     // U+2F800 normalizes to U+4E3D (丽) before label validation.
     expect net_hostname_validate.hostname_to_ascii(bytes_text([240, 175, 160, 128])) to be "xn--viq"

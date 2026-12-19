@@ -14,14 +14,19 @@ test "slice2 requeue hostname_to_ascii rejects A-label delimiter malformations a
         expect net_hostname_validate.hostname_split_labels(name) to be nothing
         expect net_hostname_validate.hostname_normalize(name) to be nothing
     end
-    set confusables to ["\u00AA", "\u00B5", "\u212A", "\uFFFD"]
-    for each mark in confusables
-        set name to "a" + mark + "b.example"
-        expect net_hostname_validate.hostname_to_ascii(name) to be nothing
-        expect net_hostname_validate.hostname_is_valid(name) to be no
-        expect net_hostname_validate.hostname_split_labels(name) to be nothing
-        expect net_hostname_validate.hostname_normalize(name) to be nothing
+    set mapped_confusables to [["\u00AA", "aab.example"], ["\u00B5", "xn--ab-99b.example"], ["\u212A", "akb.example"]]
+    for each pair in mapped_confusables
+        set name to "a" + pair[0] + "b.example"
+        expect net_hostname_validate.hostname_to_ascii(name) to be pair[1]
+        expect net_hostname_validate.hostname_is_valid(name) to be yes
+        expect net_hostname_validate.hostname_split_labels(name) to be split(pair[1], ".")
+        expect net_hostname_validate.hostname_normalize(name) to be pair[1]
     end
+    set name to "a\uFFFDb.example"
+    expect net_hostname_validate.hostname_to_ascii(name) to be nothing
+    expect net_hostname_validate.hostname_is_valid(name) to be no
+    expect net_hostname_validate.hostname_split_labels(name) to be nothing
+    expect net_hostname_validate.hostname_normalize(name) to be nothing
     // Canonical NFC equivalents (ANGSTROM SIGN -> å) normalize consistently.
     expect net_hostname_validate.hostname_to_ascii("a\u212Bb.example") to be "xn--ab-yia.example"
     expect net_hostname_validate.hostname_to_ascii("\u212B.example") to be "xn--5ca.example"
@@ -77,7 +82,11 @@ test "slice2 requeue hostname_split_labels canonicalizes numeric and compatibili
     expect net_hostname_validate.hostname_split_labels("192.168.0.256.") to be ["192", "168", "0", "256"]
     expect net_hostname_validate.hostname_split_labels("XN--MNCHEN-3YA.EXAMPLE.") to be ["xn--mnchen-3ya", "example"]
     expect net_hostname_validate.hostname_split_labels("\u1E9E.example") to be ["xn--zca", "example"]
-    set bad_names to ["192.168.0.1.xn--", "192.168.\u00B5.1", "xn--.192.168.0.1", "a.192.168.0.1..", "192.168.0.1.."]
+    expect net_hostname_validate.hostname_split_labels("192.168.\u00B5.1") to be ["192", "168", "xn--xxa", "1"]
+    expect net_hostname_validate.hostname_to_ascii("192.168.\u00B5.1") to be "192.168.xn--xxa.1"
+    expect net_hostname_validate.hostname_is_valid("192.168.\u00B5.1") to be yes
+    expect net_hostname_validate.hostname_normalize("192.168.\u00B5.1") to be "192.168.xn--xxa.1"
+    set bad_names to ["192.168.0.1.xn--", "xn--.192.168.0.1", "a.192.168.0.1..", "192.168.0.1.."]
     for each bad_name in bad_names
         expect net_hostname_validate.hostname_split_labels(bad_name) to be nothing
         expect net_hostname_validate.hostname_to_ascii(bad_name) to be nothing
@@ -105,7 +114,7 @@ test "slice2 requeue hostname_is_valid agrees with to_ascii across structural bo
     set body253 to label63 + "." + label63 + "." + label63 + "." + tail61
     expect length(body253) to be 253
     set corpus to ["xn--", "xn---", "xn--a-", "\u00B5", "\u212B", "\uFFFD", "\u1E9E", "192.168.0.1", label63, label64, body253, body253 + ".", body253 + "e", "."]
-    set expected_corpus to [nothing, nothing, nothing, nothing, "xn--5ca", nothing, "xn--zca", "192.168.0.1", label63, nothing, body253, body253 + ".", nothing, nothing]
+    set expected_corpus to [nothing, nothing, nothing, "xn--xxa", "xn--5ca", nothing, "xn--zca", "192.168.0.1", label63, nothing, body253, body253 + ".", nothing, nothing]
     set accepted_count to 0
     set rejected_count to 0
     set corpus_index to 0
@@ -136,8 +145,8 @@ test "slice2 requeue hostname_is_valid agrees with to_ascii across structural bo
         end
         set corpus_index to corpus_index + 1
     end
-    expect accepted_count to be 6
-    expect rejected_count to be 8
+    expect accepted_count to be 7
+    expect rejected_count to be 7
     expect net_hostname_validate.hostname_is_valid(label63) to be yes
     expect net_hostname_validate.hostname_is_valid(label64) to be no
     expect net_hostname_validate.hostname_is_valid(body253) to be yes

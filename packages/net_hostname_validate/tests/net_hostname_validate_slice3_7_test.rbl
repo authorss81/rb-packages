@@ -104,7 +104,7 @@ test "slice3.7 reserved hyphen positions survive case folding and Unicode mappin
 end
 test "slice3.7 additional format, separator, private-use, and noncharacter code points are rejected"
     import net_hostname_validate
-    set markers to ["­", "؜", "᠎", "​", "‌", "‍", "‎", "‏", "‪", "‫", "‬", "‭", "‮", "⁠", "⁡", "⁢", "⁣", "⁤", "⁦", "⁧", "⁨", "⁩", "﻿", "￹", "￺", "￻", "", "", "﷐", "﷯", "�", " ", " ", " ", "　"]
+    set markers to ["\u061C", "\u200C", "\u200D", "\u200E", "\u200F", "\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u2066", "\u2067", "\u2068", "\u2069", "\uFFF9", "\uFFFA", "\uFFFB", "\uE000", "\uF8FF", "\uFDD0", "\uFDEF", "\uFFFD", "\u2028", "\u2029", "\u1680", "\u3000"]
     for each marker in markers
         set bad_names to [marker, "a" + marker + "b", marker + "a", "a" + marker, marker + ".example", "example." + marker, "a" + marker + ".example", "a." + marker + "b"]
         for each bad_name in bad_names
@@ -118,4 +118,25 @@ test "slice3.7 additional format, separator, private-use, and noncharacter code 
     expect net_hostname_validate.hostname_to_ascii("münchen.de") to be "xn--mnchen-3ya.de"
     expect net_hostname_validate.hostname_to_ascii("例え.テスト") to be "xn--r8jz45g.xn--zckzah"
     expect net_hostname_validate.hostname_to_ascii("مثال.example") to be "xn--mgbh0fb.example"
+end
+test "slice3.7 ignored format code points map away inside labels"
+    import net_hostname_validate
+    set ignored to ["\u00AD", "\u180E", "\u200B", "\u2060", "\u2061", "\u2062", "\u2063", "\u2064", "\uFEFF"]
+    for each marker in ignored
+        set bad_names to [marker, marker + ".example", "example." + marker, "a." + marker + ".b"]
+        for each bad_name in bad_names
+            expect net_hostname_validate.hostname_to_ascii(bad_name) to be nothing
+            expect net_hostname_validate.hostname_is_valid(bad_name) to be no
+            expect net_hostname_validate.hostname_split_labels(bad_name) to be nothing
+            expect net_hostname_validate.hostname_normalize(bad_name) to be nothing
+        end
+        expect net_hostname_validate.hostname_to_ascii(marker + "a") to be "a"
+        expect net_hostname_validate.hostname_to_ascii("a" + marker) to be "a"
+        expect net_hostname_validate.hostname_to_ascii("a" + marker + "b") to be "ab"
+        expect net_hostname_validate.hostname_to_ascii("a" + marker + "b.example") to be "ab.example"
+        expect net_hostname_validate.hostname_is_valid("a" + marker + "b.example") to be yes
+        expect net_hostname_validate.hostname_split_labels("a" + marker + "b.example") to be ["ab", "example"]
+        expect net_hostname_validate.hostname_normalize("a" + marker + "b.example") to be "ab.example"
+        expect net_hostname_validate.hostname_to_ascii("a." + marker + "b") to be "a.b"
+    end
 end

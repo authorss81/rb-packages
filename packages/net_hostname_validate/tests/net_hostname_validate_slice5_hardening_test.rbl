@@ -24,8 +24,10 @@ test "slice5 deterministic Unicode case mapping pins context-sensitive vectors"
     expect net_hostname_validate.hostname_test_unicode_lowercase(nothing) to be nothing
     // Public canonicalization contracts pinned for the same vectors.
     expect net_hostname_validate.hostname_to_ascii("\u03A3\u03A3.example") to be "xn--3xab.example"
-    expect net_hostname_validate.hostname_to_ascii("\u0130.example") to be nothing
-    expect net_hostname_validate.hostname_to_ascii("a\u0130b.example") to be nothing
+    expect net_hostname_validate.hostname_to_ascii("\u0130.example") to be "xn--i-9bb.example"
+    expect net_hostname_validate.hostname_to_ascii("a\u0130b.example") to be "xn--aib-9dc.example"
+    expect net_hostname_validate.hostname_is_valid("\u0130.example") to be yes
+    expect net_hostname_validate.hostname_is_valid("a\u0130b.example") to be yes
     expect net_hostname_validate.hostname_to_ascii("\u1E9E.example") to be "xn--zca.example"
     expect net_hostname_validate.hostname_to_ascii("\u1E9E.example") to be net_hostname_validate.hostname_to_ascii("\u00DF.example")
     expect net_hostname_validate.hostname_to_ascii(bytes_text([240, 144, 144, 128]) + ".example") to be "xn--hj8c.example"
