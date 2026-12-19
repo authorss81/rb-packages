@@ -146,6 +146,67 @@ test "hardening: sort is stable and the relation is total and transitive"
     end
 end
 
+test "hardening: normalize preserves multi-hyphen upstream boundaries"
+    import sys_version_compare to V
+    expect V.normalize_version("1-2-0") to be "1-2-0"
+    expect V.normalize_version("1-02-000") to be "1-2-0"
+    expect V.normalize_version("1-2-") to be "1-2-0"
+    expect V.normalize_version("1:2-3-0") to be "1:2-3-0"
+    expect V.normalize_version("1-2-00") to be "1-2-0"
+    set samples to ["1-2-0", "1-02-000", "1-2-", "1:2-3-0", "1-2-00", "1-2-3-0", "0:1-2-0", "1-2-000-0"]
+    for each sample in samples
+        set once to V.normalize_version(sample)
+        expect V.normalize_version(once) to be once
+        expect V.compare_versions(sample, once) to be 0
+    end
+    expect V.cmp_equal("1-02-000", "1-2-0") to be yes
+    expect V.normalize_version("1-02-000") to be V.normalize_version("1-2-0")
+    expect V.cmp_equal("1-2-", "1-2-0") to be yes
+    expect V.cmp_equal("1:2-3-0", "1:2-3") to be no
+    expect V.compare_versions("1-2-0", "1-2") to be 1
+    expect V.sort_versions(["1-2-0", "1-02-000", "1-2-", "1-2"]) to be ["1-2", "1-2-0", "1-02-000", "1-2-"]
+end
+
+test "hardening: sort enforces documented resource bounds"
+    import sys_version_compare to V
+    set many to []
+    set index to 0
+    while index < 10001
+        set many to push(many, "1." + to_text(index))
+        set index to index + 1
+    end
+    set rejected to no
+    try
+        V.sort_versions(many)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set parts to []
+    set index to 0
+    while index < 4097
+        set parts to push(parts, "0")
+        set index to index + 1
+    end
+    set huge to text.join(parts, "")
+    set rejected to no
+    try
+        V.sort_versions(["1.0", huge])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        V.sort_versions([huge, "1.0"])
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect V.sort_versions(["1.0"]) to be ["1.0"]
+    expect V.sort_versions(["1.0", "1.0-0", "1.0-1"]) to be ["1.0", "1.0-0", "1.0-1"]
+end
+
 test "hardening: invalid inputs still fail through normal Redblue errors"
     import sys_version_compare to V
     set rejected to no
@@ -176,4 +237,41 @@ test "hardening: invalid inputs still fail through normal Redblue errors"
         set rejected to yes
     end
     expect rejected to be yes
+end
+
+
+test "hardening: normalized output stays within the shared byte cap"
+    import sys_version_compare to V
+    to svc_noc_repeat(chunk, count)
+        set svc_noc_parts to []
+        set svc_noc_index to 0
+        while svc_noc_index < count
+            set svc_noc_parts to push(svc_noc_parts, chunk)
+            set svc_noc_index to svc_noc_index + 1
+        end
+        give back text.join(svc_noc_parts, "")
+    end
+    set plain_growth to svc_noc_repeat("a", 4096)
+    set epoch_growth to "1:" + svc_noc_repeat("a", 4094)
+    set revision_growth to "1-" + svc_noc_repeat("a", 4094)
+    set wide_growth to svc_noc_repeat("é", 2048)
+    set growth_inputs to [plain_growth, epoch_growth, revision_growth, wide_growth]
+    for each sample in growth_inputs
+        set rejected to no
+        try
+            V.normalize_version(sample)
+        catch error of Runtime failure
+            set rejected to yes
+            expect contains(failure.message, "sys_version_compare: LimitError:") to be yes
+        end
+        expect rejected to be yes
+    end
+    set exact_output_input to "a" + svc_noc_repeat("é", 2047)
+    set exact_output to V.normalize_version(exact_output_input)
+    expect exact_output to be exact_output_input + "0"
+    expect V.normalize_version(exact_output) to be exact_output
+    expect V.compare_versions(exact_output_input, exact_output) to be 0
+    set digit_cap to svc_noc_repeat("7", 4096)
+    expect V.normalize_version(digit_cap) to be digit_cap
+    expect V.normalize_version(V.normalize_version(digit_cap)) to be digit_cap
 end

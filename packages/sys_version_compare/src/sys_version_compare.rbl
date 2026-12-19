@@ -3,31 +3,66 @@ module sys_version_compare
     constant SVC_COLON to 58
     constant SVC_HYPHEN to 45
     constant SVC_TILDE to 126
-    to _svc_fail(reason)
-        assert(no, "sys_version_compare: " + reason)
+    constant SVC_DIGITS_TEXT to "0123456789"
+    constant SVC_MAX_SORT_ITEMS to 1000
+    constant SVC_MAX_VERSION_LENGTH to 4096
+    constant SVC_MAX_SORT_TOTAL_BYTES to 65536
+    constant SVC_MAX_SORT_WORK to 500000
+
+    to _svc_fail(kind, reason)
+        assert(no, "sys_version_compare: " + kind + ": " + reason)
         give back nothing
     end
+
     to _svc_require_text(value, label)
         if not is_text(value) then
-            _svc_fail(label + " must be text")
+            give back _svc_fail("TypeError", label + " must be text")
         end
         give back value
     end
+
+    to _svc_check_length(value, label)
+        if length(value) > SVC_MAX_VERSION_LENGTH then
+            give back _svc_fail("LimitError", label + " exceeds limit of " + to_text(SVC_MAX_VERSION_LENGTH) + " bytes")
+        end
+        set svc_cl_data to bytes.from_text(value)
+        if length(svc_cl_data) > SVC_MAX_VERSION_LENGTH then
+            give back _svc_fail("LimitError", label + " exceeds limit of " + to_text(SVC_MAX_VERSION_LENGTH) + " bytes")
+        end
+        give back length(svc_cl_data)
+    end
+
     to _svc_is_digit(byte)
         if byte >= 48 and byte <= 57 then
             give back yes
         end
         give back no
     end
-    to _svc_byte_at(data, index)
-        if index < 0 then
-            give back 0
+
+    to _svc_is_digit_text(character)
+        if length(character) is not 1 then
+            give back no
         end
-        if index >= length(data) then
-            give back 0
+        if text.index_of(SVC_DIGITS_TEXT, character) is nothing then
+            give back no
         end
-        give back data[index]
+        give back yes
     end
+
+    to _svc_is_ascii_digits(value)
+        if length(value) is 0 then
+            give back no
+        end
+        set svc_iad_index to 0
+        while svc_iad_index < length(value)
+            if not _svc_is_digit_text(text.slice(value, svc_iad_index, 1)) then
+                give back no
+            end
+            set svc_iad_index to svc_iad_index + 1
+        end
+        give back yes
+    end
+
     to _svc_is_digit_at(data, index)
         if index < 0 then
             give back no
@@ -37,6 +72,7 @@ module sys_version_compare
         end
         give back _svc_is_digit(data[index])
     end
+
     to _svc_is_non_digit_at(data, index)
         if index < 0 then
             give back no
@@ -49,6 +85,7 @@ module sys_version_compare
         end
         give back yes
     end
+
     to _svc_is_zero_at(data, index)
         if index < 0 then
             give back no
@@ -61,6 +98,7 @@ module sys_version_compare
         end
         give back no
     end
+
     to _svc_byte_order(byte)
         if byte is SVC_TILDE then
             give back 0 - 1
@@ -76,9 +114,8 @@ module sys_version_compare
         end
         give back byte + 256
     end
-    to _svc_compare_fragments(first, second)
-        set svc_cf_left to bytes.from_text(first)
-        set svc_cf_right to bytes.from_text(second)
+
+    to _svc_compare_fragment_data(svc_cf_left, svc_cf_right)
         set svc_cf_i to 0
         set svc_cf_j to 0
         set svc_cf_left_length to length(svc_cf_left)
@@ -135,9 +172,8 @@ module sys_version_compare
         end
         give back 0
     end
-    to _svc_compare_epochs(first, second)
-        set svc_ce_left to bytes.from_text(first)
-        set svc_ce_right to bytes.from_text(second)
+
+    to _svc_compare_epochs_data(svc_ce_left, svc_ce_right)
         set svc_ce_i to 0
         set svc_ce_j to 0
         while _svc_is_zero_at(svc_ce_left, svc_ce_i)
@@ -166,177 +202,217 @@ module sys_version_compare
         end
         give back 0
     end
+
     to _svc_parse_version(value)
-        set svc_pv_source to ""
-        if is_text(value) then
-            set svc_pv_source to text.trim(value)
-        end
-        set svc_pv_data to bytes.from_text(svc_pv_source)
-        set svc_pv_epoch_end to 0 - 1
-        set svc_pv_index to 0
-        while svc_pv_index < length(svc_pv_data)
-            if svc_pv_data[svc_pv_index] is SVC_COLON then
-                set svc_pv_epoch_end to svc_pv_index
-                break
-            end
-            set svc_pv_index to svc_pv_index + 1
-        end
+        set svc_pv_source to text.trim(value)
         set svc_pv_epoch to "0"
         set svc_pv_rest to svc_pv_source
-        if svc_pv_epoch_end > 0 then
-            set svc_pv_valid_epoch to yes
-            set svc_pv_check to 0
-            while svc_pv_check < svc_pv_epoch_end
-                if not _svc_is_digit(svc_pv_data[svc_pv_check]) then
-                    set svc_pv_valid_epoch to no
-                    break
+        set svc_pv_colon to text.index_of(svc_pv_source, ":")
+        if svc_pv_colon is not nothing then
+            if svc_pv_colon > 0 then
+                set svc_pv_candidate to text.slice(svc_pv_source, 0, svc_pv_colon)
+                if _svc_is_ascii_digits(svc_pv_candidate) then
+                    set svc_pv_epoch to svc_pv_candidate
+                    set svc_pv_rest to text.slice(svc_pv_source, svc_pv_colon + 1, length(svc_pv_source) - svc_pv_colon - 1)
                 end
-                set svc_pv_check to svc_pv_check + 1
-            end
-            if svc_pv_valid_epoch then
-                set svc_pv_epoch_bytes to []
-                set svc_pv_check to 0
-                while svc_pv_check < svc_pv_epoch_end
-                    set svc_pv_epoch_bytes to push(svc_pv_epoch_bytes, svc_pv_data[svc_pv_check])
-                    set svc_pv_check to svc_pv_check + 1
-                end
-                set svc_pv_epoch to bytes.text(svc_pv_epoch_bytes)
-                set svc_pv_rest_bytes to []
-                set svc_pv_check to svc_pv_epoch_end + 1
-                while svc_pv_check < length(svc_pv_data)
-                    set svc_pv_rest_bytes to push(svc_pv_rest_bytes, svc_pv_data[svc_pv_check])
-                    set svc_pv_check to svc_pv_check + 1
-                end
-                set svc_pv_rest to bytes.text(svc_pv_rest_bytes)
             end
         end
-        set svc_pv_rest_data to bytes.from_text(svc_pv_rest)
-        set svc_pv_hyphen to 0 - 1
-        set svc_pv_index to 0
-        while svc_pv_index < length(svc_pv_rest_data)
-            if svc_pv_rest_data[svc_pv_index] is SVC_HYPHEN then
-                set svc_pv_hyphen to svc_pv_index
-            end
-            set svc_pv_index to svc_pv_index + 1
-        end
+        set svc_pv_hyphen to text.last_index_of(svc_pv_rest, "-")
         set svc_pv_upstream to svc_pv_rest
         set svc_pv_revision to ""
-        if svc_pv_hyphen >= 0 then
-            set svc_pv_upstream_bytes to []
-            set svc_pv_check to 0
-            while svc_pv_check < svc_pv_hyphen
-                set svc_pv_upstream_bytes to push(svc_pv_upstream_bytes, svc_pv_rest_data[svc_pv_check])
-                set svc_pv_check to svc_pv_check + 1
-            end
-            set svc_pv_revision_bytes to []
-            set svc_pv_check to svc_pv_hyphen + 1
-            while svc_pv_check < length(svc_pv_rest_data)
-                set svc_pv_revision_bytes to push(svc_pv_revision_bytes, svc_pv_rest_data[svc_pv_check])
-                set svc_pv_check to svc_pv_check + 1
-            end
-            set svc_pv_upstream to bytes.text(svc_pv_upstream_bytes)
-            set svc_pv_revision to bytes.text(svc_pv_revision_bytes)
+        if svc_pv_hyphen is not nothing then
+            set svc_pv_upstream to text.slice(svc_pv_rest, 0, svc_pv_hyphen)
+            set svc_pv_revision to text.slice(svc_pv_rest, svc_pv_hyphen + 1, length(svc_pv_rest) - svc_pv_hyphen - 1)
         end
         give back {epoch: svc_pv_epoch, upstream: svc_pv_upstream, revision: svc_pv_revision}
     end
+
     to _svc_normalize_fragment(value)
-        set svc_nf_data to bytes.from_text(value)
-        set svc_nf_out to []
+        set svc_nf_length to length(value)
+        set svc_nf_parts to []
         set svc_nf_index to 0
-        while svc_nf_index < length(svc_nf_data)
-            if _svc_is_digit(svc_nf_data[svc_nf_index]) then
+        while svc_nf_index < svc_nf_length
+            set svc_nf_char to text.slice(value, svc_nf_index, 1)
+            if _svc_is_digit_text(svc_nf_char) then
                 set svc_nf_start to svc_nf_index
-                while _svc_is_digit_at(svc_nf_data, svc_nf_index)
+                set svc_nf_index to svc_nf_index + 1
+                while svc_nf_index < svc_nf_length
+                    if not _svc_is_digit_text(text.slice(value, svc_nf_index, 1)) then
+                        break
+                    end
                     set svc_nf_index to svc_nf_index + 1
                 end
                 set svc_nf_digit to svc_nf_start
-                while svc_nf_digit < svc_nf_index and _svc_is_zero_at(svc_nf_data, svc_nf_digit)
+                while svc_nf_digit < svc_nf_index
+                    if text.slice(value, svc_nf_digit, 1) is not "0" then
+                        break
+                    end
                     set svc_nf_digit to svc_nf_digit + 1
                 end
-                if svc_nf_digit is svc_nf_index then
-                    set svc_nf_out to push(svc_nf_out, SVC_ZERO)
+                if svc_nf_digit >= svc_nf_index then
+                    set svc_nf_parts to push(svc_nf_parts, "0")
                 else
-                    while svc_nf_digit < svc_nf_index
-                        set svc_nf_out to push(svc_nf_out, svc_nf_data[svc_nf_digit])
-                        set svc_nf_digit to svc_nf_digit + 1
-                    end
+                    set svc_nf_parts to push(svc_nf_parts, text.slice(value, svc_nf_digit, svc_nf_index - svc_nf_digit))
                 end
             else
-                set svc_nf_out to push(svc_nf_out, svc_nf_data[svc_nf_index])
+                set svc_nf_start to svc_nf_index
                 set svc_nf_index to svc_nf_index + 1
+                while svc_nf_index < svc_nf_length
+                    if _svc_is_digit_text(text.slice(value, svc_nf_index, 1)) then
+                        break
+                    end
+                    set svc_nf_index to svc_nf_index + 1
+                end
+                set svc_nf_parts to push(svc_nf_parts, text.slice(value, svc_nf_start, svc_nf_index - svc_nf_start))
             end
         end
-        if length(svc_nf_out) is 0 then
+        if length(svc_nf_parts) is 0 then
             give back "0"
         end
-        if not _svc_is_digit(svc_nf_out[length(svc_nf_out) - 1]) then
-            set svc_nf_out to push(svc_nf_out, SVC_ZERO)
+        set svc_nf_last_part to svc_nf_parts[length(svc_nf_parts) - 1]
+        set svc_nf_last_char to text.slice(svc_nf_last_part, length(svc_nf_last_part) - 1, 1)
+        if not _svc_is_digit_text(svc_nf_last_char) then
+            if svc_nf_last_char is not "-" then
+                set svc_nf_parts to push(svc_nf_parts, "0")
+            end
         end
-        give back bytes.text(svc_nf_out)
+        give back text.join(svc_nf_parts, "")
     end
+
+    to _svc_needs_zero_epoch_prefix(fragment)
+        set svc_nz_data to bytes.from_text(fragment)
+        set svc_nz_index to 0
+        while svc_nz_index < length(svc_nz_data)
+            if not _svc_is_digit(svc_nz_data[svc_nz_index]) then
+                break
+            end
+            set svc_nz_index to svc_nz_index + 1
+        end
+        if svc_nz_index > 0 and svc_nz_index < length(svc_nz_data) then
+            if svc_nz_data[svc_nz_index] is SVC_COLON then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _svc_prepare_version(value)
+        set svc_pp_parsed to _svc_parse_version(value)
+        give back {epoch: svc_pp_parsed.epoch, epoch_data: bytes.from_text(svc_pp_parsed.epoch), upstream: svc_pp_parsed.upstream, upstream_data: bytes.from_text(svc_pp_parsed.upstream), revision: svc_pp_parsed.revision, revision_data: bytes.from_text(svc_pp_parsed.revision)}
+    end
+
+    to _svc_prepare_checked(value, label)
+        set svc_pc_text to _svc_require_text(value, label)
+        set svc_pc_bytes to _svc_check_length(svc_pc_text, label)
+        set svc_pc_prepared to _svc_prepare_version(svc_pc_text)
+        set svc_pc_prepared.size to svc_pc_bytes
+        give back svc_pc_prepared
+    end
+
+    to _svc_compare_prepared(first, second)
+        set svc_cp_epoch to _svc_compare_epochs_data(first.epoch_data, second.epoch_data)
+        if svc_cp_epoch is not 0 then
+            give back svc_cp_epoch
+        end
+        set svc_cp_upstream to _svc_compare_fragment_data(first.upstream_data, second.upstream_data)
+        if svc_cp_upstream is not 0 then
+            give back svc_cp_upstream
+        end
+        give back _svc_compare_fragment_data(first.revision_data, second.revision_data)
+    end
+
     to compare_versions(first, second)
-        _svc_require_text(first, "first version")
-        _svc_require_text(second, "second version")
-        set svc_cv_first to _svc_parse_version(first)
-        set svc_cv_second to _svc_parse_version(second)
-        set svc_cv_epoch to _svc_compare_epochs(svc_cv_first.epoch, svc_cv_second.epoch)
-        if svc_cv_epoch is not 0 then
-            give back svc_cv_epoch
-        end
-        set svc_cv_upstream to _svc_compare_fragments(svc_cv_first.upstream, svc_cv_second.upstream)
-        if svc_cv_upstream is not 0 then
-            give back svc_cv_upstream
-        end
-        give back _svc_compare_fragments(svc_cv_first.revision, svc_cv_second.revision)
+        set svc_cv_first to _svc_prepare_checked(first, "first version")
+        set svc_cv_second to _svc_prepare_checked(second, "second version")
+        give back _svc_compare_prepared(svc_cv_first, svc_cv_second)
     end
+
     to cmp_equal(first, second)
         if compare_versions(first, second) is 0 then
             give back yes
         end
         give back no
     end
+
     to cmp_less(first, second)
         if compare_versions(first, second) < 0 then
             give back yes
         end
         give back no
     end
+
     to cmp_greater(first, second)
         if compare_versions(first, second) > 0 then
             give back yes
         end
         give back no
     end
+
     to normalize_version(value)
-        _svc_require_text(value, "version")
-        set svc_nv_parsed to _svc_parse_version(value)
+        set svc_nv_text to _svc_require_text(value, "version")
+        _svc_check_length(svc_nv_text, "version")
+        set svc_nv_parsed to _svc_parse_version(svc_nv_text)
         set svc_nv_epoch to _svc_normalize_fragment(svc_nv_parsed.epoch)
         set svc_nv_upstream to _svc_normalize_fragment(svc_nv_parsed.upstream)
         set svc_nv_revision to _svc_normalize_fragment(svc_nv_parsed.revision)
         set svc_nv_out to svc_nv_upstream
-        if svc_nv_revision is not "0" then
+        set svc_nv_upstream_bytes to bytes.from_text(svc_nv_upstream)
+        set svc_nv_upstream_has_hyphen to no
+        set svc_nv_index to 0
+        while svc_nv_index < length(svc_nv_upstream_bytes)
+            if svc_nv_upstream_bytes[svc_nv_index] is SVC_HYPHEN then
+                set svc_nv_upstream_has_hyphen to yes
+                break
+            end
+            set svc_nv_index to svc_nv_index + 1
+        end
+        if svc_nv_revision is not "0" or svc_nv_upstream_has_hyphen then
             set svc_nv_out to svc_nv_out + "-" + svc_nv_revision
         end
         if svc_nv_epoch is not "0" then
             set svc_nv_out to svc_nv_epoch + ":" + svc_nv_out
+        else if _svc_needs_zero_epoch_prefix(svc_nv_upstream) then
+            set svc_nv_out to "0:" + svc_nv_out
         end
+        _svc_check_length(svc_nv_out, "normalized version")
         give back svc_nv_out
     end
+
+    to _svc_sorted_values(entries)
+        set svc_svv_out to []
+        set svc_svv_index to 0
+        while svc_svv_index < length(entries)
+            set svc_svv_out to push(svc_svv_out, entries[svc_svv_index].value)
+            set svc_svv_index to svc_svv_index + 1
+        end
+        give back svc_svv_out
+    end
+
     to sort_versions(values)
         if not is_list(values) then
-            give back _svc_fail("versions must be a list")
+            give back _svc_fail("TypeError", "versions must be a list")
         end
         set svc_sv_count to length(values)
+        if svc_sv_count > SVC_MAX_SORT_ITEMS then
+            give back _svc_fail("LimitError", "versions list exceeds limit of " + to_text(SVC_MAX_SORT_ITEMS) + " items")
+        end
         set svc_sv_current to []
+        set svc_sv_total_bytes to 0
         set svc_sv_index to 0
         while svc_sv_index < svc_sv_count
-            _svc_require_text(values[svc_sv_index], "version at index " + to_text(svc_sv_index))
-            set svc_sv_current to push(svc_sv_current, values[svc_sv_index])
+            set svc_sv_label to "version at index " + to_text(svc_sv_index)
+            set svc_sv_prepared to _svc_prepare_checked(values[svc_sv_index], svc_sv_label)
+            set svc_sv_total_bytes to svc_sv_total_bytes + svc_sv_prepared.size
+            if svc_sv_total_bytes > SVC_MAX_SORT_TOTAL_BYTES then
+                give back _svc_fail("LimitError", "versions list exceeds aggregate limit of " + to_text(SVC_MAX_SORT_TOTAL_BYTES) + " bytes")
+            end
+            set svc_sv_current to push(svc_sv_current, {value: values[svc_sv_index], prepared: svc_sv_prepared})
             set svc_sv_index to svc_sv_index + 1
         end
         if svc_sv_count < 2 then
-            give back svc_sv_current
+            give back _svc_sorted_values(svc_sv_current)
         end
+        set svc_sv_work to 0
         set svc_sv_width to 1
         while svc_sv_width < svc_sv_count
             set svc_sv_merged to []
@@ -353,7 +429,11 @@ module sys_version_compare
                 set svc_sv_left to svc_sv_start
                 set svc_sv_right to svc_sv_middle
                 while svc_sv_left < svc_sv_middle and svc_sv_right < svc_sv_stop
-                    if compare_versions(svc_sv_current[svc_sv_left], svc_sv_current[svc_sv_right]) <= 0 then
+                    set svc_sv_work to svc_sv_work + svc_sv_current[svc_sv_left].prepared.size + svc_sv_current[svc_sv_right].prepared.size
+                    if svc_sv_work > SVC_MAX_SORT_WORK then
+                        give back _svc_fail("LimitError", "versions list exceeds sort work limit of " + to_text(SVC_MAX_SORT_WORK) + " bytes")
+                    end
+                    if _svc_compare_prepared(svc_sv_current[svc_sv_left].prepared, svc_sv_current[svc_sv_right].prepared) <= 0 then
                         set svc_sv_merged to push(svc_sv_merged, svc_sv_current[svc_sv_left])
                         set svc_sv_left to svc_sv_left + 1
                     else
@@ -374,6 +454,6 @@ module sys_version_compare
             set svc_sv_current to svc_sv_merged
             set svc_sv_width to svc_sv_width * 2
         end
-        give back svc_sv_current
+        give back _svc_sorted_values(svc_sv_current)
     end
 end
