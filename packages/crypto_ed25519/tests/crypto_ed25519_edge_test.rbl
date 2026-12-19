@@ -31,6 +31,17 @@ test "keypair record is deterministic and consistent"
     set message to "deterministic message"
     set signature to E.ed25519_sign(first.secret_key, message)
     expect E.ed25519_verify(first.public_key, message, signature) to be yes
+
+    // Key records must not alias each other or the caller's input list.
+    append("seed", 0)
+    expect length(seed) to be 33
+    expect length(first.seed) to be 32
+    set secret_copy to first.secret_key
+    append("secret_copy", 0)
+    expect length(first.secret_key) to be 64
+    expect length(first.private_key) to be 64
+    expect length(first.public_key) to be 32
+    expect first.secret_key to be first.private_key
 end
 
 test "empty message verifies"
@@ -126,4 +137,35 @@ test "maximum length messages sign and verify"
     set signature to E.ed25519_sign(seed, message)
     expect length(signature) to be 64
     expect E.ed25519_verify(E.ed25519_public_key(seed), message, signature) to be yes
+end
+
+test "oversized multibyte text raises before malformed key/signature crypto work"
+    import crypto_ed25519 to E
+    set piece to "😀"
+    while length(piece) < 262145
+        set piece to piece + piece
+    end
+    set astral to text.slice(piece, 0, 262145)
+    expect length(astral) to be 262145
+    set bad_public to hex.decode("0000000000000000000000000000000000000000000000000000000000000000")
+    set bad_sig to []
+    set i to 0
+    while i < 64
+        append("bad_sig", 0)
+        set i to i + 1
+    end
+    set caught_verify to no
+    try
+        E.ed25519_verify(bad_public, astral, bad_sig)
+    catch verify_err
+        set caught_verify to yes
+    end
+    expect caught_verify to be yes
+    set caught_sign to no
+    try
+        E.ed25519_sign(hex.decode("0000000000000000000000000000000000000000000000000000000000000000"), astral)
+    catch sign_err
+        set caught_sign to yes
+    end
+    expect caught_sign to be yes
 end

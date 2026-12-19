@@ -244,6 +244,16 @@ test "wrapper size caps and byte validation"
     end
     expect caught_size to be yes
 
+    set high_limb to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    set caught_truncate to no
+    try
+        E._ce_limbs_to_bytes(high_limb, 1)
+    catch truncate_error
+        set caught_truncate to yes
+    end
+    expect caught_truncate to be yes
+    expect E._ce_limbs_to_bytes(one, 1) to be [1]
+
     set limbs_13 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     set caught_sub_long to no
     try
