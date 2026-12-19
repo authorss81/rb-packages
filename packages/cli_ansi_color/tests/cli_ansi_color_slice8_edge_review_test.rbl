@@ -217,18 +217,33 @@ end
 test "slice8 supports_color skips unnamed and valueless env_file entries"
     import cli_ansi_color as A
     import files as F
-    set path to "/tmp/cli_ansi_color_slice8_env_snapshot_" + to_text(random_number()) + "_" + to_text(random_number())
-    try
-        F.write(path, "=ignored\u0000NOEQUALS\u0000NO_COLOR=1\u0000TERM=xterm\u0000")
-        expect A.supports_color({env_file: path}) to be no
-        F.write(path, "=ignored\u0000NOEQUALS\u0000CLICOLOR_FORCE=1\u0000")
-        expect A.supports_color({env_file: path}) to be yes
-        expect A.supports_color({env_file: path, is_tty: {nested: yes}}) to be yes
-        F.write(path, "=ignored\u0000NOEQUALS\u0000TERM=xterm\u0000")
-        expect A.supports_color({env_file: path, is_tty: {nested: yes}}) to be no
-    finally
-        if F.exists(path) then
-            F.delete(path)
+    set base to ""
+    for each candidate in ["/tmp/opencode", "/tmp", "."]
+        if base is "" then
+            set probe to candidate + "/cli_ansi_color_slice8_probe_" + to_text(random_number()) + "_" + to_text(random_number())
+            try
+                F.write(probe, "probe")
+                set base to candidate
+                F.delete(probe)
+            catch probe_problem
+                set base to ""
+            end
+        end
+    end
+    if base is not "" then
+        set path to base + "/cli_ansi_color_slice8_env_snapshot_" + to_text(random_number()) + "_" + to_text(random_number())
+        try
+            F.write(path, "=ignored\u0000NOEQUALS\u0000NO_COLOR=1\u0000TERM=xterm\u0000")
+            expect A.supports_color({env_file: path}) to be no
+            F.write(path, "=ignored\u0000NOEQUALS\u0000CLICOLOR_FORCE=1\u0000")
+            expect A.supports_color({env_file: path}) to be yes
+            expect A.supports_color({env_file: path, is_tty: {nested: yes}}) to be yes
+            F.write(path, "=ignored\u0000NOEQUALS\u0000TERM=xterm\u0000")
+            expect A.supports_color({env_file: path, is_tty: {nested: yes}}) to be no
+        finally
+            if F.exists(path) then
+                F.delete(path)
+            end
         end
     end
 end

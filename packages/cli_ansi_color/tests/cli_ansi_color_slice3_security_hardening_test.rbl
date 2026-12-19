@@ -75,34 +75,51 @@ end
 test "env_file provides portable environment discovery with explicit fallback"
     import cli_ansi_color as A
     import files as F
-    set path to "/tmp/cli_ansi_color_env_snapshot_test_" + to_text(random_number()) + "_" + to_text(random_number())
-    set missing to "/tmp/cli_ansi_color_missing_env_file_" + to_text(random_number())
-    try
-        F.write(path, "FORCE_COLOR=1\u0000TERM=xterm\u0000")
-        expect A.supports_color({env_file: path}) to be yes
-        F.write(path, "NO_COLOR=1\u0000TERM=xterm\u0000")
-        expect A.supports_color({env_file: path}) to be no
-        F.write(path, "TERM=xterm\u0000")
-        expect A.supports_color({env_file: path, is_tty: no}) to be no
-        expect A.supports_color({env_file: path, is_tty: yes}) to be yes
-        // Explicit env takes precedence over env_file.
-        expect A.supports_color({env: {TERM: "xterm"}, env_file: path}) to be yes
-        // Missing snapshot falls back explicitly to empty environment plus TTY state.
-        expect A.supports_color({env_file: missing, is_tty: no}) to be no
-        expect A.supports_color({env_file: missing, is_tty: yes}) to be yes
-        // Malformed env_file option is rejected.
-        set caught to no
-        try
-            A.supports_color({env_file: no})
-        catch problem
-            set caught to yes
-        end
-        expect caught to be yes
-    finally
-        if F.exists(path) then
-            F.delete(path)
+    // Pick the first writable snapshot directory so the test works on hosts
+    // without /tmp/opencode and in read-only checkouts.
+    set base to ""
+    for each candidate in ["/tmp/opencode", "/tmp", "."]
+        if base is "" then
+            set probe to candidate + "/cli_ansi_color_probe_" + to_text(random_number()) + "_" + to_text(random_number())
+            try
+                F.write(probe, "probe")
+                set base to candidate
+                F.delete(probe)
+            catch probe_problem
+                set base to ""
+            end
         end
     end
+    if base is not "" then
+        set path to base + "/cli_ansi_color_env_snapshot_test_" + to_text(random_number()) + "_" + to_text(random_number())
+        set missing to base + "/cli_ansi_color_missing_env_file_" + to_text(random_number())
+        try
+            F.write(path, "FORCE_COLOR=1\u0000TERM=xterm\u0000")
+            expect A.supports_color({env_file: path}) to be yes
+            F.write(path, "NO_COLOR=1\u0000TERM=xterm\u0000")
+            expect A.supports_color({env_file: path}) to be no
+            F.write(path, "TERM=xterm\u0000")
+            expect A.supports_color({env_file: path, is_tty: no}) to be no
+            expect A.supports_color({env_file: path, is_tty: yes}) to be yes
+            // Explicit env takes precedence over env_file.
+            expect A.supports_color({env: {TERM: "xterm"}, env_file: path}) to be yes
+            // Missing snapshot falls back explicitly to empty environment plus TTY state.
+            expect A.supports_color({env_file: missing, is_tty: no}) to be no
+            expect A.supports_color({env_file: missing, is_tty: yes}) to be yes
+        finally
+            if F.exists(path) then
+                F.delete(path)
+            end
+        end
+    end
+    // Malformed env_file option is rejected.
+    set caught to no
+    try
+        A.supports_color({env_file: no})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
 test "default environment discovery agrees with the explicit process environment"
