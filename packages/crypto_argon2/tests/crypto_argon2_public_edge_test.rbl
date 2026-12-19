@@ -1,4 +1,4 @@
-test "parameter validation covers defaults, maximum supported parallelism, and bad optional data"
+test "parameter validation covers defaults, budget-limited parallelism, and bad optional data"
     import crypto_argon2 to A
     set defaults to A.argon2_params_validate(nothing, nothing, nothing, "saltsalt", nothing)
     expect defaults.ok to be yes
@@ -6,11 +6,17 @@ test "parameter validation covers defaults, maximum supported parallelism, and b
     expect defaults.t_cost to be 3
     expect defaults.parallelism to be 1
     expect defaults.hash_length to be 32
-    set max_parallel to A.argon2_params_validate(4096, 1, 512, "saltsalt", 32)
+    set max_parallel to A.argon2_params_validate(4096, 1, 64, "saltsalt", 32)
     expect max_parallel.ok to be yes
-    expect max_parallel.parallelism to be 512
-    expect max_parallel.lane_length to be 8
-    expect max_parallel.segment_length to be 2
+    expect max_parallel.parallelism to be 64
+    expect max_parallel.lane_length to be 64
+    expect max_parallel.segment_length to be 16
+    set over_budget_parallel to A.argon2_params_validate(4096, 1, 65, "saltsalt", 32)
+    expect over_budget_parallel.ok to be no
+    expect over_budget_parallel.error_code to be "work_limit"
+    set max_parallel_old to A.argon2_params_validate(4096, 1, 512, "saltsalt", 32)
+    expect max_parallel_old.ok to be no
+    expect max_parallel_old.error_code to be "work_limit"
     set too_many to A.argon2_params_validate(4096, 1, 513, "saltsalt", 32)
     expect too_many.ok to be no
     expect too_many.error_code to be "memory_too_little"

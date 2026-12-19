@@ -27,9 +27,10 @@ with UTF-8, or lists of whole-number byte values from `0` to `255`.
 
 Hashes `password` with the selected Argon2 type. `type` may be `"argon2d"`,
 `"argon2i"`, `"argon2id"`, `"d"`, `"i"`, `"id"`, or `0`, `1`, `2`. The default
-mode returns the PHC-encoded string. Pass `"raw"` to receive the raw tag as a
-byte list, or `"record"` for a record containing `tag`, `hash`, `encoded`,
-`type`, `m_cost`, `t_cost`, `parallelism`, `hash_length`, and `salt`.
+mode returns the PHC-encoded string. Pass `"raw"` (or boolean `yes`) to receive
+the raw tag as a byte list, boolean `no` for the encoded string, or `"record"`
+for a record containing `tag`, `hash`, `encoded`, `type`, `m_cost`, `t_cost`,
+`parallelism`, `hash_length`, and `salt`.
 
 ```redblue
 set encoded to A.argon2_hash("password", "saltsalt", "argon2id", 32, 3, 1, 32)
@@ -93,14 +94,37 @@ costs, short salts, and short or oversized tags with catchable package errors.
 - Memory cost must be at least 8 KiB, provide at least 8 KiB per lane, and
   partition into at least two blocks per segment.
 - Time cost must be between 1 and 64; parallelism must be between 1 and
-  16777215; hash output must be between 4 and 4096 bytes. Salts must be between
+  16777215; hash output must be between 16 and 4096 bytes. Salts must be between
   8 and 1024 bytes, and encoded PHC inputs are limited to 16384 characters.
+  Historical PHC strings with 4-15 byte tags can still be decoded for
+  inspection, but hashing and encoding reject them and verification refuses
+  them so the package cannot mint hashes its own verifier rejects.
+- Hashing, decoding, and verification enforce a combined work budget of
+  `m_cost * t_cost <= 4096` in addition to the individual ceilings, so values
+  such as `m=4096,t=64` are rejected with `work_limit` before any allocation.
+  A second bounded budget accounts for per-lane H'1024 block setup (64 work
+  units per lane for the two BLAKE2b-long derivations) and H0 input hashing
+  (password/salt/secret/associated-data bytes), so extreme parallelism such as
+  `m=4096,t=1,p=512` and maximum-size optional inputs are rejected before
+  allocation rather than exceeding the pure-Redblue step budget.
+  Caller-supplied verification ceilings are applied exactly; values above the
+  package ceilings are rejected (returning `no` from `argon2_verify`) rather
+  than silently clamped. Verification also enforces minimum floors (8 KiB
+  memory, 1 iteration, and a 16-byte tag) so stored PHC hashes cannot be
+  downgraded to short cheap tags.
+- Rejected hash/decode/validation paths raise catchable runtime failures via a
+  host-independent empty-list indexing abort, so assertions cannot be disabled
+  to bypass validation.
 - The pure-Redblue implementation caps memory at 4096 KiB. Larger requests are
   rejected with `memory_limit` before any memory is allocated. Values beyond
   2^32-1 and side lengths that would overflow block indices are rejected with
   typed errors before hashing.
 - PHC base64 fields use canonical unpadded encoding with zero discarded trailing
-  bits, so each byte sequence has exactly one accepted representation.
+  bits, so each byte sequence has exactly one accepted representation. PHC
+  parsing is intentionally strict: parameters must appear in `m,t,p` order with
+  canonical decimal digits, and padded or non-canonical base64 is rejected.
+  Interoperability tests lock in rejection of reordered `t,m,p` or padded
+  foreign PHC strings rather than silently accepting alternate encodings.
 - Salts are required and must be at least 8 bytes. Empty passwords are accepted.
 - Parameter validation rejects missing or undersized memory, excessive time or
   memory costs, zero iterations, invalid lanes, missing or overlong salts, short

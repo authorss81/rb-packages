@@ -1,12 +1,12 @@
 test "parameter validation accepts the minimum valid configuration"
     import crypto_argon2 to A
-    set params to A.argon2_params_validate(8, 1, 1, "saltsalt", 4)
+    set params to A.argon2_params_validate(8, 1, 1, "saltsalt", 16)
     expect params.ok to be yes
     expect params.valid to be yes
     expect params.m_cost to be 8
     expect params.t_cost to be 1
     expect params.parallelism to be 1
-    expect params.hash_length to be 4
+    expect params.hash_length to be 16
     expect params.memory_blocks to be 8
     expect params.lane_length to be 8
     expect params.segment_length to be 2
@@ -38,6 +38,9 @@ test "parameter validation rejects undersized memory, zero iterations, bad lanes
     set short_output to A.argon2_params_validate(32, 1, 1, "saltsalt", 3)
     expect short_output.ok to be no
     expect short_output.error_code to be "output_too_short"
+    set weak_output to A.argon2_params_validate(32, 1, 1, "saltsalt", 15)
+    expect weak_output.ok to be no
+    expect weak_output.error_code to be "output_too_short"
     set too_large to A.argon2_params_validate(9000, 1, 1, "saltsalt", 32)
     expect too_large.ok to be no
     expect too_large.error_code to be "memory_limit"
@@ -128,14 +131,17 @@ end
 
 test "raw and record hash modes expose the requested representation"
     import crypto_argon2 to A
-    set tag to A.argon2id_hash_raw("password", "saltsalt", 8, 1, 1, 8)
-    expect length(tag) to be 8
-    set record to A.argon2_hash("password", "saltsalt", "argon2id", 8, 1, 1, 8, nothing, nothing, "record")
+    set tag to A.argon2id_hash_raw("password", "saltsalt", 8, 1, 1, 16)
+    expect length(tag) to be 16
+    set record to A.argon2_hash("password", "saltsalt", "argon2id", 8, 1, 1, 16, nothing, nothing, "record")
     expect hex.encode(record.tag) to be hex.encode(tag)
-    expect record.hash_length to be 8
+    expect record.hash_length to be 16
     expect record.m_cost to be 8
     expect record.t_cost to be 1
     expect record.parallelism to be 1
     expect starts_with(record.encoded, "$argon2id$v=19$m=8,t=1,p=1$") to be yes
-    expect hex.encode(A.argon2_hash("password", "saltsalt", "argon2id", 8, 1, 1, 8, nothing, nothing, "raw")) to be hex.encode(tag)
+    expect hex.encode(A.argon2_hash("password", "saltsalt", "argon2id", 8, 1, 1, 16, nothing, nothing, "raw")) to be hex.encode(tag)
+    // Boolean mode aliases: yes returns the raw tag, no returns PHC text.
+    expect hex.encode(A.argon2_hash("password", "saltsalt", "argon2id", 8, 1, 1, 16, nothing, nothing, yes)) to be hex.encode(tag)
+    expect A.argon2_hash("password", "saltsalt", "argon2id", 8, 1, 1, 16, nothing, nothing, no) to be record.encoded
 end

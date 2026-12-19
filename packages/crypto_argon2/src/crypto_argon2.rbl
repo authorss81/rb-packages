@@ -26,6 +26,21 @@ module crypto_argon2
     set _a2_max_time_cost to 64
     set _a2_max_verify_memory_kib to 4096
     set _a2_max_verify_time_cost to 64
+    // Combined memory-time work budget: m_cost * t_cost must not exceed this
+    // constant bound for hashing, decoding, and verification.
+    set _a2_max_work_units to 4096
+    // Additional setup budget accounts for per-lane H'1024 block derivation
+    // (two BLAKE2b-long outputs, roughly 62 compressions per lane) and H0
+    // input hashing (password/salt/secret/associated data).
+    set _a2_parallelism_work_cost to 64
+    set _a2_max_total_work_units to 8192
+    // Minimum floors enforced when verifying a stored PHC hash. Raised tag
+    // floor prevents silently accepting downgraded short tags; explicit
+    // memory/time floors document and enforce the package minimums at verify.
+    set _a2_min_verify_memory_kib to 8
+    set _a2_min_verify_time_cost to 1
+    set _a2_min_verify_tag_length to 16
+    set _a2_min_output_length to 16
     set _a2_max_salt_length to 1024
     set _a2_max_input_length to 65536
     set _a2_max_b64_length to 8192
@@ -34,11 +49,13 @@ module crypto_argon2
     set _a2_xor4_table_cache to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 5, 4, 7, 6, 1, 0, 3, 2, 13, 12, 15, 14, 9, 8, 11, 10, 6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2, 14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 
     to _a2_fail(kind, detail)
-        assert(no, "crypto_argon2: " + kind + ": " + detail)
-        // Defense in depth: if a host disables assertion checks, still raise a
-        // catchable runtime failure instead of returning from a rejected path.
-        set a2_fail_guard to 1 / 0
-        give back a2_fail_guard
+        // Host-independent fail-closed abort: indexing an empty list always
+        // raises a catchable runtime failure even when assertions are disabled
+        // or stripped. The detail parameters document rejection call sites.
+        set a2_fail_empty to []
+        set a2_fail_zero to 0
+        set a2_fail_impossible to a2_fail_empty[a2_fail_zero]
+        give back a2_fail_impossible
     end
 
     to _a2_is_finite_number(value)
@@ -273,6 +290,12 @@ module crypto_argon2
     end
 
     to _a2_list_set(values, index, value)
+        if not is_list(values) then
+            give back _a2_fail("bad_type", "list write target must be a list")
+        end
+        if not _a2_is_finite_uint(index) or index >= length(values) then
+            give back _a2_fail("bad_parameter", "list write index is out of range")
+        end
         set a2_ls_out to []
         set a2_ls_i to 0
         while a2_ls_i < length(values)
@@ -284,6 +307,28 @@ module crypto_argon2
             set a2_ls_i to a2_ls_i + 1
         end
         give back a2_ls_out
+    end
+
+    to _a2_replace_segment(lane_blocks, start, replacement)
+        if not is_list(lane_blocks) or not is_list(replacement) then
+            give back _a2_fail("bad_type", "lane and replacement must be lists")
+        end
+        if not _a2_is_finite_uint(start) or start + length(replacement) > length(lane_blocks) then
+            give back _a2_fail("bad_parameter", "segment replacement is out of range")
+        end
+        set a2_rs_out to []
+        set a2_rs_i to 0
+        while a2_rs_i < start
+            set a2_rs_out to push(a2_rs_out, lane_blocks[a2_rs_i])
+            set a2_rs_i to a2_rs_i + 1
+        end
+        set a2_rs_out to chain(a2_rs_out, replacement)
+        set a2_rs_i to start + length(replacement)
+        while a2_rs_i < length(lane_blocks)
+            set a2_rs_out to push(a2_rs_out, lane_blocks[a2_rs_i])
+            set a2_rs_i to a2_rs_i + 1
+        end
+        give back a2_rs_out
     end
 
     to _a2_g(alo, ahi, blo, bhi, clo, chi, dlo, dhi)
@@ -1916,6 +1961,20 @@ module crypto_argon2
         give back yes
     end
 
+    to _a2_h0_input_bytes(password_length, salt_length, secret_length, ad_length)
+        // Six little-endian 32-bit header fields (24) plus four length prefixes
+        // (16) plus the four input byte sequences.
+        give back 40 + password_length + salt_length + secret_length + ad_length
+    end
+
+    to _a2_work_limit_exceeded(m_cost, t_cost, parallelism, h0_input_bytes)
+        if m_cost * t_cost > _a2_max_work_units then
+            give back yes
+        end
+        set a2_wl_total to m_cost * t_cost + parallelism * _a2_parallelism_work_cost + math.floor(h0_input_bytes / 128)
+        give back a2_wl_total > _a2_max_total_work_units
+    end
+
     to _a2_params_error(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
         if m_cost is nothing then
             set m_cost to 32
@@ -1950,8 +2009,8 @@ module crypto_argon2
         if t_cost > _a2_max_time_cost then
             give back ["time_limit", "time cost exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_time_cost) + " iterations"]
         end
-        if hash_length < 4 then
-            give back ["output_too_short", "hash length must be at least 4 bytes"]
+        if hash_length < _a2_min_output_length then
+            give back ["output_too_short", "hash length must be at least " + to_text(_a2_min_output_length) + " bytes"]
         end
         if hash_length > _a2_max_hash_length then
             give back ["output_too_long", "hash length exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_hash_length) + " bytes"]
@@ -1971,6 +2030,9 @@ module crypto_argon2
         set a2_pe_segment to math.floor(a2_pe_lane / 4)
         if a2_pe_blocks < 8 * parallelism or a2_pe_lane < 8 or a2_pe_segment < 2 then
             give back ["memory_too_little", "memory cost does not provide enough blocks"]
+        end
+        if m_cost * t_cost > _a2_max_work_units then
+            give back ["work_limit", "combined memory and time work exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_work_units)]
         end
         if salt is nothing then
             give back ["salt_required", "salt is required"]
@@ -2009,10 +2071,21 @@ module crypto_argon2
                 give back ["bad_type", "associated data must be text or a list of byte values"]
             end
         end
+        set a2_pe_secret_len to 0
+        if secret is not nothing then
+            set a2_pe_secret_len to _a2_sequence_length(secret)
+        end
+        set a2_pe_ad_len to 0
+        if associated_data is not nothing then
+            set a2_pe_ad_len to _a2_sequence_length(associated_data)
+        end
+        if _a2_work_limit_exceeded(m_cost, t_cost, parallelism, _a2_h0_input_bytes(0, _a2_sequence_length(salt), a2_pe_secret_len, a2_pe_ad_len)) then
+            give back ["work_limit", "combined memory, parallelism, and input work exceeds the pure-Redblue implementation limit"]
+        end
         give back ["", ""]
     end
 
-    to _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
+    to _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length)
         if m_cost is nothing then
             set m_cost to 32
         end
@@ -2038,8 +2111,8 @@ module crypto_argon2
         if a2_vr_t > _a2_max_time_cost then
             give back _a2_fail("time_limit", "time cost exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_time_cost) + " iterations")
         end
-        if a2_vr_len < 4 then
-            give back _a2_fail("output_too_short", "hash length must be at least 4 bytes")
+        if a2_vr_len < _a2_min_output_length then
+            give back _a2_fail("output_too_short", "hash length must be at least " + to_text(_a2_min_output_length) + " bytes")
         end
         if a2_vr_len > _a2_max_hash_length then
             give back _a2_fail("output_too_long", "hash length exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_hash_length) + " bytes")
@@ -2060,6 +2133,9 @@ module crypto_argon2
         if a2_vr_blocks < 8 * a2_vr_p or a2_vr_lane < 8 or a2_vr_segment < 2 then
             give back _a2_fail("memory_too_little", "memory cost does not provide enough blocks")
         end
+        if a2_vr_m * a2_vr_t > _a2_max_work_units then
+            give back _a2_fail("work_limit", "combined memory and time work exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_work_units))
+        end
         set a2_vr_salt to []
         if salt is nothing then
             give back _a2_fail("salt_required", "salt is required")
@@ -2071,11 +2147,8 @@ module crypto_argon2
         if length(a2_vr_salt) < 8 then
             give back _a2_fail("salt_too_short", "salt must be at least 8 bytes")
         end
-        if secret is not nothing then
-            set a2_vr_secret to _a2_bytes(secret, "secret")
-        end
-        if associated_data is not nothing then
-            set a2_vr_ad to _a2_bytes(associated_data, "associated data")
+        if _a2_work_limit_exceeded(a2_vr_m, a2_vr_t, a2_vr_p, _a2_h0_input_bytes(0, length(a2_vr_salt), 0, 0)) then
+            give back _a2_fail("work_limit", "combined memory, parallelism, and input work exceeds the pure-Redblue implementation limit")
         end
         give back {ok: yes, valid: yes, m_cost: a2_vr_m, t_cost: a2_vr_t, parallelism: a2_vr_p, hash_length: a2_vr_len, memory_blocks: a2_vr_blocks, lane_length: a2_vr_lane, segment_length: a2_vr_segment, salt: a2_vr_salt, error_code: "", error: ""}
     end
@@ -2091,28 +2164,31 @@ module crypto_argon2
         set a2_cv_salt to _a2_bytes(context.salt, "salt")
         set a2_cv_secret to _a2_bytes(context.secret, "secret")
         set a2_cv_ad to _a2_bytes(context.associated_data, "associated data")
-        set a2_cv_params to _a2_validate_result(context.m_cost, context.t_cost, context.parallelism, a2_cv_salt, context.hash_length, a2_cv_secret, a2_cv_ad)
+        set a2_cv_params to _a2_validate_result(context.m_cost, context.t_cost, context.parallelism, a2_cv_salt, context.hash_length)
         if context.memory_blocks is not a2_cv_params.memory_blocks or context.lane_length is not a2_cv_params.lane_length or context.segment_length is not a2_cv_params.segment_length then
             give back _a2_fail("bad_parameter", "context derived parameters are inconsistent")
+        end
+        if _a2_work_limit_exceeded(a2_cv_params.m_cost, a2_cv_params.t_cost, a2_cv_params.parallelism, _a2_h0_input_bytes(length(a2_cv_pw), length(a2_cv_salt), length(a2_cv_secret), length(a2_cv_ad))) then
+            give back _a2_fail("work_limit", "combined memory, parallelism, and input work exceeds the pure-Redblue implementation limit")
         end
         give back {password: a2_cv_pw, salt: a2_cv_salt, type: context.type, m_cost: a2_cv_params.m_cost, t_cost: a2_cv_params.t_cost, parallelism: a2_cv_params.parallelism, hash_length: a2_cv_params.hash_length, memory_blocks: a2_cv_params.memory_blocks, lane_length: a2_cv_params.lane_length, segment_length: a2_cv_params.segment_length, secret: a2_cv_secret, associated_data: a2_cv_ad}
     end
 
     to argon2_params_validate(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
-        set a2_pv_failure to _a2_params_error(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
-        if a2_pv_failure[0] is not "" then
-            give back {ok: no, valid: no, m_cost: nothing, t_cost: nothing, parallelism: nothing, hash_length: nothing, memory_blocks: 0, lane_length: 0, segment_length: 0, salt: [], error_code: a2_pv_failure[0], error: a2_pv_failure[1]}
-        end
         try
-            give back _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
+            set a2_pv_failure to _a2_params_error(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
+            if a2_pv_failure[0] is not "" then
+                give back {ok: no, valid: no, m_cost: nothing, t_cost: nothing, parallelism: nothing, hash_length: nothing, memory_blocks: 0, lane_length: 0, segment_length: 0, salt: [], error_code: a2_pv_failure[0], error: a2_pv_failure[1]}
+            end
+            give back _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length)
         catch problem
             give back {ok: no, valid: no, m_cost: nothing, t_cost: nothing, parallelism: nothing, hash_length: nothing, memory_blocks: 0, lane_length: 0, segment_length: 0, salt: [], error_code: "bad_parameter", error: "parameter validation failed"}
         end
         give back {ok: no, valid: no, m_cost: nothing, t_cost: nothing, parallelism: nothing, hash_length: nothing, memory_blocks: 0, lane_length: 0, segment_length: 0, salt: [], error_code: "bad_parameter", error: "parameter validation failed"}
     end
 
-    to _a2_require(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
-        set a2_rq_result to _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)
+    to _a2_require(m_cost, t_cost, parallelism, salt, hash_length)
+        set a2_rq_result to _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length)
         if length(a2_rq_result.salt) is 0 then
             give back _a2_fail("salt_required", "salt is required for hashing")
         end
@@ -2143,7 +2219,7 @@ module crypto_argon2
         if associated_data is not nothing then
             set a2_cp_ad to _a2_bytes(associated_data, "associated data")
         end
-        set a2_cp_params to _a2_require(m_cost, t_cost, parallelism, a2_cp_salt, hash_length, a2_cp_secret, a2_cp_ad)
+        set a2_cp_params to _a2_require(m_cost, t_cost, parallelism, a2_cp_salt, hash_length)
         give back {password: a2_cp_password, salt: a2_cp_salt, type: a2_cp_type, m_cost: a2_cp_params.m_cost, t_cost: a2_cp_params.t_cost, parallelism: a2_cp_params.parallelism, hash_length: a2_cp_params.hash_length, memory_blocks: a2_cp_params.memory_blocks, lane_length: a2_cp_params.lane_length, segment_length: a2_cp_params.segment_length, secret: a2_cp_secret, associated_data: a2_cp_ad}
     end
 
@@ -2212,7 +2288,8 @@ module crypto_argon2
         set a2_na_counter to input[12] + 1
         set a2_na_input to _a2_list_set(input, 12, a2_na_counter)
         set a2_na_first to _a2_fill_block(zero, a2_na_input, zero, no)
-        give back _a2_fill_block(zero, a2_na_first, zero, no)
+        set a2_na_address to _a2_fill_block(zero, a2_na_first, zero, no)
+        give back [a2_na_address, a2_na_input]
     end
 
     to _a2_fill_segment(context, memory, pass, lane, slice)
@@ -2233,9 +2310,15 @@ module crypto_argon2
         end
         set a2_fs_address to _a2_zero_block()
         if a2_fs_data_independent and a2_fs_starting is 2 then
-            set a2_fs_address to _a2_next_addresses(a2_fs_address, a2_fs_input, a2_fs_zero)
+            set a2_fs_address_pair to _a2_next_addresses(a2_fs_address, a2_fs_input, a2_fs_zero)
+            set a2_fs_address to a2_fs_address_pair[0]
+            set a2_fs_input to a2_fs_address_pair[1]
         end
-        set a2_fs_curr to lane * context.lane_length + slice * context.segment_length + a2_fs_starting
+        set a2_fs_lane_blocks to memory[lane]
+        set a2_fs_segment_start to slice * context.segment_length
+        set a2_fs_pending_start to a2_fs_segment_start + a2_fs_starting
+        set a2_fs_pending to []
+        set a2_fs_curr to lane * context.lane_length + a2_fs_pending_start
         set a2_fs_prev to a2_fs_curr - 1
         if a2_fs_curr % context.lane_length is 0 then
             set a2_fs_prev to a2_fs_curr + context.lane_length - 1
@@ -2245,58 +2328,81 @@ module crypto_argon2
             if a2_fs_curr % context.lane_length is 1 then
                 set a2_fs_prev to a2_fs_curr - 1
             end
+            set a2_fs_prev_offset to a2_fs_prev % context.lane_length
+            set a2_fs_prev_block to a2_fs_lane_blocks[a2_fs_prev_offset]
+            if a2_fs_prev_offset >= a2_fs_pending_start and a2_fs_prev_offset < a2_fs_pending_start + length(a2_fs_pending) then
+                set a2_fs_prev_block to a2_fs_pending[a2_fs_prev_offset - a2_fs_pending_start]
+            end
             set a2_fs_pseudo_lo to 0
             set a2_fs_pseudo_hi to 0
             if a2_fs_data_independent then
                 if a2_fs_i % 128 is 0 then
-                    set a2_fs_address to _a2_next_addresses(a2_fs_address, a2_fs_input, a2_fs_zero)
+                    set a2_fs_address_pair to _a2_next_addresses(a2_fs_address, a2_fs_input, a2_fs_zero)
+                    set a2_fs_address to a2_fs_address_pair[0]
+                    set a2_fs_input to a2_fs_address_pair[1]
                 end
                 set a2_fs_addr_index to (a2_fs_i % 128) * 2
                 set a2_fs_pseudo_lo to a2_fs_address[a2_fs_addr_index]
                 set a2_fs_pseudo_hi to a2_fs_address[a2_fs_addr_index + 1]
             else
-                set a2_fs_pseudo_lo to memory[a2_fs_prev][0]
-                set a2_fs_pseudo_hi to memory[a2_fs_prev][1]
+                set a2_fs_pseudo_lo to a2_fs_prev_block[0]
+                set a2_fs_pseudo_hi to a2_fs_prev_block[1]
             end
             set a2_fs_ref_lane to a2_fs_pseudo_hi % context.parallelism
             if pass is 0 and slice is 0 then
                 set a2_fs_ref_lane to lane
             end
             set a2_fs_ref_index to _a2_index_alpha(context, pass, lane, slice, a2_fs_i, a2_fs_pseudo_lo, a2_fs_ref_lane is lane)
-            set a2_fs_ref_offset to a2_fs_ref_lane * context.lane_length + a2_fs_ref_index
+            set a2_fs_ref_block to memory[a2_fs_ref_lane][a2_fs_ref_index]
+            if a2_fs_ref_lane is lane and a2_fs_ref_index >= a2_fs_pending_start and a2_fs_ref_index < a2_fs_pending_start + length(a2_fs_pending) then
+                set a2_fs_ref_block to a2_fs_pending[a2_fs_ref_index - a2_fs_pending_start]
+            end
             set a2_fs_with_xor to no
             if pass is not 0 then
                 set a2_fs_with_xor to yes
             end
-            set a2_fs_new to _a2_fill_block(memory[a2_fs_prev], memory[a2_fs_ref_offset], memory[a2_fs_curr], a2_fs_with_xor)
-            set a2_fs_memory to _a2_list_set(memory, a2_fs_curr, a2_fs_new)
-            set memory to a2_fs_memory
+            set a2_fs_existing to a2_fs_lane_blocks[a2_fs_segment_start + a2_fs_i]
+            set a2_fs_new to _a2_fill_block(a2_fs_prev_block, a2_fs_ref_block, a2_fs_existing, a2_fs_with_xor)
+            set a2_fs_pending to push(a2_fs_pending, a2_fs_new)
             set a2_fs_i to a2_fs_i + 1
             set a2_fs_curr to a2_fs_curr + 1
             set a2_fs_prev to a2_fs_prev + 1
+        end
+        if length(a2_fs_pending) > 0 then
+            set a2_fs_updated_lane to _a2_replace_segment(a2_fs_lane_blocks, a2_fs_pending_start, a2_fs_pending)
+            set memory to _a2_list_set(memory, lane, a2_fs_updated_lane)
         end
         give back memory
     end
 
     to _a2_fill_memory(context)
         set context to _a2_context_validate(context)
+        set a2_fm_zero to _a2_zero_block()
         set a2_fm_memory to []
-        set a2_fm_i to 0
-        while a2_fm_i < context.memory_blocks
-            set a2_fm_memory to push(a2_fm_memory, _a2_zero_block())
-            set a2_fm_i to a2_fm_i + 1
+        set a2_fm_lane to 0
+        while a2_fm_lane < context.parallelism
+            set a2_fm_lane_blocks to []
+            set a2_fm_i to 0
+            while a2_fm_i < context.lane_length
+                set a2_fm_lane_blocks to push(a2_fm_lane_blocks, a2_fm_zero)
+                set a2_fm_i to a2_fm_i + 1
+            end
+            set a2_fm_memory to push(a2_fm_memory, a2_fm_lane_blocks)
+            set a2_fm_lane to a2_fm_lane + 1
         end
         set a2_fm_h0 to _a2_h0(context)
         set a2_fm_lane to 0
         while a2_fm_lane < context.parallelism
+            set a2_fm_lane_blocks to a2_fm_memory[a2_fm_lane]
             set a2_fm_seed to chain(a2_fm_h0, _a2_le32(0))
             set a2_fm_seed to chain(a2_fm_seed, _a2_le32(a2_fm_lane))
             set a2_fm_block to _a2_block_from_bytes(_a2_b2_long(a2_fm_seed, 1024))
-            set a2_fm_memory to _a2_list_set(a2_fm_memory, a2_fm_lane * context.lane_length, a2_fm_block)
+            set a2_fm_lane_blocks to _a2_list_set(a2_fm_lane_blocks, 0, a2_fm_block)
             set a2_fm_seed to chain(a2_fm_h0, _a2_le32(1))
             set a2_fm_seed to chain(a2_fm_seed, _a2_le32(a2_fm_lane))
             set a2_fm_block to _a2_block_from_bytes(_a2_b2_long(a2_fm_seed, 1024))
-            set a2_fm_memory to _a2_list_set(a2_fm_memory, a2_fm_lane * context.lane_length + 1, a2_fm_block)
+            set a2_fm_lane_blocks to _a2_list_set(a2_fm_lane_blocks, 1, a2_fm_block)
+            set a2_fm_memory to _a2_list_set(a2_fm_memory, a2_fm_lane, a2_fm_lane_blocks)
             set a2_fm_lane to a2_fm_lane + 1
         end
         set a2_fm_pass to 0
@@ -2312,10 +2418,10 @@ module crypto_argon2
             end
             set a2_fm_pass to a2_fm_pass + 1
         end
-        set a2_fm_final to a2_fm_memory[context.lane_length - 1]
+        set a2_fm_final to a2_fm_memory[0][context.lane_length - 1]
         set a2_fm_lane to 1
         while a2_fm_lane < context.parallelism
-            set a2_fm_other to a2_fm_memory[a2_fm_lane * context.lane_length + context.lane_length - 1]
+            set a2_fm_other to a2_fm_memory[a2_fm_lane][context.lane_length - 1]
             set a2_fm_final to _a2_xor_blocks(a2_fm_final, a2_fm_other)
             set a2_fm_lane to a2_fm_lane + 1
         end
@@ -2325,6 +2431,9 @@ module crypto_argon2
     to _a2_hash_raw_context(context)
         if context.memory_blocks > _a2_max_memory_kib then
             give back _a2_fail("memory_limit", "memory cost exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_memory_kib) + " KiB")
+        end
+        if _a2_work_limit_exceeded(context.m_cost, context.t_cost, context.parallelism, _a2_h0_input_bytes(length(context.password), length(context.salt), length(context.secret), length(context.associated_data))) then
+            give back _a2_fail("work_limit", "combined memory, parallelism, and input work exceeds the pure-Redblue implementation limit")
         end
         give back _a2_fill_memory(context)
     end
@@ -2356,7 +2465,10 @@ module crypto_argon2
         if mode is yes then
             give back a2_h_result.tag
         end
-        give back _a2_fail("bad_parameter", "mode must be one of raw, bytes, tag, list, record, all, or a boolean")
+        if mode is no then
+            give back a2_h_result.encoded
+        end
+        give back _a2_fail("bad_parameter", "mode must be one of raw, bytes, tag, list, record, all, yes (raw), no (encoded), or nothing")
     end
 
     to argon2_hash_raw(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data)
@@ -2480,6 +2592,9 @@ module crypto_argon2
         if a2_pe_blocks < 8 * a2_pe_p or a2_pe_lane < 8 or a2_pe_segment < 2 then
             give back _a2_fail("memory_too_little", "encoded memory cost does not provide enough blocks")
         end
+        if a2_pe_m * a2_pe_t > _a2_max_work_units then
+            give back _a2_fail("work_limit", "encoded combined memory and time work exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_work_units))
+        end
         set a2_pe_salt to _a2_b64_decode(a2_pe_parts[4])
         set a2_pe_tag to _a2_b64_decode(a2_pe_parts[5])
         if length(a2_pe_salt) < 8 then
@@ -2493,6 +2608,9 @@ module crypto_argon2
         end
         if length(a2_pe_tag) > _a2_max_hash_length then
             give back _a2_fail("output_too_long", "encoded tag exceeds the pure-Redblue implementation limit of " + to_text(_a2_max_hash_length) + " bytes")
+        end
+        if _a2_work_limit_exceeded(a2_pe_m, a2_pe_t, a2_pe_p, _a2_h0_input_bytes(0, length(a2_pe_salt), 0, 0)) then
+            give back _a2_fail("work_limit", "encoded combined memory, parallelism, and input work exceeds the pure-Redblue implementation limit")
         end
         give back {type: a2_pe_type, version: a2_pe_version, m_cost: a2_pe_m, t_cost: a2_pe_t, parallelism: a2_pe_p, salt: a2_pe_salt, tag: a2_pe_tag}
     end
@@ -2521,14 +2639,22 @@ module crypto_argon2
 
     to argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost)
         try
-            if max_m_cost is nothing then
-                set max_m_cost to _a2_max_verify_memory_kib
+            set a2_ve_cap_m to _a2_max_verify_memory_kib
+            if max_m_cost is not nothing then
+                set a2_ve_cap_m to max_m_cost
             end
-            if max_t_cost is nothing then
-                set max_t_cost to _a2_max_verify_time_cost
+            set a2_ve_cap_t to _a2_max_verify_time_cost
+            if max_t_cost is not nothing then
+                set a2_ve_cap_t to max_t_cost
             end
-            set a2_ve_cap_m to _a2_uint(max_m_cost, "verification memory ceiling", _a2_max_verify_memory_kib)
-            set a2_ve_cap_t to _a2_uint(max_t_cost, "verification time ceiling", _a2_max_verify_time_cost)
+            // Caller ceilings are honoured exactly; values above the package
+            // limits are rejected rather than silently clamped.
+            if not _a2_is_uint_value(a2_ve_cap_m, _a2_max_verify_memory_kib) then
+                give back no
+            end
+            if not _a2_is_uint_value(a2_ve_cap_t, _a2_max_verify_time_cost) then
+                give back no
+            end
             set a2_ve_parsed to _a2_parse_encoded(encoded)
             // Refuse attacker-controlled work above the caller's verification
             // budget before touching the block-filling loop.
@@ -2538,7 +2664,24 @@ module crypto_argon2
             if a2_ve_parsed.t_cost > a2_ve_cap_t then
                 give back no
             end
+            // Enforce minimum verification floors so a tampered stored PHC hash
+            // cannot silently downgrade costs or the tag to a cheap verifier.
+            if a2_ve_parsed.m_cost < _a2_min_verify_memory_kib then
+                give back no
+            end
+            if a2_ve_parsed.t_cost < _a2_min_verify_time_cost then
+                give back no
+            end
+            if length(a2_ve_parsed.tag) < _a2_min_verify_tag_length then
+                give back no
+            end
+            if _a2_work_limit_exceeded(a2_ve_parsed.m_cost, a2_ve_parsed.t_cost, a2_ve_parsed.parallelism, _a2_h0_input_bytes(0, length(a2_ve_parsed.salt), 0, 0)) then
+                give back no
+            end
             set a2_ve_context to _a2_cost_params(password, a2_ve_parsed.salt, a2_ve_parsed.type, a2_ve_parsed.m_cost, a2_ve_parsed.t_cost, a2_ve_parsed.parallelism, length(a2_ve_parsed.tag), secret, associated_data)
+            if _a2_work_limit_exceeded(a2_ve_context.m_cost, a2_ve_context.t_cost, a2_ve_context.parallelism, _a2_h0_input_bytes(length(a2_ve_context.password), length(a2_ve_context.salt), length(a2_ve_context.secret), length(a2_ve_context.associated_data))) then
+                give back no
+            end
             set a2_ve_tag to _a2_hash_raw_context(a2_ve_context)
             give back _a2_constant_eq(a2_ve_tag, a2_ve_parsed.tag)
         catch problem
@@ -2558,7 +2701,7 @@ module crypto_argon2
         set a2_en_m to _a2_uint(m_cost, "memory cost", 4294967295)
         set a2_en_t to _a2_uint(t_cost, "time cost", 4294967295)
         set a2_en_p to _a2_uint(parallelism, "parallelism", 16777215)
-        set a2_en_valid to _a2_validate_result(a2_en_m, a2_en_t, a2_en_p, a2_en_salt, length(a2_en_tag), nothing, nothing)
+        set a2_en_valid to _a2_validate_result(a2_en_m, a2_en_t, a2_en_p, a2_en_salt, length(a2_en_tag))
         if a2_en_valid.ok is not yes then
             give back _a2_fail("bad_parameter", "encoded parameters are not valid")
         end
