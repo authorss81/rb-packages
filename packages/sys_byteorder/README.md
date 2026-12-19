@@ -51,17 +51,17 @@ huge offsets bounded.
 
 ## Native order
 
-`*_native` functions detect the host byte order at runtime using platform
-contracts and bounded O(1) path-existence probes: the Windows path-separator
-contract, standard architecture-specific runtime loader/library paths on
-Linux/Unix, and standard Darwin/BSD platform markers. No unbounded files or
-free-form `/proc` text are read. Missing, conflicting, or unrecognized
-platform evidence fails closed with a `sys_byteorder:` error rather than
-silently reading or writing the wrong order. `native_is_little_endian()`
+`*_native` functions detect the host byte order at runtime from the running
+process itself rather than from spoofable filesystem marker files. The Windows
+path-separator runtime contract selects little-endian. On Linux the package
+inspects the bounded architecture paths in the live process's `/proc/self/maps`
+and, for static/minimal images with no architecture-named loader, applies a
+conservative x86/x86_64 `/proc/cpuinfo` fallback. Missing, oversized, or
+conflicting runtime evidence fails closed with a `sys_byteorder:` error rather
+than silently reading or writing the wrong order. `native_is_little_endian()`
 reports the detected order as `yes` or `no`, and `endian_name()` reports
-`"little"` or `"big"`. Both accept an optional strict token probe (`"little"`
-or `"big"`, with an optional trailing newline) for deterministic detection
-tests; malformed or ambiguous tokens fail closed.
+`"little"` or `"big"`. Neither query accepts a caller-supplied order override,
+so untrusted text cannot spoof native byte order.
 
 ## Validation hardening
 

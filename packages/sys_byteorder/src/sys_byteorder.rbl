@@ -40,15 +40,15 @@
 // defensively; any UTF-8 conversion failure is wrapped as a "sys_byteorder:"
 // package error.
 //
-// Native order is detected portably at runtime with no free-form text
-// parsing and no unbounded file reads. The probe uses the platform contract
-// for Windows (path separator -> little), existence probes for standard
-// architecture-specific runtime loader paths on Linux/Unix, the Darwin
-// platform contract (all supported macOS architectures are little-endian),
-// and the standard BSD root markers. Conflicting or missing evidence fails
-// closed with a "sys_byteorder:" error rather than guessing.
-// native_is_little_endian and endian_name also accept an optional token probe
-// for deterministic detection tests.
+// Native order is derived from the running process itself, not from
+// spoofable filesystem marker files. On Windows the runtime path separator
+// contract selects little-endian. On Linux the runtime's own /proc/self/maps
+// architecture paths are inspected (bounded, conflicting evidence fails
+// closed), with a conservative /proc/cpuinfo x86 fallback for static/minimal
+// images. Missing or conflicting runtime evidence fails closed with a
+// "sys_byteorder:" error rather than guessing. native_is_little_endian and
+// endian_name take no caller-supplied override; callers cannot force an
+// untrusted order token.
 //
 // The API is modelled on the Rust byteorder crate (MIT OR Apache-2.0), the Go
 // encoding/binary package (BSD-3-Clause), and Python int.from_bytes /
@@ -75,6 +75,8 @@ module sys_byteorder
     set _sbo_i64_min_dec to decimal.from_text("-9223372036854775808")
     set _sbo_max_decimal_chars to 64
     set _sbo_max_decimal_scale to 18
+    set _sbo_max_runtime_probe_chars to 1048576
+    set _sbo_max_cpuinfo_chars to 2097152
     set _sbo_native_probe_done to no
     set _sbo_native_probe_little to nothing
 
@@ -606,109 +608,113 @@ module sys_byteorder
         give back {value: first, target: second, offset: third}
     end
 
-    to _sbo_parse_native_token(raw)
-        if not is_text(raw) then
+    to _sbo_has_any(haystack, needles)
+        for each sbo_ha_needle in needles
+            if text.contains(haystack, sbo_ha_needle) then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _sbo_runtime_maps_order()
+        set sbo_rm_raw to nothing
+        try
+            set sbo_rm_raw to files.read("/proc/self/maps")
+        catch sbo_rm_read_problem
             give back nothing
         end
-        if length(raw) is 0 or length(raw) > 16 then
+        if not is_text(sbo_rm_raw) then
             give back nothing
         end
-        set sbo_nt_text to raw
-        if ends_with(sbo_nt_text, "\r\n") then
-            set sbo_nt_text to text.slice(sbo_nt_text, 0, length(sbo_nt_text) - 2)
-        else if ends_with(sbo_nt_text, "\n") then
-            set sbo_nt_text to text.slice(sbo_nt_text, 0, length(sbo_nt_text) - 1)
+        if length(sbo_rm_raw) is 0 or length(sbo_rm_raw) > _sbo_max_runtime_probe_chars then
+            give back nothing
         end
-        if sbo_nt_text is "little" then
+        set sbo_rm_text to lowercase(sbo_rm_raw)
+        set sbo_rm_little to _sbo_has_any(sbo_rm_text, [
+            "/x86_64-linux-gnu/",
+            "/x86-64-linux-gnu/",
+            "/ld-linux-x86-64.so",
+            "/ld-musl-x86_64.so",
+            "/i386-linux-gnu/",
+            "/i686-linux-gnu/",
+            "/ld-linux.so.2",
+            "/ld-musl-i386.so",
+            "/aarch64-linux-gnu/",
+            "/ld-linux-aarch64.so",
+            "/ld-musl-aarch64.so",
+            "/arm-linux-gnueabi",
+            "/ld-linux-armhf.so",
+            "/ld-musl-armhf.so",
+            "/powerpc64le-linux-gnu/",
+            "/ppc64le-linux-gnu/",
+            "/ld-musl-ppc64le.so",
+            "/riscv64-linux-gnu/",
+            "/ld-linux-riscv64-lp64d.so",
+            "/ld-musl-riscv64.so",
+            "/loongarch64-linux-gnu/",
+            "/ld-musl-loongarch64.so",
+            "/mipsel-linux-gnu/",
+            "/mips64el-linux-gnuabi64/",
+            "/ld-musl-mipsel.so",
+            "/ld-musl-mips64el.so",
+            "/sh4-linux-gnu/"
+        ])
+        set sbo_rm_big to _sbo_has_any(sbo_rm_text, [
+            "/aarch64_be-linux-gnu/",
+            "/ld-linux-aarch64_be.so",
+            "/ld-musl-aarch64_be.so",
+            "/armeb-linux-gnueabi",
+            "/armeb-linux-gnueabihf/",
+            "/powerpc64-linux-gnu/",
+            "/ppc64-linux-gnu/",
+            "/ld-musl-ppc64.so",
+            "/sparc64-linux-gnu/",
+            "/ld-linux-sparc64.so",
+            "/s390x-linux-gnu/",
+            "/ld-linux-s390x.so",
+            "/ld-musl-s390x.so",
+            "/mips-linux-gnu/",
+            "/mips64-linux-gnuabi64/",
+            "/mips64-linux-gnuabin32/",
+            "/ld-musl-mips.so",
+            "/ld-musl-mips64.so",
+            "/hppa-linux-gnu/",
+            "/hppa64-linux-gnu/",
+            "/sh4eb-linux-gnu/"
+        ])
+        if sbo_rm_little is yes and sbo_rm_big is yes then
+            give back "conflict"
+        end
+        if sbo_rm_little is yes then
             give back yes
         end
-        if sbo_nt_text is "big" then
+        if sbo_rm_big is yes then
             give back no
         end
         give back nothing
     end
 
-    to _sbo_native_arch_from_markers()
-        // Architecture detection uses only O(1) existence probes for standard
-        // runtime loader/library paths. No file content is read, so spoofed or
-        // huge files cannot force unbounded reads. Conflicting markers fail
-        // closed instead of selecting one.
-        set sbo_nm_little_hits to 0
-        set sbo_nm_big_hits to 0
-        for each sbo_nm_path in [
-            "/lib64/ld-linux-x86-64.so.2",
-            "/lib/ld-linux-x86-64.so.2",
-            "/usr/lib64/ld-linux-x86-64.so.2",
-            "/usr/lib/ld-linux-x86-64.so.2",
-            "/lib/x86_64-linux-gnu/libc.so.6",
-            "/usr/lib/x86_64-linux-gnu/libc.so.6",
-            "/lib/ld-musl-x86_64.so.1",
-            "/lib/ld-linux-aarch64.so.1",
-            "/lib/aarch64-linux-gnu/libc.so.6",
-            "/usr/lib/aarch64-linux-gnu/libc.so.6",
-            "/lib/ld-musl-aarch64.so.1",
-            "/lib/arm-linux-gnueabihf/libc.so.6",
-            "/lib/ld-linux-armhf.so.3",
-            "/lib/ld-musl-armhf.so.1",
-            "/lib/arm-linux-gnueabi/libc.so.6",
-            "/lib/ld-linux.so.3",
-            "/lib/ld-linux.so.2",
-            "/lib/i386-linux-gnu/libc.so.6",
-            "/lib32/ld-linux.so.2",
-            "/lib/powerpc64le-linux-gnu/libc.so.6",
-            "/lib/ppc64le-linux-gnu/libc.so.6",
-            "/lib/ld-musl-ppc64le.so.1",
-            "/lib/riscv64-linux-gnu/libc.so.6",
-            "/lib/ld-linux-riscv64-lp64d.so.1",
-            "/lib/ld-musl-riscv64.so.1",
-            "/lib/loongarch64-linux-gnu/libc.so.6",
-            "/lib/ld-musl-loongarch64.so.1",
-            "/lib/mipsel-linux-gnu/libc.so.6",
-            "/lib/mips64el-linux-gnuabi64/libc.so.6",
-            "/lib/ld-musl-mipsel.so.1",
-            "/lib/ld-musl-mips64el.so.1"
-        ]
-            try
-                if files_exists(sbo_nm_path) then
-                    set sbo_nm_little_hits to sbo_nm_little_hits + 1
-                end
-            catch sbo_nm_little_problem
-                set sbo_nm_little_problem to nothing
-            end
+    to _sbo_runtime_cpu_order()
+        // Conservative fallback for static/minimal Linux images whose process
+        // map has no architecture-named loader path. Only the unambiguous
+        // x86/x86_64 signature is recognized; other architectures stay
+        // unresolved and fail closed rather than being guessed.
+        set sbo_rc_raw to nothing
+        try
+            set sbo_rc_raw to files.read("/proc/cpuinfo")
+        catch sbo_rc_read_problem
+            give back nothing
         end
-        for each sbo_nm_path in [
-            "/lib/ld-linux-aarch64_be.so.1",
-            "/lib/aarch64_be-linux-gnu/libc.so.6",
-            "/lib/ld-musl-aarch64_be.so.1",
-            "/lib/powerpc64-linux-gnu/libc.so.6",
-            "/lib/ppc64-linux-gnu/libc.so.6",
-            "/lib/ld-musl-ppc64.so.1",
-            "/lib/sparc64-linux-gnu/libc.so.6",
-            "/lib64/ld-linux-sparc64.so.2",
-            "/lib/s390x-linux-gnu/libc.so.6",
-            "/lib/ld-musl-s390x.so.1",
-            "/lib64/ld-linux-s390x.so.2",
-            "/lib/mips-linux-gnu/libc.so.6",
-            "/lib/mips64-linux-gnuabi64/libc.so.6",
-            "/lib/mips64-linux-gnuabin32/libc.so.6",
-            "/lib/ld-musl-mips.so.1",
-            "/lib/ld-musl-mips64.so.1",
-            "/lib/hppa-linux-gnu/libc.so.6",
-            "/lib/sh4-linux-gnu/libc.so.6"
-        ]
-            try
-                if files_exists(sbo_nm_path) then
-                    set sbo_nm_big_hits to sbo_nm_big_hits + 1
-                end
-            catch sbo_nm_big_problem
-                set sbo_nm_big_problem to nothing
-            end
+        if not is_text(sbo_rc_raw) then
+            give back nothing
         end
-        if sbo_nm_little_hits > 0 and sbo_nm_big_hits is 0 then
+        if length(sbo_rc_raw) is 0 or length(sbo_rc_raw) > _sbo_max_cpuinfo_chars then
+            give back nothing
+        end
+        set sbo_rc_text to lowercase(sbo_rc_raw)
+        if text.contains(sbo_rc_text, "vendor_id") and text.contains(sbo_rc_text, "model name") and text.contains(sbo_rc_text, "flags") then
             give back yes
-        end
-        if sbo_nm_big_hits > 0 and sbo_nm_little_hits is 0 then
-            give back no
         end
         give back nothing
     end
@@ -723,40 +729,23 @@ module sys_byteorder
         catch sbo_np_windows_problem
             set sbo_np_windows_problem to nothing
         end
-        // Linux/Unix architecture marker contract.
-        set sbo_np_arch to _sbo_native_arch_from_markers()
-        if sbo_np_arch is yes or sbo_np_arch is no then
-            give back sbo_np_arch
+        // Linux runtime architecture from the live process mappings.
+        set sbo_np_maps to _sbo_runtime_maps_order()
+        if sbo_np_maps is "conflict" then
+            give back nothing
         end
-        // Darwin contract: every supported macOS architecture is little-endian.
-        try
-            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") or files_exists("/System/Library/Frameworks/Foundation.framework") then
-                give back yes
-            end
-        catch sbo_np_darwin_problem
-            set sbo_np_darwin_problem to nothing
+        if sbo_np_maps is yes or sbo_np_maps is no then
+            give back sbo_np_maps
         end
-        // BSD family contract for the common supported little-endian targets.
-        try
-            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") or files_exists("/etc/freebsd-update.conf") then
-                give back yes
-            end
-        catch sbo_np_bsd_problem
-            set sbo_np_bsd_problem to nothing
+        set sbo_np_cpu to _sbo_runtime_cpu_order()
+        if sbo_np_cpu is yes or sbo_np_cpu is no then
+            give back sbo_np_cpu
         end
         // Unknown or ambiguous platform: fail closed rather than guessing.
         give back nothing
     end
 
-    to _sbo_detect_native_little(probe)
-        if probe is not nothing then
-            set sbo_np_probe_order to _sbo_parse_native_token(probe)
-            if sbo_np_probe_order is nothing then
-                _sbo_fail("native byte order probe is malformed or ambiguous")
-                give back nothing
-            end
-            give back sbo_np_probe_order
-        end
+    to _sbo_detect_native_little()
         if _sbo_native_probe_done is yes then
             give back _sbo_native_probe_little
         end
@@ -770,8 +759,8 @@ module sys_byteorder
         give back nothing
     end
 
-    to _sbo_native_little(probe)
-        set sbo_nl_order to _sbo_detect_native_little(probe)
+    to _sbo_native_little()
+        set sbo_nl_order to _sbo_detect_native_little()
         if sbo_nl_order is nothing then
             _sbo_fail("native byte order cannot be determined on this runtime")
             give back no
@@ -959,12 +948,12 @@ module sys_byteorder
         give back _sbo_write(sbo_wi64n_args.value, 8, _sbo_native_little(), yes, sbo_wi64n_args.target, sbo_wi64n_args.offset, "write_i64_native")
     end
 
-    to native_is_little_endian(probe)
-        give back _sbo_native_little(probe)
+    to native_is_little_endian()
+        give back _sbo_native_little()
     end
 
-    to endian_name(probe)
-        if _sbo_native_little(probe) is yes then
+    to endian_name()
+        if _sbo_native_little() is yes then
             give back "little"
         end
         give back "big"

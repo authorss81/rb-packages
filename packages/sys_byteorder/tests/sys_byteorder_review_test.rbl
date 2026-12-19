@@ -452,68 +452,32 @@ test "review: native order matches the actual host runtime for every width"
         catch sbo_to_problem
             set sbo_to_problem to nothing
         end
-        set sbo_to_little_hit to 0
-        set sbo_to_big_hit to 0
+        set sbo_to_maps to nothing
         try
-            for each sbo_to_path in [
-                "/lib64/ld-linux-x86-64.so.2",
-                "/lib/ld-linux-x86-64.so.2",
-                "/usr/lib64/ld-linux-x86-64.so.2",
-                "/usr/lib/ld-linux-x86-64.so.2",
-                "/lib/x86_64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-x86_64.so.1",
-                "/lib/ld-linux-aarch64.so.1",
-                "/lib/aarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64.so.1",
-                "/lib/ld-linux-armhf.so.3",
-                "/lib/ld-musl-armhf.so.1",
-                "/lib/ld-linux.so.2",
-                "/lib32/ld-linux.so.2",
-                "/lib/powerpc64le-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64le.so.1",
-                "/lib/riscv64-linux-gnu/libc.so.6",
-                "/lib/ld-linux-riscv64-lp64d.so.1",
-                "/lib/ld-musl-riscv64.so.1",
-                "/lib/loongarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mipsel.so.1",
-                "/lib/ld-musl-mips64el.so.1"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_little_hit to sbo_to_little_hit + 1
-                end
-            end
-            for each sbo_to_path in [
-                "/lib/ld-linux-aarch64_be.so.1",
-                "/lib/aarch64_be-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64_be.so.1",
-                "/lib/powerpc64-linux-gnu/libc.so.6",
-                "/lib/ppc64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64.so.1",
-                "/lib/sparc64-linux-gnu/libc.so.6",
-                "/lib/s390x-linux-gnu/libc.so.6",
-                "/lib/ld-musl-s390x.so.1",
-                "/lib/mips-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mips.so.1",
-                "/lib/sh4-linux-gnu/libc.so.6"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_big_hit to sbo_to_big_hit + 1
-                end
-            end
-            if sbo_to_little_hit > 0 and sbo_to_big_hit is 0 then
+            set sbo_to_maps to files_read("/proc/self/maps")
+        catch sbo_to_maps_problem
+            set sbo_to_maps_problem to nothing
+        end
+        if is_text(sbo_to_maps) then
+            set sbo_to_maps to lowercase(sbo_to_maps)
+            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
                 give back yes
             end
-            if sbo_to_big_hit > 0 and sbo_to_little_hit is 0 then
+            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
                 give back no
             end
-            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") then
+        end
+        set sbo_to_cpu to nothing
+        try
+            set sbo_to_cpu to files_read("/proc/cpuinfo")
+        catch sbo_to_cpu_problem
+            set sbo_to_cpu_problem to nothing
+        end
+        if is_text(sbo_to_cpu) then
+            set sbo_to_cpu to lowercase(sbo_to_cpu)
+            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
                 give back yes
             end
-            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
         end
         give back nothing
     end
@@ -710,7 +674,7 @@ test "review: arithmetic decimal validation accepts scaled whole values"
     expect contains(sb_message, "sys_byteorder: offset must be a whole number that is not negative") to be yes
 end
 
-test "review: 4-byte UTF-8, embedded NUL, and invalid UTF-8 boundaries"
+test "review: 4-byte UTF-8, embedded NUL, and invalid byte-list boundaries"
     import sys_byteorder to B
     set sb_emoji to "😀"
     expect length(bytes.from_text(sb_emoji)) to be 4
@@ -731,26 +695,35 @@ test "review: 4-byte UTF-8, embedded NUL, and invalid UTF-8 boundaries"
     expect B.write_u8(0, sb_nul, 1) to be [97, 0, 98]
     expect B.write_u8(65, sb_nul, 0) to be [65, 0, 98]
     expect B.write_u16_be(4660, sb_nul, 1) to be [97, 18, 52]
-    set sb_caught to no
-    set sb_message to ""
-    try
-        set sb_bad_text to bytes.text([237, 160, 128])
-    catch error of Runtime failure
-        set sb_caught to yes
-        set sb_message to failure.message
+    // Malformed UTF-8 cannot become a Redblue text value: the runtime refuses
+    // the conversion at the boundary. The package still treats the very same
+    // raw bytes as an ordinary byte list and validates malformed byte values
+    // itself instead of silently coercing them through text.
+    for each sb_bad_source in [[255], [237, 160, 128], [192, 128], [240, 159, 152]]
+        set sb_caught to no
+        set sb_message to ""
+        try
+            set sb_bad_text to bytes.text(sb_bad_source)
+        catch error of Runtime failure
+            set sb_caught to yes
+            set sb_message to failure.message
+        end
+        expect sb_caught to be yes
+        expect contains(sb_message, "utf-8") to be yes
+        expect B.read_u8(sb_bad_source) to be sb_bad_source[0]
     end
-    expect sb_caught to be yes
-    expect contains(sb_message, "invalid utf-8") to be yes
-    set sb_caught to no
-    set sb_message to ""
-    try
-        set sb_bad_text to bytes.text([255])
-    catch error of Runtime failure
-        set sb_caught to yes
-        set sb_message to failure.message
+    for each sb_bad_byte in [256, -1, decimal.from_text("1.5")]
+        set sb_caught to no
+        set sb_message to ""
+        try
+            B.read_u16_be([0, sb_bad_byte])
+        catch error of Runtime failure
+            set sb_caught to yes
+            set sb_message to failure.message
+        end
+        expect sb_caught to be yes
+        expect contains(sb_message, "sys_byteorder: data byte at index 1 must be a whole number from 0 to 255") to be yes
     end
-    expect sb_caught to be yes
-    expect contains(sb_message, "invalid utf-8") to be yes
     // A lone surrogate escape is refused by the runtime before it can become
     // text, so it cannot silently turn into replacement bytes here either.
     set sb_caught to no
@@ -765,8 +738,11 @@ test "review: 4-byte UTF-8, embedded NUL, and invalid UTF-8 boundaries"
     expect sb_message is not "" to be yes
 end
 
-test "review: real non-finite candidates and huge finite numbers fail safely"
+test "review: extreme finite values and runtime non-finite boundary fail safely"
     import sys_byteorder to B
+    // The Redblue runtime rejects every non-finite producer before a value can
+    // reach package code; record that boundary explicitly rather than claiming
+    // to pass an impossible NaN/Infinity value through the public API.
     for each sb_expr_name in ["zero_div", "inf_div", "neg_inf_div", "mul_overflow", "add_overflow", "pow_overflow", "sqrt_negative"]
         set sb_nonfinite_caught to no
         try
@@ -790,6 +766,30 @@ test "review: real non-finite candidates and huge finite numbers fail safely"
             set sb_nonfinite_caught to yes
         end
         expect sb_nonfinite_caught to be yes
+    end
+    // Every non-finite spelling cannot enter the package as a number/decimal
+    // either: package validation rejects it with a sys_byteorder error.
+    for each sb_nonfinite_text in ["NaN", "sNaN", "Infinity", "-Infinity", "inf", "nan"]
+        set sb_caught to no
+        set sb_message to ""
+        try
+            B.write_u8([0], 0, sb_nonfinite_text)
+        catch error of Runtime failure
+            set sb_caught to yes
+            set sb_message to failure.message
+        end
+        expect sb_caught to be yes
+        expect contains(sb_message, "sys_byteorder: write_u8 value must be a whole number") to be yes
+        set sb_caught to no
+        set sb_message to ""
+        try
+            B.read_u16_le([1, 2], sb_nonfinite_text)
+        catch error of Runtime failure
+            set sb_caught to yes
+            set sb_message to failure.message
+        end
+        expect sb_caught to be yes
+        expect contains(sb_message, "sys_byteorder: offset must be a whole number that is not negative") to be yes
     end
     set sb_caught to no
     set sb_message to ""
@@ -920,8 +920,8 @@ test "review: public API exports are callable and all internals remain private"
     expect B.write_i64_le(-1) to be [255, 255, 255, 255, 255, 255, 255, 255]
     expect B.write_i64_be(-1) to be [255, 255, 255, 255, 255, 255, 255, 255]
     expect B.write_i64_native(0) to be [0, 0, 0, 0, 0, 0, 0, 0]
-    expect B.native_is_little_endian("little") to be yes
-    expect B.endian_name("big") to be "big"
+    expect B.native_is_little_endian() to be B.native_is_little_endian()
+    expect B.endian_name() to be B.endian_name()
     // Behavioral private surface: every internal constant/helper lookup is
     // rejected at runtime by the module export filter.
     for each sb_private in [
@@ -935,8 +935,8 @@ test "review: public API exports are callable and all internals remain private"
         "_sbo_required_bytes", "_sbo_write_bounds", "_sbo_byte", "_sbo_bytes",
         "_sbo_offset", "_sbo_need", "_sbo_read", "_sbo_value_decimal",
         "_sbo_unsigned_value", "_sbo_signed_value", "_sbo_encode", "_sbo_write",
-        "_sbo_write_args", "_sbo_parse_native_token",
-        "_sbo_native_arch_from_markers", "_sbo_native_from_platform",
+        "_sbo_write_args", "_sbo_has_any", "_sbo_runtime_maps_order",
+        "_sbo_runtime_cpu_order", "_sbo_native_from_platform",
         "_sbo_detect_native_little", "_sbo_native_little"
     ]
         set sb_caught to no

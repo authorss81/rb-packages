@@ -73,68 +73,32 @@ test "hardening: 32-bit reads reject offset overflow and short tails"
         catch sbo_to_problem
             set sbo_to_problem to nothing
         end
-        set sbo_to_little_hit to 0
-        set sbo_to_big_hit to 0
+        set sbo_to_maps to nothing
         try
-            for each sbo_to_path in [
-                "/lib64/ld-linux-x86-64.so.2",
-                "/lib/ld-linux-x86-64.so.2",
-                "/usr/lib64/ld-linux-x86-64.so.2",
-                "/usr/lib/ld-linux-x86-64.so.2",
-                "/lib/x86_64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-x86_64.so.1",
-                "/lib/ld-linux-aarch64.so.1",
-                "/lib/aarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64.so.1",
-                "/lib/ld-linux-armhf.so.3",
-                "/lib/ld-musl-armhf.so.1",
-                "/lib/ld-linux.so.2",
-                "/lib32/ld-linux.so.2",
-                "/lib/powerpc64le-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64le.so.1",
-                "/lib/riscv64-linux-gnu/libc.so.6",
-                "/lib/ld-linux-riscv64-lp64d.so.1",
-                "/lib/ld-musl-riscv64.so.1",
-                "/lib/loongarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mipsel.so.1",
-                "/lib/ld-musl-mips64el.so.1"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_little_hit to sbo_to_little_hit + 1
-                end
-            end
-            for each sbo_to_path in [
-                "/lib/ld-linux-aarch64_be.so.1",
-                "/lib/aarch64_be-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64_be.so.1",
-                "/lib/powerpc64-linux-gnu/libc.so.6",
-                "/lib/ppc64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64.so.1",
-                "/lib/sparc64-linux-gnu/libc.so.6",
-                "/lib/s390x-linux-gnu/libc.so.6",
-                "/lib/ld-musl-s390x.so.1",
-                "/lib/mips-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mips.so.1",
-                "/lib/sh4-linux-gnu/libc.so.6"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_big_hit to sbo_to_big_hit + 1
-                end
-            end
-            if sbo_to_little_hit > 0 and sbo_to_big_hit is 0 then
+            set sbo_to_maps to files_read("/proc/self/maps")
+        catch sbo_to_maps_problem
+            set sbo_to_maps_problem to nothing
+        end
+        if is_text(sbo_to_maps) then
+            set sbo_to_maps to lowercase(sbo_to_maps)
+            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
                 give back yes
             end
-            if sbo_to_big_hit > 0 and sbo_to_little_hit is 0 then
+            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
                 give back no
             end
-            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") then
+        end
+        set sbo_to_cpu to nothing
+        try
+            set sbo_to_cpu to files_read("/proc/cpuinfo")
+        catch sbo_to_cpu_problem
+            set sbo_to_cpu_problem to nothing
+        end
+        if is_text(sbo_to_cpu) then
+            set sbo_to_cpu to lowercase(sbo_to_cpu)
+            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
                 give back yes
             end
-            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
         end
         give back nothing
     end
@@ -254,68 +218,32 @@ test "hardening: signed 32-bit reads reject fractional offset and short tails"
         catch sbo_to_problem
             set sbo_to_problem to nothing
         end
-        set sbo_to_little_hit to 0
-        set sbo_to_big_hit to 0
+        set sbo_to_maps to nothing
         try
-            for each sbo_to_path in [
-                "/lib64/ld-linux-x86-64.so.2",
-                "/lib/ld-linux-x86-64.so.2",
-                "/usr/lib64/ld-linux-x86-64.so.2",
-                "/usr/lib/ld-linux-x86-64.so.2",
-                "/lib/x86_64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-x86_64.so.1",
-                "/lib/ld-linux-aarch64.so.1",
-                "/lib/aarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64.so.1",
-                "/lib/ld-linux-armhf.so.3",
-                "/lib/ld-musl-armhf.so.1",
-                "/lib/ld-linux.so.2",
-                "/lib32/ld-linux.so.2",
-                "/lib/powerpc64le-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64le.so.1",
-                "/lib/riscv64-linux-gnu/libc.so.6",
-                "/lib/ld-linux-riscv64-lp64d.so.1",
-                "/lib/ld-musl-riscv64.so.1",
-                "/lib/loongarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mipsel.so.1",
-                "/lib/ld-musl-mips64el.so.1"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_little_hit to sbo_to_little_hit + 1
-                end
-            end
-            for each sbo_to_path in [
-                "/lib/ld-linux-aarch64_be.so.1",
-                "/lib/aarch64_be-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64_be.so.1",
-                "/lib/powerpc64-linux-gnu/libc.so.6",
-                "/lib/ppc64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64.so.1",
-                "/lib/sparc64-linux-gnu/libc.so.6",
-                "/lib/s390x-linux-gnu/libc.so.6",
-                "/lib/ld-musl-s390x.so.1",
-                "/lib/mips-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mips.so.1",
-                "/lib/sh4-linux-gnu/libc.so.6"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_big_hit to sbo_to_big_hit + 1
-                end
-            end
-            if sbo_to_little_hit > 0 and sbo_to_big_hit is 0 then
+            set sbo_to_maps to files_read("/proc/self/maps")
+        catch sbo_to_maps_problem
+            set sbo_to_maps_problem to nothing
+        end
+        if is_text(sbo_to_maps) then
+            set sbo_to_maps to lowercase(sbo_to_maps)
+            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
                 give back yes
             end
-            if sbo_to_big_hit > 0 and sbo_to_little_hit is 0 then
+            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
                 give back no
             end
-            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") then
+        end
+        set sbo_to_cpu to nothing
+        try
+            set sbo_to_cpu to files_read("/proc/cpuinfo")
+        catch sbo_to_cpu_problem
+            set sbo_to_cpu_problem to nothing
+        end
+        if is_text(sbo_to_cpu) then
+            set sbo_to_cpu to lowercase(sbo_to_cpu)
+            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
                 give back yes
             end
-            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
         end
         give back nothing
     end
@@ -445,68 +373,32 @@ test "hardening: 16-bit unsigned writes reject negative decimals and short targe
         catch sbo_to_problem
             set sbo_to_problem to nothing
         end
-        set sbo_to_little_hit to 0
-        set sbo_to_big_hit to 0
+        set sbo_to_maps to nothing
         try
-            for each sbo_to_path in [
-                "/lib64/ld-linux-x86-64.so.2",
-                "/lib/ld-linux-x86-64.so.2",
-                "/usr/lib64/ld-linux-x86-64.so.2",
-                "/usr/lib/ld-linux-x86-64.so.2",
-                "/lib/x86_64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-x86_64.so.1",
-                "/lib/ld-linux-aarch64.so.1",
-                "/lib/aarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64.so.1",
-                "/lib/ld-linux-armhf.so.3",
-                "/lib/ld-musl-armhf.so.1",
-                "/lib/ld-linux.so.2",
-                "/lib32/ld-linux.so.2",
-                "/lib/powerpc64le-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64le.so.1",
-                "/lib/riscv64-linux-gnu/libc.so.6",
-                "/lib/ld-linux-riscv64-lp64d.so.1",
-                "/lib/ld-musl-riscv64.so.1",
-                "/lib/loongarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mipsel.so.1",
-                "/lib/ld-musl-mips64el.so.1"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_little_hit to sbo_to_little_hit + 1
-                end
-            end
-            for each sbo_to_path in [
-                "/lib/ld-linux-aarch64_be.so.1",
-                "/lib/aarch64_be-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64_be.so.1",
-                "/lib/powerpc64-linux-gnu/libc.so.6",
-                "/lib/ppc64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64.so.1",
-                "/lib/sparc64-linux-gnu/libc.so.6",
-                "/lib/s390x-linux-gnu/libc.so.6",
-                "/lib/ld-musl-s390x.so.1",
-                "/lib/mips-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mips.so.1",
-                "/lib/sh4-linux-gnu/libc.so.6"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_big_hit to sbo_to_big_hit + 1
-                end
-            end
-            if sbo_to_little_hit > 0 and sbo_to_big_hit is 0 then
+            set sbo_to_maps to files_read("/proc/self/maps")
+        catch sbo_to_maps_problem
+            set sbo_to_maps_problem to nothing
+        end
+        if is_text(sbo_to_maps) then
+            set sbo_to_maps to lowercase(sbo_to_maps)
+            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
                 give back yes
             end
-            if sbo_to_big_hit > 0 and sbo_to_little_hit is 0 then
+            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
                 give back no
             end
-            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") then
+        end
+        set sbo_to_cpu to nothing
+        try
+            set sbo_to_cpu to files_read("/proc/cpuinfo")
+        catch sbo_to_cpu_problem
+            set sbo_to_cpu_problem to nothing
+        end
+        if is_text(sbo_to_cpu) then
+            set sbo_to_cpu to lowercase(sbo_to_cpu)
+            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
                 give back yes
             end
-            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
         end
         give back nothing
     end
@@ -557,68 +449,32 @@ test "hardening: 32-bit unsigned writes reject short targets"
         catch sbo_to_problem
             set sbo_to_problem to nothing
         end
-        set sbo_to_little_hit to 0
-        set sbo_to_big_hit to 0
+        set sbo_to_maps to nothing
         try
-            for each sbo_to_path in [
-                "/lib64/ld-linux-x86-64.so.2",
-                "/lib/ld-linux-x86-64.so.2",
-                "/usr/lib64/ld-linux-x86-64.so.2",
-                "/usr/lib/ld-linux-x86-64.so.2",
-                "/lib/x86_64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-x86_64.so.1",
-                "/lib/ld-linux-aarch64.so.1",
-                "/lib/aarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64.so.1",
-                "/lib/ld-linux-armhf.so.3",
-                "/lib/ld-musl-armhf.so.1",
-                "/lib/ld-linux.so.2",
-                "/lib32/ld-linux.so.2",
-                "/lib/powerpc64le-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64le.so.1",
-                "/lib/riscv64-linux-gnu/libc.so.6",
-                "/lib/ld-linux-riscv64-lp64d.so.1",
-                "/lib/ld-musl-riscv64.so.1",
-                "/lib/loongarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mipsel.so.1",
-                "/lib/ld-musl-mips64el.so.1"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_little_hit to sbo_to_little_hit + 1
-                end
-            end
-            for each sbo_to_path in [
-                "/lib/ld-linux-aarch64_be.so.1",
-                "/lib/aarch64_be-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64_be.so.1",
-                "/lib/powerpc64-linux-gnu/libc.so.6",
-                "/lib/ppc64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64.so.1",
-                "/lib/sparc64-linux-gnu/libc.so.6",
-                "/lib/s390x-linux-gnu/libc.so.6",
-                "/lib/ld-musl-s390x.so.1",
-                "/lib/mips-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mips.so.1",
-                "/lib/sh4-linux-gnu/libc.so.6"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_big_hit to sbo_to_big_hit + 1
-                end
-            end
-            if sbo_to_little_hit > 0 and sbo_to_big_hit is 0 then
+            set sbo_to_maps to files_read("/proc/self/maps")
+        catch sbo_to_maps_problem
+            set sbo_to_maps_problem to nothing
+        end
+        if is_text(sbo_to_maps) then
+            set sbo_to_maps to lowercase(sbo_to_maps)
+            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
                 give back yes
             end
-            if sbo_to_big_hit > 0 and sbo_to_little_hit is 0 then
+            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
                 give back no
             end
-            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") then
+        end
+        set sbo_to_cpu to nothing
+        try
+            set sbo_to_cpu to files_read("/proc/cpuinfo")
+        catch sbo_to_cpu_problem
+            set sbo_to_cpu_problem to nothing
+        end
+        if is_text(sbo_to_cpu) then
+            set sbo_to_cpu to lowercase(sbo_to_cpu)
+            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
                 give back yes
             end
-            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
         end
         give back nothing
     end
@@ -702,68 +558,32 @@ test "hardening: signed 16-bit writes reject target overflow and native overflow
         catch sbo_to_problem
             set sbo_to_problem to nothing
         end
-        set sbo_to_little_hit to 0
-        set sbo_to_big_hit to 0
+        set sbo_to_maps to nothing
         try
-            for each sbo_to_path in [
-                "/lib64/ld-linux-x86-64.so.2",
-                "/lib/ld-linux-x86-64.so.2",
-                "/usr/lib64/ld-linux-x86-64.so.2",
-                "/usr/lib/ld-linux-x86-64.so.2",
-                "/lib/x86_64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-x86_64.so.1",
-                "/lib/ld-linux-aarch64.so.1",
-                "/lib/aarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64.so.1",
-                "/lib/ld-linux-armhf.so.3",
-                "/lib/ld-musl-armhf.so.1",
-                "/lib/ld-linux.so.2",
-                "/lib32/ld-linux.so.2",
-                "/lib/powerpc64le-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64le.so.1",
-                "/lib/riscv64-linux-gnu/libc.so.6",
-                "/lib/ld-linux-riscv64-lp64d.so.1",
-                "/lib/ld-musl-riscv64.so.1",
-                "/lib/loongarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mipsel.so.1",
-                "/lib/ld-musl-mips64el.so.1"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_little_hit to sbo_to_little_hit + 1
-                end
-            end
-            for each sbo_to_path in [
-                "/lib/ld-linux-aarch64_be.so.1",
-                "/lib/aarch64_be-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64_be.so.1",
-                "/lib/powerpc64-linux-gnu/libc.so.6",
-                "/lib/ppc64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64.so.1",
-                "/lib/sparc64-linux-gnu/libc.so.6",
-                "/lib/s390x-linux-gnu/libc.so.6",
-                "/lib/ld-musl-s390x.so.1",
-                "/lib/mips-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mips.so.1",
-                "/lib/sh4-linux-gnu/libc.so.6"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_big_hit to sbo_to_big_hit + 1
-                end
-            end
-            if sbo_to_little_hit > 0 and sbo_to_big_hit is 0 then
+            set sbo_to_maps to files_read("/proc/self/maps")
+        catch sbo_to_maps_problem
+            set sbo_to_maps_problem to nothing
+        end
+        if is_text(sbo_to_maps) then
+            set sbo_to_maps to lowercase(sbo_to_maps)
+            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
                 give back yes
             end
-            if sbo_to_big_hit > 0 and sbo_to_little_hit is 0 then
+            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
                 give back no
             end
-            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") then
+        end
+        set sbo_to_cpu to nothing
+        try
+            set sbo_to_cpu to files_read("/proc/cpuinfo")
+        catch sbo_to_cpu_problem
+            set sbo_to_cpu_problem to nothing
+        end
+        if is_text(sbo_to_cpu) then
+            set sbo_to_cpu to lowercase(sbo_to_cpu)
+            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
                 give back yes
             end
-            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
         end
         give back nothing
     end
@@ -816,68 +636,32 @@ test "hardening: signed 32-bit writes reject overflow and target overflow"
         catch sbo_to_problem
             set sbo_to_problem to nothing
         end
-        set sbo_to_little_hit to 0
-        set sbo_to_big_hit to 0
+        set sbo_to_maps to nothing
         try
-            for each sbo_to_path in [
-                "/lib64/ld-linux-x86-64.so.2",
-                "/lib/ld-linux-x86-64.so.2",
-                "/usr/lib64/ld-linux-x86-64.so.2",
-                "/usr/lib/ld-linux-x86-64.so.2",
-                "/lib/x86_64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-x86_64.so.1",
-                "/lib/ld-linux-aarch64.so.1",
-                "/lib/aarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64.so.1",
-                "/lib/ld-linux-armhf.so.3",
-                "/lib/ld-musl-armhf.so.1",
-                "/lib/ld-linux.so.2",
-                "/lib32/ld-linux.so.2",
-                "/lib/powerpc64le-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64le.so.1",
-                "/lib/riscv64-linux-gnu/libc.so.6",
-                "/lib/ld-linux-riscv64-lp64d.so.1",
-                "/lib/ld-musl-riscv64.so.1",
-                "/lib/loongarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mipsel.so.1",
-                "/lib/ld-musl-mips64el.so.1"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_little_hit to sbo_to_little_hit + 1
-                end
-            end
-            for each sbo_to_path in [
-                "/lib/ld-linux-aarch64_be.so.1",
-                "/lib/aarch64_be-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64_be.so.1",
-                "/lib/powerpc64-linux-gnu/libc.so.6",
-                "/lib/ppc64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64.so.1",
-                "/lib/sparc64-linux-gnu/libc.so.6",
-                "/lib/s390x-linux-gnu/libc.so.6",
-                "/lib/ld-musl-s390x.so.1",
-                "/lib/mips-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mips.so.1",
-                "/lib/sh4-linux-gnu/libc.so.6"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_big_hit to sbo_to_big_hit + 1
-                end
-            end
-            if sbo_to_little_hit > 0 and sbo_to_big_hit is 0 then
+            set sbo_to_maps to files_read("/proc/self/maps")
+        catch sbo_to_maps_problem
+            set sbo_to_maps_problem to nothing
+        end
+        if is_text(sbo_to_maps) then
+            set sbo_to_maps to lowercase(sbo_to_maps)
+            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
                 give back yes
             end
-            if sbo_to_big_hit > 0 and sbo_to_little_hit is 0 then
+            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
                 give back no
             end
-            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") then
+        end
+        set sbo_to_cpu to nothing
+        try
+            set sbo_to_cpu to files_read("/proc/cpuinfo")
+        catch sbo_to_cpu_problem
+            set sbo_to_cpu_problem to nothing
+        end
+        if is_text(sbo_to_cpu) then
+            set sbo_to_cpu to lowercase(sbo_to_cpu)
+            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
                 give back yes
             end
-            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
         end
         give back nothing
     end
@@ -990,68 +774,32 @@ test "hardening: native order queries match independent host oracle"
         catch sbo_to_problem
             set sbo_to_problem to nothing
         end
-        set sbo_to_little_hit to 0
-        set sbo_to_big_hit to 0
+        set sbo_to_maps to nothing
         try
-            for each sbo_to_path in [
-                "/lib64/ld-linux-x86-64.so.2",
-                "/lib/ld-linux-x86-64.so.2",
-                "/usr/lib64/ld-linux-x86-64.so.2",
-                "/usr/lib/ld-linux-x86-64.so.2",
-                "/lib/x86_64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-x86_64.so.1",
-                "/lib/ld-linux-aarch64.so.1",
-                "/lib/aarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64.so.1",
-                "/lib/ld-linux-armhf.so.3",
-                "/lib/ld-musl-armhf.so.1",
-                "/lib/ld-linux.so.2",
-                "/lib32/ld-linux.so.2",
-                "/lib/powerpc64le-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64le.so.1",
-                "/lib/riscv64-linux-gnu/libc.so.6",
-                "/lib/ld-linux-riscv64-lp64d.so.1",
-                "/lib/ld-musl-riscv64.so.1",
-                "/lib/loongarch64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mipsel.so.1",
-                "/lib/ld-musl-mips64el.so.1"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_little_hit to sbo_to_little_hit + 1
-                end
-            end
-            for each sbo_to_path in [
-                "/lib/ld-linux-aarch64_be.so.1",
-                "/lib/aarch64_be-linux-gnu/libc.so.6",
-                "/lib/ld-musl-aarch64_be.so.1",
-                "/lib/powerpc64-linux-gnu/libc.so.6",
-                "/lib/ppc64-linux-gnu/libc.so.6",
-                "/lib/ld-musl-ppc64.so.1",
-                "/lib/sparc64-linux-gnu/libc.so.6",
-                "/lib/s390x-linux-gnu/libc.so.6",
-                "/lib/ld-musl-s390x.so.1",
-                "/lib/mips-linux-gnu/libc.so.6",
-                "/lib/ld-musl-mips.so.1",
-                "/lib/sh4-linux-gnu/libc.so.6"
-            ]
-                if files_exists(sbo_to_path) then
-                    set sbo_to_big_hit to sbo_to_big_hit + 1
-                end
-            end
-            if sbo_to_little_hit > 0 and sbo_to_big_hit is 0 then
+            set sbo_to_maps to files_read("/proc/self/maps")
+        catch sbo_to_maps_problem
+            set sbo_to_maps_problem to nothing
+        end
+        if is_text(sbo_to_maps) then
+            set sbo_to_maps to lowercase(sbo_to_maps)
+            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
                 give back yes
             end
-            if sbo_to_big_hit > 0 and sbo_to_little_hit is 0 then
+            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
                 give back no
             end
-            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") then
+        end
+        set sbo_to_cpu to nothing
+        try
+            set sbo_to_cpu to files_read("/proc/cpuinfo")
+        catch sbo_to_cpu_problem
+            set sbo_to_cpu_problem to nothing
+        end
+        if is_text(sbo_to_cpu) then
+            set sbo_to_cpu to lowercase(sbo_to_cpu)
+            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
                 give back yes
             end
-            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
         end
         give back nothing
     end
