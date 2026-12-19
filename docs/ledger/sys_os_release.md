@@ -99,3 +99,20 @@ provided everything needed for the pure implementation.
 - Removed the stray package-root benchmark script and tightened `parse_file`
   size/re-resolution checks; the runtime exposes no stat or nonblocking file
   reader, so FIFO/pre-read size limits remain bounded by the runtime primitive.
+
+## Edge-case hardening slice (pkg-sys-249)
+
+- Bounded `line_number` to `1..2147483647` and rejected non-finite/large float
+  values at every public/private entry; added boundary tests.
+- Replaced the 31-pass control pre-scan with a single-pass native control scan
+  and kept per-line reporting for controls while preserving step budget on
+  large valid inputs.
+- Made byte/character index domains explicit in line parsing; delimiter and
+  slice operations use character indices consistently, while byte helpers own
+  their own byte-index conversions.
+- Duplicate-key merging now processes entries in `MAX_KEYS` windows, bounding
+  per-entry record allocation to `O(MAX_KEYS)`; added a direct 1,000,200-entry
+  duplicate-path test and an over-`MAX_KEYS` duplicate rejection test.
+- Hardened `parse_file` with a pre-read canonical re-resolution check, added
+  symlink fixture coverage (valid symlink, broken symlink), explicit fixture
+  resolution failures, and device/proc-fd rejection tests.

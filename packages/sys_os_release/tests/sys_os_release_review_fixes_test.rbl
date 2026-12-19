@@ -359,7 +359,7 @@ test "review: line_number must be a positive integer on every entry"
         end
         give back ""
     end
-    set osr_bad_numbers to ["2", 1.5, 0, -1, [2], yes]
+    set osr_bad_numbers to ["2", 1.5, 0, -1, [2], yes, 2147483648, 1.0e20]
     for each osr_bad in osr_bad_numbers
         set osr_line_msg to osr_call_error("ID=ok", osr_bad)
         expect contains(osr_line_msg, "sys_os_release:") to be yes
@@ -433,4 +433,48 @@ test "review: multibyte trimming and large control-character content"
     end
     expect contains(osr_large_parse_msg, "line 2") to be yes
     expect contains(osr_large_parse_msg, "control characters") to be yes
+end
+
+test "review: bounded line_number accepts maximum integer and rejects overflow floats"
+    import sys_os_release as O
+    expect O.parse_line("ID=ok", 2147483647) to be {key: "ID", value: "ok"}
+    to osr_line_error(value, line_number)
+        try
+            O.parse_line(value, line_number)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set osr_huge_msg to osr_line_error("ID=ok", 9007199254740992)
+    expect contains(osr_huge_msg, "line_number must be a positive integer") to be yes
+    set osr_float_msg to osr_line_error("ID=ok", 9007199254740993.0)
+    expect contains(osr_float_msg, "line_number must be a positive integer") to be yes
+end
+
+test "review: rare control byte in large content reports exact line once"
+    import sys_os_release as O
+    to osr_parse_error(value)
+        try
+            O.parse_os_release(value)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    to osr_repeat(character, count)
+        set osr_rp_piece to character
+        while length(osr_rp_piece) < count
+            set osr_rp_piece to osr_rp_piece + osr_rp_piece
+        end
+        give back text.slice(osr_rp_piece, 0, count)
+    end
+    set osr_esc to bytes.text([27])
+    set osr_big_line to "#" + osr_repeat("a", 262144)
+    set osr_bad_content to "ID=ok\n" + osr_big_line + "\nNAME=bad" + osr_esc + "tail\n"
+    set osr_msg to osr_parse_error(osr_bad_content)
+    expect contains(osr_msg, "sys_os_release:") to be yes
+    expect contains(osr_msg, "line 3") to be yes
+    expect contains(osr_msg, "control characters") to be yes
+    expect O.parse_os_release("ID=ok\n" + osr_big_line + "\nNAME=ok\n") is not nothing to be yes
 end

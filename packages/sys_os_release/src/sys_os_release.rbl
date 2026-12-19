@@ -32,9 +32,12 @@ module sys_os_release
     constant MAX_KEYS to 100000
     constant MAX_ENTRIES to 1000000
     constant MAX_PATH_BYTES to 4096
-    // C0 controls except horizontal tab (9), plus DEL (127). Deterministic
-    // text scans avoid regex semantics and per-byte interpreter loop cost.
-    constant CONTROL_TEXTS to [bytes.text([0]), bytes.text([1]), bytes.text([2]), bytes.text([3]), bytes.text([4]), bytes.text([5]), bytes.text([6]), bytes.text([7]), bytes.text([8]), bytes.text([11]), bytes.text([12]), bytes.text([13]), bytes.text([14]), bytes.text([15]), bytes.text([16]), bytes.text([17]), bytes.text([18]), bytes.text([19]), bytes.text([20]), bytes.text([21]), bytes.text([22]), bytes.text([23]), bytes.text([24]), bytes.text([25]), bytes.text([26]), bytes.text([27]), bytes.text([28]), bytes.text([29]), bytes.text([30]), bytes.text([31]), bytes.text([127])]
+    constant MAX_LINE_NUMBER to 2147483647
+    // Single-pass native control-byte class: C0 controls except horizontal tab
+    // (9), plus DEL (127). Scanning the whole content once as text keeps large
+    // inputs within the interpreter loop/step budget while rejecting controls
+    // with exact one-based line numbers during line parsing.
+    constant CONTROL_PATTERN to "[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]"
     // Reject exact names that would shadow methods or internals of the
     // runtime record/namedtuple implementation. Uppercase spec-style keys are
     // unaffected, as are ordinary underscore-prefixed identifiers such as _A1.
@@ -70,7 +73,16 @@ module sys_os_release
             _osr_fail("line_number must be a positive integer")
             give back nothing
         end
-        if line_number < 1 or line_number % 1 is not 0 then
+        if line_number < 1 or line_number > MAX_LINE_NUMBER then
+            _osr_fail("line_number must be a positive integer")
+            give back nothing
+        end
+        if line_number % 1 is not 0 then
+            _osr_fail("line_number must be a positive integer")
+            give back nothing
+        end
+        // Reject non-finite values defensively (NaN fails its own equality).
+        if line_number is not line_number then
             _osr_fail("line_number must be a positive integer")
             give back nothing
         end
@@ -142,18 +154,22 @@ module sys_os_release
         give back no
     end
 
-    // C0 control characters other than horizontal tab (9) plus DEL (127).
-    // Deterministic builtin-index scans over each forbidden character: no
-    // regex semantics, no byte-conversion dependency and no per-byte loop
-    // budget overrun for multi-megabyte inputs. Non-text fails closed.
+    // Single-pass control scan over the complete UTF-8 value. Non-text fails
+    // closed. Callers use this once per line/value rather than a 31-character
+    // multi-pass pre-scan, so a rare control byte cannot force repeated full
+    // scans of an 8 MiB input.
     to _osr_has_control_byte(value)
         if not is_text(value) then
             give back yes
         end
-        for each osr_hcc_char in CONTROL_TEXTS
-            if text.index_of(value, osr_hcc_char) is not nothing then
-                give back yes
-            end
+        set osr_hcc_match to no
+        try
+            set osr_hcc_match to regex_is_match(value, CONTROL_PATTERN)
+        catch problem
+            give back yes
+        end
+        if osr_hcc_match then
+            give back yes
         end
         give back no
     end
@@ -477,6 +493,9 @@ module sys_os_release
         give back _osr_parse_line_checked(line, osr_pl_line_number, check_controls)
     end
 
+    // Byte-index domain: every slice/index operation in this helper is on the
+    // UTF-8 byte list converted once up front, so a multibyte value can never
+    // drift between Redblue character indices and UTF-8 byte offsets.
     to _osr_parse_line_checked(line, line_number, check_controls)
         set osr_pl_line to _osr_require_text(line, "line")
         if not is_text(osr_pl_line) then
@@ -509,14 +528,14 @@ module sys_os_release
         if osr_pl_bytes is nothing then
             give back nothing
         end
-        if length(osr_pl_bytes) > MAX_LINE_BYTES then
+        set osr_pl_byte_total to length(osr_pl_bytes)
+        if osr_pl_byte_total > MAX_LINE_BYTES then
             _osr_fail_line("line must be at most " + to_text(MAX_LINE_BYTES) + " bytes", line_number)
             give back nothing
         end
-        // Blank/comment classification uses only ASCII horizontal whitespace,
-        // matching the assignment grammar rather than Unicode text.trim.
+        // Blank/comment classification and delimiter lookup use byte offsets
+        // only, matching the assignment grammar's ASCII horizontal whitespace.
         set osr_pl_first to 0
-        set osr_pl_byte_total to length(osr_pl_bytes)
         set osr_pl_scanning to yes
         while osr_pl_scanning
             if osr_pl_first >= osr_pl_byte_total then
@@ -533,6 +552,12 @@ module sys_os_release
         if osr_pl_bytes[osr_pl_first] is 35 then
             give back nothing
         end
+        // Character-index domain for text operations in this helper. The
+        // delimiter search and both slices use text.index_of/text.slice
+        // character offsets consistently; only the extracted key and raw value
+        // are handed to helpers that own a byte-index domain after text-to-byte
+        // conversion. Keys are validated as ASCII identifiers, so any accepted
+        // key has identical character and UTF-8 byte bounds.
         set osr_pl_equals to text.index_of(osr_pl_line, "=")
         if osr_pl_equals is nothing then
             _osr_fail_line("expected KEY=VALUE assignment", line_number)
@@ -585,6 +610,73 @@ module sys_os_release
         give back osr_br_record
     end
 
+    // Group records already sorted by key into one record per key carrying the
+    // first occurrence's line/index and the last occurrence's value/index.
+    to _osr_group_merged_records(osr_gmr_records)
+        set osr_gmr_total to length(osr_gmr_records)
+        set osr_gmr_out to []
+        set osr_gmr_index to 0
+        while osr_gmr_index < osr_gmr_total
+            set osr_gmr_first to osr_gmr_records[osr_gmr_index]
+            set osr_gmr_last to osr_gmr_first
+            set osr_gmr_next to osr_gmr_index + 1
+            set osr_gmr_grouping to yes
+            while osr_gmr_next < osr_gmr_total and osr_gmr_grouping
+                set osr_gmr_candidate to osr_gmr_records[osr_gmr_next]
+                if osr_gmr_candidate.key is not osr_gmr_first.key then
+                    set osr_gmr_grouping to no
+                else
+                    if osr_gmr_candidate.index < osr_gmr_first.index then
+                        set osr_gmr_first to osr_gmr_candidate
+                    end
+                    if osr_gmr_candidate.last_index > osr_gmr_last.last_index then
+                        set osr_gmr_last to osr_gmr_candidate
+                    end
+                    set osr_gmr_next to osr_gmr_next + 1
+                end
+            end
+            append("osr_gmr_out", {key: osr_gmr_first.key, value: osr_gmr_last.value, line: osr_gmr_first.line, index: osr_gmr_first.index, last_index: osr_gmr_last.last_index})
+            set osr_gmr_index to osr_gmr_next
+        end
+        give back osr_gmr_out
+    end
+
+    // Merge duplicate entries in MAX_KEYS-sized windows. Memory is bounded by
+    // O(MAX_KEYS) records even for MAX_ENTRIES duplicate lines.
+    to _osr_merge_duplicate_records(osr_mdr_keys, osr_mdr_values, osr_mdr_lines)
+        set osr_mdr_total to length(osr_mdr_keys)
+        if osr_mdr_total is not length(osr_mdr_values) or osr_mdr_total is not length(osr_mdr_lines) then
+            _osr_fail("record construction failed")
+            give back nothing
+        end
+        set osr_mdr_start to 0
+        set osr_mdr_accumulated to []
+        while osr_mdr_start < osr_mdr_total
+            set osr_mdr_stop to osr_mdr_start + MAX_KEYS
+            if osr_mdr_stop > osr_mdr_total then
+                set osr_mdr_stop to osr_mdr_total
+            end
+            set osr_mdr_records to []
+            set osr_mdr_index to osr_mdr_start
+            while osr_mdr_index < osr_mdr_stop
+                append("osr_mdr_records", {key: osr_mdr_keys[osr_mdr_index], value: osr_mdr_values[osr_mdr_index], line: osr_mdr_lines[osr_mdr_index], index: osr_mdr_index, last_index: osr_mdr_index})
+                set osr_mdr_index to osr_mdr_index + 1
+            end
+            for each osr_mdr_old in osr_mdr_accumulated
+                append("osr_mdr_records", osr_mdr_old)
+            end
+            set osr_mdr_records to sort(osr_mdr_records, "key")
+            set osr_mdr_accumulated to _osr_group_merged_records(osr_mdr_records)
+            if length(osr_mdr_accumulated) > MAX_KEYS then
+                set osr_mdr_ordered to sort(osr_mdr_accumulated, "index")
+                _osr_fail_line("too many keys (maximum " + to_text(MAX_KEYS) + ")", osr_mdr_ordered[MAX_KEYS].line)
+                give back nothing
+            end
+            set osr_mdr_start to osr_mdr_stop
+        end
+        give back osr_mdr_accumulated
+    end
+
     to parse_os_release(content)
         set osr_pr_content to _osr_require_text(content, "content")
         if not is_text(osr_pr_content) then
@@ -595,9 +687,11 @@ module sys_os_release
         end
         // Strip a UTF-8 BOM only at content offset 0.
         set osr_pr_content to _osr_strip_bom(osr_pr_content)
-        // Deterministic whole-content control scan (no regex gate): when any
-        // forbidden character exists, per-line validation produces accurate
-        // line numbers. When none exists, no line/value can contain one.
+        // Single-pass whole-content gate: when no forbidden control exists,
+        // skip per-line control scans entirely (preserving step budget for
+        // large valid inputs). When one exists, per-line validation reports the
+        // accurate one-based line number. NUL is always detected per line with
+        // its dedicated message.
         set osr_pr_strict to no
         if _osr_has_control_byte(osr_pr_content) then
             set osr_pr_strict to yes
@@ -683,38 +777,15 @@ module sys_os_release
             end
             give back _osr_build_record(osr_pr_unique_keys, osr_pr_out_values)
         end
-        set osr_pr_records to []
-        set osr_pr_index to 0
-        while osr_pr_index < length(osr_pr_keys)
-            append("osr_pr_records", {key: osr_pr_keys[osr_pr_index], value: osr_pr_values[osr_pr_index], line: osr_pr_entry_lines[osr_pr_index], index: osr_pr_index})
-            set osr_pr_index to osr_pr_index + 1
+        // Duplicate keys with more than 256 distinct names use bounded
+        // chunked sorting. Each chunk and the running merge hold at most
+        // O(MAX_KEYS) records, so a 1,000,000-entry input cannot allocate a
+        // million per-entry record objects before the MAX_KEYS check.
+        set osr_pr_merged to _osr_merge_duplicate_records(osr_pr_keys, osr_pr_values, osr_pr_entry_lines)
+        if osr_pr_merged is nothing then
+            give back nothing
         end
-        set osr_pr_records to sort(osr_pr_records, "key")
-        set osr_pr_unique_records to []
-        set osr_pr_index to 0
-        while osr_pr_index < length(osr_pr_records)
-            set osr_pr_first to osr_pr_records[osr_pr_index]
-            set osr_pr_last to osr_pr_first
-            set osr_pr_next to osr_pr_index + 1
-            set osr_pr_grouping to yes
-            while osr_pr_next < length(osr_pr_records) and osr_pr_grouping
-                set osr_pr_candidate to osr_pr_records[osr_pr_next]
-                if osr_pr_candidate.key is not osr_pr_first.key then
-                    set osr_pr_grouping to no
-                else
-                    if osr_pr_candidate.index > osr_pr_last.index then
-                        set osr_pr_last to osr_pr_candidate
-                    end
-                    if osr_pr_candidate.index < osr_pr_first.index then
-                        set osr_pr_first to osr_pr_candidate
-                    end
-                    set osr_pr_next to osr_pr_next + 1
-                end
-            end
-            append("osr_pr_unique_records", {key: osr_pr_first.key, value: osr_pr_last.value, line: osr_pr_first.line, index: osr_pr_first.index})
-            set osr_pr_index to osr_pr_next
-        end
-        set osr_pr_unique_records to sort(osr_pr_unique_records, "index")
+        set osr_pr_unique_records to sort(osr_pr_merged, "index")
         if length(osr_pr_unique_records) > MAX_KEYS then
             _osr_fail_line("too many keys (maximum " + to_text(MAX_KEYS) + ")", osr_pr_unique_records[MAX_KEYS].line)
             give back nothing
@@ -817,6 +888,22 @@ module sys_os_release
         end
         if osr_pf_is_dir then
             _osr_fail("cannot read file: path is a directory")
+            give back nothing
+        end
+        // Re-resolve immediately before reading the canonical path. Reading the
+        // canonical target (not the caller's possibly-symlinked spelling)
+        // prevents a symlink swap on the original path from changing what is
+        // read; the post-read re-resolution below detects canonical target
+        // swaps. The Redblue runtime exposes no stat/nonblocking open primitive,
+        // so FIFO/device blocking and pre-read size cannot be probed before
+        // files_read returns; /proc /sys /dev and directory paths are rejected
+        // before the read and oversized results are rejected immediately after.
+        set osr_pf_pre_read to _osr_resolve_file_path(osr_pf_resolved)
+        if not is_text(osr_pf_pre_read) then
+            give back nothing
+        end
+        if osr_pf_pre_read is not osr_pf_resolved then
+            _osr_fail("cannot read file: path changed during read")
             give back nothing
         end
         set osr_pf_content to ""

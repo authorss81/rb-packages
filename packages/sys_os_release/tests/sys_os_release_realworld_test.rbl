@@ -10,7 +10,7 @@ test "os-release parses a real Ubuntu image file fixture"
         end
     end
     if osr_fixture is nothing then
-        set osr_fixture to osr_candidates[0]
+        assert(no, "sys_os_release: real-world fixture ubuntu_22_04_os-release not found")
     end
     set osr_parsed to O.parse_file(osr_fixture)
     expect O.get_value(osr_parsed, "NAME") to be "Ubuntu"
@@ -117,4 +117,36 @@ test "os-release parse_file reports unreadable paths without crashing"
     set osr_missing to osr_error_text("/tmp/sys_os_release_missing_249_does_not_exist")
     expect contains(osr_missing, "sys_os_release:") to be yes
     expect contains(osr_missing, "cannot read file") to be yes
+end
+
+test "os-release real-world symlink fixtures and device paths are safe"
+    import sys_os_release as O
+    to osr_file_error(path)
+        try
+            O.parse_file(path)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set osr_link to "tests/fixtures/os_release_link"
+    if not files_exists(osr_link) then
+        set osr_link to "packages/sys_os_release/tests/fixtures/os_release_link"
+    end
+    expect files_exists(osr_link) to be yes
+    set osr_linked to O.parse_file(osr_link)
+    expect O.get_value(osr_linked, "NAME") to be "Ubuntu"
+    expect O.get_value(osr_linked, "VERSION_ID") to be "22.04"
+    set osr_broken to "tests/fixtures/os_release_broken_link"
+    if not files_exists(osr_broken) then
+        set osr_broken to "packages/sys_os_release/tests/fixtures/os_release_broken_link"
+    end
+    set osr_broken_error to osr_file_error(osr_broken)
+    expect contains(osr_broken_error, "sys_os_release:") to be yes
+    expect contains(osr_broken_error, "cannot read file") to be yes
+    expect contains(osr_broken_error, "os_release_broken_link") to be no
+    set osr_zero_error to osr_file_error("/dev/zero")
+    expect contains(osr_zero_error, "not an allowed regular file location") to be yes
+    set osr_fd_error to osr_file_error("/proc/self/fd/0")
+    expect contains(osr_fd_error, "not an allowed regular file location") to be yes
 end

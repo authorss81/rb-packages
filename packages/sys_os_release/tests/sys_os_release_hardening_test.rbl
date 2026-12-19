@@ -154,3 +154,58 @@ test "os-release hardening rejects oversized parse_file content"
         end
     end
 end
+
+test "hardening: million-entry duplicate path stays bounded at MAX_KEYS"
+    import sys_os_release as O
+    set osr_key_items to []
+    set osr_val_items to []
+    set osr_i to 0
+    while osr_i < 300
+        append("osr_key_items", "K" + to_text(osr_i))
+        append("osr_val_items", "v" + to_text(osr_i))
+        set osr_i to osr_i + 1
+    end
+    set osr_key_block to join(osr_key_items, ",")
+    set osr_val_block to join(osr_val_items, ",")
+    set osr_key_blocks to []
+    set osr_val_blocks to []
+    set osr_i to 0
+    while osr_i < 3334
+        append("osr_key_blocks", osr_key_block)
+        append("osr_val_blocks", osr_val_block)
+        set osr_i to osr_i + 1
+    end
+    set osr_keys to text.split(join(osr_key_blocks, ","), ",")
+    set osr_vals to text.split(join(osr_val_blocks, ","), ",")
+    expect length(osr_keys) to be 1000200
+    set osr_merged to O._osr_merge_duplicate_records(osr_keys, osr_vals, osr_keys)
+    expect length(osr_merged) to be 300
+    set osr_ordered to sort(osr_merged, "index")
+    expect osr_ordered[0].key to be "K0"
+    expect osr_ordered[0].value to be "v0"
+    expect osr_ordered[299].key to be "K299"
+    expect osr_ordered[299].value to be "v299"
+end
+
+test "hardening: over-MAX_KEYS duplicate path rejects before unbounded allocation"
+    import sys_os_release as O
+    to osr_parse_error(value)
+        try
+            O.parse_os_release(value)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set osr_key_items to []
+    set osr_i to 0
+    while osr_i < 100001
+        append("osr_key_items", "K" + to_text(osr_i) + "=v")
+        set osr_i to osr_i + 1
+    end
+    append("osr_key_items", "K0=dup")
+    set osr_msg to osr_parse_error(join(osr_key_items, "\n"))
+    expect contains(osr_msg, "too many keys") to be yes
+    expect contains(osr_msg, "maximum 100000") to be yes
+    expect contains(osr_msg, "line 100001") to be yes
+end
