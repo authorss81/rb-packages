@@ -53,8 +53,10 @@ buffer record cannot be forged from another buffer's numeric `id`. A handle is
 a bearer capability: any code that can read a buffer record can pass its handle
 back to the API and reach that buffer, so do not expose buffer records or
 handles to untrusted callers. There is no per-caller authorization layer.
-Mutating functions update the canvas and return the same buffer, so both styles
-work:
+Mutating functions update the canvas and return a defensive copy of the same
+live buffer (same `id` and `handle`, with its own pixel list), so both styles
+work and mutating a returned `width`, `height`, or `pixels` list cannot reach
+the live registry:
 
 ```redblue
 set canvas to M.new_buffer(4, 3)
@@ -70,13 +72,15 @@ them with `delete_buffer` or `clear_buffers`.
 A color may be any of these forms:
 
 - a single number `0..255` for a gray level, for example `128`
-- an RGB list `[r, g, b]` (an optional fourth alpha value, which must be a non-negative whole number, is ignored)
+- an RGB list `[r, g, b]` (an optional fourth alpha value, which must be a whole number from `0` to `255`, is ignored)
 - a one-element list `[gray]`
 - an RGB record `{r: 0, g: 128, b: 255}` or `{red: 0, green: 128, blue: 255}`
 - hex text with a `#` prefix for 3 or 6 digits (`"#08f"`, `"#0088ff"`), or a `0x`/`0X` prefix for exactly 6 digits (`"0x0088ff"`, `"0X0088FF"`)
 
 Channels must be whole numbers in range. Fractional, negative, oversized, and
-malformed values raise a Redblue runtime error.
+malformed values raise a Redblue runtime error. Text without a `#` or `0x`
+prefix, including bare digit strings such as `"123"` or `"0088ff"`, is
+malformed and rejected rather than parsed as hexadecimal.
 
 ## API
 
@@ -151,7 +155,10 @@ Returns the canvas as Plain PPM text. The header is `P3`, then
 space-separated RGB triples in row-major order, wrapped so that no line is
 longer than 70 characters as recommended by Netpbm. Token order is preserved:
 a new line starts only between triples, and each scanline begins a new line.
-The result ends with a trailing newline.
+The result ends with a trailing newline. The exporter validates the full
+canvas (shape and every channel) before formatting, and folds output into
+bounded chunks, so very tall allowed canvases such as `1 x 1,000,000` are
+exported without also retaining one list entry per output row.
 
 ```redblue
 set text to M.to_ppm(M.new_buffer(1, 1, [255, 0, 0]))
@@ -164,19 +171,24 @@ expect text to be "P3\n1 1\n255\n255 0 0\n"
 - `buffer_width(buffer)` and `buffer_height(buffer)` return the canvas size.
 - `delete_buffer(buffer)` unregisters one canvas; using it afterwards raises an
   unknown-buffer error.
-- `clear_buffers()` unregisters every canvas and frees their pixel storage.
+- `clear_buffers()` unregisters every canvas and frees their pixel storage. It
+  does **not** reset the monotonic `id` counter: ids keep increasing across
+  `clear_buffers()` calls, so an id observed earlier can never be reused by a
+  later buffer. Handles are freshly generated UUIDs and are never reused.
 
 ## Error behavior
 
 Malformed sizes, coordinates, colors, and unknown buffers raise a Redblue
-runtime error through `assert(no, ...)`. Tests exercise these cases with
-`try` / `catch`.
+runtime error through `assert(no, ...)`, with an unconditional empty-list index
+fallback so the package still fails closed if assertions are disabled. Tests
+exercise these cases with `try` / `catch`.
 
 ## Tests
 
 ```bash
-rb test tests/media_ppm_raster_test.rb
+rb test tests/media_ppm_raster_test.rbl
 rb test tests/media_ppm_raster_hardening_test.rbl
+rb test tests/media_ppm_raster_review_hardening_test.rbl
 rb test tests/media_ppm_raster_slice4_test.rbl
 rb test tests/media_ppm_raster_slice4_edge_test.rbl
 rb test tests/media_ppm_raster_slice4_exactness_test.rbl

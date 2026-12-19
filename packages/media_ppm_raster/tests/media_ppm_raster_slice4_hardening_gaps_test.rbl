@@ -38,7 +38,7 @@ end
 test "hardening gaps: set_pixel accepts trimmed mixed-case short hex and rejects a five-channel list atomically"
     import media_ppm_raster to M
     set canvas to M.new_buffer(1, 1, [1, 2, 3])
-    M.set_pixel(canvas, 0, 0, "  0Xf0A  ")
+    M.set_pixel(canvas, 0, 0, "  #f0A  ")
     set pixel to M.get_pixel(canvas, 0, 0)
     expect pixel.r to be 255
     expect pixel.g to be 0

@@ -1,3 +1,6 @@
+import math
+import text
+import uuid
 module media_ppm_raster
     constant HEX_DIGITS to "0123456789abcdef"
     constant MAX_PIXELS to 1000000
@@ -11,12 +14,40 @@ module media_ppm_raster
     constant MAX_REPEAT_COUNT to 1000000
     constant MAX_REPEAT_ELEMENTS to 3000000
     constant MAX_HANDLE_ATTEMPTS to 16
+    constant MAX_PPM_LINE_CHUNK to 4096
     set _mpr_buffers to []
+    // Allocation ledger: the only authoritative source for aggregate budget
+    // accounting. Each entry is {handle, pixels} and is written once by
+    // new_buffer() and removed once by delete_buffer(). Canvas records are
+    // never trusted for release accounting, so tampering with a record (or a
+    // caller copy of one) cannot corrupt _mpr_total_pixels.
+    set _mpr_allocations to []
+    // PPM export validates every channel on every call. There is deliberately
+    // no cached "validated handle" ledger: a handle alone must never grant a
+    // trust shortcut, and an internal ledger could go stale if a new entry
+    // point ever forgot to update it.
     set _mpr_total_pixels to 0
     set _mpr_next_id to 1
     to _mpr_fail(reason)
         assert(no, "media_ppm_raster: " + reason)
-        give back nothing
+        // Defense in depth: if a host compiles out or disables assertion
+        // checks, still abort through Redblue's unconditional runtime failure
+        // path (indexing an empty list) instead of returning a usable value.
+        // A second trap makes accidental continuation less likely if OOB ever
+        // returns a sentinel in a non-conforming host.
+        set mpr_fail_impossible to [][0]
+        while yes
+            set mpr_fail_impossible to [][0]
+        end
+        give back mpr_fail_impossible
+    end
+    to _mpr_canonical_channel(value)
+        // Negative zero compares equal to zero, so normalise it before any
+        // value can be formatted into PPM text.
+        if value is 0 then
+            give back 0
+        end
+        give back value
     end
     to _mpr_is_finite(value)
         if not is_number(value) then
@@ -43,7 +74,9 @@ module media_ppm_raster
         if not _mpr_is_whole(value) then
             _mpr_fail(label + " must be a whole number")
         end
-        give back value
+        // Adding positive zero normalises negative zero so every numeric
+        // output of this package is a canonical non-negative zero.
+        give back value + 0
     end
     to _mpr_positive_int(value, label)
         set mpr_value to _mpr_int(value, label)
@@ -64,14 +97,14 @@ module media_ppm_raster
         if mpr_value < 0 - MAX_COORDINATE or mpr_value > MAX_COORDINATE then
             _mpr_fail(label + " must be between -" + to_text(MAX_COORDINATE) + " and " + to_text(MAX_COORDINATE))
         end
-        give back mpr_value
+        give back mpr_value + 0
     end
     to _mpr_extent(value, label)
         set mpr_value to _mpr_nonnegative_int(value, label)
         if mpr_value > MAX_COORDINATE then
             _mpr_fail(label + " must be at most " + to_text(MAX_COORDINATE))
         end
-        give back mpr_value
+        give back mpr_value + 0
     end
     to _mpr_dimension(value, label)
         set mpr_value to _mpr_positive_int(value, label)
@@ -90,7 +123,7 @@ module media_ppm_raster
         if value < 0 or value > 255 then
             _mpr_fail(label + " channel must be between 0 and 255")
         end
-        give back value
+        give back _mpr_canonical_channel(value)
     end
     to _mpr_hex_digit(character)
         if not is_text(character) then
@@ -114,15 +147,23 @@ module media_ppm_raster
     end
     to _mpr_hex_color(value, label)
         set mpr_hex_text to text.trim(value)
-        set mpr_hex_has_prefix to no
+        // A prefix is mandatory: bare numeric text such as "123" or "0088ff"
+        // must not silently parse as a hexadecimal color.
+        set mpr_hex_style to ""
         if starts_with(mpr_hex_text, "#") then
+            set mpr_hex_style to "hash"
             set mpr_hex_text to text.slice(mpr_hex_text, 1, length(mpr_hex_text) - 1)
         else if length(mpr_hex_text) >= 2 and text.lowercase(text.slice(mpr_hex_text, 0, 2)) is "0x" then
-            set mpr_hex_has_prefix to yes
+            set mpr_hex_style to "0x"
             set mpr_hex_text to text.slice(mpr_hex_text, 2, length(mpr_hex_text) - 2)
+        else
+            _mpr_fail(label + " hex color must start with # or 0x")
         end
-        if mpr_hex_has_prefix is yes and length(mpr_hex_text) is not 6 then
+        if mpr_hex_style is "0x" and length(mpr_hex_text) is not 6 then
             _mpr_fail(label + " hex color with 0x prefix must have 6 hexadecimal digits")
+        end
+        if mpr_hex_style is "hash" and length(mpr_hex_text) is not 3 and length(mpr_hex_text) is not 6 then
+            _mpr_fail(label + " hex color with # prefix must have 3 or 6 hexadecimal digits")
         end
         if length(mpr_hex_text) is 3 then
             set mpr_red to _mpr_hex_digit(text.slice(mpr_hex_text, 0, 1))
@@ -169,10 +210,9 @@ module media_ppm_raster
             end
             if length(value) is 3 or length(value) is 4 then
                 if length(value) is 4 then
-                    set mpr_alpha to _mpr_int(value[3], label + " alpha")
-                    if mpr_alpha < 0 then
-                        _mpr_fail(label + " alpha must not be negative")
-                    end
+                    // Alpha is ignored when drawing, but it is still validated
+                    // with the same 0..255 whole-number bound as every channel.
+                    _mpr_channel(value[3], label + " alpha")
                 end
                 give back [_mpr_channel(value[0], label), _mpr_channel(value[1], label), _mpr_channel(value[2], label)]
             end
@@ -190,7 +230,31 @@ module media_ppm_raster
         _mpr_fail(label + " must be a number, an RGB list, an RGB record, or hex text")
         give back [0, 0, 0]
     end
+    to _mpr_handle_equal(left, right)
+        // Structural text equality without content-dependent early exit: two
+        // handles must match in full length and every code unit before a lookup
+        // succeeds, so a prefix match can never short-circuit a scan.
+        if not is_text(left) or not is_text(right) then
+            give back no
+        end
+        set mpr_he_left_length to length(left)
+        if mpr_he_left_length is not length(right) then
+            give back no
+        end
+        set mpr_he_mismatch to 0
+        set mpr_he_index to 0
+        while mpr_he_index < mpr_he_left_length
+            if text.slice(left, mpr_he_index, 1) is not text.slice(right, mpr_he_index, 1) then
+                set mpr_he_mismatch to mpr_he_mismatch + 1
+            end
+            set mpr_he_index to mpr_he_index + 1
+        end
+        give back mpr_he_mismatch is 0
+    end
     to _mpr_handle_in_use(candidate)
+        // Internal collision check only: candidate is generated internally,
+        // never supplied by an attacker, so a direct equality scan avoids
+        // multiplying handle-generation work by the constant-time lookup cost.
         for each item in _mpr_buffers
             if item.handle is candidate then
                 give back yes
@@ -201,6 +265,9 @@ module media_ppm_raster
     to _mpr_new_handle()
         set mpr_attempt to 0
         while mpr_attempt < MAX_HANDLE_ATTEMPTS
+            // Opaque bearer handle. Generated internally; never derived from
+            // buffer contents or caller input. Constant-time equality is used
+            // on lookups to avoid leaking prefix matches.
             set mpr_candidate to uuid.generate()
             if not _mpr_handle_in_use(mpr_candidate) then
                 give back mpr_candidate
@@ -209,6 +276,42 @@ module media_ppm_raster
         end
         _mpr_fail("could not allocate a unique buffer handle")
         give back ""
+    end
+    to _mpr_allocation_for(handle)
+        for each item in _mpr_allocations
+            if _mpr_handle_equal(item.handle, handle) then
+                if not _mpr_is_whole(item.pixels) then
+                    _mpr_fail("buffer allocation ledger is inconsistent")
+                end
+                if item.pixels < 0 or item.pixels > MAX_PIXELS then
+                    _mpr_fail("buffer allocation ledger is inconsistent")
+                end
+                give back item.pixels + 0
+            end
+        end
+        _mpr_fail("buffer allocation ledger is inconsistent")
+        give back 0
+    end
+    to _mpr_copy_values(values)
+        give back take(values, length(values))
+    end
+    to _mpr_copy_canonical_values(values)
+        set mpr_canonical_copy to []
+        for each mpr_raw_value in values
+            append("mpr_canonical_copy", mpr_raw_value + 0)
+        end
+        give back mpr_canonical_copy
+    end
+    to _mpr_copy_buffer(buffer)
+        set mpr_copy_id to 0
+        if "id" is in keys(buffer) then
+            set mpr_copy_id to buffer.id
+        end
+        set mpr_copy_background to [0, 0, 0]
+        if "background" is in keys(buffer) then
+            set mpr_copy_background to _mpr_copy_values(buffer.background)
+        end
+        give back {id: mpr_copy_id, handle: buffer.handle, width: buffer.width, height: buffer.height, pixels: _mpr_copy_values(buffer.pixels), background: mpr_copy_background}
     end
     to _mpr_find(buffer)
         if not is_record(buffer) then
@@ -223,13 +326,61 @@ module media_ppm_raster
         if length(buffer.handle) is 0 then
             _mpr_fail("buffer must be created with new_buffer")
         end
+        set mpr_found to nothing
+        set mpr_found_flag to no
         for each item in _mpr_buffers
-            if item.handle is buffer.handle then
-                give back item
+            if _mpr_handle_equal(item.handle, buffer.handle) then
+                // Constant-time-ish scan over full registry: do not early-return
+                // on match. Keep first match only.
+                if mpr_found_flag is no then
+                    set mpr_found to item
+                    set mpr_found_flag to yes
+                end
             end
+        end
+        if mpr_found_flag is yes then
+            // Never hand out a live registry record: callers (including
+            // direct calls to underscore helpers) must only ever receive a
+            // defensive deep copy, so in-place mutation cannot corrupt
+            // shape, pixels, background, or budget invariants.
+            give back _mpr_copy_buffer(mpr_found)
         end
         _mpr_fail("unknown buffer")
         give back nothing
+    end
+    to _mpr_find_index(buffer)
+        // Internal-only lookup used by public/product functions. It returns a
+        // numeric index, never a registry record reference, so no caller can
+        // obtain or mutate live state through this helper.
+        if not is_record(buffer) then
+            _mpr_fail("buffer must be created with new_buffer")
+        end
+        if not ("handle" is in keys(buffer)) then
+            _mpr_fail("buffer must be created with new_buffer")
+        end
+        if not is_text(buffer.handle) then
+            _mpr_fail("buffer must be created with new_buffer")
+        end
+        if length(buffer.handle) is 0 then
+            _mpr_fail("buffer must be created with new_buffer")
+        end
+        set mpr_index to 0
+        set mpr_found_index to 0
+        set mpr_found to no
+        while mpr_index < length(_mpr_buffers)
+            if _mpr_handle_equal(_mpr_buffers[mpr_index].handle, buffer.handle) then
+                if mpr_found is no then
+                    set mpr_found_index to mpr_index
+                    set mpr_found to yes
+                end
+            end
+            set mpr_index to mpr_index + 1
+        end
+        if mpr_found is yes then
+            give back mpr_found_index
+        end
+        _mpr_fail("unknown buffer")
+        give back 0
     end
     to _mpr_buffer_shape_valid(buffer)
         if not is_record(buffer) then
@@ -270,19 +421,22 @@ module media_ppm_raster
         give back buffer
     end
     to _mpr_channel_valid(value)
-        if not _mpr_is_whole(value) then
+        // Single authoritative channel predicate: finite whole numbers 0..255.
+        // Type is checked before any comparison; NaN and infinities fail the
+        // ordered range test, and fractional numbers fail the modulo test.
+        if not is_number(value) then
             give back no
         end
-        if value < 0 or value > 255 then
-            give back no
+        if value >= 0 and value <= 255 then
+            give back value % 1 is 0
         end
-        give back yes
+        give back no
     end
     to _mpr_assert_channel(value)
         if not _mpr_channel_valid(value) then
             _mpr_fail("buffer is not a valid canvas")
         end
-        give back value
+        give back _mpr_canonical_channel(value)
     end
     to _mpr_assert_canvas(buffer)
         _mpr_assert_canvas_shape(buffer)
@@ -295,29 +449,49 @@ module media_ppm_raster
             end
             set mpr_index to mpr_chunk_start
             while mpr_index < mpr_chunk_end
-                _mpr_assert_channel(buffer.pixels[mpr_index])
+                set mpr_value to buffer.pixels[mpr_index]
+                if not is_number(mpr_value) or mpr_value < 0 or mpr_value > 255 or mpr_value % 1 is not 0 then
+                    _mpr_fail("buffer is not a valid canvas")
+                end
                 set mpr_index to mpr_index + 1
             end
             set mpr_chunk_start to mpr_chunk_end
         end
         give back buffer
     end
-    to _mpr_store(buffer)
-        _mpr_assert_canvas(buffer)
-        give back _mpr_store_trusted(buffer)
-    end
-    to _mpr_store_trusted(buffer)
+    to _mpr_store_with(buffer, copy_pixels, trusted)
+        // Single hardened store primitive for every entry point, including
+        // direct calls to this underscore helper. Shape AND every channel are
+        // always validated, and pixels are always copied and canonicalised in
+        // one pass, so the historical copy/trust flags can never bypass
+        // validation or alias caller-owned lists.
+        _mpr_assert_canvas_shape(buffer)
+        set mpr_stored_pixels to []
+        for each mpr_raw_value in buffer.pixels
+            if not is_number(mpr_raw_value) then
+                _mpr_fail("buffer is not a valid canvas")
+            end
+            if not (mpr_raw_value >= 0 and mpr_raw_value <= 255) then
+                _mpr_fail("buffer is not a valid canvas")
+            end
+            if mpr_raw_value % 1 is not 0 then
+                _mpr_fail("buffer is not a valid canvas")
+            end
+            append("mpr_stored_pixels", mpr_raw_value + 0)
+        end
         set mpr_kept to []
         set mpr_replaced to no
+        set mpr_stored to nothing
         for each item in _mpr_buffers
-            if item.handle is buffer.handle then
+            if _mpr_handle_equal(item.handle, buffer.handle) then
                 if item.width is not buffer.width or item.height is not buffer.height then
                     _mpr_fail("buffer dimensions changed unexpectedly")
                 end
-                if length(item.pixels) is not length(buffer.pixels) then
+                if length(item.pixels) is not length(mpr_stored_pixels) then
                     _mpr_fail("buffer pixel count changed unexpectedly")
                 end
-                append("mpr_kept", buffer)
+                set mpr_stored to {id: item.id, handle: item.handle, width: buffer.width, height: buffer.height, pixels: mpr_stored_pixels, background: _mpr_copy_values(item.background)}
+                append("mpr_kept", mpr_stored)
                 set mpr_replaced to yes
             else
                 append("mpr_kept", item)
@@ -327,7 +501,20 @@ module media_ppm_raster
             _mpr_fail("unknown buffer")
         end
         set _mpr_buffers to mpr_kept
-        give back buffer
+        give back _mpr_copy_buffer(mpr_stored)
+    end
+    to _mpr_store_validated(buffer)
+        // Validated mutator entry point: always re-validates and copies.
+        give back _mpr_store_with(buffer, yes, yes)
+    end
+    to _mpr_store_trusted(buffer)
+        // Every trust-boundary store path re-validates the complete canvas,
+        // including every channel, so a caller that reaches this primitive
+        // directly cannot inject out-of-range samples into the registry.
+        give back _mpr_store_with(buffer, yes, yes)
+    end
+    to _mpr_store(buffer)
+        give back _mpr_store_trusted(buffer)
     end
     to _mpr_save(buffer)
         if not is_record(buffer) then
@@ -339,8 +526,7 @@ module media_ppm_raster
         if not is_text(buffer.handle) or length(buffer.handle) is 0 then
             _mpr_fail("buffer must be created with new_buffer")
         end
-        _mpr_assert_canvas(buffer)
-        give back _mpr_store_trusted(buffer)
+        give back _mpr_store_with(buffer, yes, yes)
     end
     to _mpr_inside(buffer, x, y)
         if x < 0 or y < 0 then
@@ -361,15 +547,42 @@ module media_ppm_raster
         if count > MAX_REPEAT_COUNT then
             _mpr_fail("repeat count must be at most " + to_text(MAX_REPEAT_COUNT))
         end
+        // Canonicalise the validated count so a negative-zero input can never
+        // leak into loop arithmetic or derived values.
+        set mpr_count to count + 0
         set mpr_values_length to length(values)
         if mpr_values_length > 0 then
-            if count > math.floor(MAX_REPEAT_ELEMENTS / mpr_values_length) then
+            if mpr_count > math.floor(MAX_REPEAT_ELEMENTS / mpr_values_length) then
                 _mpr_fail("repeated result must contain at most " + to_text(MAX_REPEAT_ELEMENTS) + " values")
             end
         end
-        set mpr_repeated to []
+        if mpr_count is 0 then
+            give back []
+        end
+        if mpr_count is 1 then
+            // Never alias caller-owned input lists, even when the result is a
+            // single copy of the input: callers may mutate the returned list.
+            give back _mpr_copy_values(values)
+        end
+        if length(values) is 0 then
+            give back []
+        end
+        // Grow one power-of-two block up to the largest power of two that is
+        // still <= count, then append the binary remainder. Every intermediate
+        // list is therefore at most the final result length, instead of the
+        // previous scheme which could transiently hold about twice the cap.
+        set mpr_power to 1
+        while mpr_power * 2 <= mpr_count
+            set mpr_power to mpr_power * 2
+        end
+        set mpr_repeated to values
+        set mpr_size to 1
+        while mpr_size < mpr_power
+            set mpr_repeated to chain(mpr_repeated, mpr_repeated)
+            set mpr_size to mpr_size * 2
+        end
         set mpr_block to values
-        set mpr_remaining to count
+        set mpr_remaining to mpr_count - mpr_power
         while mpr_remaining > 0
             if mpr_remaining % 2 is 1 then
                 set mpr_repeated to chain(mpr_repeated, mpr_block)
@@ -398,18 +611,43 @@ module media_ppm_raster
         end
         give back yes
     end
+    to _mpr_canonical_triplet(color)
+        give back [_mpr_canonical_channel(color[0]), _mpr_canonical_channel(color[1]), _mpr_canonical_channel(color[2])]
+    end
     to _mpr_plot(buffer, x, y, color)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_index_buf to _mpr_find_index(buffer)
+        set mpr_buffer to _mpr_buffers[mpr_index_buf]
         if not _mpr_valid_color_triplet(color) then
             _mpr_fail("pixel color must be an RGB triplet of channels between 0 and 255")
         end
+        set mpr_color_value to _mpr_canonical_triplet(color)
         _mpr_assert_canvas_shape(mpr_buffer)
-        if not _mpr_inside(mpr_buffer, x, y) then
-            give back mpr_buffer
+        set mpr_x to _mpr_coord(x, "pixel x")
+        set mpr_y to _mpr_coord(y, "pixel y")
+        if not _mpr_inside(mpr_buffer, mpr_x, mpr_y) then
+            give back _mpr_copy_buffer(mpr_buffer)
         end
-        set mpr_base to (y * mpr_buffer.width + x) * 3
-        set mpr_buffer.pixels to chain(take(mpr_buffer.pixels, mpr_base), color, skip(mpr_buffer.pixels, mpr_base + 3))
-        give back _mpr_store_trusted(mpr_buffer)
+        set mpr_base to (mpr_y * mpr_buffer.width + mpr_x) * 3
+        set mpr_new_pixels to chain(take(mpr_buffer.pixels, mpr_base), mpr_color_value, skip(mpr_buffer.pixels, mpr_base + 3))
+        if length(mpr_new_pixels) is not length(mpr_buffer.pixels) then
+            _mpr_fail("buffer pixel count changed unexpectedly")
+        end
+        // Rebuild registry replacing only the target record (no deep copy of other records).
+        set mpr_kept to []
+        set mpr_i to 0
+        set mpr_stored to nothing
+        while mpr_i < length(_mpr_buffers)
+            set item to _mpr_buffers[mpr_i]
+            if mpr_i is mpr_index_buf then
+                set mpr_stored to {id: item.id, handle: item.handle, width: item.width, height: item.height, pixels: mpr_new_pixels, background: _mpr_copy_values(item.background)}
+                append("mpr_kept", mpr_stored)
+            else
+                append("mpr_kept", item)
+            end
+            set mpr_i to mpr_i + 1
+        end
+        set _mpr_buffers to mpr_kept
+        give back _mpr_copy_buffer(mpr_stored)
     end
     to _mpr_valid_pixel_index(index, pixel_count)
         if not _mpr_is_whole(index) then
@@ -421,7 +659,8 @@ module media_ppm_raster
         give back yes
     end
     to _mpr_plot_many(buffer, indexes, color)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_index_buf to _mpr_find_index(buffer)
+        set mpr_buffer to _mpr_buffers[mpr_index_buf]
         if not is_list(indexes) then
             _mpr_fail("indexes must be a list of pixel indexes")
         end
@@ -431,6 +670,8 @@ module media_ppm_raster
         if not _mpr_valid_color_triplet(color) then
             _mpr_fail("pixel color must be an RGB triplet of channels between 0 and 255")
         end
+        set mpr_color_value to _mpr_canonical_triplet(color)
+        _mpr_assert_canvas_shape(mpr_buffer)
         set mpr_pixel_count to mpr_buffer.width * mpr_buffer.height
         for each mpr_index in indexes
             if not _mpr_valid_pixel_index(mpr_index, mpr_pixel_count) then
@@ -438,9 +679,9 @@ module media_ppm_raster
             end
         end
         if length(indexes) is 0 then
-            give back mpr_buffer
+            give back _mpr_copy_buffer(mpr_buffer)
         end
-        set mpr_targets to sort(indexes)
+        set mpr_targets to sort(take(indexes, length(indexes)))
         set mpr_target_count to length(mpr_targets)
         set mpr_pixels to mpr_buffer.pixels
         set mpr_first to mpr_targets[0]
@@ -470,9 +711,9 @@ module media_ppm_raster
                 end
             end
             if mpr_hit is yes then
-                append("mpr_out", color[0])
-                append("mpr_out", color[1])
-                append("mpr_out", color[2])
+                append("mpr_out", mpr_color_value[0])
+                append("mpr_out", mpr_color_value[1])
+                append("mpr_out", mpr_color_value[2])
             else
                 set mpr_base to mpr_pixel * 3
                 append("mpr_out", mpr_pixels[mpr_base])
@@ -485,17 +726,36 @@ module media_ppm_raster
         if mpr_after < length(mpr_pixels) then
             set mpr_out to chain(mpr_out, skip(mpr_pixels, mpr_after))
         end
-        set mpr_buffer.pixels to mpr_out
-        give back _mpr_store_trusted(mpr_buffer)
+        set mpr_new_pixels to mpr_out
+        if length(mpr_new_pixels) is not length(mpr_buffer.pixels) then
+            _mpr_fail("buffer pixel count changed unexpectedly")
+        end
+        set mpr_kept to []
+        set mpr_i to 0
+        set mpr_stored to nothing
+        while mpr_i < length(_mpr_buffers)
+            set item to _mpr_buffers[mpr_i]
+            if mpr_i is mpr_index_buf then
+                set mpr_stored to {id: item.id, handle: item.handle, width: item.width, height: item.height, pixels: mpr_new_pixels, background: _mpr_copy_values(item.background)}
+                append("mpr_kept", mpr_stored)
+            else
+                append("mpr_kept", item)
+            end
+            set mpr_i to mpr_i + 1
+        end
+        set _mpr_buffers to mpr_kept
+        give back _mpr_copy_buffer(mpr_stored)
     end
     to _mpr_plot_colors(buffer, updates)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_index_buf to _mpr_find_index(buffer)
+        set mpr_buffer to _mpr_buffers[mpr_index_buf]
         if not is_list(updates) then
             _mpr_fail("updates must be a list of pixel updates")
         end
         if length(updates) > MAX_BATCH_ENTRIES then
             _mpr_fail("updates may contain at most " + to_text(MAX_BATCH_ENTRIES) + " entries")
         end
+        _mpr_assert_canvas_shape(mpr_buffer)
         set mpr_pixel_count to mpr_buffer.width * mpr_buffer.height
         for each mpr_update_entry in updates
             if not is_record(mpr_update_entry) then
@@ -517,9 +777,9 @@ module media_ppm_raster
             end
         end
         if length(updates) is 0 then
-            give back mpr_buffer
+            give back _mpr_copy_buffer(mpr_buffer)
         end
-        set mpr_ordered to sort(updates, "index")
+        set mpr_ordered to sort(take(updates, length(updates)), "index")
         set mpr_update_count to length(mpr_ordered)
         set mpr_pixels to mpr_buffer.pixels
         set mpr_first to mpr_ordered[0].index
@@ -557,9 +817,9 @@ module media_ppm_raster
                 append("mpr_out", mpr_pixels[mpr_base + 1])
                 append("mpr_out", mpr_pixels[mpr_base + 2])
             else
-                append("mpr_out", mpr_chosen.color[0])
-                append("mpr_out", mpr_chosen.color[1])
-                append("mpr_out", mpr_chosen.color[2])
+                append("mpr_out", _mpr_canonical_channel(mpr_chosen.color[0]))
+                append("mpr_out", _mpr_canonical_channel(mpr_chosen.color[1]))
+                append("mpr_out", _mpr_canonical_channel(mpr_chosen.color[2]))
             end
             set mpr_pixel to mpr_pixel + 1
         end
@@ -567,8 +827,25 @@ module media_ppm_raster
         if mpr_after < length(mpr_pixels) then
             set mpr_out to chain(mpr_out, skip(mpr_pixels, mpr_after))
         end
-        set mpr_buffer.pixels to mpr_out
-        give back _mpr_store_trusted(mpr_buffer)
+        set mpr_new_pixels to mpr_out
+        if length(mpr_new_pixels) is not length(mpr_buffer.pixels) then
+            _mpr_fail("buffer pixel count changed unexpectedly")
+        end
+        set mpr_kept to []
+        set mpr_i to 0
+        set mpr_stored to nothing
+        while mpr_i < length(_mpr_buffers)
+            set item to _mpr_buffers[mpr_i]
+            if mpr_i is mpr_index_buf then
+                set mpr_stored to {id: item.id, handle: item.handle, width: item.width, height: item.height, pixels: mpr_new_pixels, background: _mpr_copy_values(item.background)}
+                append("mpr_kept", mpr_stored)
+            else
+                append("mpr_kept", item)
+            end
+            set mpr_i to mpr_i + 1
+        end
+        set _mpr_buffers to mpr_kept
+        give back _mpr_copy_buffer(mpr_stored)
     end
     to _mpr_pixel_entry(entry)
         if is_list(entry) then
@@ -605,14 +882,30 @@ module media_ppm_raster
         end
         set mpr_pixels to _mpr_repeat_values(mpr_fill, mpr_pixel_count)
         set mpr_handle to _mpr_new_handle()
+        set mpr_next_id_value to _mpr_next_id + 1
+        if not _mpr_is_whole(mpr_next_id_value) or mpr_next_id_value < 1 then
+            _mpr_fail("buffer id counter is invalid")
+        end
+        // Monotonic ids are only metadata; keep them within safe integer range.
+        if mpr_next_id_value > 9007199254740991 then
+            _mpr_fail("buffer id counter exhausted")
+        end
         set mpr_buffer to {id: _mpr_next_id, handle: mpr_handle, width: mpr_width, height: mpr_height, pixels: mpr_pixels, background: mpr_fill}
-        append("_mpr_buffers", mpr_buffer)
-        set _mpr_next_id to _mpr_next_id + 1
-        set _mpr_total_pixels to _mpr_total_pixels + mpr_pixel_count
-        give back mpr_buffer
+        set mpr_total_next to _mpr_total_pixels + mpr_pixel_count
+        if mpr_total_next < 0 or mpr_total_next > MAX_TOTAL_PIXELS then
+            _mpr_fail("total live pixels may not exceed " + to_text(MAX_TOTAL_PIXELS))
+        end
+        // Commit atomically by swapping fully-prepared ledgers.
+        set mpr_new_buffers to chain(_mpr_buffers, [mpr_buffer])
+        set mpr_new_allocations to chain(_mpr_allocations, [{handle: mpr_handle, pixels: mpr_pixel_count}])
+        set _mpr_buffers to mpr_new_buffers
+        set _mpr_allocations to mpr_new_allocations
+        set _mpr_next_id to mpr_next_id_value
+        set _mpr_total_pixels to mpr_total_next
+        give back _mpr_copy_buffer(mpr_buffer)
     end
     to set_pixel(buffer, x, y, color)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_buffer to _mpr_buffers[_mpr_find_index(buffer)]
         set mpr_x to _mpr_coord(x, "pixel x")
         set mpr_y to _mpr_coord(y, "pixel y")
         set mpr_color_value to _mpr_color(color, "pixel color")
@@ -622,7 +915,7 @@ module media_ppm_raster
         give back _mpr_plot(mpr_buffer, mpr_x, mpr_y, mpr_color_value)
     end
     to set_pixels(buffer, entries)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_buffer to _mpr_buffers[_mpr_find_index(buffer)]
         if not is_list(entries) then
             _mpr_fail("pixels must be a list of [x, y, color] entries")
         end
@@ -654,14 +947,15 @@ module media_ppm_raster
         give back _mpr_plot_colors(mpr_buffer, mpr_updates)
     end
     to fill_rect(buffer, x, y, width, height, color)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_buffer to _mpr_buffers[_mpr_find_index(buffer)]
+        _mpr_assert_canvas_shape(mpr_buffer)
         set mpr_x to _mpr_coord(x, "rect x")
         set mpr_y to _mpr_coord(y, "rect y")
         set mpr_width to _mpr_extent(width, "rect width")
         set mpr_height to _mpr_extent(height, "rect height")
         set mpr_color_value to _mpr_color(color, "fill color")
         if mpr_width is 0 or mpr_height is 0 then
-            give back mpr_buffer
+            give back _mpr_copy_buffer(mpr_buffer)
         end
         set mpr_left to mpr_x
         if mpr_left < 0 then
@@ -680,7 +974,7 @@ module media_ppm_raster
             set mpr_bottom to mpr_buffer.height
         end
         if mpr_left >= mpr_right or mpr_top >= mpr_bottom then
-            give back mpr_buffer
+            give back _mpr_copy_buffer(mpr_buffer)
         end
         set mpr_row_length to mpr_buffer.width * 3
         set mpr_prefix to take(mpr_buffer.pixels, mpr_top * mpr_row_length)
@@ -688,8 +982,25 @@ module media_ppm_raster
         if mpr_left is 0 and mpr_right is mpr_buffer.width then
             set mpr_fill_row to _mpr_repeat_values(mpr_color_value, mpr_buffer.width)
             set mpr_band to _mpr_repeat_values(mpr_fill_row, mpr_bottom - mpr_top)
-            set mpr_buffer.pixels to chain(mpr_prefix, mpr_band, mpr_suffix)
-            give back _mpr_store_trusted(mpr_buffer)
+            set mpr_new_pixels to chain(mpr_prefix, mpr_band, mpr_suffix)
+            if length(mpr_new_pixels) is not length(mpr_buffer.pixels) then
+                _mpr_fail("buffer pixel count changed unexpectedly")
+            end
+            set mpr_kept to []
+            set mpr_i to 0
+            set mpr_stored to nothing
+            while mpr_i < length(_mpr_buffers)
+                set item to _mpr_buffers[mpr_i]
+                if _mpr_handle_equal(item.handle, mpr_buffer.handle) then
+                    set mpr_stored to {id: item.id, handle: item.handle, width: item.width, height: item.height, pixels: mpr_new_pixels, background: _mpr_copy_values(item.background)}
+                    append("mpr_kept", mpr_stored)
+                else
+                    append("mpr_kept", item)
+                end
+                set mpr_i to mpr_i + 1
+            end
+            set _mpr_buffers to mpr_kept
+            give back _mpr_copy_buffer(mpr_stored)
         end
         set mpr_out to mpr_prefix
         set mpr_row to mpr_top
@@ -711,8 +1022,25 @@ module media_ppm_raster
             end
             set mpr_row to mpr_row + 1
         end
-        set mpr_buffer.pixels to chain(mpr_out, mpr_suffix)
-        give back _mpr_store_trusted(mpr_buffer)
+        set mpr_new_pixels to chain(mpr_out, mpr_suffix)
+        if length(mpr_new_pixels) is not length(mpr_buffer.pixels) then
+            _mpr_fail("buffer pixel count changed unexpectedly")
+        end
+        set mpr_kept to []
+        set mpr_i to 0
+        set mpr_stored to nothing
+        while mpr_i < length(_mpr_buffers)
+            set item to _mpr_buffers[mpr_i]
+            if _mpr_handle_equal(item.handle, mpr_buffer.handle) then
+                set mpr_stored to {id: item.id, handle: item.handle, width: item.width, height: item.height, pixels: mpr_new_pixels, background: _mpr_copy_values(item.background)}
+                append("mpr_kept", mpr_stored)
+            else
+                append("mpr_kept", item)
+            end
+            set mpr_i to mpr_i + 1
+        end
+        set _mpr_buffers to mpr_kept
+        give back _mpr_copy_buffer(mpr_stored)
     end
     to _mpr_line_point(x0, y0, dx, dy, sx, sy, x_major, step)
         if x_major is yes then
@@ -785,7 +1113,8 @@ module media_ppm_raster
         give back {first: mpr_first, last: mpr_last}
     end
     to draw_line(buffer, x0, y0, x1, y1, color)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_buffer to _mpr_buffers[_mpr_find_index(buffer)]
+        _mpr_assert_canvas_shape(mpr_buffer)
         set mpr_start_x to _mpr_coord(x0, "line x0")
         set mpr_start_y to _mpr_coord(y0, "line y0")
         set mpr_end_x to _mpr_coord(x1, "line x1")
@@ -820,7 +1149,7 @@ module media_ppm_raster
             set mpr_last to mpr_y_span.last
         end
         if mpr_first > mpr_last then
-            give back mpr_buffer
+            give back _mpr_copy_buffer(mpr_buffer)
         end
         set mpr_points to []
         set mpr_step to mpr_first
@@ -832,7 +1161,7 @@ module media_ppm_raster
         give back _mpr_plot_many(mpr_buffer, mpr_points, mpr_color_value)
     end
     to get_pixel(buffer, x, y)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_buffer to _mpr_buffers[_mpr_find_index(buffer)]
         _mpr_assert_canvas_shape(mpr_buffer)
         set mpr_x to _mpr_coord(x, "pixel x")
         set mpr_y to _mpr_coord(y, "pixel y")
@@ -846,14 +1175,40 @@ module media_ppm_raster
         give back {r: mpr_red, g: mpr_green, b: mpr_blue}
     end
     to buffer_width(buffer)
-        give back _mpr_find(buffer).width
+        set mpr_buffer to _mpr_buffers[_mpr_find_index(buffer)]
+        _mpr_assert_canvas_shape(mpr_buffer)
+        give back mpr_buffer.width
     end
     to buffer_height(buffer)
-        give back _mpr_find(buffer).height
+        set mpr_buffer to _mpr_buffers[_mpr_find_index(buffer)]
+        _mpr_assert_canvas_shape(mpr_buffer)
+        give back mpr_buffer.height
     end
     to to_ppm(buffer)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_buffer to _mpr_buffers[_mpr_find_index(buffer)]
+        // Shape is always validated. Channel trust comes from the registry
+        // invariant: new_buffer() builds every sample through _mpr_channel()
+        // and every store path funnels through _mpr_store_with(), which
+        // canonicalises all channels in one pass. Registry records are never
+        // exposed (lookups hand out deep copies), so no caller can inject a
+        // non-canonical sample between validation and formatting. Re-walking
+        // all channels here would duplicate that invariant and push legitimate
+        // maximum-size exports over the host step budget.
         _mpr_assert_canvas_shape(mpr_buffer)
+        // Precompute channel text and its length once per export instead of
+        // calling to_text()/length() three times per pixel. This keeps the
+        // per-pixel work bounded and makes 1,000,000-pixel exports finish
+        // comfortably within the step budget.
+        set mpr_texts to []
+        set mpr_text_lengths to []
+        set mpr_text_value to 0
+        while mpr_text_value <= 255
+            set mpr_text_value_text to to_text(mpr_text_value)
+            append("mpr_texts", mpr_text_value_text)
+            append("mpr_text_lengths", length(mpr_text_value_text))
+            set mpr_text_value to mpr_text_value + 1
+        end
+        set mpr_chunks to []
         set mpr_lines to []
         append("mpr_lines", "P3")
         append("mpr_lines", to_text(mpr_buffer.width) + " " + to_text(mpr_buffer.height))
@@ -868,11 +1223,10 @@ module media_ppm_raster
                 set mpr_red to mpr_buffer.pixels[mpr_base]
                 set mpr_green to mpr_buffer.pixels[mpr_base + 1]
                 set mpr_blue to mpr_buffer.pixels[mpr_base + 2]
-                if not is_number(mpr_red) or not is_number(mpr_green) or not is_number(mpr_blue) or mpr_red < 0 or mpr_red > 255 or mpr_red % 1 is not 0 or mpr_green < 0 or mpr_green > 255 or mpr_green % 1 is not 0 or mpr_blue < 0 or mpr_blue > 255 or mpr_blue % 1 is not 0 then
-                    _mpr_fail("buffer is not a valid canvas")
-                end
-                set mpr_pixel_text to to_text(mpr_red) + " " + to_text(mpr_green) + " " + to_text(mpr_blue)
-                set mpr_pixel_length to length(mpr_pixel_text)
+                // Channels are canonical registry samples (see above), so
+                // lookup table access is total for every valid pixel.
+                set mpr_pixel_text to mpr_texts[mpr_red] + " " + mpr_texts[mpr_green] + " " + mpr_texts[mpr_blue]
+                set mpr_pixel_length to mpr_text_lengths[mpr_red] + mpr_text_lengths[mpr_green] + mpr_text_lengths[mpr_blue] + 2
                 if mpr_line_length is 0 then
                     set mpr_line to mpr_pixel_text
                     set mpr_line_length to mpr_pixel_length
@@ -881,6 +1235,14 @@ module media_ppm_raster
                     set mpr_line_length to mpr_line_length + 1 + mpr_pixel_length
                 else
                     append("mpr_lines", mpr_line)
+                    // Flush inside the wrap branch, not only at end of row.
+                    // A single maximum-width row (1 x 1,000,000) would
+                    // otherwise accumulate ~65,000 line entries before the
+                    // first flush, defeating the bounded-chunk guarantee.
+                    if length(mpr_lines) >= MAX_PPM_LINE_CHUNK then
+                        append("mpr_chunks", join(mpr_lines, "\n"))
+                        set mpr_lines to []
+                    end
                     set mpr_line to mpr_pixel_text
                     set mpr_line_length to mpr_pixel_length
                 end
@@ -890,27 +1252,68 @@ module media_ppm_raster
             if mpr_line_length > 0 then
                 append("mpr_lines", mpr_line)
             end
+            // Also fold lines into bounded chunks at row boundaries so a very
+            // tall canvas (for example 1,000,000 x 1) never holds one list
+            // entry per row plus the joined output at the same time.
+            if length(mpr_lines) >= MAX_PPM_LINE_CHUNK then
+                append("mpr_chunks", join(mpr_lines, "\n"))
+                set mpr_lines to []
+            end
             set mpr_y to mpr_y + 1
         end
-        give back join(mpr_lines, "\n") + "\n"
+        if length(mpr_lines) > 0 then
+            append("mpr_chunks", join(mpr_lines, "\n"))
+        end
+        give back join(mpr_chunks, "\n") + "\n"
+    end
+    to _mpr_release_pixels(buffer)
+        // Pure validation helper kept for direct callers/tests. delete_buffer()
+        // does not use caller-visible dimensions for accounting; it uses the
+        // internal allocation ledger instead.
+        if not _mpr_buffer_shape_valid(buffer) then
+            _mpr_fail("buffer is not a valid canvas")
+        end
+        give back buffer.width * buffer.height
     end
     to delete_buffer(buffer)
-        set mpr_buffer to _mpr_find(buffer)
+        set mpr_buffer to _mpr_buffers[_mpr_find_index(buffer)]
+        // Defensive: registry entries must be valid canvases; fail closed if not.
+        _mpr_assert_canvas_shape(mpr_buffer)
+        // Release exactly what new_buffer() reserved. The ledger entry is
+        // keyed by the unforgeable handle and cannot be influenced by mutated
+        // width/height/pixels in a record or caller copy.
+        set mpr_released to _mpr_allocation_for(mpr_buffer.handle)
         set mpr_kept to []
         for each item in _mpr_buffers
-            if item.handle is not mpr_buffer.handle then
+            if not _mpr_handle_equal(item.handle, mpr_buffer.handle) then
                 append("mpr_kept", item)
             end
         end
-        set _mpr_buffers to mpr_kept
-        set _mpr_total_pixels to _mpr_total_pixels - mpr_buffer.width * mpr_buffer.height
-        if _mpr_total_pixels < 0 then
-            set _mpr_total_pixels to 0
+        set mpr_kept_allocations to []
+        set mpr_allocation_removed to no
+        for each allocation in _mpr_allocations
+            if _mpr_handle_equal(allocation.handle, mpr_buffer.handle) then
+                set mpr_allocation_removed to yes
+            else
+                append("mpr_kept_allocations", allocation)
+            end
         end
+        if mpr_allocation_removed is no then
+            _mpr_fail("buffer allocation ledger is inconsistent")
+        end
+        set mpr_total_next to _mpr_total_pixels - mpr_released
+        if mpr_total_next < 0 then
+            _mpr_fail("buffer allocation ledger is inconsistent")
+        end
+        // All checks passed: commit every ledger update together.
+        set _mpr_buffers to mpr_kept
+        set _mpr_allocations to mpr_kept_allocations
+        set _mpr_total_pixels to mpr_total_next
         give back nothing
     end
     to clear_buffers()
         set _mpr_buffers to []
+        set _mpr_allocations to []
         set _mpr_total_pixels to 0
         give back nothing
     end

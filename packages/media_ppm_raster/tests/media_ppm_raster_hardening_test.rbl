@@ -154,7 +154,7 @@ test "hardening: every documented color form round-trips through a 1x1 buffer"
     expect M.to_ppm(M.new_buffer(1, 1, "#0f0")) to be "P3\n1 1\n255\n0 255 0\n"
     expect M.to_ppm(M.new_buffer(1, 1, "0X00FF7F")) to be "P3\n1 1\n255\n0 255 127\n"
     expect M.to_ppm(M.new_buffer(1, 1, "\t#AbCdEf\n")) to be "P3\n1 1\n255\n171 205 239\n"
-    expect M.to_ppm(M.new_buffer(1, 1, [1, 2, 3, 999])) to be "P3\n1 1\n255\n1 2 3\n"
+    expect M.to_ppm(M.new_buffer(1, 1, [1, 2, 3, 255])) to be "P3\n1 1\n255\n1 2 3\n"
     expect M.to_ppm(M.new_buffer(1, 1, [42])) to be "P3\n1 1\n255\n42 42 42\n"
     expect M.to_ppm(M.new_buffer(1, 1, {r: 1, g: 2, b: 3, a: 4})) to be "P3\n1 1\n255\n1 2 3\n"
     expect M.to_ppm(M.new_buffer(1, 1, {red: 4, green: 5, blue: 6, extra: 7})) to be "P3\n1 1\n255\n4 5 6\n"
@@ -179,7 +179,7 @@ test "hardening: numeric gray boundaries are accepted and out-of-range values re
     import media_ppm_raster to M
     expect M.to_ppm(M.new_buffer(1, 1, 0)) to be "P3\n1 1\n255\n0 0 0\n"
     expect M.to_ppm(M.new_buffer(1, 1, 255)) to be "P3\n1 1\n255\n255 255 255\n"
-    set bad_values to [0 - 1, 256, 1.5, 0 - 0.5, 300, yes, "12", [], [1, 2], [1, 2, 3, 4, 5], {}, {r: 1, g: 2}, {red: 1, green: 2}, [1, 2, "3"]]
+    set bad_values to [0 - 1, 256, 1.5, 0 - 0.5, 300, yes, "12", [], [1, 2], [1, 2, 3, 4, 5], [1, 2, 3, 256], [1, 2, 3, 0 - 1], [1, 2, 3, 1.5], [1, 2, 3, 999], {}, {r: 1, g: 2}, {red: 1, green: 2}, [1, 2, "3"]]
     for each value in bad_values
         set rejected to no
         try
