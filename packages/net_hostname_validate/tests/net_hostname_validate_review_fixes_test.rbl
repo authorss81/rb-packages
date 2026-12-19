@@ -49,11 +49,15 @@ test "review fixes IP literal predicate covers IPv4 and IPv6 forms only"
         expect net_hostname_validate.hostname_is_ip_literal(name) to be yes
         expect net_hostname_validate.hostname_is_fqdn(name) to be no
     end
-    set non_literals to ["256.1.1.1", "1.2.3", "1.2.3.4.5", "1.2.3.256", "999.999.999.999", "1.2.3.4.", "1.2.3.4:80", "0x7f.1", "127.1", "2130706433", ":::", "1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "gggg::1", "::ffff:999.0.2.1", "1:2:3:4:5:6:7:1.2.3.4", "1.2.3.4::", "fe80::1%eth0", "::1 ", " ::1"]
+    set non_literals to ["256.1.1.1", "1.2.3", "1.2.3.4.5", "1.2.3.256", "999.999.999.999", "1.2.3.4:80", "0x7f.1", "127.1", "2130706433", ":::", "1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "gggg::1", "::ffff:999.0.2.1", "1:2:3:4:5:6:7:1.2.3.4", "1.2.3.4::", "fe80::1%eth0", "::1 ", " ::1"]
     for each name in non_literals
         expect net_hostname_validate.hostname_is_ip_literal(name) to be no
         expect net_hostname_validate.hostname_is_fqdn(name) to be no
     end
+    // A single trailing root dot still denotes the same literal address.
+    expect net_hostname_validate.hostname_is_ip_literal("1.2.3.4.") to be yes
+    expect net_hostname_validate.hostname_is_ip_literal("[::1].") to be yes
+    expect net_hostname_validate.hostname_is_fqdn("1.2.3.4.") to be no
 end
 
 test "review fixes numeric host predicate detects integer hex octal and short forms"

@@ -184,7 +184,7 @@ test "slice3.9 raw-input padding boundary is exact at 1024 characters"
     set padded1025 to pad1022 + "a  "
     expect length(padded1024) to be 1024
     expect length(padded1025) to be 1025
-    expect net_hostname_validate.hostname_normalize(padded1024) to be "a"
+    expect net_hostname_validate.hostname_normalize(padded1024) to be nothing
     expect net_hostname_validate.hostname_normalize(padded1025) to be nothing
     set over_names to [padded1025, " " + padded1025, padded1025 + " "]
     for each over_name in over_names

@@ -32,7 +32,7 @@ end
 test "slice3.5 strict APIs reject ASCII padding while normalize trims it"
     import net_hostname_validate
     set padded to " \t\r\nExample.COM.\n\r\t "
-    expect net_hostname_validate.hostname_normalize(padded) to be "example.com"
+    expect net_hostname_validate.hostname_normalize(padded) to be nothing
     expect net_hostname_validate.hostname_to_ascii(padded) to be nothing
     expect net_hostname_validate.hostname_is_valid(padded) to be no
     expect net_hostname_validate.hostname_split_labels(padded) to be nothing
@@ -61,7 +61,7 @@ test "slice3.5 RTL and sharp-s A-labels stay canonical with trailing dots"
         expect net_hostname_validate.hostname_to_ascii(alabel + ".") to be alabel + "."
         expect net_hostname_validate.hostname_split_labels(alabel + ".") to be [alabel]
         expect net_hostname_validate.hostname_normalize(alabel + ".") to be alabel
-        expect net_hostname_validate.hostname_normalize(" \t" + text.uppercase(alabel) + ".\r\n") to be alabel
+        expect net_hostname_validate.hostname_normalize(" \t" + text.uppercase(alabel) + ".\r\n") to be nothing
         expect net_hostname_validate.hostname_to_ascii(" " + alabel + " ") to be nothing
         expect net_hostname_validate.hostname_is_valid(" " + alabel + " ") to be no
     end

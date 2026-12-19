@@ -42,10 +42,10 @@ end
 
 test "slice2 requeue hostname_normalize rejects root and trims padded A-labels at the input guard"
     import net_hostname_validate
-    expect net_hostname_validate.hostname_normalize(" \tXN--MNCHEN-3YA.\r\n") to be "xn--mnchen-3ya"
+    expect net_hostname_validate.hostname_normalize(" \tXN--MNCHEN-3YA.\r\n") to be nothing
     expect net_hostname_validate.hostname_normalize("\r\n . \t") to be nothing
     expect net_hostname_validate.hostname_normalize("\u1E9E.") to be "xn--zca"
-    expect net_hostname_validate.hostname_normalize(" 192.168.0.1 ") to be "192.168.0.1"
+    expect net_hostname_validate.hostname_normalize(" 192.168.0.1 ") to be nothing
     // A padded name of exactly 1024 ASCII octets still normalizes; 1025 does not.
     set pad_left to ""
     set pad_index to 0
@@ -61,7 +61,7 @@ test "slice2 requeue hostname_normalize rejects root and trims padded A-labels a
     end
     set exact to pad_left + "x" + pad_right
     expect length(exact) to be 1024
-    expect net_hostname_validate.hostname_normalize(exact) to be "x"
+    expect net_hostname_validate.hostname_normalize(exact) to be nothing
     set too_long to pad_left + "x" + pad_right + " "
     expect length(too_long) to be 1025
     expect net_hostname_validate.hostname_normalize(too_long) to be nothing

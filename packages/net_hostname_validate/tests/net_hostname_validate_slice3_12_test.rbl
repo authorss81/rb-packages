@@ -50,6 +50,6 @@ test "slice3.12 hostname_normalize rejects noncanonical A-label payloads after t
         expect net_hostname_validate.hostname_normalize("  " + bad_label + "  ") to be nothing
         expect net_hostname_validate.hostname_normalize("\t" + bad_label + ".example.\r\n") to be nothing
     end
-    expect net_hostname_validate.hostname_normalize("  xn--zca.example.  ") to be "xn--zca.example"
-    expect net_hostname_validate.hostname_normalize("  ẞ.example.  ") to be "xn--zca.example"
+    expect net_hostname_validate.hostname_normalize("  xn--zca.example.  ") to be nothing
+    expect net_hostname_validate.hostname_normalize("  ẞ.example.  ") to be nothing
 end

@@ -104,7 +104,7 @@ test "slice3 matrix embedded and edge whitespace is rejected strictly"
         expect net_hostname_validate.hostname_is_valid(name) to be no
         expect net_hostname_validate.hostname_split_labels(name) to be nothing
     end
-    expect net_hostname_validate.hostname_normalize("\texample.com\n") to be "example.com"
+    expect net_hostname_validate.hostname_normalize("\texample.com\n") to be nothing
 end
 
 test "slice3 matrix Unicode multi-label total length stress"

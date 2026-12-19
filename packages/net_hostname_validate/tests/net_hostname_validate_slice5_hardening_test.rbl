@@ -149,11 +149,11 @@ test "slice5 whitespace and canonicalization contract is unified across APIs"
             expect net_hostname_validate.hostname_normalize(trimmed_name + ".") to be normalized
         end
         set padded to trimmable + trimmed_name + trimmable
-        expect net_hostname_validate.hostname_normalize(padded) to be normalized
+        expect net_hostname_validate.hostname_normalize(padded) to be nothing
         expect net_hostname_validate.hostname_to_ascii(padded) to be nothing
         expect net_hostname_validate.hostname_is_valid(padded) to be no
         expect net_hostname_validate.hostname_split_labels(padded) to be nothing
-        expect net_hostname_validate.hostname_normalize(net_hostname_validate.hostname_normalize(padded)) to be normalized
+        expect net_hostname_validate.hostname_normalize(net_hostname_validate.hostname_normalize(padded)) to be nothing
     end
     set non_trimmable to ["\u000Bexample.com", "example.com\u000B", "\u000Cexample.com", "example.com\u000C", "\u0085example.com", "\u00A0example.com", "\u2003example.com"]
     for each bad_padding in non_trimmable

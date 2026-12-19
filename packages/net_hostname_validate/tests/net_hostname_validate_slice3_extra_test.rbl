@@ -64,7 +64,7 @@ test "slice3 extra padded raw input boundary is exactly 1024 octets"
     set padded_long to spaces1023 + " a"
     expect length(padded_fit) to be 1024
     expect length(padded_long) to be 1025
-    expect net_hostname_validate.hostname_normalize(padded_fit) to be "a"
+    expect net_hostname_validate.hostname_normalize(padded_fit) to be nothing
     expect net_hostname_validate.hostname_normalize(padded_long) to be nothing
     expect net_hostname_validate.hostname_to_ascii(padded_fit) to be nothing
     expect net_hostname_validate.hostname_is_valid(padded_fit) to be no
@@ -73,7 +73,7 @@ test "slice3 extra padded raw input boundary is exactly 1024 octets"
     set trailing_long to "a" + spaces1023 + " "
     expect length(trailing_fit) to be 1024
     expect length(trailing_long) to be 1025
-    expect net_hostname_validate.hostname_normalize(trailing_fit) to be "a"
+    expect net_hostname_validate.hostname_normalize(trailing_fit) to be nothing
     expect net_hostname_validate.hostname_normalize(trailing_long) to be nothing
 end
 

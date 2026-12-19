@@ -94,7 +94,7 @@ test "slice2 core encoded label octet boundary is exactly 63"
     expect net_hostname_validate.hostname_to_ascii(text.uppercase(a63)) to be a63
     expect net_hostname_validate.hostname_is_valid(u63) to be yes
     expect net_hostname_validate.hostname_split_labels(u63) to be [a63]
-    expect net_hostname_validate.hostname_normalize("  " + u63 + ".  ") to be a63
+    expect net_hostname_validate.hostname_normalize("  " + u63 + ".  ") to be nothing
     expect net_hostname_validate.hostname_to_ascii(u63 + ".") to be a63 + "."
     expect net_hostname_validate.hostname_to_ascii(u64) to be nothing
     expect net_hostname_validate.hostname_is_valid(u64) to be no

@@ -187,7 +187,7 @@ test "slice3.8 ASCII padding is trimmed only by normalize"
     for each pad in pads
         for each name in names
             set padded_name to pad + name + pad
-            expect net_hostname_validate.hostname_normalize(padded_name) to be net_hostname_validate.hostname_normalize(name)
+            expect net_hostname_validate.hostname_normalize(padded_name) to be nothing
             expect net_hostname_validate.hostname_to_ascii(padded_name) to be nothing
             expect net_hostname_validate.hostname_is_valid(padded_name) to be no
             expect net_hostname_validate.hostname_split_labels(padded_name) to be nothing

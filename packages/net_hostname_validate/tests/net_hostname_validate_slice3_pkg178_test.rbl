@@ -27,8 +27,8 @@ test "pkg178 hostname_normalize does not trim vertical tab, form feed, or NUL pa
     for each name in bad_padded
         expect net_hostname_validate.hostname_normalize(name) to be nothing
     end
-    expect net_hostname_validate.hostname_normalize(" \t\r\nexample.com.\n\t " ) to be "example.com"
-    expect net_hostname_validate.hostname_normalize("  " + "XN--MNCHEN-3YA." + "  ") to be "xn--mnchen-3ya"
+    expect net_hostname_validate.hostname_normalize(" \t\r\nexample.com.\n\t " ) to be nothing
+    expect net_hostname_validate.hostname_normalize("  " + "XN--MNCHEN-3YA." + "  ") to be nothing
 end
 
 test "pkg178 hostname_split_labels returns fresh lists and rejects malformed labels with trailing dot atomically"

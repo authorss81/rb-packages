@@ -75,7 +75,7 @@ test "slice3.7 root and padded root are rejected across every API"
         expect net_hostname_validate.hostname_split_labels(bad_root) to be nothing
         expect net_hostname_validate.hostname_normalize(bad_root) to be nothing
     end
-    expect net_hostname_validate.hostname_normalize(" \tExample.COM.\r\n") to be "example.com"
+    expect net_hostname_validate.hostname_normalize(" \tExample.COM.\r\n") to be nothing
     expect net_hostname_validate.hostname_to_ascii("Example.COM.") to be "example.com."
     expect net_hostname_validate.hostname_split_labels("Example.COM.") to be ["example", "com"]
 end

@@ -62,15 +62,14 @@ net_hostname_validate.hostname_to_ascii(".")              // nothing
 ### `hostname_normalize(name)`
 
 Returns a canonical lowercase ASCII hostname for comparisons and cache keys:
-surrounding ASCII space, tab, carriage return, and line feed are trimmed, the
-name is converted with `hostname_to_ascii`, and one trailing dot is removed.
-Empty/root names (including `"."` and padded root forms such as `" . "`) are
-rejected and return `nothing`. Other Unicode whitespace and ASCII vertical
-tab/form feed are not trimmed and cause the input to be rejected. Invalid names
-return `nothing`.
+the name is converted with `hostname_to_ascii`, and one trailing dot is removed.
+Leading or trailing whitespace of any kind is rejected consistently with the
+other public APIs; empty/root names (including `"."`) and invalid names return
+`nothing`.
 
 ```redblue
-net_hostname_validate.hostname_normalize("  Example.COM.  ") // "example.com"
+net_hostname_validate.hostname_normalize("Example.COM.")     // "example.com"
+net_hostname_validate.hostname_normalize("  Example.COM  ")  // nothing
 net_hostname_validate.hostname_normalize("MÜNCHEN.DE")       // "xn--mnchen-3ya.de"
 net_hostname_validate.hostname_normalize("localhost")        // "localhost"
 net_hostname_validate.hostname_normalize(".")                // nothing
@@ -194,6 +193,7 @@ rb test tests/net_hostname_validate_slice3_hardening_final_test.rbl
 rb test tests/net_hostname_validate_slice4_review_hardening_test.rbl
 rb test tests/net_hostname_validate_slice2_resume_hardening_test.rbl
 rb test tests/net_hostname_validate_slice2_final_edges_test.rbl
+rb test tests/net_hostname_validate_slice2_requeue_edge_test.rbl
 ```
 
 The edge suite additionally covers a broad international script corpus (Greek,
@@ -206,8 +206,7 @@ The slice 2 hardening suite adds uniform non-text and empty-input rejection
 across every public API, an exhaustive printable two-character A-label suffix
 fuzz for internal consistency and error-path safety, label hyphen/separator
 edge placement, root rejection and trailing-dot semantics, mixed-case A-label
-canonicalization, and narrow ASCII whitespace trimming with raw control-byte
-rejection.
+canonicalization, and consistent rejection of surrounding whitespace and raw control bytes.
 
 The slice 3 suite adds label/name boundary matrices (including the maximum
 127-label name), reserved-hyphen and A-label canonicality checks, Punycode
@@ -261,9 +260,8 @@ names at the same boundary, fuzzes 400 deterministic three-character `xn--`
 suffixes for internal consistency, stresses dot runs through the 1,024/1,025
 raw-input guard plus empty-label combinations, and rejects structured non-text
 values (lists and maps) uniformly. It also verifies atomic failure when any
-label in a multi-label name is malformed, strict padding rejection alongside
-normalizing-space trimming, and that confusable Unicode dot, dash, and separator
-look-alikes never split labels.
+label in a multi-label name is malformed, uniform padding rejection across every
+API, and that confusable Unicode dot, dash, and separator look-alikes never split labels.
 
 The slice 3.9 suite adds Thai/Lao SARA AM compatibility-equivalence checks,
 an exhaustive C1 control-position sweep, astral symbol/tag/private-use and
@@ -284,9 +282,8 @@ separator-adjacent controls and Unicode dot/slash look-alikes never split
 labels, and stresses multi-kilobyte inputs, 640-dot runs, and 500-label
 names through every public API.
 
-The slice 3.11 suite adds a strict-versus-normalizing padding matrix around
-ASCII, Unicode, and root rejection cases plus rejection of non-trimmable whitespace
-look-alikes; a hyphen and reserved-position matrix; cross-API invariants for a
+The slice 3.11 suite adds a uniform padding-rejection matrix around
+ASCII, Unicode, and root cases plus rejection of whitespace look-alikes; a hyphen and reserved-position matrix; cross-API invariants for a
 broad international letter corpus with the documented combining-mark rejection
 cases after NFC composition; pinned bidi digit-ending A-labels and mixed-direction rejection; atomic
 malformed A-label placement in every label position; explicit astral 4-byte
@@ -303,9 +300,9 @@ A-label forms; the NFC map-before-validate equivalence matrix covers Latin,
 Greek, Cyrillic, Vietnamese, Hangul, and canonical mark ordering; raw label and
 total-name octet checks prove valid long Unicode labels/names still fit encoded
 limits; exact 1,024/1,025-octet boundaries use multi-byte text; root/empty
-forms reject atomically; whitespace policy distinguishes trimmed ASCII
-whitespace from VT/FF/Unicode spaces; malformed UTF-8 and surrogate byte
-sequences prove the no-exception contract; the Unicode 16.0 snapshot version is
+forms reject atomically; whitespace policy rejects all leading and trailing
+spaces, including ASCII padding and VT/FF/Unicode spaces; malformed UTF-8 and
+surrogate byte sequences prove the no-exception contract; the Unicode 16.0 snapshot version is
 pinned; and a deterministic 240-case cross-API property fuzz checks
 validity/normalization/label-splitting invariants. It also pins the documented
 non-goal that visually confusable homographs remain distinct because no
@@ -317,7 +314,7 @@ Runic, Canadian Aboriginal, Mongolian, Tifinagh, Kannada, Telugu, Malayalam,
 Oriya, Gurmukhi, Gujarati, Tamil, and the Unicode 16.0 Tje, Todhri, Ol Onal,
 and Garay letters), rejects combining-mark script spellings and unassigned,
 format, modifier, and sign code points, pins the 1,023/1,024-octet padded
-normalization boundary, splits a 127-label absolute name while proving result
+normalization guard, splits a 127-label absolute name while proving result
 isolation, checks the absolute 127-label and strict-whitespace validity
 boundaries, and verifies Unicode 16.0 version consistency.
 
@@ -332,6 +329,8 @@ inet_aton forms such as `2130706433`, `0x7f.1`, and `127.1`),
 `hostname_is_single_label` (internal names such as `localhost`), and
 `hostname_is_fqdn` (multi-label DNS names that are none of the above and do not
 end in a numeric-only label). The existing permissive `hostname_is_valid`
-contract is unchanged. Test-only seams (`hostname_test_utf8_bytes_valid`,
+contract is unchanged. `hostname_is_ip_literal` follows RFC 3986 dec-octet
+rules and rejects leading zeros in multi-digit IPv4 octets (including embedded
+IPv4 in IPv6 forms) to avoid octal-parser differentials. Test-only seams (`hostname_test_utf8_bytes_valid`,
 `hostname_test_char_code_from_bytes`, `hostname_test_unicode_lowercase`) now
 enforce the same 1,024-octet input bound as public APIs and fail closed above it.

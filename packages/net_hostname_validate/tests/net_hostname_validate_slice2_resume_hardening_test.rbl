@@ -37,10 +37,10 @@ test "slice2 resume hostname_normalize trims exact 1023-octet padding and reject
         set i to i + 1
     end
     expect length(pad1023) to be 1023
-    expect net_hostname_validate.hostname_normalize(pad1023 + "a") to be "a"
-    expect net_hostname_validate.hostname_normalize("a" + pad1023) to be "a"
+    expect net_hostname_validate.hostname_normalize(pad1023 + "a") to be nothing
+    expect net_hostname_validate.hostname_normalize("a" + pad1023) to be nothing
     expect net_hostname_validate.hostname_normalize(pad1023 + "a ") to be nothing
-    expect net_hostname_validate.hostname_normalize(" \t\r\nExample.COM.\r\n\t ") to be "example.com"
+    expect net_hostname_validate.hostname_normalize(" \t\r\nExample.COM.\r\n\t ") to be nothing
     expect net_hostname_validate.hostname_normalize("ex\tample.com") to be nothing
     expect net_hostname_validate.hostname_normalize("  .  ") to be nothing
     expect net_hostname_validate.hostname_normalize("\u00A0example.com") to be nothing

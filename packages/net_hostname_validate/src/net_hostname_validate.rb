@@ -32,7 +32,6 @@ module net_hostname_validate
     // A 63-octet A-label is "xn--" plus at most 59 Punycode suffix octets.
     // The encoder rejects a longer suffix before it can be held as text.
     constant NHV_MAX_PUNY_OUTPUT_OCTETS to 59
-    constant NHV_TRIM_WHITESPACE to " \t\n\r"
     // Bounds for Punycode arithmetic. A valid A-label can only represent a
     // code point in 0..0x10FFFF, so an accumulated delta above this bound can
     // never decode to a valid label. Gauging these keeps crafted, deeply
@@ -40,17 +39,6 @@ module net_hostname_validate
     constant NHV_PUNY_MAX_INDEX to 1000000000
     constant NHV_PUNY_MAX_WEIGHT to 1000000000000000
     constant NHV_PUNY_MAX_DELTA to 1000000000
-    // Property regex patterns are assembled once at module load. The braces
-    // are concatenated so Redblue does not treat them as interpolation.
-    constant NHV_PATTERN_M to "^\\p" + "{" + "M" + "}$"
-    constant NHV_PATTERN_C to "^\\p" + "{" + "C" + "}$"
-    constant NHV_PATTERN_S to "^\\p" + "{" + "S" + "}$"
-    constant NHV_PATTERN_Z to "^\\p" + "{" + "Z" + "}$"
-    constant NHV_PATTERN_P to "^\\p" + "{" + "P" + "}$"
-    constant NHV_PATTERN_L to "^\\p" + "{" + "L" + "}$"
-    constant NHV_PATTERN_NL to "^\\p" + "{" + "Nl" + "}$"
-    constant NHV_PATTERN_NO to "^\\p" + "{" + "No" + "}$"
-    constant NHV_PATTERN_ND to "^\\p" + "{" + "Nd" + "}$"
     // Unicode 16.0.0 NFC tables generated from the Unicode
     // Character Database canonical decompositions, combining classes, and
     // primary composites. Hangul syllables are handled algorithmically.
@@ -1084,6 +1072,71 @@ module net_hostname_validate
         [195094, 19798, -1, -1, -1], [195095, 40697, -1, -1, -1], [195096, 40702, -1, -1, -1],
         [195097, 40709, -1, -1, -1], [195098, 40719, -1, -1, -1], [195099, 40726, -1, -1, -1],
         [195100, 40763, -1, -1, -1], [195101, 173568, -1, -1, -1]
+    ]
+    // General_Category=Mark (M*) ranges pinned from the Unicode 16.0
+    // Character Database. Used to reject a label whose first code point is
+    // a combining mark without depending on the runtime regex engine.
+    constant NHV_MARK_RANGES to [
+        [768, 879], [1155, 1161], [1425, 1469], [1471, 1471], [1473, 1474], [1476, 1477],
+        [1479, 1479], [1552, 1562], [1611, 1631], [1648, 1648], [1750, 1756], [1759, 1764],
+        [1767, 1768], [1770, 1773], [1809, 1809], [1840, 1866], [1958, 1968], [2027, 2035],
+        [2045, 2045], [2070, 2073], [2075, 2083], [2085, 2087], [2089, 2093], [2137, 2139],
+        [2199, 2207], [2250, 2273], [2275, 2307], [2362, 2364], [2366, 2383], [2385, 2391],
+        [2402, 2403], [2433, 2435], [2492, 2492], [2494, 2500], [2503, 2504], [2507, 2509],
+        [2519, 2519], [2530, 2531], [2558, 2558], [2561, 2563], [2620, 2620], [2622, 2626],
+        [2631, 2632], [2635, 2637], [2641, 2641], [2672, 2673], [2677, 2677], [2689, 2691],
+        [2748, 2748], [2750, 2757], [2759, 2761], [2763, 2765], [2786, 2787], [2810, 2815],
+        [2817, 2819], [2876, 2876], [2878, 2884], [2887, 2888], [2891, 2893], [2901, 2903],
+        [2914, 2915], [2946, 2946], [3006, 3010], [3014, 3016], [3018, 3021], [3031, 3031],
+        [3072, 3076], [3132, 3132], [3134, 3140], [3142, 3144], [3146, 3149], [3157, 3158],
+        [3170, 3171], [3201, 3203], [3260, 3260], [3262, 3268], [3270, 3272], [3274, 3277],
+        [3285, 3286], [3298, 3299], [3315, 3315], [3328, 3331], [3387, 3388], [3390, 3396],
+        [3398, 3400], [3402, 3405], [3415, 3415], [3426, 3427], [3457, 3459], [3530, 3530],
+        [3535, 3540], [3542, 3542], [3544, 3551], [3570, 3571], [3633, 3633], [3636, 3642],
+        [3655, 3662], [3761, 3761], [3764, 3772], [3784, 3790], [3864, 3865], [3893, 3893],
+        [3895, 3895], [3897, 3897], [3902, 3903], [3953, 3972], [3974, 3975], [3981, 3991],
+        [3993, 4028], [4038, 4038], [4139, 4158], [4182, 4185], [4190, 4192], [4194, 4196],
+        [4199, 4205], [4209, 4212], [4226, 4237], [4239, 4239], [4250, 4253], [4957, 4959],
+        [5906, 5909], [5938, 5940], [5970, 5971], [6002, 6003], [6068, 6099], [6109, 6109],
+        [6155, 6157], [6159, 6159], [6277, 6278], [6313, 6313], [6432, 6443], [6448, 6459],
+        [6679, 6683], [6741, 6750], [6752, 6780], [6783, 6783], [6832, 6862], [6912, 6916],
+        [6964, 6980], [7019, 7027], [7040, 7042], [7073, 7085], [7142, 7155], [7204, 7223],
+        [7376, 7378], [7380, 7400], [7405, 7405], [7412, 7412], [7415, 7417], [7616, 7679],
+        [8400, 8432], [11503, 11505], [11647, 11647], [11744, 11775], [12330, 12335],
+        [12441, 12442], [42607, 42610], [42612, 42621], [42654, 42655], [42736, 42737],
+        [43010, 43010], [43014, 43014], [43019, 43019], [43043, 43047], [43052, 43052],
+        [43136, 43137], [43188, 43205], [43232, 43249], [43263, 43263], [43302, 43309],
+        [43335, 43347], [43392, 43395], [43443, 43456], [43493, 43493], [43561, 43574],
+        [43587, 43587], [43596, 43597], [43643, 43645], [43696, 43696], [43698, 43700],
+        [43703, 43704], [43710, 43711], [43713, 43713], [43755, 43759], [43765, 43766],
+        [44003, 44010], [44012, 44013], [64286, 64286], [65024, 65039], [65056, 65071],
+        [66045, 66045], [66272, 66272], [66422, 66426], [68097, 68099], [68101, 68102],
+        [68108, 68111], [68152, 68154], [68159, 68159], [68325, 68326], [68900, 68903],
+        [68969, 68973], [69291, 69292], [69372, 69375], [69446, 69456], [69506, 69509],
+        [69632, 69634], [69688, 69702], [69744, 69744], [69747, 69748], [69759, 69762],
+        [69808, 69818], [69826, 69826], [69888, 69890], [69927, 69940], [69957, 69958],
+        [70003, 70003], [70016, 70018], [70067, 70080], [70089, 70092], [70094, 70095],
+        [70188, 70199], [70206, 70206], [70209, 70209], [70367, 70378], [70400, 70403],
+        [70459, 70460], [70462, 70468], [70471, 70472], [70475, 70477], [70487, 70487],
+        [70498, 70499], [70502, 70508], [70512, 70516], [70584, 70592], [70594, 70594],
+        [70597, 70597], [70599, 70602], [70604, 70608], [70610, 70610], [70625, 70626],
+        [70709, 70726], [70750, 70750], [70832, 70851], [71087, 71093], [71096, 71104],
+        [71132, 71133], [71216, 71232], [71339, 71351], [71453, 71467], [71724, 71738],
+        [71984, 71989], [71991, 71992], [71995, 71998], [72000, 72000], [72002, 72003],
+        [72145, 72151], [72154, 72160], [72164, 72164], [72193, 72202], [72243, 72249],
+        [72251, 72254], [72263, 72263], [72273, 72283], [72330, 72345], [72751, 72758],
+        [72760, 72767], [72850, 72871], [72873, 72886], [73009, 73014], [73018, 73018],
+        [73020, 73021], [73023, 73029], [73031, 73031], [73098, 73102], [73104, 73105],
+        [73107, 73111], [73459, 73462], [73472, 73473], [73475, 73475], [73524, 73530],
+        [73534, 73538], [73562, 73562], [78912, 78912], [78919, 78933], [90398, 90415],
+        [92912, 92916], [92976, 92982], [94031, 94031], [94033, 94087], [94095, 94098],
+        [94180, 94180], [94192, 94193], [113821, 113822], [118528, 118573], [118576, 118598],
+        [119141, 119145], [119149, 119154], [119163, 119170], [119173, 119179], [119210, 119213],
+        [119362, 119364], [121344, 121398], [121403, 121452], [121461, 121461], [121476, 121476],
+        [121499, 121503], [121505, 121519], [122880, 122886], [122888, 122904], [122907, 122913],
+        [122915, 122916], [122918, 122922], [123023, 123023], [123184, 123190], [123566, 123566],
+        [123628, 123631], [124140, 124143], [124398, 124399], [125136, 125142], [125252, 125258],
+        [917760, 917999]
     ]
     constant NHV_CCC_RANGES to [
         [768, 788, 230], [789, 789, 232], [790, 793, 220], [794, 794, 232], [795, 795, 216], [796, 800, 220], [801, 802, 202], [803, 806, 220], [807, 808, 202], [809, 819, 220], [820, 824, 1], [825, 828, 220], [829, 836, 230], [837, 837, 240], [838, 838, 230], [839, 841, 220], [842, 844, 230], [845, 846, 220], [848, 850, 230], [851, 854, 220], [855, 855, 230], [856, 856, 232], [857, 858, 220], [859, 859, 230], [860, 860, 233], [861, 862, 234], [863, 863, 233], [864, 865, 234], [866, 866, 233], [867, 879, 230], [1155, 1159, 230], [1425, 1425, 220], [1426, 1429, 230], [1430, 1430, 220], [1431, 1433, 230], [1434, 1434, 222], [1435, 1435, 220], [1436, 1441, 230], [1442, 1447, 220], [1448, 1449, 230], [1450, 1450, 220], [1451, 1452, 230], [1453, 1453, 222], [1454, 1454, 228], [1455, 1455, 230], [1456, 1456, 10], [1457, 1457, 11], [1458, 1458, 12], [1459, 1459, 13], [1460, 1460, 14], [1461, 1461, 15], [1462, 1462, 16], [1463, 1463, 17], [1464, 1464, 18], [1465, 1466, 19], [1467, 1467, 20], [1468, 1468, 21], [1469, 1469, 22], [1471, 1471, 23], [1473, 1473, 24], [1474, 1474, 25], [1476, 1476, 230], [1477, 1477, 220], [1479, 1479, 18],
@@ -2793,18 +2846,8 @@ module net_hostname_validate
         [183984, 191456, 5], [191472, 192093, 5], [194560, 195101, 5], [196608, 201546, 5], [201552, 205743, 5]
     ]
     constant NHV_TABLE_CHECKSUMS to {
-        nhv_lower: 438774078, nhv_cased: 639174833, nhv_case_ignorable: 896770925, nhv_nfd: 751024481, nhv_ccc: 722071711, nhv_nfc_keys: 378921140, nhv_nfc_values: 617112673, nhv_nfkc_unstable: 922277475, nhv_disallowed_stable: 81264672, nhv_uts46_single: 249526160, nhv_uts46_multi: 634937551, nhv_idna_pvalid: 764538434, nhv_idna_contextj: 24614, nhv_idna_contexto: 370286, nhv_joining_type: 529710526, nhv_bidi_class: 961230116, nhv_script: 852996900
+        nhv_lower: 438774078, nhv_cased: 639174833, nhv_case_ignorable: 896770925, nhv_nfd: 751024481, nhv_ccc: 722071711, nhv_nfc_keys: 378921140, nhv_nfc_values: 617112673, nhv_nfkc_unstable: 922277475, nhv_disallowed_stable: 81264672, nhv_uts46_single: 249526160, nhv_uts46_multi: 634937551, nhv_idna_pvalid: 764538434, nhv_idna_contextj: 24614, nhv_idna_contexto: 370286, nhv_joining_type: 529710526, nhv_bidi_class: 961230116, nhv_script: 852996900, nhv_mark: 883315043
     }
-    to nhv_is_ascii_whitespace(iw_character)
-        if iw_character is "" then
-            give back no
-        end
-        if text.index_of(NHV_TRIM_WHITESPACE, iw_character) is nothing then
-            give back no
-        end
-        give back yes
-    end
-
     to nhv_utf8_valid_bytes(uvb_bytes)
         if not is_list(uvb_bytes) then
             give back no
@@ -2898,24 +2941,6 @@ module net_hostname_validate
             give back no
         end
         give back nhv_utf8_valid_bytes(bytes_from_text(uv_text))
-    end
-
-    to nhv_trim_ascii(ta_value)
-        set ta_start to 0
-        set ta_end to length(ta_value)
-        while ta_start < ta_end
-            if not nhv_is_ascii_whitespace(text.slice(ta_value, ta_start, 1)) then
-                break
-            end
-            set ta_start to ta_start + 1
-        end
-        while ta_end > ta_start
-            if not nhv_is_ascii_whitespace(text.slice(ta_value, ta_end - 1, 1)) then
-                break
-            end
-            set ta_end to ta_end - 1
-        end
-        give back text.slice(ta_value, ta_start, ta_end - ta_start)
     end
 
     to nhv_char_code_bytes(ccb_bytes)
@@ -3069,20 +3094,6 @@ module net_hostname_validate
         give back 0
     end
 
-    to nhv_list_replace(lr_list, lr_index, lr_value)
-        set lr_output to []
-        set lr_i to 0
-        while lr_i < length(lr_list)
-            if lr_i is lr_index then
-                set lr_output to push(lr_output, lr_value)
-            else
-                set lr_output to push(lr_output, lr_list[lr_i])
-            end
-            set lr_i to lr_i + 1
-        end
-        give back lr_output
-    end
-
     to nhv_nfd_expand(ne_codes)
         set ne_output to []
         for each ne_code in ne_codes
@@ -3114,41 +3125,37 @@ module net_hostname_validate
     end
 
     to nhv_canonical_order(co_codes)
+        // Canonical ordering is a stable sort by combining class within each
+        // starter-delimited segment. Collect each segment and sort it in one
+        // batch (native numeric sort on ccc*65536 + original position) instead
+        // of copying the accumulated output list for every out-of-order mark.
+        // That keeps adversarial mark-heavy labels at O(n log n) rather than
+        // quadratic list rebuilds. Segment length is bounded by
+        // NHV_MAX_NFD_CODEPOINTS (2048), so 65536 packs the position losslessly.
         set co_output to []
-        set co_classes to []
+        set co_seg_codes to []
+        set co_seg_keys to []
         for each co_code in co_codes
             set co_ccc to nhv_ccc(co_code)
             if co_ccc is 0 then
+                if length(co_seg_codes) > 0 then
+                    set co_sorted_keys to sort(co_seg_keys)
+                    for each co_key in co_sorted_keys
+                        set co_output to push(co_output, co_seg_codes[co_key % 65536])
+                    end
+                    set co_seg_codes to []
+                    set co_seg_keys to []
+                end
                 set co_output to push(co_output, co_code)
-                set co_classes to push(co_classes, 0)
             else
-                set co_pos to length(co_output)
-                while co_pos > 0
-                    if co_classes[co_pos - 1] > co_ccc then
-                        set co_pos to co_pos - 1
-                    else
-                        break
-                    end
-                end
-                if co_pos is length(co_output) then
-                    set co_output to push(co_output, co_code)
-                    set co_classes to push(co_classes, co_ccc)
-                else
-                    set co_new_output to []
-                    set co_new_classes to []
-                    set co_i to 0
-                    while co_i < length(co_output)
-                        if co_i is co_pos then
-                            set co_new_output to push(co_new_output, co_code)
-                            set co_new_classes to push(co_new_classes, co_ccc)
-                        end
-                        set co_new_output to push(co_new_output, co_output[co_i])
-                        set co_new_classes to push(co_new_classes, co_classes[co_i])
-                        set co_i to co_i + 1
-                    end
-                    set co_output to co_new_output
-                    set co_classes to co_new_classes
-                end
+                set co_seg_keys to push(co_seg_keys, co_ccc * 65536 + length(co_seg_codes))
+                set co_seg_codes to push(co_seg_codes, co_code)
+            end
+        end
+        if length(co_seg_codes) > 0 then
+            set co_sorted_keys to sort(co_seg_keys)
+            for each co_key in co_sorted_keys
+                set co_output to push(co_output, co_seg_codes[co_key % 65536])
             end
         end
         give back co_output
@@ -3196,30 +3203,57 @@ module net_hostname_validate
             give back nothing
         end
         set nfc_ordered to nhv_canonical_order(nfc_expanded)
+        // After canonical ordering each starter is followed by its marks in
+        // nondecreasing ccc order. Compose into a per-segment starter variable
+        // and collect unconsumed marks, then emit the segment once. This avoids
+        // copying the whole output list for every successful composition.
         set nfc_output to []
-        set nfc_starter_index to -1
+        set nfc_have_starter to no
+        set nfc_starter to 0
+        set nfc_marks to []
         set nfc_last_ccc to 0
         for each nfc_code in nfc_ordered
             set nfc_ccc to nhv_ccc(nfc_code)
             set nfc_composed to no
-            if nfc_starter_index >= 0 then
+            if nfc_have_starter then
                 if nfc_last_ccc is 0 or nfc_last_ccc < nfc_ccc then
-                    set nfc_base to nfc_output[nfc_starter_index]
-                    set nfc_combined to nhv_nfc_compose_code(nfc_base, nfc_code)
+                    set nfc_combined to nhv_nfc_compose_code(nfc_starter, nfc_code)
                     if nfc_combined >= 0 then
-                        set nfc_output to nhv_list_replace(nfc_output, nfc_starter_index, nfc_combined)
+                        set nfc_starter to nfc_combined
                         set nfc_composed to yes
                     end
                 end
             end
             if not nfc_composed then
-                set nfc_output to push(nfc_output, nfc_code)
                 if nfc_ccc is 0 then
-                    set nfc_starter_index to length(nfc_output) - 1
+                    // A starter that did not compose begins a new segment.
+                    // Flush the previous segment (Hangul L+V+T composition and
+                    // other ccc-0 pairs are handled above before flushing).
+                    if nfc_have_starter then
+                        set nfc_output to push(nfc_output, nfc_starter)
+                        for each nfc_mark in nfc_marks
+                            set nfc_output to push(nfc_output, nfc_mark)
+                        end
+                    end
+                    set nfc_have_starter to yes
+                    set nfc_starter to nfc_code
+                    set nfc_marks to []
                     set nfc_last_ccc to 0
                 else
+                    if nfc_have_starter then
+                        set nfc_marks to push(nfc_marks, nfc_code)
+                    else
+                        // Leading marks before any starter are emitted in order.
+                        set nfc_output to push(nfc_output, nfc_code)
+                    end
                     set nfc_last_ccc to nfc_ccc
                 end
+            end
+        end
+        if nfc_have_starter then
+            set nfc_output to push(nfc_output, nfc_starter)
+            for each nfc_mark in nfc_marks
+                set nfc_output to push(nfc_output, nfc_mark)
             end
         end
         give back nfc_output
@@ -3450,39 +3484,6 @@ module net_hostname_validate
             end
         end
         give back yes
-    end
-
-    to nhv_matches_property(mp_character, mp_property)
-        // Dispatch to module-level cached patterns; no regex pattern text is
-        // assembled per character or per call.
-        if mp_property is "M" then
-            give back regex.is_match(mp_character, NHV_PATTERN_M)
-        end
-        if mp_property is "C" then
-            give back regex.is_match(mp_character, NHV_PATTERN_C)
-        end
-        if mp_property is "S" then
-            give back regex.is_match(mp_character, NHV_PATTERN_S)
-        end
-        if mp_property is "Z" then
-            give back regex.is_match(mp_character, NHV_PATTERN_Z)
-        end
-        if mp_property is "P" then
-            give back regex.is_match(mp_character, NHV_PATTERN_P)
-        end
-        if mp_property is "L" then
-            give back regex.is_match(mp_character, NHV_PATTERN_L)
-        end
-        if mp_property is "Nl" then
-            give back regex.is_match(mp_character, NHV_PATTERN_NL)
-        end
-        if mp_property is "No" then
-            give back regex.is_match(mp_character, NHV_PATTERN_NO)
-        end
-        if mp_property is "Nd" then
-            give back regex.is_match(mp_character, NHV_PATTERN_ND)
-        end
-        give back no
     end
 
     to nhv_lookup_code_ranges(lcr_code, lcr_ranges)
@@ -4164,8 +4165,7 @@ module net_hostname_validate
                 give back no
             end
         end
-        set ulv_first to text.slice(ulv_label, 0, 1)
-        if nhv_matches_property(ulv_first, "M") then
+        if nhv_code_in_ranges(ulv_codes[0], NHV_MARK_RANGES) then
             give back no
         end
         set ulv_index to 0
@@ -4560,15 +4560,14 @@ module net_hostname_validate
             give back nothing
         end
         // Bound the raw input in UTF-8 octets (not characters) before
-        // trimming or conversion.
+        // validation or conversion. Padding is rejected, never trimmed.
         if length(bytes_from_text(name)) > NHV_MAX_INPUT_OCTETS then
             give back nothing
         end
         if not nhv_utf8_valid_text(name) then
             give back nothing
         end
-        set hn_trimmed to nhv_trim_ascii(name)
-        set hn_ascii to hostname_to_ascii(hn_trimmed)
+        set hn_ascii to hostname_to_ascii(name)
         if hn_ascii is nothing then
             give back nothing
         end
@@ -4697,6 +4696,12 @@ module net_hostname_validate
             if length(v4_part) > 3 then
                 give back no
             end
+            // RFC 3986 dec-octet rules forbid leading zeros in multi-digit
+            // octets. Rejecting them avoids the octal/leading-zero ambiguity
+            // that differing URL parsers and host resolvers treat differently.
+            if length(v4_part) > 1 and starts_with(v4_part, "0") then
+                give back no
+            end
             set v4_value to 0
             set v4_index to 0
             while v4_index < length(v4_part)
@@ -4792,7 +4797,14 @@ module net_hostname_validate
             if v6_right is nothing then
                 give back no
             end
-            if length(v6_left) + length(v6_right) > 7 then
+            set v6_compressed_total to 0
+            for each v6_left_weight in v6_left
+                set v6_compressed_total to v6_compressed_total + v6_left_weight
+            end
+            for each v6_right_weight in v6_right
+                set v6_compressed_total to v6_compressed_total + v6_right_weight
+            end
+            if v6_compressed_total > 7 then
                 give back no
             end
             give back yes
@@ -4817,6 +4829,37 @@ module net_hostname_validate
         give back yes
     end
 
+    to nhv_numeric_host_body_ok(nhb_body)
+        // Classifies an already-trimmed host body whose labels are checked for
+        // decimal, 0x-hex, or other numeric-host label forms.
+        if length(nhb_body) is 0 then
+            give back no
+        end
+        if starts_with(nhb_body, ".") or ends_with(nhb_body, ".") then
+            give back no
+        end
+        if contains(nhb_body, "..") then
+            give back no
+        end
+        set nhb_labels to split(nhb_body, ".")
+        if length(nhb_labels) < 1 then
+            give back no
+        end
+        for each nhb_label in nhb_labels
+            if not nhv_is_numeric_host_label(nhb_label) then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to nhv_strip_trailing_dot(std_text)
+        if ends_with(std_text, ".") then
+            give back text.slice(std_text, 0, length(std_text) - 1)
+        end
+        give back std_text
+    end
+
     to hostname_is_ip_literal(name)
         if not is_text(name) then
             give back no
@@ -4827,11 +4870,41 @@ module net_hostname_validate
         if not nhv_utf8_valid_text(name) then
             give back no
         end
-        if nhv_ipv4_literal(name) then
+        set hil_body to nhv_strip_trailing_dot(name)
+        if nhv_ipv4_literal(hil_body) then
             give back yes
         end
-        if nhv_ipv6_literal(name) then
+        if nhv_ipv6_literal(hil_body) then
             give back yes
+        end
+        // Also classify the UTS46-mapped Unicode form. Compatibility
+        // characters (for example fullwidth digits or fullwidth brackets)
+        // fold into ordinary ASCII addresses ("１２７.０.０.１" ->
+        // "127.0.0.1", "［::1］" -> "[::1]"), so inspecting only the raw
+        // text would let callers using this predicate as an SSRF blocklist be
+        // bypassed.
+        set hil_mapped to nhv_uts46_map_text(name)
+        if hil_mapped is not nothing then
+            set hil_mapped_body to nhv_strip_trailing_dot(hil_mapped)
+            if nhv_ipv4_literal(hil_mapped_body) then
+                give back yes
+            end
+            if nhv_ipv6_literal(hil_mapped_body) then
+                give back yes
+            end
+        end
+        // Also classify the canonical ASCII hostname form so names that only
+        // map under the full per-label pipeline (e.g. longer multi-label
+        // names beyond the single UTS46 map bound) are still detected.
+        set hil_ascii to hostname_to_ascii(name)
+        if hil_ascii is not nothing then
+            set hil_ascii_body to nhv_strip_trailing_dot(hil_ascii)
+            if nhv_ipv4_literal(hil_ascii_body) then
+                give back yes
+            end
+            if nhv_ipv6_literal(hil_ascii_body) then
+                give back yes
+            end
         end
         give back no
     end
@@ -4849,29 +4922,31 @@ module net_hostname_validate
         if length(name) is 0 then
             give back no
         end
-        set nh_body to name
-        if ends_with(nh_body, ".") then
-            set nh_body to text.slice(nh_body, 0, length(nh_body) - 1)
+        set nh_body to nhv_strip_trailing_dot(name)
+        if nhv_numeric_host_body_ok(nh_body) then
+            give back yes
         end
-        if length(nh_body) is 0 then
-            give back no
-        end
-        if starts_with(nh_body, ".") or ends_with(nh_body, ".") then
-            give back no
-        end
-        if contains(nh_body, "..") then
-            give back no
-        end
-        set nh_labels to split(nh_body, ".")
-        if length(nh_labels) < 1 then
-            give back no
-        end
-        for each nh_label in nh_labels
-            if not nhv_is_numeric_host_label(nh_label) then
-                give back no
+        // Compatibility characters can fold to a numeric/hex/octal host in
+        // ASCII form (for example "０ｘ７ｆ.０.０.１" -> "0x7f.0.0.1").
+        // Classify the UTS46-mapped form too so this predicate cannot be
+        // bypassed as an SSRF guard.
+        set nh_mapped to nhv_uts46_map_text(name)
+        if nh_mapped is not nothing then
+            set nh_canon to nhv_strip_trailing_dot(nh_mapped)
+            if nhv_numeric_host_body_ok(nh_canon) then
+                give back yes
             end
         end
-        give back yes
+        // Also classify the canonical ASCII hostname form for names beyond
+        // the single-pass UTS46 map bound.
+        set nh_ascii to hostname_to_ascii(name)
+        if nh_ascii is not nothing then
+            set nh_canon_ascii to nhv_strip_trailing_dot(nh_ascii)
+            if nhv_numeric_host_body_ok(nh_canon_ascii) then
+                give back yes
+            end
+        end
+        give back no
     end
 
     to hostname_is_single_label(name)
@@ -5164,6 +5239,9 @@ module net_hostname_validate
         if not nhv_two_col_ranges_ok(NHV_CASE_IGNORABLE_RANGES) then
             give back no
         end
+        if not nhv_two_col_ranges_ok(NHV_MARK_RANGES) then
+            give back no
+        end
         if not nhv_two_col_ranges_ok(NHV_NFKC_UNSTABLE_RANGES) then
             give back no
         end
@@ -5230,6 +5308,9 @@ module net_hostname_validate
         if nhv_table_checksum(NHV_CASE_IGNORABLE_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_case_ignorable then
             give back no
         end
+        if nhv_table_checksum(NHV_MARK_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_mark then
+            give back no
+        end
         if nhv_table_checksum(NHV_NFD_TABLE) is not NHV_TABLE_CHECKSUMS.nhv_nfd then
             give back no
         end
@@ -5286,6 +5367,12 @@ module net_hostname_validate
             give back no
         end
         if nhv_ccc(768) is not 230 or nhv_ccc(803) is not 220 or nhv_ccc(2381) is not 9 then
+            give back no
+        end
+        if nhv_code_in_ranges(768, NHV_MARK_RANGES) is not yes or nhv_code_in_ranges(769, NHV_MARK_RANGES) is not yes then
+            give back no
+        end
+        if nhv_code_in_ranges(65, NHV_MARK_RANGES) is not no or nhv_code_in_ranges(48, NHV_MARK_RANGES) is not no then
             give back no
         end
         if nhv_bidi_class(65) is not 1 or nhv_bidi_class(48) is not 4 or nhv_bidi_class(45) is not 6 then

@@ -12,7 +12,7 @@ test "slice3.4 sharp-s case folding and dotted capital I UTS46 mapping"
     expect net_hostname_validate.hostname_to_ascii("ẞ.DE.") to be "xn--zca.de."
     expect net_hostname_validate.hostname_is_valid("ẞ.DE.") to be yes
     expect net_hostname_validate.hostname_split_labels("ẞ.DE.") to be ["xn--zca", "de"]
-    expect net_hostname_validate.hostname_normalize("  ẞ.DE.  ") to be "xn--zca.de"
+    expect net_hostname_validate.hostname_normalize("  ẞ.DE.  ") to be nothing
     expect net_hostname_validate.hostname_to_ascii("ẞ.example") to be net_hostname_validate.hostname_to_ascii("ß.example")
     set dotted_pairs to [["İ", "xn--i-9bb"], ["İ.example", "xn--i-9bb.example"], ["aİb.example", "xn--aib-9dc.example"], ["i\u0307", "xn--i-9bb"], ["I\u0307", "xn--i-9bb"], ["i\u0307.example", "xn--i-9bb.example"]]
     for each pair in dotted_pairs

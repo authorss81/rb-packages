@@ -17,8 +17,8 @@ end
 
 test "final edge hostname_normalize trims mixed ASCII padding and rejects padded roots"
     import net_hostname_validate
-    expect net_hostname_validate.hostname_normalize("\r\n\t Example.COM.\t\r\n") to be "example.com"
-    expect net_hostname_validate.hostname_normalize(" \t münchen.de \n ") to be "xn--mnchen-3ya.de"
+    expect net_hostname_validate.hostname_normalize("\r\n\t Example.COM.\t\r\n") to be nothing
+    expect net_hostname_validate.hostname_normalize(" \t münchen.de \n ") to be nothing
     expect net_hostname_validate.hostname_normalize("e\u0301.example.") to be "xn--9ca.example"
     expect net_hostname_validate.hostname_normalize("  .  ") to be nothing
     expect net_hostname_validate.hostname_normalize("\t.\r") to be nothing
@@ -66,12 +66,12 @@ end
 
 test "final edge hostname_is_ip_literal covers compressed embedded IPv4 forms"
     import net_hostname_validate
-    set literals to ["::192.0.2.1", "::ffff:192.0.2.1", "::ffff:0:192.0.2.1", "[::ffff:192.0.2.1]", "64:ff9b::192.0.2.33", "1:2:3:4:5:6:192.0.2.1", "0:0:0:0:0:0:0:0", "[::]"]
+    set literals to ["::192.0.2.1", "::ffff:192.0.2.1", "::ffff:0:192.0.2.1", "[::ffff:192.0.2.1]", "64:ff9b::192.0.2.33", "1:2:3:4:5:6:192.0.2.1", "0:0:0:0:0:0:0:0", "[::]", "1.2.3.4.", "::ffff:1.2.3.4."]
     for each literal in literals
         expect net_hostname_validate.hostname_is_ip_literal(literal) to be yes
         expect net_hostname_validate.hostname_is_fqdn(literal) to be no
     end
-    set non_literals to ["::ffff:192.0.2.1:80", "[::1]:80", "::1]", "[::1", "2001:db8:::1", "::ffff:1.2.3.4.", "::ffff:1.2.3", "::ffff:1.2.3.256", "1:2:3:4:5:192.0.2.1", "1:2:3:4:5:6:7:192.0.2.1", "fe80::1%25eth0", "1.2.3.4.", "01.2.3.256", ""]
+    set non_literals to ["::ffff:192.0.2.1:80", "[::1]:80", "::1]", "[::1", "2001:db8:::1", "::ffff:1.2.3", "::ffff:1.2.3.256", "1:2:3:4:5:192.0.2.1", "1:2:3:4:5:6:7:192.0.2.1", "fe80::1%25eth0", "01.2.3.256", ""]
     for each bad in non_literals
         expect net_hostname_validate.hostname_is_ip_literal(bad) to be no
         expect net_hostname_validate.hostname_is_fqdn(bad) to be no

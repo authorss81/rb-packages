@@ -273,7 +273,7 @@ end
 test "slice4 review whitespace policy is explicit and consistent across APIs"
     import net_hostname_validate
     // Only ASCII space, tab, CR, and LF are trimmed by hostname_normalize.
-    expect net_hostname_validate.hostname_normalize(" \t\r\nexample.com \t\r\n") to be "example.com"
+    expect net_hostname_validate.hostname_normalize(" \t\r\nexample.com \t\r\n") to be nothing
     set untrimmable to ["\u000Bexample.com", "example.com\u000C", " \u000Bexample.com", "example.com\u000C ", "example\u000B.com", "example\u000C.com", "\u000B", "\u000C", "\u000B.\u000C"]
     for each padded in untrimmable
         expect net_hostname_validate.hostname_to_ascii(padded) to be nothing
@@ -287,8 +287,8 @@ test "slice4 review whitespace policy is explicit and consistent across APIs"
         expect net_hostname_validate.hostname_is_valid(padded_name) to be no
         expect net_hostname_validate.hostname_split_labels(padded_name) to be nothing
     end
-    expect net_hostname_validate.hostname_normalize(" example.com.") to be "example.com"
-    expect net_hostname_validate.hostname_normalize("\t\r\nlocalhost\n\r\t") to be "localhost"
+    expect net_hostname_validate.hostname_normalize(" example.com.") to be nothing
+    expect net_hostname_validate.hostname_normalize("\t\r\nlocalhost\n\r\t") to be nothing
 end
 
 test "slice4 review all documented bounds use octet or code-point semantics deliberately"
@@ -349,7 +349,7 @@ test "slice4 review all documented bounds use octet or code-point semantics deli
     set exact_octets to padding + "\u00E9"
     expect length(exact_octets) to be 1023
     expect length(bytes_from_text(exact_octets)) to be 1024
-    expect net_hostname_validate.hostname_normalize(exact_octets) to be "xn--9ca"
+    expect net_hostname_validate.hostname_normalize(exact_octets) to be nothing
     set over_octets to exact_octets + " "
     expect length(over_octets) to be 1024
     expect length(bytes_from_text(over_octets)) to be 1025

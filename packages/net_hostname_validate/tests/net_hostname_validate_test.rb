@@ -122,9 +122,9 @@ end
 test "hostname_normalize produces canonical lowercase ASCII"
     import net_hostname_validate
     expect net_hostname_validate.hostname_normalize("Example.COM.") to be "example.com"
-    expect net_hostname_validate.hostname_normalize("  Example.COM  ") to be "example.com"
+    expect net_hostname_validate.hostname_normalize("  Example.COM  ") to be nothing
     expect net_hostname_validate.hostname_normalize("MÜNCHEN.DE") to be "xn--mnchen-3ya.de"
-    expect net_hostname_validate.hostname_normalize(" münchen.de ") to be "xn--mnchen-3ya.de"
+    expect net_hostname_validate.hostname_normalize(" münchen.de ") to be nothing
     expect net_hostname_validate.hostname_normalize("XN--MNCHEN-3YA.DE") to be "xn--mnchen-3ya.de"
     expect net_hostname_validate.hostname_normalize("localhost") to be "localhost"
     expect net_hostname_validate.hostname_normalize(".") to be nothing

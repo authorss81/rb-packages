@@ -17,7 +17,7 @@ test "slice3 final whitespace handling is strict and API-specific"
     import net_hostname_validate
     set outer_trim_ok to [" example.com", "example.com ", "\texample.com", "example.com\t", "\nexample.com", "example.com\r", " \t\r\nexample.com\r\n\t "]
     for each name in outer_trim_ok
-        expect net_hostname_validate.hostname_normalize(name) to be "example.com"
+        expect net_hostname_validate.hostname_normalize(name) to be nothing
         expect net_hostname_validate.hostname_to_ascii(name) to be nothing
         expect net_hostname_validate.hostname_is_valid(name) to be no
         expect net_hostname_validate.hostname_split_labels(name) to be nothing
@@ -55,7 +55,7 @@ test "slice3 final raw input length guard rejects oversized bodies"
     expect net_hostname_validate.hostname_split_labels(name1025) to be nothing
     expect net_hostname_validate.hostname_normalize(name1025) to be nothing
     set padded to "   example.com   "
-    expect net_hostname_validate.hostname_normalize(padded) to be "example.com"
+    expect net_hostname_validate.hostname_normalize(padded) to be nothing
     set pad_parts to []
     set pad_index to 0
     while pad_index < 1024
@@ -162,5 +162,5 @@ test "slice3 final canonical outputs remain idempotent across APIs"
             expect net_hostname_validate.hostname_split_labels(normalized) to be split(ascii, ".")
         end
     end
-    expect accepted_count to be 11
+    expect accepted_count to be 10
 end
