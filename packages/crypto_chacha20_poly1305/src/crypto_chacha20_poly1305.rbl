@@ -86,6 +86,11 @@ module crypto_chacha20_poly1305
     // `work_limit` before stream encryption or MAC reduction.
     constant CP_MAX_WORK_BLOCKS to 256
     constant CP_MAX_WORK_BYTES to 4096
+    // Upper bound for any single limb accepted by exported limb helpers. This
+    // is far above every internally produced raw/folded Poly1305 limb (the
+    // fixed 11-limb product peaks below 2^30) while rejecting absurd values
+    // before conversion arithmetic can lose integer precision.
+    constant CP_MAX_LIMB_INPUT to 1099511627776
     constant CP_BASE to 8192
     constant CP_LIMBS to 11
     // Fixed-width limb workspace used by Poly1305 reduction. Width 30 covers
@@ -128,14 +133,20 @@ module crypto_chacha20_poly1305
         give back no
     end
 
-    to _cp_fail(kind, detail)
-        set cp_fail_message to "crypto_chacha20_poly1305: " + kind + ": " + detail
-        assert(no, cp_fail_message)
+    to _cp_abort()
         // Assert-independent failure path: even in a host that disables
         // assertion checks, index an empty list so the call raises a
         // catchable runtime error instead of returning a sentinel value.
+        // Exported for direct regression coverage of this path; not part of
+        // the public crypto API.
         set cp_fail_guard to []
         give back cp_fail_guard[length(cp_fail_guard) + 1]
+    end
+
+    to _cp_fail(kind, detail)
+        set cp_fail_message to "crypto_chacha20_poly1305: " + kind + ": " + detail
+        assert(no, cp_fail_message)
+        give back _cp_abort()
     end
 
     to _cp_is_whole(value)
@@ -206,6 +217,15 @@ module crypto_chacha20_poly1305
         // Branch-free indicator for integer value < 0: returns 1 for negative
         // values and 0 for zero or positive values. The denominator is always
         // at least 1, and the expression uses fixed arithmetic only.
+        // Reject non-whole/non-finite and absurdly large inputs with a typed
+        // package error so this exported helper cannot return NaN or leak a
+        // raw host arithmetic failure into branchless mask construction.
+        if not _cp_is_whole(value) then
+            _cp_fail("invalid_input", "branch-free sign indicator requires a finite whole number")
+        end
+        if value < -CP_MAX_LIMB_INPUT or value > CP_MAX_LIMB_INPUT then
+            _cp_fail("invalid_input", "branch-free sign indicator input is out of range")
+        end
         set cp_cn_abs to math.abs(value)
         give back 1 - math.floor((value + cp_cn_abs + 1) / (2 * cp_cn_abs + 1))
     end
@@ -918,9 +938,9 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_bn_pad(value)
-        // Internal normalized-limb padding to the fixed 11-limb width. All
-        // callers pass already-validated internal limb lists; this fixed loop
-        // copies without secret-value branch checks.
+        // Internal normalized-limb padding to the fixed 11-limb width. Limb
+        // values are validated as bounded non-negative whole numbers; the
+        // fixed loop copies without secret-value branch checks.
         if not is_list(value) then
             _cp_fail("invalid_input", "limb value must be a list")
         end
@@ -931,7 +951,14 @@ module crypto_chacha20_poly1305
         set cp_bp_i to 0
         while cp_bp_i < CP_LIMBS
             if cp_bp_i < length(value) then
-                set cp_bp_out to push(cp_bp_out, value[cp_bp_i] + 0)
+                set cp_bp_limb to value[cp_bp_i]
+                if not _cp_is_whole(cp_bp_limb) then
+                    _cp_fail("invalid_input", "limb value must be a bounded non-negative whole number")
+                end
+                if cp_bp_limb < 0 or cp_bp_limb > CP_MAX_LIMB_INPUT then
+                    _cp_fail("invalid_input", "limb value must be a bounded non-negative whole number")
+                end
+                set cp_bp_out to push(cp_bp_out, cp_bp_limb + 0)
             else
                 set cp_bp_out to push(cp_bp_out, 0)
             end
@@ -981,7 +1008,10 @@ module crypto_chacha20_poly1305
         if not _cp_is_whole(offset) or not _cp_is_whole(count) or not _cp_is_whole(one_at) then
             _cp_fail("invalid_input", "block offset, count, and marker must be whole numbers")
         end
-        if offset < 0 or count < 0 or count > CP_POLY_BYTES or one_at < count or one_at > CP_POLY_BYTES then
+        if count < 1 then
+            _cp_fail("invalid_input", "block slice must contain at least one byte")
+        end
+        if offset < 0 or count > CP_POLY_BYTES or one_at < count or one_at > CP_POLY_BYTES then
             _cp_fail("invalid_input", "block slice is out of range")
         end
         if offset + count > length(data) then
@@ -1021,8 +1051,27 @@ module crypto_chacha20_poly1305
         if not _cp_is_whole(width) then
             _cp_fail("invalid_input", "limb normalization width must be a non-negative whole number")
         end
-        if width < 0 then
-            _cp_fail("invalid_input", "limb normalization width must be a non-negative whole number")
+        if width < 0 or width > CP_WIDE_LIMBS then
+            _cp_fail("invalid_input", "limb normalization width is out of range")
+        end
+        // Reject truncation instead of silently dropping high limbs: a width
+        // narrower than the input cannot represent the normalized value.
+        if width < length(values) then
+            _cp_fail("invalid_input", "limb normalization width must cover every input limb")
+        end
+        if length(values) > CP_WIDE_LIMBS then
+            _cp_fail("invalid_input", "limb normalization input exceeds " + to_text(CP_WIDE_LIMBS) + " limbs")
+        end
+        set cp_bn_validate_i to 0
+        while cp_bn_validate_i < length(values)
+            set cp_bn_validate_limb to values[cp_bn_validate_i]
+            if not _cp_is_whole(cp_bn_validate_limb) then
+                _cp_fail("invalid_input", "limb normalization values must be bounded non-negative whole numbers")
+            end
+            if cp_bn_validate_limb < 0 or cp_bn_validate_limb > CP_MAX_LIMB_INPUT then
+                _cp_fail("invalid_input", "limb normalization values must be bounded non-negative whole numbers")
+            end
+            set cp_bn_validate_i to cp_bn_validate_i + 1
         end
         set cp_bn_out to []
         set cp_bn_carry to 0
@@ -1037,8 +1086,13 @@ module crypto_chacha20_poly1305
             set cp_bn_carry to math.floor(cp_bn_value / CP_BASE)
             set cp_bn_i to cp_bn_i + 1
         end
-        // Callers choose widths with enough headroom that the carry is zero;
-        // no data-dependent carry loop is used.
+        // Reject carry-out-of-width instead of silently dropping it: the
+        // returned digits must represent the exact normalized value. Callers
+        // choose widths with headroom, so this check only trips on invalid
+        // direct helper inputs.
+        if cp_bn_carry is not 0 then
+            _cp_fail("invalid_input", "limb normalization carry exceeds width")
+        end
         give back cp_bn_out
     end
 
@@ -1142,6 +1196,20 @@ module crypto_chacha20_poly1305
         end
         if count < 0 or count > CP_LIMBS * 2 then
             _cp_fail("invalid_input", "byte count is out of range")
+        end
+        if length(values) > CP_WIDE_LIMBS then
+            _cp_fail("invalid_input", "limb input exceeds " + to_text(CP_WIDE_LIMBS) + " limbs")
+        end
+        set cp_lb_validate_i to 0
+        while cp_lb_validate_i < length(values)
+            set cp_lb_validate_limb to values[cp_lb_validate_i]
+            if not _cp_is_whole(cp_lb_validate_limb) then
+                _cp_fail("invalid_input", "limb values must be bounded non-negative whole numbers")
+            end
+            if cp_lb_validate_limb < 0 or cp_lb_validate_limb > CP_MAX_LIMB_INPUT then
+                _cp_fail("invalid_input", "limb values must be bounded non-negative whole numbers")
+            end
+            set cp_lb_validate_i to cp_lb_validate_i + 1
         end
         set cp_lb_out to []
         set cp_lb_byte to 0
@@ -1443,21 +1511,27 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_dc_cipher_measure) then
             give back cp_dc_cipher_measure
         end
+        // Tag framing (type and exact byte length) is checked before the AAD
+        // framing and combined work budget. Per-byte value validation and full
+        // conversion are deferred until after the work budget so an over-budget
+        // call reports work_limit even when the tag also contains bad bytes.
         if is_text(tag) then
             if length(tag) > CP_TAG_BYTES then
                 give back _cp_error("invalid_tag", "authentication tag must be exactly 16 bytes")
             end
-        else if is_list(tag) then
-            if length(tag) > CP_TAG_BYTES then
+            set cp_dc_tag_measure to _cp_check_text_bytes(tag, "tag", "invalid_tag", CP_TAG_BYTES, "authentication tag must be exactly 16 bytes")
+            if _cp_is_error(cp_dc_tag_measure) then
                 give back _cp_error("invalid_tag", "authentication tag must be exactly 16 bytes")
             end
-        end
-        set cp_dc_tag to _cp_to_bytes(tag, "tag", "invalid_tag")
-        if _cp_is_error(cp_dc_tag) then
-            give back cp_dc_tag
-        end
-        if length(cp_dc_tag) is not CP_TAG_BYTES then
-            give back _cp_error("invalid_tag", "authentication tag must be exactly 16 bytes")
+            if cp_dc_tag_measure.bytes is not CP_TAG_BYTES then
+                give back _cp_error("invalid_tag", "authentication tag must be exactly 16 bytes")
+            end
+        else if is_list(tag) then
+            if length(tag) is not CP_TAG_BYTES then
+                give back _cp_error("invalid_tag", "authentication tag must be exactly 16 bytes")
+            end
+        else
+            give back _cp_error("invalid_tag", "authentication tag must be text or a list of byte values")
         end
         set cp_dc_aad_measure to _cp_measure_aad(aad)
         if _cp_is_error(cp_dc_aad_measure) then
@@ -1466,6 +1540,13 @@ module crypto_chacha20_poly1305
         set cp_dc_work to _cp_check_aead_work(cp_dc_aad_measure.bytes, cp_dc_cipher_measure.bytes)
         if _cp_is_error(cp_dc_work) then
             give back cp_dc_work
+        end
+        set cp_dc_tag to _cp_to_bytes(tag, "tag", "invalid_tag")
+        if _cp_is_error(cp_dc_tag) then
+            give back cp_dc_tag
+        end
+        if length(cp_dc_tag) is not CP_TAG_BYTES then
+            give back _cp_error("invalid_tag", "authentication tag must be exactly 16 bytes")
         end
         set cp_dc_ciphertext to _cp_convert_measured(ciphertext, "ciphertext", "invalid_data", CP_MAX_PLAINTEXT, "ciphertext exceeds the supported 64 KiB limit")
         if _cp_is_error(cp_dc_ciphertext) then
@@ -1688,7 +1769,15 @@ module crypto_chacha20_poly1305
     end
 
     to chacha20_poly1305_max_plaintext()
+        // Framing/validation ceiling, NOT the accepted operational maximum.
+        // Lengths in (max_work_bytes(), max_plaintext()] fail with work_limit.
         give back CP_MAX_PLAINTEXT
+    end
+
+    to chacha20_poly1305_max_accepted_plaintext()
+        // Largest plaintext/AAD length actually accepted by encryption,
+        // decryption, and Poly1305 MAC calls under the per-call work budget.
+        give back CP_MAX_WORK_BYTES
     end
 
     to chacha20_poly1305_max_work_bytes()
@@ -1714,6 +1803,28 @@ module crypto_chacha20_poly1305
         give back {ok: yes, length: cp_cl_length, max: CP_MAX_WORK_BYTES, error_code: "", error: ""}
     end
 
+    to chacha20_poly1305_production_secret_use_allowed()
+        // Hard, machine-checkable restriction: this pure interpreted backend is
+        // not permitted for production secret keys. Deployments that need
+        // production secrets must use a platform-hardened constant-time
+        // cryptographic backend/binding with documented memory wiping instead.
+        give back no
+    end
+
+    to chacha20_poly1305_security_profile()
+        // Stable descriptor for deployment policy checks and audit tooling.
+        give back {
+            production_ready: no,
+            production_secret_use_allowed: no,
+            constant_time_guarantee: no,
+            memory_zeroization_guarantee: no,
+            nonce_reuse_safe: no,
+            backend: "pure-redblue-interpreted",
+            threat_model: "non-production: local microarchitectural side channels and process-memory inspection are excluded",
+            requires_hardened_backend_for_production: yes
+        }
+    end
+
     export chacha20_block, poly1305_mac
     export chacha20_poly1305_encrypt, chacha20_poly1305_decrypt
     export chacha20_poly1305_seal_detached, chacha20_poly1305_open_detached
@@ -1723,8 +1834,9 @@ module crypto_chacha20_poly1305
     export chacha20_poly1305_encrypt_result, chacha20_poly1305_decrypt_result
     export chacha20_poly1305_open_detached_result, chacha20_poly1305_seal_detached_result
     export chacha20_poly1305_seal_result, chacha20_poly1305_open_result
-    export chacha20_poly1305_max_plaintext, chacha20_poly1305_max_work_bytes, chacha20_poly1305_check_length
+    export chacha20_poly1305_max_plaintext, chacha20_poly1305_max_accepted_plaintext, chacha20_poly1305_max_work_bytes, chacha20_poly1305_check_length
+    export chacha20_poly1305_production_secret_use_allowed, chacha20_poly1305_security_profile
     // Internal validation/limb helpers exported for direct unit coverage of
     // their defensive failure paths; not part of the public crypto API.
-    export _cp_ct_negative, _cp_bn_from_block, _cp_bn_normalize, _cp_bn_low_bytes
+    export _cp_ct_negative, _cp_bn_from_block, _cp_bn_normalize, _cp_bn_low_bytes, _cp_abort
 end

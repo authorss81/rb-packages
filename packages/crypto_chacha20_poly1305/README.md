@@ -98,10 +98,13 @@ and `invalid_tag` respectively rather than a generic `invalid_data`.
 Unexpected/internal exceptions are reported distinctly as `internal_error`
 with a non-empty detail rather than being mislabeled as invalid input.
 
-`chacha20_poly1305_max_plaintext()` returns the package framing/validation
-ceiling `65536` bytes (64 KiB) for plaintext, ciphertext, and AAD. Inputs above
-this bound are rejected with `length_limit` before any MAC or stream work
-begins. `chacha20_poly1305_check_length(n)` enforces the actual operational
+`chacha20_poly1305_max_accepted_plaintext()` (equal to
+`chacha20_poly1305_max_work_bytes()`, `4096`) reports the largest plaintext/AAD
+size actually accepted per call. `chacha20_poly1305_max_plaintext()` returns
+the framing/validation ceiling `65536` bytes (64 KiB) for plaintext, ciphertext,
+and AAD; it is intentionally distinct from the accepted operational maximum,
+and inputs above it are rejected with `length_limit` before any MAC or stream
+work begins. `chacha20_poly1305_check_length(n)` enforces the actual operational
 contract: whole non-negative lengths up to `chacha20_poly1305_max_work_bytes()`
 (`4096` bytes) return `ok: yes`; lengths from `4097` through `65536` return
 `ok: no` with `error_code: "work_limit"`; lengths above `65536` (or malformed
@@ -110,6 +113,15 @@ internal Poly1305 message validation limit covers the maximum padded AEAD MAC
 input (`2 * CP_MAX_PLAINTEXT + 32` bytes), while the same `4096`-byte work
 budget is also enforced on standalone `poly1305_mac` and `chacha20_xor`/`_result`
 inputs.
+
+`chacha20_poly1305_production_secret_use_allowed()` returns `no`, and
+`chacha20_poly1305_security_profile()` returns a stable record
+(`production_ready`, `production_secret_use_allowed`,
+`constant_time_guarantee`, `memory_zeroization_guarantee`,
+`nonce_reuse_safe`, `backend`, `threat_model`,
+`requires_hardened_backend_for_production`) for deployment policy and audit
+tooling. These make the non-production boundary machine-checkable rather than
+documentation-only.
 
 Text inputs are UTF-8 measured in bounded code-point chunks against these byte
 limits before any full-size byte list is constructed, so multibyte text that
@@ -188,7 +200,11 @@ not a hardened production cryptographic backend for side-channel-sensitive or
 zeroization-sensitive deployments. **It MUST NOT be used with production secret
 keys or for production secret deployment.** Production secret use requires a
 platform-hardened constant-time cryptographic backend/binding with documented
-memory wiping.
+memory wiping. The exported
+`chacha20_poly1305_production_secret_use_allowed()` policy check always returns
+`no`, and `chacha20_poly1305_security_profile()` reports
+`production_ready: no`, `constant_time_guarantee: no`, and
+`memory_zeroization_guarantee: no`.
 
 Callers must use a fresh, unpredictable nonce for every encryption under the
 same key. Reusing a nonce with ChaCha20-Poly1305 is catastrophic for both
