@@ -712,6 +712,85 @@ module cli_progress_bar
         give back cpb_rep_out
     end
 
+    to _sgr_param_is_zero(cpb_spz_value)
+        // A parameter resets all attributes only when it is empty or consists
+        // exclusively of zeros ("0", "00", ...).
+        if cpb_spz_value is "" then
+            give back yes
+        end
+        set cpb_spz_i to 0
+        while cpb_spz_i < length(cpb_spz_value)
+            if text.slice(cpb_spz_value, cpb_spz_i, 1) is not "0" then
+                give back no
+            end
+            set cpb_spz_i to cpb_spz_i + 1
+        end
+        give back yes
+    end
+
+    to _sgr_apply_params(cpb_sap_body, cpb_sap_modified, cpb_sap_closed)
+        // Statefully applies one SGR parameter list. Extended color
+        // introducers (38/48/58) consume their following mode and operand
+        // parameters so a trailing "0" channel (black) is never mistaken for
+        // a full reset. Unterminated or ambiguous forms conservatively leave
+        // terminal state modified.
+        if not cpb_sap_closed then
+            give back yes
+        end
+        set cpb_sap_params to []
+        set cpb_sap_current to ""
+        set cpb_sap_i to 0
+        while cpb_sap_i < length(cpb_sap_body)
+            set cpb_sap_char to text.slice(cpb_sap_body, cpb_sap_i, 1)
+            if cpb_sap_char is ";" then
+                set cpb_sap_params to push(cpb_sap_params, cpb_sap_current)
+                set cpb_sap_current to ""
+            else
+                set cpb_sap_current to cpb_sap_current + cpb_sap_char
+            end
+            set cpb_sap_i to cpb_sap_i + 1
+        end
+        set cpb_sap_params to push(cpb_sap_params, cpb_sap_current)
+
+        set cpb_sap_count to length(cpb_sap_params)
+        set cpb_sap_i to 0
+        while cpb_sap_i < cpb_sap_count
+            set cpb_sap_param to cpb_sap_params[cpb_sap_i]
+            if contains(cpb_sap_param, ":") then
+                // Colon subparameters belong to a single attribute. Extended
+                // color forms (38/48/58) are colors; anything else with
+                // subparameters is ambiguous and conservatively stays modified.
+                set cpb_sap_modified to yes
+                set cpb_sap_i to cpb_sap_i + 1
+            else if cpb_sap_param is "38" or cpb_sap_param is "48" or cpb_sap_param is "58" then
+                set cpb_sap_modified to yes
+                set cpb_sap_mode to ""
+                if cpb_sap_i + 1 < cpb_sap_count then
+                    set cpb_sap_mode to cpb_sap_params[cpb_sap_i + 1]
+                end
+                if cpb_sap_mode is "5" then
+                    set cpb_sap_i to cpb_sap_i + 3
+                else if cpb_sap_mode is "2" then
+                    set cpb_sap_i to cpb_sap_i + 5
+                else
+                    // Unknown extended-color mode: consume the introducer and
+                    // its mode, but keep the modified state.
+                    set cpb_sap_i to cpb_sap_i + 2
+                end
+                if cpb_sap_i > cpb_sap_count then
+                    set cpb_sap_i to cpb_sap_count
+                end
+            else if _sgr_param_is_zero(cpb_sap_param) then
+                set cpb_sap_modified to no
+                set cpb_sap_i to cpb_sap_i + 1
+            else
+                set cpb_sap_modified to yes
+                set cpb_sap_i to cpb_sap_i + 1
+            end
+        end
+        give back cpb_sap_modified
+    end
+
     to _sgr_reset_state(cpb_srs_text)
         // Returns "none" when no SGR sequence is present, "reset" when the last
         // SGR sequence returns to default attributes, or "color" when terminal
@@ -726,57 +805,25 @@ module cli_progress_bar
         set cpb_srs_index to 0
         while cpb_srs_index < cpb_srs_len
             if text.slice(cpb_srs_safe, cpb_srs_index, 1) is "\u001b" then
-                set cpb_srs_scan to cpb_srs_index + 2
-                set cpb_srs_param to ""
-                set cpb_srs_closed to no
-                while cpb_srs_scan < cpb_srs_len and not cpb_srs_closed
-                    set cpb_srs_token to text.slice(cpb_srs_safe, cpb_srs_scan, 1)
-                    if cpb_srs_token is "m" or cpb_srs_token is ";" then
-                        // Evaluate parameters in order: a zero resets all
-                        // attributes, and any later non-zero parameter
-                        // re-applies a decoration.
-                        if contains(cpb_srs_param, ":") then
-                            set cpb_srs_param to text.split(cpb_srs_param, ":")[0]
-                        end
-                        if cpb_srs_param is "" then
-                            set cpb_srs_modified to no
-                        else
-                            set cpb_srs_zero to yes
-                            set cpb_srs_pi to 0
-                            while cpb_srs_pi < length(cpb_srs_param)
-                                set cpb_srs_pc to text.slice(cpb_srs_param, cpb_srs_pi, 1)
-                                if cpb_srs_pc is not "0" then
-                                    set cpb_srs_zero to no
-                                end
-                                set cpb_srs_pi to cpb_srs_pi + 1
-                            end
-                            if cpb_srs_zero then
-                                set cpb_srs_modified to no
-                            else
-                                set cpb_srs_modified to yes
-                            end
-                        end
-                        set cpb_srs_param to ""
+                if cpb_srs_index + 1 < cpb_srs_len and text.slice(cpb_srs_safe, cpb_srs_index + 1, 1) is "[" then
+                    set cpb_srs_scan to cpb_srs_index + 2
+                    set cpb_srs_body to ""
+                    set cpb_srs_closed to no
+                    while cpb_srs_scan < cpb_srs_len and not cpb_srs_closed
+                        set cpb_srs_token to text.slice(cpb_srs_safe, cpb_srs_scan, 1)
                         if cpb_srs_token is "m" then
                             set cpb_srs_closed to yes
                         else
+                            set cpb_srs_body to cpb_srs_body + cpb_srs_token
                             set cpb_srs_scan to cpb_srs_scan + 1
                         end
-                    else if cpb_srs_token is ":" then
-                        // Subparameters belong to the current parameter.
-                        set cpb_srs_param to cpb_srs_param + ":"
-                        set cpb_srs_scan to cpb_srs_scan + 1
-                    else
-                        // Only interrogate the leading numeric code (before any
-                        // colon subparameters) for zero/reset semantics.
-                        if not contains(cpb_srs_param, ":") then
-                            set cpb_srs_param to cpb_srs_param + cpb_srs_token
-                        end
-                        set cpb_srs_scan to cpb_srs_scan + 1
                     end
+                    set cpb_srs_saw to yes
+                    set cpb_srs_modified to _sgr_apply_params(cpb_srs_body, cpb_srs_modified, cpb_srs_closed)
+                    set cpb_srs_index to cpb_srs_scan + 1
+                else
+                    set cpb_srs_index to cpb_srs_index + 1
                 end
-                set cpb_srs_saw to yes
-                set cpb_srs_index to cpb_srs_scan + 1
             else
                 set cpb_srs_index to cpb_srs_index + 1
             end
