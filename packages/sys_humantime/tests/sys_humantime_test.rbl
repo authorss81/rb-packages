@@ -1265,8 +1265,8 @@ test "malformed UTF-8 byte boundaries and byte-safety through all public APIs"
             give back to_text(error.message)
         end
     end
-    to ht_check_public_text(candidate)
-        set actions to [
+    to ht_text_entry_actions(candidate)
+        give back [
             to ()
                 H.parse_duration(candidate)
             end,
@@ -1283,7 +1283,9 @@ test "malformed UTF-8 byte boundaries and byte-safety through all public APIs"
                 H.format_duration(candidate)
             end
         ]
-        for each function_call in actions
+    end
+    to ht_check_public_text(candidate)
+        for each function_call in ht_text_entry_actions(candidate)
             try
                 set ignored to function_call()
             catch error of Runtime
@@ -1293,12 +1295,84 @@ test "malformed UTF-8 byte boundaries and byte-safety through all public APIs"
             end
         end
     end
+    // Malformed-text contract: every public entry point must reject the
+    // candidate with a typed sys_humantime error; a normal return is a failure.
+    to ht_assert_rejects_public_text(candidate)
+        for each function_call in ht_text_entry_actions(candidate)
+            set rejected to no
+            try
+                set ignored to function_call()
+            catch error of Runtime
+                set rejected to yes
+                set message to to_text(error.message)
+                expect text.contains(message, "sys_humantime:") to be yes
+                expect length(message) < 160 to be yes
+            end
+            expect rejected to be yes
+        end
+    end
+    to ht_is_valid_utf8(byte_values)
+        set utf_index to 0
+        set utf_length to length(byte_values)
+        while utf_index < utf_length
+            set utf_b0 to byte_values[utf_index]
+            if utf_b0 < 128 then
+                set utf_index to utf_index + 1
+            else if utf_b0 >= 194 and utf_b0 <= 223 then
+                if utf_index + 1 >= utf_length then
+                    give back no
+                end
+                set utf_b1 to byte_values[utf_index + 1]
+                if utf_b1 < 128 or utf_b1 > 191 then
+                    give back no
+                end
+                set utf_index to utf_index + 2
+            else if utf_b0 >= 224 and utf_b0 <= 239 then
+                if utf_index + 2 >= utf_length then
+                    give back no
+                end
+                set utf_b1 to byte_values[utf_index + 1]
+                set utf_b2 to byte_values[utf_index + 2]
+                if utf_b1 < 128 or utf_b1 > 191 or utf_b2 < 128 or utf_b2 > 191 then
+                    give back no
+                end
+                if utf_b0 is 224 and utf_b1 < 160 then
+                    give back no
+                end
+                if utf_b0 is 237 and utf_b1 > 159 then
+                    give back no
+                end
+                set utf_index to utf_index + 3
+            else if utf_b0 >= 240 and utf_b0 <= 244 then
+                if utf_index + 3 >= utf_length then
+                    give back no
+                end
+                set utf_b1 to byte_values[utf_index + 1]
+                set utf_b2 to byte_values[utf_index + 2]
+                set utf_b3 to byte_values[utf_index + 3]
+                if utf_b1 < 128 or utf_b1 > 191 or utf_b2 < 128 or utf_b2 > 191 or utf_b3 < 128 or utf_b3 > 191 then
+                    give back no
+                end
+                if utf_b0 is 240 and utf_b1 < 144 then
+                    give back no
+                end
+                if utf_b0 is 244 and utf_b1 > 143 then
+                    give back no
+                end
+                set utf_index to utf_index + 4
+            else
+                give back no
+            end
+        end
+        give back yes
+    end
     set malformed_bytes to [
         [255], [128], [192, 128], [194], [195], [226, 130],
         [224, 128, 128], [237, 160, 128], [240, 159, 152],
         [244, 144, 128, 128], [194, 0], [49, 115, 255, 50, 115]
     ]
     for each seq in malformed_bytes
+        expect ht_is_valid_utf8(seq) to be no
         set built to no
         set candidate to ""
         try
@@ -1311,7 +1385,7 @@ test "malformed UTF-8 byte boundaries and byte-safety through all public APIs"
         if built then
             // Defensive: if a runtime ever yields malformed text objects,
             // every public entry point must reject them with typed errors.
-            ht_check_public_text(candidate)
+            ht_assert_rejects_public_text(candidate)
         end
     end
     // Raw valid byte sequences (including multibyte UTF-8 and controls) are
@@ -1347,14 +1421,17 @@ test "malformed UTF-8 byte boundaries and byte-safety through all public APIs"
         end
         set built to no
         set candidate to ""
+        set bytes_valid to ht_is_valid_utf8(bytes)
         try
             set candidate to bytes_text(bytes)
             set built to yes
         catch error of Runtime
+            expect bytes_valid to be no
             set boundary_message to to_text(error.message)
             expect text.contains(boundary_message, "utf-8") to be yes
         end
         if built then
+            expect bytes_valid to be yes
             ht_check_public_text(candidate)
         end
         set byte_iteration to byte_iteration + 1
@@ -1545,4 +1622,285 @@ test "numeric seconds contract enforces safe upper bound and rejects lossy sub-n
     expect message is not nothing to be yes
     expect text.contains(message, "sys_humantime:") to be yes
     expect text.contains(message, "out of range") to be yes
+end
+
+test "maximum seconds literal is the exact nearest double and rejects its upper ULP"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+        give back nothing
+    end
+    set maximum to 9007199254740991
+    // Bit-identity of the literal used by HT_MAX_SECONDS: the nearest double
+    // to maximum/1e9 must multiply back to the exact safe integer, not round up.
+    expect 9007199.254740991 is maximum / 1000000000 to be yes
+    expect 9007199.254740991 * 1000000000 to be 9007199254740991
+    expect H.duration_nanos(9007199.254740991) to be maximum
+    expect H.parse_secs(9007199.254740991) to be 9007199.254740991
+    // The next double above HT_MAX_SECONDS scales to 2^53 = 9007199254740992.
+    expect 9007199.254740993 * 1000000000 to be 9007199254740992
+    for each above in [9007199.254740993, 9007199.254740994, 9007199.254741]
+        for each action in [
+            to ()
+                H.duration_nanos(above)
+            end,
+            to ()
+                H.parse_secs(above)
+            end,
+            to ()
+                H.format_secs(above)
+            end
+        ]
+            set message to ht_error_message(action)
+            expect message is not nothing to be yes
+            expect text.contains(message, "sys_humantime:") to be yes
+            expect text.contains(message, "out of range") to be yes
+        end
+    end
+    // The double immediately below the maximum is accepted and maps to its
+    // own exact whole-nanosecond count (no identity collapse).
+    expect 9007199.254740989 * 1000000000 to be 9007199254740989
+    expect H.duration_nanos(9007199.254740989) to be 9007199254740989
+    expect H.parse_secs(9007199.254740989) to be 9007199.254740989
+    expect H.duration_nanos(9007199.254740989) < maximum to be yes
+end
+
+test "exact integer overflow oracle across every unit and mixed sums"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+        give back nothing
+    end
+    set maximum to 9007199254740991
+    set entries to [
+        {unit: "ns", mult: 1},
+        {unit: "us", mult: 1000},
+        {unit: "ms", mult: 1000000},
+        {unit: "s", mult: 1000000000},
+        {unit: "m", mult: 60000000000},
+        {unit: "h", mult: 3600000000000},
+        {unit: "d", mult: 86400000000000},
+        {unit: "w", mult: 604800000000000}
+    ]
+    for each entry in entries
+        set max_whole to math.floor(maximum / entry.mult)
+        set product to max_whole * entry.mult
+        expect product <= maximum to be yes
+        expect product + entry.mult > maximum to be yes
+        expect H.parse_duration(to_text(max_whole) + entry.unit) to be product
+        set message to ht_error_message(to ()
+            H.parse_duration(to_text(max_whole + 1) + entry.unit)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "out of range") to be yes
+        set remainder to maximum - product
+        if remainder > 0 then
+            set filled to H.parse_duration(to_text(max_whole) + entry.unit + to_text(remainder) + "ns")
+            expect filled to be maximum
+            set message to ht_error_message(to ()
+                H.parse_duration(to_text(max_whole) + entry.unit + to_text(remainder + 1) + "ns")
+            end)
+            expect message is not nothing to be yes
+            expect text.contains(message, "sys_humantime:") to be yes
+            expect text.contains(message, "out of range") to be yes
+        end
+    end
+    // Mixed-unit exact sum and one-nanosecond overrun.
+    expect H.parse_duration("104d 21599254740991ns") to be maximum
+    expect H.parse_duration("14w 539999254740991ns") to be maximum
+    expect H.parse_duration("2501h 3599254740991ns") to be maximum
+    for each over in ["104d 21599254740992ns", "14w 539999254740992ns", "2501h 3599254740992ns", "9007199254740992ns", "9007199.254740992s"]
+        set message to ht_error_message(to ()
+            H.parse_duration(over)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "out of range") to be yes
+    end
+end
+
+test "multibyte codepoint offsets keep length slice and parsing consistent"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+        give back nothing
+    end
+    set micro_sign to bytes_text([194, 181])
+    set micro_greek to bytes_text([206, 188])
+    set mega_greek to bytes_text([206, 156])
+    set emoji to bytes_text([240, 159, 152, 128])
+    expect length(micro_sign) to be 1
+    expect length(micro_greek) to be 1
+    expect length(mega_greek) to be 1
+    expect length(emoji) to be 1
+    // Slice offsets are codepoint offsets: the multibyte unit is never split.
+    expect text.slice("1" + micro_sign + "s", 1, 1) to be micro_sign
+    expect text.slice("1" + micro_greek + "s", 1, 1) to be micro_greek
+    expect text.slice("1" + mega_greek + "s", 1, 1) to be mega_greek
+    expect length("1" + micro_sign + "s") to be 3
+    expect H.parse_duration("1" + micro_sign + "s") to be 1000
+    expect H.parse_duration("1" + micro_greek + "s") to be 1000
+    expect H.parse_duration("1" + mega_greek + "S") to be 1000
+    expect H.parse_duration("1" + micro_sign + "s 2" + micro_greek + "s 3" + mega_greek + "s") to be 6000
+    expect H.parse_duration("1µs 2μs 3Μs") to be 6000
+    expect H.duration_nanos("2.5" + micro_sign + "s") to be 2500
+    expect H.parse_secs("1.5" + micro_sign + "s") to be 0.0000015
+    // A multibyte non-unit character after a valid unit is rejected at the
+    // exact next codepoint without corrupting the previous component.
+    for each bad in ["1s" + emoji, emoji + "1s", "1" + micro_sign + emoji]
+        set message to ht_error_message(to ()
+            H.parse_duration(bad)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect length(message) < 160 to be yes
+    end
+    // The 4096-codepoint bound counts codepoints, not UTF-8 bytes.
+    set near_cap to "1s"
+    set index to 0
+    while index < 4094
+        set near_cap to near_cap + micro_sign
+        set index to index + 1
+    end
+    expect length(near_cap) to be 4096
+    set message to ht_error_message(to ()
+        H.parse_duration(near_cap)
+    end)
+    expect text.contains(message, "duration text is too long") to be no
+    set over_cap to near_cap + emoji
+    expect length(over_cap) to be 4097
+    set message to ht_error_message(to ()
+        H.parse_duration(over_cap)
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "sys_humantime:") to be yes
+    expect text.contains(message, "duration text is too long") to be yes
+end
+
+test "unit confusion via space underscore and hyphen keeps strict error classes"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+        give back nothing
+    end
+    // Spaces never merge two standalone unit symbols into an alias.
+    for each spaced in ["1m s", "1m  s", "1m\ts", "1 m s", "1m µs"]
+        set message to ht_error_message(to ()
+            H.parse_duration(spaced)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "unexpected character") to be yes
+        expect text.contains(message, "negative durations") to be no
+    end
+    // Underscores are not unit separators or aliases.
+    for each underscored in ["1m_s", "1m__s", "1m_\ts", "1m_"]
+        set message to ht_error_message(to ()
+            H.parse_duration(underscored)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "unexpected character") to be yes
+        expect text.contains(message, "negative durations") to be no
+    end
+    set message to ht_error_message(to ()
+        H.parse_duration("1_m_s")
+    end)
+    expect message is not nothing to be yes
+    expect text.contains(message, "component must have a unit") to be yes
+    expect text.contains(message, "negative durations") to be no
+    // Hyphens only normalize as recognized aliases; symbol merging yields the
+    // unknown-unit error class, never a silent unit or a negative error.
+    for each hyphenated in ["1m-s", "1m--s", "1s-ms", "1h-rs", "1d-ays", "1n--sec", "1micro--seconds"]
+        set message to ht_error_message(to ()
+            H.parse_duration(hyphenated)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "unknown duration unit") to be yes
+        expect text.contains(message, "negative durations") to be no
+    end
+    // A detached trailing hyphen is an unexpected character, not a negative.
+    for each detached in ["1m -s", "1m\t-s", "1s-"]
+        set message to ht_error_message(to ()
+            H.parse_duration(detached)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "unexpected character '-'") to be yes
+        expect text.contains(message, "negative durations") to be no
+    end
+end
+
+test "format_duration and component arithmetic traps stay typed errors"
+    import sys_humantime to H
+    to ht_error_message(action)
+        try
+            action()
+        catch error of Runtime
+            give back to_text(error.message)
+        end
+        give back nothing
+    end
+    set maximum to 9007199254740991
+    expect H.format_duration(0) to be "0s"
+    expect H.format_duration(maximum) to be "14w 6d 5h 59m 59s 254ms 740us 991ns"
+    expect H.parse_duration(H.format_duration(maximum)) to be maximum
+    // Direct format_duration bad inputs: non-number, non-finite, negative and
+    // out-of-range values all raise typed errors without leaking traps.
+    for each bad in [1e308, 1.7976931348623157e308]
+        set message to ht_error_message(to ()
+            H.format_duration(bad)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect text.contains(message, "out of range") to be yes
+    end
+    set message to ht_error_message(to ()
+        H.format_duration(maximum + 1)
+    end)
+    expect text.contains(message, "sys_humantime:") to be yes
+    expect text.contains(message, "out of range") to be yes
+    set message to ht_error_message(to ()
+        H.format_duration(-1)
+    end)
+    expect text.contains(message, "negative durations are not supported") to be yes
+    set message to ht_error_message(to ()
+        H.format_duration("1s")
+    end)
+    expect text.contains(message, "duration nanoseconds must be a finite number") to be yes
+    // Component scaling overflow and malformed fractions remain typed.
+    for each bad_text in ["9007199254740992ns", "9007199.254740992s", "1.0000000001s", "1.0000000000000001h", "1." + "0000000000000000000000001s", "99999999999999999ns", "9007199254740992w"]
+        set message to ht_error_message(to ()
+            H.parse_duration(bad_text)
+        end)
+        expect message is not nothing to be yes
+        expect text.contains(message, "sys_humantime:") to be yes
+        expect length(message) < 160 to be yes
+    end
+    set message to ht_error_message(to ()
+        H.parse_duration("9007199254740992ns")
+    end)
+    expect text.contains(message, "out of range") to be yes
+    set message to ht_error_message(to ()
+        H.parse_duration("1.0000000001s")
+    end)
+    expect text.contains(message, "fractional duration is not a whole number of nanoseconds") to be yes
 end

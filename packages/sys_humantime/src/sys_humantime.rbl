@@ -26,7 +26,9 @@
 // self-inequality plus explicit finite bounds), never non-finite arithmetic,
 // and runtime arithmetic traps are translated to typed sys_humantime errors.
 // Hyphens inside a unit token are normalized, while a leading or numeric sign
-// hyphen reports the negative-duration error class.
+// hyphen reports the negative-duration error class. Every public text entry
+// point explicitly round-trips text through the UTF-8 byte codec and rejects
+// malformed text objects with a typed sys_humantime error.
 //
 // The grammar and unit semantics follow Go time.ParseDuration (BSD-3-Clause,
 // https://pkg.go.dev/time#ParseDuration), Rust humantime (MIT OR
@@ -50,6 +52,31 @@ module sys_humantime
     to _ht_fail(reason)
         assert(no, "sys_humantime: " + reason)
         give back nothing
+    end
+    // Validate that a public text input is a real text value and round-trips
+    // through the UTF-8 byte codec. The current runtime rejects invalid UTF-8
+    // at bytes.text, but if a runtime ever surfaces a malformed text object we
+    // fail here with a typed sys_humantime error instead of slicing it.
+    to _ht_require_text(source, reason)
+        if not is_text(source) then
+            _ht_fail(reason)
+            give back no
+        end
+        set ht_rt_ok to no
+        try
+            set ht_rt_bytes to bytes.from_text(source)
+            set ht_rt_text to bytes.text(ht_rt_bytes)
+            if ht_rt_text is source then
+                set ht_rt_ok to yes
+            end
+        catch error of Runtime
+            set ht_rt_ok to no
+        end
+        if not ht_rt_ok then
+            _ht_fail("text must be valid UTF-8")
+            give back no
+        end
+        give back yes
     end
     to _ht_is_digit(character)
         if is_text(character) then
@@ -311,8 +338,7 @@ module sys_humantime
         give back ht_sn_rounded
     end
     to _ht_plain_seconds_to_nanos(source)
-        if not is_text(source) then
-            _ht_fail("duration must be text or a number of seconds")
+        if not _ht_require_text(source, "duration must be text or a number of seconds") then
             give back 0
         end
         if length(source) > HT_MAX_TEXT_LENGTH then
@@ -611,14 +637,46 @@ module sys_humantime
         give back {whole: ht_pc_whole, fraction: ht_pc_fraction, unit: ht_pc_unit, finish: ht_pc_index}
     end
     to _ht_component_nanos(component)
+        if not is_record(component) then
+            _ht_fail("duration component is malformed")
+            give back 0
+        end
+        if not is_text(component.unit) then
+            _ht_fail("unknown duration unit")
+            give back 0
+        end
         set ht_cn_parts to _ht_unit_parts(component.unit)
         if not is_record(ht_cn_parts) then
             _ht_fail("unknown duration unit")
             give back 0
         end
+        // Defensive field validation: a malformed unit record (missing or
+        // non-numeric `base`/`exp`, or an `exp` outside HT_POW10) must raise a
+        // typed sys_humantime error instead of trapping on HT_POW10[nil] or
+        // silently producing a NaN/Infinity multiplier.
         set ht_cn_exp to ht_cn_parts.exp
         set ht_cn_base to ht_cn_parts.base
+        if not is_number(ht_cn_exp) or not is_number(ht_cn_base) then
+            _ht_fail("unknown duration unit")
+            give back 0
+        end
+        if ht_cn_exp % 1 is not 0 or ht_cn_exp < 0 or ht_cn_exp >= length(HT_POW10) then
+            _ht_fail("unknown duration unit")
+            give back 0
+        end
+        if ht_cn_base % 1 is not 0 or ht_cn_base <= 0 then
+            _ht_fail("unknown duration unit")
+            give back 0
+        end
+        if not is_text(component.whole) or not is_text(component.fraction) then
+            _ht_fail("duration component is malformed")
+            give back 0
+        end
         set ht_cn_multiplier to ht_cn_base * HT_POW10[ht_cn_exp]
+        if not _ht_is_finite_number(ht_cn_multiplier) or ht_cn_multiplier <= 0 then
+            _ht_fail("duration unit multiplier is out of range")
+            give back 0
+        end
         set ht_cn_fraction to component.fraction
         set ht_cn_fraction_end to length(ht_cn_fraction)
         while ht_cn_fraction_end > 0
@@ -674,11 +732,28 @@ module sys_humantime
             _ht_fail("duration is out of range")
             give back 0
         end
-        give back ht_cn_whole * ht_cn_multiplier + ht_cn_fraction_nanos
+        // Translate any host arithmetic trap in the final scaling into a
+        // typed sys_humantime range error rather than leaking a runtime trap.
+        set ht_cn_total to 0
+        set ht_cn_scaled_ok to no
+        try
+            set ht_cn_total to ht_cn_whole * ht_cn_multiplier + ht_cn_fraction_nanos
+            set ht_cn_scaled_ok to yes
+        catch error of Runtime
+            set ht_cn_scaled_ok to no
+        end
+        if not ht_cn_scaled_ok then
+            _ht_fail("duration is out of range")
+            give back 0
+        end
+        if not _ht_is_finite_number(ht_cn_total) or ht_cn_total > HT_MAX_SAFE then
+            _ht_fail("duration is out of range")
+            give back 0
+        end
+        give back ht_cn_total
     end
     to parse_duration(source)
-        if not is_text(source) then
-            _ht_fail("duration must be text")
+        if not _ht_require_text(source, "duration must be text") then
             give back 0
         end
         if length(source) > HT_MAX_TEXT_LENGTH then
@@ -793,12 +868,14 @@ module sys_humantime
     end
     to duration_nanos(value)
         if is_text(value) then
+            _ht_require_text(value, "duration must be text")
             give back parse_duration(value)
         end
         give back _ht_seconds_to_nanos(value)
     end
     to parse_secs(source)
         if is_text(source) then
+            _ht_require_text(source, "duration must be text or a number of seconds")
             if _ht_is_plain_number(source) then
                 give back _ht_plain_seconds(source)
             end
@@ -820,20 +897,36 @@ module sys_humantime
         set ht_fd_factors to [604800000000000, 86400000000000, 3600000000000, 60000000000, 1000000000, 1000000, 1000, 1]
         set ht_fd_remaining to ht_fd_total
         set ht_fd_parts to []
-        set ht_fd_index to 0
-        while ht_fd_index < length(ht_fd_factors)
-            set ht_fd_factor to ht_fd_factors[ht_fd_index]
-            set ht_fd_count to math.floor(ht_fd_remaining / ht_fd_factor)
-            if ht_fd_count > 0 then
-                set ht_fd_remaining to ht_fd_remaining - ht_fd_count * ht_fd_factor
-                set ht_fd_parts to push(ht_fd_parts, to_text(ht_fd_count) + ht_fd_units[ht_fd_index])
+        set ht_fd_result to ""
+        set ht_fd_ok to no
+        // Translate any host arithmetic trap in formatting into a typed
+        // sys_humantime error; the canonical integer decomposition below
+        // stays within the safe range enforced by _ht_require_nanos.
+        try
+            set ht_fd_index to 0
+            while ht_fd_index < length(ht_fd_factors)
+                set ht_fd_factor to ht_fd_factors[ht_fd_index]
+                set ht_fd_count to math.floor(ht_fd_remaining / ht_fd_factor)
+                if ht_fd_count > 0 then
+                    set ht_fd_remaining to ht_fd_remaining - ht_fd_count * ht_fd_factor
+                    set ht_fd_parts to push(ht_fd_parts, to_text(ht_fd_count) + ht_fd_units[ht_fd_index])
+                end
+                set ht_fd_index to ht_fd_index + 1
             end
-            set ht_fd_index to ht_fd_index + 1
+            set ht_fd_result to join(ht_fd_parts, " ")
+            set ht_fd_ok to yes
+        catch error of Runtime
+            set ht_fd_ok to no
         end
-        give back join(ht_fd_parts, " ")
+        if not ht_fd_ok then
+            _ht_fail("duration is out of range")
+            give back ""
+        end
+        give back ht_fd_result
     end
     to format_secs(seconds)
         if is_text(seconds) then
+            _ht_require_text(seconds, "duration must be text or a number of seconds")
             if _ht_is_plain_number(seconds) then
                 set ht_fs_nanos to _ht_plain_seconds_to_nanos(seconds)
                 _ht_nanos_to_seconds_exact(ht_fs_nanos)
