@@ -51,11 +51,34 @@ huge offsets bounded.
 
 ## Native order
 
-`*_native` functions follow the little-endian convention used by the Redblue
-runtime. This invariant is documented in the source and checked by the test
-suite: every native read/write matches its little-endian counterpart.
-`native_is_little_endian()` reports `yes` and `endian_name()` reports
-`"little"`.
+`*_native` functions detect the host byte order at runtime using platform
+contracts and bounded O(1) path-existence probes: the Windows path-separator
+contract, standard architecture-specific runtime loader/library paths on
+Linux/Unix, and standard Darwin/BSD platform markers. No unbounded files or
+free-form `/proc` text are read. Missing, conflicting, or unrecognized
+platform evidence fails closed with a `sys_byteorder:` error rather than
+silently reading or writing the wrong order. `native_is_little_endian()`
+reports the detected order as `yes` or `no`, and `endian_name()` reports
+`"little"` or `"big"`. Both accept an optional strict token probe (`"little"`
+or `"big"`, with an optional trailing newline) for deterministic detection
+tests; malformed or ambiguous tokens fail closed.
+
+## Validation hardening
+
+- Decimal inputs apply bounded canonical-form guards (length, scale, and
+  exponent-form rejection) and early range comparisons before any
+  floor/subtraction work, so oversized precision or scale is rejected without
+  unbounded arithmetic. Trailing-zero and high-scale valid decimals still
+  round-trip correctly.
+- All text-to-byte conversions are wrapped so any UTF-8 conversion failure is
+  reported as a `sys_byteorder:` package error.
+- Non-finite numeric values (NaN, infinities) and values outside the exact
+  safe-integer range are rejected before arithmetic or conversion. Decimal
+  validation and every decimal range/modulo/division path is guarded so
+  malformed or non-finite values fail with a `sys_byteorder:` error.
+- Failure paths use a message-prefixed assertion plus an unconditional
+  runtime-failure guard, so validation cannot become a silent no-op in
+  optimized hosts where assertions are disabled.
 
 ## API
 

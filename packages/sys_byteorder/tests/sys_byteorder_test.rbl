@@ -2,6 +2,10 @@
 // Cover nominal reads/writes, required acceptance vectors, signed and unsigned
 // boundaries, unaligned offsets, explicit bounds failures, and exact u64/i64
 // round trips.
+
+// Independent host-order oracle: reads the running process architecture paths
+// (Linux) or uses documented platform contracts; it never calls the package.
+
 test "required primitive reads and writes"
     import sys_byteorder to B
     expect B.read_u16_le([52, 18]) to be 4660
@@ -148,19 +152,109 @@ test "decimal byte values are accepted in slices"
     expect B.read_u16_be(sb_data) to be 4660
     expect B.read_u16_le(sb_data) to be 13330
 end
-test "native order is available for every width"
+test "native order matches the actual host for every width"
     import sys_byteorder to B
-    expect B.native_is_little_endian() to be yes
-    expect B.endian_name() to be "little"
-    expect B.read_u16_native([52, 18]) to be 4660
-    expect B.read_u32_native([120, 86, 52, 18]) to be 305419896
-    expect B.read_i32_native([255, 255, 255, 255]) to be -1
-    expect B.write_u16_native(4660) to be [52, 18]
-    expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
-    expect B.write_i16_native(-1) to be [255, 255]
-    expect B.read_i16_native(B.write_i16_native(-1)) to be -1
-    expect B.write_u64_native(1) to be [1, 0, 0, 0, 0, 0, 0, 0]
-    expect B.read_i64_native(B.write_i64_native(-1)) to be -1
+
+    to _sbo_test_expected_little()
+        try
+            if path_join("a", "b") is "a\\b" then
+                give back yes
+            end
+        catch sbo_to_problem
+            set sbo_to_problem to nothing
+        end
+        set sbo_to_little_hit to 0
+        set sbo_to_big_hit to 0
+        try
+            for each sbo_to_path in [
+                "/lib64/ld-linux-x86-64.so.2",
+                "/lib/ld-linux-x86-64.so.2",
+                "/usr/lib64/ld-linux-x86-64.so.2",
+                "/usr/lib/ld-linux-x86-64.so.2",
+                "/lib/x86_64-linux-gnu/libc.so.6",
+                "/lib/ld-musl-x86_64.so.1",
+                "/lib/ld-linux-aarch64.so.1",
+                "/lib/aarch64-linux-gnu/libc.so.6",
+                "/lib/ld-musl-aarch64.so.1",
+                "/lib/ld-linux-armhf.so.3",
+                "/lib/ld-musl-armhf.so.1",
+                "/lib/ld-linux.so.2",
+                "/lib32/ld-linux.so.2",
+                "/lib/powerpc64le-linux-gnu/libc.so.6",
+                "/lib/ld-musl-ppc64le.so.1",
+                "/lib/riscv64-linux-gnu/libc.so.6",
+                "/lib/ld-linux-riscv64-lp64d.so.1",
+                "/lib/ld-musl-riscv64.so.1",
+                "/lib/loongarch64-linux-gnu/libc.so.6",
+                "/lib/ld-musl-mipsel.so.1",
+                "/lib/ld-musl-mips64el.so.1"
+            ]
+                if files_exists(sbo_to_path) then
+                    set sbo_to_little_hit to sbo_to_little_hit + 1
+                end
+            end
+            for each sbo_to_path in [
+                "/lib/ld-linux-aarch64_be.so.1",
+                "/lib/aarch64_be-linux-gnu/libc.so.6",
+                "/lib/ld-musl-aarch64_be.so.1",
+                "/lib/powerpc64-linux-gnu/libc.so.6",
+                "/lib/ppc64-linux-gnu/libc.so.6",
+                "/lib/ld-musl-ppc64.so.1",
+                "/lib/sparc64-linux-gnu/libc.so.6",
+                "/lib/s390x-linux-gnu/libc.so.6",
+                "/lib/ld-musl-s390x.so.1",
+                "/lib/mips-linux-gnu/libc.so.6",
+                "/lib/ld-musl-mips.so.1",
+                "/lib/sh4-linux-gnu/libc.so.6"
+            ]
+                if files_exists(sbo_to_path) then
+                    set sbo_to_big_hit to sbo_to_big_hit + 1
+                end
+            end
+            if sbo_to_little_hit > 0 and sbo_to_big_hit is 0 then
+                give back yes
+            end
+            if sbo_to_big_hit > 0 and sbo_to_little_hit is 0 then
+                give back no
+            end
+            if files_exists("/System/Library/CoreServices/SystemVersion.plist") or files_exists("/usr/lib/libSystem.B.dylib") then
+                give back yes
+            end
+            if files_exists("/bsd") or files_exists("/netbsd") or files_exists("/boot/kernel/kernel") then
+                give back yes
+            end
+        catch sbo_to_problem
+            set sbo_to_problem to nothing
+        end
+        give back nothing
+    end
+    set sb_little to _sbo_test_expected_little()
+    expect (sb_little is yes) or (sb_little is no) to be yes
+    expect B.native_is_little_endian() to be sb_little
+    expect B.native_is_little_endian() to be sb_little
+    if sb_little is yes then
+        expect B.endian_name() to be "little"
+        expect B.read_u16_native([52, 18]) to be 4660
+        expect B.read_u32_native([120, 86, 52, 18]) to be 305419896
+        expect B.read_i32_native([255, 255, 255, 255]) to be -1
+        expect B.write_u16_native(4660) to be [52, 18]
+        expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
+        expect B.write_i16_native(-1) to be [255, 255]
+        expect B.read_i16_native(B.write_i16_native(-1)) to be -1
+        expect B.write_u64_native(1) to be [1, 0, 0, 0, 0, 0, 0, 0]
+        expect B.read_i64_native(B.write_i64_native(-1)) to be -1
+    else
+        expect B.endian_name() to be "big"
+        expect B.read_u16_native([18, 52]) to be 4660
+        expect B.read_u32_native([18, 52, 86, 120]) to be 305419896
+        expect B.read_i32_native([255, 255, 255, 255]) to be -1
+        expect B.write_u16_native(4660) to be [18, 52]
+        expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
+        expect B.write_i16_native(-1) to be [255, 255]
+        expect B.read_i16_native(B.write_i16_native(-1)) to be -1
+        expect B.write_u64_native(1) to be [0, 0, 0, 0, 0, 0, 0, 1]
+        expect B.read_i64_native(B.write_i64_native(-1)) to be -1
+    end
 end
 test "reads reject empty and short slices with bounds errors"
     import sys_byteorder to B
