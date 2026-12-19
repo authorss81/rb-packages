@@ -306,7 +306,7 @@ test "two-to-the-53 number precision boundary is enforced"
     expect decimal.to_text(E.read_vint(E.write_vint(max_known))) to be "72057594037927934"
 end
 
-test "large text streams decode linearly without whole-buffer rescans"
+test "large text streams decode linearly through one validated view"
     import media_ebml_varint to E
     set count to 5000
     set text_buffer to ""
@@ -315,17 +315,21 @@ test "large text streams decode linearly without whole-buffer rescans"
         set text_buffer to text_buffer + "\u0080"
         set index to index + 1
     end
+    // UTF-8 conversion and validation run once; each decoded step through
+    // the view resolves the canonical bytes without reconverting the text.
+    set text_view to E.buffer_view(text_buffer)
+    expect text_view.length to be count * 2
     set offset to 0
     set total to 0
     while offset < count * 2
-        set at to E.read_vint_at(text_buffer, offset)
+        set at to E.read_vint_at(text_view, offset)
         expect length(at.bytes) to be 1
         set total to total + at.value
         set offset to at.next
     end
     expect offset to be count * 2
     expect total to be count * 66
-        // Confirm the helper never pins the whole text buffer in the record.
-    set first to E.read_vint_at(text_buffer, 0)
+    // Confirm decode records never pin the whole text buffer.
+    set first to E.read_vint_at(text_view, 0)
     expect length(first.bytes) to be 1
 end

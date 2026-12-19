@@ -22,9 +22,16 @@ Every read accepts either text (encoded as UTF-8 bytes) or a list of byte
 values from `0` to `255`. Integral `decimal` byte entries are accepted and
 coerced to whole numbers. Byte lists are strictly validated before any index is
 touched. Text is treated as its UTF-8 bytes and all text offsets are UTF-8 byte
-offsets; text is rejected above a documented 1 MiB (1,048,576 UTF-8 bytes)
-bound. No document bytes are cached between calls, so one document can never
-poison another. For high-volume loops, pass a byte list rather than text.
+offsets. Text and byte-list inputs are both rejected above a documented 1 MiB
+(1,048,576 UTF-8 bytes for text, 1,048,576 entries for lists) bound.
+
+Raw inputs are validated once per call. For high-volume sequential decoding,
+construct a validated immutable view once with `buffer_view(data)` (or its
+alias `validate_buffer(data)`): validation and text-to-UTF-8 conversion happen
+once in O(n), and each subsequent read through the view has O(1) validation
+overhead, so decoding N one-byte VINTs from one view is O(n) total rather than
+O(n²). Raw text is reconverted and raw lists are revalidated on every call, so
+pass a view or a byte list rather than repeating raw text reads.
 
 ## How an EBML VINT is laid out
 
@@ -54,11 +61,54 @@ the next width and emits `0x40 0x7F`.
 
 ## API
 
+### `buffer_view(data)` and `validate_buffer(data)`
+
+Validate a text or byte-list input once and return an immutable view record.
+The record carries `kind` (`"media_ebml_varint.buffer_view"`), `view`,
+`validated`, `immutable`, `scope`/`session` (the cache scope, `"default"` unless
+supplied), `length`/`size` (byte count), `data`/`bytes`/`buffer` (a snapshot of
+the canonical UTF-8 byte list or validated byte list), `token`, `view_token`,
+and `handle`. Byte-list inputs are copied at the boundary so later mutation of
+the caller's list cannot alias or change a validated view. Text is measured and
+converted to UTF-8 once; byte lists are checked element by element once. Both
+text and list inputs enforce the hard 1 MiB limit, and malformed byte values
+are rejected during view construction.
+
+An optional second options record `{scope: "document-a"}` (or
+`{session: "parse-1"}`) namespaces the bounded view registry for one document
+or parse session. `validate_buffer(data, options)` accepts the same options.
+
+Every decoder and `is_unknown_size` accepts a view in place of its buffer
+argument. The package keeps a small bounded process-local handle cache (at most
+64 live views per module) so validated data is resolved through an opaque
+handle while it remains live. **Handles are not a security boundary or
+authentication tokens**: they are local cache keys, not secrets, and the
+registry is shared by the module process unless callers supply distinct
+`scope` values. A forged tuple or an evicted handle cannot bypass validation:
+unknown/evicted handles fall back to full validation of their `data` field, and
+contradictory `length`/`size`, wrong-scope, or stale-view metadata is rejected.
+Using a view is the way to decode sequentially in O(1) per read after one O(n)
+setup pass:
+
+```redblue
+set bytes to E.write_vint(1) + E.write_vint(2)
+set view to E.buffer_view(bytes)
+set first to E.read_vint_at(view, 0)
+expect first.value to be 1
+expect E.read_vint_at(view, first.next).value to be 2
+```
+
+`validate_buffer(data)` is an alias for `buffer_view(data)`.
+
 ### `read_vint(data, offset, options)`
 
 Decode an Element Data Size VINT and return its marker-stripped numeric value.
-The optional `offset` defaults to `0`. Values that fit in a double are returned
-as numbers; larger values are returned as exact `decimal` values.
+The optional `offset` defaults to `0`. The return type contract is stable at
+the IEEE-754 exact-integer boundary: values from `0` through `2^53`
+(`9007199254740992`) return a host `number`, while larger values return an
+exact `decimal`; `read_vint_at` always exposes the exact `value_decimal` field.
+Regression tests pin `2^53 - 1`, `2^53`, and `2^53 + 1` for both `read_vint`
+and `read_uint`.
 
 ```redblue
 expect E.read_vint([0x82]) to be 2
@@ -208,16 +258,21 @@ accepts:
   `{offset: n, width: n}` (both optional); a scalar second argument is rejected
   as ambiguous, and out-of-range offsets or malformed buffers raise;
 - a number or decimal with an optional width, either as the second argument or
-  as `{width: n}`; out-of-range magnitudes are simply not sentinels;
+  as `{width: n}`; decimals outside the EBML range are simply not sentinels,
+  while non-finite numbers and numeric magnitudes above `2^53` fail closed with
+  a Runtime error instead of being silently rounded;
 - a record returned by `read_vint_at` or `read_element_id_at`, with an optional
   width-only second argument (`{width: n}` or a scalar width).
 
 Supplied records use a closed schema: unknown keys are rejected. Numeric record
-fields are normalized to decimal before reconciliation, and the record supplies
-at most one canonical payload witness; every alias (including explicit `kind`
-and `marker_included`) must agree with it. Contradictory fields or an
-unverifiable flag raise a Runtime error. Out-of-range decimals and numbers are
-never expanded into large error strings.
+fields must be numeric or decimal values (text numbers are rejected); they are
+normalized to decimal before reconciliation, and the record supplies at most
+one canonical payload witness; every alias (including explicit `kind` and
+`marker_included`) must agree with it. Contradictory fields or an unverifiable
+flag raise a Runtime error. A `next` field requires a `start` field and must
+equal `start + width` when a width is known. `max_id_length` is only valid on
+an Element ID record, not a size record. Text in `data` is rejected rather
+than being ambiguous with a UTF-8 byte buffer; use `bytes` for text buffers.
 
 ```redblue
 expect E.is_unknown_size([0xFF]) to be yes
@@ -251,17 +306,20 @@ wraps or panics.
 - Element IDs with all-zero, all-one, or non-shortest VINT_DATA are rejected,
   and widths above four octets are always rejected even if `{max_id_length: n}`
   attempts to widen the limit.
-- Byte lists are validated strictly before any index is touched; integral
-  decimal byte entries are accepted and offsets must be whole and non-negative.
-  A malformed byte anywhere in the buffer fails for every public decoder,
-  regardless of buffer length (512/513-byte boundaries behave identically).
+- Byte lists and text are capped at 1 MiB; lists are validated strictly before
+  any index is touched, integral decimal byte entries are accepted, and offsets
+  must be whole and non-negative. A malformed byte anywhere in the buffer fails
+  for every public decoder and view constructor regardless of buffer length
+  (512/513-byte boundaries behave identically).
 - Record `bytes` fields are unambiguous: a buffer whose length equals the
   declared width is the consumed field, otherwise it is the full buffer located
   at the declared `start`/`offset`. Marker-inclusive sentinel records require an
   explicit `{kind: "element_id"}` declaration.
 - Text inputs are interpreted as UTF-8 bytes with byte offsets and any
-  conversion failure is surfaced as a package Runtime error; Unicode text is
-  supported up to the documented 1 MiB UTF-8 byte bound.
+  conversion failure, regardless of host error type, is surfaced as a package
+  Runtime error; Unicode text is supported up to the documented 1 MiB UTF-8
+  byte bound. Text is measured and converted in code-point chunks so astral
+  characters and ZWJ clusters are never split at chunk boundaries.
 - Numeric text is bounded before decimal conversion, and numeric/decimal
   magnitudes are bounded at the 64-bit range so hostile inputs cannot trigger
   unbounded big-number work or error-message expansion.
