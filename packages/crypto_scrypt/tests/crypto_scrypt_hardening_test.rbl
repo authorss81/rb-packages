@@ -26,33 +26,42 @@ end
 
 test "work factor budget rejects expensive parameters before derivation"
     import crypto_scrypt to S
-    set lane_over to S.scrypt_params_validate(1024, 8, 16, 64)
+    set lane_over to S.scrypt_params_validate(1024, 8, 17, 64)
     expect lane_over.ok to be no
     expect lane_over.valid to be no
     expect lane_over.kind to be "work_limit"
     expect lane_over.error_code to be "work_limit"
     expect lane_over.work_factor to be 0
-    set n_over to S.scrypt_params_validate(1024, 8, 16, 16)
+    set n_over to S.scrypt_params_validate(1024, 8, 17, 16)
     expect n_over.ok to be no
     expect n_over.error_code to be "work_limit"
-    expect S.scrypt_params_validate(131072, 1, 1, 16).error_code to be "memory_limit"
-    set edge_default to S.scrypt_params_validate(256, 16, 16, 16)
+    set memory_boundary to S.scrypt_params_validate(131072, 1, 1, 16, 16)
+    expect memory_boundary.ok to be yes
+    expect memory_boundary.memory_bytes to be 16777216
+    expect S.scrypt_params_validate(262144, 1, 1, 16).error_code to be "memory_limit"
+    set edge_default to S.scrypt_params_validate(256, 16, 33, 16)
     expect edge_default.ok to be no
     expect edge_default.error_code to be "work_limit"
-    set edge_ok to S.scrypt_params_validate(16, 2, 8, 16, 4)
+    set production to S.scrypt_params_validate(16384, 8, 1, 32, 16)
+    expect production.ok to be yes
+    expect production.memory_bytes to be 16777216
+    expect production.work_factor to be 131072
+    set moderate to S.scrypt_params_validate(1024, 8, 1, 32, 16)
+    expect moderate.ok to be yes
+    set edge_ok to S.scrypt_params_validate(16384, 8, 1, 16, 4)
     expect edge_ok.ok to be yes
-    expect edge_ok.work_factor to be 256
-    set edge_over to S.scrypt_params_validate(16, 2, 9, 16, 4)
+    expect edge_ok.work_factor to be 131072
+    set edge_over to S.scrypt_params_validate(16384, 8, 2, 16, 4)
     expect edge_over.ok to be no
     expect edge_over.error_code to be "work_limit"
-    set result_over to S.scrypt_kdf_result("password", "salt", 1024, 8, 16, 16)
+    set result_over to S.scrypt_kdf_result("password", "salt", 1024, 8, 17, 16)
     expect result_over.ok to be no
     expect result_over.error_code to be "work_limit"
     expect length(result_over.bytes) to be 0
     expect length(result_over.key) to be 0
     set caught to no
     try
-        S.scrypt_kdf("password", "salt", 1024, 8, 16, 16)
+        S.scrypt_kdf("password", "salt", 1024, 8, 17, 16)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
@@ -345,7 +354,7 @@ test "internal helpers reject malicious parameters"
     expect caught to be yes
     set caught to no
     try
-        S._s2_derive("password", "salt", 1024, 8, 16, 16)
+        S._s2_derive("password", "salt", 1024, 8, 17, 16)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
@@ -361,7 +370,7 @@ test "internal helpers reject malicious parameters"
     expect caught to be yes
     set caught to no
     try
-        S._s2_romix_words([0], 131072, 1)
+        S._s2_romix_words([0], 262144, 1)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "memory_limit") to be yes
@@ -747,7 +756,7 @@ test "validated parameters derive successfully and first PBKDF2 salt budget is t
     expect exact_params_salted.salt_length to be 4
     expect exact_params_salted.salt_assumed to be no
     expect exact_params_salted.work_factor to be 16
-    set exact_over to S.scrypt_params_validate(1024, 8, 16, 16, 4)
+    set exact_over to S.scrypt_params_validate(1024, 8, 17, 16, 4)
     expect exact_over.ok to be no
     expect exact_over.error_code to be "work_limit"
     set derived_short to S.scrypt_kdf_result("password", "salt", 2, 1, 1, 16)
@@ -834,8 +843,9 @@ test "constant-time equality and verify helpers match references"
     expect S.scrypt_equal_bytes("text", [116]) to be no
     set key to S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16)
     expect hex.encode(key) to be "aec6b7483ed26e08802b41f4032086a0"
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key) to be yes
-    expect S.scrypt_verify("wrong", "NaCl", 16, 1, 1, key) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key, 1) to be yes
+    expect S.scrypt_verify("wrong", "NaCl", 16, 1, 1, key, 1) to be no
     set tampered to []
     set index to 0
     while index < length(key)
@@ -846,24 +856,26 @@ test "constant-time equality and verify helpers match references"
         end
         set index to index + 1
     end
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, tampered) to be no
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, [0, 300]) to be no
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, "not-a-list") to be no
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, []) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, tampered, 1) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, [0, 300], 1) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, "not-a-list", 1) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, [], 1) to be no
 end
 
 test "PHC scrypt encode and decode round-trip typed records"
     import crypto_scrypt to S
+    set vector_salt to "NaClNaClNaClNaCl"
+    set expected_phc to "$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
     set strict_caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 16, 32768)
+        S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16, 32768)
     catch error of Runtime failure
         set strict_caught to yes
         expect contains(failure.message, "crypto_scrypt: weak_parameters:") to be yes
     end
     expect strict_caught to be yes
-    set encoded to S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 16)
-    expect encoded to be "$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
+    set encoded to S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16)
+    expect encoded to be expected_phc
     set decoded to S.scrypt_decode_phc(encoded)
     expect decoded.ok to be yes
     expect decoded.weak to be yes
@@ -875,14 +887,22 @@ test "PHC scrypt encode and decode round-trip typed records"
     expect decoded.r to be 1
     expect decoded.p to be 1
     expect decoded.dk_len to be 16
-    expect decoded.salt to be bytes.from_text("NaCl")
-    expect hex.encode(decoded.hash) to be "aec6b7483ed26e08802b41f4032086a0"
-    expect S.scrypt_verify_phc("password", encoded) to be yes
-    expect S.scrypt_verify_phc("wrong", encoded) to be no
+    expect decoded.salt to be bytes.from_text(vector_salt)
+    expect hex.encode(decoded.hash) to be "b70b54e84606a28a49331cf74e65df1e"
+    expect S.scrypt_verify_phc("password", encoded) to be no
+    expect S.scrypt_verify_phc("password", encoded, 1) to be yes
+    expect S.scrypt_verify_phc("wrong", encoded, 1) to be no
     expect S.scrypt_verify_phc("password", encoded, 32768) to be no
+    set decoded_vector to S.scrypt_decode_phc(expected_phc)
+    expect decoded_vector.ok to be yes
+    expect decoded_vector.salt to be bytes.from_text(vector_salt)
+    expect hex.encode(decoded_vector.hash) to be "b70b54e84606a28a49331cf74e65df1e"
+    expect S.scrypt_verify_phc("password", expected_phc, 1) to be yes
+    expect S.scrypt_verify_phc("wrong", expected_phc, 1) to be no
+    expect S.scrypt_verify_phc("password", expected_phc) to be no
     set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 16, 32768)
+        S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16, 32768)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: weak_parameters:") to be yes
@@ -893,14 +913,14 @@ end
 test "PHC scrypt decode rejects malformed strings with typed errors"
     import crypto_scrypt to S
     expect S.scrypt_decode_phc(42).error_code to be "bad_type"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$bcrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=x,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=-1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$bcrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=x,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=-1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFD!A$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$").error_code to be "output_too_short"
-    expect S.scrypt_decode_phc("$scrypt$ln=33,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "n_overflow"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$").error_code to be "output_too_short"
+    expect S.scrypt_decode_phc("$scrypt$ln=33,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "n_overflow"
     expect S.scrypt_verify_phc("password", "not-a-phc-string") to be no
 end
 
@@ -908,11 +928,11 @@ test "minimum work guard and recommended parameter profile reject weak requests"
     import crypto_scrypt to S
     set recommended to S.scrypt_recommended_params()
     expect recommended.ok to be yes
-    expect recommended.n to be 256
-    expect recommended.N to be 256
-    expect recommended.r to be 1
+    expect recommended.n to be 16384
+    expect recommended.N to be 16384
+    expect recommended.r to be 8
     expect recommended.p to be 1
-    expect recommended.work_factor to be 256
+    expect recommended.work_factor to be 131072
     expect S.scrypt_params_validate(recommended.n, recommended.r, recommended.p, recommended.dk_len, nothing, recommended.min_work_factor).ok to be yes
     set weak_params to S.scrypt_params_validate(16, 1, 1, 16, 4, 32768)
     expect weak_params.ok to be no
@@ -929,8 +949,11 @@ test "minimum work guard and recommended parameter profile reject weak requests"
     set strong_result to S.scrypt_kdf_result("password", "NaCl", 16, 1, 1, 16, 1)
     expect strong_result.ok to be yes
     expect strong_result.weak to be yes
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16), 32768) to be no
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 0, S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16), 1) to be no
+    set strong_key to S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16, 1)
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, strong_key, 32768) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, strong_key) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, strong_key, 1) to be yes
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 0, strong_key, 1) to be no
 end
 
 test "parameter validation reconciles salt assumptions and memory caps"
@@ -943,11 +966,11 @@ test "parameter validation reconciles salt assumptions and memory caps"
     expect explicit_short.ok to be yes
     expect explicit_short.salt_length to be 4
     expect explicit_short.salt_assumed to be no
-    expect S.scrypt_params_validate(1024, 8, 16, 16).error_code to be "work_limit"
-    expect S.scrypt_params_validate(65536, 1, 1, 16).error_code to be "memory_limit"
+    expect S.scrypt_params_validate(1024, 8, 17, 16).error_code to be "work_limit"
+    expect S.scrypt_params_validate(262144, 1, 1, 16).error_code to be "memory_limit"
     expect S.scrypt_params_validate(256, 1, 1, 16).memory_bytes to be 32768
     expect S.scrypt_params_validate(256, 1, 1, 16).v_words to be 8192
-    set over_v to S.scrypt_kdf_result("password", "salt", 65536, 1, 1, 16)
+    set over_v to S.scrypt_kdf_result("password", "salt", 262144, 1, 1, 16)
     expect over_v.ok to be no
     expect over_v.error_code to be "memory_limit"
 end
@@ -1022,14 +1045,14 @@ end
 
 test "PHC base64 decoding requires canonical unpadded alphabet text"
     import crypto_scrypt to S
-    set valid to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    set valid to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
     expect valid.ok to be yes
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA==$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA==$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$Tm=DbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA==").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA==").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbB$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmF$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoB").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoB").error_code to be "bad_format"
     expect S.scrypt_verify_phc("password", "$scrypt$ln=4,r=1,p=1$TmFDbB$rsa3SD7SbgiAK0H0AyCGoA") to be no
 end
 
@@ -1055,12 +1078,12 @@ test "PHC decoder validates scrypt parameters and size boundaries before accepti
         set too_long_hash to too_long_hash + too_long_hash
     end
     set too_long_hash to text.slice(too_long_hash, 0, 43692)
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$" + too_long_hash).error_code to be "output_overflow"
-    expect S.scrypt_decode_phc("$scrypt$ln=0,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "n_too_small"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=0,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "r_too_small"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=0$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "p_too_small"
-    expect S.scrypt_decode_phc("$scrypt$ln=20,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "memory_limit"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=4097$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "work_limit"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$" + too_long_hash).error_code to be "output_overflow"
+    expect S.scrypt_decode_phc("$scrypt$ln=0,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "n_too_small"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=0,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "r_too_small"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=0$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "p_too_small"
+    expect S.scrypt_decode_phc("$scrypt$ln=20,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "memory_limit"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=4097$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "work_limit"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=64$" + salt_1024_b64 + "$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "work_limit"
     set oversized_phc to "A"
     while length(oversized_phc) <= 45131
@@ -1097,10 +1120,10 @@ test "PHC decoder pre-validates ranges and bounds separators before decoding"
         set large_hash to large_hash + large_hash
     end
     set large_hash to text.slice(large_hash, 0, 43691)
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=0,p=1$TmFDbA$" + large_hash).error_code to be "r_too_small"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=0$TmFDbA$" + large_hash).error_code to be "p_too_small"
-    expect S.scrypt_decode_phc("$scrypt$ln=15,r=1,p=3$TmFDbA$" + large_hash).error_code to be "work_limit"
-    expect S.scrypt_verify_phc("password", "$scrypt$ln=4,r=1,p=0$TmFDbA$" + large_hash) to be no
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=0,p=1$TmFDbE5hQ2xOYUNsTmFDbA$" + large_hash).error_code to be "r_too_small"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=0$TmFDbE5hQ2xOYUNsTmFDbA$" + large_hash).error_code to be "p_too_small"
+    expect S.scrypt_decode_phc("$scrypt$ln=15,r=1,p=3$TmFDbE5hQ2xOYUNsTmFDbA$" + large_hash).error_code to be "work_limit"
+    expect S.scrypt_verify_phc("password", "$scrypt$ln=4,r=1,p=0$TmFDbE5hQ2xOYUNsTmFDbA$" + large_hash) to be no
     set many_dollars to "$"
     while length(many_dollars) < 40000
         set many_dollars to many_dollars + many_dollars
@@ -1113,34 +1136,65 @@ test "PHC decoder pre-validates ranges and bounds separators before decoding"
         set many_commas to many_commas + many_commas
     end
     set many_commas to text.slice(many_commas, 0, 40000)
-    expect S.scrypt_decode_phc("$scrypt$" + many_commas + "$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA$extra").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1,extra$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1=2,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$" + many_commas + "$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA$extra").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1,extra$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1=2,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
 end
 
-test "PHC decoder rejects non-canonical parameters and wrong ordering"
+test "PHC decoder rejects records whose first PBKDF2 call exceeds the block budget"
     import crypto_scrypt to S
-    expect S.scrypt_decode_phc("$scrypt$ln=04,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=01,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=001$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=00,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$r=1,ln=4,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$p=1,r=1,ln=4$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,p=1,r=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,ln=4,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$LN=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=+4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=0,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "n_too_small"
-    set weak_decoded to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    // ln=1,r=1,p=256 -> p*r=256 -> exactly 1,024 first-pass blocks: accepted.
+    set boundary_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=256$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    expect boundary_phc.ok to be yes
+    expect boundary_phc.n to be 2
+    expect boundary_phc.p to be 256
+    // ln=1,r=1,p=1024 -> 4,096 first-pass blocks: decode must not accept it.
+    set over_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1024$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    expect over_phc.ok to be no
+    expect over_phc.error_code to be "work_limit"
+    expect S.scrypt_verify_phc("password", "$scrypt$ln=1,r=1,p=1024$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA") to be no
+end
+
+test "PHC decoder rejects non-canonical parameters and accepts any key order"
+    import crypto_scrypt to S
+    expect S.scrypt_decode_phc("$scrypt$ln=04,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=01,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=001$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=00,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    set reordered to S.scrypt_decode_phc("$scrypt$r=1,ln=4,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    expect reordered.ok to be yes
+    expect reordered.n to be 16
+    expect reordered.r to be 1
+    expect reordered.p to be 1
+    set reversed to S.scrypt_decode_phc("$scrypt$p=1,r=1,ln=4$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    expect reversed.ok to be yes
+    expect reversed.n to be 16
+    set middle to S.scrypt_decode_phc("$scrypt$ln=4,p=1,r=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    expect middle.ok to be yes
+    expect middle.r to be 1
+    expect middle.p to be 1
+    set reordered_phc to "$scrypt$r=1,ln=4,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
+    expect S.scrypt_decode_phc(reordered_phc).ok to be yes
+    expect S.scrypt_verify_phc("password", reordered_phc, 1) to be yes
+    expect S.scrypt_verify_phc("wrong", reordered_phc, 1) to be no
+    expect S.scrypt_decode_phc("$scrypt$ln=4,ln=4,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$r=1,ln=4,r=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,p=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,q=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$LN=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=+4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=0,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "n_too_small"
+    set weak_decoded to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
     expect weak_decoded.ok to be yes
     expect weak_decoded.weak to be yes
     expect weak_decoded.work_factor to be 16
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA", 32768).error_code to be "weak_parameters"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA", 32768).error_code to be "weak_parameters"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$AA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$AA").error_code to be "output_too_short"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$AAAA").error_code to be "output_too_short"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$AA").error_code to be "output_too_short"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$AAAA").error_code to be "output_too_short"
     set short_salt_caught to no
     try
         S.scrypt_encode_phc("password", "", 16, 1, 1, 16)
@@ -1151,7 +1205,7 @@ test "PHC decoder rejects non-canonical parameters and wrong ordering"
     expect short_salt_caught to be yes
     set short_hash_caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 8)
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 16, 1, 1, 8)
     catch error of Runtime failure
         set short_hash_caught to yes
         expect contains(failure.message, "crypto_scrypt: output_too_short:") to be yes
@@ -1240,20 +1294,28 @@ test "public primitives reject near-cap r values and large p with short salt bef
         S.scrypt_blockmix([], 32769)
     catch error of Runtime failure
         set caught to yes
-        expect contains(failure.message, "crypto_scrypt: size_overflow:") to be yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        S.scrypt_romix([], 2, 16384)
-    catch error of Runtime failure
-        set caught to yes
         expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
-        S.scrypt_romix([], 2, 16385)
+        S.scrypt_blockmix([], 131073)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: size_overflow:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_romix([], 16384, 1)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_romix([], 4, 65536)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: memory_limit:") to be yes
@@ -1261,7 +1323,7 @@ test "public primitives reject near-cap r values and large p with short salt bef
     expect caught to be yes
     set caught to no
     try
-        S._s2_romix_words([], 2, 16385)
+        S._s2_romix_words([], 4, 65536)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: memory_limit:") to be yes
@@ -1286,9 +1348,9 @@ test "public primitives reject near-cap r values and large p with short salt bef
     expect caught to be yes
 end
 
-test "empty comparison inputs are rejected and malformed type pairs stay no"
+test "empty comparison inputs are equal only to empty and malformed type pairs stay no"
     import crypto_scrypt to S
-    expect S.scrypt_equal_bytes([], []) to be no
+    expect S.scrypt_equal_bytes([], []) to be yes
     expect S.scrypt_equal_bytes([], [0]) to be no
     expect S.scrypt_equal_bytes([0], []) to be no
     expect S.scrypt_equal_bytes([], "x") to be no
@@ -1435,6 +1497,30 @@ test "UTF-8 character pre-check and byte-length rejection use consistent details
     expect length(exact_result.key) to be 16
 end
 
+test "import-reachable data limits enforce UTF-8 byte ceilings across chunk boundaries"
+    import crypto_scrypt to S
+    expect S._s2_data_error_limit("😀😀😀😀", "salt", 16) to be []
+    set over to S._s2_data_error_limit("😀😀😀😀😀", "salt", 16)
+    expect over[0] to be "input_too_large"
+    expect contains(over[1], "16 UTF-8 bytes") to be yes
+    set astral_chunk to "😀"
+    while length(astral_chunk) < 16385
+        set astral_chunk to astral_chunk + astral_chunk
+    end
+    set astral_chunk to text.slice(astral_chunk, 0, 16385)
+    expect length(astral_chunk) to be 16385
+    expect length(bytes.from_text(astral_chunk)) to be 65540
+    // 65,536 bytes fit in the first 65,536-character chunk; the second
+    // chunk crosses the running ceiling and must be rejected immediately.
+    set chunk_over to S._s2_data_error_limit(astral_chunk, "salt", 65539)
+    expect chunk_over[0] to be "input_too_large"
+    expect contains(chunk_over[1], "65539 UTF-8 bytes") to be yes
+    // The character pre-check still short-circuits before any conversion.
+    set char_over to S._s2_data_error_limit(astral_chunk, "salt", 1024)
+    expect char_over[0] to be "input_too_large"
+    expect contains(char_over[1], "16385 characters") to be yes
+end
+
 test "push-based base64 encoder and decoder round-trip boundaries and reject malformed text"
     import crypto_scrypt to S
     expect S.scrypt_base64_encode("") to be ""
@@ -1514,23 +1600,38 @@ test "mixing cost model reports Salsa and quarter-round operations at the budget
     expect small.salsa_calls to be 16
     expect small.quarter_rounds to be 512
     expect small.mixing_ops to be 8192
-    set max_accepted to S.scrypt_params_validate(16, 2, 8, 16)
+    set max_accepted to S.scrypt_params_validate(16384, 8, 1, 16, 4)
     expect max_accepted.ok to be yes
-    expect max_accepted.work_factor to be 256
-    expect max_accepted.salsa_calls to be 1024
-    expect max_accepted.quarter_rounds to be 32768
-    expect max_accepted.mixing_ops to be 524288
-    set over_budget to S.scrypt_params_validate(16, 2, 9, 16)
+    expect max_accepted.work_factor to be 131072
+    expect max_accepted.salsa_calls to be 524288
+    expect max_accepted.quarter_rounds to be 16777216
+    expect max_accepted.mixing_ops to be 268435456
+    set over_budget to S.scrypt_params_validate(16384, 8, 2, 16, 4)
     expect over_budget.ok to be no
     expect over_budget.error_code to be "work_limit"
     expect over_budget.mixing_ops to be 0
-    set over_work to S.scrypt_params_validate(16, 16, 1, 16, 4)
-    expect over_work.ok to be yes
-    expect over_work.work_factor to be 256
-    expect over_work.mixing_ops to be 524288
-    set over_work_next to S.scrypt_params_validate(16, 16, 2, 16, 4)
-    expect over_work_next.ok to be no
-    expect over_work_next.error_code to be "work_limit"
+end
+
+test "parameter validator and derivation agree on first PBKDF2 block boundaries"
+    import crypto_scrypt to S
+    // p*r = 256 -> first PBKDF2 output is exactly 1,024 blocks, the budget.
+    set boundary to S.scrypt_params_validate(2, 1, 256, 16, 0)
+    expect boundary.ok to be yes
+    expect boundary.error_code to be ""
+    // p*r = 257 -> 1,028 blocks, which PBKDF2 always rejects.
+    set over_257 to S.scrypt_params_validate(2, 1, 257, 16, 4)
+    expect over_257.ok to be no
+    expect over_257.error_code to be "work_limit"
+    // p = 1024 -> 4,096 blocks; validator must reject like derivation does.
+    set over_1024 to S.scrypt_params_validate(2, 1, 1024, 16, 0)
+    expect over_1024.ok to be no
+    expect over_1024.error_code to be "work_limit"
+    set kdf_over to S.scrypt_kdf_result("password", "", 2, 1, 1024, 16)
+    expect kdf_over.ok to be no
+    expect kdf_over.error_code to be "work_limit"
+    set kdf_over_salt to S.scrypt_kdf_result("password", "salt", 2, 1, 257, 16)
+    expect kdf_over_salt.ok to be no
+    expect kdf_over_salt.error_code to be "work_limit"
 end
 
 test "real dkLen ceiling is 32768 and the 32768/32769 output boundary derives or rejects"
@@ -1569,11 +1670,11 @@ test "real dkLen ceiling is 32768 and the 32768/32769 output boundary derives or
         set max_hash to max_hash + max_hash
     end
     set max_hash to text.slice(max_hash, 0, 43691)
-    set max_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1$TmFDbA$" + max_hash)
+    set max_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$" + max_hash)
     expect max_phc.ok to be yes
     expect max_phc.dk_len to be 32768
     expect length(max_phc.hash) to be 32768
-    set over_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1$TmFDbA$" + max_hash + "A")
+    set over_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$" + max_hash + "A")
     expect over_phc.ok to be no
     expect over_phc.error_code to be "output_overflow"
 end
@@ -1593,7 +1694,7 @@ test "error provenance is per-call and resists direct fail and stale markers"
     expect forged_after_direct.kind to be "internal_error"
     expect forged_after_direct.detail to be "unexpected internal failure"
     expect contains(forged_after_direct.detail, "leaked") to be no
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$AA").error_code to be "output_too_short"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$AA").error_code to be "output_too_short"
     set after_malformed_phc to S._s2_error_result("crypto_scrypt: output_too_short: leaked-phc")
     expect after_malformed_phc.kind to be "internal_error"
     expect contains(after_malformed_phc.detail, "leaked") to be no
@@ -1622,7 +1723,15 @@ test "PHC encode rejects short salts and outputs before expensive derivation"
     expect caught to be yes
     set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 256, 1, 1, 8, 0)
+        S.scrypt_encode_phc("password", "0123456789abcde", 256, 1, 1, 16, 0)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_format:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 256, 1, 1, 8, 0)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: output_too_short:") to be yes
@@ -1630,7 +1739,7 @@ test "PHC encode rejects short salts and outputs before expensive derivation"
     expect caught to be yes
     set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 256, 1, 1, 16, 257)
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 256, 1, 1, 16, 257)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: weak_parameters:") to be yes
@@ -1707,13 +1816,15 @@ test "work ceiling real derivation and maximum accepted BlockMix succeed inside 
     set boundary to S.scrypt_params_validate(256, 1, 1, 16)
     expect boundary.ok to be yes
     expect boundary.work_factor to be 256
-    expect boundary.mixing_ops to be 524288
-    set over_boundary to S.scrypt_params_validate(512, 1, 1, 16)
+    set over_boundary to S.scrypt_params_validate(16384, 8, 2, 16, 4)
     expect over_boundary.ok to be no
     expect over_boundary.error_code to be "work_limit"
+    set max_params to S.scrypt_params_validate(16384, 8, 1, 32, 16)
+    expect max_params.ok to be yes
+    expect max_params.mixing_ops to be 268435456
     set boundary_result to S.scrypt_kdf_result("password", "salt", 256, 1, 1, 16)
     expect boundary_result.ok to be yes
-    expect boundary_result.weak to be no
+    expect boundary_result.weak to be yes
     expect hex.encode(boundary_result.key) to be "e904d229d6d0cc938b785e490f0cbb7e"
     set bm_input to []
     set index to 0
@@ -1768,16 +1879,51 @@ test "split bounded handles multi-character separators and boundary shapes"
         expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
     end
     expect caught to be yes
+    set long_separator to "a"
+    while length(long_separator) < 65
+        set long_separator to long_separator + long_separator
+    end
+    set long_separator to text.slice(long_separator, 0, 65)
+    set caught to no
+    try
+        S._s2_split_bounded("a$b", long_separator, 2)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+        expect contains(failure.message, "64-character") to be yes
+    end
+    expect caught to be yes
+    set wide_separator to "😀"
+    while length(wide_separator) < 33
+        set wide_separator to wide_separator + wide_separator
+    end
+    set wide_separator to text.slice(wide_separator, 0, 33)
+    set caught to no
+    try
+        S._s2_split_bounded("a$b", wide_separator, 2)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+        expect contains(failure.message, "128-byte") to be yes
+    end
+    expect caught to be yes
+    set wide_ok to "😀"
+    while length(wide_ok) < 32
+        set wide_ok to wide_ok + wide_ok
+    end
+    set wide_ok to text.slice(wide_ok, 0, 32)
+    expect length(bytes.from_text(wide_ok)) to be 128
+    expect S._s2_split_bounded("x" + wide_ok + "y", wide_ok, 2) to be ["x", "y"]
 end
 
 test "PHC and base64 unicode NUL astral and combining inputs stay byte-bounded"
     import crypto_scrypt to S
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA😀$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoAé").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA😀$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoAé").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$e\u0301$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1\u0000$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA\u0000").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA" + "😀").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1\u0000$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA\u0000").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA" + "😀").error_code to be "bad_format"
     set astral_suffix to "😀"
     while length(astral_suffix) < 11300
         set astral_suffix to astral_suffix + astral_suffix
@@ -1907,21 +2053,21 @@ test "PHC encode rejects non-finite output length expressions and huge finite va
     // finite precheck still rejects huge finite values with package errors.
     set nan_caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 0 / 0)
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 16, 1, 1, 0 / 0)
     catch problem
         set nan_caught to yes
     end
     expect nan_caught to be yes
     set inf_caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 1.0 / 0.0)
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 16, 1, 1, 1.0 / 0.0)
     catch problem
         set inf_caught to yes
     end
     expect inf_caught to be yes
     set literal_inf_caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 1e309)
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 16, 1, 1, 1e309)
     catch problem
         set literal_inf_caught to yes
     end
@@ -1932,7 +2078,7 @@ test "PHC encode rejects non-finite output length expressions and huge finite va
     expect S._s2_is_finite_number(nothing) to be no
     set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 1e308)
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 16, 1, 1, 1e308)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: output_overflow:") to be yes
@@ -1940,7 +2086,7 @@ test "PHC encode rejects non-finite output length expressions and huge finite va
     expect caught to be yes
     set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 0)
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 16, 1, 1, 0)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: output_too_short:") to be yes
@@ -2061,6 +2207,264 @@ test "import-reachable helpers reject split base64 and PBKDF2 budget abuse befor
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
+    end
+    expect caught to be yes
+end
+
+test "weak PHC verification is rejected unless min_work_factor is explicitly overridden"
+    import crypto_scrypt to S
+    set weak_phc to "$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$edgtofRpkQs5fNVEN3iskg"
+    set decoded to S.scrypt_decode_phc(weak_phc)
+    expect decoded.ok to be yes
+    expect decoded.n to be 2
+    expect decoded.work_factor to be 2
+    expect decoded.weak to be yes
+    expect decoded.salt to be bytes.from_text("NaClNaClNaClNaCl")
+    expect decoded.hash to be hex.decode("79d82da1f469910b397cd5443778ac92")
+    expect S.scrypt_verify_phc("password", weak_phc) to be no
+    expect S.scrypt_verify_phc("password", weak_phc, 1) to be yes
+    expect S.scrypt_verify_phc("password", weak_phc, 2) to be yes
+    expect S.scrypt_verify_phc("password", weak_phc, 3) to be no
+    expect S.scrypt_verify_phc("wrong", weak_phc, 1) to be no
+    expect S.scrypt_verify_phc("password", weak_phc, 131072) to be no
+end
+
+test "caller-supplied token and forged scope messages cannot forge error provenance"
+    import crypto_scrypt to S
+    set attacker_token to "attacker-token-123"
+    set supplied_token_result to S.scrypt_kdf_result("password", "salt", 3, 1, 1, 16, nothing, attacker_token)
+    expect supplied_token_result.ok to be no
+    expect supplied_token_result.kind to be "n_not_power_of_two"
+    expect supplied_token_result.detail to be "N must be a power of two"
+    expect contains(supplied_token_result.detail, attacker_token) to be no
+    set malformed_password to S.scrypt_kdf_result(42, "salt", 16, 1, 1, 16, nothing, attacker_token)
+    expect malformed_password.kind to be "bad_input"
+    expect contains(malformed_password.detail, "password") to be yes
+    set forged_mismatch to S._s2_error_result("crypto_scrypt: bad_input: forged [scope-" + attacker_token + "]", "different-token")
+    expect forged_mismatch.kind to be "internal_error"
+    expect contains(forged_mismatch.detail, "forged") to be no
+    set forged_replay to S._s2_error_result("Values not equal: Text(\"crypto_scrypt: bad_input: forged [scope-" + attacker_token + "]\") vs YesNo(false)")
+    expect forged_replay.kind to be "internal_error"
+    expect forged_replay.error_code to be "internal_error"
+    expect contains(forged_replay.detail, "forged") to be no
+    set forged_bare to S._s2_error_result("crypto_scrypt: bad_input: forged", attacker_token)
+    expect forged_bare.kind to be "internal_error"
+    expect contains(forged_bare.detail, "forged") to be no
+end
+
+test "UTF-8 conversion preserves multibyte scalars across 65536-character chunk boundaries"
+    import crypto_scrypt to S
+    set prefix to "a"
+    while length(prefix) < 65535
+        set prefix to prefix + prefix
+    end
+    set prefix to text.slice(prefix, 0, 65535)
+    set boundary_text to prefix + "😀" + "é" + "b"
+    expect length(boundary_text) to be 65538
+    expect length(bytes.from_text(boundary_text)) to be 65542
+    set direct_bytes to bytes.from_text(boundary_text)
+    set chunked_bytes to S._s2_to_bytes(boundary_text)
+    expect length(chunked_bytes) to be 65542
+    expect chunked_bytes to be direct_bytes
+    expect chunked_bytes[65534] to be 97
+    expect chunked_bytes[65535] to be 240
+    expect chunked_bytes[65536] to be 159
+    expect chunked_bytes[65537] to be 152
+    expect chunked_bytes[65538] to be 128
+    expect chunked_bytes[65539] to be 195
+    expect chunked_bytes[65540] to be 169
+    expect chunked_bytes[65541] to be 98
+end
+
+test "params_validate and kdf agree on the BlockMix r ceiling at 128 and 129"
+    import crypto_scrypt to S
+    set ok_params to S.scrypt_params_validate(2, 128, 1, 16, 4)
+    expect ok_params.ok to be yes
+    expect ok_params.error_code to be ""
+    expect ok_params.work_factor to be 256
+    set over_params to S.scrypt_params_validate(2, 129, 1, 16, 4)
+    expect over_params.ok to be no
+    expect over_params.error_code to be "work_limit"
+    expect contains(over_params.error, "BlockMix") to be yes
+    set caught to no
+    try
+        S.scrypt_kdf("password", "salt", 2, 129, 1, 16)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
+    end
+    expect caught to be yes
+    set kdf_ok to S.scrypt_kdf_result("password", "salt", 2, 128, 1, 16)
+    expect kdf_ok.ok to be yes
+    expect length(kdf_ok.bytes) to be 16
+    set kdf_over to S.scrypt_kdf_result("password", "salt", 2, 129, 1, 16)
+    expect kdf_over.ok to be no
+    expect kdf_over.error_code to be "work_limit"
+    expect length(kdf_over.bytes) to be 0
+end
+
+test "public ROMix enforces the 4096 work-unit per-call cap at the boundary"
+    import crypto_scrypt to S
+    expect S._s2_romix_work_error(4096, 1) to be []
+    expect S._s2_romix_work_error(2, 2048) to be []
+    expect S._s2_romix_work_error(4097, 1)[0] to be "work_limit"
+    expect S._s2_romix_work_error(4, 1025)[0] to be "work_limit"
+    set sample to []
+    set index to 0
+    while index < 32
+        set sample to push(sample, index + 1)
+        set index to index + 1
+    end
+    set caught to no
+    try
+        S.scrypt_romix(sample, 8192, 1)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_romix(sample, 16384, 1)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
+    end
+    expect caught to be yes
+    // Internal derivation bypasses the public per-call cap while still
+    // honoring the derivation-wide N*r*p envelope.
+    set kdf_ok to S.scrypt_kdf_result("password", "salt", 16, 8, 1, 16)
+    expect kdf_ok.ok to be yes
+    expect length(kdf_ok.bytes) to be 16
+end
+
+test "verification results distinguish mismatch weak guards and verification caps"
+    import crypto_scrypt to S
+    set key to S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16, 1)
+    set ok_result to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, key, 1)
+    expect ok_result.ok to be yes
+    expect ok_result.verified to be yes
+    expect ok_result.match to be yes
+    expect ok_result.kind to be "ok"
+    expect ok_result.error_code to be ""
+    expect ok_result.work_factor to be 16
+    expect ok_result.weak to be yes
+    set wrong_result to S.scrypt_verify_result("wrong", "NaCl", 16, 1, 1, key, 1)
+    expect wrong_result.ok to be yes
+    expect wrong_result.verified to be no
+    expect wrong_result.match to be no
+    expect wrong_result.kind to be "mismatch"
+    expect wrong_result.error_code to be "mismatch"
+    expect S.scrypt_verify("wrong", "NaCl", 16, 1, 1, key, 1) to be wrong_result.verified
+    set weak_result to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, key)
+    expect weak_result.ok to be no
+    expect weak_result.verified to be no
+    expect weak_result.kind to be "weak_parameters"
+    expect weak_result.error_code to be "weak_parameters"
+    expect weak_result.weak to be yes
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key) to be weak_result.verified
+    expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, "not-a-list", 1).kind to be "bad_type"
+    expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, [], 1).kind to be "bad_length"
+    expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, [0, 300], 1).kind to be "bad_type"
+    set huge_text to "A"
+    while length(huge_text) <= 32768
+        set huge_text to huge_text + huge_text
+    end
+    set huge_expected to bytes.from_text(text.slice(huge_text, 0, 32769))
+    expect length(huge_expected) to be 32769
+    set oversized_expected to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, huge_expected, 1)
+    expect oversized_expected.ok to be no
+    expect oversized_expected.kind to be "input_too_large"
+    expect S.scrypt_verify_result("password", "NaCl", 3, 1, 1, key, 1).kind to be "n_not_power_of_two"
+    // Verification cap rejects expensive profiles before any ROMix work.
+    set high_work to S.scrypt_verify_result("password", "NaCl", 16384, 8, 1, key, 1)
+    expect high_work.ok to be no
+    expect high_work.verified to be no
+    expect high_work.kind to be "work_limit"
+    expect contains(high_work.detail, "verification") to be yes
+    set high_memory to S.scrypt_verify_result("password", "NaCl", 8192, 1, 1, key, 1)
+    expect high_memory.ok to be no
+    expect high_memory.kind to be "memory_limit"
+    expect contains(high_memory.detail, "verification") to be yes
+    expect S._s2_verify_error(4096, 1, 1) to be []
+    expect S._s2_verify_error(8192, 1, 1)[0] to be "memory_limit"
+    expect S._s2_verify_error(2, 1, 8192)[0] to be "memory_limit"
+    expect S._s2_verify_error(32768, 1, 1)[0] to be "work_limit"
+end
+
+test "PHC verification results distinguish weak guard mismatch and malformed input"
+    import crypto_scrypt to S
+    set weak_phc to "$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$edgtofRpkQs5fNVEN3iskg"
+    set weak_default to S.scrypt_verify_phc_result("password", weak_phc)
+    expect weak_default.ok to be no
+    expect weak_default.verified to be no
+    expect weak_default.kind to be "weak_parameters"
+    set weak_match to S.scrypt_verify_phc_result("password", weak_phc, 1)
+    expect weak_match.ok to be yes
+    expect weak_match.verified to be yes
+    expect weak_match.kind to be "ok"
+    expect S.scrypt_verify_phc("password", weak_phc, 1) to be weak_match.verified
+    set weak_mismatch to S.scrypt_verify_phc_result("wrong", weak_phc, 1)
+    expect weak_mismatch.ok to be yes
+    expect weak_mismatch.verified to be no
+    expect weak_mismatch.kind to be "mismatch"
+    set malformed to S.scrypt_verify_phc_result("password", "not-a-phc")
+    expect malformed.ok to be no
+    expect malformed.kind to be "bad_format"
+    expect S.scrypt_verify_phc("password", "not-a-phc") to be malformed.verified
+    set expensive_phc to "$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
+    set expensive to S.scrypt_verify_phc_result("password", expensive_phc, 1)
+    expect expensive.ok to be no
+    expect expensive.verified to be no
+    expect expensive.kind to be "work_limit"
+    expect contains(expensive.detail, "verification") to be yes
+    expect S.scrypt_verify_phc("password", expensive_phc, 1) to be no
+end
+
+test "data-error chunk loops cross the 65536-code-point boundary cleanly"
+    import crypto_scrypt to S
+    set prefix to "a"
+    while length(prefix) < 65535
+        set prefix to prefix + prefix
+    end
+    set prefix to text.slice(prefix, 0, 65535)
+    set boundary_text to prefix + "😀" + "é" + "b"
+    expect length(boundary_text) to be 65538
+    expect length(bytes.from_text(boundary_text)) to be 65542
+    set over_limit to S._s2_data_error_limit(boundary_text, "salt", 65541)
+    expect over_limit[0] to be "input_too_large"
+    expect contains(over_limit[1], "65541 UTF-8 bytes") to be yes
+    expect S._s2_data_error_limit(boundary_text, "salt", 65542) to be []
+end
+
+test "public base64 43691-character boundary and astral text are byte-exact"
+    import crypto_scrypt to S
+    set exact_text to "A"
+    while length(exact_text) < 43691
+        set exact_text to exact_text + exact_text
+    end
+    set exact_text to text.slice(exact_text, 0, 43691)
+    expect length(exact_text) to be 43691
+    set decoded_exact to S.scrypt_base64_decode(exact_text)
+    expect length(decoded_exact) to be 32768
+    set over_text to exact_text + "A"
+    expect length(over_text) to be 43692
+    set caught to no
+    try
+        S.scrypt_base64_decode(over_text)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect caught to be yes
+    expect S.scrypt_base64_encode("😀é") to be S.scrypt_base64_encode(bytes.from_text("😀é"))
+    expect S.scrypt_base64_decode(S.scrypt_base64_encode("😀é")) to be bytes.from_text("😀é")
+    set caught to no
+    try
+        S.scrypt_base64_decode("😀")
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_type:") to be yes
     end
     expect caught to be yes
 end

@@ -41,7 +41,7 @@ parameters raise a catchable `crypto_scrypt:`-prefixed runtime error before any
 memory-hard buffer is allocated.
 
 ```redblue
-set key to S.scrypt_kdf("password", "NaCl", 1024, 8, 16, 64)
+set key to S.scrypt_kdf("password", "salt", 16, 2, 5, 32)
 set hex_key to hex.encode(key)
 ```
 
@@ -89,11 +89,17 @@ On failure it returns `ok: no`, `valid: no`, and a typed `error_code`/`kind`:
 - `weak_parameters` when an explicit `min_work_factor` rejects `N*r*p`.
 
 An optional sixth argument `min_work_factor` rejects weak parameter sets with
-`weak_parameters`; the helper `scrypt_recommended_params()` returns a profile
-with `N=256, r=1, p=1, dk_len=32` and `min_work_factor=256`, the strongest
-profile inside the mixing budget. Successful
-result records also carry a `weak` flag so callers can detect low-work
-parameters without passing a guard.
+`weak_parameters`; the helper `scrypt_recommended_params()` returns the
+standard production profile `N=16384, r=8, p=1, dk_len=32` with
+`min_work_factor=131072` (16 MiB modeled working memory, 4,194,304 `V`
+elements). Successful result records also carry a `weak` flag comparing
+`N*r*p` against the recommended minimum of 131,072, so callers can detect
+low-work parameters without passing a guard. When `salt_len` is omitted the
+validator assumes the 1,024-byte maximum salt; that conservative assumption
+is why an `ok: yes` result guarantees derivation for any valid salt, while a
+rejected result may still derive when the actual salt is shorter. Pass the
+exact `salt_len` for verdict parity with `scrypt_kdf` at a specific salt
+length.
 
 ```redblue
 set profile to S.scrypt_recommended_params()
@@ -102,7 +108,7 @@ expect checked.weak to be no
 ```
 
 ```redblue
-set good to S.scrypt_params_validate(1024, 8, 16, 64)
+set good to S.scrypt_params_validate(16384, 8, 1, 32, 16)
 expect good.ok to be yes
 
 set bad to S.scrypt_params_validate(3, 1, 1, 16)
@@ -126,46 +132,76 @@ Runs BlockMix over `2*r` 64-byte blocks. `input` may be `128*r` bytes or `32*r`
 Runs ROMix with `N` iterations and `r` blocks per iteration. `input` may be
 `128*r` bytes or `32*r` 32-bit words; the result uses the same representation
 as the input. The memory-size and power-of-two checks are applied before the
-`V` array is allocated. Both mixing helpers report `bad_type` for non-lists or
-invalid element types at the expected length, and `bad_length` for lists whose
-length does not match `128*r` bytes or `32*r` words.
+`V` array is allocated. Public ROMix calls additionally enforce a per-call
+work cap of `N*r <= 4096` work units so one primitive call cannot consume the
+full derivation mixing budget; internal derivation bypasses this per-call cap
+and is bounded by the derivation-wide envelope instead. Both mixing helpers
+report `bad_type` for non-lists or invalid element types at the expected
+length, and `bad_length` for lists whose length does not match `128*r` bytes
+or `32*r` words.
 
 ## Verification and PHC strings
 
 ### `scrypt_equal_bytes(left, right)`
 
-Compares two valid, equal-length, non-empty byte lists without early exit on
-the byte values and returns `yes` when they match, otherwise `no`. Type
-errors, empty inputs, non-byte elements, and length mismatches return `no`
-through separate branches, so the constant-flow comparison applies only to
-fixed-length byte lists, not across differing lengths or invalid types.
+Compares two byte lists and returns `yes` when they match, including the empty
+list case `scrypt_equal_bytes([], [])`; verification APIs reject empty expected
+values before comparing. Equal-length, non-empty comparisons scan every byte
+without early exit on byte values. Type errors, non-byte elements,
+empty-versus-non-empty pairs, and unequal lengths return `no` through
+separate branches, while inputs above the 32,768-byte public ceiling raise
+`input_too_large`. This is a best-effort fixed-iteration comparison in an
+interpreter, not a hard constant-time guarantee.
 
 ### `scrypt_verify(password, salt, N, r, p, expected, min_work_factor?)`
 
 Derives a key with `expected`'s length and compares it with `scrypt_equal_bytes`.
-Returns `yes` or `no`. Non-list, empty, oversized (above the 32,768-byte
-output ceiling), non-byte, invalid-parameter, or weak-parameter inputs return `no`,
-matching `scrypt_verify_phc` so verification never throws on rejected
-parameters.
+The optional `min_work_factor` defaults to the verification minimum `16384`,
+so weak parameter sets are rejected unless the caller explicitly overrides the
+guard with a lower numeric threshold (including `0` or `1`). Returns `yes` or
+`no`. Non-list, empty, oversized (above the 32,768-byte output ceiling),
+non-byte, invalid-parameter, or weak-parameter inputs return `no`, matching
+`scrypt_verify_phc` so verification never throws on rejected parameters.
+Verification also enforces untrusted-input caps of `N*r*p <= 16384` work units
+and at most `131072` element-counted ROMix/B-buffer words before any
+derivation work.
+
+### `scrypt_verify_result(password, salt, N, r, p, expected, min_work_factor?)`
+
+Typed companion to `scrypt_verify`. It never throws and returns
+`{ok, verified, match, weak, kind, error_code, detail, error, work_factor}`.
+`kind: "ok"` with `verified: yes` is a match; a wrong password is
+`ok: yes, verified: no, kind: "mismatch", error_code: "mismatch"`; weak
+parameters are `ok: no, kind: "weak_parameters"`; invalid expected values,
+invalid parameters, and verification-cap rejections report their typed
+`error_code` (`bad_type`, `bad_length`, `input_too_large`, `weak_parameters`,
+`work_limit`, `memory_limit`, and so on). `scrypt_verify(...)` simply returns
+`scrypt_verify_result(...).verified is yes`.
 
 ### `scrypt_encode_phc(password, salt, N, r, p, dk_len, min_work_factor?)`
 
 Returns a PHC-style `$scrypt$ln=...,r=...,p=...$<salt>$<hash>` string using
-unpadded standard base64 for the salt and derived key.
+unpadded standard base64 for the salt and derived key. PHC salts must be at
+least 16 decoded bytes and PHC hashes at least 16 decoded bytes. The optional
+`min_work_factor` is passed through to parameter validation when supplied.
 
-### `scrypt_decode_phc(value)`
+### `scrypt_decode_phc(value, min_work_factor?)`
 
-Parses a PHC scrypt string into a record with `ok`, `n`, `N`, `ln`, `r`, `p`,
-`dk_len`, `salt`, and `hash`. Only the canonical ordered `ln=...,r=...,p=...`
-form with unsigned decimal values without leading zeros is accepted. Parameter
-ranges, decoded size estimates, and PBKDF2 work budgets are validated from the
-field lengths before either base64 field is decoded, and malformed `$`/`,`
-fields are rejected with bounded scans. PHC strings are capped at 45,131
-characters (derived from the 1,366-character salt field, 43,691-character
-unpadded base64 hash field, 64-character parameter field, and fixed syntax),
-salt starts at 4 decoded bytes, and hashes start at 16 decoded bytes. Malformed
-or oversized strings return `ok: no` with `bad_format`, `bad_type`,
-`input_too_large`, `n_overflow`, `output_too_short`, or `output_overflow`.
+Parses a PHC scrypt string into a record with `ok`, `weak`, `n`, `N`, `ln`,
+`r`, `p`, `dk_len`, `salt`, `hash`, and `work_factor`. Parameter pairs are
+parsed by key so any order of `ln`, `r`, and `p` is accepted; duplicate or
+unknown keys and unsigned decimal values with leading zeros are rejected.
+Parameter ranges, decoded size estimates, and PBKDF2 work
+budgets are validated from the field lengths before either base64 field is
+decoded, and malformed `$`/`,` fields are rejected with bounded scans. PHC
+strings are capped at 45,131 characters (derived from the 1,366-character salt
+field, 43,691-character unpadded base64 hash field, 64-character parameter
+field, and fixed syntax), salt must decode to at least 16 bytes, and hashes
+must decode to at least 16 bytes. Without `min_work_factor`, weak parameters
+decode successfully with `weak: yes`; passing a numeric guard enforces the
+minimum work factor. Malformed or oversized strings return `ok: no` with
+`bad_format`, `bad_type`, `input_too_large`, `n_overflow`, `output_too_short`,
+`output_overflow`, or `weak_parameters`.
 
 ### `scrypt_base64_encode(data)` and `scrypt_base64_decode(value)`
 
@@ -178,25 +214,41 @@ checks. Non-text or non-canonical input raises a catchable
 
 ### `scrypt_verify_phc(password, value, min_work_factor?)`
 
-Decodes a PHC scrypt string and verifies `password` against its stored hash in
-constant time via `scrypt_equal_bytes`. Returns `yes` or `no`; malformed or
-rejected strings return `no`.
+Decodes a PHC scrypt string and verifies `password` against its stored hash
+with `scrypt_equal_bytes`. The optional `min_work_factor` defaults to the
+verification minimum `16384`, so weak PHC parameter sets are rejected unless
+the caller explicitly overrides the guard with a lower numeric threshold
+(including `0` or `1`). Returns `yes` or `no`; malformed, invalid-parameter,
+weak-parameter, or verification-cap-rejected strings return `no`.
+`scrypt_verify_phc_result(password, value, min_work_factor?)` is the typed
+companion with the same record fields and distinctions as
+`scrypt_verify_result`, so callers can separate `weak_parameters`, cap
+rejections, malformed input, and `mismatch`.
 
 ## Bounds
 
 Pure Redblue lists make large memory-hard buffers expensive, so the package
-rejects configurations above 4 MiB for `N * r * 128` (recalibrated for
-boxed-list `V` allocation, capping `v_words` at 1,048,576 words) and above
-16 MiB for `p * r * 128`. Mixing work is bounded with an explicit operation
+caps `N * r * 128` at 16 MiB and explicitly caps the boxed element counts at
+`N*r*32 <= 4,194,304` ROMix `V` words and `p*r*32 <= 4,194,304` B-buffer words
+(still permitting the standard production profile `N=16384, r=8, p=1`).
+Verification paths use much tighter untrusted-input ceilings of
+`N*r*p <= 16,384` work units and at most `131,072` element-counted words.
+All security ceilings are declared as immutable `constant` module values.
+Mixing work is bounded with an explicit operation
 cost model rather than a bare `N * r * p` count: one `N * r * p` work unit
 expands to `4 * N * r * p` Salsa20/8 calls (`2 * N` BlockMix calls per lane,
 `2 * r` Salsa calls per BlockMix, and `p` lanes), each Salsa20/8 call performs
 32 quarter-rounds, and each quarter-round is estimated at 16 interpreter
-operations. The mixing budget is 524,288 modeled operations, equivalent to
-256 work units (about 10 seconds on the reference host for a real
-derivation), and `scrypt_params_validate` reports the resulting `work_factor`,
-`salsa_calls`, `quarter_rounds`, and `mixing_ops` fields. The internal
-`scrypt_blockmix` ceiling matches the modeled budget at `r <= 128`.
+operations. The mixing budget is 268,435,456 modeled operations, equivalent
+to 131,072 work units, which accepts the recommended `N=16384, r=8, p=1`
+profile and `scrypt_params_validate` reports the resulting `work_factor`,
+`salsa_calls`, `quarter_rounds`, and `mixing_ops` fields. Because derivation
+runs in the pure Redblue interpreter, the maximum accepted profile is much
+slower than native scrypt implementations; validation and cost records are
+cheap, while real derivations at production parameters are intentionally
+expensive. The internal `scrypt_blockmix` per-call ceiling remains capped at
+`r <= 128`, and `scrypt_params_validate` and derivation enforce the same
+`r <= 128` bound so validation always matches executable parameters.
 
 The final PBKDF2 budget requires
 `(p * r * 128) * ceil(output_length / 32) <= 131,072`. Since `p * r >= 1`
@@ -216,12 +268,13 @@ than attempting an unsafe allocation or burning through the interpreter step
 budget. PBKDF2 derives the HMAC inner and outer pads once per call rather than
 rehashing the key on every block and iteration, and internal
 PBKDF2/derivation/mixing helpers validate their own parameters before looping.
-In particular, `N=1024, r=8, p=16` and `N=131072, r=1, p=1` are rejected with
-`work_limit`, and the default suite uses RFC 7914 vector 1 plus smaller
-independent vectors that exercise the same PBKDF2, Salsa20/8, BlockMix, ROMix,
-and multi-lane paths inside the normal budget.
+In particular, `N=16384, r=8, p=2` is rejected with `work_limit`, while
+`N=262144, r=1, p=1` is rejected with `memory_limit`; the default suite uses
+RFC 7914 vector 1 plus smaller independent vectors that exercise the same
+PBKDF2, Salsa20/8, BlockMix, ROMix, and multi-lane paths, including a
+known-answer PHC encode/decode/verify round-trip, inside the normal budget.
 
-## Side-channel notes
+## Side-channel and memory-zeroization notes
 
 The XOR/AND mixing helpers use fixed-count integer arithmetic and do not index
 secret-derived values into precomputed lookup tables; the earlier
@@ -231,6 +284,14 @@ ROMix inherently performs secret-indexed table accesses into its `V` array, and
 interpreter-level timing may vary with inputs. Treat it as a portable pure
 Redblue KDF rather than a side-channel-hardened implementation for an
 adversary that can measure fine-grained cache or interpreter timing.
+
+This package does not explicitly zeroize secret material: converted password
+bytes, salts, derived keys, PBKDF2 intermediate pads, mixed lane buffers, and
+the ROMix `V` array are ordinary Redblue lists or text values managed by the
+interpreter and are not wiped after use. Redblue currently exposes no portable
+secure-wipe primitive. Callers with zeroization requirements should isolate
+derivations in short-lived processes, avoid retaining or logging derived
+keys and password buffers, and treat process teardown as the erase boundary.
 
 ## Test vectors
 
@@ -247,16 +308,23 @@ The test suite covers:
   independent reference results;
 - multi-byte UTF-8, non-BMP, embedded-NUL, and high-byte password/salt inputs;
 - word-list and byte-list primitive inputs for BlockMix and ROMix;
-- work-factor budget rejection, explicit mixing cost model fields and boundary,
-  real derivation at the accepted maximum work factor, real BlockMix at the
-  maximum accepted `r=128`, one-above rejection, memory cap recalibration,
-  minimum-work guard, PHC encode/decode/verify round-trips, and
-  constant-time equality checks including empty-input rejection;
+- work-factor budget rejection, explicit mixing cost model fields and boundary
+  (including acceptance of `N=16384, r=8, p=1`), real derivations at smaller
+  work factors, real BlockMix at the maximum accepted `r=128`, one-above
+  rejection, memory cap recalibration, minimum-work guard, PHC
+  encode/decode/verify known-answer vectors, weak-verification rejection with
+  explicit `min_work_factor` override, typed verification-result
+  distinction between mismatch, weak guards, malformed input, and
+  verification-cap rejection, verification work/element cap boundaries, and
+  best-effort fixed-iteration equality checks including empty equality;
 - the real 32,768-byte output ceiling with successful maximum-output
   derivation and typed rejection at 32,769 bytes;
 - stateless per-call token-authenticated error provenance masking forged or
-  replayed `crypto_scrypt:` markers, nested/shadowed-token calls, and UTF-8
-  character/byte limit reporting across PHC, base64, and split helpers;
+  replayed `crypto_scrypt:` markers, caller-supplied token arguments, and
+  nested/shadowed-token calls, plus UTF-8 character/byte limit reporting across
+  PHC, base64, and split helpers;
+- UTF-8 conversion and data-limit checks across 65,536-code-point chunk
+  boundaries with multibyte and astral scalars preserved intact;
 - multi-character separator splitting, non-ASCII/astral/combining/NUL inputs,
   and finite/overflow numeric validation across public and internal helpers;
 - push-based base64 encoder/decoder round-trips at chunk and maximum-output
@@ -265,9 +333,11 @@ The test suite covers:
   guards, memory and output ceilings, and catchable failure paths;
 - direct Salsa20/8, BlockMix, and ROMix vectors, maximum-word equivalence,
   minimum-N ROMix, and malformed public-helper edge cases;
-- per-function edge cases for fractional/zero parameters, short PHC encode
-  inputs, PHC field tampering with trailing/leading separators, canonical
-  unpadded base64 boundaries, and the recommended-profile one-above guard;
+- per-function edge cases for fractional/zero parameters, short PHC salts
+  below 16 bytes and short hashes, PHC field tampering with trailing/leading
+  separators, key-ordered PHC parameters, duplicate/unknown PHC parameter
+  rejection, exact 43,691/43,692-character and astral base64 boundaries, and
+  the recommended-profile one-above guard;
 - caller input immutability.
 
 Run the suite with:

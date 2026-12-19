@@ -196,27 +196,52 @@ test "edge: scrypt_romix handles minimum N and rejects N overflow and invalid wo
     expect caught to be yes
 end
 
-test "edge: scrypt_equal_bytes rejects equal invalid byte values"
+test "edge: scrypt_equal_bytes rejects equal invalid byte values and defines empty equality"
     import crypto_scrypt to S
     expect S.scrypt_equal_bytes([256], [256]) to be no
     expect S.scrypt_equal_bytes([0, 256], [0, 0]) to be no
     expect S.scrypt_equal_bytes([1], [1, 0]) to be no
+    expect S.scrypt_equal_bytes([], []) to be yes
+    expect S.scrypt_equal_bytes([], [0]) to be no
+    expect S.scrypt_equal_bytes([0], []) to be no
 end
 
 test "edge: scrypt_verify handles empty passwords and malformed password bytes"
     import crypto_scrypt to S
     set expected to hex.decode("eec80a460eeaab62fe1630b19497e7ba6a1ff85f50807b9cfe52a9f192e5b60c")
-    expect S.scrypt_verify("", "salt", 16, 1, 1, expected) to be yes
-    expect S.scrypt_verify("not-empty", "salt", 16, 1, 1, expected) to be no
-    expect S.scrypt_verify([0, 256], "salt", 16, 1, 1, expected) to be no
+    expect S.scrypt_verify("", "salt", 16, 1, 1, expected) to be no
+    expect S.scrypt_verify("", "salt", 16, 1, 1, expected, 1) to be yes
+    expect S.scrypt_verify("not-empty", "salt", 16, 1, 1, expected, 1) to be no
+    expect S.scrypt_verify([0, 256], "salt", 16, 1, 1, expected, 1) to be no
 end
 
 test "edge: scrypt_verify_phc rejects malformed passwords and non-text input"
     import crypto_scrypt to S
-    set phc to "$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
+    set phc to "$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
     expect S.scrypt_verify_phc([0, 999], phc) to be no
     expect S.scrypt_verify_phc("password", 42) to be no
     expect S.scrypt_verify_phc("password", "") to be no
+end
+
+test "edge: PHC encode, decode, and verify known-answer vector round-trips"
+    import crypto_scrypt to S
+    set vector_salt to "NaClNaClNaClNaCl"
+    set expected_phc to "$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
+    set encoded to S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16)
+    expect encoded to be expected_phc
+    set decoded to S.scrypt_decode_phc(expected_phc)
+    expect decoded.ok to be yes
+    expect decoded.n to be 16
+    expect decoded.r to be 1
+    expect decoded.p to be 1
+    expect decoded.dk_len to be 16
+    expect decoded.work_factor to be 16
+    expect decoded.weak to be yes
+    expect decoded.salt to be bytes.from_text(vector_salt)
+    expect hex.encode(decoded.hash) to be "b70b54e84606a28a49331cf74e65df1e"
+    expect S.scrypt_verify_phc("password", expected_phc, 16) to be yes
+    expect S.scrypt_verify_phc("wrong", expected_phc, 16) to be no
+    expect S.scrypt_verify_phc("password", expected_phc) to be no
 end
 
 test "edge: scrypt_encode_phc rejects short salts and short outputs before accepting"
@@ -230,8 +255,17 @@ test "edge: scrypt_encode_phc rejects short salts and short outputs before accep
     end
     expect caught to be yes
     set caught to no
+    set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 16, 1, 1, 8)
+        S.scrypt_encode_phc("password", "0123456789abcde", 16, 1, 1, 16)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_format:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 16, 1, 1, 8)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: output_too_short:") to be yes
@@ -239,7 +273,7 @@ test "edge: scrypt_encode_phc rejects short salts and short outputs before accep
     expect caught to be yes
     set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 3, 1, 1, 16)
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 3, 1, 1, 16)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: n_not_power_of_two:") to be yes
@@ -250,16 +284,19 @@ end
 test "edge: scrypt_decode_phc rejects trailing fields, whitespace, and empty text"
     import crypto_scrypt to S
     expect S.scrypt_decode_phc("").error_code to be "bad_format"
-    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA$").error_code to be "bad_format"
-    expect S.scrypt_decode_phc(" $scrypt$ln=4,r=1,p=1$TmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
+    expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA$").error_code to be "bad_format"
+    expect S.scrypt_decode_phc(" $scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
 end
 
 test "edge: scrypt_recommended_params reports caps and fails a one-above guard"
     import crypto_scrypt to S
     set recommended to S.scrypt_recommended_params()
-    expect recommended.memory_bytes to be 32768
-    expect recommended.v_words to be 8192
-    expect recommended.work_factor to be 256
+    expect recommended.n to be 16384
+    expect recommended.r to be 8
+    expect recommended.p to be 1
+    expect recommended.memory_bytes to be 16777216
+    expect recommended.v_words to be 4194304
+    expect recommended.work_factor to be 131072
     expect recommended.min_work_factor to be recommended.work_factor
     set strict to S.scrypt_params_validate(recommended.n, recommended.r, recommended.p, recommended.dk_len, nothing, recommended.min_work_factor + 1)
     expect strict.ok to be no
@@ -315,7 +352,7 @@ test "edge: scrypt_encode_phc prevalidates before near-cap derivation"
     expect caught to be yes
     set caught to no
     try
-        S.scrypt_encode_phc("password", "NaCl", 32768, 1, 2, 8, 0)
+        S.scrypt_encode_phc("password", "NaClNaClNaClNaCl", 32768, 1, 2, 8, 0)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: output_too_short:") to be yes

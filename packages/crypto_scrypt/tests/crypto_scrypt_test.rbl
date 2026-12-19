@@ -45,7 +45,7 @@ test "parameter validation reports typed success fields"
     expect lane_params.memory_bytes to be 8192
     expect lane_params.b_bytes to be 1024
     expect lane_params.work_factor to be 256
-    set over_work_lane to S.scrypt_params_validate(1024, 8, 16, 64)
+    set over_work_lane to S.scrypt_params_validate(1024, 8, 17, 64)
     expect over_work_lane.ok to be no
     expect over_work_lane.error_code to be "work_limit"
 end
@@ -279,13 +279,13 @@ test "scrypt_params_validate enforces boundaries and negative r or p"
     expect S.scrypt_params_validate(16, 1, -1, 16).error_code to be "p_too_small"
     expect S.scrypt_params_validate(4294967297, 1, 1, 16).error_code to be "n_overflow"
     expect S.scrypt_params_validate(262144, 1, 1, 16).error_code to be "memory_limit"
-    expect S.scrypt_params_validate(131072, 1, 1, 16).ok to be no
-    expect S.scrypt_params_validate(131072, 1, 1, 16).error_code to be "memory_limit"
-    expect S.scrypt_params_validate(65536, 1, 1, 16).error_code to be "memory_limit"
+    expect S.scrypt_params_validate(131072, 1, 1, 16).ok to be yes
+    expect S.scrypt_params_validate(131072, 1, 1, 16).memory_bytes to be 16777216
+    expect S.scrypt_params_validate(65536, 1, 1, 16).ok to be yes
     expect S.scrypt_params_validate(256, 1, 1, 16).ok to be yes
     expect S.scrypt_params_validate(256, 1, 1, 16).memory_bytes to be 32768
     expect S.scrypt_params_validate(256, 1, 1, 16).work_factor to be 256
-    expect S.scrypt_params_validate(512, 1, 1, 16).error_code to be "work_limit"
+    expect S.scrypt_params_validate(16, 1, 8193, 16).error_code to be "work_limit"
     expect S.scrypt_params_validate(16, 131073, 1, 16).error_code to be "size_overflow"
     expect S.scrypt_params_validate(16, 1, 131073, 16).error_code to be "size_overflow"
 end
