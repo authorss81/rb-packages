@@ -86,8 +86,20 @@ test "box_type rejects record types that are not exactly four bytes"
         end
         expect caught to be yes
     end
-    expect M.box_type({type: [102, 116, 121, 112]}) to be "ftyp"
-    expect M.box_type({box_type: "mdat"}) to be "mdat"
+    expect M.box_type(M.parse_box_header([0, 0, 0, 8, 109, 111, 111, 118])) to be "moov"
+    expect M.box_type(M.parse_box_header([0, 0, 0, 8, 109, 100, 97, 116])) to be "mdat"
+    for each bare in [{type: [102, 116, 121, 112]}, {box_type: "mdat"}]
+        set bare_caught to no
+        set bare_message to ""
+        try
+            M.box_type(bare)
+        catch error of Runtime failure
+            set bare_caught to yes
+            set bare_message to failure.message
+        end
+        expect bare_caught to be yes
+        expect text.index_of(bare_message, "missing source provenance") is not nothing to be yes
+    end
 end
 
 test "validate_box_size rejects malformed header, parent, and offset arguments"

@@ -297,10 +297,32 @@ test "box_type reads text, byte lists, raw boxes and parsed records"
     expect M.box_type(data) to be "ftyp"
     expect M.box_type(data, 0) to be "ftyp"
     expect M.box_type(M.parse_box_header(data)) to be "ftyp"
-    expect M.box_type({type: "moov", size: 8}) to be "moov"
-    expect M.box_type({box_type: "mdat"}) to be "mdat"
-    expect M.box_type({fourcc: "uuid"}) to be "uuid"
-    expect M.box_type({uuid: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]}) to be "uuid"
+    expect M.box_type(M.parse_box_header([0, 0, 0, 8, 109, 111, 111, 118])) to be "moov"
+    expect M.box_type(M.parse_box_header([0, 0, 0, 8, 109, 100, 97, 116])) to be "mdat"
+    set uuid_box to [0, 0, 0, 24, 117, 117, 105, 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    expect M.box_type(M.parse_box_header(uuid_box)) to be "uuid"
+    set bare_uuid_caught to no
+    set bare_uuid_message to ""
+    try
+        M.box_type({uuid: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]})
+    catch error of Runtime failure
+        set bare_uuid_caught to yes
+        set bare_uuid_message to failure.message
+    end
+    expect bare_uuid_caught to be yes
+    expect text.index_of(bare_uuid_message, "missing source provenance") is not nothing to be yes
+    for each bare in [{type: "moov", size: 8}, {box_type: "mdat"}, {fourcc: "uuid"}]
+        set bare_caught to no
+        set bare_message to ""
+        try
+            M.box_type(bare)
+        catch error of Runtime failure
+            set bare_caught to yes
+            set bare_message to failure.message
+        end
+        expect bare_caught to be yes
+        expect text.index_of(bare_message, "missing source provenance") is not nothing to be yes
+    end
 end
 
 test "box_type rejects malformed records and truncated type fields"

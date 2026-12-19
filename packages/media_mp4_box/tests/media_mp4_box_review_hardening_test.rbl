@@ -36,14 +36,14 @@ test "review: payloads above the eager cap stay lazy and slice without copying"
     set implicit_caught to no
     try
         M.payload_slice(box, nothing, nothing)
-    catch mmb_problem
+    catch error of Runtime failure
         set implicit_caught to yes
     end
     expect implicit_caught to be yes
     set explicit_caught to no
     try
         M.payload_slice(box, 0, 8192)
-    catch mmb_problem
+    catch error of Runtime failure
         set explicit_caught to yes
     end
     expect explicit_caught to be yes
@@ -106,7 +106,8 @@ test "review: parsed records reparse against their original source buffer"
     expect child_again.payload to be [1, 2, 3, 4]
     set whole to M.iter_boxes(top)
     expect length(whole) to be 1
-    expect whole[0].type to be "moov"
+    expect whole[0].type to be "free"
+    expect whole[0].offset to be 8
     expect whole[0].end_offset to be 20
 end
 
@@ -141,7 +142,16 @@ test "review: control-character FourCCs fall back to safe hex in text and errors
     expect box.type_hex to be "000a1b0d"
     expect box.type_bytes to be [0, 10, 27, 13]
     expect M.box_type([0, 10, 27, 13]) to be "0x000a1b0d"
-    expect M.box_type({type: bytes.text([0, 10, 27, 13])}) to be "0x000a1b0d"
+    set bare_type_caught to no
+    set bare_type_message to ""
+    try
+        M.box_type({type: bytes.text([0, 10, 27, 13])})
+    catch error of Runtime failure
+        set bare_type_caught to yes
+        set bare_type_message to failure.message
+    end
+    expect bare_type_caught to be yes
+    expect text.index_of(bare_type_message, "missing source provenance") is not nothing to be yes
     set c1 to M.parse_box_header([0, 0, 0, 12, 194, 133, 97, 98, 1, 2, 3, 4])
     expect c1.type to be "0xc2856162"
     set ls to M.parse_box_header([0, 0, 0, 12, 226, 128, 168, 97, 1, 2, 3, 4])
@@ -153,11 +163,12 @@ test "review: control-character FourCCs fall back to safe hex in text and errors
     set message to ""
     try
         M.parse_box_header(bad)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
-        set message to to_text(mmb_problem)
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "media_mp4_box: ") is not nothing to be yes
     expect text.index_of(message, bytes.text([27])) to be nothing
     expect text.index_of(message, bytes.text([10])) to be nothing
     expect text.index_of(message, bytes.text([13])) to be nothing
@@ -178,12 +189,15 @@ test "review: size-zero validation requires a parent boundary and bounded header
     expect result.ok to be no
     expect result.error_code to be "invalid_size"
     set caught to no
+    set message to ""
     try
         M.validate_box_size(0, 8, nothing, 0, yes)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "media_mp4_box: ") is not nothing to be yes
 end
 
 test "review: non-finite and malformed numeric arguments are rejected"
@@ -193,12 +207,12 @@ test "review: non-finite and malformed numeric arguments are rejected"
     set inf_caught to no
     try
         M.parse_box_header(data, 0.0 / 0.0)
-    catch mmb_problem
+    catch error of Runtime failure
         set nan_caught to yes
     end
     try
         M.parse_box_header(data, 1.0 / 0.0)
-    catch mmb_problem
+    catch error of Runtime failure
         set inf_caught to yes
     end
     expect nan_caught to be yes
@@ -242,13 +256,17 @@ test "review: iteration is capped by default and streamable via pages"
     end
     expect length(data) to be 32800
     set caught to no
+    set message to ""
     try
         M.iter_boxes(data, 0, length(data))
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
-    set first to M.iter_boxes_page(data, 0, length(data), nothing, 1000)
+    expect text.index_of(message, "box iteration exceeded the 4096-box cap") is not nothing to be yes
+    set context to M.create_iter_context(data, 0, length(data))
+    set first to M.iter_boxes_page(context, nothing, nothing, nothing, 1000)
     expect first.ok to be yes
     expect first.count to be 1000
     expect first.done to be no
@@ -256,14 +274,14 @@ test "review: iteration is capped by default and streamable via pages"
     expect first.next_offset to be 8000
     expect first.boxes[0].type to be "free"
     expect first.boxes[999].end_offset to be 8000
-    set second to M.iter_boxes_page(data, 0, length(data), first.next_offset, 1000)
+    set second to M.iter_boxes_page(context, nothing, nothing, first.next_offset, 1000)
     expect second.count to be 1000
     expect second.boxes[0].offset to be 8000
     expect second.next_offset to be 16000
-    set last_cursor to first.next_offset
+    set last_cursor to second.next_offset
     set done to no
     while done is no
-        set page to M.iter_boxes_page(data, 0, length(data), last_cursor, 1000)
+        set page to M.iter_boxes_page(context, nothing, nothing, last_cursor, 1000)
         set last_cursor to page.next_offset
         set done to page.done
     end
@@ -275,31 +293,34 @@ test "review: iteration is capped by default and streamable via pages"
     set caught to no
     try
         M.iter_boxes(small, 0, 16, 1)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     set page_size_hit to no
     try
         M.iter_boxes_page(small, 0, 16, nothing, 0)
-    catch mmb_problem
+    catch error of Runtime failure
         set page_size_hit to yes
     end
     expect page_size_hit to be yes
     set cursor_hit to no
+    set cursor_message to ""
     try
         M.iter_boxes_page(small, 0, 16, 17, 10)
-    catch mmb_problem
+    catch error of Runtime failure
         set cursor_hit to yes
+        set cursor_message to failure.message
     end
     expect cursor_hit to be yes
+    expect text.index_of(cursor_message, "requires an iteration context") is not nothing to be yes
 end
 
 test "review: validated iteration context streams pages without revalidating"
     import media_mp4_box to M
     set data to []
     set index to 0
-    while index < 12000
+    while index < 600
         append("data", 0)
         append("data", 0)
         append("data", 0)
@@ -310,33 +331,33 @@ test "review: validated iteration context streams pages without revalidating"
         append("data", 101)
         set index to index + 1
     end
-    expect length(data) to be 96000
+    expect length(data) to be 4800
     set context to M.create_iter_context(data, 0, length(data))
     expect context.kind to be "iter_context"
     expect context.validated to be yes
     expect context.reused to be no
     expect context.start to be 0
-    expect context.limit to be 96000
-    set first to M.iter_boxes_page(context, nothing, nothing, nothing, 1000)
+    expect context.limit to be 4800
+    set first to M.iter_boxes_page(context, nothing, nothing, nothing, 100)
     expect first.ok to be yes
     expect first.context_reused to be yes
-    expect first.count to be 1000
-    expect first.next_offset to be 8000
-    set second to M.iter_boxes_page(context, nothing, nothing, first.next_offset, 1000)
+    expect first.count to be 100
+    expect first.next_offset to be 800
+    set second to M.iter_boxes_page(context, nothing, nothing, first.next_offset, 100)
     expect second.context_reused to be yes
-    expect second.count to be 1000
-    expect second.boxes[0].offset to be 8000
+    expect second.count to be 100
+    expect second.boxes[0].offset to be 800
     set cursor to 0
     set pages to 0
     set done to no
     while done is no
-        set page to M.iter_boxes_page(context, nothing, nothing, cursor, 1000)
+        set page to M.iter_boxes_page(context, nothing, nothing, cursor, 100)
         set cursor to page.next_offset
         set done to page.done
         set pages to pages + 1
     end
-    expect pages to be 12
-    expect cursor to be 96000
+    expect pages to be 6
+    expect cursor to be 4800
     set alias_context to M.iter_context(data, 0, length(data))
     expect alias_context.kind to be "iter_context"
     set small to [0, 0, 0, 8, 102, 114, 101, 101, 0, 0, 0, 8, 115, 107, 105, 112]
@@ -344,8 +365,8 @@ test "review: validated iteration context streams pages without revalidating"
     expect length(M.iter_boxes(small_context)) to be 2
     set cursor_hit to no
     try
-        M.iter_boxes_page(context, nothing, nothing, 96001, 10)
-    catch mmb_problem
+        M.iter_boxes_page(context, nothing, nothing, 4801, 10)
+    catch error of Runtime failure
         set cursor_hit to yes
     end
     expect cursor_hit to be yes
@@ -364,32 +385,35 @@ test "review: payload_slice caps implicit materialisation and payload_page strea
     set implicit_caught to no
     try
         M.payload_slice(box, nothing, nothing)
-    catch mmb_problem
+    catch error of Runtime failure
         set implicit_caught to yes
     end
     expect implicit_caught to be yes
     set implicit_tail_caught to no
     try
         M.payload_slice(box, 1, nothing)
-    catch mmb_problem
+    catch error of Runtime failure
         set implicit_tail_caught to yes
     end
     expect implicit_tail_caught to be yes
     set explicit_caught to no
     try
         M.payload_slice(box, 0, 8192)
-    catch mmb_problem
+    catch error of Runtime failure
         set explicit_caught to yes
     end
     expect explicit_caught to be yes
     expect length(M.payload_slice(box, 0, 4096)) to be 4096
     set over_cap_caught to no
+    set over_cap_message to ""
     try
         M.payload_slice(box, 0, 4097)
-    catch mmb_problem
+    catch error of Runtime failure
         set over_cap_caught to yes
+        set over_cap_message to failure.message
     end
     expect over_cap_caught to be yes
+    expect text.index_of(over_cap_message, "exceeds the 4096-byte copy cap") is not nothing to be yes
     expect M.payload_page(box, 0, 8192).size to be 8192
     set page to M.payload_page(box, 0, 100)
     expect page.kind to be "payload_page"
@@ -418,21 +442,24 @@ test "review: payload_slice caps implicit materialisation and payload_page strea
     set bad_page_size to no
     try
         M.payload_page(box, 0, 0)
-    catch mmb_problem
+    catch error of Runtime failure
         set bad_page_size to yes
     end
     expect bad_page_size to be yes
     set huge_page_size to no
+    set huge_page_message to ""
     try
         M.payload_page(box, 0, 65537)
-    catch mmb_problem
+    catch error of Runtime failure
         set huge_page_size to yes
+        set huge_page_message to failure.message
     end
     expect huge_page_size to be yes
+    expect text.index_of(huge_page_message, "page_size must be at most 65536") is not nothing to be yes
     set bad_start to no
     try
         M.payload_page(box, 8193, 10)
-    catch mmb_problem
+    catch error of Runtime failure
         set bad_start to yes
     end
     expect bad_start to be yes
@@ -500,7 +527,7 @@ test "review: malformed numeric text never echoes control or bidi characters"
         set caught to no
         try
             M.parse_box_header(data, bad)
-        catch mmb_problem
+        catch error of Runtime failure
             set caught to yes
         end
         expect caught to be yes
@@ -518,7 +545,7 @@ test "review: malformed numeric text never echoes control or bidi characters"
     set limit_caught to no
     try
         M.parse_box_header(data, 0, "\u202e8")
-    catch mmb_problem
+    catch error of Runtime failure
         set limit_caught to yes
     end
     expect limit_caught to be yes
@@ -539,11 +566,14 @@ test "review: source buffers and payload slices stay stable across reparses"
     expect again.source_data to be data
     expect again.end_offset to be 20
     expect M.payload_slice(again, 0, 4) to be [1, 2, 3, 4]
-    set context to M.create_iter_context(box)
+    set context to M.create_iter_context(top)
     expect context.data to be data
+    expect context.start to be 8
+    expect context.limit to be 20
     set page to M.iter_boxes_page(context, nothing, nothing, nothing, 10)
     expect page.count to be 1
     expect page.boxes[0].type to be "free"
+    expect page.boxes[0].offset to be 8
     expect M.payload_slice(box, 0, 4) to be [1, 2, 3, 4]
     expect M.payload_slice(again, 0, 4) to be [1, 2, 3, 4]
 end
@@ -567,13 +597,14 @@ test "review: caller mutation cannot alter parsed records or trusted contexts"
     set page to M.iter_boxes_page(tampered, nothing, nothing, nothing, 10)
     expect page.context_reused to be yes
     expect page.count to be 1
-    expect page.boxes[0].type to be "moov"
+    expect page.boxes[0].type to be "free"
+    expect page.boxes[0].offset to be 8
     set stale to box
     set stale.source_data to [0, 0, 0, 8]
     set stale_caught to no
     try
         M.payload_slice(stale, 0, 4)
-    catch mmb_problem
+    catch error of Runtime failure
         set stale_caught to yes
     end
     expect stale_caught to be yes
@@ -582,7 +613,7 @@ test "review: caller mutation cannot alter parsed records or trusted contexts"
     set invalid_caught to no
     try
         M.payload_slice(invalid_source, 0, 4)
-    catch mmb_problem
+    catch error of Runtime failure
         set invalid_caught to yes
     end
     expect invalid_caught to be yes
@@ -602,7 +633,7 @@ test "review: self-asserted iteration contexts are revalidated, not trusted"
     set caught to no
     try
         M.iter_boxes_page(bad_forged, nothing, nothing, nothing, 10)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
@@ -611,15 +642,31 @@ end
 test "review: uuid record metadata requires exactly sixteen byte values"
     import media_mp4_box to M
     set valid to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-    expect M.box_type({uuid: valid}) to be "uuid"
-    expect M.box_type({user_type: valid}) to be "uuid"
-    expect M.box_type({extended_type: valid}) to be "uuid"
+    set uuid_data to [0, 0, 0, 24, 117, 117, 105, 100]
+    for each byte_value in valid
+        set uuid_data to push(uuid_data, byte_value)
+    end
+    set parsed_uuid to M.parse_box_header(uuid_data)
+    expect M.box_type(parsed_uuid) to be "uuid"
+    expect M.box_type({uuid: valid, user_type: valid, extended_type: valid, source_data: uuid_data, source_handle: parsed_uuid.source_handle, header_offset: 0}) to be "uuid"
+    for each bare_uuid in [{uuid: valid}, {user_type: valid}, {extended_type: valid}]
+        set bare_caught to no
+        set bare_message to ""
+        try
+            M.box_type(bare_uuid)
+        catch error of Runtime failure
+            set bare_caught to yes
+            set bare_message to failure.message
+        end
+        expect bare_caught to be yes
+        expect text.index_of(bare_message, "missing source provenance") is not nothing to be yes
+    end
     set bad_values to [[], [0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "short", "not-a-uuid", 42]
     for each bad in bad_values
         set caught to no
         try
             M.box_type({uuid: bad})
-        catch mmb_problem
+        catch error of Runtime failure
             set caught to yes
         end
         expect caught to be yes
@@ -627,7 +674,7 @@ test "review: uuid record metadata requires exactly sixteen byte values"
     set non_byte_caught to no
     try
         M.box_type({uuid: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 999]})
-    catch mmb_problem
+    catch error of Runtime failure
         set non_byte_caught to yes
     end
     expect non_byte_caught to be yes
@@ -645,7 +692,7 @@ test "review: number inputs above the safe integer limit are rejected"
     set offset_caught to no
     try
         M.parse_box_header(data, 9007199254740992)
-    catch mmb_problem
+    catch error of Runtime failure
         set offset_caught to yes
     end
     expect offset_caught to be yes

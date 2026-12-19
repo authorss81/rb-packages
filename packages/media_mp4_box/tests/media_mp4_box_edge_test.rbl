@@ -88,26 +88,35 @@ end
 test "parse_box_header rejects invalid byte values and zero-room parents"
     import media_mp4_box to M
     set caught to no
+    set message to ""
     try
         M.parse_box_header([0, 0, 0, 8, 102, 114, 101, 101, 256])
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "byte at index 8 must be a whole number from 0 to 255") is not nothing to be yes
     set caught to no
+    set message to ""
     try
         M.parse_box_header([0, 0, 0, 8, 102, 114, 101, 101, 0 - 1])
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "byte at index 8 must be a whole number from 0 to 255") is not nothing to be yes
     set caught to no
+    set message to ""
     try
         M.parse_box_header([0, 0, 0, 0, 102, 114, 101, 101], 0, 0)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "box header is truncated") is not nothing to be yes
     expect M.validate_box_size(0, 8) to be no
     expect M.validate_box_size(0, 8, 0, 0) to be no
     expect M.validate_box_size(0, 24, 23, 0) to be no

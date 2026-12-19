@@ -147,28 +147,37 @@ test "iter_boxes rejects undersized and overrunning children within a parent"
     set undersized to [0, 0, 0, 16, 109, 111, 111, 118, 0, 0, 0, 4, 102, 114, 101, 101]
     set parent to M.parse_box_header(undersized)
     set caught to no
+    set message to ""
     try
         M.iter_boxes(undersized, parent)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "smaller than its 8-byte header") is not nothing to be yes
     set overrun to [0, 0, 0, 16, 109, 111, 111, 118, 0, 0, 0, 12, 102, 114, 101, 101]
     set caught to no
+    set message to ""
     try
         M.iter_boxes(overrun, 8, 16)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "declares 12 bytes but only 8 bytes remain in the parent") is not nothing to be yes
     set truncated_type to [0, 0, 0, 12, 109, 111, 111, 118, 0, 0, 0, 8, 102]
     set caught to no
+    set message to ""
     try
         M.iter_boxes(truncated_type, 8, 12)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "box header is truncated") is not nothing to be yes
 end
 
 test "parse_box_header rejects declared sizes beyond a finite file"
@@ -273,35 +282,53 @@ test "box_type falls back to hex for non-UTF-8 four-character codes"
     expect M.box_type(data) to be "0xa96e616d"
     expect M.box_type(data, 0) to be "0xa96e616d"
     expect M.box_type([169, 110, 97, 109]) to be "0xa96e616d"
-    expect M.box_type({type: [169, 110, 97, 109]}) to be "0xa96e616d"
     expect M.box_type(M.parse_box_header(data)) to be "0xa96e616d"
+    set synthetic_caught to no
+    set synthetic_message to ""
+    try
+        M.box_type({type: [169, 110, 97, 109]})
+    catch error of Runtime failure
+        set synthetic_caught to yes
+        set synthetic_message to failure.message
+    end
+    expect synthetic_caught to be yes
+    expect text.index_of(synthetic_message, "missing source provenance") is not nothing to be yes
 end
 
 test "iter_boxes rejects largesize and uuid children that overrun the parent"
     import media_mp4_box to M
     set large_child to [0, 0, 0, 1, 109, 100, 97, 116, 0, 0, 0, 0, 0, 0, 0, 32, 1, 2]
     set caught to no
+    set message to ""
     try
         M.iter_boxes(large_child, 0, 18)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "declares 32 bytes but only 18 bytes remain in the parent") is not nothing to be yes
     set uuid_child to [0, 0, 0, 28, 117, 117, 105, 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 65, 66, 67]
     set caught to no
+    set message to ""
     try
         M.iter_boxes(uuid_child, 0, 27)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "declares 28 bytes but only 27 bytes remain in the parent") is not nothing to be yes
     set caught to no
+    set message to ""
     try
         M.iter_boxes(uuid_child, 0, 28)
-    catch mmb_problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect text.index_of(message, "declares 28 bytes but only 27 bytes remain in the parent") is not nothing to be yes
 end
 
 test "box_type rejects negative and fractional offsets"

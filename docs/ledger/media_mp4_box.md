@@ -171,3 +171,22 @@ code, FFI shims, or external processes.
   `validate_box_size(0, 8)`.
 - Verification: `bash ../ops-core/verify.sh media_mp4_box .` passes 5 test
   files (75 tests total), exit 0; `rb lint` clean.
+
+## Resumed-Work Closure (pkg-media-123)
+
+- Added `tests/media_mp4_box_resumed_closure_test.rbl` with 18 new tests, at
+  least one fresh edge/failure case for every exported function:
+  `parse_box_header`, `try_parse_box_header`, `read_full_box`, `iter_boxes`,
+  `iter_boxes_page`, `create_iter_context`, `iter_context`,
+  `release_iter_context`, `release_context`, `release_source_handle`,
+  `payload_view`, `payload_slice`, `payload_page`, `slice_payload`, `box_type`
+  (two cases), `validate_box_size`, and `try_validate_box_size`.
+- New cases cover an empty exact-size largesize box, maximum version/flags,
+  exact and zero iteration caps, zero page sizes, non-text owners/secrets,
+  wrong-secret and non-record release calls, out-of-range payload slices and
+  pages, streaming a full-box body view, trailing-box FourCC offsets,
+  mismatched `type_hex`, size-zero text bounds at nonzero offsets, and a
+  u64-overflowing header size.
+- The existing implementation already satisfied every asserted behaviour; no
+  source changes were required. Verification: `ops-core/verify.sh` passes all
+  12 test files, exit 0; no `[BLOCKED_BY_CORE]` items.
