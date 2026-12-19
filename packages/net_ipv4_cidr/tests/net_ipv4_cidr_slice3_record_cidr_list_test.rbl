@@ -1,10 +1,10 @@
-test "slice3: format_ip and ip_to_u32 accept cidr-list block records only"
+test "slice3: format_ip and ip_to_u32 accept cidr-text and cidr-list block records"
     import net_ipv4_cidr
     expect net_ipv4_cidr.format_ip({cidr: ["1.2.3.4", 24]}) to be "1.2.3.4"
     expect net_ipv4_cidr.format_ip({cidr: ["1.2.3.4", "255.255.255.0"]}) to be "1.2.3.4"
     expect net_ipv4_cidr.format_ip({cidr: ["1.2.3.4", "0.0.0.255"]}) to be "1.2.3.4"
     expect net_ipv4_cidr.format_ip({cidr: ["1.2.3.4", 33]}) to be nothing
-    expect net_ipv4_cidr.format_ip({cidr: "1.2.3.4/24"}) to be nothing
+    expect net_ipv4_cidr.format_ip({cidr: "1.2.3.4/24"}) to be "1.2.3.4"
     expect net_ipv4_cidr.format_ip({cidr: [1, 2, 3, 4]}) to be "1.2.3.4"
     expect net_ipv4_cidr.ip_to_u32({cidr: ["1.2.3.4", 24]}) to be 16909060
     expect net_ipv4_cidr.ip_to_u32({cidr: ["255.255.255.255", 32]}) to be 4294967295

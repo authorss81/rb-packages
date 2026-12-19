@@ -59,7 +59,7 @@ test "edge cases: format_ip validates record cidr fields before formatting"
     expect net_ipv4_cidr.format_ip({address: "1.2.3.4", cidr: "1.2.3.0/24"}) to be "1.2.3.4"
     expect net_ipv4_cidr.format_ip({octets: [1, 2, 3, 4], cidr: "1.2.3.0/24", prefix: 16}) to be nothing
     expect net_ipv4_cidr.format_ip({octets: [1, 2, 3, 4], cidr: "garbage"}) to be nothing
-    expect net_ipv4_cidr.format_ip({cidr: "1.2.3.4/24"}) to be nothing
+    expect net_ipv4_cidr.format_ip({cidr: "1.2.3.4/24"}) to be "1.2.3.4"
     expect net_ipv4_cidr.format_ip({octets: [1, 2, 3, 4], prefix: 24}) to be "1.2.3.4"
 end
 

@@ -184,6 +184,10 @@ rb test tests/net_ipv4_cidr_slice3_new_edges_test.rbl
 rb test tests/net_ipv4_cidr_slice3_gap_test.rbl
 rb test tests/net_ipv4_cidr_slice3_uncovered_edges_test.rbl
 rb test tests/net_ipv4_cidr_slice3_overflow_test.rbl
+rb test tests/net_ipv4_cidr_slice3_final_review_test.rbl
+rb test tests/net_ipv4_cidr_slice3_resume_hardening_test.rbl
+rb test tests/net_ipv4_cidr_slice3_review_fixes_test.rbl
+rb test tests/net_ipv4_cidr_slice3_resume_final_test.rbl
 ```
 
 ## Attribution

@@ -63,7 +63,7 @@ test "slice3 gap: ip_to_u32 handles record masks and rejects boolean cidr fields
     expect net_ipv4_cidr.ip_to_u32({ip: "1.2.3.4", cidr: "255.255.255.0"}) to be 16909060
     expect net_ipv4_cidr.ip_to_u32({ip: "1.2.3.4", prefix: 24}) to be 16909060
     expect net_ipv4_cidr.ip_to_u32(0.0) to be 0
-    expect net_ipv4_cidr.ip_to_u32({cidr: "1.2.3.4"}) to be nothing
+    expect net_ipv4_cidr.ip_to_u32({cidr: "1.2.3.4"}) to be 16909060
     expect net_ipv4_cidr.ip_to_u32({ip: "1.2.3.4", cidr: yes}) to be nothing
 end
 
