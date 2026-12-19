@@ -14,14 +14,14 @@ test "output length cap is exact when the rate ratio does not divide evenly"
     set over_caught to no
     try
         A._mar_output_length(29, 29, 1000001)
-    catch problem
+    catch error of Runtime
         set over_caught to yes
     end
     expect over_caught to be yes
     set frame_caught to no
     try
         A._mar_check_total_output(29, 2, 29, 1000000)
-    catch problem
+    catch error of Runtime
         set frame_caught to yes
     end
     expect frame_caught to be yes
@@ -47,13 +47,13 @@ test "raw frame conversion honors the channel cap for source frames"
     set collapse_caught to no
     try
         A._mar_convert_frame_raw(too_wide, 1)
-    catch problem
+    catch error of Runtime
         set collapse_caught to yes
     end
     set identity_caught to no
     try
         A._mar_convert_frame_raw(too_wide, 257)
-    catch problem
+    catch error of Runtime
         set identity_caught to yes
     end
     expect collapse_caught to be yes
@@ -70,13 +70,13 @@ test "public resampling still rejects genuinely oversized output requests"
     set linear_caught to no
     try
         A.resample_linear(source, 29, 1000001)
-    catch problem
+    catch error of Runtime
         set linear_caught to yes
     end
     set sinc_caught to no
     try
         A.resample_sinc(source, 29, 1000001)
-    catch problem
+    catch error of Runtime
         set sinc_caught to yes
     end
     expect linear_caught to be yes

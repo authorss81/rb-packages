@@ -61,12 +61,17 @@ end
 test "resample_linear rejects frame lists with unequal widths"
     import media_audio_resample to A
     set rejected to no
+    set message to ""
     try
         A.resample_linear([[1, 2], [3]], 1, 2)
-    catch error
+    catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_audio_resample:") to be yes
+    expect text.contains(message, "samples") to be yes
+    expect text.contains(message, "equal width") to be yes
 end
 test "resample_linear returns an empty list for empty input"
     import media_audio_resample to A
@@ -74,34 +79,25 @@ test "resample_linear returns an empty list for empty input"
 end
 test "resample_linear rejects invalid samples and rates"
     import media_audio_resample to A
-    set rejected to no
-    try
-        A.resample_linear([1, 2], 0, 48000)
-    catch error
-        set rejected to yes
+    set bad_calls to [
+        [[1, 2], 0, 48000, "source_rate"],
+        [[1, 2], 48000, -1, "target_rate"],
+        [[1, "two"], 8000, 48000, "input must contain only numbers"],
+        ["not samples", 8000, 48000, "input must be a list"]
+    ]
+    for each call in bad_calls
+        set rejected to no
+        set message to ""
+        try
+            A.resample_linear(call[0], call[1], call[2])
+        catch error of Runtime
+            set rejected to yes
+            set message to to_text(error)
+        end
+        expect rejected to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
+        expect text.contains(message, call[3]) to be yes
     end
-    expect rejected to be yes
-    set rejected to no
-    try
-        A.resample_linear([1, 2], 48000, -1)
-    catch error
-        set rejected to yes
-    end
-    expect rejected to be yes
-    set rejected to no
-    try
-        A.resample_linear([1, "two"], 8000, 48000)
-    catch error
-        set rejected to yes
-    end
-    expect rejected to be yes
-    set rejected to no
-    try
-        A.resample_linear("not samples", 8000, 48000)
-    catch error
-        set rejected to yes
-    end
-    expect rejected to be yes
 end
 test "resample_sinc returns an unchanged copy when rates match"
     import media_audio_resample to A
@@ -173,28 +169,28 @@ test "resample_sinc rejects invalid rates and kernel sizes"
     set rejected to no
     try
         A.resample_sinc([1, 2], 0, 48000)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.resample_sinc([1, 2], 48000, 0)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.resample_sinc([1, 2], 1, 2, 0)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.resample_sinc([1, 2], 1, 2, 2.5)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
@@ -237,35 +233,35 @@ test "convert_channels rejects malformed input"
     set rejected to no
     try
         A.convert_channels([1, 2, 3], 2, 1)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.convert_channels([[1, 2], [3]], 2, 1)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.convert_channels([1, 2], 0, 1)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.convert_channels([1, 2], 1, 2.5)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.convert_channels("stereo", 2, 1)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
@@ -302,42 +298,42 @@ test "audio_duration rejects invalid input"
     set rejected to no
     try
         A.audio_duration([1, 2], 0)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.audio_duration([1, 2], -44100)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.audio_duration([1, 2, 3], 44100, 2)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.audio_duration([1, 2], 44100, 0)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.audio_duration([[1, 2], [3]], 44100, 2)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         A.audio_duration("audio", 44100)
-    catch error
+    catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes

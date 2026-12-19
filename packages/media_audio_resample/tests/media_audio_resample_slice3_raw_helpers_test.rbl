@@ -11,7 +11,7 @@ test "raw linear resampler rejects malformed samples and rates"
         set caught to no
         try
             A._mar_resample_linear_mono_raw(bad, 2, 4)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -21,13 +21,13 @@ test "raw linear resampler rejects malformed samples and rates"
         set source_caught to no
         try
             A._mar_resample_linear_mono_raw([1, 2], bad, 4)
-        catch problem
+        catch error of Runtime
             set source_caught to yes
         end
         set target_caught to no
         try
             A._mar_resample_linear_mono_raw([1, 2], 2, bad)
-        catch problem
+        catch error of Runtime
             set target_caught to yes
         end
         expect source_caught to be yes
@@ -49,7 +49,7 @@ test "raw sinc resampler rejects malformed samples, rates, and radii"
         set caught to no
         try
             A._mar_resample_sinc_mono_raw(bad, 2, 4, 8)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -59,13 +59,13 @@ test "raw sinc resampler rejects malformed samples, rates, and radii"
         set source_caught to no
         try
             A._mar_resample_sinc_mono_raw([1, 2], bad, 4, 8)
-        catch problem
+        catch error of Runtime
             set source_caught to yes
         end
         set target_caught to no
         try
             A._mar_resample_sinc_mono_raw([1, 2], 2, bad, 8)
-        catch problem
+        catch error of Runtime
             set target_caught to yes
         end
         expect source_caught to be yes
@@ -76,7 +76,7 @@ test "raw sinc resampler rejects malformed samples, rates, and radii"
         set caught to no
         try
             A._mar_resample_sinc_mono_raw([1, 2, 3, 4], 4, 8, bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -95,21 +95,21 @@ test "raw resampler output and sinc work caps reject before allocating"
     set linear_caught to no
     try
         A._mar_resample_linear_mono_raw([1, 2], 2, 1000002)
-    catch problem
+    catch error of Runtime
         set linear_caught to yes
     end
     expect linear_caught to be yes
     set sinc_output_caught to no
     try
         A._mar_resample_sinc_mono_raw([1, 2], 2, 1000002, 8)
-    catch problem
+    catch error of Runtime
         set sinc_output_caught to yes
     end
     expect sinc_output_caught to be yes
     set sinc_work_caught to no
     try
         A._mar_resample_sinc_mono_raw([1], 1, 195313, 128)
-    catch problem
+    catch error of Runtime
         set sinc_work_caught to yes
     end
     expect sinc_work_caught to be yes

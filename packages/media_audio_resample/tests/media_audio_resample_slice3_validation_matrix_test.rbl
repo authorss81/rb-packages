@@ -13,31 +13,40 @@ test "frame count helper validates channels and frame shapes"
     expect A._mar_frame_count([[1], [2], [3]], 1) to be 3
     set bad_channels to [0, 0 - 1, 1.5, 257, nothing, "2", yes, no, [2]]
     for each bad in bad_channels
+        set message to ""
         set caught to no
         try
             A._mar_frame_count([1, 2], bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
     end
     set malformed to [[[1, 2], [3]], [[1, 2], [3, 4, 5]], ["ab"], [1, [2]]]
     for each bad in malformed
+        set message to ""
         set caught to no
         try
             A._mar_frame_count(bad, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
     end
+    set ragged_message to ""
     set ragged_caught to no
     try
         A._mar_frame_count([1, 2, 3], 2)
-    catch problem
+    catch error of Runtime
         set ragged_caught to yes
+        set ragged_message to to_text(error)
     end
     expect ragged_caught to be yes
+    expect text.contains(ragged_message, "media_audio_resample:") to be yes
 end
 test "output length helper rejects malformed counts and rates"
     import media_audio_resample to A
@@ -47,38 +56,50 @@ test "output length helper rejects malformed counts and rates"
     expect A._mar_output_length(4, 2, 4) to be 8
     set bad_counts to [0 - 1, 1.5, 2.25, nothing, "2", yes, [2]]
     for each bad in bad_counts
+        set message to ""
         set caught to no
         try
             A._mar_output_length(bad, 1, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
     end
     set bad_rates to [0, 0 - 1, 0.000000000999, 10000000.1, nothing, "2", yes]
     for each bad in bad_rates
+        set source_message to ""
         set source_caught to no
         try
             A._mar_output_length(2, bad, 2)
-        catch problem
+        catch error of Runtime
             set source_caught to yes
+            set source_message to to_text(error)
         end
+        set target_message to ""
         set target_caught to no
         try
             A._mar_output_length(2, 2, bad)
-        catch problem
+        catch error of Runtime
             set target_caught to yes
+            set target_message to to_text(error)
         end
         expect source_caught to be yes
+        expect text.contains(source_message, "media_audio_resample:") to be yes
         expect target_caught to be yes
+        expect text.contains(target_message, "media_audio_resample:") to be yes
     end
+    set zero_pair_message to ""
     set zero_pair_caught to no
     try
         A._mar_output_length(2, 0, 0)
-    catch problem
+    catch error of Runtime
         set zero_pair_caught to yes
+        set zero_pair_message to to_text(error)
     end
     expect zero_pair_caught to be yes
+    expect text.contains(zero_pair_message, "media_audio_resample:") to be yes
 end
 test "total output helper validates width and propagates rate checks"
     import media_audio_resample to A
@@ -90,7 +111,7 @@ test "total output helper validates width and propagates rate checks"
         set caught to no
         try
             A._mar_check_total_output(1, bad, 1, 1)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -100,13 +121,13 @@ test "total output helper validates width and propagates rate checks"
         set source_caught to no
         try
             A._mar_check_total_output(1, 1, bad, 1)
-        catch problem
+        catch error of Runtime
             set source_caught to yes
         end
         set target_caught to no
         try
             A._mar_check_total_output(1, 1, 1, bad)
-        catch problem
+        catch error of Runtime
             set target_caught to yes
         end
         expect source_caught to be yes
@@ -121,47 +142,59 @@ test "sinc work helper validates count radius and width"
         A._mar_check_sinc_work(250000, 100, 1)
         A._mar_check_sinc_work(125000, 100, 2)
         set exact_ok to yes
-    catch problem
+    catch error of Runtime
         set exact_ok to no
     end
     expect exact_ok to be yes
     set bad_counts to [0 - 1, 1.5, nothing, "2", yes]
     for each bad in bad_counts
+        set message to ""
         set caught to no
         try
             A._mar_check_sinc_work(bad, 8, 1)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
     end
     set bad_radii to [0, 0 - 1, 1.5, 129, nothing, "8", yes]
     for each bad in bad_radii
+        set message to ""
         set caught to no
         try
             A._mar_check_sinc_work(1, bad, 1)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
     end
     set bad_widths to [0, 0 - 1, 1.5, 257, nothing, "2", yes]
     for each bad in bad_widths
+        set message to ""
         set caught to no
         try
             A._mar_check_sinc_work(1, 8, bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
     end
+    set over_message to ""
     set over_caught to no
     try
         A._mar_check_sinc_work(250001, 100, 1)
-    catch problem
+    catch error of Runtime
         set over_caught to yes
+        set over_message to to_text(error)
     end
     expect over_caught to be yes
+    expect text.contains(over_message, "media_audio_resample:") to be yes
 end
 test "sinc kernel helpers reject malformed arguments"
     import media_audio_resample to A
@@ -173,7 +206,7 @@ test "sinc kernel helpers reject malformed arguments"
         set caught to no
         try
             A._mar_sinc(bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -187,7 +220,7 @@ test "sinc kernel helpers reject malformed arguments"
         set caught to no
         try
             A._mar_sinc_window(bad, 8)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -197,7 +230,7 @@ test "sinc kernel helpers reject malformed arguments"
         set caught to no
         try
             A._mar_sinc_window(0, bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -209,37 +242,78 @@ test "public validation failures leave inputs unchanged"
     set snapshot to [[1, 2], [3, 4], [5, 6]]
     set bad_rates to [0, 0 - 1, 10000000.1, nothing]
     for each bad in bad_rates
+        set linear_message to ""
+        set linear_caught to no
         try
             A.resample_linear(source, bad, 2)
-        catch problem
+        catch error of Runtime
+            set linear_caught to yes
+            set linear_message to to_text(error)
         end
+        expect linear_caught to be yes
+        expect text.contains(linear_message, "media_audio_resample:") to be yes
+        set sinc_message to ""
+        set sinc_caught to no
         try
             A.resample_sinc(source, 2, bad)
-        catch problem
+        catch error of Runtime
+            set sinc_caught to yes
+            set sinc_message to to_text(error)
         end
+        expect sinc_caught to be yes
+        expect text.contains(sinc_message, "media_audio_resample:") to be yes
     end
-    set bad_radii to [0, 0 - 1, 1.5, 129, nothing]
+    set bad_radii to [0, 0 - 1, 1.5, 129]
     for each bad in bad_radii
+        set message to ""
+        set caught to no
         try
             A.resample_sinc(source, 2, 4, bad)
-        catch problem
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
         end
+        expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
     end
+    expect length(A.resample_sinc(source, 2, 4, nothing)) to be 6
+    expect length(A.resample_sinc(source, 2, 4, 8)) to be 6
     set bad_channels to [0, 0 - 1, 1.5, 257, nothing]
     for each bad in bad_channels
+        set convert_message to ""
+        set convert_caught to no
         try
             A.convert_channels(source, 2, bad)
-        catch problem
+        catch error of Runtime
+            set convert_caught to yes
+            set convert_message to to_text(error)
         end
+        expect convert_caught to be yes
+        expect text.contains(convert_message, "media_audio_resample:") to be yes
+        set from_message to ""
+        set from_caught to no
         try
             A.convert_channels(source, bad, 2)
-        catch problem
+        catch error of Runtime
+            set from_caught to yes
+            set from_message to to_text(error)
         end
-        try
-            A.audio_duration(source, 2, bad)
-        catch problem
+        expect from_caught to be yes
+        expect text.contains(from_message, "media_audio_resample:") to be yes
+        if bad is not nothing then
+            set duration_message to ""
+            set duration_caught to no
+            try
+                A.audio_duration(source, 2, bad)
+            catch error of Runtime
+                set duration_caught to yes
+                set duration_message to to_text(error)
+            end
+            expect duration_caught to be yes
+            expect text.contains(duration_message, "media_audio_resample:") to be yes
         end
     end
+    expect A.audio_duration(source, 2, nothing) to be 1.5
     expect source to be snapshot
 end
 test "resampler output-length parity across a rate matrix"

@@ -9,31 +9,31 @@ test "resample functions reject malformed non-numeric rate inputs"
         set linear_src to no
         try
             A.resample_linear([1, 2], bad, 2)
-        catch problem
+        catch error of Runtime
             set linear_src to yes
         end
         set linear_tgt to no
         try
             A.resample_linear([1, 2], 2, bad)
-        catch problem
+        catch error of Runtime
             set linear_tgt to yes
         end
         set sinc_src to no
         try
             A.resample_sinc([1, 2], bad, 2)
-        catch problem
+        catch error of Runtime
             set sinc_src to yes
         end
         set sinc_tgt to no
         try
             A.resample_sinc([1, 2], 2, bad)
-        catch problem
+        catch error of Runtime
             set sinc_tgt to yes
         end
         set dur_caught to no
         try
             A.audio_duration([1, 2], bad)
-        catch problem
+        catch error of Runtime
             set dur_caught to yes
         end
         expect linear_src to be yes
@@ -51,19 +51,19 @@ test "channel and kernel arguments reject malformed values"
         set from_caught to no
         try
             A.convert_channels([1, 2], bad, 1)
-        catch problem
+        catch error of Runtime
             set from_caught to yes
         end
         set to_caught to no
         try
             A.convert_channels([1, 2], 1, bad)
-        catch problem
+        catch error of Runtime
             set to_caught to yes
         end
         set dur_caught to no
         try
             A.audio_duration([1, 2], 2, bad)
-        catch problem
+        catch error of Runtime
             set dur_caught to yes
         end
         expect from_caught to be yes
@@ -75,7 +75,7 @@ test "channel and kernel arguments reject malformed values"
         set caught to no
         try
             A.resample_sinc([1, 2, 3, 4], 4, 8, bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -146,7 +146,7 @@ test "convert_channels rejects mismatched frame widths and invalid flat lengths"
         set caught to no
         try
             A.convert_channels(bad, 2, 1)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -156,7 +156,7 @@ test "convert_channels rejects mismatched frame widths and invalid flat lengths"
         set caught to no
         try
             A.convert_channels(bad, 2, 1)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -172,7 +172,7 @@ test "audio_duration validates frame width against explicit channels and rejects
         set caught to no
         try
             A.audio_duration(item[0], item[1], item[2])
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -188,25 +188,25 @@ test "convert_channels and resampling reject sample magnitudes above the cap"
         set linear_caught to no
         try
             A.resample_linear([0, bad], 1, 2)
-        catch problem
+        catch error of Runtime
             set linear_caught to yes
         end
         set sinc_caught to no
         try
             A.resample_sinc([0, bad], 1, 2)
-        catch problem
+        catch error of Runtime
             set sinc_caught to yes
         end
         set convert_caught to no
         try
             A.convert_channels([bad, 1], 2, 1)
-        catch problem
+        catch error of Runtime
             set convert_caught to yes
         end
         set duration_caught to no
         try
             A.audio_duration([bad, 1], 2, 1)
-        catch problem
+        catch error of Runtime
             set duration_caught to yes
         end
         expect linear_caught to be yes
@@ -221,21 +221,21 @@ test "output cap boundary is enforced for linear and sinc resampling"
     set linear_caught to no
     try
         A.resample_linear([1, 2], 1, 1000001)
-    catch problem
+    catch error of Runtime
         set linear_caught to yes
     end
     expect linear_caught to be yes
     set sinc_caught to no
     try
         A.resample_sinc([1, 2], 1, 1000001)
-    catch problem
+    catch error of Runtime
         set sinc_caught to yes
     end
     expect sinc_caught to be yes
     set exact_limit_caught to no
     try
         A.resample_linear([1, 2], 2, 2000002)
-    catch problem
+    catch error of Runtime
         set exact_limit_caught to yes
     end
     expect exact_limit_caught to be yes
@@ -248,14 +248,14 @@ test "frame-list outputs respect total-sample cap across channels"
     set caught to no
     try
         A.resample_linear([[1, 2], [3, 4]], 1, 500001)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     set sinc_caught to no
     try
         A.resample_sinc([[1, 2], [3, 4]], 1, 500001)
-    catch problem
+    catch error of Runtime
         set sinc_caught to yes
     end
     expect sinc_caught to be yes

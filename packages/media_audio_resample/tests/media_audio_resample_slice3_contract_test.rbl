@@ -22,7 +22,7 @@ test "sinc kernel helpers expose documented boundary values"
         set caught to no
         try
             A._mar_sinc_window(bad, 8)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -32,7 +32,7 @@ test "sinc kernel helpers expose documented boundary values"
         set caught to no
         try
             A._mar_sinc_window(0, bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -42,7 +42,7 @@ test "sinc kernel helpers expose documented boundary values"
         set caught to no
         try
             A._mar_sinc(bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -84,7 +84,7 @@ test "raw frame converter rejects over-cap frames before inspecting values"
     set invalid_target_caught to no
     try
         A._mar_convert_frame_raw(over_numeric, 257)
-    catch problem
+    catch error of Runtime
         set invalid_target_caught to yes
     end
     expect invalid_target_caught to be yes
@@ -137,25 +137,25 @@ test "malformed containers are rejected by every public entry point"
         set linear_caught to no
         try
             A.resample_linear(bad, 2, 3)
-        catch problem
+        catch error of Runtime
             set linear_caught to yes
         end
         set sinc_caught to no
         try
             A.resample_sinc(bad, 2, 3)
-        catch problem
+        catch error of Runtime
             set sinc_caught to yes
         end
         set convert_caught to no
         try
             A.convert_channels(bad, 1, 2)
-        catch problem
+        catch error of Runtime
             set convert_caught to yes
         end
         set duration_caught to no
         try
             A.audio_duration(bad, 4)
-        catch problem
+        catch error of Runtime
             set duration_caught to yes
         end
         expect linear_caught to be yes
@@ -179,7 +179,7 @@ test "audio duration infers uniform frame width and rejects mismatches"
         set caught to no
         try
             A.audio_duration(call[0], call[1], call[2])
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes

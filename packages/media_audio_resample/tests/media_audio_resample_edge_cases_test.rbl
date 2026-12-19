@@ -140,25 +140,25 @@ test "malformed frame shapes are rejected by every public entry point"
         set linear_caught to no
         try
             A.resample_linear(bad, 1, 2)
-        catch problem
+        catch error of Runtime
             set linear_caught to yes
         end
         set sinc_caught to no
         try
             A.resample_sinc(bad, 1, 2)
-        catch problem
+        catch error of Runtime
             set sinc_caught to yes
         end
         set convert_caught to no
         try
             A.convert_channels(bad, 2, 1)
-        catch problem
+        catch error of Runtime
             set convert_caught to yes
         end
         set duration_caught to no
         try
             A.audio_duration(bad, 4, 2)
-        catch problem
+        catch error of Runtime
             set duration_caught to yes
         end
         expect linear_caught to be yes
@@ -174,25 +174,25 @@ test "malformed sample values are rejected across all entry points"
         set linear_caught to no
         try
             A.resample_linear([bad], 1, 2)
-        catch problem
+        catch error of Runtime
             set linear_caught to yes
         end
         set sinc_caught to no
         try
             A.resample_sinc([bad], 1, 2)
-        catch problem
+        catch error of Runtime
             set sinc_caught to yes
         end
         set convert_caught to no
         try
             A.convert_channels([bad], 1, 2)
-        catch problem
+        catch error of Runtime
             set convert_caught to yes
         end
         set duration_caught to no
         try
             A.audio_duration([bad], 1)
-        catch problem
+        catch error of Runtime
             set duration_caught to yes
         end
         expect linear_caught to be yes
@@ -208,7 +208,7 @@ test "direct helper functions validate their own arguments"
         set caught to no
         try
             A._mar_resample_linear_mono(call[0], call[1], call[2])
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -218,7 +218,7 @@ test "direct helper functions validate their own arguments"
         set caught to no
         try
             A._mar_resample_sinc_mono(call[0], call[1], call[2], call[3])
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -228,7 +228,7 @@ test "direct helper functions validate their own arguments"
         set caught to no
         try
             A._mar_convert_frame(call[0], call[1])
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes

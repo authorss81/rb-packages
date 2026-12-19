@@ -104,11 +104,15 @@ large allocation or kernel loop:
 - `MAR_MAX_OUTPUT` = `1000000`: resampling and channel conversion may not
   produce more output samples than this. For frame lists the cap covers every
   channel, so `output frames * frame width` must stay within the limit.
+- `MAR_MAX_INPUT` = `1000000`: resampling and channel conversion inputs may not
+  contain more than this many samples in total (`frames * width` for frame
+  lists), bounding validation and extreme-downsampling work.
 - `MAR_MAX_SINC_WORK` = `50000000`: estimated sinc sample taps
   (`output frames * frame width * 2 * radius`) may not exceed this value across
   all channels.
 
-Inputs at or below the caps are unaffected.
+Output, input, and sinc-work caps are checked before sample validation,
+copying, or result allocation. Inputs at or below the caps are unaffected.
 
 Malformed frame lists are rejected before their samples are traversed: frames
 must be non-empty lists of equal width, and every frame must contain exactly
@@ -136,12 +140,17 @@ degenerate output.
 
 The remaining exported validation helpers are also self-checking. Frame counts
 reject zero, fractional, or over-cap channel widths; output-length and
-total-output helpers reject malformed counts, rates, and widths; sinc-work
-checks reject malformed output counts, radii, and widths; and the sinc kernel
-helpers reject non-numeric arguments and invalid radii. The exported
-`_mar_copy` helper validates that its argument is a list of finite numeric
-samples within the magnitude cap before returning an independent copy, so
-direct calls can no longer copy arbitrary values or non-finite magnitudes.
+total-output helpers reject malformed counts, rates, and widths (including
+oversized whole counts that would overflow intermediate rate arithmetic);
+sinc-work checks reject malformed output counts, radii, and widths and compare
+against the cap by division so huge counts fail with a package-prefixed error
+instead of raw float overflow; and the sinc kernel helpers reject non-numeric
+arguments, invalid radii, and magnitudes above `5e307` that would overflow the
+angle product. The exported `_mar_min` helper validates both operands as
+finite numbers before comparing them. The exported `_mar_copy` helper
+validates that its argument is a list of finite numeric samples within the
+magnitude cap before returning an independent copy, so direct calls can no
+longer copy arbitrary values or non-finite magnitudes.
 This keeps every reachable helper from surfacing a raw VM arithmetic or
 indexing error.
 
@@ -225,3 +234,14 @@ The original `.rb` suites are preserved unchanged and mirrored into canonical
   fractional frame-sinc radius rejection, uneven frame downmix grouping,
   fractional source-width rejection on empty input, sub-unity duration rates,
   and trailing empty-frame duration rejection.
+- `media_audio_resample_slice3_round3_edge_test.rbl` — extreme-magnitude
+  linear cancellation and clamping, maximum-radius finite sinc output at
+  extreme rates, 256-to-255 and 2-to-256 channel conversions, duration channel
+  inference at the channel cap, repeated empty frame rejection, and
+  package-prefixed guards for oversized sinc arguments, huge sinc work counts,
+  huge output counts, and non-numeric `_mar_min` operands.
+- `media_audio_resample_slice3_review_fixes_test.rbl` — oversized flat and
+  frame inputs rejected by the input-sample cap before validation, exact input
+  cap boundaries, output and sinc-work caps checked before frame shape/sample
+  validation, malformed flat inputs rejected once caps pass, and self-checking
+  guards for the new internal helpers.

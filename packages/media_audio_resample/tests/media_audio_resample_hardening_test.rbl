@@ -101,7 +101,7 @@ test "resample_linear rejects unsupported sample containers"
         set caught to no
         try
             A.resample_linear(bad, 1, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -114,7 +114,7 @@ test "resample_linear rejects non-numeric sample values"
         set caught to no
         try
             A.resample_linear([bad], 1, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -122,7 +122,7 @@ test "resample_linear rejects non-numeric sample values"
     set mixed_caught to no
     try
         A.resample_linear([[1, 2], 3], 1, 2)
-    catch problem
+    catch error of Runtime
         set mixed_caught to yes
     end
     expect mixed_caught to be yes
@@ -134,7 +134,7 @@ test "resample_linear rejects malformed frame lists"
         set caught to no
         try
             A.resample_linear(bad, 1, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -147,13 +147,13 @@ test "resample_linear rejects invalid source and target rates"
         set source_caught to no
         try
             A.resample_linear([1, 2], bad, 48000)
-        catch problem
+        catch error of Runtime
             set source_caught to yes
         end
         set target_caught to no
         try
             A.resample_linear([1, 2], 48000, bad)
-        catch problem
+        catch error of Runtime
             set target_caught to yes
         end
         expect source_caught to be yes
@@ -354,12 +354,16 @@ test "resample_sinc rejects invalid kernel sizes"
     set bad_radii to [0, -1, -8, 1.5, 2.25, "8", yes, no]
     for each bad in bad_radii
         set caught to no
+        set message to ""
         try
             A.resample_sinc([1, 2], 1, 2, bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
+        expect text.contains(message, "zero_crossings") to be yes
     end
 end
 test "resample_sinc rejects huge kernel radii before iterating"
@@ -408,32 +412,44 @@ test "resample_sinc rejects unsupported samples and rates"
     set bad_inputs to [nothing, 0, "samples", yes, {value: 1}]
     for each bad in bad_inputs
         set caught to no
+        set message to ""
         try
             A.resample_sinc(bad, 1, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
+        expect text.contains(message, "input must be a list") to be yes
     end
     set bad_cells to [nothing, "1", yes, {value: 1}]
     for each bad in bad_cells
         set caught to no
+        set message to ""
         try
             A.resample_sinc([bad], 1, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
+        expect text.contains(message, "input must contain only numbers") to be yes
     end
     set bad_frames to [[[1, 2], [3]], [[], [1, 2]], [[1, 2], [3, "4"]]]
     for each bad in bad_frames
         set caught to no
+        set message to ""
         try
             A.resample_sinc(bad, 1, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_audio_resample:") to be yes
+        expect text.contains(message, "samples") to be yes
     end
 end
 test "convert_channels returns copies for matching layouts"
@@ -489,13 +505,13 @@ test "convert_channels rejects invalid channel counts"
         set from_caught to no
         try
             A.convert_channels([1, 2], bad, 1)
-        catch problem
+        catch error of Runtime
             set from_caught to yes
         end
         set to_caught to no
         try
             A.convert_channels([1, 2], 1, bad)
-        catch problem
+        catch error of Runtime
             set to_caught to yes
         end
         expect from_caught to be yes
@@ -552,7 +568,7 @@ test "convert_channels rejects malformed sample data"
         set caught to no
         try
             A.convert_channels(bad, 2, 1)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -562,7 +578,7 @@ test "convert_channels rejects malformed sample data"
         set caught to no
         try
             A.convert_channels(bad, 2, 1)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -570,7 +586,7 @@ test "convert_channels rejects malformed sample data"
     set non_list_caught to no
     try
         A.convert_channels("stereo", 2, 1)
-    catch problem
+    catch error of Runtime
         set non_list_caught to yes
     end
     expect non_list_caught to be yes
@@ -604,7 +620,7 @@ test "audio_duration rejects invalid rates, channels, and samples"
         set caught to no
         try
             A.audio_duration([1, 2], bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -614,7 +630,7 @@ test "audio_duration rejects invalid rates, channels, and samples"
         set caught to no
         try
             A.audio_duration([1, 2], 44100, bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -624,7 +640,7 @@ test "audio_duration rejects invalid rates, channels, and samples"
         set caught to no
         try
             A.audio_duration(bad, 44100)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -635,28 +651,28 @@ test "audio_duration rejects interleaved and frame length mismatches"
     set flat_caught to no
     try
         A.audio_duration([1, 2, 3], 44100, 2)
-    catch problem
+    catch error of Runtime
         set flat_caught to yes
     end
     expect flat_caught to be yes
     set frame_caught to no
     try
         A.audio_duration([[1, 2], [3]], 44100, 2)
-    catch problem
+    catch error of Runtime
         set frame_caught to yes
     end
     expect frame_caught to be yes
     set inferred_caught to no
     try
         A.audio_duration([[1, 2], [3]], 44100)
-    catch problem
+    catch error of Runtime
         set inferred_caught to yes
     end
     expect inferred_caught to be yes
     set empty_frame_caught to no
     try
         A.audio_duration([[]], 44100)
-    catch problem
+    catch error of Runtime
         set empty_frame_caught to yes
     end
     expect empty_frame_caught to be yes

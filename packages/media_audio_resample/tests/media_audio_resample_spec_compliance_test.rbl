@@ -23,14 +23,10 @@ test "rounded output length is identical for linear and sinc resampling"
         set source to push(source, index)
         set index to index + 1
     end
-    set pairs to [[3, 2], [2, 3], [5, 8], [7, 4], [4, 7], [44100, 48000], [48000, 44100], [1, 3], [3, 1], [7, 5], [5, 7]]
-    for each pair in pairs
-        set expected to math.round(length(source) * pair[1] / pair[0])
-        if expected < 1 then
-            set expected to 1
-        end
-        expect length(A.resample_linear(source, pair[0], pair[1])) to be expected
-        expect length(A.resample_sinc(source, pair[0], pair[1])) to be expected
+    set cases to [[3, 2, 8], [2, 3, 18], [5, 8, 19], [7, 4, 7], [4, 7, 21], [44100, 48000, 13], [48000, 44100, 11], [1, 3, 36], [3, 1, 4], [7, 5, 9], [5, 7, 17]]
+    for each pair in cases
+        expect length(A.resample_linear(source, pair[0], pair[1])) to be pair[2]
+        expect length(A.resample_sinc(source, pair[0], pair[1])) to be pair[2]
     end
 end
 test "resampled duration stays within half an output sample"

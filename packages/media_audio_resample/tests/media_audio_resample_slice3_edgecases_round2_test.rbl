@@ -11,7 +11,7 @@ test "resample_linear rejects a frame with a non-numeric entry after valid frame
     set caught to no
     try
         A.resample_linear([[1, 2], [3, "x"]], 1, 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -27,7 +27,7 @@ test "resample_sinc rejects a non-whole radius on a frame list"
     set caught to no
     try
         A.resample_sinc([[1, 2], [3, 4]], 1, 2, 2.5)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -42,7 +42,7 @@ test "convert_channels rejects a non-whole source width on empty input"
     set caught to no
     try
         A.convert_channels([], 1.5, 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -56,7 +56,7 @@ test "audio_duration rejects a trailing empty frame when channels are explicit"
     set caught to no
     try
         A.audio_duration([[1, 2], []], 4, 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes

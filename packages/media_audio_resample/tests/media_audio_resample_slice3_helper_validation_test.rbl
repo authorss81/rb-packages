@@ -27,7 +27,7 @@ test "_mar_copy rejects malformed containers and hostile sample values"
         set caught to no
         try
             A._mar_copy(bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -88,7 +88,7 @@ test "frame width hint validates shape and channel cap"
         set caught to no
         try
             A._mar_frame_width_hint(bad, "frames")
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
